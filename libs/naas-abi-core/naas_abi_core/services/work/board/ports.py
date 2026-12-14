@@ -529,16 +529,16 @@ class TaskSecrets(Protocol):
 
 @runtime_checkable
 class TaskProposals(Protocol):
-    """Where an agent's `work task new` goes in a project whose coordinator is on: a proposal its coordinator settles,
-    filing it in Incoming, folding it into a task, making it a subtask or dropping it."""
+    """Where an agent's `work task new` goes when the project coordinator of its session's owner is on: a proposal that
+    coordinator settles, filing it in Incoming, folding it into a task, making it a subtask or dropping it."""
 
     async def made_from(self, origin_id: int) -> int:
         """Proposals made from that task that became no task of their own: the cap of tasks from one task counts them."""
         ...
 
     async def propose(self, draft: ProposedTask) -> int | None:
-        """Keeps it for its project's coordinator when that coordinator is on: its number. None when it is off: nothing
-        is kept, and the board files the task as before."""
+        """Keeps it for the project coordinator of its session's owner when that coordinator is on: its number. None
+        when it is off, or the session has no owner: nothing is kept, and the board files the task as before."""
         ...
 
     async def hand_over(self, proposal_id: int) -> FiledAtOnce | None:

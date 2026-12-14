@@ -7715,6 +7715,7 @@ async def test_with_its_coordinator_on_an_agent_s_new_task_is_a_proposal_noted_o
             f"#{origin.id}'s Review agent",
             "Flaky upload test",
             "It fails 1 in 8 on main.",
+            AGENT.session_id,  # its owner's coordinator of the project settles it
         )
     ]
     assert proposals.handed == [1]
@@ -8391,6 +8392,31 @@ async def test_a_task_is_handed_over_archived_or_not_and_open_pages_hear_it(boar
     assert heard == ["changed"]
     with pytest.raises(TaskNotFound):
         await board.hand_over(404, "user:4")
+
+
+async def test_the_owner_change_hook_hears_each_hand_over_to_another_owner_once_saved(
+    board,
+):
+    heard = []
+    board.on_owner_change(
+        lambda task, before: heard.append((task.id, before, task.owner_id))
+    )
+    task = await board.create(1, "Mine", owner_id="user:3")
+
+    await board.hand_over(task.id, "user:4")
+    await board.hand_over(task.id, "user:4")  # the same owner: no change, nothing heard
+
+    assert heard == [(task.id, "user:3", "user:4")]
+
+
+async def test_a_failing_owner_change_listener_fails_nothing(board):
+    def fails(task, before):
+        raise RuntimeError("down")
+
+    board.on_owner_change(fails)
+    task = await board.create(1, "Mine", owner_id="user:3")
+
+    assert (await board.hand_over(task.id, "user:4")).owner_id == "user:4"
 
 
 async def test_a_sibling_a_subtask_s_agent_adds_is_the_parent_owner_s_not_the_subtask_s(

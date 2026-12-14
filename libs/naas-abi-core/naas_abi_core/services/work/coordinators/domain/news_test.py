@@ -222,12 +222,12 @@ async def test_a_restart_neither_repeats_a_wake_nor_loses_one(room):
 
 async def test_news_waits_while_its_coordinator_is_off_and_goes_in_once_it_is_on(room):
     thread = await room.opened()
-    await room.coordinators.configure(CoordinatorConfig(WEB, enabled=False))
+    await room.coordinators.configure(CoordinatorConfig(WEB, enabled=False), by="ann")
     room.change(stage="security")
     await room.news.check()
     assert await room.heard(thread) == []
 
-    await room.coordinators.configure(CoordinatorConfig(WEB, enabled=True))
+    await room.coordinators.configure(CoordinatorConfig(WEB, enabled=True), by="ann")
     await room.news.check()
 
     assert await room.heard(thread) == [
@@ -307,7 +307,16 @@ async def test_a_hold_whose_wait_the_thread_takes_wakes_it_once_with_the_wait(ro
     room.setup.now = AT + timedelta(minutes=2)
     room.change(held="Sent back 3 times.")
     room.waits = [
-        Wait("task:44:held", WaitKind.HELD, 44, 3, "w1", AT + timedelta(minutes=1))
+        Wait(
+            "task:44:held",
+            WaitKind.HELD,
+            44,
+            3,
+            "w1",
+            AT + timedelta(minutes=1),
+            person="ann",
+            task_owner="ann",
+        )
     ]
 
     await room.news.check()
@@ -333,7 +342,14 @@ async def test_a_failed_landing_whose_wait_the_thread_takes_is_told_once_beside_
     )
     room.waits = [
         Wait(
-            "task:44:landing", WaitKind.LANDING, 44, 3, "w1", AT + timedelta(minutes=1)
+            "task:44:landing",
+            WaitKind.LANDING,
+            44,
+            3,
+            "w1",
+            AT + timedelta(minutes=1),
+            person="ann",
+            task_owner="ann",
         )
     ]
 
@@ -358,7 +374,16 @@ async def test_a_hold_whose_wait_isn_t_the_thread_s_is_told_by_the_news(room):
     thread = await room.opened()
     room.change(held="Sent back 3 times.")
     room.waits = [
-        Wait("task:44:held", WaitKind.HELD, 44, 3, "w1", AT - timedelta(minutes=1))
+        Wait(
+            "task:44:held",
+            WaitKind.HELD,
+            44,
+            3,
+            "w1",
+            AT - timedelta(minutes=1),
+            person="ann",
+            task_owner="ann",
+        )
     ]
 
     await room.news.check()
@@ -387,7 +412,7 @@ async def test_while_its_coordinator_is_off_a_hold_reads_no_waits_until_it_can_w
     room,
 ):
     thread = await room.opened()
-    await room.coordinators.configure(CoordinatorConfig(WEB, enabled=False))
+    await room.coordinators.configure(CoordinatorConfig(WEB, enabled=False), by="ann")
     room.change(held="Held.")
     asked = []
 
@@ -400,7 +425,7 @@ async def test_while_its_coordinator_is_off_a_hold_reads_no_waits_until_it_can_w
         await room.news.check()
     assert (asked, await room.heard(thread)) == ([], [])
 
-    await room.coordinators.configure(CoordinatorConfig(WEB, enabled=True))
+    await room.coordinators.configure(CoordinatorConfig(WEB, enabled=True), by="ann")
     await room.news.check()
 
     assert len(asked) == 1

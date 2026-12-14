@@ -19,10 +19,12 @@ pytestmark = pytest.mark.anyio
 AT = datetime(2026, 11, 13, 9, 0, tzinfo=UTC)
 
 
-def test_a_proposal_is_settled_by_its_project_s_coordinator():
-    proposal = Proposal(7, 3, 42, "the Builder agent of task 42", "Flaky", "Why", AT)
+def test_a_proposal_is_settled_by_its_person_s_coordinator_of_its_project():
+    proposal = Proposal(
+        7, 3, 42, "the Builder agent of task 42", "Flaky", "Why", AT, person="ann"
+    )
 
-    assert proposal.key == CoordinatorKey(Kind.PROJECT, 3)
+    assert proposal.key == CoordinatorKey(Kind.PROJECT, 3, "ann")
 
 
 def test_a_proposal_starts_open_settled_by_nobody():

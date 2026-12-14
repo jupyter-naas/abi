@@ -86,9 +86,9 @@ async def chat():
     await chat.coordinators.close()
 
 
-async def test_the_owner_s_message_wakes_a_sleeping_coordinator_with_it_typed_in(chat):
+async def test_its_person_s_message_wakes_a_sleeping_coordinator_with_it_typed_in(chat):
     entry = await chat.conversations.message(
-        WEB, "Ada", "  Look at #44, it is stuck.  "
+        WEB, "Ada", "  Look at #44, it is stuck.  ", by="ann"
     )
     await chat.settled()
 
@@ -105,18 +105,33 @@ async def test_the_owner_s_message_wakes_a_sleeping_coordinator_with_it_typed_in
     assert await chat.entries() == [entry]
 
 
-async def test_a_message_without_an_author_is_the_owner_s(chat):
-    entry = await chat.conversations.message(WEB, "  ", "Hello")
+async def test_a_person_writes_to_their_own_coordinators_alone(chat):
+    """bob writes to none of ann's coordinators, nor finds one; his own chain is his, all off until he switches it on."""
+    with pytest.raises(OutOfScope, match="their own coordinators alone"):
+        await chat.conversations.message(WEB, "Bob", "Hello", by="bob")
+    with pytest.raises(OutOfScope):
+        await chat.conversations.from_master(WEB, "Hello", person="bob")
+    assert (await chat.conversations.find("web", "bob")).key == WEB.of("bob")
+    assert not any(
+        state.enabled for state, _ in await chat.conversations.overview("bob")
+    )
+    assert await chat.entries() == []
 
-    assert entry.author == "the owner"
-    assert (await chat.parts.reasons.pending(WEB))[0].text == "From the owner:\n\nHello"
+
+async def test_a_message_without_an_author_is_its_person_s(chat):
+    entry = await chat.conversations.message(WEB, "  ", "Hello", by="ann")
+
+    assert entry.author == "your person"
+    assert (await chat.parts.reasons.pending(WEB))[
+        0
+    ].text == "From your person:\n\nHello"
 
 
 async def test_a_message_to_a_coordinator_that_is_off_is_refused_and_not_kept():
     chat = Chat(CoordinatorConfig(WEB, enabled=False))
 
     with pytest.raises(StartRefused, match=OFF):
-        await chat.conversations.message(WEB, "Ada", "Hello")
+        await chat.conversations.message(WEB, "Ada", "Hello", by="ann")
 
     assert await chat.entries() == [] and chat.heard == []
     assert chat.parts.launcher.launches == []
@@ -125,7 +140,7 @@ async def test_a_message_to_a_coordinator_that_is_off_is_refused_and_not_kept():
 @pytest.mark.parametrize("text", ["", "   \n ", None, "x" * (MAX_MESSAGE + 1)])
 async def test_an_empty_or_overlong_message_is_refused(chat, text):
     with pytest.raises(InvalidRequest):
-        await chat.conversations.message(WEB, "Ada", text)
+        await chat.conversations.message(WEB, "Ada", text, by="ann")
 
     assert await chat.entries() == []
 
@@ -133,7 +148,7 @@ async def test_an_empty_or_overlong_message_is_refused(chat, text):
 async def test_a_message_to_no_coordinator_is_not_found(chat):
     with pytest.raises(CoordinatorNotFound):
         await chat.conversations.message(
-            CoordinatorKey(Kind.PROJECT, 99), "Ada", "Hello"
+            CoordinatorKey(Kind.PROJECT, 99, "ann"), "Ada", "Hello", by="ann"
         )
 
 
@@ -147,7 +162,9 @@ async def test_the_owner_s_wake_logs_what_woke_it(chat):
 async def test_the_master_s_instructions_land_in_the_target_s_chat_as_the_master_s_and_wake_it(
     chat,
 ):
-    entry = await chat.conversations.from_master(API, "Stop #45's reviewer.")
+    entry = await chat.conversations.from_master(
+        API, "Stop #45's reviewer.", person="ann"
+    )
     await chat.settled()
 
     assert (entry.key, entry.kind, entry.author, entry.recipient) == (
@@ -203,7 +220,7 @@ async def test_a_workspace_s_coordinator_can_t_write_to_another_workspace_s_proj
     chat,
 ):
     other = Place(
-        workspace_key("w2"),
+        workspace_key("w2", "ann"),
         "w2",
         "globex",
         None,
@@ -211,9 +228,14 @@ async def test_a_workspace_s_coordinator_can_t_write_to_another_workspace_s_proj
         organisation_id="o1",
     )
     docs = Place(
-        project_key(7), "w2", "globex", "docs", other.projects, organisation_id="o1"
+        project_key(7, "ann"),
+        "w2",
+        "globex",
+        "docs",
+        other.projects,
+        organisation_id="o1",
     )
-    chat.parts.places.places_by_key[docs.key] = docs
+    chat.parts.places.places_by_key[docs.key.scope] = docs
 
     with pytest.raises(OutOfScope, match="isn't one of your projects"):
         await chat.conversations.send(other, "web", "Hello")
@@ -231,8 +253,8 @@ async def test_a_message_down_to_a_coordinator_that_is_off_is_refused_and_kept_n
 
 
 async def test_a_reply_answers_every_message_said_before_it(chat):
-    await chat.conversations.message(WEB, "Ada", "One")
-    await chat.conversations.from_master(WEB, "Two")
+    await chat.conversations.message(WEB, "Ada", "One", by="ann")
+    await chat.conversations.from_master(WEB, "Two", person="ann")
     assert (await chat.conversations.counts(WEB)).open_items == 2
 
     reply = await chat.conversations.reply(WEB, "Both handled.", task_id=44)
@@ -246,7 +268,7 @@ async def test_a_reply_answers_every_message_said_before_it(chat):
 
 
 async def test_unread_counts_what_the_coordinator_says_until_the_owner_reads_it(chat):
-    await chat.conversations.message(WEB, "Ada", "One")
+    await chat.conversations.message(WEB, "Ada", "One", by="ann")
     first = await chat.conversations.reply(WEB, "Done.")
     await chat.conversations.action(WEB, "Answered #44's prompt.", task_id=44)
     await chat.log.add(
@@ -274,7 +296,7 @@ async def test_a_read_mark_never_runs_ahead_of_the_newest_entry(chat):
 async def test_each_entry_is_heard_as_it_is_added_until_the_listener_stops(chat):
     later: list = []
     stop = chat.conversations.on_entry(later.append)
-    message = await chat.conversations.message(WEB, "Ada", "One")
+    message = await chat.conversations.message(WEB, "Ada", "One", by="ann")
     stop()
     stop()
     reply = await chat.conversations.reply(WEB, "Done.")
@@ -309,11 +331,11 @@ async def test_a_page_asked_for_wrongly_is_refused(chat, before, limit):
 
 async def test_the_log_of_no_coordinator_is_not_found(chat):
     with pytest.raises(CoordinatorNotFound):
-        await chat.conversations.page(CoordinatorKey(Kind.PROJECT, 99))
+        await chat.conversations.page(CoordinatorKey(Kind.PROJECT, 99, "ann"))
 
 
 async def test_an_unanswered_message_keeps_its_coordinator_awake(chat):
-    await chat.conversations.message(WEB, "Ada", "One")
+    await chat.conversations.message(WEB, "Ada", "One", by="ann")
     await chat.settled()
     await idle(chat.parts, chat.coordinators)
     await idle(chat.parts, chat.coordinators, after=60 * 60)
@@ -331,7 +353,8 @@ async def test_the_overview_has_every_coordinator_with_its_counts(chat):
     await chat.conversations.reply(WEB, "Hi")
 
     overview = {
-        state.key: counts for state, counts in await chat.conversations.overview()
+        state.key: counts
+        for state, counts in await chat.conversations.overview(person="ann")
     }
 
     assert overview[WEB] == LogCounts(unread=1) and overview[ACME] == LogCounts()
@@ -354,7 +377,7 @@ async def test_the_overview_has_every_coordinator_with_its_counts(chat):
     ],
 )
 async def test_the_master_names_a_coordinator_by_name_or_kind_and_id(chat, target, key):
-    assert (await chat.conversations.find(target)).key == key
+    assert (await chat.conversations.find(target, person="ann")).key == key
 
 
 @pytest.mark.parametrize(
@@ -367,12 +390,12 @@ async def test_the_master_names_a_coordinator_by_name_or_kind_and_id(chat, targe
 )
 async def test_a_name_that_matches_none_is_refused_with_the_names(chat, target, why):
     with pytest.raises(InvalidRequest, match=why):
-        await chat.conversations.find(target)
+        await chat.conversations.find(target, person="ann")
 
 
 async def test_a_name_several_answer_to_is_refused(chat):
-    chat.parts.places.places_by_key[project_key(5)] = Place(
-        project_key(5),
+    chat.parts.places.places_by_key[project_key(5, "ann").scope] = Place(
+        project_key(5, "ann"),
         "w1",
         "acme",
         "acme",
@@ -381,8 +404,8 @@ async def test_a_name_several_answer_to_is_refused(chat):
     )
 
     with pytest.raises(InvalidRequest, match="Several coordinators"):
-        await chat.conversations.find("acme")
-    assert (await chat.conversations.find("workspace:acme")).key == ACME
+        await chat.conversations.find("acme", person="ann")
+    assert (await chat.conversations.find("workspace:acme", person="ann")).key == ACME
 
 
 # The organisation coordinator
@@ -435,8 +458,8 @@ async def test_nothing_writes_to_the_organisation_coordinator_but_the_owner_and_
         and await chat.parts.reasons.pending(ORG) == []
     )
 
-    await chat.conversations.message(ORG, "Ada", "Hello")
-    await chat.conversations.from_master(ORG, "Hello from the Master")
+    await chat.conversations.message(ORG, "Ada", "Hello", by="ann")
+    await chat.conversations.from_master(ORG, "Hello from the Master", person="ann")
     assert [(e.kind, e.author) for e in await chat.entries(ORG)] == [
         (EntryKind.YOU, "Ada"),
         (EntryKind.MESSAGE, "the Master"),
@@ -457,21 +480,24 @@ async def test_the_organisation_s_message_to_a_coordinator_that_is_off_is_refuse
 
 async def test_the_master_names_the_organisation_coordinator_organisation(chat):
     assert await chat.conversations.name(ORG) == "organisation"
-    assert next(state.key for state, _ in await chat.conversations.overview()) == ORG
+    assert (
+        next(state.key for state, _ in await chat.conversations.overview(person="ann"))
+        == ORG
+    )
 
 
 async def test_a_bare_organisation_always_names_the_organisation_coordinator(chat):
     named = Place(
-        workspace_key("w7"),
+        workspace_key("w7", "ann"),
         "w7",
         "organisation",
         None,
         (ScopeProject(8, "organisation", "organisation", "w7"),),
         organisation_id="o1",
     )
-    chat.parts.places.places_by_key[named.key] = named
-    chat.parts.places.places_by_key[project_key(8)] = Place(
-        project_key(8),
+    chat.parts.places.places_by_key[named.key.scope] = named
+    chat.parts.places.places_by_key[project_key(8, "ann").scope] = Place(
+        project_key(8, "ann"),
         "w7",
         "organisation",
         "organisation",
@@ -479,13 +505,17 @@ async def test_a_bare_organisation_always_names_the_organisation_coordinator(cha
         organisation_id="o1",
     )
 
-    assert (await chat.conversations.find("organisation")).key == ORG
-    assert (await chat.conversations.find(" ORGANISATION ")).key == ORG
-    assert (await chat.conversations.find("workspace:organisation")).key == named.key
-    assert (await chat.conversations.find("project:organisation")).key == project_key(8)
+    assert (await chat.conversations.find("organisation", person="ann")).key == ORG
+    assert (await chat.conversations.find(" ORGANISATION ", person="ann")).key == ORG
     assert (
-        await chat.conversations.find("organisation/organisation")
-    ).key == project_key(8)
+        await chat.conversations.find("workspace:organisation", person="ann")
+    ).key == named.key
+    assert (
+        await chat.conversations.find("project:organisation", person="ann")
+    ).key == project_key(8, "ann")
+    assert (
+        await chat.conversations.find("organisation/organisation", person="ann")
+    ).key == project_key(8, "ann")
     assert await chat.conversations.name(ORG) == "organisation"
 
 
@@ -538,7 +568,7 @@ async def test_a_notice_to_a_coordinator_that_is_off_is_dropped_and_starts_nothi
 
 
 async def test_a_notice_to_a_coordinator_that_can_t_start_is_dropped(chat):
-    del chat.parts.places.places_by_key[API]  # api left the catalog
+    del chat.parts.places.places_by_key[API.scope]  # api left the catalog
 
     assert (
         await chat.conversations.notify(
@@ -570,8 +600,8 @@ async def test_what_it_queues_says_whether_it_is_a_message_and_its_task():
     """Messages go in first, then reasons about the tasks closest to Done. A coordinator's wake is held at its brief,
     so each one waits in its queue as it came."""
     chat = Chat()
-    await chat.conversations.message(WEB, "Ada", "Hello")
-    await chat.conversations.from_master(WEB, "Do this")
+    await chat.conversations.message(WEB, "Ada", "Hello", by="ann")
+    await chat.conversations.from_master(WEB, "Do this", person="ann")
     await chat.conversations.wake(WEB, "Task 44 waits on a prompt", 44)
     await chat.conversations.wake(
         WEB, "Look at the board", message=True

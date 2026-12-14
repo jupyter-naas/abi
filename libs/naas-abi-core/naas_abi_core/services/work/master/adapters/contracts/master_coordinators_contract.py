@@ -1,15 +1,23 @@
-"""Generic tests every MasterCoordinators adapter must pass. Provide a `coordinators` fixture: the organisation
-coordinator (on), the workspace acme's coordinator (on), and its projects web's (on) and api's (off), with nothing said
-yet."""
+"""Generic tests every MasterCoordinators adapter must pass. Provide a `coordinators` fixture: the person ann's
+organisation coordinator (on), her coordinator of the workspace acme (on), and of its projects web (on) and api (off),
+with nothing said yet. Another person (bob) has none of them."""
 
 import pytest
 
-from naas_abi_core.services.work.master.domain.models import InvalidRequest, MasterError
+from naas_abi_core.services.work.master.domain.models import (
+    InvalidRequest,
+    MasterError,
+    MasterSession,
+    person_key,
+)
+
+ANN = MasterSession(person_key("o1", "ann"), 4, "claude", live=True)
+BOB = MasterSession(person_key("o1", "bob"), 4, "claude", live=True)
 
 
 class MasterCoordinatorsContract:
     async def test_the_overview_has_every_coordinator(self, coordinators):
-        listed = {c["name"]: c for c in await coordinators.overview()}
+        listed = {c["name"]: c for c in await coordinators.overview("ann")}
 
         assert set(listed) == {"organisation", "workspace:acme", "acme/web", "acme/api"}
         assert listed["organisation"]["label"] == "Organisation coordinator"
@@ -26,7 +34,7 @@ class MasterCoordinatorsContract:
         )  # no coordinator's Master runs
 
     async def test_an_instruction_lands_in_its_chat_as_the_master_s(self, coordinators):
-        sent = await coordinators.send("web", "Hold task 44 until api lands.")
+        sent = await coordinators.send("web", "Hold task 44 until api lands.", ANN)
 
         assert sent["coordinator"] == "Coordinator · acme/web"
         entry = sent["entry"]
@@ -35,7 +43,7 @@ class MasterCoordinatorsContract:
             "the Master",
             "Hold task 44 until api lands.",
         )
-        chat = await coordinators.log("acme/web", None, 50)
+        chat = await coordinators.log("acme/web", None, 50, "ann")
         assert chat["coordinator"] == "Coordinator · acme/web"
         assert [e["id"] for e in chat["entries"]] == [entry["id"]] and chat[
             "more"
@@ -44,13 +52,15 @@ class MasterCoordinatorsContract:
     async def test_the_organisation_coordinator_is_found_as_organisation(
         self, coordinators
     ):
-        sent = await coordinators.send("organisation", "Tell acme to hold task 57.")
+        sent = await coordinators.send(
+            "organisation", "Tell acme to hold task 57.", ANN
+        )
 
         assert (
             sent["coordinator"] == "Organisation coordinator"
             and sent["entry"]["author"] == "the Master"
         )
-        chat = await coordinators.log("organisation", None, 50)
+        chat = await coordinators.log("organisation", None, 50, "ann")
         assert (chat["coordinator"], [e["id"] for e in chat["entries"]]) == (
             "Organisation coordinator",
             [sent["entry"]["id"]],
@@ -60,16 +70,34 @@ class MasterCoordinatorsContract:
         self, coordinators
     ):
         with pytest.raises(MasterError, match="off"):
-            await coordinators.send("api", "Hello")
+            await coordinators.send("api", "Hello", ANN)
 
-        assert (await coordinators.log("api", None, 50))["entries"] == []
+        assert (await coordinators.log("api", None, 50, "ann"))["entries"] == []
 
     async def test_an_unknown_coordinator_or_an_empty_instruction_is_invalid(
         self, coordinators
     ):
         with pytest.raises(InvalidRequest):
-            await coordinators.send("nowhere", "Hello")
+            await coordinators.send("nowhere", "Hello", ANN)
         with pytest.raises(InvalidRequest):
-            await coordinators.log("nowhere", None, 50)
+            await coordinators.log("nowhere", None, 50, "ann")
         with pytest.raises(InvalidRequest):
-            await coordinators.send("web", "  ")
+            await coordinators.send("web", "  ", ANN)
+
+    async def test_another_person_s_master_neither_sees_nor_writes_to_them(
+        self, coordinators
+    ):
+        """bob's chain is his own: none of ann's is on for him, and none of what ann's Master said is his to read."""
+        await coordinators.send("web", "Hold task 44.", ANN)
+
+        assert not any(c["enabled"] for c in await coordinators.overview("bob"))
+        with pytest.raises((InvalidRequest, MasterError)):
+            await coordinators.send("web", "Hello", BOB)
+        try:
+            theirs = (await coordinators.log("acme/web", None, 50, "bob"))["entries"]
+        except InvalidRequest:
+            theirs = []
+        assert theirs == []
+        assert (
+            len((await coordinators.log("acme/web", None, 50, "ann"))["entries"]) == 1
+        )

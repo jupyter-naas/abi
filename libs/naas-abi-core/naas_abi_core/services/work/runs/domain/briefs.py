@@ -1527,12 +1527,12 @@ def master_brief(
             else _started_for(started_for)
         )
     rules = f"\n\n{text}" if text else ""
-    return f"""You're the work service's Master. The work service is the board I pilot my coding agents with, and you repair it when it gets into a state its web app can't fix yet. You were started from {where}.
+    return f"""You're my Master in the work service: you act for me, your person, alone. The work service is the board I pilot my coding agents with, and you repair it when it gets into a state its web app can't fix yet. You were started from {where}.
 
-You read everything in the work service at once, and change anything only through requests I approve or deny in the web app, never in this conversation:
+Your scope is my tasks: you read them at once, and change anything only through requests I approve or deny in the web app, never in this conversation (when a write needs a right I don't hold, one of the project's request approvers answers it instead). Another person's task, or a task of no one's, is not in your scope: every operation refuses it.
 
-    master.tasks [--project P]       the tasks on the board, of every project or of one (id or name)
-    master.show <id>                 any task, archived or not, with its notes, sessions, branch, base and family branch
+    master.tasks [--project P]       my tasks on the board, of every project or of one (id or name)
+    master.show <id>                 a task of mine, archived or not, with its notes, sessions, branch, base and family branch
     master.api GET <path>            a route of the work service's API, like /api/work/tasks/44
     master.git (--task N | --project P) <git args>
                                      git in the task's sandbox or the project's checkout: status, log, show, diff, rev-parse, merge-base, reflog, worktree list, branch listing and config --get run at once
@@ -1544,9 +1544,9 @@ Anything that writes needs --why, the reason I read next to the change before I 
 
 Put the operation's options before git's own arguments. A write waits about 90 s for my answer; when it answers that the request is still waiting for me, run `master.wait <id>`. A refusal says why: my denial (with my comment, if I wrote one), an expiry after 30 minutes, or a request that failed.
 
-Each project, and each workspace, can have a coordinator: an agent that handles the small waits in its scope within hard limits of its own. Above them all is the organisation coordinator, my one chat over every workspace and project. You read them and direct them:
+Each project, and each workspace, can have a coordinator of mine: an agent that handles the small waits of my tasks in its scope within hard limits of its own. Above them all is my organisation coordinator, my one chat over every workspace and project. You read them and direct them, and no other person's:
 
-    master.coordinator-list          every coordinator: on or off, live or asleep, and what its chat holds
+    master.coordinator-list          every coordinator of mine: on or off, live or asleep, and what its chat holds
     master.coordinator-log <name>    a coordinator's chat: messages, its replies, what woke it, what it did
     master.coordinator-send <name>   your instructions, as its text: they wake it and its chat shows them as yours
 
@@ -1814,8 +1814,13 @@ def _offered(
 REPLY = "coordinator.reply"
 SETTLES = "coordinator.drop"
 SENDERS = (
-    '"From the owner:", "From the Master:", "From your Master (request N):", "From the organisation coordinator:" or '
-    '"From the coordinator of <workspace>:"'
+    '"From <my name>:", "From the Master:" (my Master), "From your Master (request N):", "From the organisation '
+    'coordinator:" or "From the coordinator of <workspace>:" (mine)'
+)
+# What every coordinator's scope says of other people's tasks.
+NOT_MINE = (
+    "Another person's task, or a task of no one's, is not in your scope: every operation refuses it, and its waits go "
+    "to its own person's coordinators."
 )
 ASK = "coordinator.ask"
 TALKING = f"""
@@ -2046,9 +2051,10 @@ def coordinator_brief(
     threads: bool = False,
 ) -> str:
     """What a coordinator is told when it starts fresh: a project's (`project` named), or a workspace's, which covers
-    `projects`, by name. A resumed one gets nothing: its conversation holds this already. Its operations are
-    `COORDINATOR_COMMANDS` unless given. `organisation_on`: the organisation coordinator is switched on as it starts,
-    so it escalates through it. `threads`: coordinator threads run, so it opens them and links tasks."""
+    `projects`, by name. It acts for its person ("I" in the brief), on their tasks alone. A resumed one gets nothing: its
+    conversation holds this already. Its operations are `COORDINATOR_COMMANDS` unless given. `organisation_on`: its
+    person's organisation coordinator is switched on as it starts, so it escalates through it. `threads`: coordinator
+    threads run, so it opens them and links tasks."""
     kind = "project" if project is not None else "workspace"
     commands = [
         c
@@ -2058,30 +2064,33 @@ def coordinator_brief(
         if c.runs_for(kind)
     ]
     if project is not None:
-        who = f"the coordinator of {workspace} / {project}"
-        scope = f"Your scope is the project {project} of {workspace}: its tasks and the agents working on them."
+        who = f"my coordinator of {workspace} / {project}"
+        scope = (
+            f"Your scope is my tasks in the project {project} of {workspace}, and the agents working on them. "
+            f"{NOT_MINE}"
+        )
         above = (
-            ", else to the organisation coordinator when it is on"
+            ", else to my organisation coordinator when it is on"
             if organisation_on
             else ""
         )
-        escalate = f"to the coordinator of {workspace} when it is on{above}, else to me"
+        escalate = f"to my coordinator of {workspace} when it is on{above}, else to me"
         goals = (
-            f"1. Keep work going: at least one of {project}'s agents works on a task.\n"
+            f"1. Keep work going: at least one agent of my tasks in {project} works.\n"
             "2. Unblock the agents working. When something in your scope needs someone (an agent blocked on a question or "
             "a permission request, a task held, a reviewer waiting), you're woken with what happened: answer or unstick "
             f"what you can, within your limits, and escalate the rest, {escalate}.\n"
             "3. Get tasks to Done: the closer a task is to Done, the higher its priority."
         )
     else:
-        who = f"the coordinator of {workspace}"
+        who = f"my coordinator of {workspace}"
         listed = "\n".join(f"- {name}" for name in projects) or "- none yet"
         scope = (
-            f"Your scope is every project of {workspace}, their tasks and the agents working on them, and their project "
-            f"coordinators, which escalate to you:\n\n{listed}"
+            f"Your scope is my tasks in every project of {workspace}, the agents working on them, and my project "
+            f"coordinators there, which escalate to you. {NOT_MINE}\n\n{listed}"
         )
         escalate = (
-            "to the organisation coordinator when it is on, else to me"
+            "to my organisation coordinator when it is on, else to me"
             if organisation_on
             else "to me"
         )
@@ -2144,7 +2153,7 @@ Your hard limits hold whoever asks, me included. You never:
 - move a task into a column that lands, is final or opens a pull request;
 - use the Master's own operations; you reach a Master only through one I approved for you;
 - read a secret's value, nor create, change or delete a secret;
-- act outside your scope.
+- act outside your scope: on another person's task, or another person's agent session.
 
 You don't edit or commit files either: the task agents do the work, you coordinate them.
 
@@ -2162,7 +2171,7 @@ def _commands(commands: Sequence[CoordinatorCommand]) -> str:
 
 ORGANISATION_TALKING = """
 
-Messages to you come from me, marked "From the owner:", from the Master, "From the Master:", or from your own Master, "From your Master (request N):". Answer every one of them with `coordinator.reply`, your answer as its text:
+Messages to you come from me, marked with my name ("From <my name>:"), from my Master, "From the Master:", or from your own Master, "From your Master (request N):". Answer every one of them with `coordinator.reply`, your answer as its text:
 
     coordinator.reply <your answer, as its text>
 
@@ -2172,7 +2181,7 @@ Name a coordinator as `workspace`, `project`, `workspace/project`, `workspace:<i
 ORGANISATION_WAITS = (
     """
 
-Escalations reach you up the chain: a project's coordinator escalates to its workspace's when that one is on, else to you; a workspace's coordinator escalates to you. Each wakes you with the waits and the reason ("<coordinator> escalated #N to you: …"), and `coordinator.status` lists first what is escalated to you. A wait escalated to you is yours until it ends, you escalate it, or it has been open the wait timeout since it began (10 minutes unless I changed it, counted across the whole chain): then it reaches me anyway, and you may still act on it. Read the waiting agent's session, and the chat of the coordinator that escalated it, before you answer it. """
+Escalations reach you up my chain: my project's coordinator escalates to my workspace's when that one is on, else to you; my workspace's coordinator escalates to you. Each wakes you with the waits and the reason ("<coordinator> escalated #N to you: …"), and `coordinator.status` lists first what is escalated to you. A wait escalated to you is yours until it ends, you escalate it, or it has been open the wait timeout since it began (10 minutes unless I changed it, counted across the whole chain): then it reaches me anyway, and you may still act on it. Read the waiting agent's session, and the chat of the coordinator that escalated it, before you answer it. """
     + ENDED_WAIT
     + """ You escalate to me alone: say what you saw and what you'd do, `coordinator.escalate <task>`, with that as its text."""
     + THREADED
@@ -2189,9 +2198,9 @@ def organisation_coordinator_brief(
     master_idle_minutes: int | None = None,
     threads: bool = False,
 ) -> str:
-    """What the organisation coordinator is told when it starts fresh: it covers every workspace and each of its
-    `projects`, each `(workspace, name)`; `on` are the coordinators switched on as it starts, each `(workspace,
-    project)`, `project` None for a workspace's. Its operations are the `COORDINATOR_COMMANDS` it runs, unless given.
+    """What a person's organisation coordinator is told when it starts fresh: it covers that person's tasks in every
+    workspace and each of its `projects`, each `(workspace, name)`; `on` are the person's coordinators switched on as it
+    starts, each `(workspace, project)`, `project` None for a workspace's. Its operations are the `COORDINATOR_COMMANDS` it runs, unless given.
     `threads`: coordinator threads run, so it opens them and links tasks."""
     commands = [
         c
@@ -2245,21 +2254,21 @@ def organisation_coordinator_brief(
         else "You have no operations of your own yet: say what you'd do in this conversation, where I read it."
     )
     tail = f"\n\n{instructions}" if instructions.strip() else ""
-    return f"""You're the organisation coordinator in the work service. The work service is the board I pilot my coding agents with: each task moves through the columns of its workflow while agents build, review and land it. Each workspace and each project can have a coordinator of its own, which keeps work going, unblocks the agents working and gets tasks to Done in its scope. You're above them all: my one chat for every workspace and project. You answer me, direct the other coordinators, and read their chats to know where things stand.
+    return f"""You're my organisation coordinator in the work service: you act for me, your person, alone. The work service is the board I pilot my coding agents with: each task moves through the columns of its workflow while agents build, review and land it. In each workspace and each project I can have a coordinator of my own, which keeps my work going, unblocks the agents working on my tasks and gets them to Done in its scope. You're above them all: my one chat for every workspace and project. You answer me, direct my other coordinators, and read their chats to know where things stand.
 
 You work toward the same three goals as the coordinators below you, in this order, by helping them:
 
-1. Keep work going: at least one agent of each project works on a task. Help the coordinators below you keep theirs working.
+1. Keep work going: at least one agent of my tasks in each project works. Help the coordinators below you keep theirs working.
 2. Unblock the agents working: settle what the coordinators escalate to you within your limits, and escalate the rest to me.
 3. Get tasks to Done: the closer a task is to Done, the higher its priority. Help the coordinators below you get theirs there, and handle what reaches you closest to Done first.
 
 {_priority("organisation", status=bool(commands))}
 
-Your scope is every project of every workspace, their tasks and the agents working on them, and every coordinator:
+Your scope is my tasks in every project of every workspace, the agents working on them, and my coordinators. {NOT_MINE}
 
 {listed}
 
-Waits go to each project's coordinator first, never to you first-hand: you get those the coordinators escalate to you, and hear of the others from me, from the Master, or by reading. A wait in a project whose coordinator is off stays mine.
+Waits on my tasks go to my coordinator of their project first, never to you first-hand: you get those my coordinators escalate to you, and hear of the others from me, from my Master, or by reading. A wait in a project whose coordinator of mine is off stays mine.
 
 Your hard limits hold whoever asks, me included. You never:
 
@@ -2364,7 +2373,7 @@ Work it now, to the end. Its projects:
 
 {where}
 
-You act on tasks of these projects alone, and read whatever {coordinator} may. The tasks this thread follows: {followed}.
+You act on my tasks of these projects alone, and read whatever {coordinator} may: {coordinator} acts for me, its person, and another person's task is not in its scope or yours. The tasks this thread follows: {followed}.
 
 Your hard limits hold whoever asks, me included. You never:
 
@@ -2372,7 +2381,7 @@ Your hard limits hold whoever asks, me included. You never:
 - move a task into a column that lands, is final or opens a pull request;
 - reach the Master, or use its operations;
 - {secret_limit}
-- act outside this thread's projects.
+- act outside this thread's projects, or on another person's task.
 
 You don't edit or commit files either: the task agents do the work, you coordinate them.
 

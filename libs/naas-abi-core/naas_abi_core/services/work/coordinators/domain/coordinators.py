@@ -1,8 +1,9 @@
 """Coordinators' settings, and starting, waking and stopping them, on the Master's rules.
 
-Each project and each workspace has its own coordinator, off until switched on, and above them all is the organisation
-coordinator, off until switched on too. One `Coordinators` serves one organisation: no coordinator spans
-organisations. `wake(key, reason)` starts one that isn't live: it resumes its last agent session when there is one with
+Each person has a chain of their own: a coordinator of each project, of each workspace and of the organisation, each off
+until that person switches it on, and each following that person's tasks alone. Only its person switches it, and the
+switch-on records their consent that it acts for them (`CoordinatorConfig.consent`); a switch-off revokes it. One
+`Coordinators` serves one organisation: no coordinator spans organisations. `wake(key, reason)` starts one that isn't live: it resumes its last agent session when there is one with
 the same provider, else it starts fresh and gets its brief as its first prompt. The reason (what woke it) waits in its
 queue and goes in as a prompt once its agent's turn ended, one at a time: a coordinator starting, or working on its
 brief or on the last reason, gets the next once its turn ended again. The next is a message first, then the reason about
@@ -27,6 +28,7 @@ import time
 import uuid
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from typing import Any
 
 from naas_abi_core.services.work.coordinators.domain.models import (
@@ -34,6 +36,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     MAX_OPEN_THREADS_SETTING,
     MAX_REASON,
     ChatKey,
+    Consent,
     CoordinatorConfig,
     CoordinatorKey,
     CoordinatorLaunch,
@@ -45,6 +48,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     InvalidRequest,
     Kind,
     NotDelivered,
+    OutOfScope,
     Place,
     Reason,
     Recipe,
@@ -53,6 +57,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     StartRefused,
     ThreadLaunch,
     ThreadRun,
+    organisation_key,
     project_key,
     workspace_key,
 )
@@ -75,6 +80,8 @@ from naas_abi_core.services.work.coordinators.progress_ports import TaskProgress
 log = logging.getLogger(__name__)
 
 OFF = "Its coordinator is off: switch it on first."
+NOT_YOURS = "Only its person switches a coordinator on or off, or sets its profile."
+ANYONE = "anyone"  # a person in a key that only names a place, which is the same for everyone
 CUT = "Its start was cut by a restart of the work service, and could not be asked again: it starts again when next woken."
 NO_THREAD = "There is no thread {thread}."
 NOT_OPEN = "Thread {thread} is {status}: write in it to open it again."
@@ -152,9 +159,13 @@ class Coordinators:
         self._switch_listeners: list[Callable[[CoordinatorKey, bool], None]] = []
 
     @property
-    def organisation(self) -> CoordinatorKey:
-        """The organisation coordinator's key: the organisation these coordinators are in."""
-        return self._places.organisation
+    def organisation_id(self) -> str:
+        """The organisation these coordinators are in."""
+        return self._places.organisation_id
+
+    def organisation(self, person: str) -> CoordinatorKey:
+        """The person's organisation coordinator: the top of their chain."""
+        return organisation_key(self._places.organisation_id, person)
 
     def on_switch(self, listener: Callable[[CoordinatorKey, bool], None]) -> None:
         """Hears a coordinator switched on (True) or off (False) as it happens, only when its switch changed: a quiet
@@ -162,7 +173,7 @@ class Coordinators:
         self._switch_listeners.append(listener)
 
     async def switched_on(self) -> set[CoordinatorKey]:
-        """The coordinators switched on, from their settings alone: lighter than `states`."""
+        """The coordinators switched on, every person's, from their settings alone: lighter than `states`."""
         return {config.key for config in await self._store.configs() if config.enabled}
 
     def on_change(self, listener: Callable[[], None]) -> None:
@@ -220,6 +231,17 @@ class Coordinators:
             raise InvalidRequest(
                 f"The quiet time is a whole number of minutes, from 0 (never) to {MAX_MINUTES}."
             )
+        home = settings.home_project
+        if home is not None:
+            if isinstance(home, bool) or not isinstance(home, int):
+                raise InvalidRequest("The home project is a project's number.")
+            try:
+                # A place is the same for every person: any key of it names it.
+                await self._places.place(project_key(home, ANYONE))
+            except LookupError:
+                raise InvalidRequest(
+                    f"There is no project {home} in this organisation to be its coordinators' home."
+                ) from None
         settings = replace(
             settings,
             project_recipe=await self._models.check_recipe(settings.project_recipe),
@@ -242,10 +264,20 @@ class Coordinators:
         self._changed()
         return settings
 
-    async def configure(self, config: CoordinatorConfig) -> CoordinatorState:
-        """A coordinator's switch and recipe (None: the default of its kind). Switching it off stops it and drops what
-        woke it. Raises InvalidRequest or CoordinatorNotFound."""
+    async def configure(self, config: CoordinatorConfig, by: str) -> CoordinatorState:
+        """A coordinator's switch and recipe (None: the default of its kind), set by `by`, who must be its person.
+        Switching it on records their consent (who, when) that it acts for them; switching it off revokes it (none
+        kept), stops it and drops what woke it. Raises OutOfScope (another person's), InvalidRequest or
+        CoordinatorNotFound."""
         key = config.key
+        if by != key.person:
+            raise OutOfScope(NOT_YOURS)
+        config = replace(
+            config,
+            consent=Consent(by, datetime.fromtimestamp(self._clock(), UTC))
+            if config.enabled
+            else None,
+        )
         try:
             await self._place(key)
         except CoordinatorNotFound:
@@ -268,6 +300,9 @@ class Coordinators:
                     raise SettingsChanged(
                         f"{key} changed since you read it: read it again."
                     )
+                if config.enabled and was.enabled and was.consent is not None:
+                    # Still on: the consent stands as it was given.
+                    config = replace(config, consent=was.consent)
                 await self._store.save_config(config, if_version=was.version)
                 before = was
                 runtime.error = runtime.stop_error = (
@@ -358,8 +393,25 @@ class Coordinators:
                 )
         return runs
 
-    async def states(self) -> list[CoordinatorState]:
-        """The organisation coordinator, every workspace's coordinator, then every project's."""
+    async def states(self, person: str) -> list[CoordinatorState]:
+        """The person's chain: their organisation coordinator, every workspace's coordinator, then every project's."""
+        return await self._states(await self._places.places(person))
+
+    async def every_state(self) -> list[CoordinatorState]:
+        """Every person's coordinators that were ever set or started, by key: what routing reads. One never set is off,
+        and holds nothing."""
+        known = {c.key for c in await self._store.configs()} | {
+            s.key for s in await self._sessions.all()
+        }
+        places = []
+        for key in sorted(known):
+            try:
+                places.append(await self._places.place(key))
+            except LookupError:
+                continue  # its project or workspace is gone
+        return await self._states(places)
+
+    async def _states(self, places: list[Place]) -> list[CoordinatorState]:
         settings = await self._store.settings()
         configs = {c.key: c for c in await self._store.configs()}
         # The main sessions alone: a thread's agent is no state of its coordinator's.
@@ -375,7 +427,7 @@ class Coordinators:
                 sessions.get(place.key),
                 queued.get(place.key, 0),
             )
-            for place in await self._places.places()
+            for place in places
         ]
 
     def _state(
@@ -513,7 +565,7 @@ class Coordinators:
         await self._retire(ChatKey(key, thread_id))
 
     async def stop(self, key: CoordinatorKey) -> CoordinatorState:
-        """The owner's Stop: a live coordinator stops now, whatever it was doing, and sleeps until something wakes it
+        """Its person's Stop: a live coordinator stops now, whatever it was doing, and sleeps until something wakes it
         again, when it resumes its conversation. What woke it and hasn't gone in yet waits for that start. One still
         starting is refused (StartRefused): stop it once it runs. Stopping one that doesn't run changes nothing. When the
         service doesn't answer, it is saved as stopped, its state's `error` says its session may still be open (marked
@@ -533,7 +585,7 @@ class Coordinators:
                 await self._stop(chat, runtime)
             except StartRefused as refused:
                 # Saved as stopped already, but the service didn't answer: its state says so, as every other stop's does,
-                # until a start goes through, and the owner hears why. No failed start: what it holds stays with it.
+                # until a start goes through, and its person hears why. No failed start: what it holds stays with it.
                 runtime.stop_error = str(refused)
                 self._changed()
                 raise
@@ -597,8 +649,11 @@ class Coordinators:
         elif key.kind is Kind.ORGANISATION:
             on = await self._switched_on(place) if resume is None else ()
         elif resume is None:
-            # A fresh project's or workspace's coordinator is told whether it escalates through the organisation's.
-            organisation_on = (await self._store.config(self.organisation)).enabled
+            # A fresh project's or workspace's coordinator is told whether it escalates through its person's
+            # organisation coordinator.
+            organisation_on = (
+                await self._store.config(self.organisation(key.person))
+            ).enabled
         return CoordinatorLaunch(
             run_id,
             place,
@@ -615,19 +670,20 @@ class Coordinators:
     async def _switched_on(
         self, organisation: Place
     ) -> tuple[tuple[str, str | None], ...]:
-        """The workspaces' and projects' coordinators switched on, each `(workspace, project)` by name (`project` None for
-        a workspace's), from the organisation's place: what its brief names."""
+        """Its person's workspaces' and projects' coordinators switched on, each `(workspace, project)` by name (`project`
+        None for a workspace's), from the organisation's place: what its brief names."""
         enabled = {c.key for c in await self._store.configs() if c.enabled}
+        person = organisation.person
         return (
             *(
                 (w.name, None)
                 for w in organisation.workspaces
-                if workspace_key(w.id) in enabled
+                if workspace_key(w.id, person) in enabled
             ),
             *(
                 (p.workspace, p.name)
                 for p in organisation.projects
-                if project_key(p.id) in enabled
+                if project_key(p.id, person) in enabled
             ),
         )
 
@@ -1015,6 +1071,10 @@ class Coordinators:
             raise CoordinatorNotFound(
                 f"There is no {key.kind.value} {key.id}."
             ) from None
+
+    async def home_project(self) -> int | None:
+        """Where the organisation's coordinators run: Settings → Coordinators' home project, None until chosen."""
+        return (await self._store.settings()).home_project
 
     @staticmethod
     def _recipe(config: CoordinatorConfig, settings: CoordinatorSettings) -> Recipe:

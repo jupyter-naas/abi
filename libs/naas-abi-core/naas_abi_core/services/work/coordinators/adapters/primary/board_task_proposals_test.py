@@ -15,10 +15,20 @@ from naas_abi_core.services.work.coordinators.domain.proposals_test import (
 pytestmark = pytest.mark.anyio
 
 
-def drafted(desk: Desk) -> ProposedTask:
+def drafted(desk: Desk, session_id: str = "session-ann") -> ProposedTask:
     return ProposedTask(
-        3, desk.origin, f"#{desk.origin}'s Builder agent", "Flaky upload test", "Why"
+        3,
+        desk.origin,
+        f"#{desk.origin}'s Builder agent",
+        "Flaky upload test",
+        "Why",
+        session_id,
     )
+
+
+async def owners(session_id: str) -> str | None:
+    """Each test session's owner: session-ann is ann's; any other, no one's."""
+    return {"session-ann": "ann", "session-bob": "bob"}.get(session_id)
 
 
 async def test_it_is_the_board_s_port():
@@ -27,7 +37,7 @@ async def test_it_is_the_board_s_port():
 
 async def test_a_proposal_for_a_coordinator_that_is_on_is_kept_and_handed_over():
     desk = Desk()
-    proposals = BoardTaskProposals(desk.proposals)
+    proposals = BoardTaskProposals(desk.proposals, owners)
 
     number = await proposals.propose(drafted(desk))
 
@@ -40,13 +50,15 @@ async def test_a_proposal_for_a_coordinator_that_is_on_is_kept_and_handed_over()
 async def test_none_for_a_coordinator_that_is_off():
     desk = Desk(CoordinatorConfig(WEB, enabled=False))
 
-    assert await BoardTaskProposals(desk.proposals).propose(drafted(desk)) is None
+    assert (
+        await BoardTaskProposals(desk.proposals, owners).propose(drafted(desk)) is None
+    )
 
 
 async def test_one_filed_at_once_says_so():
     desk = Desk()
     refusing(desk)
-    proposals = BoardTaskProposals(desk.proposals)
+    proposals = BoardTaskProposals(desk.proposals, owners)
 
     filed = await proposals.hand_over(await proposals.propose(drafted(desk)))
 
@@ -60,7 +72,7 @@ async def test_one_dropped_at_once_says_so_with_no_task():
     desk = Desk()
     refusing(desk)
     desk.tasks.incoming = None
-    proposals = BoardTaskProposals(desk.proposals)
+    proposals = BoardTaskProposals(desk.proposals, owners)
 
     dropped = await proposals.hand_over(await proposals.propose(drafted(desk)))
 
@@ -68,3 +80,26 @@ async def test_one_dropped_at_once_says_so_with_no_task():
     assert dropped.why.endswith(
         "and it can't be filed (Standard has no Incoming column)"
     )
+
+
+async def test_a_proposal_goes_to_the_coordinator_of_its_session_s_owner():
+    desk = Desk()
+    proposals = BoardTaskProposals(desk.proposals, owners)
+
+    number = await proposals.propose(drafted(desk))
+
+    assert (await desk.store.get(number)).person == "ann"
+    assert [p.id for p in await desk.store.open(WEB)] == [number]
+    await desk.coordinators.close()
+
+
+async def test_a_proposal_whose_session_owner_s_coordinator_is_off_or_unknown_is_filed_as_before():
+    """bob's coordinator of the project was never switched on; a session no one owns has no coordinator."""
+    desk = Desk()
+    proposals = BoardTaskProposals(desk.proposals, owners)
+
+    assert await proposals.propose(drafted(desk, "session-bob")) is None
+    assert await proposals.propose(drafted(desk, "session-gone")) is None
+    assert await BoardTaskProposals(desk.proposals).propose(drafted(desk)) is None
+    assert await desk.store.open() == []
+    await desk.coordinators.close()

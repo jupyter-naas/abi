@@ -18,8 +18,8 @@ from naas_abi_core.services.work.coordinators.domain.request_models import (
 )
 
 T0 = datetime(2026, 11, 16, 9, 0, tzinfo=UTC)
-API = project_key(3)
-GLOBEX = workspace_key("3")
+API = project_key(3, "ann")
+GLOBEX = workspace_key("3", "ann")
 ADA = Actor("user:ada", "Ada")
 STEPS = (Step(StepKind.LANDING_OFF), Step(StepKind.MOVE, "done", "Done"))
 
@@ -100,10 +100,10 @@ class CoordinatorRequestsContract:
         assert await store.open(API) == [first, second]
         assert await store.open(GLOBEX) == [other]
         assert await store.open() == [first, other, second]
-        assert await store.open_counts([API, GLOBEX, project_key(9)]) == {
+        assert await store.open_counts([API, GLOBEX, project_key(9, "ann")]) == {
             API: 2,
             GLOBEX: 1,
-            project_key(9): 0,
+            project_key(9, "ann"): 0,
         }
         assert await store.open_counts([]) == {}
 

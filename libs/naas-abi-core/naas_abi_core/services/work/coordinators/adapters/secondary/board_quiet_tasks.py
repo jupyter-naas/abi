@@ -59,6 +59,7 @@ class BoardQuietTasks:
                     hold_reason(task, workflow),
                     task.id in waiting,
                     bool(task.agents),
+                    task.owner_id,
                 )
             )
         return found

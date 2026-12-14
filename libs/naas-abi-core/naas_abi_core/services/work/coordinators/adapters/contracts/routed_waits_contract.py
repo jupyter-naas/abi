@@ -9,8 +9,8 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     workspace_key,
 )
 
-WEB = project_key(3)
-ACME = workspace_key("w1")
+WEB = project_key(3, "ann")
+ACME = workspace_key("w1", "ann")
 T0 = datetime(2026, 11, 13, 9, 0, tzinfo=UTC)
 
 

@@ -9,16 +9,16 @@ from naas_abi_core.services.work.master.domain.models import (
     MasterKey,
     MasterKind,
     MasterSession,
-    owner_key,
+    person_key,
 )
 
-OWNER = owner_key("o1")
+OWNER = person_key("o1", "ann")
 MASTER = MasterSession(
     OWNER, 3, "claude", "opus", "high", session_id="session-9", live=True, run_id="r9"
 )
-ACME = MasterKey(MasterKind.WORKSPACE, "w1")
-WEB = MasterKey(MasterKind.PROJECT, 3)
-ORG = MasterKey(MasterKind.ORGANISATION, "o1")
+ACME = MasterKey(MasterKind.WORKSPACE, "w1", "ann")
+WEB = MasterKey(MasterKind.PROJECT, 3, "ann")
+ORG = MasterKey(MasterKind.ORGANISATION, "o1", "ann")
 T0 = datetime(2026, 11, 17, 9, 0, tzinfo=UTC)
 FOR_ACME = MasterSession(
     ACME,

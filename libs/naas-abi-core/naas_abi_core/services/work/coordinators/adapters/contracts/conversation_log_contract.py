@@ -17,9 +17,9 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     workspace_key,
 )
 
-WEB = project_key(3)
-ACME = workspace_key("3")
-ORG = organisation_key("o1")
+WEB = project_key(3, "ann")
+ACME = workspace_key("3", "ann")
+ORG = organisation_key("o1", "ann")
 AT = datetime(2026, 11, 11, 9, 30, tzinfo=UTC)
 
 
@@ -291,7 +291,7 @@ class ConversationLogContract:
         await log.add(entry(EntryKind.ACTION))
         await log.add(entry(EntryKind.REPLY, key=ACME))
         await log.mark_read(WEB, reply.id)
-        nobody = project_key(99)
+        nobody = project_key(99, "ann")
 
         tallies = await log.tallies([WEB, ACME, nobody])
 

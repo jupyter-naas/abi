@@ -13,5 +13,5 @@ class QuietTasks(Protocol):
 
     async def tasks(self, project_ids: Iterable[int]) -> dict[int, list[QuietTask]]:
         """Each project's tasks on the board (archived ones aren't), in the board's order: column by column, and in each
-        column the order the owner gave them, by project id. A project without tasks is left out."""
+        column the order people gave them, by project id. Each holds its owner (`owner_id`). A project without tasks is left out."""
         ...

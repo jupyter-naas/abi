@@ -12,9 +12,9 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     workspace_key,
 )
 
-WEB = project_key(3)
-ACME = workspace_key("w1")
-ORG = organisation_key("o1")
+WEB = project_key(3, "ann")
+ACME = workspace_key("w1", "ann")
+ORG = organisation_key("o1", "ann")
 
 
 class CoordinatorSettingsContract:
@@ -85,10 +85,10 @@ class CoordinatorSettingsContract:
         assert await store.configs() == [off]
 
     async def test_a_project_and_a_workspace_of_the_same_id_are_two(self, store):
-        await store.save_config(CoordinatorConfig(workspace_key("3"), True))
+        await store.save_config(CoordinatorConfig(workspace_key("3", "ann"), True))
 
         assert (await store.config(WEB)).enabled is False
-        assert (await store.config(workspace_key("3"))).enabled is True
+        assert (await store.config(workspace_key("3", "ann"))).enabled is True
 
     async def test_a_save_on_a_version_is_refused_once_another_save_came_first(
         self, store

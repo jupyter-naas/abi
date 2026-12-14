@@ -1,9 +1,13 @@
-"""What `master.*` does for the Masters, and the owner's answers to their requests.
+"""What `master.*` does for the Masters, and the answers to their requests.
 
-Only a live Master's own agent session gets an answer: the owner's Master's, or a coordinator's, and each request records
-which Master asked. A Master waits on its own requests only, and a coordinator's Master ends with `finish`, which hands
-its coordinator its outcome. Reads run at once. Every write is a request: it waits for an admin to approve or deny it in
-the web app, and runs only once approved. The Master's side waits about 90 s for the answer, then hands back the
+Only a live Master's own agent session gets an answer: a person's own Master's, or a coordinator's, and each request
+records which Master asked. Each Master acts for one person (its key's), on that person's tasks alone: `tasks` lists
+theirs, and `show`, `git` on a task and an `api` path that names a task refuse another person's task, or a task of no
+one's, as not in its scope; its `coordinator` list, log and send reach that person's coordinators alone. A Master
+waits on its own requests only, and a coordinator's Master ends with `finish`, which hands its coordinator its outcome.
+Reads run at once. Every write is a request: it waits for its person to approve or deny it in the web app (or one of
+the project's request approvers, when a step needs a right its person doesn't hold: `work.approvers`), and runs only
+once approved, as its approver. The Master's side waits about 90 s for the answer, then hands back the
 request's id to wait again; a request nobody answered expires after 30 min.
 
 One write needs no approval: the Master's instructions to a coordinator (`master.coordinator-send`), since a coordinator
@@ -19,12 +23,18 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from naas_abi_core.services.work.actor import Actor
+from naas_abi_core.services.work.approvers import (
+    Approvers,
+    RequestApprovers,
+    approvers_of,
+)
 from naas_abi_core.services.work.master.domain.agent import MasterAgent
 from naas_abi_core.services.work.master.domain.fitting import encoded_size, fit_text
 from naas_abi_core.services.work.master.domain.git_policy import (
@@ -49,6 +59,7 @@ from naas_abi_core.services.work.master.domain.models import (
     MasterRequest,
     MasterSession,
     NotMaster,
+    NotMine,
     Outcome,
     Place,
     RequestChanged,
@@ -83,6 +94,10 @@ OUTPUT = 300_000
 EXPIRE_EVERY = 30.0
 POLL = 2.0
 STOPPED = "The work service stopped while this request ran: check what it did before asking again."
+NOT_THEIRS = "Task {task} is not your person's task: it is not in its scope."
+# An API path that names a task: the Master reaches it only for its person's task.
+TASK_PATH = re.compile(r"^/api/(?:work/)?tasks/(\d+)(?:[/?]|$)")
+BOARD_PATH = re.compile(r"^/api/(?:work/)?board/?(?:\?|$)")
 
 
 def _cut(text: str, budget: int = OUTPUT) -> str:
@@ -148,11 +163,13 @@ class Master:
         agents: MasterAgent | None = None,
         poll: float = POLL,
         lease: timedelta = RUN_LEASE,
+        approvers: RequestApprovers | None = None,
     ) -> None:
         """`wait` is how long a write waits for an admin's answer before handing back its id. `coordinators`: what
         `master.coordinator-*` reaches (none: it is refused). `agents`: the Masters' lives, which `finish` ends (none: it
         is refused). `poll`: how often a wait reads its request again, for an answer another process gave. `lease`: how long this
-        process holds a request it runs; it renews the hold every quarter of it."""
+        process holds a request it runs; it renews the hold every quarter of it. `approvers`: the rights a request needs;
+        without them, its Master's person alone answers a request."""
         self._sessions = sessions
         self._requests = requests
         self._api = api
@@ -164,6 +181,7 @@ class Master:
         self._agents = agents
         self._poll = poll
         self._lease = lease
+        self._approvers = approvers
         self._answered: dict[int, asyncio.Event] = {}
         self._closing = False
         self._listeners: list[Callable[[], None]] = []
@@ -181,16 +199,17 @@ class Master:
         asker = await self._gate(session_id)
         match op:
             case "tasks":
+                person = asker.key.person
                 return _fitted_tasks(
-                    await self._board.tasks(_optional(args, "project"))
+                    [
+                        task
+                        for task in await self._board.tasks(_optional(args, "project"))
+                        if task.get("owner_id") == person
+                    ]
                 )
             case "show":
-                return _fitted(
-                    "task",
-                    await self._board.show(
-                        _number(args, "id", "show takes a task number")
-                    ),
-                )
+                task_id = _number(args, "id", "show takes a task number")
+                return _fitted("task", await self._own_task(task_id, asker))
             case "api":
                 return await self._api_call(args, asker)
             case "git":
@@ -226,13 +245,15 @@ class Master:
     async def _coordinator(
         self, args: dict[str, Any], asker: MasterSession
     ) -> dict[str, Any]:
-        """Reads every coordinator and its chat; `send` gives one instructions, at once, with no request, marked as from
-        whichever Master sent them (`asker`): a coordinator's Master's reach its own coordinator as its Master's."""
+        """Reads every coordinator of its person and its chat; `send` gives one instructions, at once, with no request,
+        marked as from whichever Master sent them (`asker`): a coordinator's Master's reach its own coordinator as its
+        Master's. Another person's coordinators are out of its reach."""
         if self._coordinators is None:
             raise InvalidRequest(NO_COORDINATORS)
+        person = asker.key.person
         action = args.get("action")
         if action == "list":
-            return {"coordinators": await self._coordinators.overview()}
+            return {"coordinators": await self._coordinators.overview(person)}
         if action not in ("log", "send"):
             raise InvalidRequest(f"coordinator takes {COORDINATOR_ACTIONS}.")
         target = args.get("target")
@@ -244,7 +265,7 @@ class Master:
             text = args.get("text")
             if not isinstance(text, str):
                 raise InvalidRequest("send takes the instructions as its text.")
-            sent = await self._coordinators.send(target, text, asker)
+            sent = await self._coordinators.send(target, text, asker)  # its person's
             log.info("the Master wrote to %s", sent["coordinator"])
             return {"sent": sent}
         before = args.get("before")
@@ -257,15 +278,19 @@ class Master:
             or not 1 <= limit <= 200
         ):
             raise InvalidRequest("limit takes 1 to 200 entries.")
-        return {"log": _fitted_log(await self._coordinators.log(target, before, limit))}
+        return {
+            "log": _fitted_log(
+                await self._coordinators.log(target, before, limit, person)
+            )
+        }
 
     async def _gate(self, session_id: str) -> MasterSession:
-        """The live Master whose own agent session asks: the owner's, or a coordinator's."""
+        """The live Master whose own agent session asks: a person's own, or a coordinator's."""
         sessions = [session for session in await self._sessions.all() if session.live]
         if not sessions:
             raise NotMaster(
-                "No Master is running: `master.*` answers a Master's own agent session only, while it runs. An admin "
-                "starts the owner's Master from the web app."
+                "No Master is running: `master.*` answers a Master's own agent session only, while it runs. A person "
+                "starts their own Master from the web app."
             )
         for session in sessions:
             if session.session_id is not None and session.session_id == session_id:
@@ -284,8 +309,12 @@ class Master:
                 "api takes a method and a path, like `master.api GET /api/work/board`."
             )
         method, path = check_route(method, path)
+        if (named := TASK_PATH.match(path)) is not None:
+            await self._own_task(int(named.group(1)), asker)
         if method == "GET":
             reply = await self._api.call(method, path)
+            if BOARD_PATH.match(path) and reply.status == 200:
+                reply = replace(reply, body=_their_board(reply.body, asker.key.person))
             fitted = _fitted("body", reply.body)
             return {
                 "reply": {
@@ -320,7 +349,7 @@ class Master:
         argv = args.get("argv")
         if not isinstance(argv, list) or (why := refusal(argv)):
             raise InvalidRequest(why or "git takes its arguments as a list.")
-        place = await self._place(args)
+        place = await self._place(args, asker)
         if is_read(argv):
             read = read_argv(argv)
             result = await self._git.run(
@@ -337,16 +366,25 @@ class Master:
             )
         return await self._ask(GitAction(place, tuple(argv)), why, asker)
 
-    async def _place(self, args: dict[str, Any]) -> Place:
+    async def _own_task(self, task_id: int, asker: MasterSession) -> dict[str, Any]:
+        """The task whole, when it is the asking Master's person's. Raises NotMine, not in its scope, for another
+        person's task or a task of no one's."""
+        whole = await self._board.show(task_id)
+        task = _task_of(whole)
+        if task.get("owner_id") != asker.key.person:
+            raise NotMine(NOT_THEIRS.format(task=task_id))
+        return whole
+
+    async def _place(self, args: dict[str, Any], asker: MasterSession) -> Place:
         task, project = args.get("task"), args.get("project")
         if (task is None) == (project is None):
             raise InvalidRequest(
                 "Say where git runs: a task (its sandbox) or a project, by its id or name (its checkout)."
             )
         if task is not None:
-            return await self._board.task_place(
-                _number(args, "task", "task takes a task number")
-            )
+            task_id = _number(args, "task", "task takes a task number")
+            await self._own_task(task_id, asker)
+            return await self._board.task_place(task_id)
         if not isinstance(project, str | int) or isinstance(project, bool):
             raise InvalidRequest("project takes a project's id or name.")
         return await self._board.project_place(str(project))
@@ -402,7 +440,37 @@ class Master:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(event.wait(), min(remaining, self._poll))
 
-    # The owner's side
+    # The answering side: its person, or a request approver
+
+    async def approvers(self, request: MasterRequest) -> Approvers:
+        """Who may answer the request: its Master's person, and the project's request approvers when the write needs a
+        right that person doesn't hold. Without `approvers`, its person alone."""
+        person = request.master.person
+        if self._approvers is None:
+            return Approvers(person)
+        return await approvers_of(
+            self._approvers, person, await self._project_of(request), (_step(request),)
+        )
+
+    async def _project_of(self, request: MasterRequest) -> int | None:
+        """The project a write is on: its git place's, the task its API path names, else none (the organisation)."""
+        match request.action:
+            case GitAction(place, _):
+                return place.project_id
+            case ApiAction(_, path, _) if (named := TASK_PATH.match(path)) is not None:
+                try:
+                    whole = await self._board.show(int(named.group(1)))
+                except MasterError:
+                    return None
+                task = _task_of(whole)
+                project = task.get("project_id")
+                return project if isinstance(project, int) else None
+        return None
+
+    async def _may(self, request: MasterRequest, by: Actor, approve: bool) -> None:
+        why = (await self.approvers(request)).refusal(request.id, by.id, approve)
+        if why is not None:
+            raise InvalidRequest(why)
 
     async def pending(self) -> list[MasterRequest]:
         await self.expire_due()
@@ -426,10 +494,11 @@ class Master:
         return await self._expire_if_due(await self._get(request_id))
 
     async def approve(
-        self, request_id: int, comment: str | None = None, by: Actor | None = None
+        self, request_id: int, comment: str | None = None, *, by: Actor
     ) -> MasterRequest:
         """Runs the request, an `api` call as `by` who approves it, and records what it did and who approved it.
-        Raises InvalidRequest once it was answered or expired."""
+        Raises InvalidRequest when `by` may not approve it (`approvers`), or once it was answered or expired."""
+        await self._may(await self._get(request_id), by, approve=True)
         request = await self._decide(request_id, RequestState.APPROVED, comment, by)
         request, outcome = await self._run_held(request, by)
         request = await self._save_outcome(request, outcome)
@@ -442,9 +511,11 @@ class Master:
         return request
 
     async def deny(
-        self, request_id: int, comment: str | None = None, by: Actor | None = None
+        self, request_id: int, comment: str | None = None, *, by: Actor
     ) -> MasterRequest:
-        """`by`: who denied it."""
+        """`by`: who denied it: its person, or an approver who could approve it. Raises InvalidRequest when they may
+        not."""
+        await self._may(await self._get(request_id), by, approve=False)
         request = await self._decide(request_id, RequestState.DENIED, comment, by)
         self._settle(request.id)
         return request
@@ -647,6 +718,62 @@ class Master:
     def _changed(self) -> None:
         for listener in self._listeners:
             listener()
+
+
+def _step(request: MasterRequest) -> str:
+    """The write as the approvers are asked about it: `api:<METHOD> <path>` or `git:<command>`."""
+    match request.action:
+        case ApiAction(method, path, _):
+            return f"api:{method} {path.partition('?')[0]}"
+        case GitAction(_, argv):
+            return f"git:{argv[0] if argv else ''}"
+    return request.kind.value
+
+
+def _their_board(body: Any, person: str) -> Any:
+    """The board as one person's Master reads it: their tasks alone, with their sessions and waits."""
+    if not isinstance(body, dict) or not isinstance(body.get("tasks"), list):
+        return body
+    tasks = [
+        t for t in body["tasks"] if isinstance(t, dict) and t.get("owner_id") == person
+    ]
+    ids = {t.get("id") for t in tasks}
+    kept: dict[str, Any] = {**body, "tasks": tasks}
+    if isinstance(body.get("sessions"), dict):
+        kept["sessions"] = {
+            k: v for k, v in body["sessions"].items() if _number_of(k) in ids
+        }
+    if isinstance(body.get("waits"), list):
+        kept["waits"] = [
+            w
+            for w in body["waits"]
+            if isinstance(w, dict)
+            and (
+                w.get("task_id") in ids
+                or (w.get("task_id") is None and w.get("person") == person)
+            )
+        ]
+    for name in ("archived",):
+        if isinstance(body.get(name), list):
+            kept[name] = [
+                t
+                for t in body[name]
+                if isinstance(t, dict) and t.get("owner_id") == person
+            ]
+    return kept
+
+
+def _task_of(whole: dict[str, Any]) -> dict[str, Any]:
+    """The task of what `show` gives: its `task`, else itself."""
+    task = whole.get("task")
+    return task if isinstance(task, dict) else whole
+
+
+def _number_of(text: Any) -> int | None:
+    try:
+        return int(text)
+    except (TypeError, ValueError):
+        return None
 
 
 def _optional(args: dict[str, Any], name: str) -> str | None:

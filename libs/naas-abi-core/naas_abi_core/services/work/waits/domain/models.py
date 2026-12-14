@@ -51,6 +51,9 @@ class AgentFact:
     # Whose coordinator's session it is: ("project", id), ("workspace", id) or ("organisation", id). Its own wait is
     # its coordinator's place's.
     coordinator_of: tuple[str, int | str] | None = None
+    owner: str | None = (
+        None  # the person the session belongs to: its wait is on them (None: not known)
+    )
 
     @property
     def key(self) -> str:
@@ -120,6 +123,9 @@ class TaskFact:
     # What its links to other tasks hold back where it is: "starts" (its build) or "lands" (its landing), as the
     # board's `after_hold` says it. Waiting on a link is a wait on no one.
     after_hold: str | None = None
+    owner_id: str | None = (
+        None  # the person it belongs to: its own waits are on them (None: no one's)
+    )
 
 
 @dataclass(frozen=True)
@@ -178,14 +184,16 @@ class Facts:
 class Holder:
     """The coordinator a wait is or was with: `kind` is "project", "workspace" or "organisation" (a wait escalated to
     the organisation coordinator), `id` its project's number or its workspace's or organisation's id, `label` how the
-    web names it. `thread` and `thread_title`: one of its threads holds it, or held it before it reached you; whom it
-    is on stays the coordinator, for the KPI and the inbox."""
+    web names it, `person` whose coordinator it is (the person the wait is on). `thread` and `thread_title`: one of its
+    threads holds it, or held it before it reached its person; whom it is on stays the coordinator, for the KPI and the
+    inbox."""
 
     kind: str
     id: int | str
     label: str
     thread: int | None = None
     thread_title: str | None = None
+    person: str | None = None
 
 
 @dataclass(frozen=True)
@@ -204,7 +212,9 @@ class Route:
 @dataclass(frozen=True)
 class Wait:
     """Something that waits on someone now. `id` is the inbox's: `agent:<session>` for an agent's, `task:<id>:<kind>`
-    for a task's. An agent on no task has none, and the project it was started for."""
+    for a task's. An agent on no task has none, and the project it was started for. `person`: whom it is on, the
+    person whose chain of coordinators takes it first: an agent's wait is its session's owner's, a task's own wait its
+    task's owner's (None: no one's, no coordinator's). `task_owner`: the owner of its task, when it has one."""
 
     id: str
     kind: WaitKind
@@ -226,6 +236,8 @@ class Wait:
     # When the history's span of this wait opened: one wait across status flips and restarts (the agent sessions'
     # times start again with the service). None: not recorded.
     opened: datetime | None = None
+    person: str | None = None
+    task_owner: str | None = None
 
     @property
     def began(self) -> datetime:
@@ -262,11 +274,13 @@ class Wait:
 
 @dataclass(frozen=True)
 class TaskPlace:
-    """A task with at least one of its agents working: the start of a working span."""
+    """A task with at least one of its agents working: the start of a working span. `owner_id`: the person it belongs
+    to, for whom its project is not quiet."""
 
     task_id: int
     project_id: int
     workspace_id: str | None
+    owner_id: str | None = field(default=None, compare=False)
 
 
 # History.

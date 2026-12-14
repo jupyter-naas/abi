@@ -1,13 +1,14 @@
 """Each coordinator's conversation: its log, the messages it gets, and what it says back.
 
-The log holds what was said to a coordinator (the owner's messages, `you`; messages from the Master or its workspace's
-coordinator, `message`), what woke it otherwise (`woke`), what it says (`reply`), what it sent (`message` with a
+The log holds what was said to a coordinator (its person's messages, `you`; messages from its person's Master or from a
+coordinator above it in its person's chain, `message`), what woke it otherwise (`woke`), what it says (`reply`), what it sent (`message` with a
 recipient), what it did (`action`), and later what it hands up (`escalation`) and what it is asked to settle
 (`proposal`). A message wakes its coordinator with the text sent to it, marked with whom it is from; it goes in once
 the coordinator takes input, as any reason does. Only `reply` puts a coordinator's own words in its chat.
 
-Messages only go down: the owner and the Master write to any coordinator, the organisation coordinator to any workspace's
-or project's coordinator, a workspace's coordinator to its projects'.
+Messages only go down one person's chain: a person writes to their own coordinators alone, their Master to their own
+coordinators alone, their organisation coordinator to any of their workspace's or project's coordinators, their
+workspace's coordinator to their coordinators of its projects. Nothing reaches another person's coordinator.
 A coordinator answers each message it gets with a reply; until it does, the message is one of its open items, which keep
 it from stopping for being idle. Each new entry is heard at once (`on_entry`): nothing polls.
 
@@ -53,18 +54,19 @@ from naas_abi_core.services.work.coordinators.request_ports import CoordinatorRe
 
 log = logging.getLogger(__name__)
 
-OWNER = "the owner"  # whose messages they are, until people sign in by name
+PERSON = "your person"  # whose messages they are, when no name came with them
 MASTER = "the Master"
 MAX_AUTHOR = 100
 DOWN_ONLY = (
-    "Messages only go down: from the organisation coordinator to any workspace's or project's coordinator, from a "
-    "workspace's coordinator to its projects' coordinators. A project's coordinator sends none. Say what needs someone "
-    "else in your reply."
+    "Messages only go down your person's chain: from the organisation coordinator to any of their workspace's or "
+    "project's coordinators, from a workspace's coordinator to their coordinators of its projects. A project's "
+    "coordinator sends none. Say what needs someone else in your reply."
 )
 NOT_TO_ORGANISATION = (
-    "Messages only go down: nothing sends to the organisation coordinator but the owner and the Master. Name a "
+    "Messages only go down: nothing sends to the organisation coordinator but your person and their Master. Name a "
     "workspace's or a project's coordinator."
 )
+NOT_YOUR_COORDINATOR = "A person writes to their own coordinators alone."
 # How a message from the organisation coordinator is marked: "From the organisation coordinator:".
 ORGANISATION_SENDER = "the organisation coordinator"
 
@@ -110,7 +112,7 @@ def your_master(request_id: int | None) -> str:
 
 
 def master_author(by: MasterSender | None, to: CoordinatorKey) -> str:
-    """How a Master's message is marked to a coordinator: "the Master" for the owner's, "your Master (request 12)" from
+    """How a Master's message is marked to a coordinator: "the Master" for its person's, "your Master (request 12)" from
     its own Master, "the Master of Coordinator · acme/web (request 12)" from another coordinator's."""
     if by is None:
         return MASTER
@@ -121,9 +123,9 @@ def master_author(by: MasterSender | None, to: CoordinatorKey) -> str:
 
 
 def author_name(author: str | None) -> str:
-    """Who wrote a message, as kept: one line, within MAX_AUTHOR, the owner when nobody is named. A thread's the
+    """Who wrote a message, as kept: one line, within MAX_AUTHOR, its person when nobody is named. A thread's the
     same way as a main chat's."""
-    return " ".join((author or "").split())[:MAX_AUTHOR] or OWNER
+    return " ".join((author or "").split())[:MAX_AUTHOR] or PERSON
 
 
 def from_sender(sender: str, text: str) -> str:
@@ -144,8 +146,8 @@ class Conversations:
     ) -> None:
         """`items`: what each coordinator still has to do, the same as `coordinators` keeps it awake for. `proposals`:
         the tasks agents filed for them, whose open ones each chat counts (none without them). `requests`: what
-        they asked the owner for, whose open ones each chat counts too, though they are the owner's to settle and
-        no open item of theirs."""
+        they asked their person for, whose open ones each chat counts too, though they are their person's to settle
+        and no open item of theirs."""
         self._proposals = proposals
         self._requests = requests
         self._entries = entries
@@ -158,7 +160,7 @@ class Conversations:
     def on_entry(
         self, listener: Callable[[LogEntry | None], None]
     ) -> Callable[[], None]:
-        """Hears each entry as it is added, of any coordinator, and None when the owner read a chat (its counts changed),
+        """Hears each entry as it is added, of any coordinator, and None when a person read a chat (its counts changed),
         until the function it gives back is called."""
         self._listeners.append(listener)
 
@@ -199,7 +201,7 @@ class Conversations:
         return await self._entries.after(key, max(after, 0), _limit(limit), thread)
 
     async def counts(self, key: CoordinatorKey) -> LogCounts:
-        """What the owner hasn't read in its chat (and the escalations among it), what it still has to do, its open
+        """What its person hasn't read in its chat (and the escalations among it), what it still has to do, its open
         proposals, and its open requests."""
         tally = (await self._entries.tallies([key]))[key]
         proposals = (
@@ -221,7 +223,7 @@ class Conversations:
         )
 
     async def mark_read(self, key: CoordinatorKey, up_to: int) -> LogCounts:
-        """The owner read its chat up to the entry `up_to`, never past its newest: what comes later stays unread. Raises
+        """Its person read its chat up to the entry `up_to`, never past its newest: what comes later stays unread. Raises
         CoordinatorNotFound or InvalidRequest."""
         await self.mark_read_in(key, up_to)
         return await self.counts(key)
@@ -229,7 +231,7 @@ class Conversations:
     async def mark_read_in(
         self, key: CoordinatorKey, up_to: int, thread: int | None = None
     ) -> None:
-        """The owner read its main chat, or one of its threads, up to the entry `up_to`, never past its newest.
+        """Its person read its main chat, or one of its threads, up to the entry `up_to`, never past its newest.
         Raises CoordinatorNotFound or InvalidRequest."""
         await self._place(key)
         if isinstance(up_to, bool) or not isinstance(up_to, int) or up_to < 0:
@@ -241,12 +243,12 @@ class Conversations:
         self._tell(None)
 
     async def overview(
-        self, open_requests: Sequence[CoordinatorRequest] | None = None
+        self, person: str, open_requests: Sequence[CoordinatorRequest] | None = None
     ) -> list[tuple[CoordinatorState, LogCounts]]:
-        """Every coordinator with its counts: the organisation coordinator, workspaces, then projects. Each count is read once for
-        all of them: every board build shows them. `open_requests`: the open requests the caller read already,
-        counted here rather than read again."""
-        states = await self._coordinators.states()
+        """Every coordinator of the person's chain with its counts: their organisation coordinator, workspaces', then
+        projects'. Each count is read once for all of them: every board build shows them. `open_requests`: the open
+        requests the caller read already, counted here rather than read again."""
+        states = await self._coordinators.states(person)
         keys = [state.key for state in states]
         tallies = await self._entries.tallies(keys)
         # Each read once for all of them: the open items take the proposals' counts read here.
@@ -281,10 +283,15 @@ class Conversations:
 
     # Writing to a coordinator
 
-    async def message(self, key: CoordinatorKey, author: str, text: str) -> LogEntry:
-        """A message from someone who sees its scope: kept with its author, and sent to the coordinator, marked "From
-        <author>:", once it takes input (it starts if need be). Raises StartRefused (off, can't start: nothing is kept),
-        CoordinatorNotFound or InvalidRequest."""
+    async def message(
+        self, key: CoordinatorKey, author: str, text: str, by: str
+    ) -> LogEntry:
+        """A message from its person (`by`, their principal id; `author`, their name): kept with its author, and sent to
+        the coordinator, marked "From <author>:", once it takes input (it starts if need be). Raises OutOfScope (another
+        person's coordinator), StartRefused (off, can't start: nothing is kept), CoordinatorNotFound or
+        InvalidRequest."""
+        if by != key.person:
+            raise OutOfScope(NOT_YOUR_COORDINATOR)
         text = message_text(text)
         author = author_name(author)
         await self._coordinators.wake(key, from_sender(author, text), message=True)
@@ -299,7 +306,7 @@ class Conversations:
         task_id: int | None = None,
         message: bool = False,
     ) -> CoordinatorState:
-        """The owner's Wake (a `message`), or a wait (about `task_id`): what woke it goes in its log too.
+        """Its person's Wake (a `message`), or a wait (about `task_id`): what woke it goes in its log too.
         Raises as `Coordinators.wake`."""
         state = await self._coordinators.wake(key, reason, task_id, message)
         await self.add(
@@ -335,11 +342,20 @@ class Conversations:
             return None
 
     async def from_master(
-        self, key: CoordinatorKey, text: str, by: MasterSender | None = None
+        self,
+        key: CoordinatorKey,
+        text: str,
+        by: MasterSender | None = None,
+        person: str | None = None,
     ) -> LogEntry:
-        """The Master's instructions: no approval, since a coordinator only acts within its limits. Its chat shows them,
-        and they are sent to it, as the sender's (`master_author`): the owner's Master's, or a coordinator's Master's.
-        Raises as `message`."""
+        """A Master's instructions: no approval, since a coordinator only acts within its limits. Its chat shows them,
+        and they are sent to it, as the sender's (`master_author`): its person's own Master's (`person`), or a
+        coordinator's Master's (`by`). A Master writes to its own person's coordinators alone. Raises OutOfScope, or as
+        `message`."""
+        if (by.key.person if by is not None else person) != key.person:
+            raise OutOfScope(
+                "A Master writes to the coordinators of its own person alone."
+            )
         text = message_text(text)
         author = master_author(by, key)
         await self._coordinators.wake(key, from_sender(author, text), message=True)
@@ -350,21 +366,23 @@ class Conversations:
     async def send(
         self, sender: Place, target: str, text: str, thread: int | None = None
     ) -> tuple[LogEntry, Place]:
-        """A workspace's coordinator writes to one of its projects' coordinators (by id or name), and the organisation
-        coordinator to any workspace's or project's coordinator (named as the Master names them, `find`), which wakes with it. Both
-        chats keep it: the sender's own copy goes in its `thread`'s log when one of its threads' agents sent it.
-        Raises OutOfScope (a project's coordinator, another workspace's project, the organisation coordinator as the target), StartRefused (the
-        target off), InvalidRequest."""
+        """A workspace's coordinator writes to its person's coordinator of one of its projects (by id or name), and the
+        organisation coordinator to any of its person's workspace's or project's coordinators (named as the Master names
+        them, `find`), which wakes with it. Both chats keep it: the sender's own copy goes in its `thread`'s log when one
+        of its threads' agents sent it. Raises OutOfScope (a project's coordinator, another workspace's project, the
+        organisation coordinator as the target), StartRefused (the target off), InvalidRequest."""
         if sender.key.kind is Kind.ORGANISATION:
             text = message_text(text)
-            found = await self.find(target)
+            found = await self.find(target, sender.person)
             if found.key.kind is Kind.ORGANISATION:
                 raise OutOfScope(NOT_TO_ORGANISATION)
             return await self._sent(sender, found, sender_mark(sender), text, thread)
         if sender.key.kind is not Kind.WORKSPACE:
             raise OutOfScope(DOWN_ONLY)
         text = message_text(text)
-        found = await self._place(project_key(_scope_project(sender, target)))
+        found = await self._place(
+            project_key(_scope_project(sender, target), sender.person)
+        )
         return await self._sent(sender, found, sender_mark(sender), text, thread)
 
     async def _sent(
@@ -402,7 +420,10 @@ class Conversations:
     ) -> LogEntry | None:
         """Tells a coordinator what another did in its scope (a task it created there): a message in its chat, from
         the sender, about `task_id`, that wakes it, sent marked "From <marked>:". Only one that is on hears it: None
-        when it is off or can't start, which never fails what the sender did. The sender's own chat logs what it did."""
+        when it is off or can't start, which never fails what the sender did. The sender's own chat logs what it did.
+        Raises OutOfScope for another person's coordinator: nothing goes across chains."""
+        if key.person != sender.person:
+            raise OutOfScope(NOT_YOUR_COORDINATOR)
         text = message_text(text)
         try:
             if not (await self._coordinators.state(key)).enabled:
@@ -471,9 +492,9 @@ class Conversations:
 
     # Finding one
 
-    async def find(self, target: str) -> Place:
-        """A coordinator by what the Master calls it: a workspace's or project's name, `workspace/project`, or
-        `workspace:<id|name>` and `project:<id|name>`. A bare `organisation` always names the organisation coordinator: a
+    async def find(self, target: str, person: str) -> Place:
+        """One of the person's coordinators by what the Master calls it: a workspace's or project's name,
+        `workspace/project`, or `workspace:<id|name>` and `project:<id|name>`. A bare `organisation` always names the organisation coordinator: a
         workspace or project called "organisation" is then `workspace:organisation`, `project:organisation` or
         `workspace/organisation`. Raises InvalidRequest when none or several match."""
         text = (target or "").strip()
@@ -481,7 +502,7 @@ class Conversations:
             raise InvalidRequest(
                 "Name the coordinator: a workspace, a project, or workspace/project."
             )
-        places = await self._places.places()
+        places = await self._places.places(person)
         organisation = next(
             (p for p in places if p.key.kind is Kind.ORGANISATION), None
         )

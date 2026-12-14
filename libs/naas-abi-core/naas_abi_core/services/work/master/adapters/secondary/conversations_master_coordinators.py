@@ -1,5 +1,5 @@
-"""Coordinators as the Master reaches them, through the coordinators' own conversations. Their refusals become the
-Master's. A coordinator's own Master writes to it as "your Master (request N)"."""
+"""Coordinators as a Master reaches them, through the coordinators' own conversations: its person's alone. Their
+refusals become the Master's. A coordinator's own Master writes to it as "your Master (request N)"."""
 
 from collections.abc import Awaitable
 from typing import Any, TypeVar
@@ -11,6 +11,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     CoordinatorNotFound,
     Kind,
     MasterSender,
+    OutOfScope,
     StartRefused,
 )
 from naas_abi_core.services.work.coordinators.domain.models import (
@@ -38,16 +39,16 @@ class ConversationsMasterCoordinators:
         self._conversations = conversations
         self._agent = agent
 
-    async def overview(self) -> list[dict[str, Any]]:
+    async def overview(self, person: str) -> list[dict[str, Any]]:
         listed = []
         running = {}
         if self._agent is not None:
             running = {
                 (m.key.kind.value, m.key.id): m
                 for m in await self._agent.coordinators()
-                if m.live or m.starting
+                if (m.live or m.starting) and m.key.person == person
             }
-        for state, counts in await self._conversations.overview():
+        for state, counts in await self._conversations.overview(person):
             name = await self._conversations.name(state.key)
             master = running.get((state.key.kind.value, state.key.id))
             listed.append(
@@ -72,8 +73,10 @@ class ConversationsMasterCoordinators:
             )
         return listed
 
-    async def log(self, target: str, before: int | None, limit: int) -> dict[str, Any]:
-        place = await _said(self._conversations.find(target))
+    async def log(
+        self, target: str, before: int | None, limit: int, person: str
+    ) -> dict[str, Any]:
+        place = await _said(self._conversations.find(target, person))
         entries, more = await _said(self._conversations.page(place.key, before, limit))
         return {
             "coordinator": place.label,
@@ -81,22 +84,21 @@ class ConversationsMasterCoordinators:
             "more": more,
         }
 
-    async def send(
-        self, target: str, text: str, by: MasterSession | None = None
-    ) -> dict[str, Any]:
-        place = await _said(self._conversations.find(target))
+    async def send(self, target: str, text: str, by: MasterSession) -> dict[str, Any]:
+        person = by.key.person
+        place = await _said(self._conversations.find(target, person))
         entry = await _said(
-            self._conversations.from_master(place.key, text, _sender(by))
+            self._conversations.from_master(place.key, text, _sender(by), person)
         )
         return {"coordinator": place.label, "entry": entry_json(entry)}
 
 
-def _sender(by: MasterSession | None) -> MasterSender | None:
-    """The coordinators domain's name for the Master that sends: none for the owner's."""
-    if by is None or by.key.owners:
+def _sender(by: MasterSession) -> MasterSender | None:
+    """The coordinators domain's name for the Master that sends: none for a person's own."""
+    if by.key.personal:
         return None
     return MasterSender(
-        CoordinatorKey(Kind(by.key.kind.value), by.key.id),
+        CoordinatorKey(Kind(by.key.kind.value), by.key.id, by.key.person),
         by.request_id,
         by.label or "",
     )
@@ -105,7 +107,7 @@ def _sender(by: MasterSession | None) -> MasterSender | None:
 async def _said(work: Awaitable[T]) -> T:
     try:
         return await work
-    except (CoordinatorInvalid, CoordinatorNotFound) as error:
+    except (CoordinatorInvalid, CoordinatorNotFound, OutOfScope) as error:
         raise InvalidRequest(str(error)) from error
     except (StartRefused, CoordinatorError) as error:
         raise MasterError(str(error)) from error

@@ -23,6 +23,7 @@ class InMemoryProposalStore:
             draft.title,
             draft.description,
             at,
+            person=draft.person or "",
         )
         self._proposals[proposal.id] = proposal
         self._next += 1

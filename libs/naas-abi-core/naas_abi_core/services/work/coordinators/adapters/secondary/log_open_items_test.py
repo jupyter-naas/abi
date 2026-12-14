@@ -28,7 +28,7 @@ from naas_abi_core.services.work.coordinators.domain.proposal_models import (
 
 pytestmark = pytest.mark.anyio
 
-WEB = project_key(3)
+WEB = project_key(3, "ann")
 AT = datetime(2026, 11, 11, tzinfo=UTC)
 
 
@@ -70,13 +70,20 @@ class TestLogOpenItemsWithProposals(OpenItemsContract):
 async def test_open_proposals_are_open_items_alongside_unanswered_messages():
     log, store = InMemoryConversationLog(), InMemoryProposalStore()
     items = LogOpenItems(log, store)
-    api = project_key(4)
+    api = project_key(4, "ann")
     await log.add(NewEntry(WEB, EntryKind.YOU, "Look at task 44.", AT, author="Ada"))
     first = await store.add(
-        ProposalDraft(3, 42, "the Builder agent of task 42", "One"), AT
+        ProposalDraft(3, 42, "the Builder agent of task 42", "One", person="ann"), AT
     )
-    await store.add(ProposalDraft(3, 42, "the Builder agent of task 42", "Two"), AT)
-    await store.add(ProposalDraft(4, 50, "the Builder agent of task 50", "Three"), AT)
+    await store.add(
+        ProposalDraft(3, 42, "the Builder agent of task 42", "Two", person="ann"), AT
+    )
+    await store.add(
+        ProposalDraft(4, 50, "the Builder agent of task 50", "Three", person="ann"), AT
+    )
+    await store.add(  # bob's: his coordinator of web has it open, not ann's
+        ProposalDraft(3, 51, "the Builder agent of task 51", "Four", person="bob"), AT
+    )
     assert await items.count(WEB) == 3
 
     await store.settle(first.id, Settled.DROPPED, AT, None, "No.", False)
@@ -105,7 +112,7 @@ async def test_the_waits_it_holds_are_open_items_too():
     await log.add(NewEntry(WEB, EntryKind.YOU, "Look at task 44.", AT, author="Ada"))
 
     assert await items.count(WEB) == 3
-    assert await items.count(workspace_key("w1")) == 0
+    assert await items.count(workspace_key("w1", "ann")) == 0
     assert await items.count_all([WEB]) == {WEB: 3}
 
 

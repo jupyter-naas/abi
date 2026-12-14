@@ -16,22 +16,29 @@ TASKS = [
     {
         "id": 44, "project_id": 2, "title": "Repair", "stage": "in_progress", "parent_id": None, "target": None,
         "base": "main", "family_branch": "work/44-repair", "landed": False, "notes": [], "sessions": [],
+        "owner_id": "usr_ada",
     },
     {
         "id": 45, "project_id": 2, "title": "Its subtask", "stage": "in_progress", "parent_id": 44, "target": None,
-        "base": "work/44-old", "family_branch": "work/44-repair", "landed": False,
+        "base": "work/44-old", "family_branch": "work/44-repair", "landed": False, "owner_id": "usr_ada",
         "notes": [{"author": "Ada", "body": "builds on the wrong branch"}],
         "sessions": [{"session_id": "session-3", "branch": "work/45-x", "started_at": "2026-10-15T09:00:00+00:00"}],
     },
     {
         "id": 12, "project_id": 1, "title": "Fix login", "stage": "ready", "parent_id": None, "target": None,
         "base": None, "family_branch": None, "landed": False, "notes": [], "sessions": [],
+        "owner_id": "usr_ada",
+    },
+    {
+        "id": 46, "project_id": 3, "title": "Someone else's", "stage": "ready", "parent_id": None, "target": None,
+        "base": None, "family_branch": None, "landed": False, "notes": [], "sessions": [],
+        "owner_id": "usr_bob",
     },
 ]  # fmt: skip
 ARCHIVED = [
     {
         "id": 7, "project_id": 1, "title": "Old", "stage": "done", "parent_id": None, "target": None, "base": "main",
-        "family_branch": None, "landed": True, "notes": [], "sessions": [],
+        "family_branch": None, "landed": True, "notes": [], "sessions": [], "owner_id": "usr_ada",
     }
 ]  # fmt: skip
 
@@ -48,12 +55,18 @@ class MasterBoardContract:
             (44, "api"),
             (45, "api"),
             (12, "web"),
+            (46, "docs"),
         }
         subtask = next(t for t in listed if t["id"] == 45)
         assert {k: subtask[k] for k in ("title", "stage", "parent_id", "base", "family_branch")} == {
             "title": "Its subtask", "stage": "in_progress", "parent_id": 44, "base": "work/44-old",
             "family_branch": "work/44-repair",
         }  # fmt: skip
+
+    async def test_tasks_gives_each_task_s_owner(self, board):
+        owners = {t["id"]: t["owner_id"] for t in await board.tasks()}
+
+        assert owners == {44: "usr_ada", 45: "usr_ada", 12: "usr_ada", 46: "usr_bob"}
 
     @pytest.mark.parametrize("project", ["api", "API", "2"])
     async def test_tasks_of_one_project(self, board, project):

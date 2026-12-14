@@ -10,7 +10,7 @@ class QuietColumn:
     id: str
     label: str
     agents: bool = (
-        False  # it has agents of its own: none, it waits for the owner (Ready)
+        False  # it has agents of its own: none, it waits for its owner (Ready)
     )
     builds: bool = False  # one of its agents builds (In progress, on Standard)
     incoming: bool = False  # where tasks from sources land
@@ -32,6 +32,9 @@ class QuietTask:
     held: str | None = None
     starts_after: bool = False
     linked: bool = False
+    owner_id: str | None = (
+        None  # whose task it is: only that person's coordinator suggests it
+    )
 
 
 @dataclass(frozen=True)

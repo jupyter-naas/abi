@@ -1,5 +1,7 @@
-"""The board's way into proposals: an agent's `task.new`, in a project whose coordinator is on,
-goes to the coordinator through this, as `board.ports.TaskProposals`."""
+"""The board's way into proposals: an agent's `task.new` goes to the project coordinator of its session's owner through
+this, as `board.ports.TaskProposals`."""
+
+from collections.abc import Awaitable, Callable
 
 from naas_abi_core.services.work.board.domain.models import FiledAtOnce, ProposedTask
 from naas_abi_core.services.work.coordinators.domain.proposal_models import (
@@ -10,13 +12,25 @@ from naas_abi_core.services.work.coordinators.domain.proposals import Proposals
 
 
 class BoardTaskProposals:
-    def __init__(self, proposals: Proposals) -> None:
+    def __init__(
+        self,
+        proposals: Proposals,
+        session_owner: Callable[[str], Awaitable[str | None]] | None = None,
+    ) -> None:
+        """`session_owner(session_id)`: the person an agent session belongs to (its principal id), None when not known;
+        without it, no proposal has a person, and each task is filed as before."""
         self._proposals = proposals
+        self._session_owner = session_owner
 
     async def made_from(self, origin_id: int) -> int:
         return await self._proposals.made_from(origin_id)
 
     async def propose(self, draft: ProposedTask) -> int | None:
+        person = (
+            await self._session_owner(draft.session_id)
+            if self._session_owner is not None and draft.session_id is not None
+            else None
+        )
         kept = await self._proposals.propose(
             ProposalDraft(
                 draft.project_id,
@@ -24,6 +38,7 @@ class BoardTaskProposals:
                 draft.by,
                 draft.title,
                 draft.description,
+                person,
             )
         )
         return kept.id if kept is not None else None

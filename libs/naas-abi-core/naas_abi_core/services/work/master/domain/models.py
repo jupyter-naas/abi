@@ -1,5 +1,7 @@
-"""The Master: one agent that repairs the live work service. It reads everything at once, and changes anything only
-through requests the owner approves in the web app.
+"""The Master: an agent that repairs the live work service for one person. It reads what its person may at once, and
+changes anything only through requests its person approves in the web app (or one of the project's request approvers,
+when a step needs a right its person doesn't hold). It acts on its person's tasks alone: a task of another person's,
+or of no one's, is refused as not in its scope.
 
 A Master's agent is an agent session, started, prompted and stopped through the `AgentLauncher` port (the `Runs` port
 binds it): it works on no task, in its project's sandbox."""
@@ -11,7 +13,7 @@ from typing import Any
 
 from naas_abi_core.services.work.actor import Actor
 
-# How long a write waits for the owner's answer before `master.*` hands back, so no agent's tool timeout cuts it:
+# How long a write waits for its person's answer before `master.*` hands back, so no agent's tool timeout cuts it:
 # `master.wait <id>` waits as long again.
 WAIT = 90.0
 # A request nobody answered goes: it never runs once expired.
@@ -31,6 +33,10 @@ class NotMaster(MasterError):
     """The agent session asking isn't a live Master's."""
 
 
+class NotMine(MasterError):
+    """A task of another person's, or of no one's: not in the asking Master's scope."""
+
+
 class InvalidRequest(MasterError, ValueError):
     pass
 
@@ -48,9 +54,9 @@ class PlaceRefused(MasterError):
 
 
 class MasterKind(StrEnum):
-    """Whose Master it is: the owner's, or a coordinator's, of a project, a workspace or the organisation."""
+    """Whose Master it is: a person's own, or a coordinator's, of a project, a workspace or the organisation."""
 
-    OWNER = "owner"
+    PERSON = "person"
     PROJECT = "project"
     WORKSPACE = "workspace"
     ORGANISATION = "organisation"
@@ -58,12 +64,14 @@ class MasterKind(StrEnum):
 
 @dataclass(frozen=True, order=True)
 class MasterKey:
-    """Which Master: the owner's, one per organisation (`owner o1`), or the one of a coordinator, keyed as that
-    coordinator is (`project 3`, `workspace w1`, `organisation o1`). A project's id is its number; the others are
-    string ids."""
+    """Which Master, and whose: a person's own, one per person per organisation (`person o1` of that person), or the one
+    of a coordinator, keyed as that coordinator is (`project 3`, `workspace w1`, `organisation o1`, each of the
+    coordinator's person). A project's id is its number; the others are string ids. `person` is a principal id, short
+    ASCII with no `/`, `\\`, `#` or `:`: it goes in document ids."""
 
     kind: MasterKind
     id: int | str
+    person: str
 
     def __post_init__(self) -> None:
         if self.kind is MasterKind.PROJECT:
@@ -73,30 +81,55 @@ class MasterKey:
             raise ValueError(
                 f"The {self.kind.value} Master {self.id!r} is keyed by a string id."
             )
+        if not valid_person(self.person):
+            raise ValueError(
+                f"A Master's person is a principal id, not {self.person!r}."
+            )
 
     @property
-    def owners(self) -> bool:
-        return self.kind is MasterKind.OWNER
+    def personal(self) -> bool:
+        """A person's own Master: started, picked up again and stopped from their panel."""
+        return self.kind is MasterKind.PERSON
 
     def __str__(self) -> str:
-        return f"{self.kind.value} {self.id}"
+        return f"{self.kind.value} {self.id} of {self.person}"
 
 
-def owner_key(organisation_id: str) -> MasterKey:
-    """The owner's own Master of an organisation: Start, New and Stop in its panel."""
-    return MasterKey(MasterKind.OWNER, organisation_id)
+def person_key(organisation_id: str, person: str) -> MasterKey:
+    """A person's own Master of an organisation: Start, New and Stop in their panel."""
+    return MasterKey(MasterKind.PERSON, organisation_id, person)
 
 
 def key_text(key: MasterKey) -> str:
-    """A key as one string, for a document id or a stored field: `owner:o1`, `project:3`."""
-    return f"{key.kind.value}:{key.id}"
+    """A key as one string, for a document id or a stored field: `person:o1:<person>`, `project:3:<person>`."""
+    return f"{key.kind.value}:{key.id}:{key.person}"
 
 
 def key_of(text: str) -> MasterKey:
     """The key `key_text` gave. Raises ValueError."""
-    kind, _, ident = text.partition(":")
+    rest, colon, person = text.rpartition(":")
+    kind, _, ident = rest.partition(":")
+    if not colon or not ident:
+        raise ValueError(f"No Master's key: {text!r}.")
     parsed = MasterKind(kind)
-    return MasterKey(parsed, int(ident) if parsed is MasterKind.PROJECT else ident)
+    return MasterKey(
+        parsed, int(ident) if parsed is MasterKind.PROJECT else ident, person
+    )
+
+
+MAX_PERSON = 128
+NOT_IN_PERSON = frozenset(" /\\?#%:")
+
+
+def valid_person(person: object) -> bool:
+    """A principal id that may go in a key: as the coordinators' keys take it."""
+    return (
+        isinstance(person, str)
+        and 0 < len(person) <= MAX_PERSON
+        and person.isascii()
+        and person.isprintable()
+        and not NOT_IN_PERSON.intersection(person)
+    )
 
 
 # A coordinator's Master that has had nothing to do this long stops, as a coordinator does.
@@ -115,10 +148,11 @@ class MasterFor:
     id: int | str
     label: str
     sender: str
+    person: str  # the coordinator's person: its Master's too
 
     @property
     def key(self) -> MasterKey:
-        return MasterKey(self.kind, self.id)
+        return MasterKey(self.kind, self.id, self.person)
 
     @property
     def target(self) -> str:
@@ -135,7 +169,7 @@ class MasterEnd(StrEnum):
 
     FINISHED = "finished"  # it ran `master.finish`, with its outcome
     IDLE = "idle"  # nothing to do for the idle stop, with none of its write requests waiting
-    STOPPED = "stopped"  # the owner stopped it
+    STOPPED = "stopped"  # its person stopped it
     GONE = "gone"  # its agent session ended
     FAILED = "failed"  # it didn't start, and why
 
@@ -166,10 +200,10 @@ class MasterEvent:
 
 @dataclass(frozen=True)
 class MasterSession:
-    """One Master: what runs it, and whether it is live. `MasterAgent` starts and stops each, the owner's and one per
+    """One Master: what runs it, and whether it is live. `MasterAgent` starts and stops each, a person's and one per
     coordinator, keyed by `key`. Saved before the agent session service is asked to start it (`launching`), with its
     `run_id`: after a restart cut the start, a start with the same run id gives the session the first one made, if any.
-    `session_id`: its agent session, which the owner's Start resumes."""
+    `session_id`: its agent session, which its person's Start resumes."""
 
     key: MasterKey
     project_id: int
@@ -251,7 +285,7 @@ class SeenAgent:
 
 @dataclass(frozen=True)
 class MasterLaunch:
-    """A Master to start in its project's sandbox: fresh, or resuming its agent session `resume` (the owner's alone).
+    """A Master to start in its project's sandbox: fresh, or resuming its agent session `resume` (a person's own Master alone).
     `run_id` is the start's idempotency key."""
 
     run_id: str
@@ -278,7 +312,7 @@ class Launched:
 
 @dataclass(frozen=True)
 class MasterState:
-    """What the web app shows of the owner's Master: whether it runs (or is starting), its agent session, and what runs
+    """What the web app shows of a person's Master: whether it runs (or is starting), its agent session, and what runs
     it. `error` is why the last start failed; `resumes`, whether Start picks its last conversation up again."""
 
     live: bool
@@ -338,7 +372,7 @@ class ApiAction:
 @dataclass(frozen=True)
 class Place:
     """Where git runs: a task's sandbox (`task_id`), or its project's checkout (`task_id` None). `label` says what it is
-    for, as the owner reads it (`task 44's sandbox`, `project web's checkout`)."""
+    for, as its person reads it (`task 44's sandbox`, `project web's checkout`)."""
 
     project_id: int
     task_id: int | None = None
@@ -408,7 +442,7 @@ class MasterRequest:
     why: str
     created_at: datetime
     state: RequestState = RequestState.PENDING
-    comment: str | None = None  # the owner's, on approving or denying
+    comment: str | None = None  # its approver's, on approving or denying
     decided_at: datetime | None = None
     outcome: Outcome | None = None  # once an approved request ran
     finished_at: datetime | None = None
@@ -463,12 +497,12 @@ class MasterRequest:
         )
 
     def asked_by(self, session: MasterSession) -> bool:
-        """Whether this Master asked for it. The owner's Master goes by its key: its Start picks its conversation up
+        """Whether this Master asked for it. A person's own Master goes by its key: its Start picks its conversation up
         again under a new run, and its requests with it. A coordinator's Master is always fresh: only what it asked in
         its own life, under its own run, is its own, never an earlier Master's of the same coordinator."""
         if self.master != session.key:
             return False
-        return session.key.owners or self.master_run == session.run_id
+        return session.key.personal or self.master_run == session.run_id
 
 
 class RequestChanged(MasterError):

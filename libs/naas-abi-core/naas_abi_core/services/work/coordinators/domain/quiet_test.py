@@ -63,12 +63,18 @@ def task(
     **changes,
 ) -> QuietTask:
     return QuietTask(
-        task_id, project_id, title or f"Task {task_id}", stage, STANDARD, **changes
+        task_id,
+        project_id,
+        title or f"Task {task_id}",
+        stage,
+        STANDARD,
+        **{"owner_id": "ann", **changes},
     )
 
 
 def on_coordinator(
-    task_id: int = 44, holder: Holder = Holder("project", 3, "Coordinator · acme/web")
+    task_id: int = 44,
+    holder: Holder = Holder("project", 3, "Coordinator · acme/web", person="ann"),
 ) -> Wait:
     return Wait(
         f"task:{task_id}:held",
@@ -79,6 +85,8 @@ def on_coordinator(
         T0,
         on=On.COORDINATOR,
         holder=holder,
+        person="ann",
+        task_owner="ann",
     )
 
 
@@ -91,9 +99,8 @@ class Quiet(Chat):
         self.now = T0
         self.tasks = InMemoryQuietTasks(*tasks)
         self.requests = InMemoryCoordinatorRequests()
-        self.working: set[int] = (
-            set()
-        )  # set by a test before `at`, which reads it as the waits service would
+        # Projects ann works in, set by a test before `at`, which reads them as the waits service would.
+        self.working: set[int] = set()
         self.worked: dict[int, datetime] = {}
         self._was: set[int] = set()
         self.waits: list[Wait] = []
@@ -103,8 +110,8 @@ class Quiet(Chat):
             self.parts.places,
             self.tasks,
             self.requests,
-            lambda: self.working,
-            lambda: self.worked,
+            lambda: {(project, "ann") for project in self.working},
+            lambda: {(project, "ann"): at for project, at in self.worked.items()},
             lambda: self.waits,
             clock=lambda: self.now,
         )
@@ -249,7 +256,7 @@ async def test_a_coordinator_switched_on_counts_from_then():
     await quiet.at(T0 + 30 * MIN)
     assert await quiet.woke() == [], "its coordinator is off"
 
-    await quiet.coordinators.configure(CoordinatorConfig(WEB, enabled=True))
+    await quiet.coordinators.configure(CoordinatorConfig(WEB, enabled=True), by="ann")
     await quiet.settled()
     await quiet.at(T0 + 39 * MIN)
     assert await quiet.woke() == []
@@ -268,6 +275,29 @@ async def test_the_quiet_time_is_a_setting_read_again_when_it_changes(quiet):
     assert len(await quiet.woke()) == 1
 
 
+# Per person
+
+
+async def test_quiet_is_per_person_each_coordinator_offered_its_person_s_tasks_alone():
+    """bob's agent working in web keeps no quiet from ann's coordinator, whose candidates are ann's tasks alone."""
+    quiet = await make(tasks=(task(41), task(42, owner_id="bob")))
+    try:
+        quiet.quiet._working = lambda: {(3, "bob")}
+        await quiet.at(T0 + 30 * MIN)
+
+        [woke] = await quiet.woke()
+        assert "#41" in woke and "#42" not in woke
+        assert (
+            await quiet.woke(WEB.of("bob")) == []
+        )  # bob's coordinator was never switched on
+    finally:
+        await quiet.coordinators.close()
+
+
+async def test_a_task_of_no_one_is_no_coordinator_s_candidate():
+    assert candidates([task(41, owner_id=None), task(42, owner_id="bob")], "ann") == []
+
+
 # Nothing
 
 
@@ -281,8 +311,8 @@ async def test_nothing_while_an_agent_of_the_project_works(quiet):
 @pytest.mark.parametrize(
     "holder",
     [
-        Holder("project", 3, "Coordinator · acme/web"),
-        Holder("project", 3, "c", thread=7, thread_title="CI"),
+        Holder("project", 3, "Coordinator · acme/web", person="ann"),
+        Holder("project", 3, "c", thread=7, thread_title="CI", person="ann"),
     ],
 )
 async def test_nothing_while_a_wait_is_on_the_coordinator_or_one_of_its_threads(
@@ -537,8 +567,8 @@ async def test_switched_off_and_on_between_two_reads_begins_a_new_stretch(quiet)
     await quiet.at(T0 + 10 * MIN)
     assert len(await quiet.woke()) == 1
     quiet.now = T0 + 20 * MIN
-    await quiet.coordinators.configure(CoordinatorConfig(WEB, enabled=False))
-    await quiet.coordinators.configure(CoordinatorConfig(WEB, enabled=True))
+    await quiet.coordinators.configure(CoordinatorConfig(WEB, enabled=False), by="ann")
+    await quiet.coordinators.configure(CoordinatorConfig(WEB, enabled=True), by="ann")
     await quiet.settled()
 
     await quiet.at(T0 + 29 * MIN)
@@ -552,10 +582,10 @@ def hold_places(quiet: Quiet) -> tuple[asyncio.Event, asyncio.Event]:
     reading, release = asyncio.Event(), asyncio.Event()
     places = quiet.parts.places.places
 
-    async def held():
+    async def held(person):
         reading.set()
         await release.wait()
-        return await places()
+        return await places(person)
 
     quiet.parts.places.places = held
     return reading, release
@@ -569,7 +599,7 @@ async def test_a_coordinator_switched_on_while_the_coordinators_are_read_counts_
     await reading.wait()
 
     quiet.now = T0 + 5 * MIN
-    await quiet.coordinators.configure(CoordinatorConfig(WEB, enabled=True))
+    await quiet.coordinators.configure(CoordinatorConfig(WEB, enabled=True), by="ann")
     quiet.now = T0 + 7 * MIN
     release.set()
     await starting

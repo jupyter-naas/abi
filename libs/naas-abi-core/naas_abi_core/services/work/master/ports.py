@@ -203,25 +203,27 @@ class MasterGit(Protocol):
 
 @runtime_checkable
 class MasterCoordinators(Protocol):
-    """Coordinators as the Master reaches them: every one's state and chat, and its instructions, which need no approval:
-    a coordinator only acts within its own limits. A coordinator is named as `master.coordinator-send` takes it: a
-    workspace's or project's name, `workspace/project`, `workspace:<id|name>`, `project:<id|name>` or `organisation`.
-    Adapters in `adapters/secondary/`, shared tests in `adapters/contracts/master_coordinators_contract.py`."""
+    """Coordinators as a Master reaches them: one person's coordinators alone, the Master's person's. Each one's state
+    and chat, and its instructions, which need no approval: a coordinator only acts within its own limits. A coordinator
+    is named as `master.coordinator-send` takes it: a workspace's or project's name, `workspace/project`,
+    `workspace:<id|name>`, `project:<id|name>` or `organisation`. Adapters in `adapters/secondary/`, shared tests in
+    `adapters/contracts/master_coordinators_contract.py`."""
 
-    async def overview(self) -> list[dict[str, Any]]:
-        """Every coordinator: its name, whether it is on, live or starting, its counts, and its own Master while one runs
-        (`master`, `{request_id, live, starting}`, else None)."""
+    async def overview(self, person: str) -> list[dict[str, Any]]:
+        """Every coordinator of the person: its name, whether it is on, live or starting, its counts, and its own Master
+        while one runs (`master`, `{request_id, live, starting}`, else None)."""
         ...
 
-    async def log(self, target: str, before: int | None, limit: int) -> dict[str, Any]:
-        """Its chat: `{coordinator, entries, more}`, entries oldest first. Raises InvalidRequest."""
-        ...
-
-    async def send(
-        self, target: str, text: str, by: MasterSession | None = None
+    async def log(
+        self, target: str, before: int | None, limit: int, person: str
     ) -> dict[str, Any]:
-        """Wakes it with `text`, which its chat shows as the Master's: `{coordinator, entry}`. `by`, the Master that sends
-        it: from a coordinator's Master to its own coordinator, it reads as from "your Master (request N)"; to another, as
-        from the Master of its coordinator; the owner's, or none, as "the Master". Raises InvalidRequest, or MasterError
-        when it is off or can't start."""
+        """The person's coordinator's chat: `{coordinator, entries, more}`, entries oldest first. Raises
+        InvalidRequest."""
+        ...
+
+    async def send(self, target: str, text: str, by: MasterSession) -> dict[str, Any]:
+        """Wakes `by`'s person's coordinator with `text`, which its chat shows as the Master's: `{coordinator, entry}`.
+        `by`, the Master that sends it: from a coordinator's Master to its own coordinator, it reads as from "your
+        Master (request N)"; to another, as from the Master of its coordinator; a person's own, as "the Master". Raises
+        InvalidRequest, or MasterError when it is off or can't start."""
         ...

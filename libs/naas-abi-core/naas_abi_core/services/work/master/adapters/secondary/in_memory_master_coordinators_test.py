@@ -19,5 +19,6 @@ class TestInMemoryMasterCoordinators(MasterCoordinatorsContract):
                 "workspace:acme": ("Coordinator · acme", True),
                 "acme/web": ("Coordinator · acme/web", True),
                 "acme/api": ("Coordinator · acme/api", False),
-            }
+            },
+            person="ann",
         )

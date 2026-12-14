@@ -24,16 +24,17 @@ from naas_abi_core.services.work.coordinators.domain.models import (
 )
 from naas_abi_core.services.work.runs.domain.models import SessionState
 
-ACME = workspace_key("w1")
-ORG = organisation_key("o1")
+ACME = workspace_key("w1", "ann")
+ORG = organisation_key("o1", "ann")
 
 
 def test_a_coordinator_is_named_after_its_workspace_and_project():
     assert Place(ACME, "w1", "acme", None, ()).label == "Coordinator · acme"
     assert (
-        Place(project_key(3), "w1", "acme", "web", ()).label == "Coordinator · acme/web"
+        Place(project_key(3, "ann"), "w1", "acme", "web", ()).label
+        == "Coordinator · acme/web"
     )
-    assert str(project_key(3)) == "project 3"
+    assert str(project_key(3, "ann")) == "project 3 of ann"
 
 
 def test_each_kind_has_its_default_recipe():
@@ -81,43 +82,68 @@ def test_a_ready_or_idle_session_takes_input():
 
 def test_keys_order_the_organisation_first_then_workspaces_then_projects():
     keys = [
-        project_key(1),
-        workspace_key("w2"),
+        project_key(1, "ann"),
+        workspace_key("w2", "ann"),
         ORG,
-        workspace_key("w1"),
-        project_key(0),
+        workspace_key("w1", "ann"),
+        project_key(0, "ann"),
     ]
 
     assert sorted(keys) == [
         ORG,
-        workspace_key("w1"),
-        workspace_key("w2"),
-        project_key(0),
-        project_key(1),
+        workspace_key("w1", "ann"),
+        workspace_key("w2", "ann"),
+        project_key(0, "ann"),
+        project_key(1, "ann"),
     ]
 
 
 def test_a_project_key_holds_a_number_and_the_others_a_string_id():
     with pytest.raises(ValueError):
-        CoordinatorKey(Kind.PROJECT, "3")
+        CoordinatorKey(Kind.PROJECT, "3", "ann")
     with pytest.raises(ValueError):
-        CoordinatorKey(Kind.PROJECT, True)
+        CoordinatorKey(Kind.PROJECT, True, "ann")
     with pytest.raises(ValueError):
-        CoordinatorKey(Kind.WORKSPACE, 1)
+        CoordinatorKey(Kind.WORKSPACE, 1, "ann")
     with pytest.raises(ValueError):
-        CoordinatorKey(Kind.ORGANISATION, "")
-    assert project_key(3).project_id == 3
+        CoordinatorKey(Kind.ORGANISATION, "", "ann")
+    assert project_key(3, "ann").project_id == 3
     with pytest.raises(ValueError):
         _ = ACME.project_id
 
 
 @pytest.mark.parametrize(
     "key, text",
-    [(project_key(3), "project:3"), (ACME, "workspace:w1"), (ORG, "organisation:o1")],
+    [
+        (project_key(3, "ann"), "project:3:ann"),
+        (ACME, "workspace:w1:ann"),
+        (ORG, "organisation:o1:ann"),
+        (
+            project_key(3, "usr_01jabcdefghjkmnpqrstvwxyz0"),
+            "project:3:usr_01jabcdefghjkmnpqrstvwxyz0",
+        ),
+    ],
 )
 def test_a_key_is_kept_as_one_string_and_read_back(key, text):
     assert key_text(key) == text
     assert key_of(text) == key
+
+
+@pytest.mark.parametrize(
+    "person", ["", "a b", "a/b", "a\\b", "a#b", "a:b", "a?b", "a%b", "é", "x" * 129]
+)
+def test_a_key_s_person_is_a_short_ascii_principal_id(person):
+    """Each document id that holds a key holds its person: no separator, no character a path or a URL splits on."""
+    with pytest.raises(ValueError, match="principal id"):
+        project_key(3, person)
+
+
+def test_a_coordinator_follows_its_person_s_tasks_alone():
+    place = Place(project_key(3, "ann"), "w1", "acme", "web", ())
+
+    assert place.person == "ann"
+    assert place.owns("ann") and not place.owns("bob") and not place.owns(None)
+    assert project_key(3, "ann").of("bob") == project_key(3, "bob")
 
 
 def test_a_task_or_proposal_number_is_a_whole_number_from_one():
@@ -142,8 +168,8 @@ def test_the_organisation_coordinator_is_labelled_and_keyed_as_one():
     )
 
     assert (ORG, str(ORG), place.label) == (
-        CoordinatorKey(Kind.ORGANISATION, "o1"),
-        "organisation o1",
+        CoordinatorKey(Kind.ORGANISATION, "o1", "ann"),
+        "organisation o1 of ann",
         "Organisation coordinator",
     )
 
@@ -151,7 +177,7 @@ def test_the_organisation_coordinator_is_labelled_and_keyed_as_one():
 def test_a_request_entry_is_unread_for_the_owner_and_said_to_no_one():
     outcome = RequestOutcome(3, ("landing:off", "move:done"), "open", detail="Why")
     entry = NewEntry(
-        project_key(3),
+        project_key(3, "ann"),
         EntryKind.REQUEST,
         "Asks to …",
         datetime(2026, 11, 16, tzinfo=UTC),

@@ -170,6 +170,7 @@ class InMemoryTaskAgents:
         column: str | None,
         who: str,
         idempotency_key: str | None = None,
+        owner: str | None = None,
     ) -> CreatedTask:
         self._check("new_task")
         if idempotency_key is not None and idempotency_key in self.created:
@@ -187,7 +188,7 @@ class InMemoryTaskAgents:
         self._act("new_task", project_id, title.strip(), description, found.id, who)
         self._next += 1
         self.tasks[self._next] = TaskView(
-            self._next, project_id, title.strip(), found.id, STANDARD
+            self._next, project_id, title.strip(), found.id, STANDARD, owner_id=owner
         )
         self.notes[self._next] = [
             ("coordinator", f"Added by {who[:1].lower()}{who[1:]}.")

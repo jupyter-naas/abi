@@ -126,6 +126,9 @@ def _agent_wait(agent: AgentFact, facts: Facts, now: datetime) -> Wait | None:
         agent.session_id,
         coordinator=agent.coordinator,
         split=task is not None and task.workflow.splits_in(task.stage),
+        # An agent's wait is on its session's owner, whoever's task it works on.
+        person=agent.owner,
+        task_owner=task.owner_id if task else None,
     )
 
 
@@ -217,6 +220,9 @@ def _task_waits(task: TaskFact, facts: Facts) -> list[Wait]:
                 workspace,
                 since,
                 split=split,
+                # A task's own wait is on its owner.
+                person=task.owner_id,
+                task_owner=task.owner_id,
             )
         )
 

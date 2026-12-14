@@ -70,17 +70,26 @@ pytestmark = pytest.mark.anyio
 
 T0 = datetime(2026, 11, 13, 9, 0, tzinfo=UTC)
 MIN = timedelta(minutes=1)
-WEB_HOLDS = Holder("project", 3, "Coordinator · acme/web")
-ACME_HOLDS = Holder("workspace", "w1", "Coordinator · acme")
-ORG_HOLDS = Holder("organisation", "o1", "Organisation coordinator")
+WEB_HOLDS = Holder("project", 3, "Coordinator · acme/web", person="ann")
+ACME_HOLDS = Holder("workspace", "w1", "Coordinator · acme", person="ann")
+ORG_HOLDS = Holder("organisation", "o1", "Organisation coordinator", person="ann")
 NO_ORG = tuple(config for config in ALL_ON if config.key != ORG)
 
 
 def task_44() -> TaskView:
     builder = SessionView(
-        "s7", "build", "Builder", "in_progress", "running", "session-7"
+        "s7", "build", "Builder", "in_progress", "running", "session-7", owner="ann"
     )
-    return TaskView(44, 3, "Talking", "in_progress", COLUMNS, ("review",), (builder,))
+    return TaskView(
+        44,
+        3,
+        "Talking",
+        "in_progress",
+        COLUMNS,
+        ("review",),
+        (builder,),
+        owner_id="ann",
+    )
 
 
 def blocked(
@@ -94,12 +103,21 @@ def blocked(
         "w1",
         since,
         "session-7",
-        **changes,
+        **{"person": "ann", "task_owner": "ann", **changes},
     )
 
 
 def held(task_id: int = 44, since: datetime = T0) -> Wait:
-    return Wait(f"task:{task_id}:held", WaitKind.HELD, task_id, 3, "w1", since)
+    return Wait(
+        f"task:{task_id}:held",
+        WaitKind.HELD,
+        task_id,
+        3,
+        "w1",
+        since,
+        person="ann",
+        task_owner="ann",
+    )
 
 
 class Desk(Chat):
@@ -169,7 +187,8 @@ async def test_a_wait_in_a_project_with_its_coordinator_on_goes_to_it_and_wakes_
     )
     assert "The inbox says: Builder (session-7) waits at an open request." in woke
     assert (
-        "it reaches the owner at 09:10 UTC" in woke and "coordinator.session 44" in woke
+        "it reaches your person at 09:10 UTC" in woke
+        and "coordinator.session 44" in woke
     )
     assert [(r.task_id, r.message) for r in await desk.parts.reasons.pending(WEB)] == [
         (44, False)
@@ -212,7 +231,7 @@ async def test_a_landing_that_failed_wakes_its_coordinator_with_the_commands_tha
     assert "coordinator.session 44" not in woke
 
 
-async def test_a_landing_held_at_its_refusal_limit_wakes_its_coordinator_saying_only_the_owner_goes_on(
+async def test_a_landing_held_at_its_refusal_limit_wakes_its_coordinator_saying_only_its_person_goes_on(
     desk,
 ):
     """A final column adds no held wait of its own, so the landing wait says it; a retry would be refused."""
@@ -225,8 +244,8 @@ async def test_a_landing_held_at_its_refusal_limit_wakes_its_coordinator_saying_
 
     [woke] = await desk.woke()
     assert woke.endswith(
-        "#44 is held, a hold only the owner lifts: only the owner goes on. Read why with `coordinator.show 44`, "
-        "then hand it up with `coordinator.escalate 44`, saying why on stdin, or leave it to the owner."
+        "#44 is held, a hold only your person lifts: only they go on. Read why with `coordinator.show 44`, "
+        "then hand it up with `coordinator.escalate 44`, saying why on stdin, or leave it to your person."
     )
     assert "retry-landing" not in woke and "reopen-pr" not in woke
 
@@ -256,6 +275,8 @@ async def test_a_coordinator_s_own_wait_stays_on_you(desk):
         T0,
         "session-7",
         coordinator=True,
+        person="ann",
+        task_owner="ann",
     )
 
     assert desk.routing.route(own) == Route()
@@ -326,7 +347,7 @@ async def test_a_coordinator_switched_off_hands_its_waits_to_you(desk):
     await desk.settled()
     before = desk.rerouted
 
-    await desk.coordinators.configure(CoordinatorConfig(WEB, enabled=False))
+    await desk.coordinators.configure(CoordinatorConfig(WEB, enabled=False), by="ann")
     await desk.settled()
 
     assert desk.rerouted > before, "the waits are read again"
@@ -391,7 +412,9 @@ async def test_a_project_s_coordinator_escalates_to_its_workspace_s_which_wakes_
     desk.now = T0 + 3 * MIN
 
     to, count = await desk.routing.escalate(
-        desk.parts.places.places_by_key[WEB], 44, "It asks for a key only you have."
+        desk.parts.places.places_by_key[WEB.scope],
+        44,
+        "It asks for a key only you have.",
     )
     await desk.settled()
 
@@ -418,21 +441,143 @@ async def test_a_project_s_coordinator_escalates_to_its_workspace_s_which_wakes_
     assert "an agent waits at an open request" in woke
 
 
+# One chain per person
+
+
+BOB_WEB = CoordinatorConfig(WEB.of("bob"), enabled=True)
+BOB_ACME = CoordinatorConfig(ACME.of("bob"), enabled=True)
+
+
+async def two_chains(*configs) -> Desk:
+    """ann's chain all on, and bob's coordinators as given."""
+    desk = Desk(*ALL_ON, *configs)
+    await desk.routing.start()
+    return desk
+
+
+async def test_a_run_session_s_wait_goes_to_the_chain_of_the_session_s_owner():
+    desk = await two_chains(BOB_WEB)
+    try:
+        bobs = dataclasses.replace(task_44(), owner_id="bob")
+        desk.tasks.tasks[44] = bobs
+
+        route = desk.routing.route(blocked(person="bob", task_owner="bob"))
+        await desk.settled()
+
+        assert route == Route(
+            On.COORDINATOR, dataclasses.replace(WEB_HOLDS, person="bob")
+        )
+        assert [r.holder for r in await desk.store.all()] == [WEB.of("bob")]
+        assert await desk.woke() == [] and len(await desk.woke(WEB.of("bob"))) == 1
+    finally:
+        await close(desk)
+
+
+async def test_a_session_s_wait_on_another_person_s_task_is_no_coordinator_s():
+    """bob's agent works on ann's task: neither chain takes its wait; it stays with "you"."""
+    desk = await two_chains(BOB_WEB)
+    try:
+        assert desk.routing.route(blocked(person="bob", task_owner="ann")) == Route()
+        await desk.settled()
+        assert await desk.store.all() == []
+    finally:
+        await close(desk)
+
+
+async def test_a_task_s_own_wait_goes_to_the_chain_of_the_task_s_owner():
+    desk = await two_chains(BOB_WEB)
+    try:
+        desk.tasks.tasks[44] = dataclasses.replace(desk.tasks.tasks[44], owner_id="bob")
+        wait = dataclasses.replace(held(), person="bob", task_owner="bob")
+
+        route = desk.routing.route(wait)
+
+        assert route.on is On.COORDINATOR and route.holder.person == "bob"
+    finally:
+        await close(desk)
+
+
+async def test_a_task_of_no_one_has_no_coordinator_its_waits_stay_yours(desk):
+    wait = dataclasses.replace(held(), person=None, task_owner=None)
+
+    assert desk.routing.route(wait) == Route()
+    assert desk.routing.route(blocked(person="ann", task_owner=None)) == Route()
+
+
+async def test_an_escalation_goes_up_its_person_s_chain_alone():
+    """ann's coordinator of web hands up to ann's of acme, never to bob's, though bob's is on too."""
+    desk = await two_chains(BOB_WEB, BOB_ACME)
+    try:
+        desk.routing.route(blocked())
+        await desk.settled()
+
+        to, _ = await desk.routing.escalate(
+            await desk.parts.places.place(WEB), 44, "Needs a key."
+        )
+        await desk.settled()
+
+        assert to == "Coordinator · acme"
+        assert desk.routing.route(blocked()).holder == ACME_HOLDS
+        assert [r.holder for r in await desk.store.all()] == [ACME]
+        assert await desk.parts.reasons.pending(ACME.of("bob")) == []
+        with pytest.raises(InvalidRequest, match="No wait of #44 is on you"):
+            await desk.routing.escalate(
+                await desk.parts.places.place(WEB.of("bob")), 44, "Not mine."
+            )
+    finally:
+        await close(desk)
+
+
+async def test_a_task_handed_over_leaves_its_old_owner_s_chain_for_its_new_owner_s():
+    desk = await two_chains(BOB_WEB)
+    try:
+        desk.routing.route(held())
+        await desk.settled()
+        assert [r.holder for r in await desk.store.all()] == [WEB]
+
+        desk.tasks.tasks[44] = dataclasses.replace(desk.tasks.tasks[44], owner_id="bob")
+        desk.routing.handed_over(44, "ann", "bob")
+        await desk.settled()
+        assert await desk.store.all() == []
+
+        # The waits service reads the task again: its own wait is bob's now.
+        route = desk.routing.route(
+            dataclasses.replace(held(), person="bob", task_owner="bob")
+        )
+        await desk.settled()
+        assert route.holder.person == "bob"
+        assert [r.holder for r in await desk.store.all()] == [WEB.of("bob")]
+    finally:
+        await close(desk)
+
+
+async def test_a_kept_wait_whose_task_changed_hands_leaves_the_chain_as_the_waits_service_reads_it(
+    desk,
+):
+    """Without the hook too: the wait read again on a task of another person's is dropped from ann's chain."""
+    desk.routing.route(blocked())
+    await desk.settled()
+
+    assert desk.routing.route(blocked(task_owner="bob")) == Route()
+    await desk.settled()
+    assert await desk.store.all() == []
+
+
 async def test_with_the_organisation_s_off_a_workspace_s_coordinator_escalates_to_you():
     desk = Desk(*NO_ORG)
     await desk.routing.start()
     desk.routing.route(blocked())
     await desk.settled()
     await desk.routing.escalate(
-        desk.parts.places.places_by_key[WEB], 44, "Needs a key."
+        desk.parts.places.places_by_key[WEB.scope], 44, "Needs a key."
     )
     await desk.settled()
 
     to, _ = await desk.routing.escalate(
-        desk.parts.places.places_by_key[ACME], 44, "Only the owner has it."
+        desk.parts.places.places_by_key[ACME.scope], 44, "Only the owner has it."
     )
 
-    assert to == "the owner"
+    assert to == "your person"
     assert desk.routing.route(blocked()) == Route(
         On.YOU,
         ACME_HOLDS,
@@ -448,10 +593,10 @@ async def test_without_a_workspace_coordinator_on_a_project_s_escalates_to_you()
     await desk.settled()
 
     to, _ = await desk.routing.escalate(
-        desk.parts.places.places_by_key[WEB], 44, "Needs a key."
+        desk.parts.places.places_by_key[WEB.scope], 44, "Needs a key."
     )
 
-    assert to == "the owner"
+    assert to == "your person"
     assert desk.routing.route(blocked()) == Route(
         On.YOU, WEB_HOLDS, escalated_by="Coordinator · acme/web", why="Needs a key."
     )
@@ -462,7 +607,7 @@ async def test_the_timeout_counts_across_the_whole_chain(desk):
     await desk.settled()
     desk.now = T0 + 8 * MIN
     await desk.routing.escalate(
-        desk.parts.places.places_by_key[WEB], 44, "Needs a key."
+        desk.parts.places.places_by_key[WEB.scope], 44, "Needs a key."
     )
     desk.now = T0 + 10 * MIN
 
@@ -484,13 +629,13 @@ async def test_an_escalation_whose_entry_can_t_be_written_moves_nothing_and_can_
     desk.log.add = failing
     with pytest.raises(OSError):
         await desk.routing.escalate(
-            desk.parts.places.places_by_key[WEB], 44, "Needs a key."
+            desk.parts.places.places_by_key[WEB.scope], 44, "Needs a key."
         )
     assert desk.routing.route(blocked()) == Route(On.COORDINATOR, WEB_HOLDS)
 
     desk.log.add = add
     to, count = await desk.routing.escalate(
-        desk.parts.places.places_by_key[WEB], 44, "Needs a key."
+        desk.parts.places.places_by_key[WEB.scope], 44, "Needs a key."
     )
     assert (to, count) == ("Coordinator · acme", 1)
 
@@ -510,7 +655,7 @@ async def test_an_escalation_cut_after_its_entry_is_completed_by_its_repeat_afte
 
     desk.store.save = stopped
     await desk.routing.escalate(
-        desk.parts.places.places_by_key[WEB], 44, "Needs a key."
+        desk.parts.places.places_by_key[WEB.scope], 44, "Needs a key."
     )
     await desk.routing.close()
     desk.store.save = save
@@ -522,7 +667,7 @@ async def test_an_escalation_cut_after_its_entry_is_completed_by_its_repeat_afte
     again = desk.router()
     await again.start()
     to, count = await again.escalate(
-        desk.parts.places.places_by_key[WEB], 44, "Needs a key."
+        desk.parts.places.places_by_key[WEB.scope], 44, "Needs a key."
     )
     await again.settled()
     await desk.coordinators.settled()
@@ -539,17 +684,19 @@ async def test_an_escalation_cut_after_its_entry_is_completed_by_its_repeat_afte
 async def test_only_a_wait_it_holds_is_escalated(desk):
     with pytest.raises(InvalidRequest, match="No wait of #44 is on you"):
         await desk.routing.escalate(
-            desk.parts.places.places_by_key[WEB], 44, "Nothing to say."
+            desk.parts.places.places_by_key[WEB.scope], 44, "Nothing to say."
         )
 
     desk.routing.route(blocked())
     await desk.settled()
     with pytest.raises(InvalidRequest, match="No wait of #44 is on you"):
         await desk.routing.escalate(
-            desk.parts.places.places_by_key[ACME], 44, "Not mine."
+            desk.parts.places.places_by_key[ACME.scope], 44, "Not mine."
         )
     with pytest.raises(InvalidRequest, match="empty"):
-        await desk.routing.escalate(desk.parts.places.places_by_key[WEB], 44, "   ")
+        await desk.routing.escalate(
+            desk.parts.places.places_by_key[WEB.scope], 44, "   "
+        )
 
 
 async def test_the_waits_a_coordinator_holds_are_counted_while_open(desk):
@@ -578,7 +725,7 @@ async def test_a_restart_keeps_where_each_wait_is_and_wakes_nobody_again(desk):
     desk.routing.route(blocked())
     await desk.settled()
     await desk.routing.escalate(
-        desk.parts.places.places_by_key[WEB], 44, "Needs a key."
+        desk.parts.places.places_by_key[WEB.scope], 44, "Needs a key."
     )
     await desk.settled()
     woken = len(await desk.woke(ACME))
@@ -605,7 +752,16 @@ async def test_another_wait_under_the_same_id_is_routed_afresh(desk):
 
 
 def landing() -> Wait:
-    return Wait("task:44:landing", WaitKind.LANDING, 44, 3, "w1", T0)
+    return Wait(
+        "task:44:landing",
+        WaitKind.LANDING,
+        44,
+        3,
+        "w1",
+        T0,
+        person="ann",
+        task_owner="ann",
+    )
 
 
 async def test_a_wake_with_a_long_error_is_cut_short_and_still_reaches_the_coordinator(
@@ -637,7 +793,7 @@ async def test_a_long_escalation_reason_still_reaches_the_workspace_s_coordinato
     await desk.settled()
 
     await desk.routing.escalate(
-        desk.parts.places.places_by_key[WEB], 44, "Because " * 900
+        desk.parts.places.places_by_key[WEB.scope], 44, "Because " * 900
     )
     await desk.settled()
 
@@ -716,7 +872,9 @@ async def test_an_escalation_reads_the_workspace_s_coordinator_again_after_its_w
         stale, live=False, starting=False, error="an old failure"
     )
 
-    await routing.escalate(desk.parts.places.places_by_key[WEB], 44, "Needs a key.")
+    await routing.escalate(
+        desk.parts.places.places_by_key[WEB.scope], 44, "Needs a key."
+    )
     await routing.settled()
 
     route = routing.route(blocked())
@@ -733,7 +891,7 @@ async def test_while_the_coordinators_are_unread_each_kept_wait_stays_where_it_w
         )
     )
     failing = {"left": 1}
-    states = desk.coordinators.states
+    states = desk.coordinators.every_state
 
     async def flaky():
         if failing["left"]:
@@ -741,7 +899,7 @@ async def test_while_the_coordinators_are_unread_each_kept_wait_stays_where_it_w
             raise OSError("database is locked")
         return await states()
 
-    desk.coordinators.states = flaky
+    desk.coordinators.every_state = flaky
     desk.routing = WaitRouting(
         desk.coordinators,
         desk.conversations,
@@ -781,7 +939,9 @@ async def test_a_wait_that_is_no_coordinator_s_any_more_is_dropped(desk):
 
     assert desk.routing.held() == {} and await desk.store.all() == []
     with pytest.raises(InvalidRequest, match="No wait of #44 is on you"):
-        await desk.routing.escalate(desk.parts.places.places_by_key[WEB], 44, "Mine?")
+        await desk.routing.escalate(
+            desk.parts.places.places_by_key[WEB.scope], 44, "Mine?"
+        )
 
 
 async def test_a_kept_wait_never_handed_is_handed_at_the_start():
@@ -803,7 +963,7 @@ async def test_closing_lets_the_saves_under_way_finish(desk):
     desk.routing.route(blocked())
     await desk.settled()
     await desk.routing.escalate(
-        desk.parts.places.places_by_key[WEB], 44, "Needs a key."
+        desk.parts.places.places_by_key[WEB.scope], 44, "Needs a key."
     )
 
     await desk.routing.close()
@@ -819,7 +979,7 @@ WEB_FACT = ProjectFact(3, "w1")
 
 def building_44(status: str = "idle", since: datetime = T0) -> Facts:
     """Task 44 in its build, its build agent on the agent session session-7 in `status` since `since`."""
-    task = TaskFact(44, 3, "in_progress", T0 - 10 * MIN, STANDARD, None)
+    task = TaskFact(44, 3, "in_progress", T0 - 10 * MIN, STANDARD, None, owner_id="ann")
     run = RunFact(
         "ab44",
         44,
@@ -831,7 +991,7 @@ def building_44(status: str = "idle", since: datetime = T0) -> Facts:
         "session-7",
     )
     return Facts(
-        (AgentFact("session-7", status, since, 3),),
+        (AgentFact("session-7", status, since, 3, owner="ann"),),
         (task,),
         {44: (run,)},
         {},
@@ -892,7 +1052,7 @@ async def test_an_escalated_wait_whose_agent_reports_again_stays_yours_and_wakes
     await waits.start()
     await desk.settled()
     await desk.routing.escalate(
-        desk.parts.places.places_by_key[WEB], 44, "Needs a key."
+        desk.parts.places.places_by_key[WEB.scope], 44, "Needs a key."
     )
     await waits.refresh()
     assert waits.open()[0].escalated_by == "Coordinator · acme/web"
@@ -924,7 +1084,7 @@ async def test_after_a_restart_a_wait_too_old_when_its_coordinator_came_on_is_st
     waits, _ = watched(desk, building_44(), history)
     await waits.start()
     desk.now = T0 + 15 * MIN
-    await desk.coordinators.configure(CoordinatorConfig(WEB, enabled=True))
+    await desk.coordinators.configure(CoordinatorConfig(WEB, enabled=True), by="ann")
     await desk.settled()
     await waits.refresh()
     assert waits.open()[0].on is On.YOU and await desk.store.all() == []
@@ -949,7 +1109,7 @@ async def test_after_a_restart_a_wait_too_old_when_its_coordinator_came_on_is_st
     await desk.coordinators.close()
 
 
-# Escalations through the organisation coordinator: project → workspace (when on) → organisation (when on) → owner.
+# Escalations through the organisation coordinator: project → workspace (when on) → organisation (when on) → the person.
 
 WHY = "It asks for a key only the owner has."
 
@@ -972,11 +1132,11 @@ async def to_the_organisation(desk: Desk, at: timedelta = 3 * MIN) -> None:
     await desk.settled()
     desk.now = T0 + at
     assert await desk.routing.escalate(
-        desk.parts.places.places_by_key[WEB], 44, "Needs a key."
+        desk.parts.places.places_by_key[WEB.scope], 44, "Needs a key."
     ) == ("Coordinator · acme", 1)
     await desk.settled()
     assert await desk.routing.escalate(
-        desk.parts.places.places_by_key[ACME], 44, WHY
+        desk.parts.places.places_by_key[ACME.scope], 44, WHY
     ) == ("Organisation coordinator", 1)
     await desk.settled()
 
@@ -989,7 +1149,7 @@ async def escalations(desk: Desk, key) -> list[str]:
     ]
 
 
-async def test_with_workspace_and_organisation_on_a_wait_goes_project_workspace_organisation_then_owner(
+async def test_with_workspace_and_organisation_on_a_wait_goes_project_workspace_organisation_then_the_person(
     desk,
 ):
     await to_the_organisation(desk)
@@ -1008,10 +1168,10 @@ async def test_with_workspace_and_organisation_on_a_wait_goes_project_workspace_
     )
 
     to, count = await desk.routing.escalate(
-        desk.parts.places.places_by_key[ORG], 44, "Only you can say yes."
+        desk.parts.places.places_by_key[ORG.scope], 44, "Only you can say yes."
     )
 
-    assert (to, count) == ("the owner", 1)
+    assert (to, count) == ("your person", 1)
     assert desk.routing.route(blocked()) == Route(
         On.YOU,
         ORG_HOLDS,
@@ -1020,7 +1180,7 @@ async def test_with_workspace_and_organisation_on_a_wait_goes_project_workspace_
     )
     assert await escalations(desk, WEB) == ["To Coordinator · acme: Needs a key."]
     assert await escalations(desk, ACME) == [f"To Organisation coordinator: {WHY}"]
-    assert await escalations(desk, ORG) == ["To the owner: Only you can say yes."]
+    assert await escalations(desk, ORG) == ["To your person: Only you can say yes."]
     assert desk.routing.held() == {}
 
 
@@ -1029,7 +1189,9 @@ async def test_with_the_workspace_s_coordinator_off_a_project_s_escalates_to_the
     desk.routing.route(blocked())
     await desk.settled()
 
-    to, _ = await desk.routing.escalate(desk.parts.places.places_by_key[WEB], 44, WHY)
+    to, _ = await desk.routing.escalate(
+        desk.parts.places.places_by_key[WEB.scope], 44, WHY
+    )
     await desk.settled()
 
     assert to == "Organisation coordinator"
@@ -1046,9 +1208,9 @@ async def test_with_the_organisation_s_off_a_project_s_escalation_goes_as_before
     desk.routing.route(blocked())
     await desk.settled()
 
-    assert (await desk.routing.escalate(desk.parts.places.places_by_key[WEB], 44, WHY))[
-        0
-    ] == "Coordinator · acme"
+    assert (
+        await desk.routing.escalate(desk.parts.places.places_by_key[WEB.scope], 44, WHY)
+    )[0] == "Coordinator · acme"
     await desk.settled()
     assert await desk.woke(ORG) == []
     assert [
@@ -1060,7 +1222,7 @@ async def test_with_the_organisation_s_off_a_project_s_escalation_goes_as_before
 
 
 async def test_the_organisation_s_takes_no_wait_first_hand():
-    """A wait in a project whose coordinator is off stays the owner's, with the workspace's and the organisation's
+    """A wait in a project whose coordinator is off stays its person's, with the workspace's and the organisation's
     on."""
     desk = await desk_of(CoordinatorConfig(WEB, enabled=False), *ALL_ON[2:])
 
@@ -1077,7 +1239,7 @@ async def test_an_organisation_coordinator_switched_off_hands_the_waits_it_holds
     await to_the_organisation(desk)
     before = desk.rerouted
 
-    await desk.coordinators.configure(CoordinatorConfig(ORG, enabled=False))
+    await desk.coordinators.configure(CoordinatorConfig(ORG, enabled=False), by="ann")
     await desk.settled()
 
     assert desk.rerouted > before, "the waits are read again"
@@ -1105,16 +1267,16 @@ async def test_an_organisation_coordinator_that_can_t_start_hands_the_wait_to_yo
     desk.routing.route(blocked())
     await desk.settled()
     await desk.routing.escalate(
-        desk.parts.places.places_by_key[WEB], 44, "Needs a key."
+        desk.parts.places.places_by_key[WEB.scope], 44, "Needs a key."
     )
     await desk.settled()
 
     to, count = await desk.routing.escalate(
-        desk.parts.places.places_by_key[ACME], 44, WHY
+        desk.parts.places.places_by_key[ACME.scope], 44, WHY
     )
     await desk.settled()
 
-    assert (to, count) == ("the owner", 1), (
+    assert (to, count) == ("your person", 1), (
         "whom the waits reached, not whom they were meant for"
     )
     assert await escalations(desk, ACME) == [f"To Organisation coordinator: {WHY}"]
@@ -1125,7 +1287,7 @@ async def test_an_organisation_coordinator_that_can_t_start_hands_the_wait_to_yo
     ]
     assert (
         then
-        == "Reached the owner instead: Organisation coordinator can't start: The agent session service refused the start."
+        == "Reached your person instead: Organisation coordinator can't start: The agent session service refused the start."
     )
     assert (await desk.conversations.counts(ACME)).escalations == 1, (
         "one hand-up, counted once"
@@ -1151,12 +1313,12 @@ async def test_an_organisation_coordinator_that_fails_to_start_hands_the_wait_to
     desk.routing.route(blocked())
     await desk.settled()
     await desk.routing.escalate(
-        desk.parts.places.places_by_key[WEB], 44, "Needs a key."
+        desk.parts.places.places_by_key[WEB.scope], 44, "Needs a key."
     )
     await desk.settled()
     desk.parts.launcher.failure = "the sandbox refused the session"
 
-    await desk.routing.escalate(desk.parts.places.places_by_key[ACME], 44, WHY)
+    await desk.routing.escalate(desk.parts.places.places_by_key[ACME.scope], 44, WHY)
     await desk.settled()
 
     route = desk.routing.route(blocked())
@@ -1220,11 +1382,11 @@ async def test_a_wait_unblocked_while_on_the_organisation_s_counts_as_on_a_coord
     await desk.settled()
     desk.now = T0 + 2 * MIN
     await desk.routing.escalate(
-        desk.parts.places.places_by_key[WEB], 44, "Needs a key."
+        desk.parts.places.places_by_key[WEB.scope], 44, "Needs a key."
     )
     await desk.settled()
     desk.now = T0 + 4 * MIN
-    await desk.routing.escalate(desk.parts.places.places_by_key[ACME], 44, WHY)
+    await desk.routing.escalate(desk.parts.places.places_by_key[ACME.scope], 44, WHY)
     await desk.settled()
     await waits.refresh()
     [wait] = waits.open()
@@ -1340,7 +1502,7 @@ class ThreadDesk:
 THREAD_AT = datetime(
     2026, 11, 17, 9, 0, tzinfo=UTC
 )  # threads_test's AT: when the desk's threads open
-FIX_THE_CI = Holder("project", 3, "Coordinator · acme/web", 1, "Fix the CI")
+FIX_THE_CI = Holder("project", 3, "Coordinator · acme/web", 1, "Fix the CI", "ann")
 
 
 def waiting(
@@ -1354,7 +1516,7 @@ def waiting(
         "w1",
         began,
         "session-7",
-        **changes,
+        **{"person": "ann", "task_owner": "ann", **changes},
     )
 
 
@@ -1381,7 +1543,7 @@ async def test_a_new_wait_on_a_task_a_thread_follows_wakes_the_thread_not_its_co
     assert woke.task_id == 44 and woke.text.startswith(
         '#44 "A task" (web) waits on someone: an agent waits at an open request'
     )
-    assert "or hand it to the owner with `coordinator.escalate 44`" in woke.text
+    assert "or hand it to your person with `coordinator.escalate 44`" in woke.text
     assert threaded.logged() == []  # the main chat isn't woken
     assert (
         await threaded.setup.sessions.get(WEB) is None
@@ -1445,7 +1607,16 @@ async def test_a_task_followed_later_gives_its_thread_only_the_waits_that_began_
     await threaded.settled()
     threaded.setup.now = THREAD_AT + 7 * MIN
 
-    before = Wait("task:45:held", WaitKind.HELD, 45, 3, "w1", THREAD_AT + 4 * MIN)
+    before = Wait(
+        "task:45:held",
+        WaitKind.HELD,
+        45,
+        3,
+        "w1",
+        THREAD_AT + 4 * MIN,
+        person="ann",
+        task_owner="ann",
+    )
     after = Wait(
         "agent:session-8",
         WaitKind.BLOCKED,
@@ -1454,6 +1625,8 @@ async def test_a_task_followed_later_gives_its_thread_only_the_waits_that_began_
         "w1",
         THREAD_AT + 6 * MIN,
         "session-8",
+        person="ann",
+        task_owner="ann",
     )
 
     assert threaded.routing.route(before).holder == WEB_HOLDS
@@ -1480,7 +1653,7 @@ async def test_with_the_thread_s_coordinator_off_new_waits_route_as_with_no_thre
         CoordinatorConfig(ACME, enabled=True),
     ).start()
     await desk.opened(ACME)
-    await desk.coordinators.configure(CoordinatorConfig(ACME, enabled=False))
+    await desk.coordinators.configure(CoordinatorConfig(ACME, enabled=False), by="ann")
     await desk.settled()
 
     assert desk.routing.route(waiting()) == Route(
@@ -1495,7 +1668,9 @@ async def test_a_thread_whose_coordinator_is_switched_off_leaves_a_new_wait_your
     threaded,
 ):
     await threaded.opened()
-    await threaded.coordinators.configure(CoordinatorConfig(WEB, enabled=False))
+    await threaded.coordinators.configure(
+        CoordinatorConfig(WEB, enabled=False), by="ann"
+    )
     await threaded.settled()
 
     assert threaded.routing.route(waiting()) == Route()
@@ -1558,7 +1733,7 @@ async def test_escalate_from_a_thread_hands_its_waits_to_you_marked_as_the_threa
     with pytest.raises(InvalidRequest, match="No wait of #45 is on this thread"):
         await threaded.routing.escalate(place, 45, "Not mine.", thread)
     assert await threaded.routing.escalate(place, 44, "It needs your key.", thread) == (
-        "the owner",
+        "your person",
         1,
     )
 
@@ -1569,7 +1744,7 @@ async def test_escalate_from_a_thread_hands_its_waits_to_you_marked_as_the_threa
         why="It needs your key.",
     )
     [said] = threaded.logged(thread=thread.id, kind=EntryKind.ESCALATION)
-    assert (said.text, said.task_id) == ("To the owner: It needs your key.", 44)
+    assert (said.text, said.task_id) == ("To your person: It needs your key.", 44)
     assert (
         threaded.logged(kind=EntryKind.ESCALATION) == []
     )  # the main chat's own escalations are its own
@@ -1633,7 +1808,7 @@ async def test_a_thread_holding_no_wait_wraps_up(threaded):
     )
     await threaded.delivered(thread)
 
-    wrapped, _ = await threaded.threads.wrap_up(thread, "Handed task 44 to the owner.")
+    wrapped, _ = await threaded.threads.wrap_up(thread, "Handed task 44 to its person.")
 
     assert wrapped.status.value == "wrapped_up"
 
@@ -1676,7 +1851,16 @@ async def test_a_reopened_thread_takes_only_the_waits_that_began_after_it_reopen
 
     await threaded.threads.message(WEB, thread.id, "Ada", "Look again.")
     await threaded.settled()
-    later = Wait("task:44:held", WaitKind.HELD, 44, 3, "w1", THREAD_AT + 4 * MIN)
+    later = Wait(
+        "task:44:held",
+        WaitKind.HELD,
+        44,
+        3,
+        "w1",
+        THREAD_AT + 4 * MIN,
+        person="ann",
+        task_owner="ann",
+    )
     threaded.setup.now = THREAD_AT + 5 * MIN
 
     assert threaded.routing.route(meanwhile).holder == WEB_HOLDS
@@ -1696,7 +1880,7 @@ async def test_a_thread_can_t_unfollow_a_task_while_it_holds_a_wait_on_it(thread
     with pytest.raises(
         ThreadRefused,
         match=(
-            r"This thread holds 1 wait on #44 \(an agent waits at an open request\)\. Settle it, or hand it to the owner with "
+            r"This thread holds 1 wait on #44 \(an agent waits at an open request\)\. Settle it, or hand it to your person with "
             r"`coordinator.escalate 44`, saying why on stdin, then unfollow\."
         ),
     ):
@@ -1732,7 +1916,7 @@ async def test_a_wait_held_on_a_task_its_thread_no_longer_follows_goes_on_as_if_
 async def test_a_wait_taken_as_its_thread_wrapped_up_goes_on_as_if_the_thread_didn_t_exist(
     threaded,
 ):
-    """Its wrap-up was checked before routing took the wait: it goes to the project's coordinator, not to the owner."""
+    """Its wrap-up was checked before routing took the wait: it goes to the project's coordinator, not to its person."""
     from naas_abi_core.services.work.coordinators.domain.models import ThreadStatus
 
     thread = await threaded.opened()
@@ -1787,7 +1971,16 @@ async def test_a_thread_whose_start_fails_is_read_into_the_routes_signature(thre
 
 
 def ended(task_id: int = 44, since: datetime = T0) -> Wait:
-    return Wait(f"task:{task_id}:ended", WaitKind.ENDED, task_id, 3, "w1", since)
+    return Wait(
+        f"task:{task_id}:ended",
+        WaitKind.ENDED,
+        task_id,
+        3,
+        "w1",
+        since,
+        person="ann",
+        task_owner="ann",
+    )
 
 
 def exited_44(desk: Desk) -> None:
@@ -1801,6 +1994,7 @@ def exited_44(desk: Desk) -> None:
         "session-7",
         ended_at=T0,
         end_reason="its agent exited",
+        owner="ann",
     )
     desk.tasks.tasks[44] = dataclasses.replace(task, held=None, sessions=(gone,))
 
@@ -1819,7 +2013,7 @@ async def test_an_exited_agent_wakes_its_project_s_coordinator_saying_when_it_ex
         '#44 "Talking" (web) waits on someone: an agent session ended, with nothing in its place.'
     )
     assert "The inbox says: Builder exited at 09:00 UTC: its agent exited." in woke
-    assert "It began at 09:00 UTC; it reaches the owner at 09:10 UTC" in woke
+    assert "It began at 09:00 UTC; it reaches your person at 09:10 UTC" in woke
     assert (
         "`coordinator.show 44`" in woke
         and "`coordinator.resume 44 --agent build`" in woke
@@ -1844,6 +2038,7 @@ async def test_an_exited_agent_s_wake_names_the_worker_not_a_newer_helper_that_e
         ended_at=T0 + MIN,
         end_reason="the service restarted",
         role="helps",
+        owner="ann",
     )
     desk.tasks.tasks[44] = dataclasses.replace(task, sessions=(helper, *task.sessions))
 
@@ -1882,7 +2077,7 @@ async def test_an_exited_agent_is_escalated_up_the_chain(desk):
     desk.now = T0 + 3 * MIN
 
     to, count = await desk.routing.escalate(
-        desk.parts.places.places_by_key[WEB], 44, "It exits at every start."
+        desk.parts.places.places_by_key[WEB.scope], 44, "It exits at every start."
     )
     await desk.settled()
 
@@ -1907,4 +2102,4 @@ async def test_an_exited_agent_on_a_task_a_thread_follows_wakes_the_thread(threa
     assert route == Route(On.COORDINATOR, FIX_THE_CI)
     [woke] = threaded.logged(thread=thread.id)
     assert "an agent session ended, with nothing in its place" in woke.text
-    assert "hand it to the owner with `coordinator.escalate 44`" in woke.text
+    assert "hand it to your person with `coordinator.escalate 44`" in woke.text

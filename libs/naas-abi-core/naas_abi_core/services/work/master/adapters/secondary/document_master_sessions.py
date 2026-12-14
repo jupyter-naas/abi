@@ -37,7 +37,7 @@ SESSIONS = Collection(
 
 
 def partition_of(key: MasterKey) -> Partition:
-    """Where a Master's documents live: its coordinator's scope, the owner's in its organisation."""
+    """Where a Master's documents live: its coordinator's scope, a person's own in its organisation."""
     if key.kind is MasterKind.PROJECT:
         assert isinstance(key.id, int)
         return Partition.project(key.id)
@@ -111,13 +111,13 @@ class DocumentMasterSessions:
             SESSIONS, [("organisation", "eq", self._organisation)]
         )
         return sorted(
-            (_session(s) for s in found), key=lambda s: (not s.key.owners, s.key)
+            (_session(s) for s in found), key=lambda s: (not s.key.personal, s.key)
         )
 
     async def save(self, session: MasterSession) -> None:
         key = session.key
         if (
-            key.kind in (MasterKind.OWNER, MasterKind.ORGANISATION)
+            key.kind in (MasterKind.PERSON, MasterKind.ORGANISATION)
             and key.id != self._organisation
         ):
             raise ValueError(

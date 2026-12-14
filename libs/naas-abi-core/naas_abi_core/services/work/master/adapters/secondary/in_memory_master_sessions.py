@@ -13,7 +13,7 @@ class InMemoryMasterSessions:
     async def all(self) -> list[MasterSession]:
         return sorted(
             self._sessions.values(),
-            key=lambda session: (not session.key.owners, session.key),
+            key=lambda session: (not session.key.personal, session.key),
         )
 
     async def save(self, session: MasterSession) -> None:

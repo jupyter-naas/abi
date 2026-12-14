@@ -8,6 +8,7 @@ import anyio
 import pytest
 
 from naas_abi_core.services.work.actor import Actor
+from naas_abi_core.services.work.approvers import InMemoryRequestApprovers
 from naas_abi_core.services.work.master.adapters.contracts.master_board_contract import (
     ARCHIVED,
     PROJECTS,
@@ -42,20 +43,21 @@ from naas_abi_core.services.work.master.domain.models import (
     MasterRequest,
     MasterSession,
     NotMaster,
+    NotMine,
     Place,
     RequestNotFound,
     RequestState,
-    owner_key,
+    person_key,
 )
 
 pytestmark = pytest.mark.anyio
 
 T0 = datetime(2026, 10, 15, 9, 0, tzinfo=UTC)
-OWNER = owner_key("o1")
+OWNER = person_key("o1", "usr_ada")
 MASTER = MasterSession(
     OWNER, 1, "claude", "opus", session_id="session-9", live=True, run_id="r9"
 )
-ADA, BOB = Actor("user:ada", "Ada"), Actor("user:bob", "Bob")
+ADA, BOB = Actor("usr_ada", "Ada"), Actor("usr_bob", "Bob")
 SANDBOX_45 = Place(2, 45, "task 45's sandbox (api)")
 DELETE = {"method": "DELETE", "path": "/api/work/tasks/12"}
 
@@ -199,7 +201,7 @@ async def test_the_sql_console_is_gone(master):
 # Reads
 
 
-async def test_tasks_and_show_read_any_task_of_any_project(master):
+async def test_tasks_and_show_read_the_person_s_tasks_of_any_project(master):
     assert {
         t["id"] for t in (await ask(master, "tasks", {"project": "api"}))["tasks"]
     } == {44, 45}
@@ -208,6 +210,84 @@ async def test_tasks_and_show_read_any_task_of_any_project(master):
         shown["sessions"][0]["branch"] == "work/45-x"
         and shown["project"]["name"] == "api"
     )
+
+
+async def test_a_master_never_reads_or_acts_on_another_person_s_task(master, parts):
+    # Task 46 is usr_bob's: usr_ada's Master doesn't list it, and refuses it everywhere.
+    assert {t["id"] for t in (await ask(master, "tasks", {}))["tasks"]} == {44, 45, 12}
+    for op, args in (
+        ("show", {"id": 46}),
+        ("git", {"argv": ["log"], "task": 46}),
+        ("api", {"method": "GET", "path": "/api/work/tasks/46"}),
+        ("api", {"method": "DELETE", "path": "/api/work/tasks/46", "why": "Gone."}),
+    ):
+        with pytest.raises(NotMine, match="not in its scope"):
+            await ask(master, op, args)
+    assert parts["api"].calls == [] and parts["git"].runs == []
+    assert await master.pending() == []
+
+
+async def test_a_master_reads_the_board_with_its_person_s_tasks_alone(parts):
+    board = {
+        "tasks": [{"id": 44, "owner_id": "usr_ada"}, {"id": 12, "owner_id": "usr_bob"}],
+        "sessions": {"44": [{"id": "r1"}], "12": [{"id": "r2"}]},
+        "waits": [
+            {"task_id": 44},
+            {"task_id": 12},
+            {"task_id": None, "person": "usr_ada"},
+            {"task_id": None, "person": "usr_bob"},
+        ],
+    }
+    parts["api"] = InMemoryApiDispatcher(
+        {"GET /api/work/board": lambda body: (200, board)}
+    )
+
+    body = (
+        await ask(build(parts), "api", {"method": "GET", "path": "/api/work/board"})
+    )["reply"]["body"]
+
+    assert [t["id"] for t in body["tasks"]] == [44]
+    assert list(body["sessions"]) == ["44"]
+    assert body["waits"] == [{"task_id": 44}, {"task_id": None, "person": "usr_ada"}]
+
+
+async def test_a_write_needing_a_right_its_person_lacks_goes_to_the_project_s_approvers(
+    parts,
+):
+    approvers = InMemoryRequestApprovers(
+        rights={"usr_ada": {"git"}}, approvers={2: {"usr_bob"}}
+    )
+    master = build(parts, wait=0.0, approvers=approvers)
+    asked = (
+        await ask(
+            master,
+            "api",
+            {"method": "DELETE", "path": "/api/work/tasks/44", "why": "Gone."},
+        )
+    )["request"]
+
+    who = await master.approvers(await master.request(asked["id"]))
+    assert who.needs == ("api:DELETE /api/work/tasks/44",) and who.others == {"usr_bob"}
+    with pytest.raises(InvalidRequest, match="needs a right usr_ada doesn't hold"):
+        await master.approve(asked["id"], by=ADA)
+    with pytest.raises(InvalidRequest, match="usr_ada's to settle"):
+        await master.approve(asked["id"], by=Actor("usr_eve", "Eve"))
+    done = await master.approve(asked["id"], by=BOB)
+    assert done.decided_by == BOB and parts["api"].acting_as == [BOB]
+
+
+async def test_a_write_its_person_may_do_is_theirs_alone_to_answer(parts):
+    approvers = InMemoryRequestApprovers(
+        rights={"usr_ada": {"git"}}, approvers={2: {"usr_bob"}}
+    )
+    master = build(parts, wait=0.0, approvers=approvers)
+    asked = (
+        await ask(master, "git", {"argv": ["push"], "task": 45, "why": "Push it."})
+    )["request"]
+
+    with pytest.raises(InvalidRequest, match="usr_ada's to settle"):
+        await master.deny(asked["id"], by=BOB)
+    assert (await master.deny(asked["id"], by=ADA)).decided_by == ADA
 
 
 async def test_an_api_get_runs_at_once_as_the_master(master, parts):
@@ -297,7 +377,7 @@ async def test_git_never_moves_out_of_its_folder(master):
 
 async def test_a_denial_runs_nothing_and_carries_the_admin_s_comment(master, parts):
     asked = asyncio.create_task(ask(master, "api", write(why="cleanup")))
-    await master.deny((await until_pending(master)).id, "  not that way  ", by=BOB)
+    await master.deny((await until_pending(master)).id, "  not that way  ", by=ADA)
 
     reply = (await asked)["request"]
 
@@ -306,7 +386,7 @@ async def test_a_denial_runs_nothing_and_carries_the_admin_s_comment(master, par
         "not that way",
         None,
     )
-    assert reply["decided_by"] == {"id": "user:bob", "name": "Bob"}
+    assert reply["decided_by"] == {"id": "usr_ada", "name": "Ada"}
     assert parts["api"].calls == []
 
 
@@ -334,7 +414,7 @@ async def test_an_approved_api_call_runs_through_the_api_as_the_admin_who_approv
 
     assert parts["moves"] == ["ready"]
     assert parts["api"].acting_as == [ADA]
-    assert reply["decided_by"] == {"id": "user:ada", "name": "Ada"}
+    assert reply["decided_by"] == {"id": "usr_ada", "name": "Ada"}
     assert reply["state"] == "approved" and reply["comment"] == "go ahead"
     assert outcome["status"] == 200 and '"stage": "ready"' in outcome["output"]
     assert approved.finished_at is not None
@@ -344,7 +424,7 @@ async def test_an_approved_call_the_api_refuses_records_its_failure(master, part
     asked = asyncio.create_task(
         ask(master, "api", write("/api/work/nowhere", method="POST", body={}))
     )
-    await master.approve((await until_pending(master)).id)
+    await master.approve((await until_pending(master)).id, by=ADA)
 
     outcome = (await asked)["request"]["outcome"]
 
@@ -409,7 +489,7 @@ async def test_an_approved_git_write_runs_in_the_task_s_sandbox(master, parts):
     pending = await until_pending(master)
     assert parts["git"].runs == []
 
-    await master.approve(pending.id)
+    await master.approve(pending.id, by=ADA)
     reply = (await asked)["request"]
 
     assert reply["git"] == {
@@ -434,7 +514,7 @@ async def test_an_approved_git_write_the_sandbox_can_t_run_records_why(master, p
     pending = await until_pending(master)
     parts["git"].available = False
 
-    await master.approve(pending.id)
+    await master.approve(pending.id, by=ADA)
 
     assert "can't run git now" in (await asked)["request"]["outcome"]["error"]
 
@@ -442,13 +522,13 @@ async def test_an_approved_git_write_the_sandbox_can_t_run_records_why(master, p
 async def test_a_request_is_answered_once(master):
     asked = asyncio.create_task(ask(master, "api", write()))
     pending = await until_pending(master)
-    await master.deny(pending.id)
+    await master.deny(pending.id, by=ADA)
     await asked
 
     with pytest.raises(InvalidRequest, match="denied already"):
-        await master.approve(pending.id)
+        await master.approve(pending.id, by=ADA)
     with pytest.raises(RequestNotFound):
-        await master.approve(99)
+        await master.approve(99, by=ADA)
 
 
 class AnsweredElsewhere(InMemoryRequestLog):
@@ -492,7 +572,7 @@ async def test_with_no_answer_in_time_the_master_gets_the_id_and_waits_again(par
 
     waiting = asyncio.create_task(ask(master, "wait", {"id": first["id"]}))
     await asyncio.sleep(0.01)
-    await master.approve(first["id"])
+    await master.approve(first["id"], by=ADA)
 
     assert (await waiting)["request"]["state"] == "approved"
 
@@ -503,7 +583,7 @@ async def test_a_wait_hears_an_answer_another_process_gave(parts):
     asked = asyncio.create_task(ask(master, "api", write()))
     pending = await until_pending(master)
 
-    await other.deny(pending.id, "no")
+    await other.deny(pending.id, "no", by=ADA)
 
     assert (await asyncio.wait_for(asked, 1))["request"]["state"] == "denied"
 
@@ -522,7 +602,7 @@ async def test_a_request_nobody_answers_expires_after_30_minutes(parts, clock):
         "state"
     ] == "expired"
     with pytest.raises(InvalidRequest, match="expired already"):
-        await master.approve(asked["id"])
+        await master.approve(asked["id"], by=ADA)
     assert parts["api"].calls == []
 
 
@@ -558,7 +638,7 @@ async def test_pending_requests_survive_a_restart_and_never_run_unapproved(
     assert [r.id for r in await after.pending()] == [late["id"]]
     assert (await after.request(kept["id"])).state is RequestState.EXPIRED
     assert parts["api"].calls == []
-    await after.approve(late["id"])
+    await after.approve(late["id"], by=ADA)
     assert parts["api"].calls == [("DELETE", "/api/work/tasks/12", None)]
 
 
@@ -616,7 +696,7 @@ async def test_the_process_that_runs_a_request_holds_it_and_renews_its_hold(
     lease = timedelta(seconds=0.04)
     master = build(parts, wait=0.01, lease=lease)
     asked = (await ask(master, "api", write("/api/work/tasks/12")))["request"]
-    approving = asyncio.create_task(master.approve(asked["id"]))
+    approving = asyncio.create_task(master.approve(asked["id"], by=ADA))
 
     async def held_until(at):
         while (await parts["requests"].get(asked["id"])).running_until != at:
@@ -645,7 +725,7 @@ async def test_a_request_another_process_stopped_as_it_ran_keeps_what_it_did(
     )
     master = build(parts, wait=0.01)
     asked = (await ask(master, "api", write("/api/work/tasks/12")))["request"]
-    approving = asyncio.create_task(master.approve(asked["id"]))
+    approving = asyncio.create_task(master.approve(asked["id"], by=ADA))
     while (await parts["requests"].get(asked["id"])).running_until is None:
         await asyncio.sleep(0.005)
 
@@ -692,7 +772,7 @@ async def test_a_renewal_written_without_an_answer_keeps_what_the_request_did(
     )
     master = build(parts, wait=0.01, lease=timedelta(seconds=0.04))
     asked = (await ask(master, "api", write("/api/work/tasks/12")))["request"]
-    approving = asyncio.create_task(master.approve(asked["id"]))
+    approving = asyncio.create_task(master.approve(asked["id"], by=ADA))
     await asyncio.wait_for(parts["requests"].lost.wait(), 2)
 
     parts["api"].go.set()
@@ -704,13 +784,13 @@ async def test_a_renewal_written_without_an_answer_keeps_what_the_request_did(
 
 
 async def test_the_log_keeps_every_request_newest_first(master):
-    for n in range(3):
+    for n in (44, 45, 12):
         asked = asyncio.create_task(ask(master, "api", write(f"/api/work/tasks/{n}")))
-        await master.deny((await until_pending(master)).id)
+        await master.deny((await until_pending(master)).id, by=ADA)
         await asked
 
     assert [r.action.path for r in await master.latest()] == [
-        f"/api/work/tasks/{n}" for n in (2, 1, 0)
+        f"/api/work/tasks/{n}" for n in (12, 45, 44)
     ]
 
 
@@ -762,7 +842,7 @@ async def test_an_answer_that_comes_while_the_wait_reads_the_request_ends_the_wa
     await parts["requests"].reading.wait()
 
     parts["requests"]._held = True  # the deny reads it at once
-    await master.deny(request.id, "no")
+    await master.deny(request.id, "no", by=ADA)
     parts["requests"].release.set()
 
     assert (await asyncio.wait_for(waiting, 1)).state is RequestState.DENIED
@@ -816,7 +896,7 @@ async def test_the_overview_expires_what_fell_due_once_and_leaves_outputs_out(
             write("/api/work/tasks/45/move", method="POST", body={"stage": "ready"}),
         )
     )["request"]
-    await master.approve(done["id"])
+    await master.approve(done["id"], by=ADA)
     late = (await ask(master, "api", write()))["request"]
     clock.now = T0 + timedelta(minutes=31)
 
@@ -838,7 +918,7 @@ async def test_what_an_approved_call_gives_is_kept_to_the_output_budget(parts):
     asked = asyncio.create_task(
         ask(master, "api", write("/api/work/big", method="POST", body={}))
     )
-    done = await master.approve((await until_pending(master)).id)
+    done = await master.approve((await until_pending(master)).id, by=ADA)
     await asked
 
     assert (
@@ -859,7 +939,7 @@ async def test_a_text_reply_too_big_is_cut_as_text(parts):
 
 # Coordinators' Masters
 
-ACME = MasterKey(MasterKind.WORKSPACE, "w1")
+ACME = MasterKey(MasterKind.WORKSPACE, "w1", "usr_ada")
 FOR_ACME = MasterSession(
     ACME,
     1,
@@ -877,7 +957,7 @@ class FakeAgents:
         self.finished: list[tuple[MasterKey, object]] = []
 
     async def finish(self, key, outcome):
-        if key.owners:
+        if key.personal:
             raise InvalidRequest(
                 "Only a coordinator's Master finishes: the owner stops their own Master from its panel."
             )
@@ -906,7 +986,7 @@ async def test_every_live_master_s_session_gets_an_answer_as_itself(parts):
         ("owner's", OWNER, None, "r9"),
         ("acme's", ACME, "Coordinator · acme", "r10"),
     ]
-    done = await master.approve(pending[1].id)
+    done = await master.approve(pending[1].id, by=ADA)
     assert (done.state, done.master, parts["api"].calls[-1][1]) == (
         RequestState.APPROVED,
         ACME,

@@ -15,7 +15,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
 )
 
 PLACE = Place(
-    project_key(4),
+    project_key(4, "ann"),
     "w1",
     "acme",
     "web",

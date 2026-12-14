@@ -89,14 +89,16 @@ class Desk:
         title="Flaky upload test",
         description="It fails 1 in 8 on main.",
         project_id=3,
+        person="ann",
     ):
-        """As the board does: kept when the coordinator is on, then handed over."""
+        """As the board does: kept when the person's coordinator is on, then handed over."""
         draft = ProposalDraft(
             project_id,
             self.origin,
             f"#{self.origin}'s Builder agent",
             title,
             description,
+            person,
         )
         kept = await self.proposals.propose(draft)
         if kept is None:
@@ -159,6 +161,24 @@ async def test_with_its_coordinator_off_there_is_no_proposal():
 
     assert await desk.store.open() == [] and await desk.chat() == []
     assert desk.parts.launcher.launches == []
+
+
+async def test_a_proposal_goes_to_the_coordinator_of_its_run_s_person_alone(desk):
+    """ann's run proposes to ann's coordinator of web; bob's coordinator of web is off, so bob's run has none (the
+    board files it in Incoming), and a run of no known person has none either."""
+    proposal = await desk.propose()
+
+    assert proposal.person == "ann" and proposal.key == WEB
+    assert [p.id for p in await desk.store.open(WEB)] == [proposal.id]
+    assert await desk.propose(person="bob") is None
+    assert (
+        await desk.proposals.propose(
+            ProposalDraft(3, desk.origin, "an agent", "No one's", "", None)
+        )
+        is None
+    )
+    assert await desk.store.open(WEB.of("bob")) == []
+    assert len(await desk.store.open()) == 1
 
 
 async def test_a_project_coordinators_don_t_know_of_has_no_proposal(desk):
@@ -641,7 +661,7 @@ async def test_a_proposal_whose_coordinator_was_switched_off_is_filed_on_the_nex
     desk,
 ):
     proposal = await desk.propose()
-    await desk.coordinators.configure(CoordinatorConfig(WEB, enabled=False))
+    await desk.coordinators.configure(CoordinatorConfig(WEB, enabled=False), by="ann")
 
     await desk.proposals.tick()
 
@@ -780,7 +800,8 @@ async def test_open_proposals_are_open_items_and_counted_on_the_board(desk):
     await desk.proposals.drop(WEB_PLACE, second.id, "No.")
     assert await desk.parts.items.count_all([WEB, API]) == {WEB: 1, API: 0}
     overview = {
-        state.key: counts for state, counts in await desk.conversations.overview()
+        state.key: counts
+        for state, counts in await desk.conversations.overview(person="ann")
     }
     assert (
         overview[WEB].proposals,

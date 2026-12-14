@@ -35,7 +35,7 @@ LAYERS = (
 )
 WEB = ProjectInfo(4, "web", "acme", LAYERS, workspace_id="w1")
 FOR_ACME = MasterFor(
-    MasterKind.WORKSPACE, "w1", "Coordinator · acme", "the acme coordinator"
+    MasterKind.WORKSPACE, "w1", "Coordinator · acme", "the acme coordinator", "ann"
 )
 
 
@@ -98,7 +98,8 @@ async def test_a_fresh_master_is_an_agent_session_on_no_task_in_its_project_with
         "high",
     )
     assert (
-        "You're the work service's Master" in spec.brief and "acme / web" in spec.brief
+        "You're my Master in the work service" in spec.brief
+        and "acme / web" in spec.brief
     )
     assert (
         "Write in plain English." in spec.instructions

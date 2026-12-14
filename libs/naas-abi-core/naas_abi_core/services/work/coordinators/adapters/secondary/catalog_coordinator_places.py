@@ -1,6 +1,7 @@
 """Projects and workspaces as coordinators cover them, read afresh from the project catalogs of one organisation each
 time: a renamed project or edited instructions reach the next start. The organisation coordinator covers every project
-of every workspace of its organisation, and no other."""
+of every workspace of its organisation, and no other. A place is the same for every person: each person's coordinator of
+it gets it with its own key."""
 
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -65,41 +66,44 @@ class CatalogCoordinatorPlaces:
         workspaces: Callable[[], Awaitable[Sequence[CatalogWorkspace]]],
     ) -> None:
         """`workspaces`: the organisation's workspaces, each with its catalog, read at each call."""
-        self._organisation = organisation_key(organisation_id)
         self._organisation_id = organisation_id
         self._workspaces = workspaces
 
     @property
-    def organisation(self) -> CoordinatorKey:
-        return self._organisation
+    def organisation_id(self) -> str:
+        return self._organisation_id
 
     async def place(self, key: CoordinatorKey) -> Place:
         read, organisation_text = await self._read()
+        person = key.person
         if key.kind is Kind.ORGANISATION:
-            if key != self._organisation:
+            if key.id != self._organisation_id:
                 raise LookupError(key)
-            return self._organisation_place(read, organisation_text)
+            return self._organisation_place(read, organisation_text, person)
         for workspace in read:
             if key.kind is Kind.WORKSPACE and key.id == workspace.workspace.id:
-                return self._workspace_place(workspace, organisation_text)
+                return self._workspace_place(workspace, organisation_text, person)
             if key.kind is Kind.PROJECT:
                 for project in workspace.projects:
                     if project.id == key.id:
                         return self._project_place(
-                            project, workspace, organisation_text
+                            project, workspace, organisation_text, person
                         )
         raise LookupError(key)
 
-    async def places(self) -> list[Place]:
+    async def places(self, person: str) -> list[Place]:
         read, organisation_text = await self._read()
         projects = sorted(
             ((p, w) for w in read for p in w.projects), key=lambda pair: pair[0].id
         )
         return [
             # Its instructions only `place(organisation)` builds: only a start reads them.
-            self._organisation_place(read, None),
-            *(self._workspace_place(w, organisation_text) for w in read),
-            *(self._project_place(p, w, organisation_text) for p, w in projects),
+            self._organisation_place(read, None, person),
+            *(self._workspace_place(w, organisation_text, person) for w in read),
+            *(
+                self._project_place(p, w, organisation_text, person)
+                for p, w in projects
+            ),
         ]
 
     async def _read(self) -> tuple[list[_Read], str]:
@@ -119,14 +123,14 @@ class CatalogCoordinatorPlaces:
         return read, organisation_text
 
     def _project_place(
-        self, project: Project, workspace: _Read, organisation_text: str
+        self, project: Project, workspace: _Read, organisation_text: str, person: str
     ) -> Place:
         """Its project's instructions, as its project's agents get them."""
         layers = instruction_layers(
             project, workspace.settings, workspace.workspace.name, organisation_text
         )
         return Place(
-            project_key(project.id),
+            project_key(project.id, person),
             workspace.workspace.id,
             workspace.workspace.name,
             project.name,
@@ -135,7 +139,9 @@ class CatalogCoordinatorPlaces:
             organisation_id=self._organisation_id,
         )
 
-    def _workspace_place(self, workspace: _Read, organisation_text: str) -> Place:
+    def _workspace_place(
+        self, workspace: _Read, organisation_text: str, person: str
+    ) -> Place:
         """Every project of the workspace, first one first; the instructions for every project of the organisation
         (unless the workspace turned them off) and its own, none of one project's."""
         layers = []
@@ -151,7 +157,7 @@ class CatalogCoordinatorPlaces:
             )
         )
         return Place(
-            workspace_key(workspace.workspace.id),
+            workspace_key(workspace.workspace.id, person),
             workspace.workspace.id,
             workspace.workspace.name,
             None,
@@ -161,7 +167,7 @@ class CatalogCoordinatorPlaces:
         )
 
     def _organisation_place(
-        self, read: list[_Read], organisation_text: str | None
+        self, read: list[_Read], organisation_text: str | None, person: str
     ) -> Place:
         """Every project of every workspace, by workspace then project; the instructions as each workspace's
         coordinator gets them, for every workspace: those for every project once (unless every workspace turned them
@@ -183,7 +189,7 @@ class CatalogCoordinatorPlaces:
                 for w in read
             ]
         return Place(
-            self._organisation,
+            organisation_key(self._organisation_id, person),
             None,
             "",
             None,

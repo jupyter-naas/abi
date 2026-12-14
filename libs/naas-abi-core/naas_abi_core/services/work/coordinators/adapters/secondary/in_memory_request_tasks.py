@@ -52,11 +52,12 @@ class InMemoryRequestTasks:
         archived: bool = False,
         held: str | None = None,
         lands: bool = True,
+        owner_id: str | None = None,
     ) -> int:
         task_id = self._next
         self._next += 1
         self.tasks[task_id] = RequestTask(
-            task_id, project_id, stage, COLUMNS, T0, archived, held, lands
+            task_id, project_id, stage, COLUMNS, T0, archived, held, lands, owner_id
         )
         return task_id
 

@@ -2,12 +2,15 @@
 worked by an agent of its own beside the coordinator's main session, on a scope of one or more projects.
 
 - **Scope.** A thread's projects are within its coordinator's scope: a project coordinator's threads have its project, a
-  workspace's any of its projects, the organisation's any projects of any workspaces. It acts on tasks of its projects and reads
-  whatever its coordinator may (the ops narrow it, `acting_place`). Following a task of another project of that scope
-  adds the project, and its log says so.
-- **Which coordinator.** Opened for projects or tasks without naming the coordinator, a thread goes to the lowest that is
-  on and covers them all (`cover`): one project's own, else its workspace's, else the organisation's; several of one
-  workspace, the workspace's, else the organisation's; several workspaces, the organisation's. With none on, it is refused, naming which to switch on.
+  workspace's any of its projects, the organisation's any projects of any workspaces. It follows only tasks of its
+  coordinator's person, acts on tasks of its projects and reads whatever its coordinator may (the ops narrow it,
+  `acting_place`). Following a task of another project of that scope adds the project, and its log says so.
+- **Which coordinator.** Opened for projects or tasks without naming the coordinator, a thread goes to the lowest of its
+  opener's chain that is on and covers them all (`cover`): one project's own, else its workspace's, else the
+  organisation's; several of one workspace, the workspace's, else the organisation's; several workspaces, the
+  organisation's. With none on, it is refused, naming which to switch on.
+- **Hand-over.** A task handed over to another person (`handed_over`) leaves its old owner's threads: each that followed
+  it stops following it, with a line in its log.
 - **Cap.** At most `max_open_threads` open threads per coordinator (Settings → Coordinators, 6 by default): wrapped-up and
   closed ones don't count, and a refusal names the open ones.
 - **One open thread per task.** A task is followed by one open thread at most: a refusal names the thread that has it.
@@ -33,12 +36,16 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 from naas_abi_core.services.work.coordinators.domain.conversations import (
+    NOT_YOUR_COORDINATOR,
     Conversations,
     author_name,
     from_sender,
     message_text,
 )
-from naas_abi_core.services.work.coordinators.domain.coordinators import Coordinators
+from naas_abi_core.services.work.coordinators.domain.coordinators import (
+    ANYONE,
+    Coordinators,
+)
 from naas_abi_core.services.work.coordinators.domain.models import (
     LOG_PAGE,
     MAX_LOG_PAGE,
@@ -46,6 +53,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     MAX_THREAD_PROJECTS,
     MAX_THREAD_TASKS,
     MAX_THREAD_TITLE,
+    NOT_THEIRS,
     ORGANISATION_LABEL,
     THREAD_ORDER,
     CoordinatorError,
@@ -67,7 +75,10 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     ThreadEventKind,
     ThreadRun,
     ThreadStatus,
+    organisation_key,
+    project_key,
     whole_number,
+    workspace_key,
 )
 from naas_abi_core.services.work.coordinators.ports import (
     ConversationLog,
@@ -359,21 +370,21 @@ class Threads:
 
     # Which coordinator
 
-    async def cover(self, project_ids: tuple[int, ...]) -> CoordinatorKey:
-        """The lowest coordinator that is on and covers every project: one project's own, else its workspace's, else the
-        organisation's; several of one workspace, the workspace's, else the organisation's; several workspaces, the
-        organisation's. Raises ThreadRefused,
-        naming which to switch on, when none is, or InvalidRequest for an unknown project or none."""
+    async def cover(self, project_ids: tuple[int, ...], person: str) -> CoordinatorKey:
+        """The lowest coordinator of the person's chain that is on and covers every project: one project's own, else its
+        workspace's, else the organisation's; several of one workspace, the workspace's, else the organisation's;
+        several workspaces, the organisation's. Raises ThreadRefused, naming which to switch on, when none is, or
+        InvalidRequest for an unknown project or none."""
         if not project_ids:
             raise InvalidRequest(NO_PROJECTS)
-        projects = await self._projects(project_ids)
+        projects = await self._projects(project_ids, person)
         candidates: list[tuple[CoordinatorKey, str]] = []
         workspaces = {workspace_id for workspace_id, _ in projects.values()}
         if len(projects) == 1:
             ((project_id, (_, place)),) = projects.items()
             candidates.append(
                 (
-                    CoordinatorKey(Kind.PROJECT, project_id),
+                    project_key(project_id, person),
                     f"the coordinator of {place.workspace}/{place.project}",
                 )
             )
@@ -382,13 +393,17 @@ class Threads:
             workspace = next(iter(projects.values()))[1].workspace
             candidates.append(
                 (
-                    CoordinatorKey(Kind.WORKSPACE, workspace_id),
+                    workspace_key(workspace_id, person),
                     f"the coordinator of {workspace}",
                 )
             )
-        candidates.append((self._places.organisation, "the organisation coordinator"))
+        candidates.append(
+            (self._coordinators.organisation(person), "the organisation coordinator")
+        )
         enabled = {
-            state.key for state in await self._coordinators.states() if state.enabled
+            state.key
+            for state in await self._coordinators.states(person)
+            if state.enabled
         }
         for key, _ in candidates:
             if key in enabled:
@@ -405,12 +420,13 @@ class Threads:
         )
 
     async def _projects(
-        self, project_ids: tuple[int, ...]
+        self, project_ids: tuple[int, ...], person: str
     ) -> dict[int, tuple[str, Place]]:
-        """Each project's workspace and its own coordinator's place. Raises InvalidRequest for an unknown one."""
+        """Each project's workspace and the person's coordinator's place of it. Raises InvalidRequest for an unknown
+        one."""
         places = {
             p.key.project_id: p
-            for p in await self._places.places()
+            for p in await self._places.places(person)
             if p.key.kind is Kind.PROJECT and p.workspace_id is not None
         }
         found: dict[int, tuple[str, Place]] = {}
@@ -432,20 +448,36 @@ class Threads:
         projects: object = None,
         tasks: object = None,
     ) -> CoordinatorThread:
-        """A new thread, open, on `key` (or on the lowest coordinator that covers its projects and is on, when None), with
-        `text` as its opening message, which its agent starts on at once. Its projects are those named and those of its
-        tasks. Raises InvalidRequest (no title, text, projects, an unknown project or task), OutOfScope (a project outside
-        the coordinator's scope), ThreadRefused (the cap full, a task followed by another open thread, no coordinator
-        covering it on) or StartRefused (its coordinator off, its session refused): then
-        nothing is kept."""
+        """A new thread, open, on `key` (or on the lowest coordinator of the opener's chain that covers its projects and
+        is on, when None), with `text` as its opening message, which its agent starts on at once. Its projects are those
+        named and those of its tasks, each a task of the coordinator's person. Raises InvalidRequest (no title, text,
+        projects, an unknown project or task, no opener to pick a chain by), OutOfScope (a project outside the
+        coordinator's scope, another person's task, another person's coordinator), ThreadRefused (the cap full, a task
+        followed by another open thread, no coordinator covering it on) or StartRefused (its coordinator off, its
+        session refused): then nothing is kept."""
         title = title_text(title)
         text = message_text(text)
         project_ids = _ids(projects, "projects", MAX_THREAD_PROJECTS)
         task_ids = _ids(tasks, "tasks", MAX_THREAD_TASKS)
+        person = key.person if key is not None else opener.principal_id
+        if person is None:
+            raise InvalidRequest(
+                "A thread opens on a coordinator of a person: name its coordinator."
+            )
+        if (
+            key is not None
+            and not opener.coordinator
+            and opener.principal_id is not None
+            and opener.principal_id != key.person
+        ):
+            raise OutOfScope(NOT_YOUR_COORDINATOR)
         for task_id in task_ids:
-            project_ids = _joined(project_ids, (await self._task(task_id)).project_id)
+            task = await self._task(task_id)
+            if task.owner_id != person:
+                raise OutOfScope(NOT_THEIRS.format(task=task_id))
+            project_ids = _joined(project_ids, task.project_id)
         if key is None:
-            key = await self.cover(project_ids)
+            key = await self.cover(project_ids, person)
         place = await self._place(key)
         if not project_ids and key.kind is Kind.PROJECT:
             project_ids = (key.project_id,)
@@ -590,6 +622,8 @@ class Threads:
             raise OutOfScope(
                 f"#{number} is in a project outside your coordinator's scope."
             )
+        if not place.owns(task.owner_id):
+            raise OutOfScope(NOT_THEIRS.format(task=number))
         async with self._lock:
             thread = _still_open(
                 await self.get(thread.id)
@@ -832,6 +866,38 @@ class Threads:
         else:
             self._changed()
 
+    async def handed_over(self, task_id: int, after: str | None) -> None:
+        """The board's owner change hook: the task is `after`'s now. Each open thread of another person's that followed
+        it stops following it, with a line in its log; its projects stay. Its waits left that chain first (routing's
+        `handed_over`): nothing it held stops this."""
+        async with self._lock:
+            left = []
+            for thread in await self._store.opened():
+                if task_id not in thread.tasks or thread.key.person == after:
+                    continue
+                thread = replace(
+                    thread.with_tasks(tuple(t for t in thread.tasks if t != task_id)),
+                    updated_at=self._clock(),
+                )
+                await self._store.save(thread)
+                left.append(thread)
+        for thread in left:
+            try:
+                await self._conversations.action(
+                    thread.key,
+                    f"Stopped following #{task_id}: it was handed over to another person.",
+                    task_id,
+                    thread.id,
+                )
+            except Exception:
+                log.exception(
+                    "could not log that thread %s stopped following #%s",
+                    thread.id,
+                    task_id,
+                )
+        if left:
+            self._changed()
+
     # Helpers
 
     async def _task(self, task_id: int):
@@ -852,13 +918,20 @@ class Threads:
         try:
             return (await self._places.place(key)).label
         except LookupError:
-            return ORGANISATION_LABEL if key == self._places.organisation else str(key)
+            return (
+                ORGANISATION_LABEL
+                if key.kind is Kind.ORGANISATION
+                and key.id == self._places.organisation_id
+                else str(key)
+            )
 
     async def _project_names(self) -> dict[int, ProjectName]:
         """Every project's name, from the organisation's place: it covers every project of every workspace. Kept, to name a project
         once it is gone."""
         try:
-            whole = await self._places.place(self._places.organisation)
+            whole = await self._places.place(
+                organisation_key(self._places.organisation_id, ANYONE)
+            )
         except LookupError:
             return dict(self._names)
         names = {p.id: ProjectName(p.id, p.name, p.workspace) for p in whole.projects}

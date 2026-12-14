@@ -57,12 +57,12 @@ from naas_abi_core.services.work.runs.domain.models import SessionState
 
 pytestmark = pytest.mark.anyio
 
-WEB = project_key(3)
-API = project_key(4)
-DOCS = project_key(5)
-ACME = workspace_key("w1")
-GLOBEX = workspace_key("w2")
-ORG = organisation_key("o1")
+WEB = project_key(3, "ann")
+API = project_key(4, "ann")
+DOCS = project_key(5, "ann")
+ACME = workspace_key("w1", "ann")
+GLOBEX = workspace_key("w2", "ann")
+ORG = organisation_key("o1", "ann")
 WEB_P = ScopeProject(3, "web", "acme", "w1")
 API_P = ScopeProject(4, "api", "acme", "w1")
 DOCS_P = ScopeProject(5, "docs", "globex", "w2")
@@ -81,14 +81,14 @@ ORG_PLACE = Place(
     organisation_id="o1",
 )
 PLACES = (WEB_PLACE, API_PLACE, DOCS_PLACE, ACME_PLACE, GLOBEX_PLACE, ORG_PLACE)
-ADA = Opener("Ada")
+ADA = Opener("Ada", "ann")  # the person of every coordinator here
 AT = datetime(2026, 11, 17, 9, 0, tzinfo=UTC)
 IDLE_STOP = 15 * 60
 FIRST = "session-5"  # the first agent session the launcher starts
 
 
 def task(task_id: int, project_id: int, title: str = "A task") -> TaskView:
-    return TaskView(task_id, project_id, title, "in_progress", ())
+    return TaskView(task_id, project_id, title, "in_progress", (), owner_id="ann")
 
 
 class Setup(Parts):
@@ -188,6 +188,48 @@ async def idle(setup, coordinators, session_id=FIRST, after=5.0):
     setup.launcher.report(session_id, SessionState.IDLE)
     coordinators.sessions_changed({session_id})
     await coordinators.settled()
+
+
+# One chain per person
+
+
+async def test_a_thread_follows_its_coordinator_s_person_s_tasks_alone(setup):
+    setup.tasks.tasks[45] = replace(setup.tasks.tasks[45], owner_id="bob")
+    coordinators, threads = setup.build()
+    try:
+        with pytest.raises(OutOfScope, match="#45 is not your person's task"):
+            await opened(threads, coordinators, tasks=[44, 45])
+        thread = await opened(threads, coordinators, tasks=[44])
+        with pytest.raises(OutOfScope, match="#45 is not your person's task"):
+            await threads.follow(thread, 45)
+        with pytest.raises(OutOfScope):
+            await threads.open(WEB, "Mine", "Go.", Opener("Bob", "bob"), tasks=[44])
+    finally:
+        await coordinators.close()
+
+
+async def test_a_task_handed_over_leaves_its_old_owner_s_threads_with_a_line_in_their_log(
+    setup,
+):
+    coordinators, threads = setup.build()
+    try:
+        thread = await opened(threads, coordinators, tasks=[44, 45])
+        setup.tasks.tasks[44] = replace(setup.tasks.tasks[44], owner_id="bob")
+
+        await threads.handed_over(44, "bob")
+
+        kept = await setup.threads.get(thread.id)
+        assert kept.tasks == (45,) and kept.projects == thread.projects
+        entries = (await threads._conversations.page(WEB, thread=thread.id))[0]
+        assert (
+            entries[-1].text
+            == "Stopped following #44: it was handed over to another person."
+        )
+        assert entries[-1].task_id == 44
+        await threads.handed_over(45, "ann")  # still ann's: nothing changes
+        assert (await setup.threads.get(thread.id)).tasks == (45,)
+    finally:
+        await coordinators.close()
 
 
 # Opening
@@ -312,7 +354,7 @@ async def test_two_projects_of_one_workspace_land_on_its_coordinator_when_on_els
     org = CoordinatorConfig(ORG, enabled=True)
     setup = Setup(CoordinatorConfig(ACME, enabled=True), org)
     coordinators, threads = setup.build()
-    assert await threads.cover((3, 4)) == ACME
+    assert await threads.cover((3, 4), person="ann") == ACME
 
     setup = Setup(
         CoordinatorConfig(ACME, enabled=False),
@@ -330,8 +372,8 @@ async def test_one_project_lands_on_its_own_coordinator_first():
     )
     _coordinators, threads = setup.build()
 
-    assert await threads.cover((3,)) == WEB
-    assert await threads.cover((4,)) == ACME  # api's own is off
+    assert await threads.cover((3,), person="ann") == WEB
+    assert await threads.cover((4,), person="ann") == ACME  # api's own is off
 
 
 async def test_with_no_covering_coordinator_on_opening_is_refused_naming_which_to_switch_on():
@@ -345,9 +387,9 @@ async def test_with_no_covering_coordinator_on_opening_is_refused_naming_which_t
         "or the organisation coordinator."
     )
     with pytest.raises(ThreadRefused, match="switch on the organisation coordinator"):
-        await threads.cover((3, 5))
+        await threads.cover((3, 5), person="ann")
     with pytest.raises(InvalidRequest, match="no project 9"):
-        await threads.cover((9,))
+        await threads.cover((9,), person="ann")
     assert setup.threads.threads == {}
 
 
@@ -433,7 +475,7 @@ async def test_switching_the_coordinator_off_stops_its_threads_agents_which_stay
     coordinators, threads = setup.build()
     thread = await opened(threads, coordinators)
 
-    await coordinators.configure(CoordinatorConfig(WEB, enabled=False))
+    await coordinators.configure(CoordinatorConfig(WEB, enabled=False), by="ann")
 
     assert not (await setup.sessions.get(WEB, thread.id)).live
     assert (await threads.get(thread.id)).status is ThreadStatus.OPEN
@@ -444,7 +486,7 @@ async def test_switching_the_coordinator_off_stops_its_threads_agents_which_stay
         "The CI fails: find why."
     ]
 
-    await coordinators.configure(CoordinatorConfig(WEB, enabled=True))
+    await coordinators.configure(CoordinatorConfig(WEB, enabled=True), by="ann")
     await threads.message(WEB, thread.id, "Ada", "Back on.")
     await coordinators.settled()
     assert (await setup.sessions.get(WEB, thread.id)).live
@@ -714,8 +756,8 @@ async def test_a_thread_loses_a_project_removed_and_closes_with_none_left():
     thread = await opened(threads, coordinators, key=ACME, projects=[3, 4])
     await threads.board()  # names read once
 
-    setup.places.places_by_key[ACME] = replace(ACME_PLACE, projects=(WEB_P,))
-    setup.places.places_by_key[ORG] = replace(ORG_PLACE, projects=(WEB_P, DOCS_P))
+    setup.places.places_by_key[ACME.scope] = replace(ACME_PLACE, projects=(WEB_P,))
+    setup.places.places_by_key[ORG.scope] = replace(ORG_PLACE, projects=(WEB_P, DOCS_P))
     await threads.prune()
 
     kept = await threads.get(thread.id)
@@ -726,7 +768,7 @@ async def test_a_thread_loses_a_project_removed_and_closes_with_none_left():
         == "acme/api is gone from this thread's scope: removed, or moved to another workspace."
     )
 
-    setup.places.places_by_key[ACME] = replace(ACME_PLACE, projects=())
+    setup.places.places_by_key[ACME.scope] = replace(ACME_PLACE, projects=())
     await threads.prune()
     await coordinators.settled()
     assert (await threads.get(thread.id)).status is ThreadStatus.CLOSED
@@ -742,7 +784,7 @@ async def test_a_thread_whose_coordinator_is_gone_closes(setup):
     coordinators, threads = setup.build()
     thread = await opened(threads, coordinators)
 
-    del setup.places.places_by_key[WEB]
+    del setup.places.places_by_key[WEB.scope]
     await threads.prune()
 
     assert (await threads.get(thread.id)).status is ThreadStatus.CLOSED
@@ -814,7 +856,7 @@ def _new(key, projects):
 async def test_a_prune_soon_runs_in_the_background(setup):
     coordinators, threads = setup.build()
     thread = await opened(threads, coordinators)
-    del setup.places.places_by_key[WEB]
+    del setup.places.places_by_key[WEB.scope]
 
     threads.prune_soon()
     await threads.settled()
@@ -834,7 +876,7 @@ async def test_a_live_thread_agent_is_no_state_of_its_coordinator(setup):
     await coordinators.stop(WEB)
     thread = await opened(threads, coordinators)
 
-    [state] = [s for s in await coordinators.states() if s.key == WEB]
+    [state] = [s for s in await coordinators.states(person="ann") if s.key == WEB]
     assert (state.live, state.session_id) == (False, None)
     assert (await coordinators.state(WEB)).live is False
     assert coordinators.thread_runs()[thread.id].live

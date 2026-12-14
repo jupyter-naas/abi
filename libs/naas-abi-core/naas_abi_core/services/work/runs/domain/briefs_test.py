@@ -1768,7 +1768,10 @@ def test_the_final_review_reads_each_subtask_s_summary_next_to_its_range():
 def test_the_master_s_brief_says_what_it_is_for_and_where_it_was_started():
     brief = master_brief(4, "web", "acme", ())
 
-    assert "You're the work service's Master." in brief
+    assert (
+        "You're my Master in the work service: you act for me, your person, alone."
+        in brief
+    )
     assert "you repair it when it gets into a state its web app can't fix yet" in brief
     assert "You were started from acme / web." in brief
 
@@ -2487,9 +2490,9 @@ def test_only_a_builder_is_told_a_fix_stays_a_fix():
 def test_a_project_s_coordinator_is_told_its_scope_its_hard_limits_and_to_escalate():
     brief = coordinator_brief("acme", "web", ["web"])
 
-    assert brief.startswith("You're the coordinator of acme / web in the work service.")
+    assert brief.startswith("You're my coordinator of acme / web in the work service.")
     assert (
-        "Your scope is the project web of acme: its tasks and the agents working on them."
+        "Your scope is my tasks in the project web of acme, and the agents working on them."
         in brief
     )
     for limit in (
@@ -2502,7 +2505,7 @@ def test_a_project_s_coordinator_is_told_its_scope_its_hard_limits_and_to_escala
         "act outside your scope",
     ):
         assert limit in brief
-    assert "to the coordinator of acme when it is on, else to me" in brief
+    assert "to my coordinator of acme when it is on, else to me" in brief
     assert "When you're unsure, don't act: escalate" in brief
     # Its commands: `send` is a workspace's coordinator's alone.
     assert (
@@ -2528,7 +2531,7 @@ def test_a_coordinator_without_commands_is_told_so():
 def test_a_workspace_s_coordinator_covers_every_project_of_the_workspace():
     brief = coordinator_brief("acme", None, ["web", "api"], "# For acme\n\nBe brief.")
 
-    assert brief.startswith("You're the coordinator of acme in the work service.")
+    assert brief.startswith("You're my coordinator of acme in the work service.")
     assert "- web\n- api\n\nYour hard limits" in brief
     assert "escalate the rest, to me." in brief
     assert "coordinator.send <project>" in brief
@@ -2657,9 +2660,11 @@ def test_the_organisation_coordinator_is_told_what_it_is_for_its_whole_scope_and
         "# For acme\n\nBe brief.\n\n# For globex\n\nUse uv.",
     )
 
-    assert brief.startswith("You're the organisation coordinator in the work service.")
+    assert brief.startswith(
+        "You're my organisation coordinator in the work service: you act for me, your person, alone."
+    )
     assert (
-        "my one chat for every workspace and project. You answer me, direct the other coordinators, and read their chats"
+        "my one chat for every workspace and project. You answer me, direct my other coordinators, and read their chats"
         in brief
     )
     assert (
@@ -2925,12 +2930,11 @@ def test_a_project_s_coordinator_escalates_through_the_organisation_when_it_is_o
     off = coordinator_brief("acme", "web", [])
 
     assert (
-        "escalate the rest, to the coordinator of acme when it is on, else to the organisation coordinator when it is on, else to me."
+        "escalate the rest, to my coordinator of acme when it is on, else to my organisation coordinator when it is on, else to me."
         in on
     )
     assert (
-        "escalate the rest, to the coordinator of acme when it is on, else to me."
-        in off
+        "escalate the rest, to my coordinator of acme when it is on, else to me." in off
     )
 
 
@@ -2939,22 +2943,23 @@ def test_a_workspace_s_coordinator_escalates_to_the_organisation_when_it_is_on()
     off = coordinator_brief("acme", None, ["web"])
 
     assert (
-        "escalate the rest, to the organisation coordinator when it is on, else to me."
+        "escalate the rest, to my organisation coordinator when it is on, else to me."
         in on
     )
     assert "escalate the rest, to me." in off
 
 
-def test_the_organisation_coordinator_is_told_what_reaches_it_and_that_it_escalates_to_the_owner():
+def test_the_organisation_coordinator_is_told_what_reaches_it_and_that_it_escalates_to_its_person():
     brief = organisation_coordinator_brief(["acme"], ORGANISATION_PROJECTS[:1])
 
     assert (
-        "Waits go to each project's coordinator first, never to you first-hand" in brief
+        "Waits on my tasks go to my coordinator of their project first, never to you first-hand"
+        in brief
     )
-    assert "A wait in a project whose coordinator is off stays mine." in brief
+    assert "A wait in a project whose coordinator of mine is off stays mine." in brief
     assert (
-        "a project's coordinator escalates to its workspace's when that one is on, else to you; a workspace's coordinator "
-        "escalates to you"
+        "my project's coordinator escalates to my workspace's when that one is on, else to you; my workspace's "
+        "coordinator escalates to you"
     ) in brief
     assert '("<coordinator> escalated #N to you: …")' in brief
     assert "`coordinator.status` lists first what is escalated to you" in brief
@@ -3052,7 +3057,7 @@ def test_a_thread_s_agent_has_its_coordinator_s_hard_limits_on_its_projects():
 
     assert "- land, merge, delete or discard anything" in brief
     assert "- reach the Master, or use its operations;" in brief
-    assert "- act outside this thread's projects." in brief
+    assert "- act outside this thread's projects, or on another person's task." in brief
 
 
 def test_a_thread_s_commands_are_its_coordinator_s_minus_what_threads_never_do_plus_its_own():
@@ -3341,7 +3346,7 @@ def test_a_workspace_s_thread_uses_its_coordinator_s_secrets_within_the_thread_s
     brief = _thread_brief("workspace")
 
     assert (
-        "- read a secret's value, nor create, change or delete a secret;\n- act outside this thread's projects."
+        "- read a secret's value, nor create, change or delete a secret;\n- act outside this thread's projects, or on another person's task."
         in brief
     )
     assert "You may use the secrets of your coordinator's scope, by name" in brief
@@ -3401,7 +3406,7 @@ def test_a_project_s_coordinator_opens_with_its_three_goals_and_the_priority_rul
     brief = coordinator_brief("acme", "web", ["web"])
 
     goals = brief.index(
-        "You work toward three goals, in this order:\n\n1. Keep work going: at least one of web's agents works on a task.\n"
+        "You work toward three goals, in this order:\n\n1. Keep work going: at least one agent of my tasks in web works.\n"
     )
     assert (
         "\n2. Unblock the agents working. When something in your scope needs someone"
@@ -3432,7 +3437,7 @@ def test_a_workspace_s_coordinator_helps_its_projects_coordinators_toward_the_sa
         in brief
     )
     assert (
-        "escalate the rest, to the organisation coordinator when it is on, else to me.\n"
+        "escalate the rest, to my organisation coordinator when it is on, else to me.\n"
         in brief
     )
     assert "and handle what reaches you closest to Done first." in brief
@@ -3449,7 +3454,7 @@ def test_the_organisation_coordinator_helps_every_coordinator_toward_the_same_go
         in brief
     )
     assert (
-        "1. Keep work going: at least one agent of each project works on a task."
+        "1. Keep work going: at least one agent of my tasks in each project works."
         in brief
     )
     assert (
@@ -3466,7 +3471,9 @@ def test_the_organisation_coordinator_helps_every_coordinator_toward_the_same_go
         in brief
     )
     assert "small waits" not in brief
-    assert brief.index("three goals") < brief.index("Your scope is every project")
+    assert brief.index("three goals") < brief.index(
+        "Your scope is my tasks in every project"
+    )
 
 
 # Coordinators suggest the next task when their project goes quiet

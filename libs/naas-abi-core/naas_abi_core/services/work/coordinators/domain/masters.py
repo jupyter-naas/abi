@@ -1,14 +1,14 @@
 """A coordinator's Master.
 
-A coordinator asks the owner for a Master of its own with `coordinator.master-ask` (`Requests.ask_master`); once
-the owner approves, a fresh Master starts for it (`CoordinatorMasters.start`), in an agent session through the `Runs`
+A coordinator asks its person for a Master of its own with `coordinator.master-ask` (`Requests.ask_master`); once
+it is approved (by its person, or an approver when its person lacks the right), a fresh Master starts for it (`CoordinatorMasters.start`), in an agent session through the `Runs`
 port. While it is live, `send` sends the coordinator's words to it as a prompt, marked as the coordinator's ("From the
 acme/web coordinator:"), and its chat logs them as a `message` to its Master. The Master answers with
 `master.coordinator-send`, which reaches the coordinator marked "From your Master (request N):"
 (`Conversations.from_master`). `status` shows its Master and its open Master request.
 
 Its Master's life reaches its chat as `master` entries with fields (`MasterNews`): started, didn't start (why), finished
-(its outcome), stopped idle, stopped by the owner, gone. Each ending wakes the coordinator saying how it ended, the
+(its outcome), stopped idle, stopped by its person, gone. Each ending wakes the coordinator saying how it ended, the
 outcome when it finished; a coordinator switched off isn't woken, which is logged. Its Master runs on until it finishes,
 goes idle or is stopped, whatever its coordinator does."""
 
@@ -49,7 +49,7 @@ from naas_abi_core.services.work.coordinators.request_ports import CoordinatorMa
 log = logging.getLogger(__name__)
 
 STATUS = "coordinator.master-status"
-# How each life reads in its coordinator's chat, which the owner reads, and in what wakes the coordinator (`None`: it
+# How each life reads in its coordinator's chat, which its person reads, and in what wakes the coordinator (`None`: it
 # isn't woken). `{its}`/`{your}` name its Master, `{detail}` is its outcome or why.
 STARTED, FAILED, FINISHED, IDLE, STOPPED, GONE = (
     "started",
@@ -63,8 +63,8 @@ ENTRIES = {
     STARTED: "{Its} runs.",
     FAILED: "{Its} didn't start: {detail}",
     FINISHED: "{Its} finished: {detail}",
-    IDLE: f"{{Its}} stopped after {MASTER_IDLE_MINUTES} minutes idle, with none of its writes waiting for the owner.",
-    STOPPED: "The owner stopped {its}.",
+    IDLE: f"{{Its}} stopped after {MASTER_IDLE_MINUTES} minutes idle, with none of its writes waiting for your person.",
+    STOPPED: "Its person stopped {its}.",
     GONE: "{Its} is gone: its agent session closed outside the work service.",
 }
 AGAIN = f"Ask again with `{MASTER_ASK}` if you still need one."
@@ -72,10 +72,10 @@ WAKES = {
     FAILED: f"{{Your}} didn't start: {{detail}} {AGAIN}",
     FINISHED: "{Your} finished. Its outcome:\n\n{detail}",
     IDLE: (
-        f"{{Your}} stopped after {MASTER_IDLE_MINUTES} minutes with nothing to do and none of its writes waiting for the "
-        f"owner. {AGAIN}"
+        f"{{Your}} stopped after {MASTER_IDLE_MINUTES} minutes with nothing to do and none of its writes waiting for your "
+        f"person. {AGAIN}"
     ),
-    STOPPED: f"The owner stopped {{your}}. {AGAIN}",
+    STOPPED: f"Your person stopped {{your}}. {AGAIN}",
     GONE: f"{{Your}} is gone: its agent session closed outside the work service. It no longer runs. {AGAIN}",
 }
 
@@ -108,7 +108,7 @@ class Masters:
     async def ask(
         self, place: Place, task_id: object, reason: object
     ) -> tuple[CoordinatorRequest, CoordinatorRequest | None]:
-        """Asks the owner for a Master of its own: see `Requests.ask_master`."""
+        """Asks its person for a Master of its own: see `Requests.ask_master`."""
         return await self._requests.ask_master(place, task_id, reason)
 
     async def send(self, place: Place, text: object) -> LogEntry:
@@ -222,10 +222,10 @@ def _no_master(master: MasterView | None, request: CoordinatorRequest | None) ->
     if master is not None and master.starting:
         return f"{_cap(your_master(master.request_id))} is starting: send once `{STATUS}` says it is live."
     if request is not None:
-        return f"You have no Master yet: your request {request.id} waits for the owner's answer."
+        return f"You have no Master yet: your request {request.id} waits for your person's answer."
     ended = (
         f" {_cap(your_master(master.request_id))} ended ({master.ended})."
         if master is not None and master.ended
         else ""
     )
-    return f"You have no Master running.{ended} Ask the owner for one with `{MASTER_ASK}`, your diagnosis on stdin."
+    return f"You have no Master running.{ended} Ask your person for one with `{MASTER_ASK}`, your diagnosis on stdin."

@@ -428,6 +428,7 @@ class TaskBoard:
         self._halt_listeners: list[Callable[[Task], None]] = []
         self._landing_listeners: list[Callable[[Task], None]] = []
         self._workflow_listeners: list[Callable[[Task, Task], None]] = []
+        self._owner_listeners: list[Callable[[Task, str | None], None]] = []
         self._leaving_listeners: list[
             Callable[[int, Sequence[str]], Awaitable[None]]
         ] = []
@@ -437,6 +438,11 @@ class TaskBoard:
 
     def on_create(self, listener: Callable[[Task], None]) -> None:
         self._create_listeners.append(listener)
+
+    def on_owner_change(self, listener: Callable[[Task, str | None], None]) -> None:
+        """Hears each task handed over to another owner (`hand_over`): as it is now, and its owner before. Its old
+        owner's coordinators and threads let it go, and its new owner's take it."""
+        self._owner_listeners.append(listener)
 
     def on_move(self, listener: Callable[[Task, Task], None]) -> None:
         """Hears each task that changed stage: as it is now, and as it was."""
@@ -1134,7 +1140,14 @@ class TaskBoard:
             who = f"#{origin.id}'s {_actor(origin_workflow, origin, agent)}"
             if self._proposals is not None:
                 proposal_id = await self._proposals.propose(
-                    ProposedTask(origin.project_id, origin.id, who, title, description)
+                    ProposedTask(
+                        origin.project_id,
+                        origin.id,
+                        who,
+                        title,
+                        description,
+                        agent.session_id,
+                    )
                 )
             if proposal_id is not None:
                 body = f'{who} proposed "{title}" to the project coordinator (proposal {proposal_id}).'
@@ -3432,12 +3445,20 @@ class TaskBoard:
     # Owners
 
     async def hand_over(self, task_id: int, owner_id: str) -> Task:
-        """The task belongs to `owner_id` from now on, archived or not. Raises TaskNotFound."""
+        """The task belongs to `owner_id` from now on, archived or not: the owner change listeners hear it once it is
+        saved, when the owner changed. Raises TaskNotFound."""
         async with self._lock:
             task = await self._tasks.get(task_id)
             if task is None:
                 raise TaskNotFound(task_id)
-            return await self._save(dataclasses.replace(task, owner_id=owner_id))
+            saved = await self._save(dataclasses.replace(task, owner_id=owner_id))
+        if task.owner_id != owner_id:
+            for hear in self._owner_listeners:
+                try:
+                    hear(saved, task.owner_id)
+                except Exception:
+                    log.exception("an owner change listener failed on #%s", task_id)
+        return saved
 
     async def owned_by(self, owner_id: str) -> list[Task]:
         """Every task of `owner_id`, archived or not."""

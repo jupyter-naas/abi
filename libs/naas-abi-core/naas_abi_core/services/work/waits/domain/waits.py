@@ -20,8 +20,9 @@ After each read, a timer is set for the next such moment, and reads again then: 
 that.
 
 The projects with a task agent working are kept from each read too (`working_projects`), with when each was last seen
-working (`last_worked`), and `on_work` listeners hear when they change: a quiet project's coordinator suggests the next
-task."""
+working (`last_worked`), and so is each project with the people whose tasks work there (`working_people`,
+`last_worked_people`): `on_work` listeners hear when they change, and a project quiet for a person wakes that person's
+coordinator to suggest their next task."""
 
 import asyncio
 import dataclasses
@@ -104,6 +105,10 @@ class Waits:
         self._worked: dict[
             int, datetime
         ] = {}  # when each project was last seen working, this run
+        # The same, by project and the person whose task works there: a project is quiet for each person apart.
+        self._busy_people: frozenset[tuple[int, str]] = frozenset()
+        self._told_people: frozenset[tuple[int, str]] = frozenset()
+        self._worked_people: dict[tuple[int, str], datetime] = {}
         self._started: datetime | None = None
         self._stopped = False
         self._last_alive: datetime | None = None  # of the run before this one
@@ -145,6 +150,16 @@ class Waits:
         working, or that found it stopped (it worked until then). Every read counts, a burst that started and stopped
         between two of a listener's own looks included. A project not seen working this run is left out."""
         return dict(self._worked)
+
+    def working_people(self) -> frozenset[tuple[int, str]]:
+        """Each project with a person whose task has an agent working there, as of the latest read: `(project, person)`.
+        A task with no owner counts for nobody."""
+        return self._busy_people
+
+    def last_worked_people(self) -> dict[tuple[int, str], datetime]:
+        """When each person's tasks of a project were last seen with an agent working this run, by `(project, person)`,
+        as `last_worked` counts a project."""
+        return dict(self._worked_people)
 
     def open(self) -> list[Wait]:
         """The open waits, as of the latest change, by id."""
@@ -246,6 +261,15 @@ class Waits:
                 for project_id in self._busy | busy:
                     self._worked[project_id] = now  # working until now, or still
                 self._busy = busy
+                owners = {task.id: task.owner_id for task in facts.tasks}
+                people = frozenset(
+                    (projects[task_id], owner)
+                    for task_id in working
+                    if (owner := owners[task_id]) is not None
+                )
+                for pair in self._busy_people | people:
+                    self._worked_people[pair] = now
+                self._busy_people = people
                 await self._record_waits(facts, now)
                 await self._record_work(facts, working, now)
             except Exception:
@@ -363,7 +387,13 @@ class Waits:
         for task_id in sorted(working - recorded):
             project_id = tasks[task_id].project_id
             await self._history.start_work(
-                TaskPlace(task_id, project_id, workspace_of(project_id, facts)), now
+                TaskPlace(
+                    task_id,
+                    project_id,
+                    workspace_of(project_id, facts),
+                    tasks[task_id].owner_id,
+                ),
+                now,
             )
             recorded.add(task_id)
         self._seen.update(f"work:{task_id}" for task_id in working)
@@ -383,9 +413,9 @@ class Waits:
 
     def _announce_work(self) -> None:
         """Tells the work listeners the projects working changed. A listener failing is logged: the others still hear."""
-        if self._told_busy == self._busy:
+        if (self._told_busy, self._told_people) == (self._busy, self._busy_people):
             return
-        self._told_busy = self._busy
+        self._told_busy, self._told_people = self._busy, self._busy_people
         for listener in self._work_listeners:
             try:
                 listener()

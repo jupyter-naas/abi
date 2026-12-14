@@ -10,9 +10,10 @@ Concepts:
 
 | Concept | In the work service |
 |---|---|
-| Organisation | The top scope: its instructions reach every project, its coordinator spans its workspaces |
-| Workspace | A group of projects: its workflows, its settings, its coordinator |
+| Organisation | The top scope: its instructions reach every project; each person's organisation coordinator spans its workspaces |
+| Workspace | A group of projects: its workflows, its settings, each person's coordinator of it |
 | Project | A `work:project` in a workspace, and the partition of its documents |
+| Person | A principal who owns tasks (`owner_id`): each person has a chain of coordinators and a Master of their own, which act on that person's tasks alone |
 | Actor | Who did something by hand: an ABI principal id and the name it had then (`actor.py`) |
 | Run | One agent session of a stage on a task |
 | Sandbox | One per task, holding its checkout |
@@ -56,9 +57,10 @@ Each domain is hexagonal:
 | `runs/` | The stage engine (`domain/service.py`): what starts an agent session at a stage, what it is told (`briefs.py`, `moves.py`, the operation table `operations.py`), and what moves a task on; recipes, the join briefing, and the run, brief, recipe, landing and pull request repositories. Landing: `landing.py` (the landing of each task in the column that lands), `lander.py` (git steps, over the `Landing` and `BaseUpdates` ports), `pull_requests.py` (the pull request opened at QA), `pull_landing.py` (Done merges it on the forge), `retarget.py` and `retargeter.py` (a started task's work moves onto another branch) |
 | `board/` | The board of a workspace: tasks, their history, notes, files and uploads, links across projects, subtasks, the agents' operations, the board's settings |
 | `schedules/` | Schedules of a workspace: a task template, a cron expression in a time zone (read by the standard library), files for each run's task, and the run of each due time |
-| `coordinators/` | The coordinators of an organisation: their agent sessions, chats and threads, what wakes them, waits routed and escalated to them, requests to you, proposals, quiet tasks, secrets by name, and the ops their briefs name |
+| `coordinators/` | The coordinators of an organisation, one chain per person: their agent sessions, chats and threads, what wakes them, waits routed and escalated to them, requests to their person, proposals, quiet tasks, secrets by name, and the ops their briefs name |
+| `approvers.py` | Shared kernel: who may settle a coordinator's or a Master's request (`RequestApprovers`, `Approvers`, `InMemoryRequestApprovers`) |
 | `waits/` | What waits on someone now (the inbox rules), its history and the KPI stats |
-| `master/` | The Masters: the owner's one per organisation and one per coordinator, their agent sessions (`MasterAgent`), `master.*` (`Master`), write requests that an admin approves, git through `MasterGit` |
+| `master/` | The Masters: one per person per organisation and one per coordinator, their agent sessions (`MasterAgent`), `master.*` (`Master`), write requests that their person (or a request approver) approves, git through `MasterGit` |
 | `conftest.py` | Test fixtures: document roots on SQLite and PostgreSQL, object storage on the file system |
 
 ## The service and its host
@@ -712,14 +714,48 @@ Runs are read by task or by project: no read takes every run of the platform.
 
 ## The coordinators' documents
 
-A coordinator is an agent session that keeps watch on a scope: a project, a workspace, or an organisation (every
-workspace of it). No coordinator spans organisations: one `Coordinators` service serves one organisation, and each
-document holds an indexed `organisation`. Numbered ids count per organisation and hold it (`<org>:<n>`).
+A coordinator is an agent session that keeps watch on a scope for one person: a project, a workspace, or an
+organisation (every workspace of it). No coordinator spans organisations: one `Coordinators` service serves one
+organisation, and each document holds an indexed `organisation`. Numbered ids count per organisation and hold it
+(`<org>:<n>`).
+
+**One chain per person.** Each person has a coordinator of each project, of each workspace and of the organisation
+(`CoordinatorKey(kind, id, person)`, as text `project:3:<person>`), each off until that person switches it on. Its key,
+and each document id that holds its key, holds the person: a principal id, short ASCII with no space, `/`, `\`, `?`,
+`#`, `%` or `:` (`valid_person`). A thread keeps its coordinator's key.
+
+- **Scope.** A coordinator follows its person's tasks alone (`owner_id`): a project coordinator, its person's tasks of
+  its project; a workspace's, its person's tasks in the workspace's projects; the organisation's, its person's tasks in
+  the organisation. `status`, `show` and every operation of `coordinators/domain/ops.py` refuse a task outside that
+  scope, saying "not in its scope" (`NOT_THEIRS`), and act only on its person's own agent sessions
+  (`SessionView.owner`, `TaskView.linked_owners`). A thread follows only tasks of its coordinator's scope. A task with
+  no owner is no coordinator's.
+- **Hand-over.** `TaskBoard.hand_over` tells its `on_owner_change` listeners; `BoardHandOvers` binds them to the
+  coordinators: routing drops what the old owner's coordinators and threads held of the task's waits
+  (`WaitRouting.handed_over`), each thread of theirs that followed the task stops following it with a line in its log
+  (`Threads.handed_over`), and the task's own waits go to the new owner's chain.
+- **Messages go down one person's chain.** A person writes to their own coordinators alone (`Conversations.message`
+  takes `by`), their Master to their own coordinators alone (`from_master`), an organisation coordinator to its
+  person's coordinators below it, a workspace's coordinator to its person's coordinators of its projects.
+- **Switches.** `Coordinators.configure(config, by)`: only its person switches a coordinator or sets its profile; a
+  switch-on records their consent (`Consent(by, at)`), a switch-off drops it. Settings → Coordinators
+  (`coordinator_settings`) stays per organisation, an Org Admin's, with the home project where the coordinators run
+  (`home_project`).
+- **Quiet** is per person: a project is quiet for a person when no agent of that person's tasks there works
+  (`Waits.working_people`, `last_worked_people`), and the candidates are that person's tasks.
+- **Proposals.** A run agent's `task.new` goes to the project coordinator of its session's owner (`ProposedTask.session_id`,
+  resolved by `BoardTaskProposals`' `session_owner`); when that coordinator is off, or the session has no owner, the
+  task is filed in Incoming.
+- **Requests.** `RequestApprovers` (`approvers.py`), asked per step, gives who may settle a request: its person, and
+  the project's holders of `work:ApproveRequest` too when a step needs a right the person doesn't hold (then only they
+  approve it). The request records `by`, and each step runs as the approver (`RequestTasks` gets their `Actor`), never
+  as the coordinator. A request whose task was handed over goes stale. A coordinator's Master request is the step
+  `master`.
 
 | Collection | Id | Partition | What |
 |---|---|---|---|
-| `coordinator_settings` | `<org>` | The organisation | Settings → Coordinators: recipes, wait timeout, idle stop, quiet time, open threads |
-| `coordinator_configs` | `<key>` (`project:3`, `workspace:w1`, `organisation:o1`) | The coordinator's | Its switch and recipe |
+| `coordinator_settings` | `<org>` | The organisation | Settings → Coordinators: recipes, wait timeout, idle stop, quiet time, open threads, home project |
+| `coordinator_configs` | `<key>` (`project:3:<person>`, `workspace:w1:<person>`, `organisation:o1:<person>`) | The coordinator's | Its switch and recipe, its person's, and their consent while it is on (`consent_by`, `consent_at`) |
 | `coordinator_sessions` | `<key>`, or `<key>:thread:<n>` | The coordinator's | Its agent session (or a thread's): saved with its `run_id` before the start, so a restart asks again with the same id |
 | `coordinator_reasons` | `<org>:<n>` | The coordinator's | What woke it, waiting to go in |
 | `coordinator_log` | `<org>:<n>` | The coordinator's | Its chat and its threads' logs, with copied `by_you` and `addressed` fields |
@@ -728,7 +764,7 @@ document holds an indexed `organisation`. Numbered ids count per organisation an
 | `coordinator_task_marks` | `<org>:<thread>:<task>` | The task's project | What a thread last read of a task: a fixed id, so a repeat writes the same document |
 | `coordinator_routed_waits` | `<org>:<wait>` | The wait's project (`project`), else the platform | Which coordinator or thread a wait went to |
 | `coordinator_requests` | `<org>:<n>` | The coordinator's | A request to you (steps, a Master, a secret), its answer and the follow-ups it still owes |
-| `coordinator_proposals` | `<org>:<n>` | The project | A task an agent filed for its coordinator to settle |
+| `coordinator_proposals` | `<org>:<n>` | The project | A task an agent filed for its session owner's coordinator to settle, with that `person` |
 
 - **Settings save by CAS.** `configure_settings` and `configure` save over the version they read
   (`SettingsChanged`).
@@ -746,8 +782,9 @@ document holds an indexed `organisation`. Numbered ids count per organisation an
   same time both miss the key, and both take a slot of the cap. The board makes one task and gives it to both, but
   the second also logs "Created" and wakes the project coordinator again. The slot comes back when the cap's window
   goes by.
-- **Escalation** (project → workspace → organisation) is ordered writes, safe to repeat: the log entry, then each
-  moved wait, then the wake.
+- **Escalation** (the person's project coordinator → their workspace coordinator → their organisation coordinator →
+  the person, each step only to a coordinator that is on; the timeout does not change) is ordered writes, safe to
+  repeat: the log entry, then each moved wait, then the wake.
 - **Threads** are read in two reads (the open ones, then the ended ones it lists).
 - **Agent sessions.** A coordinator, a thread's agent and a Master start through the `Runs` port (`Phase.COORDINATOR`,
   `Phase.MASTER`, no task). Their briefs name operations of `runs/domain/operations.py`.
@@ -757,6 +794,11 @@ document holds an indexed `organisation`. Numbered ids count per organisation an
 What waits on someone now (the inbox rules, `waits/domain/rules.py`, cases in `waits/domain/wait_cases.json`), its
 history and the KPI stats. An agent's wait is `agent:<session_id>`; a task's is `task:<id>:<kind>`. A coordinator's
 own wait is placed by `coordinator_of`: its project, its workspace, or none for the organisation.
+
+Each wait is on one person (`Wait.person`): a run session's wait on the session's owner (`AgentFact.owner`), a task's
+own wait (an approval, a landing failed, a hold) on the task's owner (`TaskFact.owner_id`). Routing sends it to that
+person's chain alone, and only when the task is that person's (`Wait.task_owner`): a task with no owner has no
+coordinator, and its waits stay with "you". The holder of a routed wait names its person (`Holder.person`).
 
 | Collection | Partition | What |
 |---|---|---|
@@ -773,11 +815,18 @@ own wait is placed by `coordinator_of`: its project, its workspace, or none for 
 
 | Collection | Id | What |
 |---|---|---|
-| `master_sessions` | `owner:<org>`, `project:<id>`, `workspace:<id>`, `organisation:<id>` | One Master per key, in the key's partition (the owner's: its organisation's), with an indexed `organisation`; saved before its start with its `run_id`, so a restart asks again with the same id. From shape 2, `by`: the admin it runs for; a conversation is picked up again only for that admin, and a restart asks again for them |
+| `master_sessions` | `person:<org>:<person>`, `project:<id>:<person>`, `workspace:<id>:<person>`, `organisation:<id>:<person>` | One Master per key, in the key's partition (a person's own: its organisation's), with an indexed `organisation`; saved before its start with its `run_id`, so a restart asks again with the same id. From shape 2, `by`: whom it runs for; a conversation is picked up again only for them, and a restart asks again for them |
 | `master_settings` | `<org>` | The Masters' project and recipe, per organisation (organisation partition) |
 | `master_requests` | `<org>:<n>` | A Master's write request and its decision, with a copied `has_output`; `n` counts per organisation (counter `master_requests`). From shape 2, `running_until`: the hold of the process that runs an approved request |
 | `master_request_outputs` | `<org>:<n>` | What an approved request printed: read only when asked for |
 
+- **One Master per person per organisation** (`person_key`), and one per coordinator, keyed as the coordinator is
+  (its person too). A Master acts for its person alone: `master.tasks` lists their tasks, `show`, `git` on a task and an
+  `api` path that names a task refuse another person's task (`NotMine`), an `api` read of the board keeps their tasks,
+  and its `coordinator-*` reach their coordinators alone. Its write requests are answered by the same approvers rule as
+  a coordinator's request (`Master.approvers`): its person, and the project's request approvers when the write needs a
+  right the person doesn't hold. `master_settings` stays per organisation, an Org Admin's: its project is the home
+  project.
 - A Master's write is a `work` API call through the `ApiDispatcher` port; it never writes a document itself.
 - Approve, deny and expire are a CAS on the request's version: a request is answered once across processes. A save
   with an output writes the output, then the request, through `WorkStore.write`.
@@ -940,6 +989,8 @@ These ports have an in-memory adapter and no ABI binding yet:
 | `coordinators.OpenItems` | `LogOpenItems` on the conversation log and the proposals; composed with the API |
 | `coordinators.CoordinatorSecrets` | The secret service: names, levels and descriptions, never a value |
 | `coordinators.CoordinatorSecretRights` | The work service's access port, bound to IAM (`AllowEverySecretRight` until then) |
+| `approvers.RequestApprovers` | IAM: the rights each step of a request needs, and the holders of `work:ApproveRequest` on a project (`InMemoryRequestApprovers` for tests) |
+| `BoardTaskAgents(session_owners=)`, `BoardTaskProposals(session_owner=)`, `agent_fact(owner=)` | The `agent_session` service: the owner of each agent session |
 | `waits.WaitFacts` | Already joined (`BoardWaitFacts`) to the board, the runs and the live agent sessions; composed with the API |
 | `waits.ProjectPlaces` | The projects catalog with the workspace names, with the API |
 | `master.ApiDispatcher` | The work API's in-process dispatcher, when its routes land: a Master's write is a `work` API call |

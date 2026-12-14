@@ -14,12 +14,12 @@ from naas_abi_core.services.work.master.domain.models import (
     MasterKey,
     MasterKind,
     MasterSession,
-    owner_key,
+    person_key,
 )
 
 pytestmark = pytest.mark.anyio
 
-OWNER_KEY = owner_key("o1")
+OWNER_KEY = person_key("o1", "ann")
 
 
 class TestDocumentMasterSessions(MasterSessionsContract):
@@ -40,9 +40,9 @@ async def test_each_master_lives_in_its_key_s_partition(work_store):
     }
 
     assert stored == {
-        "owner:o1": "organisation:o1",
-        "workspace:w1": "workspace:w1",
-        "project:3": "project:3",
+        "person:o1:ann": "organisation:o1",
+        "workspace:w1:ann": "workspace:w1",
+        "project:3:ann": "project:3",
     }
 
 
@@ -53,9 +53,9 @@ async def test_an_organisation_reads_and_writes_only_its_own_masters(work_store)
     )
     await o1.save(MASTER)
     await o1.save(FOR_ACME)
-    await o2.save(MasterSession(owner_key("o2"), 8, "codex"))
+    await o2.save(MasterSession(person_key("o2", "ann"), 8, "codex"))
 
-    assert [s.key for s in await o2.all()] == [owner_key("o2")]
+    assert [s.key for s in await o2.all()] == [person_key("o2", "ann")]
     assert await o2.get(FOR_ACME.key) is None
     with pytest.raises(ValueError, match="another organisation"):
         await o2.save(MASTER)
@@ -63,7 +63,7 @@ async def test_an_organisation_reads_and_writes_only_its_own_masters(work_store)
         await o2.save(FOR_ACME)
     with pytest.raises(ValueError, match="another organisation"):
         await o2.save(
-            MasterSession(MasterKey(MasterKind.ORGANISATION, "o1"), 3, "claude")
+            MasterSession(MasterKey(MasterKind.ORGANISATION, "o1", "ann"), 3, "claude")
         )
 
 
@@ -71,8 +71,8 @@ async def test_a_master_saved_before_shape_2_runs_for_no_one_named(work_store):
     """Shape 1 had no `by`: it reads as None."""
     sessions = DocumentMasterSessions(work_store, "o1")
     await sessions.save(MASTER)
-    stored = work_store.documents.get(SESSIONS.name, "owner:o1")
+    stored = work_store.documents.get(SESSIONS.name, "person:o1:ann")
     old = {k: v for k, v in stored.data.items() if k != "by"}
-    work_store.documents.put(SESSIONS.name, "owner:o1", {**old, "_schema": 1})
+    work_store.documents.put(SESSIONS.name, "person:o1:ann", {**old, "_schema": 1})
 
     assert (await sessions.get(OWNER_KEY)).by is None

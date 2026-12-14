@@ -40,11 +40,17 @@ class TestCoordinatorMasterEvents(MasterEventsContract):
 @pytest.mark.parametrize(
     ("key", "expected"),
     [
-        (MasterKey(MasterKind.PROJECT, 4), CoordinatorKey(Kind.PROJECT, 4)),
-        (MasterKey(MasterKind.WORKSPACE, "w1"), CoordinatorKey(Kind.WORKSPACE, "w1")),
         (
-            MasterKey(MasterKind.ORGANISATION, "o1"),
-            CoordinatorKey(Kind.ORGANISATION, "o1"),
+            MasterKey(MasterKind.PROJECT, 4, "ann"),
+            CoordinatorKey(Kind.PROJECT, 4, "ann"),
+        ),
+        (
+            MasterKey(MasterKind.WORKSPACE, "w1", "ann"),
+            CoordinatorKey(Kind.WORKSPACE, "w1", "ann"),
+        ),
+        (
+            MasterKey(MasterKind.ORGANISATION, "o1", "ann"),
+            CoordinatorKey(Kind.ORGANISATION, "o1", "ann"),
         ),
     ],
 )

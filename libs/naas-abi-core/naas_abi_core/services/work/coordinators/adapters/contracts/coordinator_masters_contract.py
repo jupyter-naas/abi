@@ -16,11 +16,11 @@ from naas_abi_core.services.work.coordinators.domain.models import (
 )
 
 WEB = Place(
-    project_key(3), "w1", "acme", "web", (ScopeProject(3, "web", "acme", "w1"),)
+    project_key(3, "ann"), "w1", "acme", "web", (ScopeProject(3, "web", "acme", "w1"),)
 )
-ACME = Place(workspace_key("w1"), "w1", "acme", None, WEB.projects)
+ACME = Place(workspace_key("w1", "ann"), "w1", "acme", None, WEB.projects)
 ORG = Place(
-    organisation_key("o1"),
+    organisation_key("o1", "ann"),
     None,
     "",
     None,

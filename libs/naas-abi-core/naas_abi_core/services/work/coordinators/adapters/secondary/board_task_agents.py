@@ -95,13 +95,16 @@ class BoardTaskAgents:
         pulls: PullActions | None = None,
         order: LinkActions | None = None,
         first_owner: Callable[[int], Awaitable[str | None]] | None = None,
+        session_owners: Callable[[set[str]], Awaitable[dict[str, str]]] | None = None,
     ) -> None:
         """`graph`: a workflow by id, with its agents' labels (LookupError when it is gone); `sessions`: a task's runs,
         newest first; `landing`: a task's latest landing. One task's alone are read for each view. `agent_sessions`:
         the `Runs` port, which `tell` prompts. `requests`: what reads and answers a session's open request; refused
         without it. `landings` and `pulls`: the owner's Retry and the task's pull request; refused without them.
         `order`: the tasks' links, which a coordinator sets on the owner's behalf; none without it.
-        `first_owner(project_id)`: whose a task a coordinator creates is; without it, no one's."""
+        `first_owner(project_id)`: whose a task a coordinator creates is when it names no owner; without it, no one's.
+        `session_owners(ids)`: the person each agent session belongs to (its principal id), by session id, one left out
+        when not known; without it none is known, and a coordinator acts on no agent session of the task."""
         self._board = board
         self._graph = graph
         self._sessions = sessions
@@ -113,6 +116,12 @@ class BoardTaskAgents:
         self._pulls = pulls
         self._order = order
         self._first_owner = first_owner
+        self._session_owners = session_owners
+
+    async def _owners(self, session_ids: set[str]) -> dict[str, str]:
+        if self._session_owners is None or not session_ids:
+            return {}
+        return await self._session_owners(session_ids)
 
     async def task(self, task_id: int) -> TaskView | None:
         try:
@@ -132,6 +141,11 @@ class BoardTaskAgents:
             ColumnView(c.id, c.label, c.lands, c.final, c.split, c.pull_request)
             for c in workflow.columns
         )
+        runs = await self._sessions(task.id)
+        owners = await self._owners(
+            {run.session_id for run in runs if run.session_id is not None}
+            | {link.session_id for link in task.agents}
+        )
         sessions = tuple(
             SessionView(
                 run.id,
@@ -148,8 +162,9 @@ class BoardTaskAgents:
                 run.end_reason,
                 run.origin.value,
                 run.role.value,
+                owners.get(run.session_id) if run.session_id is not None else None,
             )
-            for run in await self._sessions(task.id)
+            for run in runs
         )
         landing = await self._landing(task.id)
         return TaskView(
@@ -170,6 +185,8 @@ class BoardTaskAgents:
             landing.status.value if landing is not None else None,
             landing.started_at if landing is not None else None,
             parent_id=task.parent_id,
+            owner_id=task.owner_id,
+            linked_owners=tuple(owners.get(link.session_id) for link in task.agents),
         )
 
     async def session(self, session_id: str, events: int) -> str:
@@ -245,14 +262,13 @@ class BoardTaskAgents:
         column: str | None,
         who: str,
         idempotency_key: str | None = None,
+        owner: str | None = None,
     ) -> CreatedTask:
         with _refused():
             try:
-                owner_id = (
-                    await self._first_owner(project_id)
-                    if self._first_owner is not None
-                    else None
-                )
+                owner_id = owner
+                if owner_id is None and self._first_owner is not None:
+                    owner_id = await self._first_owner(project_id)
                 task, label = await self._board.coordinator_create_task(
                     project_id,
                     title,

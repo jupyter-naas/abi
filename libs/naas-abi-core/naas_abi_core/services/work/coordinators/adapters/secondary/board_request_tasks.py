@@ -71,6 +71,7 @@ class BoardRequestTasks:
             task.archived,
             held,
             task.lands,
+            task.owner_id,
         )
 
     async def land(

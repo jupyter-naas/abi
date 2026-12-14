@@ -1,26 +1,27 @@
-"""Coordinators suggest the next task when their project goes quiet: keep work going.
+"""Coordinators suggest the next task when their project goes quiet for their person: keep work going.
 
-A project is quiet once no agent of its tasks has worked for the quiet time (Settings → Coordinators, 10 minutes unless
-set, 0 never). It is quiet since the latest of: when an agent of one of its tasks was last seen working, when this run
-of the service started, and when its coordinator was switched on. Its own coordinator, never a workspace's or the
-organisation's, is woken once it is due, which is when all hold:
+Quiet is per person: a project is quiet for a person once no agent of that person's tasks there has worked for the
+quiet time (Settings → Coordinators, 10 minutes unless set, 0 never), whatever other people's tasks do. It is quiet
+for them since the latest of: when an agent of one of their tasks there was last seen working, when this run of the
+service started, and when their coordinator of it was switched on. That person's coordinator of the project, never a
+workspace's or the organisation's, is woken once it is due, which is when all hold:
 
-- the quiet time is not 0, the project's coordinator is on, and no task agent of the project works;
+- the quiet time is not 0, the person's coordinator of the project is on, and no agent of their tasks there works;
 - it has been quiet for the quiet time;
 - no wait of the project is on that coordinator or one of its threads: it has something to do already;
-- no open request of that coordinator sits on a candidate task of the project: its suggestion waits for the owner;
-- there is at least one candidate;
+- no open request of that coordinator sits on a candidate task: its suggestion waits for its person;
+- there is at least one candidate: a task of that person's (`QuietTask.owner_id`), never another person's;
 - it wasn't woken in this quiet stretch yet.
 
 The wake goes to its main session, about no task, so it goes in after messages and task reasons. It names the
 project, how long it has been quiet, and the candidates, each with the step that starts it: Ready ones first (a column
 left of the first column that builds, with no agents of its own, neither Incoming nor a column that splits, and not
-held by a starts-after link), then Incoming ones, each in the owner's order on the board. Only top-level tasks, neither
+held by a starts-after link), then Incoming ones, each in the board's order. Only top-level tasks, neither
 archived nor held, are candidates. The coordinator picks one and asks for it with `coordinator.ask`, or replies
 that nothing should start.
 
-"Woken this stretch" is when it was woken, kept in memory: an agent of the project seen working after it (the waits
-service's `last_worked`, which no read misses) or its coordinator switched on again (`switched`, heard as it happens)
+"Woken this stretch" is when it was woken, kept in memory: an agent of the person's tasks of the project seen working
+after it (the waits service's `last_worked_people`, which no read misses) or its coordinator switched on again (`switched`, heard as it happens)
 begins a new stretch. After a restart, a quiet project may be woken once more, unless a suggestion of its coordinator
 is open. The detector follows the waits service: each change of the board, the working agent sessions or the
 coordinators checks again, once for a burst. Time alone makes a project due: one timer waits for the earliest due
@@ -35,12 +36,16 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 
 from naas_abi_core.services.work.coordinators.domain.conversations import Conversations
-from naas_abi_core.services.work.coordinators.domain.coordinators import Coordinators
+from naas_abi_core.services.work.coordinators.domain.coordinators import (
+    ANYONE,
+    Coordinators,
+)
 from naas_abi_core.services.work.coordinators.domain.models import (
     MAX_REASON,
     CoordinatorError,
     CoordinatorKey,
     Kind,
+    project_key,
 )
 from naas_abi_core.services.work.coordinators.domain.quiet_models import (
     Candidate,
@@ -57,14 +62,20 @@ RETRY = 60.0  # seconds before a failed wake is tried again
 TITLE = 100  # a candidate's title in a wake, at most
 MORE = 160  # room kept at the end of a wake to say how many candidates it leaves out
 
+Spot = tuple[int, str]  # a project, and the person it is quiet or working for
 
-def candidates(tasks: Iterable[QuietTask]) -> list[Candidate]:
+
+def candidates(
+    tasks: Iterable[QuietTask], person: str | None = None
+) -> list[Candidate]:
     """The tasks a quiet project's coordinator may ask to start, Ready ones first, then Incoming ones, each group in the
-    order given (the board's)."""
+    order given (the board's). With `person`, that person's tasks alone: a coordinator suggests only its person's."""
     ready: list[Candidate] = []
     incoming: list[Candidate] = []
     for task in tasks:
         if task.parent_id is not None or task.held:
+            continue
+        if person is not None and task.owner_id != person:
             continue
         ids = [column.id for column in task.columns]
         if task.stage not in ids:
@@ -145,14 +156,15 @@ class QuietProjects:
         places: CoordinatorPlaces,
         tasks: QuietTasks,
         requests: CoordinatorRequests,
-        working: Callable[[], Iterable[int]],
-        worked: Callable[[], Mapping[int, datetime]],
+        working: Callable[[], Iterable[Spot]],
+        worked: Callable[[], Mapping[Spot, datetime]],
         waits: Callable[[], Iterable[Wait]],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         retry: float = RETRY,
     ) -> None:
-        """`working`: the projects with a task agent working now; `worked`: when each was last seen working this run, by
-        id, as the waits service read them (`working_projects`, `last_worked`). `waits`: the open waits, routed."""
+        """`working`: each project with a person whose task has an agent working there now, `(project, person)`;
+        `worked`: when each was last seen working this run, as the waits service read them (`working_people`,
+        `last_worked_people`). `waits`: the open waits, routed."""
         self._coordinators = coordinators
         self._conversations = conversations
         self._places = places
@@ -171,19 +183,17 @@ class QuietProjects:
             False  # the first read finds the coordinators on since the start
         )
         self._quiet = timedelta(0)
-        self._on: dict[
-            int, datetime
-        ] = {}  # each project whose coordinator is on, by id: since when it was seen on
-        self._switches = 0  # switches heard so far: a read leaves alone a project switched while it ran
+        # Each project coordinator on, by its project and person: since when it was seen on.
+        self._on: dict[Spot, datetime] = {}
+        self._switches = 0  # switches heard so far: a read leaves alone a coordinator switched while it ran
         self._switched: dict[
-            int, int
-        ] = {}  # each project's last switch, as the count it took
+            Spot, int
+        ] = {}  # each one's last switch, as the count it took
         self._names: dict[int, str] = {}
-        self._woken: dict[
-            int, datetime
-        ] = {}  # when each project was last woken: this stretch, unless it worked since
+        # When each was last woken: this stretch, unless its person's tasks there worked since.
+        self._woken: dict[Spot, datetime] = {}
         self._failed: dict[
-            int, datetime
+            Spot, datetime
         ] = {}  # when its last wake, or a read for it, failed
         self._dirty = False
         self._worker: asyncio.Task[None] | None = None
@@ -214,15 +224,15 @@ class QuietProjects:
         begins now, even when it went off and on again between two reads."""
         if key.kind is not Kind.PROJECT or self._started is None:
             return
-        project_id = key.project_id
-        self._woken.pop(project_id, None)
-        self._failed.pop(project_id, None)
+        spot = (key.project_id, key.person)
+        self._woken.pop(spot, None)
+        self._failed.pop(spot, None)
         self._switches += 1
-        self._switched[project_id] = self._switches
+        self._switched[spot] = self._switches
         if enabled:
-            self._on[project_id] = self._now()
+            self._on[spot] = self._now()
         else:
-            self._on.pop(project_id, None)
+            self._on.pop(spot, None)
         self.changed()
 
     def changed(self) -> None:
@@ -278,60 +288,60 @@ class QuietProjects:
         assert self._started is not None
         working = frozenset(self._working())
         worked = self._worked()
-        due: list[tuple[int, datetime]] = []
+        due: list[tuple[Spot, datetime]] = []
         later: list[datetime] = []
-        for project_id, on_since in self._on.items():
-            last = worked.get(project_id)
-            woken = self._woken.get(project_id)
-            if project_id in working or (
+        for spot, on_since in self._on.items():
+            last = worked.get(spot)
+            woken = self._woken.get(spot)
+            if spot in working or (
                 woken is not None and (last is None or last <= woken)
             ):
                 continue  # working, or woken since it last worked
             since = max(last or self._started, self._started, on_since)
             at = since + self._quiet
-            if (failed := self._failed.get(project_id)) is not None:
+            if (failed := self._failed.get(spot)) is not None:
                 at = max(at, failed + self._retry)
             if now < at:
                 later.append(at)
             else:
-                due.append((project_id, since))
+                due.append((spot, since))
         holding = self._holding()
-        due = [
-            (project_id, since)
-            for project_id, since in due
-            if project_id not in holding
-        ]
+        due = [(spot, since) for spot, since in due if spot not in holding]
         if due:
             try:
-                tasks = await self._tasks.tasks([project_id for project_id, _ in due])
+                tasks = await self._tasks.tasks(
+                    sorted({project_id for (project_id, _), _ in due})
+                )
             except asyncio.CancelledError:
                 raise
             except Exception:
                 log.exception(
                     "could not read the tasks of quiet projects: tried again shortly"
                 )
-                for project_id, _ in due:
-                    self._failed[project_id] = now
+                for spot, _ in due:
+                    self._failed[spot] = now
                 tasks, due = {}, []
                 later.append(now + self._retry)
-            for project_id, since in due:
+            for spot, since in due:
                 if (
                     retry := await self._suggest(
-                        project_id, since, tasks.get(project_id, []), now
+                        spot, since, tasks.get(spot[0], []), now
                     )
                 ) is not None:
                     later.append(retry)
         self._arm(min(later, default=None))
 
     async def _suggest(
-        self, project_id: int, since: datetime, tasks: list[QuietTask], now: datetime
+        self, spot: Spot, since: datetime, tasks: list[QuietTask], now: datetime
     ) -> datetime | None:
-        """Wakes the project's coordinator when it has candidates and no suggestion open on one. Gives when to try again
-        after a failed read or wake, which is logged; else None. Never raises but for cancelling."""
-        found = candidates(tasks)
+        """Wakes the person's coordinator of the project when it has candidates of that person's and no suggestion open
+        on one. Gives when to try again after a failed read or wake, which is logged; else None. Never raises but for
+        cancelling."""
+        project_id, person = spot
+        found = candidates(tasks, person)
         if not found:
             return None
-        key = CoordinatorKey(Kind.PROJECT, project_id)
+        key = project_key(project_id, person)
         try:
             asked = {request.task_id for request in await self._requests.open(key)}
             if asked & {candidate.id for candidate in found}:
@@ -355,10 +365,10 @@ class QuietProjects:
                 log.exception(
                     "could not wake the coordinator of project %s, quiet", project_id
                 )
-            self._failed[project_id] = now
+            self._failed[spot] = now
             return now + self._retry
-        self._failed.pop(project_id, None)
-        self._woken[project_id] = now
+        self._failed.pop(spot, None)
+        self._woken[spot] = now
         return None
 
     async def _read(self, now: datetime) -> None:
@@ -366,26 +376,24 @@ class QuietProjects:
         project switched while it reads (`switched`) is left as the switch set it: what the read found is older."""
         mark = self._switches
         on = {
-            key.project_id
+            (key.project_id, key.person)
             for key in await self._coordinators.switched_on()
             if key.kind is Kind.PROJECT
         }
         settings = await self._coordinators.settings()
-        places = await self._places.places()
+        places = await self._places.places(ANYONE)
         seen = (
             now if self._read_once else self._started or now
         )  # on at the first read: on since the start, read late
         self._read_once = True
-        newer = {
-            project_id for project_id, count in self._switched.items() if count > mark
-        }
+        newer = {spot for spot, count in self._switched.items() if count > mark}
         on = (on - newer) | (self._on.keys() & newer)
-        for project_id in on - self._on.keys():
-            self._on[project_id] = seen  # switched on: a new stretch begins
-            self._woken.pop(project_id, None)
-            self._failed.pop(project_id, None)
-        for project_id in self._on.keys() - on:
-            del self._on[project_id]
+        for spot in on - self._on.keys():
+            self._on[spot] = seen  # switched on: a new stretch begins
+            self._woken.pop(spot, None)
+            self._failed.pop(spot, None)
+        for spot in self._on.keys() - on:
+            del self._on[spot]
         self._quiet = timedelta(minutes=settings.quiet_minutes)
         self._names = {
             place.key.project_id: place.project or ""
@@ -393,15 +401,16 @@ class QuietProjects:
             if place.key.kind is Kind.PROJECT
         }
 
-    def _holding(self) -> set[int]:
-        """The projects whose coordinator, or one of its threads, holds an open wait."""
+    def _holding(self) -> set[Spot]:
+        """The project coordinators, by project and person, that hold an open wait, or one of whose threads does."""
         return {
-            wait.holder.id
+            (wait.holder.id, wait.holder.person)
             for wait in self._waits()
             if wait.on is On.COORDINATOR
             and wait.holder is not None
             and wait.holder.kind == Kind.PROJECT.value
             and isinstance(wait.holder.id, int)
+            and wait.holder.person is not None
         }
 
     def _arm(self, at: datetime | None) -> None:

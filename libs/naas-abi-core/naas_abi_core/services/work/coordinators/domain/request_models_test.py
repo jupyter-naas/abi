@@ -87,7 +87,7 @@ def test_steps_read_in_order():
 def test_a_request_says_its_steps():
     request = CoordinatorRequest(
         1,
-        CoordinatorKey(Kind.PROJECT, 3),
+        CoordinatorKey(Kind.PROJECT, 3, "ann"),
         44,
         (Step(StepKind.LAND),),
         "Why",

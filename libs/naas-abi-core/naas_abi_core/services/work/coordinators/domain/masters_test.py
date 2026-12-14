@@ -3,6 +3,7 @@ import logging
 
 import pytest
 
+from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.coordinators.domain.coordinators_test import (
     ACME,
     ACME_PLACE,
@@ -38,6 +39,8 @@ from naas_abi_core.services.work.master.domain.models import IDLE_STOP_MINUTES
 
 pytestmark = pytest.mark.anyio
 
+ANN = Actor("ann", "Ann")  # the person of every coordinator here
+
 DIAGNOSIS = "The board says #1 landed, the forge has no merge: the landings table may hold two rows for it."
 REFUSED = "Choose the Master's project in Settings first: the one holding web's code."
 
@@ -58,7 +61,7 @@ async def ask(desk, task_id=None, reason=DIAGNOSIS, place=WEB_PLACE):
 async def approved(desk, place=WEB_PLACE, live=True):
     """A Master asked for, approved, and (unless told) live."""
     request = await ask(desk, place=place)
-    await desk.requests.approve(request.id)
+    await desk.requests.approve(request.id, by=ANN)
     if live:
         desk.masters.run(place.key)
     return request
@@ -181,18 +184,18 @@ async def test_once_its_master_ended_it_may_ask_again(desk):
 
 async def test_it_counts_toward_the_cap_and_a_replacement_doesn_t(desk):
     for _ in range(MAX_OPEN_REQUESTS):
-        await desk.ask(desk.tasks.add(3), ["land"])
+        await desk.ask(desk.tasks.add(3, owner_id="ann"), ["land"])
 
     with pytest.raises(RequestRefused, match="10 requests open"):
         await ask(desk)
 
-    await desk.requests.decline((await desk.requests.open())[0].id)
+    await desk.requests.decline((await desk.requests.open())[0].id, by=ANN)
     first = await ask(desk)
     second = await ask(desk)  # replaces the first: still 10 open
     assert [r.id for r in await desk.requests.open() if r.for_master] == [second.id]
     assert (await desk.store.get(first.id)).state is RequestState.REPLACED
     with pytest.raises(RequestRefused, match="10 requests open"):
-        await desk.ask(desk.tasks.add(3), ["land"])
+        await desk.ask(desk.tasks.add(3, owner_id="ann"), ["land"])
 
 
 async def test_it_takes_no_part_in_the_one_request_per_task_rule(desk):
@@ -204,7 +207,7 @@ async def test_it_takes_no_part_in_the_one_request_per_task_rule(desk):
     mine = await desk.ask(
         desk.review, ["land"]
     )  # its own Master's request there neither refuses nor is replaced
-    other = desk.tasks.add(3)
+    other = desk.tasks.add(3, owner_id="ann")
     theirs_master = await ask(desk, other, place=ACME_PLACE)
     after = await desk.ask(
         other, ["land"]
@@ -229,7 +232,7 @@ async def test_every_coordinator_kind_asks():
     try:
         for place in (WEB_PLACE, ACME_PLACE, ORG_PLACE):
             request = await ask(desk, place=place)
-            await desk.requests.approve(request.id)
+            await desk.requests.approve(request.id, by=ANN)
 
         assert [key for key, _, _ in desk.masters.started] == [WEB, ACME, ORG]
     finally:
@@ -255,7 +258,7 @@ async def test_approve_starts_a_fresh_master_and_wakes_the_coordinator_saying_ho
 ):
     request = await ask(desk)
 
-    settled = await desk.requests.approve(request.id)
+    settled = await desk.requests.approve(request.id, by=ANN)
 
     assert (settled.state, settled.outcome) == (
         RequestState.APPROVED,
@@ -264,7 +267,7 @@ async def test_approve_starts_a_fresh_master_and_wakes_the_coordinator_saying_ho
     assert desk.masters.started == [(WEB, request.id, DIAGNOSIS)]
     assert (await desk.chat())[-1] == (
         EntryKind.REQUEST,
-        f"Request {request.id} for a Master: the owner approved it. A Master is starting for it.",
+        f"Request {request.id} for a Master: your person approved it. A Master is starting for it.",
         None,
         RequestOutcome(
             request.id,
@@ -278,12 +281,12 @@ async def test_approve_starts_a_fresh_master_and_wakes_the_coordinator_saying_ho
     )
     [woke] = await desk.woken()
     assert woke.startswith(
-        f"The owner approved your request {request.id} for a Master. A Master is starting for it."
+        f"Your person approved your request {request.id} for a Master. A Master is starting for it."
     )
     for said in (
         f'"From your Master (request {request.id}):"',
         "`coordinator.master-send`",
-        "waits for the owner's approval too",
+        "waits for your person's approval too",
     ):
         assert said in woke
     assert await desk.requests.open() == []
@@ -294,19 +297,23 @@ async def test_approve_refused_at_start_leaves_it_open_and_says_why(desk):
     desk.masters.refusal = REFUSED
 
     with pytest.raises(StartRefused, match="Choose the Master's project"):
-        await desk.requests.approve(request.id)
+        await desk.requests.approve(request.id, by=ANN)
 
     assert await desk.requests.open() == [request]
     assert len(await desk.chat()) == 1 and await desk.woken() == []
-    desk.masters.refusal = None  # the owner chose one: Approve again
-    assert (await desk.requests.approve(request.id)).state is RequestState.APPROVED
+    desk.masters.refusal = None  # its person chose one: Approve again
+    assert (
+        await desk.requests.approve(request.id, by=ANN)
+    ).state is RequestState.APPROVED
 
 
 async def test_approve_never_goes_stale_because_its_task_moved(desk):
     request = await ask(desk, desk.review)
     desk.tasks.change(desk.review, stage="done")
 
-    assert (await desk.requests.approve(request.id)).state is RequestState.APPROVED
+    assert (
+        await desk.requests.approve(request.id, by=ANN)
+    ).state is RequestState.APPROVED
 
 
 async def test_approve_after_its_coordinator_was_switched_off_goes_stale_and_starts_nothing(
@@ -316,7 +323,7 @@ async def test_approve_after_its_coordinator_was_switched_off_goes_stale_and_sta
     request = await ask(desk)
     await switch_off(desk)
 
-    settled = await desk.requests.approve(request.id)
+    settled = await desk.requests.approve(request.id, by=ANN)
 
     assert (settled.state, settled.outcome) == (
         RequestState.STALE,
@@ -368,7 +375,7 @@ async def test_a_start_told_at_once_reaches_the_chat_and_the_coordinator_after_t
     desk.masters.start = failing_at_once
     desk.pending = []
 
-    await desk.requests.approve(request.id)
+    await desk.requests.approve(request.id, by=ANN)
     await asyncio.gather(*desk.pending)
 
     assert [
@@ -381,7 +388,7 @@ async def test_a_start_told_at_once_reaches_the_chat_and_the_coordinator_after_t
     woke = await desk.woken()
     assert len(woke) == 2
     assert woke[0].startswith(
-        f"The owner approved your request {request.id} for a Master."
+        f"Your person approved your request {request.id} for a Master."
     )
     assert woke[1].startswith(
         f"Your Master (request {request.id}) didn't start: The sandbox refused the session."
@@ -392,7 +399,7 @@ async def test_decline_starts_nothing_and_wakes_it_with_the_reason(desk):
     request = await ask(desk, desk.done)
 
     declined = await desk.requests.decline(
-        request.id, "Fix it by hand: task.note on #1."
+        request.id, "Fix it by hand: task.note on #1.", by=ANN
     )
 
     assert (declined.state, declined.outcome) == (
@@ -401,13 +408,13 @@ async def test_decline_starts_nothing_and_wakes_it_with_the_reason(desk):
     )
     assert desk.masters.started == []
     assert (await desk.chat())[-1][1] == (
-        f"Request {request.id} for a Master about #{desk.done}: the owner declined it: Fix it by hand: task.note on #1."
+        f"Request {request.id} for a Master about #{desk.done}: your person declined it: Fix it by hand: task.note on #1."
     )
     assert await desk.woken() == [
-        f"The owner declined your request {request.id} for a Master about #{desk.done}: Fix it by hand: task.note on #1."
+        f"Your person declined your request {request.id} for a Master about #{desk.done}: Fix it by hand: task.note on #1."
     ]
     with pytest.raises(RequestRefused, match="declined already"):
-        await desk.requests.approve(request.id)
+        await desk.requests.approve(request.id, by=ANN)
 
 
 async def test_the_tick_makes_a_master_request_stale_once_its_coordinator_is_off_and_no_sooner(
@@ -429,7 +436,7 @@ async def test_the_tick_makes_a_master_request_stale_once_its_coordinator_is_off
     )
     assert (await desk.chat())[-1][
         3
-    ].by_you is False  # the work service settled it: news to the owner
+    ].by_you is False  # the work service settled it: news to its person
 
 
 # Talking to its Master
@@ -482,9 +489,9 @@ async def test_send_with_no_live_master_is_refused_saying_what_to_do(desk):
     with pytest.raises(NoMaster, match="no Master running.*master-ask"):
         await desk.talk.send(WEB_PLACE, "Hello")
     request = await ask(desk)
-    with pytest.raises(NoMaster, match=f"request {request.id} waits for the owner"):
+    with pytest.raises(NoMaster, match=f"request {request.id} waits for your person"):
         await desk.talk.send(WEB_PLACE, "Hello")
-    await desk.requests.approve(request.id)
+    await desk.requests.approve(request.id, by=ANN)
     with pytest.raises(NoMaster, match="is starting.*master-status"):
         await desk.talk.send(WEB_PLACE, "Hello")
     desk.masters.run(WEB)
@@ -535,7 +542,7 @@ async def test_status_shows_its_master_or_its_open_request(desk):
     request = await ask(desk)
     assert await desk.talk.status(WEB_PLACE) == (None, request)
 
-    await desk.requests.approve(request.id)
+    await desk.requests.approve(request.id, by=ANN)
     master, open_request = await desk.talk.status(WEB_PLACE)
     assert (master.request_id, master.starting, master.live, open_request) == (
         request.id,
@@ -575,17 +582,17 @@ async def test_status_shows_its_master_or_its_open_request(desk):
         (
             "idle",
             None,
-            "Its Master (request 7) stopped after 15 minutes idle, with none of its writes waiting for the owner.",
+            "Its Master (request 7) stopped after 15 minutes idle, with none of its writes waiting for your person.",
             (
-                "Your Master (request 7) stopped after 15 minutes with nothing to do and none of its writes waiting for the owner. "
+                "Your Master (request 7) stopped after 15 minutes with nothing to do and none of its writes waiting for your person. "
                 "Ask again with `coordinator.master-ask` if you still need one."
             ),
         ),
         (
             "stopped",
             None,
-            "The owner stopped its Master (request 7).",
-            "The owner stopped your Master (request 7). Ask again with `coordinator.master-ask` if you still need one.",
+            "Its person stopped its Master (request 7).",
+            "Your person stopped your Master (request 7). Ask again with `coordinator.master-ask` if you still need one.",
         ),
         (
             "gone",
@@ -608,7 +615,7 @@ async def test_each_life_of_its_master_is_an_entry_with_fields_and_each_ending_w
     assert logged.master == MasterNews(7, life, detail or "", by_you=life == "stopped")
     assert logged.unread is (
         life != "stopped"
-    )  # the owner's own Stop is no news to them
+    )  # its person's own Stop is no news to them
     assert await desk.woken() == ([wake] if wake else [])
     # None is a message: its request's outcome goes in first, as `wake_after` queued it.
     assert [r.message for r in await desk.parts.reasons.pending(WEB)] == (
@@ -655,7 +662,7 @@ async def test_an_approved_master_goes_in_before_its_finished_news_when_both_wai
     if on_task:
         desk.parts.progress.put(desk.review, "review")
     request = await ask(desk, task_id=desk.review if on_task else None)
-    await desk.requests.approve(request.id)
+    await desk.requests.approve(request.id, by=ANN)
     desk.masters.run(WEB)
     await desk.talk.told(WEB, request.id, "finished", "Fixed it.")
     assert (
@@ -667,5 +674,5 @@ async def test_an_approved_master_goes_in_before_its_finished_news_when_both_wai
 
     briefs = [text for _, text in desk.parts.launcher.briefs]
     assert len(briefs) == 2
-    assert briefs[0].startswith(f"The owner approved your request {request.id}")
+    assert briefs[0].startswith(f"Your person approved your request {request.id}")
     assert briefs[1].startswith(f"Your Master (request {request.id}) finished.")

@@ -1,7 +1,8 @@
-"""Tasks agents file go to their project's coordinator.
+"""Tasks agents file go to their person's coordinator of their project.
 
-In a project whose coordinator is on, an agent's `task.new` makes a proposal instead of a task in Incoming. The
-coordinator is woken with it, and its chat shows it. It settles each one by itself, with a reason:
+An agent's `task.new` goes to the project coordinator of its session's owner: when that coordinator is on, it makes a
+proposal instead of a task in Incoming; when it is off (or the session has no owner), the task is filed in Incoming as
+before. The coordinator is woken with it, and its chat shows it. It settles each one by itself, with a reason:
 
 - `file`: a task of its own in the project's Incoming, from its origin as before, the reason a note on it;
 - `fold`: a note on a task of the project, holding the proposal and the reason;
@@ -31,13 +32,13 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     CoordinatorState,
     EntryKind,
     InvalidRequest,
-    Kind,
     NewEntry,
     NotDelivered,
     OutOfScope,
     Place,
     ProposalOutcome,
     StartRefused,
+    project_key,
     whole_number,
 )
 from naas_abi_core.services.work.coordinators.domain.proposal_models import (
@@ -124,13 +125,15 @@ class Proposals:
         return await self._store.made_from(origin_id)
 
     async def propose(self, draft: ProposalDraft) -> Proposal | None:
-        """Kept, open, when its project's coordinator is on; None when it is off (or the project unknown to coordinators):
-        the board files the task as before."""
+        """Kept, open, when the project coordinator of the agent's person is on; None when it is off, the agent's
+        session has no owner, or the project is unknown to coordinators: the board files the task as before."""
+        if draft.person is None:
+            return None
         try:
             state = await self._coordinators.state(
-                CoordinatorKey(Kind.PROJECT, draft.project_id)
+                project_key(draft.project_id, draft.person)
             )
-        except CoordinatorNotFound:
+        except (CoordinatorNotFound, ValueError):
             return None
         if not state.enabled:
             return None

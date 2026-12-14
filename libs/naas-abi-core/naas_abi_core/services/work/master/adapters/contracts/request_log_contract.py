@@ -16,11 +16,11 @@ from naas_abi_core.services.work.master.domain.models import (
     Place,
     RequestChanged,
     RequestState,
-    owner_key,
+    person_key,
 )
 
-OWNER = owner_key("o1")
-ACME = MasterKey(MasterKind.WORKSPACE, "w1")
+OWNER = person_key("o1", "ann")
+ACME = MasterKey(MasterKind.WORKSPACE, "w1", "ann")
 T0 = datetime(2026, 10, 15, 9, 0, tzinfo=UTC)
 API = ApiAction(
     "POST", "/api/work/tasks/44/move", {"stage": "ready", "nested": [1, None, "x"]}
@@ -211,7 +211,7 @@ class RequestLogContract:
             )
 
     async def test_pending_lists_every_master_s_requests(self, requests):
-        org = MasterKey(MasterKind.ORGANISATION, "o1")
+        org = MasterKey(MasterKind.ORGANISATION, "o1", "ann")
         first = await requests.add(asked(why="1"))
         second = await requests.add(
             asked(why="2", master=org, master_label="Organisation coordinator")

@@ -82,7 +82,7 @@ async def test_a_coordinator_is_an_agent_session_on_no_task_with_its_brief():
         "high",
     )
     assert spec.label == "Coordinator · acme/web"
-    assert "the coordinator of acme / web" in spec.brief
+    assert "my coordinator of acme / web" in spec.brief
 
 
 async def test_a_resumed_coordinator_gets_no_brief():
@@ -101,7 +101,7 @@ async def test_a_resumed_coordinator_gets_no_brief():
 async def test_the_organisation_coordinator_s_brief_names_its_workspaces_and_the_coordinators_on():
     runs = InMemoryRuns()
     place = Place(
-        organisation_key("o1"),
+        organisation_key("o1", "ann"),
         None,
         "",
         None,
@@ -127,7 +127,11 @@ async def test_the_organisation_coordinator_s_brief_names_its_workspaces_and_the
 async def test_a_thread_s_agent_gets_the_thread_s_brief():
     runs = InMemoryRuns()
     place = Place(
-        workspace_key("w1"), "w1", "acme", None, (ScopeProject(4, "web", "acme", "w1"),)
+        workspace_key("w1", "ann"),
+        "w1",
+        "acme",
+        None,
+        (ScopeProject(4, "web", "acme", "w1"),),
     )
     thread = CoordinatorThread(
         7,

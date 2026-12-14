@@ -18,6 +18,6 @@ class TestInMemoryOpenItems(OpenItemsContract):
 
 
 async def test_a_coordinator_has_the_items_it_was_given():
-    key = project_key(3)
+    key = project_key(3, "ann")
 
     assert await InMemoryOpenItems({key: 2}).count(key) == 2

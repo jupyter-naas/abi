@@ -1,10 +1,11 @@
-"""Requests the owner approves: `coordinator.ask` and `coordinator.master-ask`, whose refusals reach the coordinator as
-`CoordinatorError`.
+"""Requests a coordinator's person approves: `coordinator.ask` and `coordinator.master-ask`, whose refusals reach the
+coordinator as `CoordinatorError`.
 
-A coordinator asks for what it may never do alone, up to `MAX_STEPS` steps on one task, run in order once the owner
-approves: land it, move it to any column, lift its hold, or switch "Lands when done" on or off. Or it asks for a Master of
-its own, a request of the kind `master`: no steps, a task only when it names one, and a Master started for it once
-the owner approves."""
+A coordinator asks for what it may never do alone, up to `MAX_STEPS` steps on one task of its person's, run in order
+once approved: land it, move it to any column, lift its hold, or switch "Lands when done" on or off. Or it asks for a
+Master of its own, a request of the kind `master`: no steps, a task only when it names one, and a Master started for it
+once approved. Its person approves it, or one of the project's request approvers when a step needs a right the person
+doesn't hold (`work.approvers`)."""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -33,12 +34,12 @@ MASTER_IDLE_MINUTES = 15
 STEPS = "land, move:<column>, lift-hold, landing:on or landing:off"
 # What no request may ever hold, whoever asks: refused by name.
 NEVER = {
-    "discard": "Discarding work stays the owner's: no request holds it.",
-    "delete": "Deleting stays the owner's: no request holds it.",
-    "archive": "Archiving stays the owner's: no request holds it.",
-    "merge": "Merging stays the owner's, on the forge: no request holds it.",
-    "settings": "Settings stay the owner's: no request holds them.",
-    "setting": "Settings stay the owner's: no request holds them.",
+    "discard": "Discarding work stays a person's: no request holds it.",
+    "delete": "Deleting stays a person's: no request holds it.",
+    "archive": "Archiving stays a person's: no request holds it.",
+    "merge": "Merging stays a person's, on the forge: no request holds it.",
+    "settings": "Settings stay an admin's: no request holds them.",
+    "setting": "Settings stay an admin's: no request holds them.",
 }
 
 
@@ -67,9 +68,9 @@ class RequestKind(StrEnum):
 
 
 class StepKind(StrEnum):
-    LAND = "land"  # the owner's Land or Retry (`LandingService.land`)
-    MOVE = "move"  # the owner's move by hand, to any column
-    LIFT_HOLD = "lift-hold"  # what the owner's start or resume does to a hold (`TaskBoard.take_over`)
+    LAND = "land"  # a person's Land or Retry (`LandingService.land`)
+    MOVE = "move"  # a person's move by hand, to any column
+    LIFT_HOLD = "lift-hold"  # what a person's start or resume does to a hold (`TaskBoard.take_over`)
     LANDING_ON = "landing:on"  # "Lands when done" (`TaskBoard.choose_landing`)
     LANDING_OFF = "landing:off"
 
@@ -133,7 +134,7 @@ def parse_step(text: object) -> tuple[StepKind, str | None]:
 
 
 class RequestState(StrEnum):
-    """What became of a request: open until the owner approves or declines it, or the work service settles it."""
+    """What became of a request: open until its person (or an approver) approves or declines it, or the work service settles it."""
 
     OPEN = "open"
     APPROVED = "approved"  # every step ran
@@ -202,6 +203,20 @@ class CoordinatorRequest:
     settled_by: Actor | None = None  # who settled it; None: the work service
 
     @property
+    def person(self) -> str:
+        """Whose request it is: its coordinator's person."""
+        return self.key.person
+
+    @property
+    def step_names(self) -> tuple[str, ...]:
+        """Its steps as the approvers are asked about them: a Master's request is the one step `master`."""
+        return (
+            ("master",)
+            if self.kind is RequestKind.MASTER
+            else tuple(str(step) for step in self.steps)
+        )
+
+    @property
     def says(self) -> str:
         return MASTER_SAYS if self.kind is RequestKind.MASTER else says(self.steps)
 
@@ -244,6 +259,9 @@ class RequestTask:
     archived: bool = False
     held: str | None = None
     lands: bool = True
+    owner_id: str | None = (
+        None  # whose task it is: a coordinator asks only on its person's
+    )
 
     def column(self, wanted: str) -> ColumnView | None:
         """A column by its id, or by its label in any case."""

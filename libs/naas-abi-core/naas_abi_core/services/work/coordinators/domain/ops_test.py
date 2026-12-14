@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 
+from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.coordinators.adapters.secondary.in_memory_coordinator_board import (
     InMemoryCoordinatorBoard,
 )
@@ -59,6 +60,8 @@ from naas_abi_core.services.work.waits.domain.models import Wait, WaitKind
 
 pytestmark = pytest.mark.anyio
 
+ANN = Actor("ann", "Ann")  # the person of every coordinator here
+
 AT_THREADS = datetime(
     2026, 11, 17, 9, 0, tzinfo=UTC
 )  # when ThreadDesk's threads open (threads_test's AT)
@@ -70,9 +73,22 @@ TASKS = [
         "title": "Talking",
         "stage": "In progress",
         "description": "long",
+        "owner_id": "ann",
     },
-    {"id": 45, "project_id": 4, "title": "Api work", "stage": "Review"},
-    {"id": 46, "project_id": 3, "title": "Waiting", "stage": "Ready"},
+    {
+        "id": 45,
+        "project_id": 4,
+        "title": "Api work",
+        "stage": "Review",
+        "owner_id": "ann",
+    },
+    {
+        "id": 46,
+        "project_id": 3,
+        "title": "Waiting",
+        "stage": "Ready",
+        "owner_id": "ann",
+    },
 ]
 SESSIONS = {
     44: [
@@ -104,11 +120,12 @@ WAITS: list[dict[str, Any]] = [
         "project_id": 3,
         "kind": "idle",
         "session_id": "a9",
+        "person": "ann",
     },
 ]
 ARCHIVED = [
-    {"id": 12, "project_id": 3, "title": "Old", "stage": "Done"},
-    {"id": 13, "project_id": 4, "title": "Api old", "stage": "Done"},
+    {"id": 12, "project_id": 3, "title": "Old", "stage": "Done", "owner_id": "ann"},
+    {"id": 13, "project_id": 4, "title": "Api old", "stage": "Done", "owner_id": "ann"},
 ]
 
 
@@ -142,6 +159,65 @@ async def desk():
     await desk.coordinators.close()
 
 
+# One chain per person
+
+
+async def two_people() -> Desk:
+    """ann's tasks 44 and 46 and bob's task 48, in project web; both have a coordinator of web, on."""
+    desk = Desk()
+    bob_task = {
+        "id": 48,
+        "project_id": 3,
+        "title": "Bob's",
+        "stage": "Ready",
+        "owner_id": "bob",
+    }
+    desk.board.tasks = [*TASKS, bob_task]
+    desk.board.waits = [
+        *WAITS,
+        {"id": "task:48:held", "task_id": 48, "project_id": 3, "kind": "held"},
+        {
+            "id": "agent:b1",
+            "task_id": None,
+            "project_id": 3,
+            "kind": "idle",
+            "person": "bob",
+        },
+    ]
+    desk.progress.put(48, "ready")
+    await desk.coordinators.configure(
+        CoordinatorConfig(WEB.of("bob"), enabled=True), by="bob"
+    )
+    return desk
+
+
+async def test_two_people_s_coordinators_of_one_project_each_see_their_person_s_tasks_alone():
+    desk = await two_people()
+    try:
+        ann = await desk.ops.handle(await desk.live(WEB), "status", {})
+        bob = await desk.ops.handle(await desk.live(WEB.of("bob")), "status", {})
+
+        assert [t["id"] for t in ann["tasks"]] == [44, 46]
+        assert [t["id"] for t in bob["tasks"]] == [48]
+        assert {w["id"] for w in ann["waits"]} == {"agent:a7", "agent:a9"}
+        assert {w["id"] for w in bob["waits"]} == {"task:48:held", "agent:b1"}
+    finally:
+        await desk.coordinators.close()
+
+
+async def test_a_coordinator_refuses_to_show_another_person_s_task():
+    desk = await two_people()
+    try:
+        session = await desk.live(WEB)
+
+        with pytest.raises(
+            OutOfScope, match="#48 is not your person's task: it is not in its scope"
+        ):
+            await desk.ops.handle(session, "show", {"task": 48})
+    finally:
+        await desk.coordinators.close()
+
+
 async def test_a_task_agent_s_session_is_refused_as_the_wrong_sender(desk):
     await desk.live(WEB)
 
@@ -162,7 +238,7 @@ async def test_the_master_s_session_is_refused_as_the_wrong_sender(desk):
 
 async def test_a_stopped_coordinator_s_session_is_refused(desk):
     session = await desk.live(WEB)
-    await desk.coordinators.configure(CoordinatorConfig(WEB, enabled=False))
+    await desk.coordinators.configure(CoordinatorConfig(WEB, enabled=False), by="ann")
 
     with pytest.raises(NotCoordinator):
         await desk.ops.handle(session, "status", {})
@@ -276,6 +352,7 @@ async def test_a_status_cut_short_drops_the_tasks_farthest_from_done(desk):
             "project_id": 3,
             "title": f"T{n} " + "x" * 3_000,
             "stage": stages[n % 5],
+            "owner_id": "ann",
         }
         for n in range(100, 400)
     ]
@@ -510,11 +587,33 @@ COLUMNS = (
     ColumnView("done", "Done", lands=True, final=True),
     ColumnView("archive", "Archive", final=True),
 )
-BUILDER = SessionView("s7", "build", "Builder", "in_progress", "running", "a7")
-REVIEWER = SessionView("s8", "review", "Reviewer", "in_progress", "running", "a8")
+BUILDER = SessionView(
+    "s7", "build", "Builder", "in_progress", "running", "a7", owner="ann"
+)
+REVIEWER = SessionView(
+    "s8", "review", "Reviewer", "in_progress", "running", "a8", owner="ann"
+)
 VIEWS = [
-    TaskView(44, 3, "Talking", "in_progress", COLUMNS, ("review",), (BUILDER,)),
-    TaskView(45, 4, "Api work", "review", COLUMNS, ("security", "in_progress"), ()),
+    TaskView(
+        44,
+        3,
+        "Talking",
+        "in_progress",
+        COLUMNS,
+        ("review",),
+        (BUILDER,),
+        owner_id="ann",
+    ),
+    TaskView(
+        45,
+        4,
+        "Api work",
+        "review",
+        COLUMNS,
+        ("security", "in_progress"),
+        (),
+        owner_id="ann",
+    ),
     TaskView(
         46,
         3,
@@ -523,8 +622,9 @@ VIEWS = [
         COLUMNS,
         ("qa", "in_progress", "done", "archive"),
         (),
+        owner_id="ann",
     ),
-    TaskView(12, 3, "Old", "done", COLUMNS, (), (), archived=True),
+    TaskView(12, 3, "Old", "done", COLUMNS, (), (), archived=True, owner_id="ann"),
     TaskView(
         47,
         3,
@@ -533,6 +633,7 @@ VIEWS = [
         COLUMNS,
         landing_error="PR #41 was closed on the forge: reopen it there, then Retry.",
         landing="failed",
+        owner_id="ann",
     ),
 ]
 SESSION = "Asks: edit src/app.py?\n  1. Yes\n  2. No\n"
@@ -599,26 +700,46 @@ async def test_what_no_coordinator_ever_does_is_refused_by_name(agents, op):
     assert agents.tasks.done == []
 
 
-@pytest.mark.parametrize(
-    ("op", "args"),
-    [
-        ("session", {}),
-        ("answer", {"answer": "y"}),
-        ("tell", {"text": "Go on."}),
-        ("remind", {}),
-        ("restart", {}),
-        ("resume", {}),
-        ("note", {"text": "Hi"}),
-        ("add-subtask", {"title": "Part"}),
-        ("move", {"column": "security"}),
-        ("escalate", {"why": "Not mine."}),
-        ("retry-landing", {}),
-        ("reopen-pr", {}),
-    ],
-)
+# Every op on one task, with what else it takes.
+TASK_OPS = [
+    ("session", {}),
+    ("answer", {"answer": "y"}),
+    ("tell", {"text": "Go on."}),
+    ("remind", {}),
+    ("restart", {}),
+    ("resume", {}),
+    ("note", {"text": "Hi"}),
+    ("add-subtask", {"title": "Part"}),
+    ("move", {"column": "security"}),
+    ("escalate", {"why": "Not mine."}),
+    ("retry-landing", {}),
+    ("reopen-pr", {}),
+]
+
+
+@pytest.mark.parametrize(("op", "args"), TASK_OPS)
 async def test_every_op_refuses_a_task_outside_its_scope(agents, op, args):
     with pytest.raises(OutOfScope, match="outside your scope"):
         await agents.run(op, {"task": 45, **args})
+    assert agents.tasks.done == [] and await agents.actions() == []
+
+
+@pytest.mark.parametrize(("op", "args"), TASK_OPS)
+async def test_every_op_refuses_another_person_s_task_as_not_in_its_scope(
+    agents, op, args
+):
+    """Task 44 handed to bob: ann's coordinator of its project neither reads nor acts on it."""
+    agents.tasks.tasks[44] = dataclasses.replace(VIEWS[0], owner_id="bob")
+    agents.board.tasks = [
+        {**t, "owner_id": "bob"} if t["id"] == 44 else t for t in agents.board.tasks
+    ]
+
+    with pytest.raises(
+        OutOfScope, match="#44 is not your person's task: it is not in its scope"
+    ):
+        await agents.run(op, {"task": 44, **args})
+    with pytest.raises(OutOfScope, match="not in its scope"):
+        await agents.run("show", {"task": 44})
     assert agents.tasks.done == [] and await agents.actions() == []
 
 
@@ -630,7 +751,19 @@ async def test_a_workspace_s_coordinator_acts_on_every_project_of_its_workspace(
 
 async def test_session_reads_the_waiting_agent_s_session_and_logs_it(agents):
     agents.tasks.tasks[44] = dataclasses.replace(VIEWS[0], sessions=(REVIEWER, BUILDER))
-    agents.waits = [Wait("agent:a7", WaitKind.BLOCKED, 44, 3, "w1", AT, "a7")]
+    agents.waits = [
+        Wait(
+            "agent:a7",
+            WaitKind.BLOCKED,
+            44,
+            3,
+            "w1",
+            AT,
+            "a7",
+            person="ann",
+            task_owner="ann",
+        )
+    ]
 
     result = await agents.run("session", {"task": 44})
 
@@ -698,9 +831,18 @@ async def test_tell_sends_text_marked_as_the_coordinator_s(agents):
 
 async def test_remind_restart_and_resume_reach_the_runs(agents):
     failed = SessionView(
-        "s9", "review", "Reviewer", "in_progress", "failed", None, error="no session"
+        "s9",
+        "review",
+        "Reviewer",
+        "in_progress",
+        "failed",
+        None,
+        error="no session",
+        owner="ann",
     )
-    stopped = SessionView("s5", "build", "Builder", "in_progress", "stopped", None)
+    stopped = SessionView(
+        "s5", "build", "Builder", "in_progress", "stopped", None, owner="ann"
+    )
     await agents.run("remind", {"task": 44})
     agents.tasks.tasks[44] = dataclasses.replace(VIEWS[0], sessions=(failed,))
     await agents.run("restart", {"task": 44})
@@ -729,8 +871,11 @@ async def test_resume_takes_the_session_of_an_ended_wait_whose_agent_exited(agen
         "exited",
         "a7",
         end_reason="its agent exited",
+        owner="ann",
     )
-    earlier = SessionView("s2", "build", "Builder", "in_progress", "stopped", None)
+    earlier = SessionView(
+        "s2", "build", "Builder", "in_progress", "stopped", None, owner="ann"
+    )
     agents.tasks.tasks[44] = dataclasses.replace(VIEWS[0], sessions=(exited, earlier))
 
     await agents.run("resume", {"task": 44})
@@ -742,13 +887,20 @@ async def test_resume_takes_the_session_of_an_ended_wait_whose_agent_exited(agen
 async def test_resume_of_an_agent_session_the_owner_linked_by_hand_is_refused(agents):
     """Closing an agent session you linked is your choice, as a Stop is: no coordinator opens it again."""
     linked = SessionView(
-        "s6", "build", "Builder", "in_progress", "exited", "a7", origin="linked"
+        "s6",
+        "build",
+        "Builder",
+        "in_progress",
+        "exited",
+        "a7",
+        origin="linked",
+        owner="ann",
     )
     agents.tasks.tasks[44] = dataclasses.replace(VIEWS[0], sessions=(linked,))
 
     with pytest.raises(
         Forbidden,
-        match="#44's Builder ran in an agent session the owner linked by hand: only the owner opens it again.",
+        match="#44's Builder ran in an agent session linked by hand: only your person opens it again.",
     ):
         await agents.run("resume", {"task": 44})
     assert agents.tasks.done == [] and await agents.actions() == []
@@ -758,8 +910,12 @@ async def test_resume_names_the_agent_when_its_column_has_several_ended_sessions
     agents,
 ):
     """The `ended` wake names the agent: `resume` alone can't pick among each agent's newest session."""
-    exited = SessionView("s6", "build", "Builder", "in_progress", "exited", "a7")
-    stopped = SessionView("s4", "pair", "Pair", "in_progress", "stopped", None)
+    exited = SessionView(
+        "s6", "build", "Builder", "in_progress", "exited", "a7", owner="ann"
+    )
+    stopped = SessionView(
+        "s4", "pair", "Pair", "in_progress", "stopped", None, owner="ann"
+    )
     agents.tasks.tasks[44] = dataclasses.replace(VIEWS[0], sessions=(exited, stopped))
 
     with pytest.raises(InvalidRequest, match="has several"):
@@ -775,16 +931,25 @@ async def test_restart_and_resume_of_a_held_task_are_refused_since_only_the_owne
 ):
     """A manual start or resume lifts a hold: a coordinator gets neither on a held task."""
     failed = SessionView(
-        "s9", "review", "Reviewer", "in_progress", "failed", None, error="no session"
+        "s9",
+        "review",
+        "Reviewer",
+        "in_progress",
+        "failed",
+        None,
+        error="no session",
+        owner="ann",
     )
-    stopped = SessionView("s5", "build", "Builder", "in_progress", "stopped", None)
+    stopped = SessionView(
+        "s5", "build", "Builder", "in_progress", "stopped", None, owner="ann"
+    )
     held = "Landing refused 3 times: read why it failed and the notes, then Retry."
     agents.tasks.tasks[44] = dataclasses.replace(
         VIEWS[0], sessions=(failed, stopped), held=held
     )
 
     with pytest.raises(
-        Forbidden, match=f"#44 is held, a hold only the owner lifts: {held}"
+        Forbidden, match=f"#44 is held, a hold only your person lifts: {held}"
     ):
         await agents.run(op, {"task": 44})
     assert agents.tasks.done == [] and await agents.actions() == []
@@ -859,7 +1024,19 @@ async def test_an_archived_task_takes_no_changes(agents):
 
 async def test_escalate_hands_the_wait_up_and_says_to_whom(agents):
     await agents.live(WEB)
-    agents.routing.route(Wait("agent:a7", WaitKind.BLOCKED, 44, 3, "w1", AT, "a7"))
+    agents.routing.route(
+        Wait(
+            "agent:a7",
+            WaitKind.BLOCKED,
+            44,
+            3,
+            "w1",
+            AT,
+            "a7",
+            person="ann",
+            task_owner="ann",
+        )
+    )
     await agents.routing.settled()
 
     result = await agents.run("escalate", {"task": 44, "why": "It needs your key."})
@@ -909,7 +1086,7 @@ async def test_retry_landing_of_a_held_task_is_refused_since_only_the_owner_goes
     with pytest.raises(Forbidden) as refused:
         await agents.run("retry-landing", {"task": 47})
 
-    assert str(refused.value) == f"#47 is held, a hold only the owner lifts: {held}"
+    assert str(refused.value) == f"#47 is held, a hold only your person lifts: {held}"
     assert agents.tasks.done == [] and await agents.actions() == []
 
 
@@ -924,7 +1101,7 @@ async def test_retry_landing_of_a_held_task_is_refused_since_only_the_owner_goes
         (
             {"lands": False},
             Forbidden,
-            "Landing is off for #47: that switch is the owner's.",
+            "Landing is off for #47: that switch is your person's.",
         ),
         (
             {"landing": "landing", "landing_error": None},
@@ -1029,7 +1206,7 @@ async def test_a_long_landing_error_keeps_its_start_and_its_end_in_the_chat(agen
 
 @pytest.mark.parametrize("landing", ["discarding", "discarded"])
 async def test_reopen_pr_of_a_task_whose_work_was_discarded_is_refused(agents, landing):
-    """Discarding is the owner's, so undoing one is too (the service refuses it as well, under its lock)."""
+    """Discarding is its person's, so undoing one is too (the service refuses it as well, under its lock)."""
     agents.tasks.tasks[47] = dataclasses.replace(
         STUCK, lands=False, landing=landing, landing_error=None
     )
@@ -1180,7 +1357,7 @@ async def test_the_organisation_s_status_stays_within_one_answer(agents):
         ScopeProject(n, f"p{n}" + "x" * 2_000, "acme" + "y" * 2_000, "w1")
         for n in range(100, 400)
     ]
-    agents.parts.places.places_by_key[ORG] = dataclasses.replace(
+    agents.parts.places.places_by_key[ORG.scope] = dataclasses.replace(
         ORG_PLACE, projects=many
     )
 
@@ -1293,7 +1470,7 @@ async def test_what_no_coordinator_ever_does_is_refused_from_the_organisation_s_
 async def test_the_organisation_coordinator_never_moves_a_task_into_a_column_that_lands_is_final_or_opens_a_pull_request(
     agents, column
 ):
-    with pytest.raises(Forbidden, match="Only the owner moves a task into"):
+    with pytest.raises(Forbidden, match="Only your person moves a task into"):
         await agents.run("move", {"task": 46, "column": column}, key=ORG)
     assert agents.tasks.done == []
 
@@ -1301,7 +1478,19 @@ async def test_the_organisation_coordinator_never_moves_a_task_into_a_column_tha
 async def test_the_organisation_coordinator_holds_no_wait_first_hand_to_escalate(
     agents,
 ):
-    agents.routing.route(Wait("agent:a7", WaitKind.BLOCKED, 44, 3, "w1", AT, "a7"))
+    agents.routing.route(
+        Wait(
+            "agent:a7",
+            WaitKind.BLOCKED,
+            44,
+            3,
+            "w1",
+            AT,
+            "a7",
+            person="ann",
+            task_owner="ann",
+        )
+    )
     await agents.routing.settled()
 
     with pytest.raises(InvalidRequest, match="No wait of #44 is on you"):
@@ -1314,7 +1503,19 @@ async def test_the_organisation_coordinator_escalates_what_was_escalated_to_it_t
     """A workspace's coordinator hands a wait to the organisation coordinator, which acts on its task and hands it to
     the owner."""
     await agents.live(WEB)
-    agents.routing.route(Wait("agent:a7", WaitKind.BLOCKED, 44, 3, "w1", AT, "a7"))
+    agents.routing.route(
+        Wait(
+            "agent:a7",
+            WaitKind.BLOCKED,
+            44,
+            3,
+            "w1",
+            AT,
+            "a7",
+            person="ann",
+            task_owner="ann",
+        )
+    )
     await agents.routing.settled()
     assert await agents.run("escalate", {"task": 44, "why": "It needs a key."}) == {
         "to": "Coordinator · acme",
@@ -1328,7 +1529,17 @@ async def test_the_organisation_coordinator_escalates_what_was_escalated_to_it_t
     assert agents.routing.held() == {ORG: 1}
 
     # What the board says of the wait, from routing's route, as the waits service gives it: the organisation's `status` lists it.
-    wait = Wait("agent:a7", WaitKind.BLOCKED, 44, 3, "w1", AT, "a7")
+    wait = Wait(
+        "agent:a7",
+        WaitKind.BLOCKED,
+        44,
+        3,
+        "w1",
+        AT,
+        "a7",
+        person="ann",
+        task_owner="ann",
+    )
     route = agents.routing.route(wait)
     holder = {
         "kind": route.holder.kind,
@@ -1357,7 +1568,7 @@ async def test_the_organisation_coordinator_escalates_what_was_escalated_to_it_t
     )
     result = await agents.run("escalate", {"task": 44, "why": "Yours to say."}, key=ORG)
 
-    assert result == {"to": "the owner", "waits": 1}
+    assert result == {"to": "your person", "waits": 1}
     assert agents.routing.held() == {}
 
 
@@ -1388,7 +1599,7 @@ async def test_the_organisation_coordinator_retries_a_landing_and_reopens_a_pull
         await agents.run("land", {"task": 45}, key=ORG)
 
 
-# Requests the owner approves
+# Requests its person approves
 
 
 class Asking:
@@ -1483,7 +1694,9 @@ async def test_no_op_settles_a_request(asking, op):
         session, "ask", {"task": asking.desk.done, "steps": ["land"], "reason": "x"}
     )
 
-    with pytest.raises(Forbidden, match="Only the owner settles a request"):
+    with pytest.raises(
+        Forbidden, match="Only your person .or an approver they need. settles a request"
+    ):
         await asking.ops.handle(session, op, {"request": asked["request"]["id"]})
     assert [r.id for r in await asking.desk.requests.open()] == [asked["request"]["id"]]
 
@@ -1524,7 +1737,7 @@ async def test_master_ask_send_and_status_reach_its_own_master(asking):
     status = await asking.ops.handle(session, "master-status", {})
     assert (status["master"], status["request"]["id"]) == (None, again["request"]["id"])
 
-    await asking.desk.requests.approve(again["request"]["id"])
+    await asking.desk.requests.approve(again["request"]["id"], by=ANN)
     asking.desk.masters.run(WEB)
     sent = await asking.ops.handle(session, "master-send", {"text": "Start with #1."})
 
@@ -1580,8 +1793,8 @@ async def test_master_from_a_session_that_isn_t_a_coordinator_s_is_refused(askin
 
 # Coordinators create tasks
 
-GLOBEX = workspace_key("w2")
-GLOBEX_API = project_key(5)
+GLOBEX = workspace_key("w2", "ann")
+GLOBEX_API = project_key(5, "ann")
 GLOBEX_API_SCOPE = ScopeProject(5, "api", "globex", "w2")
 TASK = {"title": "Export as CSV", "description": "The owner asked for it."}
 
@@ -1590,13 +1803,13 @@ def with_globex(agents):
     """A second workspace, globex, whose one project is also called api (5): the organisation coordinator sees it,
     acme's coordinators don't."""
     places = agents.parts.places.places_by_key
-    places[GLOBEX] = Place(
+    places[GLOBEX.scope] = Place(
         GLOBEX, "w2", "globex", None, (GLOBEX_API_SCOPE,), organisation_id="o1"
     )
-    places[GLOBEX_API] = Place(
+    places[GLOBEX_API.scope] = Place(
         GLOBEX_API, "w2", "globex", "api", (GLOBEX_API_SCOPE,), organisation_id="o1"
     )
-    places[ORG] = dataclasses.replace(
+    places[ORG.scope] = dataclasses.replace(
         ORG_PLACE,
         projects=(*ORG_PLACE.projects, GLOBEX_API_SCOPE),
         workspaces=(*ORG_PLACE.workspaces, ScopeWorkspace("w2", "globex")),
@@ -1744,7 +1957,7 @@ async def test_a_key_that_isn_t_text_is_refused(agents, key):
 
 
 async def test_nobody_is_told_when_the_project_s_coordinator_is_off(agents):
-    await agents.coordinators.configure(CoordinatorConfig(API, enabled=False))
+    await agents.coordinators.configure(CoordinatorConfig(API, enabled=False), by="ann")
 
     created = await agents.run("new", {"project": "api", **TASK}, key=ORG)
 
@@ -1938,7 +2151,13 @@ class ThreadDesk:
         self.coordinators, self.threads, self.routing = self.setup.routed()
         board_tasks = [
             *TASKS,
-            {"id": 47, "project_id": 5, "title": "Docs'", "stage": "Ready"},
+            {
+                "id": 47,
+                "project_id": 5,
+                "title": "Docs'",
+                "stage": "Ready",
+                "owner_id": "ann",
+            },
         ]
         self.board = InMemoryCoordinatorBoard(board_tasks, SESSIONS, WAITS, ARCHIVED)
         self.ops = CoordinatorOps(
@@ -2112,6 +2331,8 @@ async def test_a_thread_escalates_the_wait_it_holds_to_the_owner(thread_desk):
         "w1",
         AT_THREADS + timedelta(minutes=1),
         "a7",
+        person="ann",
+        task_owner="ann",
     )
     assert thread_desk.routing.route(wait).holder.thread == thread.id
     await thread_desk.routing.settled()
@@ -2124,7 +2345,7 @@ async def test_a_thread_escalates_the_wait_it_holds_to_the_owner(thread_desk):
         session, "escalate", {"task": 44, "why": "It needs your key."}
     )
 
-    assert answer == {"to": "the owner", "waits": 1}
+    assert answer == {"to": "your person", "waits": 1}
     route = thread_desk.routing.route(wait)
     assert (route.on.value, route.escalated_by, route.why) == (
         "you",
@@ -2163,6 +2384,8 @@ async def test_a_thread_can_t_unfollow_a_task_it_holds_a_wait_on(thread_desk):
             "w1",
             AT_THREADS + timedelta(minutes=1),
             "a7",
+            person="ann",
+            task_owner="ann",
         )
     )
     await thread_desk.routing.settled()
@@ -2521,7 +2744,7 @@ async def test_a_thread_asks_me_and_its_request_and_outcome_stay_in_the_thread()
 
     desk = ThreadDesk()
     tasks = InMemoryRequestTasks()
-    task_id = tasks.add(3, "done")
+    task_id = tasks.add(3, "done", owner_id="ann")
     requests = Requests(
         InMemoryCoordinatorRequests(),
         desk.coordinators,
@@ -2541,11 +2764,11 @@ async def test_a_thread_asks_me_and_its_request_and_outcome_stay_in_the_thread()
     assert [e.kind for e in desk.log(thread=thread.id)][-1] is EntryKind.REQUEST
     assert not any(e.kind is EntryKind.REQUEST for e in desk.log())
 
-    await requests.decline(asked["request"]["id"], "Wait for the API.")
+    await requests.decline(asked["request"]["id"], "Wait for the API.", by=ANN)
     await requests.settled()
 
     assert [r.text for r in await desk.setup.reasons.pending(WEB, thread.id)] == [
-        f"The owner declined your request {asked['request']['id']} on #{task_id} (land it): Wait for the API."
+        f"Your person declined your request {asked['request']['id']} on #{task_id} (land it): Wait for the API."
     ]
     await requests.close()
     await desk.coordinators.close()

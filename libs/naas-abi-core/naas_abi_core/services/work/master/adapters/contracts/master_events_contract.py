@@ -9,7 +9,7 @@ from naas_abi_core.services.work.master.domain.models import (
     MasterLife,
 )
 
-ACME = MasterKey(MasterKind.WORKSPACE, "w1")
+ACME = MasterKey(MasterKind.WORKSPACE, "w1", "ann")
 
 
 class MasterEventsContract:

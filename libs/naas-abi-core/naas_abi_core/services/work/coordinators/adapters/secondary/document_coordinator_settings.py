@@ -1,11 +1,13 @@
 """Settings -> Coordinators and each coordinator's own, in the work service's documents:
 `coordinator_settings/<organisation>`, one document per organisation in its partition, and
-`coordinator_configs/<key>`, one per coordinator anything was chosen for, in the coordinator's partition. A save
+`coordinator_configs/<key>`, one per coordinator anything was chosen for (its key holds its person, as
+`project:3:<person>`), in the coordinator's partition, with its person's consent while it is on. A save
 replaces the document, or, with `if_version`, only that version (CAS); a read gives the version it read
 (`version`)."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from naas_abi_core.services.document.DocumentPort import Value, VersionConflict
@@ -14,8 +16,10 @@ from naas_abi_core.services.work.coordinators.adapters.secondary.document_keys i
     ORGANISATION,
     OrganisationDocuments,
     partition_of,
+    utc,
 )
 from naas_abi_core.services.work.coordinators.domain.models import (
+    Consent,
     CoordinatorConfig,
     CoordinatorKey,
     CoordinatorSettings,
@@ -46,6 +50,25 @@ def _recipe(data: Any) -> Recipe | None:
     return Recipe(data["provider"], data["model"], data["effort"])
 
 
+def _consent(data: dict[str, Any]) -> Consent | None:
+    by, at = data.get("consent_by"), data.get("consent_at")
+    if not isinstance(by, str) or not isinstance(at, datetime):
+        return None
+    return Consent(by, utc(at))  # type: ignore[arg-type]
+
+
+def _config(
+    key: CoordinatorKey, data: dict[str, Any], version: int
+) -> CoordinatorConfig:
+    return CoordinatorConfig(
+        key,
+        data["enabled"],
+        _recipe(data["recipe"]),
+        _consent(data),
+        version=version,
+    )
+
+
 class DocumentCoordinatorSettings:
     def __init__(self, store: WorkStore, organisation_id: str) -> None:
         self._documents = OrganisationDocuments(store, organisation_id)
@@ -65,6 +88,7 @@ class DocumentCoordinatorSettings:
             _recipe(data["organisation_recipe"]) or defaults.organisation_recipe,
             data["max_open_threads"],
             data["quiet_minutes"],
+            data.get("home_project"),
             version=stored.version,
         )
 
@@ -84,6 +108,7 @@ class DocumentCoordinatorSettings:
                 "organisation_recipe": _recipe_data(settings.organisation_recipe),
                 "max_open_threads": settings.max_open_threads,
                 "quiet_minutes": settings.quiet_minutes,
+                "home_project": settings.home_project,
             },
             if_version,
         )
@@ -92,21 +117,11 @@ class DocumentCoordinatorSettings:
         stored = await self._documents.get(CONFIGS, key_text(key))
         if stored is None:
             return CoordinatorConfig(key)
-        return CoordinatorConfig(
-            key,
-            stored.data["enabled"],
-            _recipe(stored.data["recipe"]),
-            version=stored.version,
-        )
+        return _config(key, stored.data, stored.version)
 
     async def configs(self) -> list[CoordinatorConfig]:
         configs = [
-            CoordinatorConfig(
-                key_of(stored.data["key"]),
-                stored.data["enabled"],
-                _recipe(stored.data["recipe"]),
-                version=stored.version,
-            )
+            _config(key_of(stored.data["key"]), stored.data, stored.version)
             for stored in await self._documents.all(CONFIGS)
         ]
         return sorted(configs, key=lambda c: c.key.order)
@@ -122,6 +137,8 @@ class DocumentCoordinatorSettings:
                 "key": key_text(config.key),
                 "enabled": config.enabled,
                 "recipe": _recipe_data(config.recipe),
+                "consent_by": config.consent.by if config.consent else None,
+                "consent_at": config.consent.at if config.consent else None,
             },
             if_version,
         )

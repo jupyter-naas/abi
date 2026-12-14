@@ -1,7 +1,8 @@
-"""Coordinators: an agent per project, one per workspace and one per organisation, each switched on by itself. One
-starts when something in its scope needs it, takes what woke it, and stops once it has had nothing to do for a while.
-Each has its conversation log, the owner's and the Master's messages, its operations, the waits put on it and the
-proposals it settles.
+"""Coordinators: a chain per person, an agent for each of a person's projects, one for each of their workspaces and one
+for their organisation, each switched on by its person. A coordinator follows its person's tasks alone (`owner_id`):
+two people's coordinators never act on the same task. One starts when something in its scope needs it, takes what woke
+it, and stops once it has had nothing to do for a while. Each has its conversation log, its person's and their Master's
+messages, its operations, the waits put on it and the proposals it settles.
 
 A coordinator's agent is an agent session, started, prompted and stopped through the `Runs` port: it works on no
 task, in no checkout of its own."""
@@ -13,7 +14,7 @@ from enum import StrEnum
 from naas_abi_core.services.work.runs.domain.models import SessionState
 
 WAIT_TIMEOUT_MINUTES = (
-    10  # a wait goes to the owner once open this long, across the whole chain
+    10  # a wait goes to its person once open this long, across the whole chain
 )
 IDLE_STOP_MINUTES = 15  # a coordinator with nothing to do stops after this long
 QUIET_MINUTES = 10  # a project with no task agent working this long wakes its coordinator to suggest the next task
@@ -58,7 +59,8 @@ class NotCoordinator(CoordinatorError):
 
 
 class OutOfScope(CoordinatorError):
-    """A task, project or coordinator outside the asking coordinator's scope, or a message it may not send."""
+    """A task, project or coordinator outside the asking coordinator's scope (another project, or a task its person
+    doesn't own), or a message it may not send."""
 
 
 class Forbidden(OutOfScope):
@@ -87,24 +89,46 @@ ORGANISATION_LABEL = "Organisation coordinator"
 
 KIND_ORDER = {Kind.ORGANISATION: 0, Kind.WORKSPACE: 1, Kind.PROJECT: 2}
 
+# A task of another person, or of no one: as outside a coordinator's scope as another project's.
+NOT_THEIRS = "#{task} is not your person's task: it is not in its scope."
+MAX_PERSON = 128  # a person's principal id, as a key holds it
+# What a person's id may not hold: it goes into document ids and partition keys (`project:3:<person>`).
+NOT_IN_PERSON = frozenset(" /\\?#%:")
+
+
+def valid_person(person: object) -> bool:
+    """Whether `person` can name a coordinator's person: a principal id, printable ASCII without a space, `/`, `\\`, `?`,
+    `#`, `%` or `:`, up to MAX_PERSON characters."""
+    return (
+        isinstance(person, str)
+        and 0 < len(person) <= MAX_PERSON
+        and person.isascii()
+        and person.isprintable()
+        and not NOT_IN_PERSON.intersection(person)
+    )
+
 
 @dataclass(frozen=True)
 class CoordinatorKey:
-    """Which coordinator: the one of project 3 (`id` its number), of workspace `w1`, or of organisation `o1` (`id` their
-    string ids). Keys sort as places list them: the organisation's, workspaces', then projects'."""
+    """Which coordinator: the one of `person` for project 3 (`id` its number), for workspace `w1`, or for organisation
+    `o1` (`id` their string ids). Each person has a chain of their own: their project, workspace and organisation
+    coordinators, which follow that person's tasks only. Keys sort as places list them: the organisation's, workspaces',
+    then projects', and by person within each."""
 
     kind: Kind
     id: int | str
+    person: str
 
     def __lt__(self, other: "CoordinatorKey") -> bool:
         return self.order < other.order
 
     @property
-    def order(self) -> tuple[int, int, str]:
+    def order(self) -> tuple[int, int, str, str]:
         return (
             KIND_ORDER[self.kind],
             self.id if isinstance(self.id, int) else 0,
             self.id if isinstance(self.id, str) else "",
+            self.person,
         )
 
     def __post_init__(self) -> None:
@@ -115,9 +139,22 @@ class CoordinatorKey:
             raise ValueError(
                 f"A {self.kind.value} coordinator's id is its {self.kind.value}'s id."
             )
+        if not valid_person(self.person):
+            raise ValueError(
+                "A coordinator's person is a principal id: printable ASCII, without a space, /, \\, ?, #, % or :."
+            )
 
     def __str__(self) -> str:
-        return f"{self.kind.value} {self.id}"
+        return f"{self.kind.value} {self.id} of {self.person}"
+
+    @property
+    def scope(self) -> tuple[Kind, int | str]:
+        """Where it is, whoever's it is: its kind and id."""
+        return self.kind, self.id
+
+    def of(self, person: str) -> "CoordinatorKey":
+        """The coordinator of the same place for another person."""
+        return replace(self, person=person)
 
     @property
     def project_id(self) -> int:
@@ -127,28 +164,34 @@ class CoordinatorKey:
         return self.id
 
 
-def project_key(project_id: int) -> CoordinatorKey:
-    return CoordinatorKey(Kind.PROJECT, project_id)
+def project_key(project_id: int, person: str) -> CoordinatorKey:
+    return CoordinatorKey(Kind.PROJECT, project_id, person)
 
 
-def workspace_key(workspace_id: str) -> CoordinatorKey:
-    return CoordinatorKey(Kind.WORKSPACE, workspace_id)
+def workspace_key(workspace_id: str, person: str) -> CoordinatorKey:
+    return CoordinatorKey(Kind.WORKSPACE, workspace_id, person)
 
 
-def organisation_key(organisation_id: str) -> CoordinatorKey:
-    return CoordinatorKey(Kind.ORGANISATION, organisation_id)
+def organisation_key(organisation_id: str, person: str) -> CoordinatorKey:
+    return CoordinatorKey(Kind.ORGANISATION, organisation_id, person)
 
 
 def key_text(key: CoordinatorKey) -> str:
-    """A key as one string, for a stored field: `project:3`, `workspace:w1`, `organisation:o1`."""
-    return f"{key.kind.value}:{key.id}"
+    """A key as one string, for a stored field and in document ids: `project:3:<person>`, `workspace:w1:<person>`,
+    `organisation:o1:<person>`."""
+    return f"{key.kind.value}:{key.id}:{key.person}"
 
 
 def key_of(text: str) -> CoordinatorKey:
     """The key `key_text` gave. Raises ValueError."""
-    kind, _, ident = text.partition(":")
+    head, colon, person = text.rpartition(":")
+    kind, _, ident = head.partition(":")
+    if not colon or not ident:
+        raise ValueError(f"{text!r} is no coordinator's key.")
     parsed = Kind(kind)
-    return CoordinatorKey(parsed, int(ident) if parsed is Kind.PROJECT else ident)
+    return CoordinatorKey(
+        parsed, int(ident) if parsed is Kind.PROJECT else ident, person
+    )
 
 
 @dataclass(frozen=True)
@@ -162,9 +205,10 @@ class Recipe:
 
 @dataclass(frozen=True)
 class CoordinatorSettings:
-    """Settings -> Coordinators: the default recipe of each kind, how long a wait stays with coordinators before it
-    reaches the owner, how long a coordinator with nothing to do runs before it stops, and how long a project goes quiet
-    before its coordinator suggests the next task."""
+    """Settings -> Coordinators of an organisation, an Org Admin's: the default recipe of each kind, how long a wait
+    stays with coordinators before it reaches their person, how long a coordinator with nothing to do runs before it
+    stops, how long a project goes quiet before a coordinator suggests the next task, and the home project, where the
+    organisation's coordinators run (None: none chosen yet)."""
 
     project_recipe: Recipe = Recipe()
     workspace_recipe: Recipe = Recipe()
@@ -174,6 +218,7 @@ class CoordinatorSettings:
     max_open_threads: int = MAX_OPEN_THREADS  # open threads per coordinator: wrapped-up and closed ones don't count
     # How long a project's agents rest before its coordinator is woken to suggest the next task: 0, never.
     quiet_minutes: int = QUIET_MINUTES
+    home_project: int | None = None
     # The stored version it was read at (0: none stored). Equality ignores it.
     version: int = field(default=0, compare=False)
 
@@ -186,12 +231,23 @@ class CoordinatorSettings:
 
 
 @dataclass(frozen=True)
+class Consent:
+    """A person's consent that their coordinator acts for them: who gave it (the person), and when. Given at each
+    switch-on, revoked at a switch-off."""
+
+    by: str
+    at: datetime
+
+
+@dataclass(frozen=True)
 class CoordinatorConfig:
-    """One coordinator's own settings: its switch (off by default) and its recipe (None: the default of its kind)."""
+    """One coordinator's own settings, its person's: its switch (off by default), its recipe (None: the default of its
+    kind), and the person's consent, recorded at its switch-on (None while it is off)."""
 
     key: CoordinatorKey
     enabled: bool = False
     recipe: Recipe | None = None
+    consent: Consent | None = None
     # The stored version it was read at (0: none stored). Equality ignores it.
     version: int = field(default=0, compare=False)
 
@@ -214,9 +270,9 @@ class ScopeWorkspace:
 
 @dataclass(frozen=True)
 class Place:
-    """What a coordinator covers. A project's covers its project; a workspace's every project of the workspace; the
-    organisation coordinator's every project of every workspace of its organisation (`workspaces` lists them all, those
-    with no project too), and has no workspace. `instructions` are the levels of instructions that apply, as briefs end
+    """What a coordinator covers, for its person (`key.person`): their tasks there alone. A project's covers its project;
+    a workspace's every project of the workspace; the organisation coordinator's every project of every workspace of its
+    organisation (`workspaces` lists them all, those with no project too), and has no workspace. `instructions` are the levels of instructions that apply, as briefs end
     with them."""
 
     key: CoordinatorKey
@@ -233,9 +289,18 @@ class Place:
     organisation_id: str | None = None
 
     @property
+    def person(self) -> str:
+        """Whose coordinator it is: the person whose tasks it follows."""
+        return self.key.person
+
+    def owns(self, owner_id: str | None) -> bool:
+        """Whether a task of `owner_id` is its person's: one with no owner is no coordinator's."""
+        return owner_id is not None and owner_id == self.key.person
+
+    @property
     def label(self) -> str:
         """How its session and the web app name it: "Coordinator · acme", "Coordinator · acme/web" or "Organisation
-        coordinator"."""
+        coordinator". Each person sees their own alone, so the label names no person."""
         if self.key.kind is Kind.ORGANISATION:
             return ORGANISATION_LABEL
         return f"Coordinator · {self.workspace}" + (
@@ -244,7 +309,9 @@ class Place:
 
     def coordinator_name(self, key: CoordinatorKey) -> str | None:
         """How the Master names a coordinator in the organisation's scope (`workspace:acme`, `acme/web`,
-        `organisation`), from the organisation's place alone; None for one it doesn't cover."""
+        `organisation`), from the organisation's place alone; None for one it doesn't cover, or another person's."""
+        if key.person != self.key.person:
+            return None
         if key.kind is Kind.ORGANISATION:
             return (
                 Kind.ORGANISATION.value
@@ -405,16 +472,16 @@ class CoordinatorState:
 
 class EntryKind(StrEnum):
     """What an entry of a coordinator's conversation log is:
-    - `you`: a message from the owner (or anyone who sees its scope), with its author's name;
+    - `you`: a message from its person, with their name;
     - `reply`: what the coordinator answered, through `coordinator.reply`, the only way its words reach the chat;
-    - `woke`: what woke it, when no message did (a wait, the owner's Wake);
+    - `woke`: what woke it, when no message did (a wait, its person's Wake);
     - `action`: something it did through one of its operations;
     - `escalation`: a wait it handed up;
     - `message`: from another coordinator or the Master (`author` set), or to another coordinator (`recipient` set): the
       organisation coordinator's to any workspace's or project's, a workspace's to its projects';
     - `proposal`: a task an agent filed, for it to settle;
-    - `request`: steps it asked the owner to approve on a task, or a Master of its own, and how the request ended;
-    - `master`: its Master's life: started, didn't start, finished with its outcome, stopped idle or by the owner, or
+    - `request`: steps it asked its person to approve on a task, or a Master of its own, and how the request ended;
+    - `master`: its Master's life: started, didn't start, finished with its outcome, stopped idle or by its person, or
       gone;
     - `thread`: in the main chat, one of its threads opened, wrapped up or closed, as fields (`ThreadEvent`).
 
@@ -433,9 +500,9 @@ class EntryKind(StrEnum):
     THREAD = "thread"
 
 
-# What the owner hasn't read until they open the chat: what the coordinator says, hands up, proposes or asks for, and how
-# its Master fares. A `request` entry recording the owner's own Approve or Decline (`RequestOutcome.by_you`), or a `master`
-# one recording the owner's own Stop (`MasterNews.by_you`), is no news to them: see `unread`. A `thread` entry is news too,
+# What its person hasn't read until they open the chat: what the coordinator says, hands up, proposes or asks for, and
+# how its Master fares. A `request` entry recording the person's own Approve or Decline (`RequestOutcome.by_you`), or a
+# `master` one recording their own Stop (`MasterNews.by_you`), is no news to them: see `unread`. A `thread` entry is news too,
 # but for one of my own doing (`ThreadEvent.by_you`): I opened or closed the thread.
 UNREAD_KINDS = frozenset(
     {
@@ -481,7 +548,7 @@ class RequestOutcome:
     state: str
     ran: int = 0
     detail: str = ""
-    by_you: bool = False  # it ended by the owner's own click (Approve, Decline, stale on Approve): they've read it
+    by_you: bool = False  # it ended by its person's own click (Approve, Decline, stale on Approve): they've read it
     kind: str = "steps"
 
 
@@ -489,7 +556,7 @@ class RequestOutcome:
 class MasterNews:
     """What a `master` entry says about the coordinator's Master, as fields: the request it was started for, how it
     fares (`started`, `failed` for didn't start, `finished`, `idle`, `stopped` or `gone`) and the rest (its outcome, or
-    why it didn't start). `by_you`: the owner's own Stop, which is no news to them."""
+    why it didn't start). `by_you`: its person's own Stop, which is no news to them."""
 
     request_id: int | None
     life: str
@@ -500,7 +567,7 @@ class MasterNews:
 @dataclass(frozen=True)
 class MasterSender:
     """Which Master writes to a coordinator: a coordinator's own, by its coordinator's key, the request it was started
-    for and its coordinator's label. The owner's Master is no `MasterSender` (None)."""
+    for and its coordinator's label. The person's own Master is no `MasterSender` (None)."""
 
     key: CoordinatorKey
     request_id: int | None = None
@@ -553,7 +620,7 @@ class NewEntry:
 
     @property
     def by_you(self) -> bool:
-        """Whether it records the owner's own doing, which is no news to them."""
+        """Whether it records its person's own doing, which is no news to them."""
         return by_you(self.request, self.master, self.thread)
 
     @property
@@ -591,14 +658,14 @@ class LogEntry:
 
     @property
     def unread(self) -> bool:
-        """Whether it counts as unread once past the owner's read mark."""
+        """Whether it counts as unread once past its person's read mark."""
         return self.kind in UNREAD_KINDS and not by_you(
             self.request, self.master, self.thread
         )
 
 
 def addressed(kind: EntryKind, recipient: str | None) -> bool:
-    """Whether an entry was said to the coordinator, which answers it: the owner's, or a message it got."""
+    """Whether an entry was said to the coordinator, which answers it: its person's, or a message it got."""
     return kind is EntryKind.YOU or (kind is EntryKind.MESSAGE and recipient is None)
 
 
@@ -607,7 +674,7 @@ def by_you(
     master: MasterNews | None,
     thread: ThreadEvent | None,
 ) -> bool:
-    """Whether an entry records the owner's own doing: an Approve or a Decline, a Stop of its Master, a thread opened or
+    """Whether an entry records its person's own doing: an Approve or a Decline, a Stop of its Master, a thread opened or
     closed by them."""
     return (
         (request is not None and request.by_you)
@@ -618,7 +685,7 @@ def by_you(
 
 @dataclass(frozen=True)
 class LogTally:
-    """One coordinator's log, counted in one read: entries of `UNREAD_KINDS` after the owner's read mark (`unread`), the
+    """One coordinator's log, counted in one read: entries of `UNREAD_KINDS` after its person's read mark (`unread`), the
     escalations among them, and the entries said to it since its last reply (`unanswered`)."""
 
     unread: int = 0
@@ -628,9 +695,9 @@ class LogTally:
 
 @dataclass(frozen=True)
 class LogCounts:
-    """What a coordinator's chat shows next to it: entries the owner hasn't read, the escalations among them, what the
+    """What a coordinator's chat shows next to it: entries its person hasn't read, the escalations among them, what the
     coordinator still has to do (messages it hasn't answered yet, its open proposals), its open proposals alone, and its
-    requests waiting for the owner, which are the owner's to settle, not its own."""
+    requests waiting for an answer, which are its person's to settle (or an approver's), not its own."""
 
     unread: int = 0
     escalations: int = 0
@@ -675,8 +742,9 @@ class ColumnView:
 class SessionView:
     """A run of a task: its agent (`agent`, its id in the workflow, `label` as the board names it), the column it works
     for, and its agent session (`session_id`) once started. `ended_at` and `end_reason` when and how it ended (what an
-    `ended` wait says), `origin` whether the work service started it or the owner linked its agent session, and `role`
-    what its agent does there (a helper's exit leaves nothing undone)."""
+    `ended` wait says), `origin` whether the work service started it or a person linked its agent session, `role`
+    what its agent does there (a helper's exit leaves nothing undone), and `owner` the person its agent session belongs
+    to (None: not known), the only one whose coordinators act on it."""
 
     id: str
     agent: str
@@ -687,8 +755,9 @@ class SessionView:
     error: str | None = None
     ended_at: datetime | None = None
     end_reason: str | None = None
-    origin: str = "started"  # "started" by the work service, or "linked": an agent session the owner linked by hand
+    origin: str = "started"  # "started" by the work service, or "linked": an agent session a person linked by hand
     role: str = "builds"  # its agent's role in the column: "plans", "builds", "reviews", "helps" or "lands"
+    owner: str | None = None
 
     @property
     def live(self) -> bool:
@@ -700,7 +769,8 @@ class TaskView:
     """A task as the operations act on it: its column, where agents may move it from there (`moves`), its workflow's
     columns, its runs newest first, the agent sessions linked to it by hand, and why it is held or its landing failed.
     `lands`: its landing is on; `landing`: its latest landing's status (landing, failed, ...), None before it ever had
-    one; `landing_at`: when that landing started, which tells one attempt from the next."""
+    one; `landing_at`: when that landing started, which tells one attempt from the next. `owner_id`: the person it
+    belongs to, whose coordinators alone act on it (None: no one's, no coordinator's)."""
 
     id: int
     project_id: int
@@ -719,6 +789,9 @@ class TaskView:
     parent_id: int | None = (
         None  # a subtask's parent: a link takes top-level tasks alone
     )
+    owner_id: str | None = None
+    # The owner of each agent session of `linked`, in the same order (None: not known).
+    linked_owners: tuple[str | None, ...] = ()
 
     def column(self, column_id: str) -> ColumnView | None:
         return next((c for c in self.columns if c.id == column_id), None)
@@ -726,6 +799,16 @@ class TaskView:
     def label(self, column_id: str) -> str:
         column = self.column(column_id)
         return column.label if column is not None else column_id
+
+    def session_owner(self, session_id: str) -> str | None:
+        """The person an agent session of the task belongs to: its run's, else a linked one's; None when not known."""
+        for session in self.sessions:
+            if session.session_id == session_id and session.owner is not None:
+                return session.owner
+        for linked, owner in zip(self.linked, self.linked_owners, strict=False):
+            if linked == session_id:
+                return owner
+        return None
 
 
 @dataclass(frozen=True)
@@ -739,8 +822,9 @@ class CreatedTask:
 
 @dataclass(frozen=True)
 class RoutedWait:
-    """A wait put on a coordinator, as the routing keeps it: on `holder` (the project's coordinator, or the one up the
-    chain it was escalated to: its workspace's or the organisation's), or on you since (`on_you`), for having been open
+    """A wait put on a coordinator, as the routing keeps it: on `holder` (the project's coordinator of the person the wait
+    is on, or the one up that person's chain it was escalated to: their workspace's or organisation's), or on that
+    person since (`on_you`), for having been open
     too long (`timed_out`), escalated (`escalated_by` and `why`), or because its coordinator was off or couldn't start
     (`why` alone). It moves only that way, never back. `began`: when the wait began, which the timeout counts from
     across the whole chain; `handed`: its coordinator was woken with it. `thread`: one of `holder`'s threads holds it,
@@ -781,8 +865,8 @@ THREAD_PREFIX = "Thread · "
 
 @dataclass(frozen=True)
 class Opener:
-    """Who opened a thread: a person, by name (`principal_id` when known), or the coordinator itself (`coordinator`,
-    when my message asked it to)."""
+    """Who opened a thread: its coordinator's person, by name (`principal_id` when known), or the coordinator itself
+    (`coordinator`, when its person's message asked it to)."""
 
     name: str
     principal_id: str | None = None

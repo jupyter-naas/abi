@@ -31,7 +31,9 @@ class CoordinatorMasterEvents:
             "the Master of %s%s is %s%s", event.label, request, event.life.value, detail
         )
         try:
-            key = CoordinatorKey(Kind(event.key.kind.value), event.key.id)
+            key = CoordinatorKey(
+                Kind(event.key.kind.value), event.key.id, event.key.person
+            )
             await self._masters.told(
                 key, event.request_id, event.life.value, event.detail
             )

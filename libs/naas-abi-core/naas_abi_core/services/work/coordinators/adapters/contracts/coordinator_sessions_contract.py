@@ -9,9 +9,9 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     workspace_key,
 )
 
-WEB = project_key(3)
-ACME = workspace_key("3")  # the same id as a project: another coordinator
-ORG = organisation_key("o1")
+WEB = project_key(3, "ann")
+ACME = workspace_key("3", "ann")  # the same id as a project: another coordinator
+ORG = organisation_key("o1", "ann")
 LIVE = CoordinatorSession(
     WEB,
     "claude",
