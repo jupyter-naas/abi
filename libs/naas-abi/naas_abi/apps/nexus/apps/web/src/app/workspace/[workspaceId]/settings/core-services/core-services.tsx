@@ -9,7 +9,9 @@ import type { ActionEmitsApi } from '@/components/activity/action-emits';
 import { AccessLevelChoice } from '@/components/settings/access-level-choice';
 import { BulkAccessBar, SelectAllCell, SelectRowCell, useRowSelection } from '@/components/settings/bulk-access';
 import { PolicyPicker } from '@/components/settings/policy-picker';
-import { isOrgTarget } from '@/lib/access-model/target';
+import { UnnarrowedNotice } from '@/components/settings/unnarrowed-notice';
+import { isOrgTarget, listsEveryItem } from '@/lib/access-model/target';
+import { isAllowList } from '@/lib/access-model/workspace-offer';
 import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
@@ -50,8 +52,10 @@ const message = (e: unknown, fallback: string) => (e instanceof Error && e.messa
  * workspace, apart from the Nexus features (Access › Features). A policy picked in the header:
  * "<W> access" caps it for everyone in the workspace, admins included (Denies above the level);
  * another policy grants it to its holders (Allows up to the level). Each change is saved at once,
- * as the caller. For a platform administrator, each action unfolded shows the event types it
- * emits, counted in the event log, each a link to Activity (#1869).
+ * as the caller. An access policy in an older form (`allow_list` false) narrows nothing: its levels
+ * read as they are and none is set (the API says it not editable). For a platform administrator,
+ * each action unfolded shows the event types it emits, counted in the event log, each a link to
+ * Activity (#1869).
  */
 export function CoreServices({
   workspaceId,
@@ -59,7 +63,6 @@ export function CoreServices({
   initialPolicy = null,
   onPolicyChange,
   pickerPrefix,
-  policyPicker = true,
   emitsApi,
 }: {
   workspaceId: string;
@@ -71,9 +74,6 @@ export function CoreServices({
   onPolicyChange?: (policyId: string | null) => void;
   /** Before the Policy dropdown, in its row: Platform settings' Organization picker. */
   pickerPrefix?: ReactNode;
-  /** The Policy dropdown in the page; a workspace's Settings pick the policy in their column
-   *  (`SettingsPolicyPicker`, `?policy=`) and leave it out. */
-  policyPicker?: boolean;
 }) {
   const [policyId, setPolicyId] = useState<string | null>(initialPolicy);
   const [state, setState] = useState<LevelsState | null>(null);
@@ -96,10 +96,10 @@ export function CoreServices({
     void load();
   }, [load]);
 
-  // A workspace offers no level above its organization's cap (#1690); an organization, every
-  // level (it is where the cap is set).
+  // A workspace offers no level above its organization's cap (#1690); an organization's admins
+  // none above what "<O> access" caps (the API's ceiling; none for the platform admin).
   const rows = useMemo(
-    () => (isOrgTarget(workspaceId) ? (state?.rows ?? []) : (state?.rows ?? []).map(withinCeiling)),
+    () => (listsEveryItem(workspaceId) ? (state?.rows ?? []) : (state?.rows ?? []).map(withinCeiling)),
     [state, workspaceId],
   );
   // One read for the page: the services' actions and what they emit.
@@ -121,7 +121,7 @@ export function CoreServices({
   /** Every selected row `level` fits, in one save. */
   const applyBulk = async (level: AccessLevel) => {
     const changes = Object.fromEntries(bulkRows(level).filter((row) => row.level !== level).map((row) => [row.key, level]));
-    if (Object.keys(changes).length === 0) return;
+    if (Object.keys(changes).length === 0 || !isAllowList(state)) return;
     setSaving(true);
     setNotice('');
     try {
@@ -138,6 +138,7 @@ export function CoreServices({
   };
 
   const change = async (row: LevelRow, level: AccessLevel) => {
+    if (!isAllowList(state)) return;
     setSaving(true);
     setNotice('');
     try {
@@ -159,6 +160,8 @@ export function CoreServices({
 
   const access = state?.access_policy ?? null;
   const edited = state?.policy ?? access;
+  const allowList = isAllowList(state);
+  const editable = (state?.editable ?? false) && allowList;
   const editedHref = edited ? ownerHref(edited.owner_scope, edited.id) : null;
   const cap = state?.mode !== 'grant';
   const pick = (id: string) => {
@@ -192,12 +195,10 @@ export function CoreServices({
       />
 
       {/* The policy edited, under the page's words, at its left. */}
-      {policyPicker ? (
-        <div className="-mt-3 flex flex-wrap items-center justify-start gap-4" data-policy-picker="">
-          {pickerPrefix}
-          <PolicyPicker policies={state?.policies} current={edited} value={edited?.id} onChange={pick} disabled={saving} />
-        </div>
-      ) : null}
+      <div className="-mt-3 flex flex-wrap items-center justify-start gap-4" data-policy-picker="">
+        {pickerPrefix}
+        <PolicyPicker policies={state?.policies} current={edited} value={edited?.id} onChange={pick} disabled={saving} />
+      </div>
 
       {error && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
@@ -209,7 +210,11 @@ export function CoreServices({
           {notice}
         </p>
       )}
-      {state && !state.editable && state.reason && <Notice tone="info">{state.reason}</Notice>}
+      {state && !allowList ? (
+        <UnnarrowedNotice policy={edited?.name} />
+      ) : (
+        state && !state.editable && state.reason && <Notice tone="info">{state.reason}</Notice>
+      )}
 
       {!state ? (
         !error && <Loading label="Loading services…" />
@@ -223,14 +228,16 @@ export function CoreServices({
             searchPlaceholder="Search service, level, action…"
             meta={<SettingsTableClear table={table} />}
           />
-          <BulkAccessBar
-            selection={selection}
-            noun="service"
-            levels={['none', 'read', 'write', 'admin']}
-            onApply={applyBulk}
-            skippedFor={(level) => selection.selected.size - bulkRows(level).length}
-            disabled={saving || !state.editable}
-          />
+          {allowList ? (
+            <BulkAccessBar
+              selection={selection}
+              noun="service"
+              levels={['none', 'read', 'write', 'admin']}
+              onApply={applyBulk}
+              skippedFor={(level) => selection.selected.size - bulkRows(level).length}
+              disabled={saving || !editable}
+            />
+          ) : null}
           <div className="org-settings-users-table-wrap">
             <table className="org-settings-users-table">
               <SettingsTableHead
@@ -240,7 +247,7 @@ export function CoreServices({
                     selection={selection}
                     keys={table.shown.map((row) => row.key)}
                     noun="service"
-                    disabled={saving || !state.editable}
+                    disabled={saving || !editable}
                   />
                 }
               />
@@ -248,7 +255,7 @@ export function CoreServices({
                 {table.shown.length === 0 && <SettingsTableNoMatch colSpan={SERVICE_COLUMNS.length + 1} noun="services" />}
                 {table.paged.pageRows.map((row) => (
                   <tr key={row.key} data-service={row.name} className="align-top">
-                    <SelectRowCell selection={selection} rowKey={row.key} label={row.label} disabled={saving || !state.editable} />
+                    <SelectRowCell selection={selection} rowKey={row.key} label={row.label} disabled={saving || !editable} />
                     <td>
                       <p className="font-medium text-foreground">{row.label}</p>
                       <p className="text-xs text-muted-foreground">{row.name}</p>
@@ -258,7 +265,7 @@ export function CoreServices({
                         row={row}
                         value={row.level}
                         mode={state.mode}
-                        disabled={!state.editable || saving}
+                        disabled={!editable || saving}
                         emits={emits ? (action) => <ActionEmitsChips action={action} index={emits} /> : undefined}
                         emitsNote={EMITS_NOTE}
                         onChange={(level) => void change(row, level)}

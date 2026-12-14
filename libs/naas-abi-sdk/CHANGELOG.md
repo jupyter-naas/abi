@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.13.0 (2026-12-11)
+
+### Features
+
+- **sdk**: Serve a module's artifacts/maps manifests
+  ([`379bbbb`](https://github.com/jupyter-naas/abi/commit/379bbbb29c83e7f135c04390c6c71541dd508573))
+
+
 ## v0.12.0 (2026-12-08)
 
 ### Features

@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.11.0 (2026-12-11)
+
+### Features
+
+- **proto**: Maps digest in ModuleDescriptor, MapsManifests request
+  ([`19609bb`](https://github.com/jupyter-naas/abi/commit/19609bbd86aeac8a15dac824c944c95cb933e8b7))
+
+
 ## v0.10.1 (2026-12-09)
 
 ### Bug Fixes

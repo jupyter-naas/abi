@@ -26,6 +26,7 @@ import { EnableBulkBar, EnabledCell, ModuleItemsStatus } from '@/components/sett
 import { moduleItemKey } from '@/components/settings/module-items-model';
 import { policyOfSearch } from '@/components/settings/settings-policy';
 import { useModuleItems } from '@/components/settings/use-module-items';
+import { WorkspacePolicyPicker } from '@/components/settings/settings-policy-picker';
 import type { OfferKind } from '@/lib/access-model/workspace-offer';
 import {
   WORKFLOW_COLUMNS,
@@ -47,7 +48,7 @@ const WORKFLOW_KINDS: OfferKind[] = ['workflows', 'pipelines', 'jobs'];
 /**
  * Workspace settings › Workflows: the workflows and pipelines of the workspace's modules, laid out
  * as Settings › Users (a search, columns that sort and filter, pages, an export). Every one the
- * modules bring is listed, enabled or not by the policy picked in the Settings column
+ * modules bring is listed, enabled or not by the policy picked atop the page
  * (`?policy=`): a table of switches, each change saved at once and said, the rows selected
  * enabled or disabled together.
  */
@@ -127,6 +128,8 @@ export default function WorkflowsSettingsPage() {
         description={WORKSPACE_PAGE_DESCRIPTIONS['/settings/orchestrations']}
         actions={<UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />}
       />
+      {/* The policy the page sets, under its words, as on every page of Features and Access. */}
+      {workspaceId && <WorkspacePolicyPicker workspaceId={workspaceId} row />}
 
       {error && <Notice tone="error">{error}</Notice>}
       <ModuleItemsStatus state={catalog} />
