@@ -443,24 +443,14 @@ async def admin_events_emits(
 ) -> dict[str, Any]:
     """What each action emits, for Access › Core Services and Modules (one call per page):
     the actions of ``service`` (every catalog's without), each with the event types it names
-    (``ActionSpec.events``), and those types with how many the log holds and when the last
-    one was, every stored one counted (``event_types``: the Types tab's one ``GROUP BY``).
-    ``counted`` is false when the log cannot be read (the counts are then zero)."""
+    (``ActionSpec.events``), and those types' labels. From the catalogs only: the event log
+    is not read (counting it scans every stored event; Activity › Types has the counts)."""
     from naas_abi.apps.nexus.apps.api.app.services.event_log.bridge import (
         emits,
         platform_catalogs,
     )
 
-    stored: list[Any] = []
-    counted = False
-    event_service = _event_service()
-    if event_service is not None:
-        try:
-            stored = await asyncio.to_thread(event_service.event_types)
-            counted = True
-        except Exception:
-            logger.exception("admin events emits: stored types unreadable")
-    return emits(platform_catalogs(), service, stored, counted=counted)
+    return emits(platform_catalogs(), service)
 
 
 class _AuthorizationQuery(BaseModel):

@@ -149,15 +149,14 @@ describe('Settings › Access › Services', () => {
       read: vi.fn().mockResolvedValue({
         ok: true,
         data: {
-          counted: true,
           actions: [
             { action: 'triple_store:Get', service: 'triple_store', name: 'Get', level: 'read', resource_types: ['graph'], events: [] },
             { action: 'triple_store:Put', service: 'triple_store', name: 'Put', level: 'write', resource_types: ['graph'], events: [`${ABI}triple_store/TriplesInserted`, `${ABI}triple_store/TripleStoreError`] },
             { action: 'triple_store:Drop', service: 'triple_store', name: 'Drop', level: 'admin', resource_types: ['graph'], events: [] },
           ],
           types: [
-            { event_type: `${ABI}triple_store/TriplesInserted`, label: 'TriplesInserted', service: 'triple_store', count: 1204, last_at: '2026-12-09T10:00:00+00:00' },
-            { event_type: `${ABI}triple_store/TripleStoreError`, label: 'TripleStoreError', service: 'triple_store', count: 0, last_at: null },
+            { event_type: `${ABI}triple_store/TriplesInserted`, label: 'TriplesInserted', service: 'triple_store' },
+            { event_type: `${ABI}triple_store/TripleStoreError`, label: 'TripleStoreError', service: 'triple_store' },
           ],
         },
       }),
@@ -171,19 +170,18 @@ describe('Settings › Access › Services', () => {
 
     const put = m.host.querySelector('tr[data-service="triple_store"] [data-action-row="triple_store:Put"]')!;
     const chips = [...put.querySelectorAll('a[data-emits-type]')];
-    expect(chips.map((a) => a.textContent)).toEqual(['TriplesInserted · 1,204', 'TripleStoreError · 0']);
+    expect(chips.map((a) => a.textContent)).toEqual(['TriplesInserted', 'TripleStoreError']);
     expect(chips[0].getAttribute('href')).toBe(
       `/settings/activity?view=events&type=${encodeURIComponent(`${ABI}triple_store/TriplesInserted`)}`,
     );
-    expect(chips[0].getAttribute('title')).toContain('1,204 in the event log');
-    expect(chips[1].getAttribute('title')).toContain('none in the event log yet');
+    expect(chips[0].getAttribute('title')).toBe('TriplesInserted: open its events in Activity.');
     // An action without a type of its own says why; one the catalogs do not know shows nothing.
     expect(m.host.querySelector('[data-action-row="triple_store:Get"] [data-emits-none]')?.textContent).toBe(
       'No event: an allowed read is not recorded',
     );
     expect(m.host.querySelector('[data-action-row="triple_store:Drop"] [data-emits-none]')?.textContent).toContain('ActionPerformed');
     expect(m.host.querySelector('[data-action-row="secret:Get"] [data-emits]')).toBeNull();
-    expect(m.host.querySelector('tr[data-service="triple_store"] [data-emits-note]')?.textContent).toContain('every event of the type in the log');
+    expect(m.host.querySelector('tr[data-service="triple_store"] [data-emits-note]')?.textContent).toContain('open one in Activity');
   });
 
   it('shows the actions as a plain list when nothing is read of what they emit', async () => {

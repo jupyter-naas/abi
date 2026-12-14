@@ -1105,46 +1105,28 @@ def test_the_bridge_routes_are_superadmin_only() -> None:
     )
 
 
-def test_emits_names_each_actions_events_with_their_count_and_last_one(monkeypatch) -> None:
-    from types import SimpleNamespace
-
+def test_emits_names_each_actions_events_without_reading_the_log(monkeypatch) -> None:
     from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
 
-    stored = [
-        SimpleNamespace(
-            event_type=KV_SET, count=5, last_seq=9, last_timestamp="2026-12-09T10:00:00+00:00"
-        )
-    ]
-    events = _ActionRecords(stored_types=stored)
-    monkeypatch.setattr(admin, "_event_service", lambda: events)
+    def no_log():
+        raise AssertionError("the event log is not read")
+
+    monkeypatch.setattr(admin, "_event_service", no_log)
     client = _client(superadmin=True, auth_service=AsyncMock())
 
     response = client.get("/api/admin/events/emits", params={"service": ["keyvalue", "module"]})
 
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["counted"] is True
+    assert "counted" not in body
     assert {a["action"].split(":")[0] for a in body["actions"]} == {"keyvalue", "module"}
     by_action = {a["action"]: a for a in body["actions"]}
     assert KV_SET in by_action["keyvalue:Set"]["events"]
     assert by_action["keyvalue:Get"]["events"] == []
     assert by_action["module:UseAgent"]["resource_types"] == ["agent"]
     types = {t["event_type"]: t for t in body["types"]}
-    assert (types[KV_SET]["count"], types[KV_SET]["last_at"]) == (5, "2026-12-09T10:00:00+00:00")
-    assert types[f"{ABI}agent/AgentInvocationCompleted"]["count"] == 0
-
-
-def test_emits_without_a_log_lists_the_actions_uncounted(monkeypatch) -> None:
-    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
-
-    monkeypatch.setattr(admin, "_event_service", lambda: None)
-    client = _client(superadmin=True, auth_service=AsyncMock())
-
-    body = client.get("/api/admin/events/emits", params={"service": "keyvalue"}).json()
-
-    assert body["counted"] is False
-    assert all(t["count"] == 0 for t in body["types"])
-    assert body["actions"]
+    assert types[KV_SET]["label"] == "KeyValueSet"
+    assert "count" not in types[f"{ABI}agent/AgentInvocationCompleted"]
 
 
 def test_the_authorization_of_an_event_is_its_traces_record_of_an_action_it_realizes(

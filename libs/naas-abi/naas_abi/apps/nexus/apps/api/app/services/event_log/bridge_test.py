@@ -74,23 +74,16 @@ def test_an_event_type_is_realized_by_every_action_naming_it() -> None:
     assert f"{ABI}keyvalue/KeyValueGot" not in realized
 
 
-def test_emits_counts_each_type_once_from_the_stored_summaries() -> None:
-    stored = [
-        SimpleNamespace(
-            event_type=KV_SET, count=12, last_seq=40, last_timestamp="2026-12-09T10:00:00+00:00"
-        ),
-        SimpleNamespace(event_type=f"{ABI}cache/CacheSet", count=3, last_seq=2, last_timestamp="x"),
-    ]
+def test_emits_names_each_type_once_from_the_catalogs_without_counts() -> None:
+    answer = emits([KEYVALUE, OTHER], ["keyvalue"])
 
-    answer = emits([KEYVALUE, OTHER], ["keyvalue"], stored)
-
-    assert answer["counted"] is True
-    assert [(t["label"], t["service"], t["count"], t["last_at"]) for t in answer["types"]] == [
-        ("KeyValueDeleted", "keyvalue", 0, None),
-        ("KeyValueError", "keyvalue", 0, None),
-        ("KeyValueSet", "keyvalue", 12, "2026-12-09T10:00:00+00:00"),
+    assert set(answer) == {"actions", "types"}
+    assert [(t["label"], t["service"]) for t in answer["types"]] == [
+        ("KeyValueDeleted", "keyvalue"),
+        ("KeyValueError", "keyvalue"),
+        ("KeyValueSet", "keyvalue"),
     ]
-    assert emits([KEYVALUE], None, [], counted=False)["counted"] is False
+    assert all(set(t) == {"event_type", "label", "service"} for t in answer["types"])
 
 
 def test_the_platform_catalogs_are_the_engines_and_nexuss_with_their_events() -> None:

@@ -2,22 +2,20 @@
 
 /**
  * What an action emits, in the Access pages (#1869): a compact list of chips, one per event type,
- * each with its count in the event log and a tip with the last one, linking to Activity narrowed
- * to that type. Read once per page (`useActionEmits`), for whoever reads Activity (a platform
- * administrator): for anyone else the pages show no chip, as Activity is not theirs to open.
+ * each linking to Activity narrowed to that type. No count: the page never reads the event log.
+ * Read once per page (`useActionEmits`), for whoever reads Activity (a platform administrator):
+ * for anyone else the pages show no chip, as Activity is not theirs to open.
  */
 import './action-emits.css';
 
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
-import { absoluteTime } from '@/app/settings/system/data/data-model';
 import { useAuthStore } from '@/stores/auth';
 import {
   activityTypeHref,
   createActionEmitsApi,
   emitsIndex,
-  emittedText,
   emittedTitle,
   type ActionEmitsApi,
   type EmitsIndex,
@@ -53,11 +51,9 @@ export function useActionEmits(services: string[], api?: ActionEmitsApi | null):
 export function ActionEmitsChips({
   action,
   index,
-  timeZone,
 }: {
   action: string;
   index: EmitsIndex;
-  timeZone?: string;
 }) {
   const types = useMemo(() => index.of(action), [index, action]);
   if (!index.knows(action)) return null;
@@ -76,10 +72,10 @@ export function ActionEmitsChips({
           href={activityTypeHref(type.event_type)}
           className="action-emits-chip"
           data-emits-type={type.event_type}
-          title={emittedTitle(type, index.counted, (iso) => absoluteTime(iso, timeZone))}
+          title={emittedTitle(type)}
         >
-          <Badge variant={type.count > 0 ? 'info' : 'outline'} mono>
-            {emittedText(type, index.counted)}
+          <Badge variant="info" mono>
+            {type.label}
           </Badge>
         </Link>
       ))}
@@ -87,5 +83,5 @@ export function ActionEmitsChips({
   );
 }
 
-/** What the chips count, said once where they show. */
-export const EMITS_NOTE = 'Each action’s events: the count is every event of the type in the log; open one in Activity.';
+/** What the chips are, said once where they show. */
+export const EMITS_NOTE = 'Each action’s event types; open one in Activity to see its events.';

@@ -5,10 +5,10 @@ authorized an event.
 Pure functions over the catalogs and the stored records, as ``summary`` is:
 
 - ``emits``: the actions of some services, each with the event types it names
-  (``ActionSpec.events``, the reverse of ``abi:realizesAction``), and those types with how
-  many the log holds and when the last one was (``EventService.event_types``: one
-  ``GROUP BY`` over the log's ``(event_type, seq)`` index, the Types tab's read). Access ›
-  Core Services and Modules read it once per page.
+  (``ActionSpec.events``, the reverse of ``abi:realizesAction``), and those types' labels.
+  The catalogs only: the log is not read, as counting it is a ``GROUP BY`` over every
+  stored event (Activity › Types shows the counts). Access › Core Services and Modules
+  read it once per page.
 - ``authorization_records``: IAM's records of a call (``abi:ActionPerformed``,
   ``abi:ActionDenied``, #1865) of an event's trace, the one that authorized it first: an
   action the event's type realizes, then the same span. Activity's inspector reads them
@@ -94,31 +94,15 @@ def realizing_actions(catalogs: Iterable[ActionCatalog]) -> dict[str, tuple[str,
     return {event_type: tuple(sorted(set(names))) for event_type, names in found.items()}
 
 
-def emits(
-    catalogs: Iterable[ActionCatalog],
-    services: Iterable[str] | None,
-    stored: Iterable[Any],
-    *,
-    counted: bool = True,
-) -> dict[str, Any]:
-    """The actions of ``services`` and the event types they emit, each type with its count
-    and last one in the log (``stored``: ``event_type``, ``count``, ``last_timestamp``; a type
-    not stored has none). ``counted`` False: the log could not be read."""
+def emits(catalogs: Iterable[ActionCatalog], services: Iterable[str] | None) -> dict[str, Any]:
+    """The actions of ``services`` and the event types they emit, each type with its label
+    and service. Read from the catalogs alone, never from the log."""
     actions = actions_of(catalogs, services)
-    summaries = {s.event_type: s for s in stored}
-    types = []
-    for event_type in sorted({e for a in actions for e in a["events"]}):
-        summary = summaries.get(event_type)
-        types.append(
-            {
-                "event_type": event_type,
-                "label": label_of(event_type),
-                "service": service_of(event_type),
-                "count": int(summary.count) if summary else 0,
-                "last_at": (summary.last_timestamp or None) if summary else None,
-            }
-        )
-    return {"actions": actions, "types": types, "counted": counted}
+    types = [
+        {"event_type": event_type, "label": label_of(event_type), "service": service_of(event_type)}
+        for event_type in sorted({e for a in actions for e in a["events"]})
+    ]
+    return {"actions": actions, "types": types}
 
 
 def authorization_filter(trace_id: str) -> dict[str, Any]:

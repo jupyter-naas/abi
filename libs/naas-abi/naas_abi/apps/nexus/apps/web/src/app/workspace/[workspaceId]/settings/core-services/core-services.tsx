@@ -54,7 +54,7 @@ const message = (e: unknown, fallback: string) => (e instanceof Error && e.messa
  * another policy grants it to its holders (Allows up to the level). Each change is saved at once,
  * as the caller. An access policy in an older form (`allow_list` false) narrows nothing: its levels
  * read as they are and none is set (the API says it not editable). For a platform administrator,
- * each action unfolded shows the event types it emits, counted in the event log, each a link to
+ * each action unfolded shows the event types it emits, each a link to
  * Activity (#1869).
  */
 export function CoreServices({

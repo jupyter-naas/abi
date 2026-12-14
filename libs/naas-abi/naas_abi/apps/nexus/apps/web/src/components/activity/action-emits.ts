@@ -1,8 +1,9 @@
 /**
  * What each IAM action emits (#1869, S7 of the Activity ↔ Permissions epic): the event types its
- * catalog names (`ActionSpec.events`, the reverse of `abi:realizesAction`), each with how many the
- * event log holds and when the last one was. Access › Core Services and Modules read it once per
- * page (`GET /api/admin/events/emits?service=…`) and link each type to Activity, narrowed to it.
+ * catalog names (`ActionSpec.events`, the reverse of `abi:realizesAction`). Access › Core Services
+ * and Modules read it once per page (`GET /api/admin/events/emits?service=…`) and link each type to
+ * Activity, narrowed to it. Not counted: the server reads the catalogs only, never the event log
+ * (Activity › Types has the counts).
  * Without React.
  */
 import { authFetch } from '@/stores/auth';
@@ -25,23 +26,18 @@ export interface EmittingAction {
   events: string[];
 }
 
-/** An event type an action emits, counted in the log: every stored one, whichever action
- *  emitted it (a type can be emitted by several, as `KeyValueSet` by `Set` and `SetIfNotExists`). */
+/** An event type an action emits (a type can be emitted by several, as `KeyValueSet` by `Set`
+ *  and `SetIfNotExists`). */
 export interface EmittedType {
   event_type: string;
   label: string;
   service: string;
-  count: number;
-  /** When the last one was; null with none stored. */
-  last_at: string | null;
 }
 
 /** `GET /api/admin/events/emits`. */
 export interface ActionEmits {
   actions: EmittingAction[];
   types: EmittedType[];
-  /** False when the log could not be read: the counts are then unknown. */
-  counted: boolean;
 }
 
 export interface ActionEmitsApi {
@@ -60,9 +56,8 @@ export function createActionEmitsApi(fetcher: Fetch = authFetch): ActionEmitsApi
   return { read: (services) => call<ActionEmits>(fetcher, emitsPath(services)) };
 }
 
-/** The answer read by action: the types each emits, and whether they were counted. */
+/** The answer read by action: the types each emits. */
 export interface EmitsIndex {
-  counted: boolean;
   /** Whether the catalogs know the action (an unknown one shows nothing). */
   knows(action: string): boolean;
   /** The types it emits, by label. */
@@ -84,13 +79,12 @@ export function emitsIndex(answer: ActionEmits): EmitsIndex {
   const levels = new Map(answer.actions.map((a) => [a.action, a.level]));
   for (const action of answer.actions) {
     const emitted = action.events.map(
-      (iri) => types.get(iri) ?? { event_type: iri, label: iri.split(/[/#]/).pop() || iri, service: '', count: 0, last_at: null },
+      (iri) => types.get(iri) ?? { event_type: iri, label: iri.split(/[/#]/).pop() || iri, service: '' },
     );
     emitted.sort((a, b) => a.label.localeCompare(b.label));
     byAction.set(action.action, emitted);
   }
   return {
-    counted: answer.counted,
     knows: (action) => byAction.has(action),
     of: (action) => byAction.get(action) ?? [],
     without: (action) => withoutEvents(levels.get(action)),
@@ -111,15 +105,7 @@ export function activityTypeHref(eventType: string): string {
   return `${ACTIVITY_PATH}?${query}`;
 }
 
-/** A chip's text: its label, and its count when counted ("KeyValueSet · 1,204"). */
-export function emittedText(type: EmittedType, counted: boolean): string {
-  return counted ? `${type.label} · ${type.count.toLocaleString('en-US')}` : type.label;
-}
-
-/** A chip's tip: what the count is, and the last one. */
-export function emittedTitle(type: EmittedType, counted: boolean, when: (iso: string) => string = (iso) => iso): string {
-  if (!counted) return `${type.label}: the event log could not be read. Open it in Activity.`;
-  if (type.count === 0) return `${type.label}: none in the event log yet. Open it in Activity.`;
-  const stored = `${type.count.toLocaleString('en-US')} in the event log, every action that emits it`;
-  return `${type.label}: ${stored}; last ${type.last_at ? when(type.last_at) : 'unknown'}. Open them in Activity.`;
+/** A chip's tip: where it leads. */
+export function emittedTitle(type: EmittedType): string {
+  return `${type.label}: open its events in Activity.`;
 }

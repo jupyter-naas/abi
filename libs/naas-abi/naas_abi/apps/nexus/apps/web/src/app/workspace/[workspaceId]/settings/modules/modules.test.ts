@@ -253,12 +253,11 @@ describe('Settings › Access › Modules', () => {
       read: vi.fn().mockResolvedValue({
         ok: true,
         data: {
-          counted: true,
           actions: [
             { action: 'module:RunWorkflow', service: 'module', name: 'RunWorkflow', level: 'write', resource_types: ['workflow'], events: [`${ABI}discovery/RunStarted`] },
             { action: 'module:UseAgent', service: 'module', name: 'UseAgent', level: 'write', resource_types: ['agent'], events: [] },
           ],
-          types: [{ event_type: `${ABI}discovery/RunStarted`, label: 'RunStarted', service: 'discovery', count: 3, last_at: '2026-12-09T09:00:00+00:00' }],
+          types: [{ event_type: `${ABI}discovery/RunStarted`, label: 'RunStarted', service: 'discovery' }],
         },
       }),
     };
@@ -276,7 +275,7 @@ describe('Settings › Access › Modules', () => {
     const cell = m.host.querySelector('tr[data-module-kind="workflows|acme.sales"] td[data-field="emits"]')!;
     expect(cell.textContent).toContain('module:RunWorkflow');
     const chip = cell.querySelector('a[data-emits-type]')!;
-    expect(chip.textContent).toBe('RunStarted · 3');
+    expect(chip.textContent).toBe('RunStarted');
     expect(chip.getAttribute('href')).toBe(`/settings/activity?view=events&type=${encodeURIComponent(`${ABI}discovery/RunStarted`)}`);
   });
 

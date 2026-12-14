@@ -496,11 +496,10 @@ comment bodies, tokens or emails.
 
 - **Access › Core Services and Modules show what each action emits.** One read per page,
   `GET /api/admin/events/emits?service=…` (`event_log/bridge.py`, `emits`): the actions of
-  the page's services with the event types their catalogs name (`ActionSpec.events`), and
-  those types with their count and last one, from `EventService.event_types` (one
-  `GROUP BY` over the log's `(event_type, seq)` index, the Types tab's read). The count is
-  every stored event of the type, whichever action emitted it (no time window: the read is
-  an index aggregate, and the chip's tip says so). Core Services lists each action, unfolded
+  the page's services with the event types their catalogs name (`ActionSpec.events`), read
+  from the catalogs only. The chips carry no count: counting means a `GROUP BY` over every
+  stored event (0.6 s at 2.1 M events, growing with the log), too costly for each opening of
+  an Access page; Activity › Types has the counts. Core Services lists each action, unfolded
   under its level, with its types as chips (`ActionEmitsChips`, the kit's `Badge`); Modules
   shows, in each kind's row, the action an offer grants (`module:UseAgent`, `RunWorkflow`…)
   and its types. Each chip opens Activity narrowed to the type
