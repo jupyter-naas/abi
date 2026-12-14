@@ -127,6 +127,7 @@ agent_session/
     ├── AgentSessionService_test.py
     ├── agent_session_restart_test.py
     ├── agent_session_authorization_test.py   # in process and over NATS
+    ├── agent_session_agent_accounts_test.py  # a work agent's account, for its person
     ├── agent_session_sdk_test.py             # a module through the SDK, over NATS
     ├── agent_session__machine_store__generic_test.py   # MachineStore contract
     ├── agent_session_machines_test.py        # codes, enrolment, visibility, removal, heartbeats
@@ -159,7 +160,9 @@ machine it runs on (`machine_id`, none on ABI) with its mode (`direct`, the
 mode it got, not the one asked), its sandbox (`environment_id`, an
 environment of `coding_environment`, set at its first start and kept as a
 record after the sandbox goes), and the `repository` and `branch` cloned into
-that sandbox, and its `credential`: what its agent runs on, `organisation`
+that sandbox, `started_by` (the service account that started it on behalf of
+its owner, by id: a work agent's account; none when its owner started it, or
+a first-party service for them), and its `credential`: what its agent runs on, `organisation`
 or the id of one of its owner's logins, never a value (none until its agent
 first starts, and on a machine; see
 [The credential of a session](#the-credential-of-a-session)). A document of
@@ -1684,6 +1687,25 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   the container of the start call; a role reaches it only through its owner.
   `service/-` is the platform singleton.
 - The owner is the call's (`call_subject`), never a request field.
+- **A work agent's account acts for its person** (IAM's `AGENTS.md`,
+  "Principals": a coordinator's, a thread's agent's or a Master's account,
+  with the work service's delegation for its person). A start, a prompt, a
+  resume, an answer, a cancel and a close it makes are its person's own: the
+  call's user is the person, so the session's owner is the person and "only
+  the owner acts" holds. IAM decides each on both sides: the account's
+  managed policy (its person's sessions in its reach: its own and its
+  person's run sessions there; never `ApproveAccess`) and the person's own
+  rights. The service records the acting account: on the session it starts
+  (`started_by`) and in every audit event of its acts (`actor`, the account's
+  id; none when the person acts, or `api`/`engine` for them).
+  `OfferCheck.caller_may_use` is asked for the person (the account's side is
+  its policy on the session). The sandbox calls act for the owner, as for any
+  session; the MCP session key stays a personal key of the owner, narrowed;
+  the agent's own permission requests and questions go to the owner as for
+  any session. Such an account **never owns a session**: alone (no user in
+  the call, named by its name or by its id only), its start and every other
+  owning call is `PermissionDeniedError`. Any other actor that is not first
+  party and acts for a user (a module's delegation) is recorded the same way.
 - **Only the owner acts.** A write by anyone else, a platform admin included,
   is `NotOwnerError` (a `PermissionDeniedError`; over NATS, a
   `PermissionDeniedError`); a platform admin lists every session and reads
@@ -1719,7 +1741,8 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   workspace's admin changes the workspace's and its projects' documents, not
   the floor; a viewer reads them. `ApproveAccess` on it answers the access
   requests of the sessions of that container.
-- Audit events go through `EventService.emit`: `AgentSessionStarted`,
+- Audit events go through `EventService.emit` (each with `user`, whose act
+  it is, and `actor`, the account that acted for them, when one did): `AgentSessionStarted`,
   `AgentSessionPrompted`, `AgentSessionAnswered`, `AgentSessionCancelled`,
   `AgentSessionClosed`, `AgentSessionFileAdded` (the file's name and size:
   never its content), `MachineEnrolled`, `MachineRemoved`,
@@ -2822,6 +2845,14 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   stopped with its store down, or with an agent still opening.
 - `agent_session_restart_test.py` also: an engine that still runs is fenced
   by the adoption of its session.
+- `agent_session_agent_accounts_test.py`: a work agent's account (a
+  coordinator's) acting for its person: its start is the person's session,
+  with the account as `started_by` and as the audit events' `actor`, and the
+  feature's use checked for the person; refused for another person, for a
+  person kept from the feature, after a switch-off (a delegation made before
+  included); its person's run session answered and prompted; another
+  person's run session, and its person's outside its scope, refused; alone
+  (by name or by id only), it owns no session.
 - `agent_session_authorization_test.py`: the `AuthorizationContract` in
   process and over NATS (`TakeOver` too), ownership, placement, the admin
   view; over NATS, another user gets not found and a delegated token acts

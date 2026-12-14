@@ -68,6 +68,8 @@ def session_to_data(session: Session) -> dict[str, Any]:
         "last_activity_at": _utc(session.last_activity_at),
         "machine_id": session.machine_id,
         "direct": session.direct,
+        # The account that started it for its owner (a work agent's), by id.
+        "started_by": session.started_by,
         "environment_id": session.environment_id,
         "repository": session.repository,
         "branch": session.branch,
@@ -193,6 +195,8 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         # Absent in a session stored before machines: ABI (hosted).
         machine_id=data.get("machine_id"),
         direct=bool(data.get("direct")),
+        # Absent in a session stored before it was recorded: its owner's.
+        started_by=data.get("started_by"),
         # Absent in a session stored before sandboxes: none.
         environment_id=data.get("environment_id"),
         repository=data.get("repository"),

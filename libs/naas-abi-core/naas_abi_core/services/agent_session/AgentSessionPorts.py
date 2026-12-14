@@ -280,6 +280,10 @@ class Session:
     # A usage limit: the session waits, then continues by itself (None: it
     # does not wait). See ``UsageWait``.
     usage_wait: UsageWait | None = None
+    # The service account that started it on behalf of its owner (a work
+    # agent's account: a coordinator, a thread's agent, a Master), by id; None
+    # when its owner started it, or a first-party service for them.
+    started_by: str | None = None
 
     def but(self, **changes: Any) -> Session:
         return replace(self, **changes)

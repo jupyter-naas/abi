@@ -13,6 +13,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from naas_abi_core import logger
@@ -22,6 +23,7 @@ from naas_abi_core.engine.call_context import (
     call_subject,
     current_call_context,
     use_call_context,
+    vouched_by_first_party,
 )
 from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts import (
     SCOPE_SANDBOX,
@@ -146,6 +148,7 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     branch_name_ok,
     repository_ok,
 )
+from naas_abi_core.services.iam.agent_accounts import is_agent_account
 from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
@@ -772,8 +775,22 @@ class AgentSessionService(ServiceBase, AgentSessions):
         offers = self.offers
         if offers is None:
             raise FeatureNotOfferedError(NO_OFFER_CHECK)
+        context = current_call_context()
+        if context.on_behalf_of is not None and self._is_agent_account(
+            context.principal
+        ):
+            # A work agent's account uses the feature as its person: the person
+            # is checked (the account's own side is its policy, on the session).
+            context = replace(
+                context,
+                principal=context.on_behalf_of,
+                on_behalf_of=None,
+                audience=None,
+                delegated_token=None,
+            )
         try:
-            allowed = bool(offers.caller_may_use(container))
+            with use_call_context(context):
+                allowed = bool(offers.caller_may_use(container))
         except Exception as exc:  # noqa: BLE001 - refused, never let through
             logger.warning(
                 "agent_session: the caller's use of the feature could not be "
@@ -861,9 +878,49 @@ class AgentSessionService(ServiceBase, AgentSessions):
 
     # -- who ----------------------------------------------------------------------
 
-    @staticmethod
-    def _principal() -> str:
+    def _principal(self) -> str:
+        """Whose the call is: its user, else its actor. A work agent's account
+        (``iam.agent_accounts``: a coordinator, a thread's agent, a Master) acts
+        for its person only: alone, it owns nothing (``PermissionDeniedError``)."""
+        context = current_call_context()
+        if context.on_behalf_of is None and self._is_agent_account(context.principal):
+            raise PermissionDeniedError(
+                "StartSession",
+                "agent_session",
+                message=(
+                    "A work agent's account acts on behalf of its person: it never "
+                    "owns a session"
+                ),
+            )
         return call_subject() or ANONYMOUS_PRINCIPAL.id
+
+    def _is_agent_account(self, principal: Any) -> bool:
+        if principal.kind != "service_account":
+            return False
+        name = principal.name
+        # Named by its id only (an engine token names its account too): the
+        # name is IAM's. A remote IAM gives no record: a delegation for such an
+        # account always carries its name (``abi_name``).
+        resolve = getattr(self._guard.iam, "resolve_principal", None)
+        if name is None and resolve is not None:
+            record = resolve(principal)
+            name = record.name if record is not None else None
+        return is_agent_account(name)
+
+    def _acting_account(self) -> str | None:
+        """The service account that acts on behalf of the call's user, by id
+        (a work agent's account, or any actor that is not first party); None
+        when the user acts, or a first-party service (``api``, ``engine``) for
+        them. Recorded on a session it starts and in the audit events."""
+        context = current_call_context()
+        principal = context.principal
+        if (
+            context.on_behalf_of is None
+            or principal.kind != "service_account"
+            or vouched_by_first_party(context)
+        ):
+            return None
+        return principal.id
 
     def _emit(self, event: object) -> None:
         if self.services_wired and self.services.events_available():
@@ -1044,6 +1101,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 profile=profile,
                 repository=repository,
                 branch=branch,
+                started_by=self._acting_account(),
             )
         )
         self._guard.place_new("session", [principal, session.id], action="StartSession")
@@ -1060,6 +1118,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         self._emit(
             AgentSessionStarted(
                 user=principal,
+                actor=session.started_by,
                 session_id=session.id,
                 workspace_id=workspace_id,
                 profile_id=profile_id,
@@ -1259,7 +1318,12 @@ class AgentSessionService(ServiceBase, AgentSessions):
         if direct_on is not None:
             self._audit_direct_start(principal, session, direct_on)
         self._emit(
-            AgentSessionPrompted(user=principal, session_id=session_id, turn_id=turn_id)
+            AgentSessionPrompted(
+                user=principal,
+                actor=self._acting_account(),
+                session_id=session_id,
+                turn_id=turn_id,
+            )
         )
         return turn_id
 
@@ -1335,7 +1399,11 @@ class AgentSessionService(ServiceBase, AgentSessions):
         path, written = self.runner.put_file(session, clean, chunks)
         self._emit(
             AgentSessionFileAdded(
-                user=principal, session_id=session_id, file_name=clean, size=written
+                user=principal,
+                actor=self._acting_account(),
+                session_id=session_id,
+                file_name=clean,
+                size=written,
             )
         )
         return resource_link(path, clean, content_type_ok(content_type), written)
@@ -1349,6 +1417,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         self._emit(
             AgentSessionAnswered(
                 user=principal,
+                actor=self._acting_account(),
                 session_id=session_id,
                 request_id=request_id,
                 request_kind=kind.value,
@@ -1364,7 +1433,13 @@ class AgentSessionService(ServiceBase, AgentSessions):
         self.runner._require_loop()  # UNAVAILABLE
         cancelled = self.runner.cancel(session.id, principal)
         if cancelled:
-            self._emit(AgentSessionCancelled(user=principal, session_id=session_id))
+            self._emit(
+                AgentSessionCancelled(
+                    user=principal,
+                    actor=self._acting_account(),
+                    session_id=session_id,
+                )
+            )
         return cancelled
 
     def resume(self, session_id: str, *, credential: str | None = None) -> SessionState:
@@ -1402,7 +1477,11 @@ class AgentSessionService(ServiceBase, AgentSessions):
         closed = self.runner.close(session, principal)
         self._close_access_requests(session_id)
         self._release_on_machine(closed)
-        self._emit(AgentSessionClosed(user=principal, session_id=session_id))
+        self._emit(
+            AgentSessionClosed(
+                user=principal, actor=self._acting_account(), session_id=session_id
+            )
+        )
         return closed
 
     # -- terminal takeover ------------------------------------------------------------
