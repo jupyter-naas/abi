@@ -130,9 +130,9 @@ function ActivityDashboardBody({
   const [opened, setOpened] = useState<PlatformEvent | null>(null);
   // Live / Paused: whether the events stored from now on arrive, one switch for the page (its
   // header's corner) over Overview and Events (any of its views); the tab shown reports its
-  // stream's state.
-  const [paused, setPaused] = useState(false);
-  const [liveState, setLiveState] = useState<LiveState>({ state: 'connecting' });
+  // stream's state. The page opens Paused: what it read stays still until Live is clicked.
+  const [paused, setPaused] = useState(true);
+  const [liveState, setLiveState] = useState<LiveState>({ state: 'paused' });
   const live = api.live ?? streamEvents;
   const refresh = useCallback(() => setRefreshed((n) => n + 1), []);
 

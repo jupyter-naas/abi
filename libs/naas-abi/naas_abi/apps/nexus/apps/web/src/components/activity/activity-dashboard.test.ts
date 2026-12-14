@@ -151,6 +151,12 @@ async function open(api: ActivityApi) {
   return mounted;
 }
 
+/** The page opens Paused: Live, in its header, starts the stream. */
+async function goLive() {
+  await mounted!.click(document.querySelector('[data-page-actions] [data-live]'));
+  await mounted!.flush();
+}
+
 const tabs = (label: string) => [...document.querySelectorAll(`[role="tablist"][aria-label="${label}"] [role="tab"]`)];
 const tab = (list: string, name: string) =>
   tabs(list).find((t) => t.textContent?.trim() === name) as HTMLButtonElement;
@@ -390,6 +396,7 @@ describe('Activity page', () => {
     search = `view=events&actor=usr_a`;
     const live = liveStream();
     await open(fakeApi({ live: live.stream }));
+    await goLive();
 
     expect(live.queries[0]).toMatchObject({ facets: withFacet(noFacets(), 'actor', ['usr_a']), q: '', afterSeq: 2 });
     expect(document.querySelector('[data-live]')?.getAttribute('data-live')).toBe('live');
@@ -398,10 +405,26 @@ describe('Activity page', () => {
     expect(rows).toEqual([event(3)._uri, event(2)._uri, event(1)._uri]);
   });
 
+  it('opens Paused: no stream until Live is clicked', async () => {
+    search = 'view=events';
+    const live = liveStream();
+    await open(fakeApi({ live: live.stream }));
+
+    const toggle = document.querySelector('[data-page-actions] [data-live]') as HTMLButtonElement;
+    expect(toggle.getAttribute('data-live')).toBe('paused');
+    expect(toggle.textContent).toContain('Paused');
+    expect(live.stream).not.toHaveBeenCalled();
+
+    await goLive();
+    expect(live.stream).toHaveBeenCalledTimes(1);
+    expect(toggle.getAttribute('data-live')).toBe('live');
+  });
+
   it('pauses: the stream closes, and Live opens one from the newest event held', async () => {
     search = 'view=events';
     const live = liveStream();
     await open(fakeApi({ live: live.stream }));
+    await goLive();
     await live.send({ type: 'events', events: [event(5)], dropped: 0 });
 
     const toggle = document.querySelector('[data-live]') as HTMLButtonElement;
@@ -419,6 +442,7 @@ describe('Activity page', () => {
     const live = liveStream();
     const api = fakeApi({ live: live.stream });
     await open(api);
+    await goLive();
     const kpis = () => document.querySelector('[aria-label="Figures"]')?.textContent ?? '';
     expect(kpis()).toContain('Events4');
 
@@ -438,6 +462,7 @@ describe('Activity page', () => {
     search = 'view=events';
     const api = fakeApi({ live: vi.fn(() => Promise.reject(new Error('HTTP 502'))) });
     await open(api);
+    await goLive();
 
     const toggle = document.querySelector('[data-live]') as HTMLButtonElement;
     expect(toggle.getAttribute('data-live')).toBe('unavailable');
@@ -453,7 +478,7 @@ describe('Activity page', () => {
     await open(fakeApi());
 
     const actions = [...document.querySelectorAll('[data-page-actions] > *')];
-    expect(actions.at(-1)?.getAttribute('data-live')).toBe('live');
+    expect(actions.at(-1)?.getAttribute('data-live')).toBe('paused');
     expect(actions.at(-2)?.getAttribute('aria-label')).toBe('Refresh');
     // One Live for the page: the tabs carry none of their own.
     expect(document.querySelectorAll('[data-live]')).toHaveLength(1);
@@ -464,6 +489,7 @@ describe('Activity page', () => {
     search = 'view=events';
     const live = liveStream();
     await open(fakeApi({ live: live.stream }));
+    await goLive();
 
     await mounted!.click(document.querySelector('[data-page-actions] [data-live]'));
     expect(live.signals[0].aborted).toBe(true);
@@ -472,6 +498,7 @@ describe('Activity page', () => {
     search = 'view=graph';
     const graphLive = liveStream();
     await open(fakeApi({ live: graphLive.stream }));
+    await goLive();
     await mounted!.click(document.querySelector('[data-page-actions] [data-live]'));
     expect(graphLive.signals[0].aborted).toBe(true);
     expect(document.querySelector('[data-page-actions] [data-live]')?.getAttribute('data-live')).toBe('paused');
@@ -603,6 +630,7 @@ describe('Activity › Events › Graph', () => {
     search = 'view=graph';
     const live = liveStream();
     await open(fakeApi({ live: live.stream }));
+    await goLive();
     expect(nodes()).toHaveLength(2);
 
     await live.send({ type: 'events', events: [event(3)], dropped: 0 });
