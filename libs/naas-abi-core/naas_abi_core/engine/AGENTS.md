@@ -274,6 +274,12 @@ login, and `auth`, the callout responder's. There is no shared `abi` or `module`
   the run would act with the job account's rights rather than the caller's. The kernel's own
   maintenance jobs (owners `naas_abi_core.*`) run as the engine. A schedule's input is the schedule's body, validated (a JSON object of
   4 KiB at most) and sealed by the engine.
+- **Who a work agent acts as.** A coordinator, a thread's agent or a Master runs as its own service account on behalf
+  of its person: the work service mints, for each action, an `abi:delegated:agent` token in process from the stored
+  consent (the account as `act`, the person as `sub`) and runs the action under it, never storing it
+  (`services/work/AGENTS.md`, "Who a coordinator acts as"). Core's `NatsRPCClient` sends that delegation as it is for
+  the call's user, never the engine's own for the person, and refuses a call over NATS from such an account's
+  context that has none.
 - **Sealed triggers.** Every trigger, schedule and cancel the engine writes carries a seal
   (`Abi-Job-Seal`, an HMAC over where it is delivered, its kind, its body, its claim-check headers
   and its delegation,

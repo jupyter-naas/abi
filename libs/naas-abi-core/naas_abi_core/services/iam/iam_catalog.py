@@ -12,6 +12,7 @@ them. Every other type is platform-level.
 from __future__ import annotations
 
 from naas_abi_core.services.document.iam_catalog import SEALS as DOCUMENT_SEALS
+from naas_abi_core.services.iam.agent_accounts import SEALS as AGENT_ACCOUNT_SEALS
 from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
 from naas_abi_core.services.iam.IAMPorts import Seal
 from naas_abi_core.services.secret.iam_catalog import SEALS as SECRET_SEALS
@@ -54,7 +55,10 @@ CATALOG = ActionCatalog(
     # 10: renaming a group (UpdateGroup).
     # 11: membership and level groups: marking one (mark_group, UpdateGroup),
     # a principal's memberships and a container's members (GetGroup).
-    version=11,
+    # 12: the accounts of the work service's agents (``agent_account``,
+    # ``agent_accounts.py``): CreateAgentAccount, UpdateAgentAccount,
+    # DeleteAgentAccount, in process only, sealed to ``work``.
+    version=12,
     resource_types=(
         ResourceType("principal", id="opaque", placement="platform"),
         ResourceType(
@@ -98,6 +102,16 @@ CATALOG = ActionCatalog(
         ),
         ResourceType("catalog", id="opaque", placement="platform"),
         ResourceType("audience", id="opaque", placement="platform"),
+        ResourceType(
+            "agent_account",
+            id="path",
+            placement="platform",
+            description=(
+                "agent_account/<form>/<organisation>/<person>[/<key>]: the account of "
+                "a coordinator, a thread's agent or a Master, by its name. Sealed to "
+                "the work service's account."
+            ),
+        ),
     ),
     actions=(
         _action("ListPrincipals", "list", ("principal",), "list_principals"),
@@ -199,9 +213,13 @@ CATALOG = ActionCatalog(
         _action("DeleteScope", "admin", ("scope",)),
         _action("RewriteNames", "admin", ("container",)),
         _action("RegisterCatalog", "admin", ("catalog",), "register_catalog"),
+        # In process only: the work service makes and changes its agents' accounts.
+        _action("CreateAgentAccount", "admin", ("agent_account",), creates=True),
+        _action("UpdateAgentAccount", "admin", ("agent_account",)),
+        _action("DeleteAgentAccount", "admin", ("agent_account",)),
     ),
 )
 
 # Sealed in code, each next to its service: no policy, no API and
 # no OBO user opens them.
-SEALS: tuple[Seal, ...] = (*DOCUMENT_SEALS, *SECRET_SEALS)
+SEALS: tuple[Seal, ...] = (*DOCUMENT_SEALS, *SECRET_SEALS, *AGENT_ACCOUNT_SEALS)

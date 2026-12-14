@@ -555,6 +555,40 @@ class SelfGrant:
     resources: tuple[str, ...]
 
 
+# What a person holds on their own resources of a placed personal type, wherever they are placed, above the level
+# of their role there: a built-in personal policy, part of ``builtin.self``. A person answers the requests of their
+# own coordinators and Master (``work:ApproveRequest``, an admin action), whatever role they hold; each step of a
+# request still runs as them, so IAM decides each step. ``(service, ids, actions)``: each id names a resource of the
+# service in any container (``abi:*/<service>:<id>``), ``${principal.id}`` being the person.
+PERSONAL_PLACED: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
+    (
+        "work",
+        ("coordinator/${principal.id}/*", "master/${principal.id}"),
+        ("ApproveRequest",),
+    ),
+)
+
+
+def _personal_placed_statements(registry: CatalogRegistry) -> list[Statement]:
+    statements: list[Statement] = []
+    for index, (service, ids, names) in enumerate(PERSONAL_PLACED):
+        actions = tuple(
+            f"{service}:{name}"
+            for name in names
+            if registry.is_registered(f"{service}:{name}")
+        )
+        if actions:
+            statements.append(
+                Statement(
+                    effect="Allow",
+                    actions=actions,
+                    resources=tuple(f"abi:*/{service}:{id_}" for id_ in ids),
+                    sid=_sid("personal", service, str(index)),
+                )
+            )
+    return statements
+
+
 def _self_grant_statements(
     registry: CatalogRegistry, grants: Sequence[SelfGrant]
 ) -> list[Statement]:
@@ -1046,7 +1080,9 @@ def machine_policy() -> Policy:
 
 
 def work_policy() -> Policy:
-    """Held by the work service's account (``work``): it reads the agent sessions of
+    """Held by the work service's account (``work``): it makes, suspends, resumes and
+    deletes the accounts of its agents (``agent_accounts.py``, statement
+    ``AgentAccounts``); it reads the agent sessions of
     runs (``GetSession``, ``ReadEvents``) and cancels their turns (``Cancel``), for the
     people who read a run through its task (``work:GetTask``) and stop it
     (``work:StopRun``): the work service checks those on the task first. Only on the
@@ -1068,6 +1104,23 @@ def work_policy() -> Policy:
                 ),
                 resources=("abi:*/work:project/*/agent_session:session/*",),
                 sid="RunSessions",
+            ),
+            # The accounts of its agents (coordinators, threads, Masters), by their
+            # form only: their names are sealed to this account. IAM writes their one
+            # managed policy; nothing else is attached to them.
+            Statement(
+                effect="Allow",
+                actions=(
+                    "iam:CreateAgentAccount",
+                    "iam:UpdateAgentAccount",
+                    "iam:DeleteAgentAccount",
+                ),
+                resources=(
+                    "abi:iam:agent_account/coordinator/*",
+                    "abi:iam:agent_account/thread/*",
+                    "abi:iam:agent_account/master/*",
+                ),
+                sid="AgentAccounts",
             ),
         ],
     )
@@ -1102,6 +1155,7 @@ def builtin_policies(
             "What every user may do on their own principal, keys and records.",
             [
                 *_platform_statements(registry, "self", "self"),
+                *_personal_placed_statements(registry),
                 *_self_grant_statements(registry, self_grants),
             ],
         ),

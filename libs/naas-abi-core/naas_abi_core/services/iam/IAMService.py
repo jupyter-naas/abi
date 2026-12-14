@@ -55,6 +55,7 @@ from naas_abi_core.engine.nats_auth import (
     seconds_us,
 )
 from naas_abi_core.services.iam import (
+    agent_accounts,
     broker,
     grants,
     keys,
@@ -2204,6 +2205,11 @@ class IAMService(IIAMService, PolicySource):
         self, name: str, *, owner_id: str | None = None
     ) -> PrincipalRecord:
         _check_service_account_name(name)
+        if agent_accounts.looks_like_agent_account(name):
+            raise ValueError(
+                f"{name!r} has the form of an agent's account: only the work service "
+                "makes one (create_agent_account)"
+            )
         principal_id = new_id("sa")
         self.require("iam:CreateServiceAccount", principal_resource(principal_id))
         record = self.store.create_principal(
@@ -2291,6 +2297,7 @@ class IAMService(IIAMService, PolicySource):
             raise IAMConflictError(
                 f"The built-in service account {record.name!r} stays active"
             )
+        _refuse_agent_account(record)
         if record.status == "deleted":
             raise IAMConflictError(f"Principal {principal_id} is deleted")
         if record.status == status:
@@ -2310,6 +2317,140 @@ class IAMService(IIAMService, PolicySource):
             for mapping in self.store.list_idp_group_mappings(record.id):
                 self.store.unmap_idp_group(mapping)
         self._changed()
+
+    # =========================================================================
+    # The accounts of the work service's agents (``agent_accounts.py``)
+    # =========================================================================
+
+    def create_agent_account(
+        self, name: str, *, reach: Sequence[str]
+    ) -> PrincipalRecord:
+        """The account of a coordinator, a thread's agent or a Master (``name``, of a
+        form of ``agent_accounts``), owned by the person its name names, holding its
+        one managed policy on ``reach`` (container names in its organisation). An
+        account that exists suspended is made active again, its policy rewritten on
+        ``reach`` (a switch-on after a switch-off); an active one gets ``reach``.
+
+        Decided as ``iam:CreateAgentAccount`` on the account's sealed name: the work
+        service's account alone, for no user. Refused (``IAMConflictError``) for a
+        deleted account (a name is never made again) and for a person who is
+        suspended or deleted; a reach outside the organisation, or a container IAM
+        does not know, is a ``ValueError``."""
+        account = agent_accounts.parse_account(name)
+        if account is None:
+            raise ValueError(f"{name!r} is not the name of an agent's account")
+        self.require(
+            "iam:CreateAgentAccount",
+            account.resource,
+            not_found=lambda: PermissionDeniedError(
+                "iam:CreateAgentAccount",
+                account.resource,
+                message="Only the work service makes the account of a work agent",
+            ),
+        )
+        reach = self._agent_reach(account, reach)
+        person = self.resolve_user(account.person)
+        if person is not None and not person.active:
+            raise IAMConflictError(
+                f"{account.person} is {person.status}: no account acts for them"
+            )
+        record = self.store.find_service_account(name)
+        if record is None:
+            record = self.store.create_principal(
+                PrincipalRecord(
+                    id=new_id("sa"),
+                    kind="service_account",
+                    name=name,
+                    owner_id=account.person,
+                )
+            )
+        elif record.status == "deleted":
+            raise IAMConflictError(f"The account {name} is deleted")
+        self._write_agent_policy(account, record, reach)
+        if record.status != "active":
+            record = self.store.update_principal(replace(record, status="active"))
+        self._changed()
+        return record
+
+    def set_agent_account_reach(
+        self, account_id: str, reach: Sequence[str]
+    ) -> PrincipalRecord:
+        """Rewrite an agent account's managed policy on ``reach`` (a thread that
+        follows a task of another project). ``iam:UpdateAgentAccount``."""
+        record, account = self._agent_account("iam:UpdateAgentAccount", account_id)
+        if record.status == "deleted":
+            raise IAMConflictError(f"The account {record.name} is deleted")
+        self._write_agent_policy(account, record, self._agent_reach(account, reach))
+        self._changed()
+        return record
+
+    def suspend_agent_account(self, account_id: str) -> PrincipalRecord:
+        """Suspend an agent's account (its person switched it off): every check with
+        it as the actor is denied at once, a delegation already made included.
+        ``iam:UpdateAgentAccount``; ``create_agent_account`` makes it active again."""
+        record, _account = self._agent_account("iam:UpdateAgentAccount", account_id)
+        if record.status == "deleted":
+            raise IAMConflictError(f"The account {record.name} is deleted")
+        if record.status == "suspended":
+            return record
+        updated = self.store.update_principal(replace(record, status="suspended"))
+        self._changed()
+        return updated
+
+    def delete_agent_account(self, account_id: str) -> PrincipalRecord:
+        """Delete an agent's account (with its coordinator, its thread or its
+        Master): its id stays for the audit, its policy goes. Done again, nothing.
+        ``iam:DeleteAgentAccount``."""
+        record, _account = self._agent_account("iam:DeleteAgentAccount", account_id)
+        if record.status == "deleted":
+            return record
+        updated = self.store.update_principal(replace(record, status="deleted"))
+        self._unlink(updated)
+        policy_id = agent_accounts.policy_id(record.id)
+        if self._find_policy(policy_id) is not None:
+            self._delete_managed(policy_id)
+        self._changed()
+        return updated
+
+    def _agent_account(
+        self, action: str, account_id: str
+    ) -> tuple[PrincipalRecord, agent_accounts.AgentAccount]:
+        missing = IAMNotFoundError(f"Agent account {account_id} not found")
+        try:
+            record = self._get_principal(account_id)
+        except IAMNotFoundError:
+            raise missing from None
+        account = (
+            agent_accounts.parse_account(record.name)
+            if record.kind == "service_account"
+            else None
+        )
+        if account is None:
+            raise missing
+        self.require(action, account.resource, not_found=lambda: missing)
+        return record, account
+
+    def _agent_reach(
+        self, account: agent_accounts.AgentAccount, reach: Sequence[str]
+    ) -> tuple[str, ...]:
+        """``reach`` checked against the account's name, each a container IAM knows."""
+        names = agent_accounts.check_reach(account, reach)
+        known = set(self._container_index().values())
+        for name in names:
+            if name not in known:
+                raise ValueError(f"reach: {name} is not a registered container")
+        return names
+
+    def _write_agent_policy(
+        self,
+        account: agent_accounts.AgentAccount,
+        record: PrincipalRecord,
+        reach: tuple[str, ...],
+    ) -> None:
+        policy = agent_accounts.policy(account, record.id, reach, self._registry)
+        self.store.put_managed_policy(policy)
+        if self._find_attachment(policy.id, record.id, None) is None:
+            self.store.attach(Attachment(new_id("att"), policy.id, record.id))
 
     def _get_principal(self, principal_id: str) -> PrincipalRecord:
         return self.store.get_principal(principal_id)
@@ -2684,6 +2825,7 @@ class IAMService(IIAMService, PolicySource):
             raise IAMNotFoundError(f"Principal {member_id} not found") from None
         if member.kind == "group":
             raise ValueError("Groups cannot contain groups")
+        _refuse_agent_account(member)
         if "deleted" in (group.status, member.status):
             raise IAMConflictError("Nothing joins or holds a deleted principal")
         if group.owner_scope != PLATFORM_SCOPE:
@@ -3758,7 +3900,21 @@ class IAMService(IIAMService, PolicySource):
         if scope is not None:
             self._scope_checked(scope)
         self._require_attach(policy_id, principal_id, scope)
+        self._refuse_agent_attachment(policy_id, principal_id)
         return self._attach(policy_id, principal_id, scope)
+
+    def _refuse_agent_attachment(self, policy_id: str, principal_id: str) -> None:
+        """An agent's account holds its one managed policy, which IAM attaches;
+        nothing else is attached to it, and that policy to nobody else."""
+        if agent_accounts.is_agent_policy(policy_id):
+            raise IAMConflictError(
+                f"{policy_id} is the policy of a work agent's account: IAM keeps it"
+            )
+        try:
+            record = self._get_principal(principal_id)
+        except IAMNotFoundError:
+            return
+        _refuse_agent_account(record)
 
     def _require_attach(
         self, policy_id: str, principal_id: str, scope: str | None
@@ -4072,6 +4228,7 @@ class IAMService(IIAMService, PolicySource):
             attachment_resource(policy_id, principal_id, scope),
             not_found=lambda: IAMNotFoundError("Attachment not found"),
         )
+        self._refuse_agent_attachment(policy_id, principal_id)
         self._require_lift(
             policy_id,
             principal_id,
@@ -5647,6 +5804,13 @@ class IAMService(IIAMService, PolicySource):
         )
         if owner.status == "deleted":
             raise IAMConflictError(f"Principal {principal_id} is deleted")
+        if owner.kind == "service_account" and agent_accounts.is_agent_account(
+            owner.name
+        ):
+            # It acts only through a delegation the engine makes in process.
+            raise IAMConflictError(
+                f"{owner.name} is the account of a work agent: it holds no key"
+            )
         return self._store_key(owner, new, spec, description, expires_at)
 
     def _create_key(
@@ -6954,6 +7118,18 @@ def _named_by_nexus(principal: CallPrincipal, record: PrincipalRecord | None) ->
 
 def _call_principal(record: PrincipalRecord) -> CallPrincipal:
     return CallPrincipal(id=record.id, kind=record.kind, name=record.name)  # type: ignore[arg-type]
+
+
+def _refuse_agent_account(record: PrincipalRecord) -> None:
+    """An agent's account is the work service's: only its own operations
+    (``create_agent_account`` and the others) change it."""
+    if record.kind == "service_account" and agent_accounts.is_agent_account(
+        record.name
+    ):
+        raise IAMConflictError(
+            f"{record.name} is the account of a work agent: only the work service "
+            "changes it"
+        )
 
 
 def _check_service_account_name(name: str) -> None:

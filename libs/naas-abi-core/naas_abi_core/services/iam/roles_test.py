@@ -180,8 +180,8 @@ def test_a_part_of_one_service_holds_the_resources_of_another():
 def test_the_work_account_reads_and_cancels_the_sessions_of_runs_only():
     policy = roles.work_policy()
     assert roles.SERVICE_ACCOUNTS[roles.WORK_ACCOUNT] == roles.WORK == policy.id
-    [statement] = policy.document.statements
-    assert (statement.effect, set(statement.actions), statement.resources) == (
+    sessions, accounts = policy.document.statements
+    assert (sessions.effect, set(sessions.actions), sessions.resources) == (
         "Allow",
         {
             "agent_session:GetSession",
@@ -189,6 +189,21 @@ def test_the_work_account_reads_and_cancels_the_sessions_of_runs_only():
             "agent_session:Cancel",
         },
         ("abi:*/work:project/*/agent_session:session/*",),
+    )
+    # And the accounts of its agents, by their form only.
+    assert (accounts.sid, accounts.effect, set(accounts.actions)) == (
+        "AgentAccounts",
+        "Allow",
+        {
+            "iam:CreateAgentAccount",
+            "iam:UpdateAgentAccount",
+            "iam:DeleteAgentAccount",
+        },
+    )
+    assert accounts.resources == (
+        "abi:iam:agent_account/coordinator/*",
+        "abi:iam:agent_account/thread/*",
+        "abi:iam:agent_account/master/*",
     )
     assert roles.WORK in {p.id for p in roles.builtin_policies(registry())}
 

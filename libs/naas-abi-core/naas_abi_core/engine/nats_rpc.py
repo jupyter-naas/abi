@@ -37,6 +37,7 @@ from naas_abi_core.engine.nats_identity import (
 from naas_abi_core.engine.nats_naming import connection_name, rpc_client_role
 from naas_abi_core.engine.nats_transfer import TransferError
 from naas_abi_core.proto.common.v1 import common_pb2
+from naas_abi_core.services.iam.agent_accounts import is_agent_account
 from naas_abi_proto.transfer.v1 import transfer_pb2 as transfer_pb
 from naas_abi_sdk import no_responders, overflow
 from naas_abi_sdk.messages import message_size
@@ -448,10 +449,26 @@ class NatsRPCClient:
         names the user and this process as the actor. ``scope``: what limits
         the call (a key's), as the current call's by default; a stream passes
         the one it captured with its user."""
+        current = current_call_context()
+        if (
+            user is not None
+            and current.delegated_token
+            and current.user is not None
+            and current.user.id == user.id
+        ):
+            # A delegation made in process for an actor that is not first party (a
+            # work agent's account, for its person): it travels as it is, so the
+            # actor's side still decides over NATS. Never widened to the engine's.
+            return current.delegated_token
+        if is_agent_account(current.principal.name):
+            # Not as the engine, alone or for the person: that would widen it.
+            raise PermissionError(
+                "A work agent's account calls over NATS with its delegation only"
+            )
         if user is None:
             return self._credentials.token_for(None, None, None)
         if isinstance(scope, _CurrentUser):
-            scope = current_call_context().scope
+            scope = current.scope
         return self._credentials.token_for(user, None, scope)
 
     # ------------------------------------------------------------------
