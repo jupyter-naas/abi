@@ -590,6 +590,11 @@ class SourceControlService(ServiceBase):
             raise _invalid("state (open or closed)", state)
         if target_branch is not None:
             _check_ref(target_branch, "target branch")
+            if state == PROPOSAL_CLOSED:
+                # The target changes only when the proposal stays open.
+                raise ValidationError(
+                    "update_proposal: a closed proposal keeps its target branch"
+                )
         if title is not None and (not isinstance(title, str) or not title.strip()):
             raise _invalid("title", title)
         if body is not None and not isinstance(body, str):

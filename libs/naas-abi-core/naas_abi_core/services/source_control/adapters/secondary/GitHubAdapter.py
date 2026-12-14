@@ -56,7 +56,6 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
-    ProposalMergedError,
     ProposalNotFoundError,
     Repo,
     RepoExistsError,
@@ -66,6 +65,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     SourceControlError,
     ValidationError,
     WorkflowRun,
+    proposal_update_steps,
 )
 
 DEFAULT_API_URL = "https://api.github.com"
@@ -1258,31 +1258,45 @@ class GitHubAdapter(ISourceControlAdapter):
         title: str | None = None,
         body: str | None = None,
     ) -> Proposal:
-        if self._is_merged(self._pull(repo_id, number)):
-            raise ProposalMergedError(f"{repo_id}#{int(number)} is merged")
-        payload: dict[str, Any] = {}
-        if state is not None:
-            payload["state"] = state
+        # PATCH /pulls/{n}: state, base, title, body. The rule of every adapter
+        # (proposal_update_steps) and the target branch are checked before
+        # anything is sent; GitHub refuses the base of a closed pull request.
+        pull = self._pull(repo_id, number)
+        steps = proposal_update_steps(
+            name=f"{repo_id}#{int(number)}",
+            current=self._to_proposal(pull).state,
+            source_branch=str((pull.get("head") or {}).get("ref") or ""),
+            state=state,
+            target_branch=target_branch,
+        )
         if target_branch is not None:
-            payload["base"] = target_branch
-        if title is not None:
-            payload["title"] = title
-        if body is not None:
-            payload["body"] = body
-        pull = self._on(
-            "PATCH",
-            repo_id,
-            f"/pulls/{int(number)}",
-            json=payload,
-            not_found=ProposalNotFoundError,
-        )
+            try:
+                self._on(
+                    "GET",
+                    repo_id,
+                    f"/branches/{_segs(target_branch)}",
+                    not_found=BranchNotFoundError,
+                )
+            except BranchNotFoundError:
+                raise ValidationError(
+                    f"{repo_id} has no branch {target_branch}", status=404
+                ) from None
+        first = {
+            key: value
+            for key, value in (("state", state), ("title", title), ("body", body))
+            if value is not None
+        }
+        second = {} if target_branch is None else {"base": target_branch}
+        for payload in [first, second] if steps == 2 else [{**first, **second}]:
+            if payload:
+                pull = self._on(
+                    "PATCH",
+                    repo_id,
+                    f"/pulls/{int(number)}",
+                    json=payload,
+                    not_found=ProposalNotFoundError,
+                )
         return self._to_proposal(pull, self._count_approvals(repo_id, number))
-
-    @staticmethod
-    def _is_merged(pull: Any) -> bool:
-        return isinstance(pull, dict) and bool(
-            pull.get("merged") or pull.get("merged_at")
-        )
 
     def _count_approvals(self, repo_id: str, number: int) -> int:
         """Users whose latest review that approves, asks for changes or was

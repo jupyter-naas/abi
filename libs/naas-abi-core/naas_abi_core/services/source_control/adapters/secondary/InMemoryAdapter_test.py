@@ -392,3 +392,30 @@ def test_a_merged_proposal_does_not_change() -> None:
     assert (proposal.state, proposal.title) == (PROPOSAL_MERGED, "Add feature")
     with pytest.raises(ProposalNotFoundError):
         adapter.update_proposal(repo_id=repo_id, number=999, state=PROPOSAL_CLOSED)
+
+
+@pytest.mark.parametrize(
+    ("closed", "change"),
+    [
+        (False, {"state": PROPOSAL_CLOSED, "target_branch": "next"}),
+        (True, {"target_branch": "next"}),
+        (False, {"target_branch": "feature"}),
+    ],
+    ids=["close-and-retarget", "retarget-closed", "own-source"],
+)
+def test_the_target_changes_only_on_an_open_proposal(closed, change) -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _open_proposal(adapter)
+    adapter.create_branch(repo_id=repo_id, name="next", from_ref="main")
+    if closed:
+        adapter.update_proposal(repo_id=repo_id, number=1, state=PROPOSAL_CLOSED)
+    before = adapter.get_proposal(repo_id=repo_id, number=1)
+    with pytest.raises(ValidationError):
+        adapter.update_proposal(repo_id=repo_id, number=1, **change)
+    assert adapter.get_proposal(repo_id=repo_id, number=1) == before
+    # A reopen with a new target is allowed.
+    if closed:
+        moved = adapter.update_proposal(
+            repo_id=repo_id, number=1, state=PROPOSAL_OPEN, target_branch="next"
+        )
+        assert (moved.state, moved.target_branch) == (PROPOSAL_OPEN, "next")

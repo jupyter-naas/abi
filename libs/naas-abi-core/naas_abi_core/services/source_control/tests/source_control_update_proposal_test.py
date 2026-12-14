@@ -54,6 +54,7 @@ def _service() -> tuple[SourceControlService, _Counting]:
         {"state": "reopened"},
         {"target_branch": "-x"},
         {"target_branch": "a..b"},
+        {"state": "closed", "target_branch": "next"},
         {"title": ""},
         {"title": "   "},
     ],

@@ -1941,7 +1941,9 @@ def test_merge_with_an_unknown_method_is_invalid() -> None:
 # -- update_proposal: PUT /projects/:id/merge_requests/:iid ---------------------------------
 
 
-def _update_session(put: Any, current: dict | None = None) -> FakeSession:
+def _update_session(
+    put: Any, current: dict | None = None, branch: FakeResponse | None = None
+) -> FakeSession:
     return FakeSession(
         [
             # Before "/merge_requests/7": the approvals path holds it too.
@@ -1951,50 +1953,62 @@ def _update_session(put: Any, current: dict | None = None) -> FakeSession:
                 FakeResponse(200, {"approved_by": [{"user": {"username": "a"}}]}),
             ),
             ("GET", "/merge_requests/7", FakeResponse(200, current or _mr())),
+            (
+                "GET",
+                "/repository/branches/",
+                branch or FakeResponse(200, {"name": "next", "commit": {"id": BASE}}),
+            ),
             ("PUT", "/merge_requests/7", put),
         ]
     )
 
 
-def test_update_proposal_closes_retargets_and_renames_in_one_put() -> None:
-    session = _update_session(
-        FakeResponse(200, _mr(state="closed", target_branch="next", title="T"))
-    )
+def _puts(session: FakeSession) -> list[dict]:
+    return [c["json"] for c in session.all("PUT", "/merge_requests/7")]
+
+
+def test_update_proposal_retargets_and_renames_in_one_put() -> None:
+    session = _update_session(FakeResponse(200, _mr(target_branch="next", title="T")))
     proposal = _adapter(session).update_proposal(
-        repo_id="grp/proj",
-        number=7,
-        state="closed",
-        target_branch="next",
-        title="T",
-        body="",
+        repo_id="grp/proj", number=7, target_branch="next", title="T", body=""
     )
     assert (proposal.state, proposal.target_branch, proposal.approvals) == (
-        PROPOSAL_CLOSED,
+        PROPOSAL_OPEN,
         "next",
         1,
     )
     put = session.one("PUT", "/merge_requests/7")
     assert put["url"] == f"{API}{PROJECT}/merge_requests/7"
-    assert put["json"] == {
-        "state_event": "close",
-        "target_branch": "next",
-        "title": "T",
-        "description": "",
-    }
-
-
-def test_update_proposal_reopens_a_closed_merge_request() -> None:
-    session = _update_session(FakeResponse(200, _mr()), current=_mr(state="closed"))
-    proposal = _adapter(session).update_proposal(
-        repo_id="grp/proj", number=7, state="open"
+    assert _puts(session) == [
+        {"title": "T", "description": "", "target_branch": "next"}
+    ]
+    assert session.one("GET", "/repository/branches/")["url"] == (
+        f"{API}{PROJECT}/repository/branches/next"
     )
-    assert proposal.state == PROPOSAL_OPEN
-    assert session.one("PUT", "/merge_requests/7")["json"] == {"state_event": "reopen"}
+
+
+def test_update_proposal_closes_an_open_merge_request() -> None:
+    session = _update_session(FakeResponse(200, _mr(state="closed")))
+    proposal = _adapter(session).update_proposal(
+        repo_id="grp/proj", number=7, state="closed"
+    )
+    assert proposal.state == PROPOSAL_CLOSED
+    assert _puts(session) == [{"state_event": "close"}]
+
+
+def test_a_reopen_with_a_new_target_reopens_then_retargets() -> None:
+    session = _update_session(
+        FakeResponse(200, _mr(target_branch="next")), current=_mr(state="closed")
+    )
+    proposal = _adapter(session).update_proposal(
+        repo_id="grp/proj", number=7, state="open", target_branch="next"
+    )
+    assert proposal.target_branch == "next"
+    assert _puts(session) == [{"state_event": "reopen"}, {"target_branch": "next"}]
 
 
 @pytest.mark.parametrize(
-    ("state", "current"),
-    [("open", "opened"), ("closed", "closed"), ("closed", "locked")],
+    ("state", "current"), [("open", "opened"), ("closed", "closed")]
 )
 def test_update_to_the_state_it_has_sends_no_put(state: str, current: str) -> None:
     session = _update_session(FakeResponse(500, {}), current=_mr(state=current))
@@ -2002,29 +2016,61 @@ def test_update_to_the_state_it_has_sends_no_put(state: str, current: str) -> No
         repo_id="grp/proj", number=7, state=state
     )
     assert proposal.number == 7
-    assert session.find("PUT", "/merge_requests/7") is None
+    assert _puts(session) == []
 
 
-def test_update_of_a_merged_merge_request_is_refused_before_the_put() -> None:
-    session = _update_session(FakeResponse(200, _mr()), current=_mr(state="merged"))
-    with pytest.raises(ProposalMergedError):
-        _adapter(session).update_proposal(repo_id="grp/proj", number=7, title="x")
-    assert session.find("PUT", "/merge_requests/7") is None
+@pytest.mark.parametrize(
+    ("change", "current", "error"),
+    [
+        ({"state": "closed", "target_branch": "next"}, "opened", ValidationError),
+        ({"target_branch": "next"}, "closed", ValidationError),
+        ({"target_branch": "feature"}, "opened", ValidationError),
+        ({"title": "x"}, "merged", ProposalMergedError),
+        # GitLab locks a merge request while it merges it.
+        ({"state": "closed"}, "locked", ValidationError),
+        ({"state": "open"}, "locked", ValidationError),
+    ],
+    ids=[
+        "close-and-retarget",
+        "retarget-closed",
+        "own-source",
+        "merged",
+        "locked-close",
+        "locked-open",
+    ],
+)
+def test_update_proposal_refusals_send_nothing(change, current, error) -> None:
+    session = _update_session(FakeResponse(200, _mr()), current=_mr(state=current))
+    with pytest.raises(error):
+        _adapter(session).update_proposal(repo_id="grp/proj", number=7, **change)
+    assert _puts(session) == []
+
+
+def test_a_missing_target_branch_is_refused_before_the_put() -> None:
+    session = _update_session(
+        FakeResponse(200, _mr()),
+        branch=FakeResponse(404, {"message": "404 Branch Not Found"}),
+    )
+    with pytest.raises(ValidationError):
+        _adapter(session).update_proposal(
+            repo_id="grp/proj", number=7, target_branch="gone"
+        )
+    assert _puts(session) == []
 
 
 @pytest.mark.parametrize(
     "refusal",
     [
         FakeResponse(409, {"message": ["Another open merge request already exists"]}),
-        FakeResponse(400, {"message": {"target_branch": ["does not exist"]}}),
-        FakeResponse(422, {"message": "Target branch gone does not exist"}),
+        FakeResponse(400, {"message": {"target_branch": ["is invalid"]}}),
+        FakeResponse(422, {"message": "Validation failed"}),
     ],
 )
 def test_update_proposal_refusals_are_validation_errors(refusal: FakeResponse) -> None:
     session = _update_session(refusal)
     with pytest.raises(ValidationError):
         _adapter(session).update_proposal(
-            repo_id="grp/proj", number=7, target_branch="gone"
+            repo_id="grp/proj", number=7, target_branch="next"
         )
 
 

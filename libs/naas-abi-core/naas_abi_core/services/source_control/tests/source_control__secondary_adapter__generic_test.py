@@ -308,22 +308,33 @@ def _proposal_steps(
     # 9. Checks: a list, empty when the repository runs none.
     assert isinstance(service.list_checks(repo_id=repo_id, number=number), list)
 
-    # 9b. Close, then reopen; a new target, then the default branch again with
-    # a new title and body. Each answer is the proposal as it is then.
+    # 9b. Close and reopen; a new target only for a proposal open after the
+    # call (the rule of every adapter: GitHub refuses the base of a closed
+    # pull request); back to the default branch with a new title and body.
+    # Each answer is the proposal as it is then.
     closed = service.update_proposal(repo_id=repo_id, number=number, state="closed")
     assert closed.state == PROPOSAL_CLOSED
     assert service.get_proposal(repo_id=repo_id, number=number).state == PROPOSAL_CLOSED
-    reopened = service.update_proposal(repo_id=repo_id, number=number, state="open")
-    assert reopened.state == PROPOSAL_OPEN
     service.create_branch(repo_id=repo_id, name=other_target, from_ref=default)
-    moved = service.update_proposal(
-        repo_id=repo_id, number=number, target_branch=other_target
+    with pytest.raises(ValidationError):
+        service.update_proposal(
+            repo_id=repo_id, number=number, target_branch=other_target
+        )
+    reopened = service.update_proposal(
+        repo_id=repo_id, number=number, state="open", target_branch=other_target
     )
-    assert (moved.state, moved.target_branch) == (PROPOSAL_OPEN, other_target)
-    assert (
-        service.get_proposal(repo_id=repo_id, number=number).target_branch
-        == other_target
-    )
+    assert (reopened.state, reopened.target_branch) == (PROPOSAL_OPEN, other_target)
+    current = service.get_proposal(repo_id=repo_id, number=number)
+    assert (current.state, current.target_branch) == (PROPOSAL_OPEN, other_target)
+    for refused in (
+        {"state": "closed", "target_branch": default},
+        {"target_branch": f"landing/{run}-missing"},
+        {"target_branch": branch},
+    ):
+        with pytest.raises(ValidationError):
+            service.update_proposal(repo_id=repo_id, number=number, **refused)
+    current = service.get_proposal(repo_id=repo_id, number=number)
+    assert (current.state, current.target_branch) == (PROPOSAL_OPEN, other_target)
     back = service.update_proposal(
         repo_id=repo_id,
         number=number,
@@ -331,15 +342,12 @@ def _proposal_steps(
         title=f"Landing scenario {run}, again",
         body="Moved back by the landing scenario.",
     )
-    assert (back.target_branch, back.title, back.body) == (
+    assert (back.state, back.target_branch, back.title, back.body) == (
+        PROPOSAL_OPEN,
         default,
         f"Landing scenario {run}, again",
         "Moved back by the landing scenario.",
     )
-    with pytest.raises(ValidationError):
-        service.update_proposal(
-            repo_id=repo_id, number=number, target_branch=f"landing/{run}-missing"
-        )
     service.delete_branch(repo_id=repo_id, name=other_target)
 
     # 10. Wait while the forge computes ``mergeable``.

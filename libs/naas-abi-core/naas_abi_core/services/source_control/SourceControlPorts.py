@@ -268,6 +268,42 @@ class ValidationError(SourceControlError):
     """The request was rejected as invalid (422)."""
 
 
+def proposal_update_steps(
+    *,
+    name: str,
+    current: str,
+    source_branch: str,
+    state: str | None,
+    target_branch: str | None,
+) -> int:
+    """How an adapter sends ``update_proposal`` to its forge: 1 request, or 2
+    (reopen, then the new target). ``current`` is the proposal's state as the
+    adapter read it (``PROPOSAL_*``); ``name`` says which proposal in an error.
+
+    The rule, for every adapter, checked before anything is sent: a merged
+    proposal does not change (ProposalMergedError); the target changes only
+    when the proposal is open after the call, so a new target with
+    ``state="closed"``, or on a closed proposal that is not reopened, is
+    ValidationError (GitHub refuses the base of a closed pull request); and a
+    target that is the proposal's own source branch is ValidationError. A
+    reopen with a new target is 2 requests on every forge: when the second is
+    refused, the proposal is open on its old target.
+    """
+    if current == PROPOSAL_MERGED:
+        raise ProposalMergedError(f"{name} is merged")
+    if target_branch is None:
+        return 1
+    open_after = state == PROPOSAL_OPEN or (state is None and current == PROPOSAL_OPEN)
+    if not open_after:
+        raise ValidationError(
+            f"{name}: a closed proposal keeps its target branch; reopen it to"
+            " change the target"
+        )
+    if target_branch == source_branch:
+        raise ValidationError(f"{name}: the target is its own source branch")
+    return 1 if current == PROPOSAL_OPEN else 2
+
+
 class ISourceControlAdapter(ABC):
     """Secondary (driven) port for a git forge with in-app code review.
 
@@ -461,10 +497,14 @@ class ISourceControlAdapter(ABC):
 
         ``state`` is ``open`` (reopen) or ``closed`` (close); ``target_branch``
         moves it to another target; ``title`` and ``body`` replace its text.
-        A field left None does not change, and at least one is set. A merged
-        proposal raises ProposalMergedError and changes nothing. A target the
-        repository does not have, or a second open proposal for the same
-        source and target, raises ValidationError.
+        A field left None does not change, and at least one is set. Each
+        adapter reads the proposal first and applies ``proposal_update_steps``:
+        a merged proposal raises ProposalMergedError; a new target only for a
+        proposal that is open after the call, never its own source branch,
+        else ValidationError; nothing is sent then. A target the repository
+        does not have is ValidationError, checked before anything is sent. A
+        second open proposal for the same source and target is
+        ValidationError from the forge.
         """
         raise NotImplementedError()
 

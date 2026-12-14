@@ -76,20 +76,40 @@ title or body, in one call; it returns the proposal as it is then. A field
 left None does not change; at least one is set. An empty body is a change (it
 clears the body); an empty or blank title is `ValidationError`. The service
 checks the fields (`state` only `open` or `closed`; `target_branch` by git's
-rules) before IAM and the adapter. A merged proposal does not change: each
-adapter reads it first and raises `ProposalMergedError` (NATS error code
-`PROPOSAL_MERGED`), and sends nothing. A target the repository does not have,
-or a second open proposal for the same source and target (a reopen, or a
-retarget), is `ValidationError`. No event is published. Over NATS:
-`UpdateProposalRequest` (`state` 4, `target_branch` 5, `title` 6, `body` 7, each
-`optional`: unset is "does not change"). Adapter mappings: Forgejo reads
-`GET /repos/{owner}/{repo}/pulls/{n}` (merged: `ProposalMergedError`), then
+rules; no new target with `state="closed"`) before IAM and the adapter. No
+event is published.
+
+One rule for every adapter (`proposal_update_steps` in `SourceControlPorts.py`),
+checked after the adapter reads the proposal and before it sends anything; a
+refused call changes nothing:
+
+* A merged proposal does not change: `ProposalMergedError` (NATS error code
+  `PROPOSAL_MERGED`).
+* The target changes only when the proposal is open after the call. A new
+  target with `state="closed"`, or on a closed proposal that the call does not
+  reopen, is `ValidationError` (GitHub refuses the base of a closed pull
+  request). To close a proposal on another target: retarget it, then close it
+  (two calls).
+* A target that is the proposal's own source branch is `ValidationError`.
+* A target the repository does not have is `ValidationError`: the adapter reads
+  the branch first.
+* A reopen with a new target is two requests on every forge: the reopen (with
+  the title and body), then the new target. When the forge refuses the second
+  (a second open proposal for that source and target), the proposal is open on
+  its old target and the call raises `ValidationError`.
+* A second open proposal for the same source and target (a reopen, or a
+  retarget) is `ValidationError`, from the forge.
+
+Over NATS: `UpdateProposalRequest` (`state` 4, `target_branch` 5, `title` 6,
+`body` 7, each `optional`: unset is "does not change"). Adapter mappings:
+Forgejo reads `GET /repos/{owner}/{repo}/pulls/{n}` and, for a new target,
+`GET /repos/{owner}/{repo}/branches/{target}` (404: `ValidationError`), then
 sends `PATCH /repos/{owner}/{repo}/pulls/{n}` with the fields set (`state`,
-`base`, `title`, `body`); its 404 for a missing new base and its 409 for a
-second open pull request are `ValidationError`. GitHub and GitLab: in their
-tables below. InMemory does all of it (a closed proposal keeps
-its head and base commits; a reopen needs its source branch); LocalGit raises
-`NotImplementedError`, as for its other proposal methods.
+`base`, `title`, `body`); its 409 for a second open pull request is
+`ValidationError`. GitHub and GitLab: in their tables below. InMemory does all
+of it (a closed proposal keeps its head and base commits; a reopen needs its
+source branch); LocalGit raises `NotImplementedError`, as for its other
+proposal methods.
 
 The work service uses it for a landing: a discard closes the pull request,
 "reopen and retry" reopens it, and a change of base moves the open pull
@@ -211,9 +231,10 @@ in its message.
 - InMemory: files are one flat store for each repository (a read does not
   depend on its ref); commits form a graph, so `get_diff`, a proposal's diff,
   commits and `head_sha`, and a merge follow the branches. A proposal that is
-  not open merges no more (`MergeBlockedError`). `update_proposal` refuses a
-  missing target and a second open proposal for one source and target
-  (`ValidationError`), as a forge does.
+  not open merges no more (`MergeBlockedError`). `update_proposal` follows the
+  rule of every adapter ("Update a proposal") and refuses a missing target and
+  a second open proposal for one source and target (`ValidationError`), as a
+  forge does.
 - `get_diff` with a commit the repository does not have raises
   `ValidationError` (InMemory, LocalGit, and Forgejo after it checks that the
   repository exists).
@@ -240,10 +261,11 @@ adapter test class runs (subclass `GenericSourceControlSecondaryAdapterTest`):
   branch (and its conflict), one commit of two files and a delete of a missing
   path, the files and the diff, a proposal (open, `head_sha` set), its diff and
   commits, two comments (one on a line), a review that comments (a bot cannot
-  approve its own proposal), the checks, a close and a reopen
-  (`update_proposal`), a move to a second new branch and back to the default
-  branch with a new title and body, a move to a missing branch
-  (`ValidationError`), a wait of at most 30 seconds for
+  approve its own proposal), the checks, a close, a new target on the closed
+  proposal (`ValidationError`), a reopen with a move to a second new branch,
+  a close with a new target, a move to a missing branch and a move to its own
+  source branch (`ValidationError` each, and the proposal does not change),
+  a move back to the default branch with a new title and body, a wait of at most 30 seconds for
   `mergeable`, a merge on a wrong head (`ProposalHeadChangedError`, nothing
   merges), a merge on the head, an update of the merged proposal
   (`ProposalMergedError`), the branch deleted (twice), and the typed
@@ -345,7 +367,7 @@ source_control:
 | `create_proposal` | `POST /pulls`; reviewers with `POST /pulls/{n}/requested_reviewers` (when GitHub refuses them, the proposal is given and a warning is logged). 422 "A pull request already exists": the open one from that head into that base (`GET /pulls?head=<owner>:<branch>&base=<base>&state=open`) |
 | `list_proposals` | `GET /pulls?state=` (`merged` and `closed` read the closed ones: merged has `merged_at`). Limit: `merged` and `closed` filter the 1,000 newest closed pull requests; older ones are not given, and nothing shows it |
 | `get_proposal` | `GET /pulls/{n}`; while `mergeable` is null, read again 3 times at most, 1 second apart (still null: `False`). `approvals`: users whose latest review that approves, asks for changes or was dismissed is an approval (a comment changes nothing, as on GitHub). `head_sha`: `head.sha` |
-| `update_proposal` | `GET /pulls/{n}` (merged, `merged` or `merged_at`: `ProposalMergedError`, nothing sent), then `PATCH /pulls/{n}` with the fields set: `state` (`open`, `closed`), `base`, `title`, `body`. 422 (a missing base, a second open pull request) is `ValidationError` |
+| `update_proposal` | `GET /pulls/{n}` (merged, `merged` or `merged_at`: `ProposalMergedError`, nothing sent), the rule of every adapter ("Update a proposal"), for a new target `GET /branches/{target}` (404: `ValidationError`), then `PATCH /pulls/{n}` with the fields set: `state` (`open`, `closed`), `base`, `title`, `body`; a reopen with a new base is two `PATCH`es (`state`, then `base`: GitHub refuses the base of a closed pull request). 422 (a second open pull request) is `ValidationError` |
 | `get_proposal_diff` | `GET /pulls/{n}/files` |
 | `list_proposal_commits` | `GET /pulls/{n}/commits` (newest last) |
 | `list_comments` | `GET /issues/{n}/comments` and `GET /pulls/{n}/comments` (line comments: `line`, else `original_line`), in time order |
@@ -424,7 +446,7 @@ source_control:
 | `create_proposal` | `POST /projects/{id}/merge_requests` (`reviewer_ids` from the usernames). 409 (one is open for that source and target): the open one is returned |
 | `list_proposals` | `GET /projects/{id}/merge_requests?state=` (`open` is `opened`; `closed`, `merged`, `all`), all pages, at most 1,000. `number` is the `iid` |
 | `get_proposal` | `GET …/merge_requests/{iid}`. `mergeable`: false with `has_conflicts`, true when `detailed_merge_status` is `mergeable` (on a GitLab before 15.6, which has no `detailed_merge_status`: `merge_status` is `can_be_merged`); while GitLab still computes it (`unchecked`, `checking`, `preparing`, `approvals_syncing`, `cannot_be_merged_recheck`), read again, 3 times at most, 1 second apart. `approvals` from `…/approvals` (`approved_by`). `head_sha` is `sha` |
-| `update_proposal` | `GET …/merge_requests/{iid}` (`merged`: `ProposalMergedError`, nothing sent), then `PUT …/merge_requests/{iid}` with the fields set: `state_event` (`close` when it is open, `reopen` when it is not; nothing when it has the state asked), `target_branch`, `title`, `description`. Nothing to change: no `PUT` (GitLab takes no empty update). 409 (another open merge request from the source branch), 400 and 422 are `ValidationError`. A project in a subgroup as for the other merge request calls |
+| `update_proposal` | `GET …/merge_requests/{iid}` (`merged`: `ProposalMergedError`; `locked`, while GitLab merges it: `ValidationError`; nothing sent), the rule of every adapter ("Update a proposal"), for a new target `GET …/repository/branches/{target}` (404: `ValidationError`), then `PUT …/merge_requests/{iid}` with the fields set: `state_event` (`close` when it is open, `reopen` when it is closed; nothing when it has the state asked), `target_branch`, `title`, `description`; a reopen with a new target is two `PUT`s (`reopen`, then `target_branch`). Nothing to change: no `PUT` (GitLab takes no empty update). 409 (another open merge request from the source branch), 400 and 422 are `ValidationError`. A project in a subgroup as for the other merge request calls |
 | `get_proposal_diff` | `GET …/merge_requests/{iid}/diffs`, all pages |
 | `list_proposal_commits` | `GET …/merge_requests/{iid}/commits`, reversed (newest last) |
 | `list_comments` | `GET …/merge_requests/{iid}/discussions`, all pages: the notes that are not `system` and not reviews; `path` and `line` from a note's `position` (`new_path`, `new_line`) |

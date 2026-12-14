@@ -983,73 +983,105 @@ def test_a_revoke_deletes_the_token_by_name_as_the_user() -> None:
 # -- update_proposal: PATCH /repos/{owner}/{repo}/pulls/{number} --------------------
 
 
-def _update_session(patch: FakeResponse, current: dict | None = None) -> FakeSession:
+def _update_session(
+    patch: FakeResponse,
+    current: dict | None = None,
+    branch: FakeResponse | None = None,
+) -> FakeSession:
     return FakeSession(
         [
             # Before "/pulls/7": the reviews path holds it too.
             ("GET", "/repos/alice/proj/pulls/7/reviews", FakeResponse(200, [])),
             ("GET", "/repos/alice/proj/pulls/7", FakeResponse(200, current or _PULL)),
+            (
+                "GET",
+                "/repos/alice/proj/branches/",
+                branch or FakeResponse(200, {"name": "next", "commit": {"id": "c"}}),
+            ),
             ("PATCH", "/repos/alice/proj/pulls/7", patch),
         ]
     )
 
 
-def test_update_proposal_patches_state_base_title_and_body() -> None:
-    patched = {**_PULL, "state": "closed", "base": {"ref": "next"}, "title": "T"}
+def _patches(session: FakeSession) -> list[dict]:
+    return [c["json"] for c in session.calls if c["method"] == "PATCH"]
+
+
+def test_update_proposal_retargets_an_open_pull_request_in_one_patch() -> None:
+    patched = {**_PULL, "base": {"ref": "next"}, "title": "T"}
     session = _update_session(FakeResponse(200, patched))
     proposal = _adapter(session).update_proposal(
-        repo_id="alice/proj",
-        number=7,
-        state="closed",
-        target_branch="next",
-        title="T",
-        body="",
+        repo_id="alice/proj", number=7, target_branch="next", title="T", body=""
     )
     assert (proposal.state, proposal.target_branch, proposal.title) == (
-        PROPOSAL_CLOSED,
+        PROPOSAL_OPEN,
         "next",
         "T",
     )
-    call = session.find("PATCH", "/pulls/7")
-    assert call is not None
-    assert call["json"] == {"state": "closed", "base": "next", "title": "T", "body": ""}
+    assert _patches(session) == [{"title": "T", "body": "", "base": "next"}]
+    # The target branch is read before anything is sent.
+    methods = [(c["method"], c["url"].split("/api/v1")[1]) for c in session.calls]
+    assert methods.index(("GET", "/repos/alice/proj/branches/next")) < methods.index(
+        ("PATCH", "/repos/alice/proj/pulls/7")
+    )
 
 
-def test_update_proposal_sends_only_the_fields_set() -> None:
-    session = _update_session(FakeResponse(200, _PULL))
+def test_update_proposal_closes_with_the_fields_set() -> None:
+    session = _update_session(FakeResponse(200, {**_PULL, "state": "closed"}))
     proposal = _adapter(session).update_proposal(
-        repo_id="alice/proj", number=7, state="open"
+        repo_id="alice/proj", number=7, state="closed", title="T"
     )
-    assert proposal.state == PROPOSAL_OPEN
-    call = session.find("PATCH", "/pulls/7")
-    assert call is not None
-    assert call["json"] == {"state": "open"}
+    assert proposal.state == PROPOSAL_CLOSED
+    assert _patches(session) == [{"state": "closed", "title": "T"}]
 
 
-def test_update_of_a_merged_pull_request_is_refused_before_the_patch() -> None:
+def test_a_reopen_with_a_new_target_reopens_then_retargets() -> None:
     session = _update_session(
-        FakeResponse(200, _PULL), current={**_PULL, "state": "closed", "merged": True}
+        FakeResponse(200, {**_PULL, "base": {"ref": "next"}}),
+        current={**_PULL, "state": "closed"},
     )
-    with pytest.raises(ProposalMergedError):
-        _adapter(session).update_proposal(repo_id="alice/proj", number=7, title="x")
-    assert session.find("PATCH", "/pulls/7") is None
+    proposal = _adapter(session).update_proposal(
+        repo_id="alice/proj", number=7, state="open", target_branch="next", body="b"
+    )
+    assert proposal.target_branch == "next"
+    assert _patches(session) == [{"state": "open", "body": "b"}, {"base": "next"}]
 
 
-def test_update_proposal_maps_a_missing_base_and_a_duplicate_to_validation() -> None:
-    missing = _update_session(
-        FakeResponse(
-            404, {"message": "new base 'gone' not exist"}, "new base 'gone' not exist"
-        )
+@pytest.mark.parametrize(
+    ("change", "current", "error"),
+    [
+        ({"state": "closed", "target_branch": "next"}, {}, ValidationError),
+        ({"target_branch": "next"}, {"state": "closed"}, ValidationError),
+        ({"target_branch": "feature"}, {}, ValidationError),
+        ({"title": "x"}, {"state": "closed", "merged": True}, ProposalMergedError),
+    ],
+    ids=["close-and-retarget", "retarget-closed", "own-source", "merged"],
+)
+def test_update_proposal_refusals_send_nothing(change, current, error) -> None:
+    session = _update_session(FakeResponse(200, _PULL), current={**_PULL, **current})
+    with pytest.raises(error):
+        _adapter(session).update_proposal(repo_id="alice/proj", number=7, **change)
+    assert _patches(session) == []
+
+
+def test_a_missing_target_branch_is_refused_before_the_patch() -> None:
+    session = _update_session(
+        FakeResponse(200, _PULL),
+        branch=FakeResponse(404, {"message": "branch not found"}, "branch not found"),
     )
     with pytest.raises(ValidationError):
-        _adapter(missing).update_proposal(
+        _adapter(session).update_proposal(
             repo_id="alice/proj", number=7, target_branch="gone"
         )
-    duplicate = _update_session(
+    assert _patches(session) == []
+
+
+def test_a_second_open_pull_request_is_a_validation_error() -> None:
+    session = _update_session(
         FakeResponse(409, {"message": "pull request already exists"}, "already exists")
     )
     with pytest.raises(ValidationError):
-        _adapter(duplicate).update_proposal(
+        _adapter(session).update_proposal(
             repo_id="alice/proj", number=7, target_branch="next"
         )
 

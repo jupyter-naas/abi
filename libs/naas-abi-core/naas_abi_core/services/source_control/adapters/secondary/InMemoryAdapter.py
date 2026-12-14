@@ -29,7 +29,6 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
-    ProposalMergedError,
     ProposalNotFoundError,
     Repo,
     RepoExistsError,
@@ -39,6 +38,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     SourceControlError,
     ValidationError,
     WorkflowRun,
+    proposal_update_steps,
 )
 
 # Forge review "event" verbs -> normalized review state.
@@ -501,14 +501,21 @@ class InMemoryAdapter(ISourceControlAdapter):
     ) -> Proposal:
         repo = self._repo(repo_id)
         record = self._proposal(repo_id, number)
-        if record["state"] == PROPOSAL_MERGED:
-            raise ProposalMergedError(f"{repo_id}#{number} is merged")
         if state not in (None, PROPOSAL_OPEN, PROPOSAL_CLOSED):
             raise ValidationError(f"Unknown proposal state: {state!r}")
+        # The rule of every adapter: merged, a target on a closed proposal, its
+        # own source as target (nothing changes then).
+        proposal_update_steps(
+            name=f"{repo_id}#{number}",
+            current=record["state"],
+            source_branch=record["source_branch"],
+            state=state,
+            target_branch=target_branch,
+        )
         target = record["target_branch"] if target_branch is None else target_branch
-        if target not in repo["branches"]:
+        if target_branch is not None and target_branch not in repo["branches"]:
             # As a forge does: a target must be a branch of the repository.
-            raise ValidationError(f"{repo_id} has no branch {target}")
+            raise ValidationError(f"{repo_id} has no branch {target_branch}")
         opened = record["state"] if state is None else state
         if opened == PROPOSAL_OPEN:
             if record["state"] != PROPOSAL_OPEN and (
@@ -534,8 +541,6 @@ class InMemoryAdapter(ISourceControlAdapter):
             else:
                 record["base_sha"] = record["head_sha"] = None
             record["state"] = opened
-        if record["state"] == PROPOSAL_CLOSED and target != record["target_branch"]:
-            record["base_sha"] = self._resolve(repo, target)
         record["target_branch"] = target
         if title is not None:
             record["title"] = title
