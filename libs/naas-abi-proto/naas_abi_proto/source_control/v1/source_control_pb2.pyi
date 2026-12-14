@@ -8,7 +8,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class Repo(_message.Message):
-    __slots__ = ("id", "name", "owner", "default_branch", "clone_url", "html_url", "description", "private", "empty", "updated_at")
+    __slots__ = ("id", "name", "owner", "default_branch", "clone_url", "html_url", "description", "private", "empty", "updated_at", "forge")
     ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     OWNER_FIELD_NUMBER: _ClassVar[int]
@@ -19,6 +19,7 @@ class Repo(_message.Message):
     PRIVATE_FIELD_NUMBER: _ClassVar[int]
     EMPTY_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    FORGE_FIELD_NUMBER: _ClassVar[int]
     id: str
     name: str
     owner: str
@@ -29,7 +30,8 @@ class Repo(_message.Message):
     private: bool
     empty: bool
     updated_at: str
-    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., owner: _Optional[str] = ..., default_branch: _Optional[str] = ..., clone_url: _Optional[str] = ..., html_url: _Optional[str] = ..., description: _Optional[str] = ..., private: bool = ..., empty: bool = ..., updated_at: _Optional[str] = ...) -> None: ...
+    forge: str
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., owner: _Optional[str] = ..., default_branch: _Optional[str] = ..., clone_url: _Optional[str] = ..., html_url: _Optional[str] = ..., description: _Optional[str] = ..., private: bool = ..., empty: bool = ..., updated_at: _Optional[str] = ..., forge: _Optional[str] = ...) -> None: ...
 
 class ContentEntry(_message.Message):
     __slots__ = ("name", "path", "type", "size")
@@ -310,18 +312,20 @@ class EnsureUserResponse(_message.Message):
     def __init__(self, user_id: _Optional[str] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
 class EnsureRepoRequest(_message.Message):
-    __slots__ = ("context", "owner", "name", "private", "auto_init")
+    __slots__ = ("context", "owner", "name", "private", "auto_init", "forge")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     OWNER_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     PRIVATE_FIELD_NUMBER: _ClassVar[int]
     AUTO_INIT_FIELD_NUMBER: _ClassVar[int]
+    FORGE_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     owner: str
     name: str
     private: bool
     auto_init: bool
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., owner: _Optional[str] = ..., name: _Optional[str] = ..., private: bool = ..., auto_init: bool = ...) -> None: ...
+    forge: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., owner: _Optional[str] = ..., name: _Optional[str] = ..., private: bool = ..., auto_init: bool = ..., forge: _Optional[str] = ...) -> None: ...
 
 class EnsureRepoResponse(_message.Message):
     __slots__ = ("repo", "error")
@@ -332,18 +336,20 @@ class EnsureRepoResponse(_message.Message):
     def __init__(self, repo: _Optional[_Union[Repo, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
 class CreateRepoRequest(_message.Message):
-    __slots__ = ("context", "owner", "name", "private", "auto_init")
+    __slots__ = ("context", "owner", "name", "private", "auto_init", "forge")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     OWNER_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     PRIVATE_FIELD_NUMBER: _ClassVar[int]
     AUTO_INIT_FIELD_NUMBER: _ClassVar[int]
+    FORGE_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     owner: str
     name: str
     private: bool
     auto_init: bool
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., owner: _Optional[str] = ..., name: _Optional[str] = ..., private: bool = ..., auto_init: bool = ...) -> None: ...
+    forge: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., owner: _Optional[str] = ..., name: _Optional[str] = ..., private: bool = ..., auto_init: bool = ..., forge: _Optional[str] = ...) -> None: ...
 
 class CreateRepoResponse(_message.Message):
     __slots__ = ("repo", "error")
@@ -354,10 +360,12 @@ class CreateRepoResponse(_message.Message):
     def __init__(self, repo: _Optional[_Union[Repo, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
 class ListReposRequest(_message.Message):
-    __slots__ = ("context",)
+    __slots__ = ("context", "forge")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    FORGE_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ...) -> None: ...
+    forge: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., forge: _Optional[str] = ...) -> None: ...
 
 class ListReposResponse(_message.Message):
     __slots__ = ("repos", "error")

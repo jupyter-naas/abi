@@ -15,6 +15,9 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
 )
 from naas_abi.apps.nexus.apps.api.app.core.config import SheetsTemplateSourceConfig
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import (
+    NoUserAccountsAdapter,
+)
 from naas_abi.apps.nexus.apps.api.app.services.sheets.adapters.primary import (
     sheets__primary_adapter__FastAPI as slides_api,
 )
@@ -1331,3 +1334,42 @@ def test_a_workbooks_changes_are_the_workspaces_activity(monkeypatch, workspace_
         ("ws-test", "created", "sheets", "budget", "Budget"),
         ("ws-test", "updated", "sheets", "budget", "Archived"),
     ]
+
+
+def test_a_forge_without_user_accounts_serves_sheets(monkeypatch) -> None:
+    """A forge without user accounts (a GitHub App, a GitLab bot) has no account
+    to make for the author: the routes write as before, and the runtime is not
+    ready, with a reason, where it was a server error."""
+    sc = SourceControlService(NoUserAccountsAdapter())
+    client = _slides_client(monkeypatch, sc)
+    coding = _FakeLocalCoding()
+    monkeypatch.setattr(slides_api, "_get_coding_environment", lambda _r: coding)
+    monkeypatch.setattr(slides_api.time, "sleep", lambda *_: None)
+    base = "/sheets/projects/bot-forge"
+    workspace = {"workspace_id": "ws-test"}
+
+    created = client.post(
+        "/sheets/projects",
+        json={**workspace, "title": "Bot forge", "slug": "bot-forge"},
+    )
+    assert created.status_code == 200, created.text
+    renamed = client.patch(base, json={**workspace, "title": "Renamed"})
+    assert renamed.status_code == 200, renamed.text
+    current = client.get(f"{base}/workbook", params=workspace)
+    assert current.status_code == 200, current.text
+    saved = client.put(f"{base}/workbook", json={**workspace, "html": current.json()["html"]})
+    assert saved.status_code == 200, saved.text
+    inserted = client.post(
+        f"{base}/sheets/insert", json={**workspace, "after_index": 0, "title": "More"}
+    )
+    assert inserted.status_code == 200, inserted.text
+    applied = client.post(
+        f"{base}/apply-template", json={**workspace, "template_id": "grid-light-v1"}
+    )
+    assert applied.status_code == 200, applied.text
+
+    runtime = client.post(f"{base}/runtime", params=workspace)
+    assert runtime.status_code == 200, runtime.text
+    assert runtime.json()["ensured"] is False
+    assert "no user accounts" in runtime.json()["detail"]
+    assert coding.provisioned == []

@@ -34,23 +34,43 @@ class SourceControlService(ServiceProxy):
         return await self._request("mint_git_token", user_id=user_id)
 
     async def ensure_repo(
-        self, *, owner: str, name: str, private: bool = True, auto_init: bool = True
+        self,
+        *,
+        owner: str,
+        name: str,
+        private: bool = True,
+        auto_init: bool = True,
+        forge: str | None = None,
     ) -> Repo:
         return await self._request(
-            "ensure_repo", owner=owner, name=name, private=private, auto_init=auto_init
+            "ensure_repo",
+            owner=owner,
+            name=name,
+            private=private,
+            auto_init=auto_init,
+            forge=forge,
         )
 
     async def create_repo(
-        self, *, owner: str, name: str, private: bool = True, auto_init: bool = True
+        self,
+        *,
+        owner: str,
+        name: str,
+        private: bool = True,
+        auto_init: bool = True,
+        forge: str | None = None,
     ) -> Repo:
         return await self._request(
-            "create_repo", owner=owner, name=name, private=private, auto_init=auto_init
+            "create_repo",
+            owner=owner,
+            name=name,
+            private=private,
+            auto_init=auto_init,
+            forge=forge,
         )
 
-    async def list_repos(self) -> list[Repo]:
-        return await self._request(
-            "list_repos",
-        )
+    async def list_repos(self, *, forge: str | None = None) -> list[Repo]:
+        return await self._request("list_repos", forge=forge)
 
     async def delete_repo(self, *, repo_id: str) -> None:
         return await self._request("delete_repo", repo_id=repo_id)

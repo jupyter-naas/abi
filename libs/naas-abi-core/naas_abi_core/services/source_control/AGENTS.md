@@ -7,9 +7,9 @@ Manage repositories, files, branches, proposals, reviews, and checks through int
 ## Files
 
 - `SourceControlPorts.py`: port, value types, and domain errors.
-- `SourceControlService.py`: service orchestration and event publication.
+- `SourceControlService.py`: service orchestration, routing to forges and event publication.
 - `SourceControlFactory.py`: composition helpers.
-- `names.py`: what a repository segment, file path, ref, commit and username may be.
+- `names.py`: what a repository id (with its forge), file path, ref, commit and username may be.
 - `adapters/primary/`: NATS RPC server.
 - `adapters/secondary/`: local/provider implementations and NATS RPC client.
 - `tests/`: generic adapter contract tests.
@@ -72,6 +72,73 @@ branch was modified" to `ProposalHeadChangedError`.
 `SourceControlService(adapter)` authorizes each operation (below), delegates to the port and publishes domain events.
 See its public methods for orchestration beyond the adapter contract.
 
+## Several forges
+
+One engine can serve several forges at once: its **default forge** (the
+adapter given first) and **named forges** (outside forges such as GitHub or
+GitLab): `SourceControlService(adapter, forges={"github": github_adapter})`.
+
+- **Repository ids.** A repository of a named forge is `<forge>:<owner>/<name>`
+  (`github:acme/app`); a repository of the default forge stays `<owner>/<name>`.
+  The full id is the id everywhere outside the adapter: requests, IAM names,
+  events and the NATS `repo_id` fields. The service removes the forge and
+  calls that forge's adapter with `<owner>/<name>`, so an adapter never sees a
+  forge. A forge name is 1 to 32 lowercase letters, digits and `-`, and starts
+  with a letter (`names.forge_ok`). An id with a forge the engine does not
+  have is not found (`RepoNotFoundError`), as a repository that does not exist.
+  `names.split_repo_id`, `names.join_repo_id` and `names.full_repo_id(repo)`
+  make and read full ids.
+- **`Repo.forge`** is the forge's name, empty for the default forge.
+- **New repositories.** `ensure_repo` and `create_repo` take `forge=` (none:
+  the default forge); a forge the engine does not have is `ValidationError`.
+- **Users stay on the default forge.** `ensure_user`, `find_user` and the git
+  tokens of users (`mint_git_token`, `mint_revocable_git_token`,
+  `revoke_git_token`) go to the default forge only. Repository tokens
+  (`mint_repo_token`) go to the repository's forge.
+- **Lists.** `list_repos(forge=None)` lists the default forge; `forge="github"`
+  lists that forge; `forge="*"` (`ALL_FORGES`) lists all of them, and raises
+  when one fails. The IAM listers of the service (placements of what exists)
+  list all forges and leave out a named forge that fails, with a warning.
+- **`service.adapter`** stays the default forge's adapter; `service.forges` is
+  the named forges, read-only.
+- **Configuration.** `source_control_adapter` is the default forge; the
+  optional `forges:` map names the others, each with its `adapter` and
+  `config`, as `source_control_adapter`:
+
+  ```yaml
+  source_control:
+    source_control_adapter:
+      adapter: "forgejo"
+      config: { ... }
+    forges:
+      github:
+        adapter: "github"
+        config: { ... }
+      gitlab:
+        adapter: "gitlab"
+        config: { ... }
+  ```
+
+  A wrong forge is a configuration error that names it
+  (`services.source_control.forges.<name>`). The local storage of the engine
+  names the storage of each forge (`forge <name>: ...`).
+- **A NATS facade forwards forges.** An engine whose default adapter is
+  `nats_rpc` sends the full id and the forge unchanged to the engine it calls,
+  which routes them: its `forges:` must be empty (a configuration error
+  otherwise), and a named forge is never `nats_rpc`. The client says so with
+  `forwards_forges = True`.
+- **Subgroups.** An adapter whose forge nests owners says so with
+  `nested_owners = True` (GitLab only, see "GitLab adapter"). On such a forge
+  an owner can have up to 20 segments (`gitlab:group/sub/app`,
+  `names.repo_id_ok(repo_id, nested=True)`). On any other forge a nested owner
+  is not found (an id) or `ValidationError` (`ensure_repo`, `create_repo`).
+  Nexus opens `<owner>/<name>` ids only: with a GitLab default forge, its
+  repository lists leave out projects in subgroups (`repo_access.nexus_repos`).
+- Tests: `tests/source_control_forges_test.py` (the landing scenario on a
+  named forge, routing, lists, IAM, a NATS facade), the live GitHub and GitLab
+  tests (a named-forge class each), and
+  `adapters/secondary/SourceControlSecondaryAdapterNATSClient_broker_test.py`.
+
 ## Authorization
 
 Every operation is checked inside `SourceControlService` (`iam_catalog.py`)
@@ -92,8 +159,10 @@ Actions by resource (the NATS subject is the operation under
 
 - **Resources.** `repo/<owner>%2F<name>` is a placed container (the service's id,
   never a Nexus value); its branches `branch/<repo>/<name>` and proposals
-  `proposal/<repo>/<number>` take its placement. `forge_user/<principal id>` is
-  personal.
+  `proposal/<repo>/<number>` take its placement. A repository of a named forge
+  is named by its full id: `repo/<forge>%3A<owner>%2F<name>`
+  (`repo/github%3Aacme%2Fapp`), so a placement covers one forge only.
+  `forge_user/<principal id>` is personal.
 - **The principal is the call's**, never a request field: the call's user, or the
   actor when the call is on behalf of no one. `ensure_user` binds the forge user to
   it (`ISourceControlAdapter.find_user`, persisted by Forgejo in the user's local
@@ -131,6 +200,19 @@ Actions by resource (the NATS subject is the operation under
   letter case) and places nothing then, so a caller that places or grants access
   to what it gets back knows it created it. A repository's owner and name are
   plain segments (letters, digits, `.`, `_`, `-`); any other id is not found.
+- **An outside repository in a workspace.** A repository of a named forge that
+  exists already is placed on the platform when the service first sees it, so
+  no workspace holds it. A platform admin gives it to a workspace with
+  `iam:PutPlacement`, two placements of service `source_control` in the
+  workspace's container:
+  1. the canonical name of the repository: its lowercase full id, encoded as
+     one segment (`ServiceGuard.canonical_id("repo", "github:acme/app")`,
+     `github%3Aacme%2Fapp`);
+  2. the same name with `/*` (`github%3Aacme%2Fapp/*`), for its branches and
+     proposals.
+
+  The workspace's roles then reach it as any repository placed there. A member
+  cannot place it.
 - **`add_collaborator` is `AddCollaborator`, an admin action.** Nexus grants a member
   write on a workspace repository after its own check, as `api`
   (`apps/nexus/.../coding_environment/repo_access.py`): only when the repository is
@@ -138,13 +220,14 @@ Actions by resource (the NATS subject is the operation under
   caller's role there is member or above, and IAM allows `source_control:UpsertFile`
   for them. Another workspace's repository answers as a missing one.
 - Lists (`list_repos`, `list_branches`, `list_proposals`) keep the items the caller
-  may list; branch and proposal lists first need the repository to be visible.
+  may list, by the full id; branch and proposal lists first need the repository
+  to be visible.
 - **`mint_repo_token` and `revoke_repo_token` are `MintRepoToken`, a write
   action on the repository as placed**: a token gives git write on it. The
   service checks `permission` (`read` or `write`), `ttl_seconds` (60 to
   86,400) and the token to revoke (`ValidationError`, without the token's
-  value) before IAM; a repository id that is not `<owner>/<name>` is not found,
-  as for every operation.
+  value) before IAM; a repository id that is not `[<forge>:]<owner>/<name>` is
+  not found, as for every operation.
 - Wire codes `PERMISSION_DENIED` and `NOT_FOUND`; an invisible repository, branch
   or proposal is `REPO_NOT_FOUND`, `BRANCH_NOT_FOUND`, `PROPOSAL_NOT_FOUND`.
 - Audit events go through `EventService.emit`.
@@ -352,8 +435,13 @@ source_control:
   `SourceControlConfigurationError` with the fields and their problems only,
   not a pydantic error, whose text holds the input.
 - **Repository ids.** `owner/name` is the project's path, sent URL-encoded as
-  one segment (`/projects/owner%2Fname`). Projects in subgroups are out of
-  reach for now (the routing task adds them).
+  one segment (`/projects/owner%2Fname`).
+- **Subgroups.** The adapter says `nested_owners = True`: the owner of a project
+  in a subgroup is the subgroup's full path, up to 20 segments
+  (`group/sub/name`, sent as `/projects/group%2Fsub%2Fname`). `create_repo`
+  looks up the subgroup's namespace (`GET /namespaces/group%2Fsub`), and
+  returns `owner="group/sub"`. With `group` set, the group and its subgroups
+  are allowed (any letter case), nothing else.
 - **Errors (all methods).** 404 is the not-found error of what was asked
   (`RepoNotFoundError` when GitLab says "Project Not Found",
   `BranchNotFoundError`, `ProposalNotFoundError`). A missing file, tree or
@@ -374,8 +462,8 @@ source_control:
 |---|---|
 | `ensure_user`, `find_user`, `mint_git_token`, `mint_revocable_git_token`, `revoke_git_token` | `NotImplementedError`: ABI does not manage GitLab accounts; the adapter acts as one bot |
 | `ensure_repo` | `GET /projects/{id}`; when it is missing, `create_repo` |
-| `create_repo` | With `group` set, an `owner` other than it is `ValidationError`. `GET /namespaces/{owner}`, then `POST /projects` (`namespace_id`, `path`, `name`, `visibility`, `initialize_with_readme`). "has already been taken" (any letter case) is `RepoExistsError` |
-| `list_repos` | `group` set: `GET /groups/{group}/projects?include_subgroups=false`; else `GET /projects?membership=true&min_access_level=30`. All pages (`X-Next-Page`), at most 1,000. A project in a subgroup (`a/b/c`) is left out: it has no `owner/name` id |
+| `create_repo` | With `group` set, an `owner` other than it or one of its subgroups is `ValidationError`. `GET /namespaces/{owner}`, then `POST /projects` (`namespace_id`, `path`, `name`, `visibility`, `initialize_with_readme`). "has already been taken" (any letter case) is `RepoExistsError` |
+| `list_repos` | `group` set: `GET /groups/{group}/projects?include_subgroups=true`; else `GET /projects?membership=true&min_access_level=30`. All pages (`X-Next-Page`), at most 1,000. A project in a subgroup (`a/b/c`) has the subgroup as its owner (`a/b`); a path deeper than 20 owner segments is left out |
 | `delete_repo` | `DELETE /projects/{id}` |
 | `add_collaborator` | `GET /users?username=`, then `POST /projects/{id}/members` (read 20, write 30, admin 40); 409 (a member already): `PUT /projects/{id}/members/{user_id}` |
 | `list_contents` | `GET /projects/{id}/repository/tree?path=&ref=`, all pages |
@@ -509,6 +597,12 @@ the caller (`MintRepoTokenResponse.repo_token`) and in the revoke request; no
 log or error records it (the engine's log sink has no `diagnose`).
 `adapters/secondary/SourceControlSecondaryAdapterNATSClient_broker_test.py` runs the
 admin operations against a local `nats-server` (no Docker).
+
+Full ids cross NATS in the `repo_id` fields. `Repo.forge` (field 11),
+`EnsureRepoRequest.forge` and `CreateRepoRequest.forge` (field 6) and
+`ListReposRequest.forge` (field 2) carry the forge; empty is the default
+forge. A primary that wraps a bare adapter (no service) has the default forge
+only: a named forge is `VALIDATION_ERROR`, and `*` lists that adapter.
 
 Every primary runs its domain call as the verified caller: it authenticates the
 request with `nats_rpc.authenticate_request` (built on `engine/nats_identity.py`,

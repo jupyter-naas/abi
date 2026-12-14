@@ -118,6 +118,20 @@ def kernel_services(
     return environments, repos
 
 
+class NoUserAccountsAdapter(SourceControlInMemoryAdapter):
+    """An in-memory forge without user accounts, as a GitHub App or a GitLab
+    bot: it writes with its own credentials and has no account per user."""
+
+    def ensure_user(self, **_: object) -> str:
+        raise NotImplementedError("ensure_user is not supported: no user accounts")
+
+    def find_user(self, **_: object) -> str | None:
+        raise NotImplementedError("find_user is not supported: no user accounts")
+
+    def mint_git_token(self, **_: object) -> str:
+        raise NotImplementedError("mint_git_token is not supported: no user accounts")
+
+
 def place_repo(
     nexus: NexusIam,
     repos: SourceControlService,

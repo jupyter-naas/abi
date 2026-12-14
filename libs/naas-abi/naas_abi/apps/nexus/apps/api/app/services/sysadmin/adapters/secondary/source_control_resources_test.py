@@ -94,6 +94,18 @@ def test_root_lists_owners_then_repositories(local):
     assert repos[1].attributes["default_branch"] == "main"
 
 
+def test_a_project_in_a_subgroup_is_not_listed():
+    """A GitLab default forge lists projects in subgroups (``owner="grp/sub"``):
+    the System app cannot open them, so it does not list them."""
+    service = _seed(SourceControlService(InMemoryAdapter()), nested=False)
+    service.adapter.ensure_repo(owner="grp/sub", name="proj")
+    resources = SourceControlResources(service)
+
+    owners = run(resources.list("")).entries
+
+    assert [e.id for e in owners] == ["acme"]
+
+
 def test_writes_are_commits_naming_the_system_app(local):
     resources = SourceControlResources(local)
 

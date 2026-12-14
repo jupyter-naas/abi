@@ -43,7 +43,9 @@ from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal, ge
 from naas_abi.apps.nexus.apps.api.app.models import CodingEnvironmentModel
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment import agent_credentials
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
+    ensure_author,
     ensure_shared_repo,
+    user_git_token,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
@@ -1557,7 +1559,8 @@ async def create_project(
     def _create() -> ProjectResponse:
         # Authorship only: Nexus writes via the service token. Do not grant the
         # Forgejo user repo-wide write as a stand-in for per-document authorization.
-        sc.ensure_user(
+        ensure_author(
+            sc,
             external_id=current_user.id,
             email=author_email,
             username=username,
@@ -1716,7 +1719,8 @@ def _write_project_display_title(
     meta["workspace_id"] = workspace_id
     meta["slug"] = meta.get("slug") or slug
     meta["updated_at"] = datetime.now(UTC).isoformat()
-    sc.ensure_user(
+    ensure_author(
+        sc,
         external_id=current_user.id,
         email=author_email,
         username=username,
@@ -1781,7 +1785,8 @@ async def update_project(
         meta["workspace_id"] = body.workspace_id
         meta["slug"] = meta.get("slug") or slug
         meta["updated_at"] = datetime.now(UTC).isoformat()
-        sc.ensure_user(
+        ensure_author(
+            sc,
             external_id=current_user.id,
             email=author_email,
             username=username,
@@ -1983,7 +1988,8 @@ async def put_document(
         )
         if paths is None:
             raise RepoNotFoundError(f"sections project {slug}")
-        sc.ensure_user(
+        ensure_author(
+            sc,
             external_id=current_user.id,
             email=author_email,
             username=username,
@@ -2085,7 +2091,8 @@ def _save_live_document_html(
     from naas_abi.tools.documents_commands import normalize_document_flow
 
     html = normalize_document_flow(html)
-    sc.ensure_user(
+    ensure_author(
+        sc,
         external_id=current_user.id,
         email=author_email,
         username=username,
@@ -2174,7 +2181,8 @@ async def apply_template(
         )
         if paths is None:
             raise RepoNotFoundError(f"sections project {slug}")
-        sc.ensure_user(
+        ensure_author(
+            sc,
             external_id=current_user.id,
             email=author_email,
             username=username,
@@ -2630,12 +2638,13 @@ async def _ensure_runtime_impl(
     username = _forge_username(current_user.name or "", author_email)
 
     def _prepare() -> tuple[str, str | None, dict[str, str]]:
-        sc.ensure_user(
+        ensure_author(
+            sc,
             external_id=current_user.id,
             email=author_email,
             username=username,
         )
-        token = sc.mint_git_token(user_id=username)
+        token = user_git_token(sc, username=username)
         repo_url = _git_clone_url(sc, repo_id, username=username, token=token)
         ws_secret = secrets.token_hex(16)
         ws_base = expected_base

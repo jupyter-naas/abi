@@ -1,7 +1,8 @@
 """The ``source_control`` action catalog.
 
 A repository is a placed container: ``repo/<owner>%2F<name>``, by the
-service's own id, with its branches (``branch/<repo>/<name>``) and proposals
+service's own id (``repo/<forge>%3A<owner>%2F<name>`` on a named forge), with
+its branches (``branch/<repo>/<name>``) and proposals
 (``proposal/<repo>/<number>``) inside it. A forge user is personal. The user an
 operation concerns is the call's user, never ``request.user_id``.
 """
@@ -43,7 +44,10 @@ CATALOG = ActionCatalog(
             id="opaque",
             placement="placed",
             id_prefix=True,
-            description="A repository, by its id <owner>/<name>.",
+            description=(
+                "A repository, by its id: <owner>/<name> on the default forge, "
+                "<forge>:<owner>/<name> on a named forge."
+            ),
         ),
         ResourceType("branch", id="path", placement="placed"),
         ResourceType("proposal", id="path", placement="placed"),

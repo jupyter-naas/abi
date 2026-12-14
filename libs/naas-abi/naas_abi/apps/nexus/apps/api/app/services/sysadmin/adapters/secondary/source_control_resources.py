@@ -13,6 +13,9 @@ import asyncio
 from collections.abc import Callable
 from typing import Any, TypeVar
 
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
+    nexus_repos,
+)
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.port import SourceUnavailable
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     Action,
@@ -101,7 +104,7 @@ class SourceControlResources:
     # --- sync helpers, run in a worker thread -------------------------------------------
 
     def _repos(self) -> list[Repo]:
-        return list(self._sc.list_repos())
+        return nexus_repos(self._sc.list_repos())
 
     def _repo(self, owner: str, name: str, resource_id: str) -> Repo:
         for repo in self._repos():

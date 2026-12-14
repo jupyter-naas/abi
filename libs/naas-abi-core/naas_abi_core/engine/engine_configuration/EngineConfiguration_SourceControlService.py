@@ -1,4 +1,4 @@
-from typing import Literal, TypeVar
+from typing import Any, Literal, TypeVar
 
 from naas_abi_core.engine.engine_configuration.EngineConfiguration_GenericLoader import (
     GenericLoader,
@@ -8,6 +8,7 @@ from naas_abi_core.engine.engine_configuration.utils.PydanticModelValidator impo
     pydantic_model_validator,
 )
 from naas_abi_core.engine.nats_credentials import rpc_client
+from naas_abi_core.services.source_control.names import forge_ok
 from naas_abi_core.services.source_control.SourceControlPorts import (
     ISourceControlAdapter,
 )
@@ -153,8 +154,17 @@ class SourceControlConfigurationError(Exception):
 _Model = TypeVar("_Model", bound=BaseModel)
 
 
+# Where an adapter configuration sits under services.source_control, for its
+# errors: the default forge's, or ``forges.<name>`` (the validation context's
+# "place").
+_DEFAULT_PLACE = "source_control_adapter"
+
+
 def _adapter_configuration(
-    adapter: str, model: type[_Model], config: dict | None
+    adapter: str,
+    model: type[_Model],
+    config: dict | None,
+    place: str = _DEFAULT_PLACE,
 ) -> _Model:
     try:
         return model.model_validate(config or {})
@@ -165,23 +175,23 @@ def _adapter_configuration(
         )
         raise SourceControlConfigurationError(
             "Invalid configuration for services.source_control."
-            f"source_control_adapter '{adapter}' adapter: {problems}"
+            f"{place} '{adapter}' adapter: {problems}"
         ) from None
 
 
 def _github_configuration(
-    config: dict | None,
+    config: dict | None, place: str = _DEFAULT_PLACE
 ) -> SourceControlAdapterGitHubConfiguration:
     return _adapter_configuration(
-        "github", SourceControlAdapterGitHubConfiguration, config
+        "github", SourceControlAdapterGitHubConfiguration, config, place
     )
 
 
 def _gitlab_configuration(
-    config: dict | None,
+    config: dict | None, place: str = _DEFAULT_PLACE
 ) -> SourceControlAdapterGitLabConfiguration:
     return _adapter_configuration(
-        "gitlab", SourceControlAdapterGitLabConfiguration, config
+        "gitlab", SourceControlAdapterGitLabConfiguration, config, place
     )
 
 
@@ -223,43 +233,38 @@ class SourceControlAdapterConfiguration(GenericLoader):
     config: dict | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
-    def validate_adapter(self) -> "SourceControlAdapterConfiguration":
+    def validate_adapter(
+        self, info: ValidationInfo
+    ) -> "SourceControlAdapterConfiguration":
         if self.adapter != "custom":
             assert self.config is not None, (
                 "config is required if adapter is not custom"
             )
+        place = (info.context or {}).get("place", _DEFAULT_PLACE)
+        message = (
+            f"Invalid configuration for services.source_control.{place} "
+            f"'{self.adapter}' adapter"
+        )
 
         if self.adapter == "forgejo":
             pydantic_model_validator(
-                SourceControlAdapterForgejoConfiguration,
-                self.config,
-                "Invalid configuration for services.source_control."
-                "source_control_adapter 'forgejo' adapter",
+                SourceControlAdapterForgejoConfiguration, self.config, message
             )
         elif self.adapter == "github":
-            _github_configuration(self.config)
+            _github_configuration(self.config, place)
         elif self.adapter == "gitlab":
-            _gitlab_configuration(self.config)
+            _gitlab_configuration(self.config, place)
         elif self.adapter == "in_memory":
             pydantic_model_validator(
-                SourceControlAdapterInMemoryConfiguration,
-                self.config or {},
-                "Invalid configuration for services.source_control."
-                "source_control_adapter 'in_memory' adapter",
+                SourceControlAdapterInMemoryConfiguration, self.config or {}, message
             )
         elif self.adapter == "local_git":
             pydantic_model_validator(
-                SourceControlAdapterLocalGitConfiguration,
-                self.config,
-                "Invalid configuration for services.source_control."
-                "source_control_adapter 'local_git' adapter",
+                SourceControlAdapterLocalGitConfiguration, self.config, message
             )
         elif self.adapter == "nats_rpc":
             pydantic_model_validator(
-                SourceControlAdapterNATSConfiguration,
-                self.config,
-                "Invalid configuration for services.source_control."
-                "source_control_adapter 'nats_rpc' adapter",
+                SourceControlAdapterNATSConfiguration, self.config, message
             )
 
         return self
@@ -324,7 +329,92 @@ class SourceControlAdapterConfiguration(GenericLoader):
 
 
 class SourceControlServiceConfiguration(BaseModel):
+    """The source control service: its default forge, and named forges.
+
+    services:
+      source_control:
+        source_control_adapter: {adapter: forgejo, config: {...}}  # the default forge
+        forges:                                                    # optional
+          github: {adapter: github, config: {...}}
+          gitlab: {adapter: gitlab, config: {...}}
+
+    A repository id names its forge: ``github:acme/app`` is on the forge
+    ``github``, a bare ``acme/app`` on the default forge, which has no name. A
+    forge's name has 1 to 32 lowercase letters, digits and ``-``, and starts
+    with a letter. Each forge has the shape of ``source_control_adapter``.
+
+    An engine whose default adapter is ``nats_rpc`` calls another engine's
+    service, which routes the ids: it has no ``forges:``. A named forge is not
+    ``nats_rpc`` either.
+    """
+
     source_control_adapter: SourceControlAdapterConfiguration
+    forges: dict[str, SourceControlAdapterConfiguration] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _load_forges(cls, data: Any) -> Any:
+        """Each named forge, checked with its place in its errors
+        (``forges.<name>``)."""
+        if not isinstance(data, dict) or "forges" not in data:
+            return data
+        forges = data["forges"]
+        if forges is None:
+            return {**data, "forges": {}}
+        if not isinstance(forges, dict):
+            raise SourceControlConfigurationError(
+                "services.source_control.forges is a map of forge names to "
+                "adapters ({adapter: ..., config: ...})"
+            )
+        loaded: dict[str, SourceControlAdapterConfiguration] = {}
+        for name, entry in forges.items():
+            if not forge_ok(name):
+                raise SourceControlConfigurationError(
+                    f"Invalid forge name {name!r} in services.source_control."
+                    "forges: 1 to 32 lowercase letters, digits and '-', "
+                    "starting with a letter"
+                )
+            loaded[name] = (
+                entry
+                if isinstance(entry, SourceControlAdapterConfiguration)
+                else SourceControlAdapterConfiguration.model_validate(
+                    entry, context={"place": f"forges.{name}"}
+                )
+            )
+        return {**data, "forges": loaded}
+
+    @model_validator(mode="after")
+    def _a_facade_has_no_forges(self) -> "SourceControlServiceConfiguration":
+        if self.forges and self.source_control_adapter.adapter == "nats_rpc":
+            raise SourceControlConfigurationError(
+                "services.source_control.forges must be empty when "
+                "source_control_adapter is 'nats_rpc': the engine it calls "
+                "has the forges and routes the repository ids"
+            )
+        for name, entry in self.forges.items():
+            if entry.adapter == "nats_rpc":
+                raise SourceControlConfigurationError(
+                    f"services.source_control.forges.{name} cannot be "
+                    "'nats_rpc': a named forge is an adapter of this engine"
+                )
+        return self
 
     def load(self) -> SourceControlService:
-        return SourceControlService(adapter=self.source_control_adapter.load())
+        return SourceControlService(
+            adapter=self.source_control_adapter.load(),
+            forges={name: entry.load() for name, entry in self.forges.items()},
+        )
+
+    def local_storage(self) -> str | None:
+        """Where each forge's repositories live on this host, if any
+        (single-serving-engine ADR): the default forge's, then each named
+        forge's, by its name."""
+        reasons = []
+        default = self.source_control_adapter.local_storage()
+        if default:
+            reasons.append(default)
+        for name, entry in self.forges.items():
+            reason = entry.local_storage()
+            if reason:
+                reasons.append(f"forge {name}: {reason}")
+        return "; ".join(reasons) or None

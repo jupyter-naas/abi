@@ -266,6 +266,8 @@ class ServicesConfiguration(BaseModel):
     def _local_storage(self, name: str) -> str | None:
         if name == "iam":
             return self.iam.local_storage()
+        if name == "source_control":
+            return self.source_control.local_storage()
         if name == "secret":
             reasons = [a.local_storage() for a in self.secret.secret_adapters]
             return "; ".join(r for r in reasons if r) or None
@@ -310,7 +312,6 @@ class ServicesConfiguration(BaseModel):
             "event": self.event.event_adapter,
             "kv": self.kv.kv_adapter,
             "object_storage": self.object_storage.object_storage_adapter,
-            "source_control": self.source_control.source_control_adapter,
             "triple_store": self.triple_store.triple_store_adapter,
             "vector_store": self.vector_store.vector_store_adapter,
         }
