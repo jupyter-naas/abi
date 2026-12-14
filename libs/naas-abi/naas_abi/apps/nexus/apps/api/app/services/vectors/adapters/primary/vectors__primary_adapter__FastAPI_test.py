@@ -16,7 +16,10 @@ conversations are personal, so only their owner (and the platform admin) sees th
 
 from __future__ import annotations
 
+import asyncio
 import sys
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from types import SimpleNamespace
 
 import numpy as np
@@ -24,6 +27,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import get_current_user_required
+from naas_abi.apps.nexus.apps.api.app.core import database
+from naas_abi.apps.nexus.apps.api.app.models import ConversationModel
 from naas_abi.apps.nexus.apps.api.app.services.iam.bootstrap import shared_repo_grants
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
@@ -54,12 +59,15 @@ from naas_abi_core.services.vector_store.adapters.QdrantInMemoryAdapter import (
 )
 from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreService
 from qdrant_client.models import PointStruct
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 WS = "ws-1"
 # The conversation index of member's conversation, and one whose conversation is gone.
 INDEX = "chat_conv-a"
 ORPHAN = "chat_gone"
 CONVERSATIONS = {"conv-a": "member"}
+# How access.py reads the owners of conversations (the world fixture replaces it).
+READ_OWNERS = access._conversation_owners
 OTHER = "ws-2"
 SHARED = ("shared", "secret")
 # What a text embeds to, as the collection's model would (``hash-v1`` here).
@@ -195,6 +203,36 @@ def world(monkeypatch):
                 nexus.iam.put_placement("vector_store", name, container)
                 nexus.iam.put_placement("vector_store", f"{name}/*", container)
         yield SimpleNamespace(nexus=nexus, store=store, ws1=ws1)
+
+
+def nexus_db(tmp_path) -> Callable[[], AbstractAsyncContextManager[AsyncSession]]:
+    """A Nexus database (a SQLite file) with the conversations of ``CONVERSATIONS``: a
+    factory of sessions, each on an engine of the loop it is opened on."""
+    url = f"sqlite+aiosqlite:///{tmp_path / 'nexus.db'}"
+
+    @asynccontextmanager
+    async def session() -> AsyncIterator[AsyncSession]:
+        engine = create_async_engine(url)
+        try:
+            async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+                yield db
+        finally:
+            await engine.dispose()
+
+    async def seed() -> None:
+        engine = create_async_engine(url)
+        async with engine.begin() as conn:
+            await conn.run_sync(ConversationModel.__table__.create)
+        await engine.dispose()
+        async with session() as db:
+            db.add_all(
+                ConversationModel(id=conversation, workspace_id=WS, user_id=owner, title="T")
+                for conversation, owner in CONVERSATIONS.items()
+            )
+            await db.commit()
+
+    asyncio.run(seed())
+    return session
 
 
 def _http(world, user: str) -> TestClient:
@@ -944,6 +982,45 @@ def test_a_workspace_does_not_create_a_collection_with_a_conversation_index_name
         "/vectors/",
         params={"workspace_id": WS},
         json={"name": "chat_mine", "embedding_model": "hash-v1"},
+    )
+    assert answer.status_code == 400, answer.text
+    assert answer.json()["detail"] == access.CONVERSATION_INDEX
+    with as_service_account("engine"):
+        assert "chat_mine" not in world.store.list_collections()
+
+
+def test_the_routes_read_conversation_owners_on_the_api_s_pool(
+    world, monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setattr(access, "_conversation_owners", READ_OWNERS)
+    monkeypatch.setattr(database, "AsyncSessionLocal", nexus_db(tmp_path))
+    member = _http(world, "member")
+    assert set(_listed(member, WS)) == {"kb_one", "shared", INDEX}
+    assert member.get(f"/vectors/{INDEX}", params={"workspace_id": WS}).status_code == 200
+    assert INDEX not in _listed(_http(world, "owner"), WS)
+
+
+def test_a_collection_named_chat_alone_is_the_platform_admin_s(world) -> None:
+    """``chat_`` names no conversation: an index without one, as ``chat_gone`` is."""
+    with as_service_account("engine"):
+        world.store.ensure_collection("chat_", 3)
+    with as_service_account("api"):
+        for path in ("chat_", "chat_/*"):
+            world.nexus.iam.put_placement("vector_store", path, world.ws1)
+    for user in ("owner", "admin", "member", "viewer"):
+        http = _http(world, user)
+        assert "chat_" not in _listed(http, WS), user
+        assert http.get("/vectors/chat_", params={"workspace_id": WS}).status_code == 403
+    root = _http(world, "root")
+    assert "chat_" in _listed(root, WS)
+    assert root.get("/vectors/chat_", params={"workspace_id": WS}).status_code == 200
+
+
+def test_platform_settings_does_not_create_a_collection_with_a_conversation_index_name(
+    world,
+) -> None:
+    answer = _platform(world, "root").post(
+        "/vectors/admin/collections", json={"name": "chat_mine", "dimension": 3}
     )
     assert answer.status_code == 400, answer.text
     assert answer.json()["detail"] == access.CONVERSATION_INDEX

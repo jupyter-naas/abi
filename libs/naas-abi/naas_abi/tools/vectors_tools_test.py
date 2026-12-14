@@ -16,6 +16,7 @@ import pytest
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
 
 from naas_abi.agents.feature.context import nexus_feature_context
+from naas_abi.apps.nexus.apps.api.app.core import database
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.vectors import access
@@ -25,9 +26,11 @@ from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.primary.vectors_
     INDEX,
     ORPHAN,
     OTHER,
+    READ_OWNERS,
     REGISTRY,
     WS,
     _embed,
+    nexus_db,
     world,
 )
 from naas_abi.apps.nexus.apps.api.app.services.vectors.service import VectorsService
@@ -388,3 +391,27 @@ def test_the_platform_admin_sets_the_model_of_an_empty_conversation_index(
     cleared = _run("root", "set_vector_collection_model", collection=empty_index)
     assert cleared["collection"]["embedding_model"] is None
     assert _core_model(agent_world, empty_index) is None
+
+
+def test_a_tool_reads_conversation_owners_on_the_session_of_its_call(
+    agent_world, monkeypatch, tmp_path
+) -> None:
+    """A tool runs on a loop of its own: it reads who owns a conversation on the
+    session ``run_db`` gives it, never on the API process's pool."""
+    sessions = nexus_db(tmp_path)
+    monkeypatch.setattr(access, "_conversation_owners", READ_OWNERS)
+
+    def api_pool() -> Any:
+        raise AssertionError("a tool opened the API process's pool")
+
+    monkeypatch.setattr(database, "AsyncSessionLocal", api_pool)
+
+    async def on_a_session(fn: Any) -> Any:
+        async with sessions() as db:
+            return await fn(db)
+
+    monkeypatch.setattr(tools, "run_db", lambda fn: asyncio.run(on_a_session(fn)))
+    assert _names("member") == {"kb_one", "shared", INDEX}
+    assert _names("viewer") == {"kb_one", "shared"}
+    found = _run("member", "describe_vector_collection", collection=INDEX)
+    assert found["name"] == INDEX

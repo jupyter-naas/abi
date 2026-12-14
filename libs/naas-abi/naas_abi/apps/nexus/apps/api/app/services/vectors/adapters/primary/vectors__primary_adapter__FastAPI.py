@@ -493,7 +493,12 @@ async def platform_create_collection(
     vectors: VectorsService = Depends(get_vectors_service),
     names: WorkspaceNames = Depends(get_workspace_names),
 ):
-    """A new, empty collection placed in no workspace: the platform's."""
+    """A new, empty collection placed in no workspace: the platform's. A ``chat_`` name
+    is refused (400): it is always a conversation's file index."""
+    if access.conversation_of(payload.name) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=access.CONVERSATION_INDEX
+        )
     at_platform = replace(current_call_context(), container=None)
     with use_call_context(at_platform):
         created = await _awaited(_create(vectors, payload))
