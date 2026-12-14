@@ -469,7 +469,6 @@ async def _placed(vectors: VectorsService, name: str) -> str | None:
     dependencies=PLATFORM_ADMIN,
 )
 async def platform_list_collections(
-    current_user: User = Depends(get_current_user_required),
     vectors: VectorsService = Depends(get_vectors_service),
     names: WorkspaceNames = Depends(get_workspace_names),
 ):

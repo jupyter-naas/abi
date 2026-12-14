@@ -422,7 +422,7 @@ def vectors_tools() -> list[BaseTool]:
                 embedding_model=embedding_model.strip() or None
             )
             after = await routes.set_collection_model(
-                name, request, workspace_id, vectors=service
+                name, request, workspace_id, current_user=user, vectors=service
             )
             return {"collection": _collection_row(after, workspace_id)}
 

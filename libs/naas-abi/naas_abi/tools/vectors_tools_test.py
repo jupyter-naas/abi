@@ -1,8 +1,8 @@
 """The Vectors agent's tools decide as the workspace's ``/vectors`` routes do: a
 workspace shows its own collections and the platform's its offer keeps, every role
 reads and searches them, owners and admins change the workspace's own, and only the
-platform admin drops a collection. A conversation's file index is its owner's alone. Real IAM, an in-memory Qdrant, the turn's call
-context (the routes' test world)."""
+platform admin drops a collection. A conversation's file index is its owner's alone.
+Real IAM, an in-memory Qdrant, the turn's call context (the routes' test world)."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_contai
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.vectors import access
 from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.primary.vectors__primary_adapter__FastAPI_test import (  # noqa: F401
+    CONVERSATIONS,
     EMBEDDED,
     INDEX,
     ORPHAN,
@@ -342,3 +343,48 @@ def test_the_owner_of_the_conversation_reads_its_index(agent_world) -> None:
     assert (
         _run("member", "describe_vector_collection", collection=ORPHAN)["status"] == 403
     )
+
+
+# An empty file index of member's conversation conv-b, placed in ws-1.
+EMPTY_INDEX = "chat_conv-b"
+
+
+@pytest.fixture
+def empty_index(agent_world, monkeypatch) -> str:
+    monkeypatch.setitem(CONVERSATIONS, "conv-b", "member")
+    with as_service_account("engine"):
+        agent_world.store.ensure_collection(EMPTY_INDEX, 3)
+    with as_service_account("api"):
+        for path in (EMPTY_INDEX, f"{EMPTY_INDEX}/*"):
+            agent_world.nexus.iam.put_placement("vector_store", path, agent_world.ws1)
+    return EMPTY_INDEX
+
+
+@pytest.mark.parametrize("user", ["owner", "admin"])
+def test_a_workspace_owner_or_admin_does_not_set_another_s_index_model(
+    agent_world, empty_index, user
+) -> None:
+    refused = _run(
+        user,
+        "set_vector_collection_model",
+        collection=empty_index,
+        embedding_model="acme-embed-small",
+    )
+    assert refused["status"] == 403
+    assert _core_model(agent_world, empty_index) is None
+
+
+def test_the_platform_admin_sets_the_model_of_an_empty_conversation_index(
+    agent_world, empty_index
+) -> None:
+    done = _run(
+        "root",
+        "set_vector_collection_model",
+        collection=empty_index,
+        embedding_model="acme-embed-small",
+    )["collection"]
+    assert (done["name"], done["embedding_model"]) == (empty_index, "acme-embed-small")
+    assert _core_model(agent_world, empty_index) == "acme-embed-small"
+    cleared = _run("root", "set_vector_collection_model", collection=empty_index)
+    assert cleared["collection"]["embedding_model"] is None
+    assert _core_model(agent_world, empty_index) is None
