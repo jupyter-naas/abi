@@ -50,6 +50,10 @@ class StartRefused(CoordinatorError):
     """A coordinator can't start or stop now, and why: switched off, or the agent session service refused or failed."""
 
 
+class ResumeRefused(StartRefused):
+    """Its last conversation can't be resumed: its agent session is closed or failed, or gone. A fresh one starts."""
+
+
 class NotDelivered(CoordinatorError):
     """What woke it couldn't be sent to its agent session: the service didn't take the prompt."""
 

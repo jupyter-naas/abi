@@ -16,6 +16,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     NotDelivered,
     Opener,
     Place,
+    ResumeRefused,
     ScopeProject,
     ScopeWorkspace,
     StartRefused,
@@ -27,7 +28,11 @@ from naas_abi_core.services.work.coordinators.domain.models import (
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_runs import (
     InMemoryRuns,
 )
-from naas_abi_core.services.work.runs.domain.models import Phase, SessionState
+from naas_abi_core.services.work.runs.domain.models import (
+    Phase,
+    SessionGone,
+    SessionState,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -198,3 +203,16 @@ async def test_a_failure_of_the_service_says_why():
     runs.fail("prompt", "the session is gone")
     with pytest.raises(NotDelivered, match="the session is gone"):
         await launcher.brief(launched.session_id, "hello")
+
+
+async def test_a_resume_of_a_session_that_is_gone_is_refused_as_such():
+    """Closed or failed: its conversation can't be resumed (`ResumeRefused`), and the coordinator starts a new one."""
+    runs = InMemoryRuns()
+    launcher = RunsCoordinatorLauncher(runs)
+    first = await launcher.launch(FRESH)
+    runs.fail("resume", SessionGone(f"Session {first.session_id} is failed"))
+
+    with pytest.raises(ResumeRefused, match="is failed"):
+        await launcher.launch(
+            CoordinatorLaunch("r2", PLACE, "claude", resume=first.session_id)
+        )

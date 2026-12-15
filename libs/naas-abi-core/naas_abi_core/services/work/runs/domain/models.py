@@ -1313,6 +1313,10 @@ class SessionBlocked(SessionFailed):
     """The agent session waits for an answer to a request: it takes no prompt until someone answers it."""
 
 
+class SessionGone(SessionFailed):
+    """The agent session can't be resumed: it is closed or failed, or there is no such session. A new one starts."""
+
+
 class SessionUnavailable(SessionFailed):
     """The agent session service does not serve the call here now (this process runs no agent): nothing was done, and
     the same call may work shortly."""

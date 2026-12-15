@@ -4,6 +4,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     CoordinatorLaunch,
     Launched,
     NotDelivered,
+    ResumeRefused,
     SeenAgent,
     StartRefused,
 )
@@ -12,7 +13,8 @@ from naas_abi_core.services.work.runs.domain.models import SessionState
 
 class InMemoryCoordinatorLauncher:
     """Starts coordinators' agent sessions `session-<n>`, from `first`, each RUNNING its brief once started (IDLE once
-    resumed). A test moves a session's state on as the agent session service would report it (`report`)."""
+    resumed). A test moves a session's state on as the agent session service would report it (`report`). A session
+    that failed (`FAILED`), or that someone closed (`close`), is never resumed: ResumeRefused."""
 
     def __init__(self, first: int = 5, waiting: bool = False, clock=None) -> None:
         self.waiting = waiting  # a start stops at a request before it takes its brief
@@ -23,6 +25,7 @@ class InMemoryCoordinatorLauncher:
         self.stops: list[str] = []
         self.briefs: list[tuple[str, str]] = []
         self.states: dict[str, SeenAgent] = {}
+        self.closed: set[str] = set()  # closed by hand, on the agent sessions page
         self._ids = itertools.count(first)
         self._by_run: dict[str, str] = {}
         self._clock = clock or (lambda: 0.0)
@@ -42,6 +45,11 @@ class InMemoryCoordinatorLauncher:
             failure, self.failure = self.failure, None
             raise StartRefused(failure)
         if launch.resume is not None:
+            seen = self.states.get(launch.resume)
+            if launch.resume in self.closed or (
+                seen is not None and seen.state is SessionState.FAILED
+            ):
+                raise ResumeRefused(f"Session {launch.resume} is closed or failed.")
             self.report(
                 launch.resume,
                 SessionState.WAITING if self.waiting else SessionState.IDLE,
@@ -55,6 +63,11 @@ class InMemoryCoordinatorLauncher:
             session_id, SessionState.WAITING if self.waiting else SessionState.RUNNING
         )
         return Launched(session_id, self.waiting)
+
+    def close(self, session_id: str) -> None:
+        """Someone closes the session on the agent sessions page: it never runs again."""
+        self.closed.add(session_id)
+        self.report(session_id, SessionState.CLOSED)
 
     async def stop(self, session_id: str) -> None:
         self._answer(StartRefused)

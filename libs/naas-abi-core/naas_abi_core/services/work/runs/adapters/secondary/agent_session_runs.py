@@ -63,6 +63,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
     NotOwnerError,
     ServiceNotRunningError,
+    SessionClosedError,
     SessionEventStream,
     SessionNotFoundError,
     TurnRunningError,
@@ -75,6 +76,7 @@ from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.work.runs.domain.models import (
     SessionBlocked,
     SessionFailed,
+    SessionGone,
     SessionStart,
     SessionStarted,
     SessionState,
@@ -183,11 +185,17 @@ class AgentSessionRuns:
     async def resume(
         self, session_id: str, prompt: str, task_id: int | None = None
     ) -> SessionStarted:
-        if prompt:
-            # A prompt starts a stopped session's agent again first.
-            await self.prompt(session_id, prompt)
-            return SessionStarted(session_id)
-        state = await _as_caller(lambda: self._sessions.resume(session_id))
+        try:
+            if prompt:
+                # A prompt starts a stopped session's agent again first.
+                await self.prompt(session_id, prompt)
+                return SessionStarted(session_id)
+            state = await _as_caller(lambda: self._sessions.resume(session_id))
+        except SessionFailed as failed:
+            # Closed or failed, or gone: the service answered, and this session never runs again.
+            if isinstance(failed.__cause__, (SessionClosedError, SessionNotFoundError)):
+                raise SessionGone(str(failed)) from failed.__cause__
+            raise
         return SessionStarted(session_id, waiting=state == AgentState.WAITING)
 
     async def prompt(self, session_id: str, text: str) -> None:

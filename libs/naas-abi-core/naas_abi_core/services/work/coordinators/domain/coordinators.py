@@ -4,7 +4,9 @@ Each person has a chain of their own: a coordinator of each project, of each wor
 until that person switches it on, and each following that person's tasks alone. Only its person switches it, and the
 switch-on records their consent that it acts for them (`CoordinatorConfig.consent`); a switch-off revokes it. One
 `Coordinators` serves one organisation: no coordinator spans organisations. `wake(key, reason)` starts one that isn't live: it resumes its last agent session when there is one with
-the same provider, else it starts fresh and gets its brief as its first prompt. The reason (what woke it) waits in its
+the same provider, else it starts fresh and gets its brief as its first prompt. A session the service refuses to resume
+(closed on the agent sessions page, or failed: `ResumeRefused`) is forgotten, and a fresh one starts at once, as a
+Master's New does: a coordinator never stays stuck on a conversation that can't run again. The reason (what woke it) waits in its
 queue and goes in as a prompt once its agent's turn ended, one at a time: a coordinator starting, or working on its
 brief or on the last reason, gets the next once its turn ended again. The next is a message first, then the reason about
 the task closest to Done, then the rest. It stops once it has had no open item, no reason waiting, and its agent has
@@ -52,6 +54,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     Place,
     Reason,
     Recipe,
+    ResumeRefused,
     SeenAgent,
     SettingsChanged,
     StartRefused,
@@ -745,20 +748,40 @@ class Coordinators:
         except Exception as error:
             if not isinstance(error, StartRefused):
                 log.exception("could not start %s", launch.label)
+            gone = isinstance(error, ResumeRefused) and launch.resume is not None
             async with runtime.lock:
                 # Back to its session before this start, whose conversation the next start resumes.
                 current = await self._sessions.get(chat.coordinator, chat.thread)
-                if before is not None:
+                kept = before if before is not None else current
+                if gone and kept is not None:
+                    # Closed or failed: its conversation never runs again. The next start is a fresh one.
+                    await self._save(
+                        replace(
+                            kept,
+                            session_id=None,
+                            live=False,
+                            launching=False,
+                            resume=False,
+                        )
+                    )
+                elif before is not None:
                     await self._save(before)
                 elif current is not None:
                     await self._save(replace(current, launching=False))
                 runtime.starting = runtime.launching = False
                 runtime.error = (
-                    str(error)
+                    f"{str(error).rstrip('.')}. It starts a new conversation."
+                    if gone
+                    else str(error)
                     if isinstance(error, StartRefused)
                     else f"It couldn't start: {error}"
                 )
+                runtime.ended = runtime.ended or gone
             self._changed()
+            if gone:
+                self._spawn(
+                    self._revive(chat)
+                )  # with reasons waiting, it starts again, fresh
             return
         async with runtime.lock:
             now = self._clock()

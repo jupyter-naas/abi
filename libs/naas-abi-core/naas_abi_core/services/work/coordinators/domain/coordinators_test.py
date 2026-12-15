@@ -291,6 +291,37 @@ async def test_a_conversation_of_another_provider_starts_fresh(parts, before):
     assert parts.launcher.launches[0].resume is None
 
 
+@pytest.mark.parametrize("how", ["failed", "closed"])
+async def test_a_conversation_whose_session_failed_or_was_closed_starts_fresh(
+    parts, how
+):
+    """Its last agent session failed, or someone closed it on the agent sessions page: the service refuses to resume
+    it. The coordinator forgets that conversation and starts a new one at once, which takes what woke it."""
+    parts.sessions = InMemoryCoordinatorSessions(
+        replace(LIVE, live=False, session_id="session-1")
+    )
+    if how == "failed":
+        parts.launcher.report("session-1", SessionState.FAILED)
+    else:
+        parts.launcher.close("session-1")
+    coordinators = parts.coordinators()
+
+    await woken(coordinators)
+    await coordinators.settled()
+
+    resumed, fresh = parts.launcher.launches
+    assert (resumed.resume, fresh.resume) == ("session-1", None)
+    state = await coordinators.state(WEB)
+    assert state.live and state.session_id == FIRST and state.error is None
+    assert ("session-1", "a task is blocked") not in parts.launcher.briefs
+
+    # Switched off and on again, it never goes back to the session that is gone.
+    await coordinators.stop(WEB, "ann")
+    assert not (await coordinators.state(WEB)).live
+    await woken(coordinators, "again")
+    assert all(launch.resume != "session-1" for launch in parts.launcher.launches[2:])
+
+
 async def test_it_resumes_after_it_stopped(parts):
     coordinators = parts.coordinators()
     await woken(coordinators)

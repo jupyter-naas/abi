@@ -9,6 +9,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     Kind,
     Launched,
     NotDelivered,
+    ResumeRefused,
     SeenAgent,
     StartRefused,
 )
@@ -24,6 +25,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     Phase,
     SessionBlocked,
     SessionFailed,
+    SessionGone,
     SessionStart,
     SessionState,
 )
@@ -58,6 +60,10 @@ class RunsCoordinatorLauncher:
                 started = await self._runs.resume(launch.resume, "")
             else:
                 started = await self._runs.start(_start(launch))
+        except SessionGone as gone:
+            raise ResumeRefused(
+                f"It couldn't resume its conversation: {gone}"
+            ) from None
         except SessionFailed as failed:
             raise StartRefused(f"It couldn't start: {failed}") from None
         self.reported(

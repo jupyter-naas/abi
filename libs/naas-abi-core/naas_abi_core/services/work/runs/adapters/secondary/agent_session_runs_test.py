@@ -19,7 +19,9 @@ from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapte
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
+    ServiceNotRunningError,
     Session,
+    SessionClosedError,
     SessionEvent,
     SessionNotFoundError,
     SessionState,
@@ -31,6 +33,8 @@ from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs impo
 )
 from naas_abi_core.services.work.runs.domain.models import (
     Phase,
+    SessionFailed,
+    SessionGone,
     SessionStart,
     SessionStarted,
 )
@@ -227,3 +231,36 @@ def test_a_repeated_start_gives_the_same_report_and_starts_nothing():
     first = _start(runs, _spec())
     assert _start(runs, _spec()) == first
     assert len(sessions.starts) == 1
+
+
+class Refusing:
+    """An agent session service whose `resume` refuses as it is told."""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    def resume(self, session_id: str) -> None:
+        raise self.error
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("error", "gone"),
+    [
+        (SessionClosedError("Session s1 is failed"), True),
+        (SessionClosedError("Session s1 is closed"), True),
+        (SessionNotFoundError("s1"), True),
+        (ServiceNotRunningError("not here"), False),
+    ],
+)
+async def test_a_resume_of_a_session_that_is_closed_failed_or_gone_says_so(error, gone):
+    """The service answered: this session never runs again (`SessionGone`), and a new one starts. Any other refusal
+    stays a plain failure."""
+    adapter = AgentSessionRuns(Refusing(error), lambda w, p: f"{w}/{p}")
+
+    with (
+        use_call_context(CallContext(principal=user("usr_mia"))),
+        pytest.raises(SessionFailed) as refused,
+    ):
+        await adapter.resume("s1", "")
+    assert isinstance(refused.value, SessionGone) is gone
