@@ -8,6 +8,8 @@ import type { SettingsColumn } from '@/components/settings/users-table/settings-
 export type ResourceKind = 'ontologies' | 'graphs';
 export type ResourcePolicy = {
   enabled?: string[];
+  /** Ontologies: every file, the ones added later too (#2016), saved as one ref. */
+  every?: boolean;
   read?: string[];
   write?: string[];
   read_all?: boolean;
@@ -39,7 +41,7 @@ export type ResourceRow = ResourceEntry & {
 /** Each catalog entry under the current (unsaved) draft. */
 export function resourceRows(kind: ResourceKind, catalog: readonly ResourceEntry[], draft: ResourcePolicy): ResourceRow[] {
   return catalog.map((item) => {
-    const enabled = !!draft.enabled?.includes(item.id);
+    const enabled = (kind === 'ontologies' && !!draft.every) || !!draft.enabled?.includes(item.id);
     const ownedIncluded = !!draft.include_owned && !!item.owned;
     const editable = !item.read_only && (ownedIncluded || !!draft.write?.includes(item.id));
     const readable = !!draft.read_all || ownedIncluded || !!draft.read?.includes(item.id) || !!draft.write?.includes(item.id);
@@ -118,14 +120,15 @@ export const GRAPH_LEVEL_LABELS: Record<GraphLevel, string> = {
   none: 'No access',
 };
 
-/** The policy with each of `ids` enabled (or not): Settings › Ontologies. */
+/** The policy with each of `ids` enabled (or not): Settings › Ontologies. Taking one back from
+ *  every file names the others (`enabled` holds each file then, as the editor reads it). */
 export function withOntologies(policy: ResourcePolicy, ids: readonly string[], on: boolean): ResourcePolicy {
   const enabled = new Set(policy.enabled ?? []);
   for (const id of ids) {
     if (on) enabled.add(id);
     else enabled.delete(id);
   }
-  return { ...policy, enabled: [...enabled] };
+  return { ...policy, ...(policy.every ? { every: on } : {}), enabled: [...enabled] };
 }
 
 /** The policy with each of `ids` given `level`: editing reads too, and reading no more stops editing. */

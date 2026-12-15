@@ -291,6 +291,24 @@ export function ResourceAccessEditor({
       ) : (
         snapshot && (
           <>
+            {kind === 'ontologies' && (
+              <Card title="Options">
+                <fieldset className="flex flex-col gap-2.5" disabled={saving}>
+                  <Checkbox
+                    checked={!!policy.every}
+                    onCheckedChange={(checked) =>
+                      changeOption(
+                        { every: checked },
+                        checked
+                          ? 'Every ontology is enabled, including future ontologies.'
+                          : 'Each ontology is now enabled by name.',
+                      )
+                    }
+                    label="Every ontology, including future ontologies"
+                  />
+                </fieldset>
+              </Card>
+            )}
             {kind === 'graphs' && (
               <Card title="Options">
                 <fieldset className="flex flex-col gap-2.5" disabled={saving}>

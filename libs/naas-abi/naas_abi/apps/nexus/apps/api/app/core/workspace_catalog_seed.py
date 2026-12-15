@@ -133,8 +133,15 @@ def ontology_catalog_aliases(path: str, module_name: str) -> set[str]:
     }
 
 
+# A seed or an offer naming every ontology file, the ones added later too (#2016).
+EVERY_ONTOLOGY = "*"
+
+
 def ontology_matches_seed(path: str, module_name: str, seed_refs: Sequence[str]) -> bool:
-    """True when ``path`` is named in the seed. Imports are not implied."""
+    """True when ``path`` is named in the seed, or the seed names every file
+    (``EVERY_ONTOLOGY``). Imports are not implied."""
+    if any((raw or "").strip() == EVERY_ONTOLOGY for raw in seed_refs):
+        return True
     aliases = ontology_catalog_aliases(path, module_name)
     normalized_aliases = {normalize_ontology_ref(alias) for alias in aliases}
     posix = _posix(path)

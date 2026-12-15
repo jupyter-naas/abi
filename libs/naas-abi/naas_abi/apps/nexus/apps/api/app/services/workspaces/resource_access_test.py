@@ -455,6 +455,31 @@ class ResourceAccessTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await offered("admin"), ["BFO core", "Agent"])
             self.assertEqual((await save("admin", ["core:bfo.ttl"])).status_code, 200)
 
+            # Every file, the ones added later too (#2016): for whoever may assign each.
+            async def save_every(user: str, every: bool, enabled: list[str]) -> Any:
+                async with client_of(app, user) as http_client:
+                    current = (await http_client.get(uri)).json()
+                    return await http_client.put(
+                        uri,
+                        json={
+                            "revision": current["revision"],
+                            "policy": {"enabled": enabled, "every": every},
+                        },
+                    )
+
+            refused = await save_every("admin", True, ["core:bfo.ttl"])
+            self.assertEqual(refused.status_code, 403, refused.text)
+            self.assertIn("every ontology file", refused.json()["detail"])
+            every = await save_every("orgadmin", True, ["core:bfo.ttl"])
+            self.assertEqual(every.status_code, 200, every.text)
+            self.assertTrue(every.json()["data"]["every"])
+            self.assertEqual(
+                sorted(every.json()["data"]["enabled"]), ["core:agent.ttl", "core:bfo.ttl"]
+            )
+            named = await save_every("orgadmin", False, ["core:bfo.ttl"])
+            self.assertEqual(named.status_code, 200, named.text)
+            self.assertEqual(named.json()["data"], {"enabled": ["core:bfo.ttl"], "every": False})
+
     async def test_the_offer_editor_lists_every_file_and_those_the_caller_may_assign(self):
         """The policy page's Configuration reads the same catalog as Settings ›
         Ontologies: every file of the deployment by its portable id, and the ones the

@@ -61,3 +61,18 @@ def test_a_document_of_an_older_version_bounds_nothing():
         },
     )
     assert bounds.bounds_of([wildcard]) == []
+
+
+def test_a_workspace_offering_every_ontology_file_bounds_no_file_below_it():
+    """``*`` in a workspace's offer (#2016) bounds no file; a policy above naming some
+    closes every file below it."""
+    found = bounds.bounds_of(
+        [
+            _policy("Alpha access", Offer.of(ontologies=["*"])),
+            _policy("Acme access", Offer.of(), every_file=True),
+        ]
+    )
+    assert bounds.ontology_closed_by(found, lambda refs: False) is None
+    assert bounds.every_ontology_closed_by(found) is None
+    named = bounds.bounds_of([_policy("Acme access", Offer.of(ontologies=["core:bfo.ttl"]))])
+    assert bounds.every_ontology_closed_by(named) == "Acme access"

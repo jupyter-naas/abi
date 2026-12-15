@@ -13,6 +13,7 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
     get_current_user_required,
 )
+from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import EVERY_ONTOLOGY
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontology__primary_adapter__dependencies import (  # noqa: E501
@@ -137,11 +138,26 @@ async def _catalog_refs_for_workspace(workspace_id: str, user: Any = None) -> li
     offer = await AUTHZ.offer_of(container) if container else None
     if offer is not None:
         refs = sorted(offer.ontologies)
+        if EVERY_ONTOLOGY in refs:
+            # Every file (#2016): each one decided by IAM, as a named one would be.
+            refs = await _every_ref()
         allowed = await AUTHZ.allowed_ids(
             "UseOntology", user=user, workspace=workspace_id, ids=refs
         )
         return [ref for ref in refs if ref in allowed]
     return await _stored_refs(workspace_id)
+
+
+async def _every_ref() -> list[str]:
+    """Each ontology file of the deployment by the ref Settings › Ontologies names it
+    (``ontology_entries``): what a workspace offering every file reads."""
+    from naas_abi.apps.nexus.apps.api.app.services.registry import ServiceRegistry
+    from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.primary.resource_access import (  # noqa: E501
+        ontology_entries,
+    )
+
+    entries = await ontology_entries(ServiceRegistry.instance().ontology)
+    return sorted(entry["id"] for entry in entries)
 
 
 async def _stored_refs(workspace_id: str) -> list[str]:

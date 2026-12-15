@@ -311,6 +311,24 @@ class HttpScopeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refs, ["bfo:bfo-core.ttl"])
         self.assertEqual(allowed.call_args.args, ("UseOntology",))
 
+    async def test_every_ontology_file_offered_is_each_file_decided_by_iam(self) -> None:
+        """A workspace offering every file (``*``, #2016) reads each file of the
+        deployment IAM lets the caller use, as if each were named."""
+        from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+        from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
+
+        allowed = AsyncMock(return_value={"bfo:bfo-core.ttl"})
+        every = ["acme:sales.ttl", "bfo:bfo-core.ttl"]
+        with (
+            patch.object(AUTHZ, "container_of", AsyncMock(return_value="ws-container")),
+            patch.object(AUTHZ, "offer_of", AsyncMock(return_value=Offer.of(ontologies=["*"]))),
+            patch.object(AUTHZ, "allowed_ids", allowed),
+            patch.object(http, "_every_ref", AsyncMock(return_value=every)),
+        ):
+            refs = await http._catalog_refs_for_workspace("ws-1", SimpleNamespace(id="bob"))
+        self.assertEqual(refs, ["bfo:bfo-core.ttl"])
+        self.assertEqual(allowed.call_args.kwargs["ids"], every)
+
     async def asyncSetUp(self) -> None:
         self.nexus = knowledge_team()
         self.nexus.__enter__()

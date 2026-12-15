@@ -19,6 +19,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import (
+    EVERY_ONTOLOGY,
     normalize_ontology_ref,
     ontology_matches_seed,
 )
@@ -122,7 +123,7 @@ def _graph_catalog(service: Any, workspace_id: str, user_id: str, held: set[str]
     ]
 
 
-async def _ontology_entries(ontologies: Any) -> list[dict]:
+async def ontology_entries(ontologies: Any) -> list[dict]:
     """Every ontology file of the deployment, as the editor names it."""
     items = await ontologies.list_ontology_files()
     identifiers = [
@@ -156,11 +157,11 @@ async def assignment_catalog(
 ) -> list[dict]:
     """What ``user_id`` may assign to the workspace, plus what it holds already:
     ``held`` graphs, the ``enabled`` ontology refs. ``entries``: every ontology file,
-    when the caller listed them already (``_ontology_entries``)."""
+    when the caller listed them already (``ontology_entries``)."""
     if kind == "graphs":
         return await asyncio.to_thread(_graph_catalog, graphs, workspace_id, user_id, held)
     if entries is None:
-        entries = await _ontology_entries(ontologies)
+        entries = await ontology_entries(ontologies)
     assignable = await assignable_paths(user_id, workspace_id, [e["path"] for e in entries])
     return [
         entry
@@ -180,7 +181,7 @@ def offer_ontology_catalog(
     async def listing(user: Any, workspace_id: str) -> tuple[list[dict], set[str]] | None:
         if not feature_exists(ONTOLOGY_FEATURE):
             return None
-        entries = await _ontology_entries(ontologies_of())
+        entries = await ontology_entries(ontologies_of())
         user_id = getattr(user, "id", user)
         paths = await assignable_paths(user_id, workspace_id, [e["path"] for e in entries])
         return entries, {entry["id"] for entry in entries if entry["path"] in paths}
@@ -259,12 +260,15 @@ def editor_payload(kind: Kind, saved, catalog: list[dict]) -> dict:
         missing = [
             ref
             for ref in refs
-            if not any(
+            if ref != EVERY_ONTOLOGY
+            and not any(
                 ontology_matches_seed(item.get("path", item["id"]), item["module"], [ref])
                 for item in catalog
             )
         ]
         data["enabled"] = enabled + missing
+        # Every file, the ones added later too (#2016): each row above reads enabled.
+        data["every"] = EVERY_ONTOLOGY in refs
     else:
         missing = sorted(
             (set(data["read"]) | set(data["write"])) - {item["id"] for item in catalog}
@@ -343,7 +347,7 @@ async def save_assignments(
     offered = await _offered(workspace_id, kind)
     current = offered or await load_resource_policy(db, workspace_id, kind)
     # Every ontology file, listed once: the catalog, and the words of a refusal.
-    entries = await _ontology_entries(ontologies) if kind == "ontologies" else None
+    entries = await ontology_entries(ontologies) if kind == "ontologies" else None
     catalog = await assignment_catalog(
         kind,
         workspace_id,
@@ -357,6 +361,19 @@ async def save_assignments(
     try:
         data = validate_policy(kind, body.policy)
         known = {item["id"] for item in catalog}
+        if kind == "ontologies" and data.pop("every", False):
+            # Every file, as one ref (#2016): for whoever may assign each one.
+            data["enabled"] = [EVERY_ONTOLOGY]
+            if EVERY_ONTOLOGY not in current.data["enabled"]:
+                if {entry["id"] for entry in entries or []} - known:
+                    raise HTTPException(
+                        403,
+                        "You may not offer every ontology file to this workspace: "
+                        "an administrator of its organization may (nexus:AssignOntology).",
+                    )
+                known.add(EVERY_ONTOLOGY)
+        elif kind == "ontologies":
+            data.pop("every", None)
         if kind == "ontologies":
             added = set(data["enabled"]) - set(current.data["enabled"])
         else:

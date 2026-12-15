@@ -19,7 +19,7 @@ The document is written in sections, one statement each, by ``sid``:
 | ``OfferJobs`` | ``module:RunJob``, ``module:ReadJobRuns`` | ``${scope}/module:job/...`` |
 | ``OfferFeatures`` | ``nexus:UseFeature`` | ``${scope}/nexus:feature/<key>`` |
 | ``OfferSearchSources`` | ``nexus:UseSearchSource`` | ``${scope}/nexus:search_source/<id>`` |
-| ``OfferOntologies`` | ``nexus:UseOntology`` | ``${scope}/nexus:ontology_file/<ref>`` |
+| ``OfferOntologies`` | ``nexus:UseOntology`` | ``${scope}/nexus:ontology_file/<ref>``, or ``*``: every ontology file |
 | ``OfferModels`` | ``nexus:UseModel`` | ``${scope}/nexus:model/<canonical id>``, or ``*``: every model |
 | ``OfferDefaultModel`` | ``nexus:UseModel`` | the one model an agent whose model is not offered switches to |
 
@@ -119,6 +119,8 @@ MODELS_SID = "OfferModels"
 DEFAULT_MODEL_SID = "OfferDefaultModel"
 # The models section naming every model (the person's model set decides which).
 EVERY_MODEL = "*"
+# The ontologies section naming every ontology file, the ones added later too (#2016).
+EVERY_ONTOLOGY = "*"  # as ``workspace_catalog_seed.EVERY_ONTOLOGY`` reads it
 # The sections naming Nexus ids in the workspace (``${scope}/nexus:<type>/<id>``), by
 # the ``Offer`` field they fill: its sid, its action, the resource type.
 ID_SECTIONS: dict[str, tuple[str, str, str]] = {
@@ -127,8 +129,9 @@ ID_SECTIONS: dict[str, tuple[str, str, str]] = {
     "ontologies": (ONTOLOGIES_SID, USE_ONTOLOGY, "ontology_file"),
     "models": (MODELS_SID, USE_MODEL, "model"),
 }
-# The id sections that may name every id of their type (``*``).
-_WILDCARD_TYPES = frozenset({"model"})
+# The id sections that may name every id of their type (``*``): the models, the ontology
+# files (``EVERY_ONTOLOGY``, one ref instead of one per file, #2016).
+_WILDCARD_TYPES = frozenset({"model", "ontology_file"})
 OFFER_SIDS = frozenset(
     {
         *(sid for sid, _ in SECTIONS.values()),
@@ -673,6 +676,7 @@ def with_features(offer: Offer, features: Iterable[str]) -> Offer:
 __all__ = [
     "DEFAULT_MODEL_SID",
     "EVERY_MODEL",
+    "EVERY_ONTOLOGY",
     "FEATURES_SID",
     "MODELS_SID",
     "USE_MODEL",
@@ -812,12 +816,13 @@ def _meet(lower: Iterable[Item], upper: Iterable[Item]) -> set[Item]:
     return kept
 
 
-def _meet_models(lower: frozenset[str], upper: frozenset[str]) -> frozenset[str]:
-    """The models ``lower`` names that ``upper`` allows too (``EVERY_MODEL`` on either side
-    keeps the other's)."""
-    if EVERY_MODEL in upper:
+def _meet_ids(lower: frozenset[str], upper: frozenset[str]) -> frozenset[str]:
+    """The ids ``lower`` names that ``upper`` allows too, for a section that may name every
+    id of its type (``*``: ``EVERY_MODEL``, ``EVERY_ONTOLOGY``): ``*`` on either side keeps
+    the other's."""
+    if "*" in upper:
         return lower
-    if EVERY_MODEL in lower:
+    if "*" in lower:
         return upper
     return lower & upper
 
@@ -840,8 +845,8 @@ def within_ceiling(offer: Offer, ceiling: Offer) -> Offer:
         **{kind: frozenset(_meet(offer.items(kind), ceiling.items(kind))) for kind in SECTIONS},
         features=offer.features & ceiling.features,
         search_sources=offer.search_sources & ceiling.search_sources,
-        ontologies=offer.ontologies & ceiling.ontologies,
-        models=_meet_models(offer.models, ceiling.models),
+        ontologies=_meet_ids(offer.ontologies, ceiling.ontologies),
+        models=_meet_ids(offer.models, ceiling.models),
         default_model=default,
         graphs_no_create=offer.graphs_no_create or ceiling.graphs_no_create,
         graphs_closed=offer.graphs_closed | ceiling.graphs_closed,

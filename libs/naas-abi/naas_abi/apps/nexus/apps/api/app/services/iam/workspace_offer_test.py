@@ -709,3 +709,14 @@ def test_an_offer_within_a_ceiling_keeps_what_both_allow_and_what_either_closes(
     assert (
         within_ceiling(offer, replace(ceiling, models=frozenset({"gpt-y"}))).default_model is None
     )
+
+
+def test_every_ontology_file_is_one_ref_met_with_what_a_ceiling_names():
+    """A workspace offering every ontology file (#2016): one resource, not one per file."""
+    document = offer_document(Offer.of(ontologies=["*"]))
+    section = [s for s in document["statements"] if s["sid"] == "OfferOntologies"]
+    assert [s["resources"] for s in section] == [["${scope}/nexus:ontology_file/*"]]
+    assert offer_of(document).ontologies == {"*"}
+    named = Offer.of(ontologies=["core:bfo.ttl"])
+    assert within_ceiling(Offer.of(ontologies=["*"]), named).ontologies == {"core:bfo.ttl"}
+    assert within_ceiling(named, Offer.of(ontologies=["*"])).ontologies == {"core:bfo.ttl"}

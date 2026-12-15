@@ -47,7 +47,13 @@ written as the caller, and IAM decides every call.
   where the deployment has no ontology. `save_ontologies` (`PUT .../offer/ontologies`, `{changes: {id:
   offered}}`) adds a file only for whoever may assign it (`PermissionDeniedError`, 403), refuses an id of no
   file (422), takes a file back by every ref naming it, then writes through `set_ontologies`, as Settings ›
-  Ontologies does: an organization's admins add, a workspace admin removes.
+  Ontologies does: an organization's admins add, a workspace admin removes. **Every file** (#2016): the
+  ref `*` (`EVERY_ONTOLOGY`, `${scope}/nexus:ontology_file/*`) offers every file, the ones added later
+  too, as one resource instead of one per file (a policy stays under IAM's 32 KB). `{"*": true}` is for
+  whoever may assign each file, refused (422) while a policy above names some only (`every_closed_by`);
+  `{"*": false}`, or one file taken back, names each file the workspace still reads. `every` says it in
+  `read_offer`; `ontology_matches_seed` reads `*` as every file, so a seed may name it too, and the
+  ontology routes expand it to each file for IAM's `UseOntology`.
 - **Datasets** (`OfferDatasetsDeny`, `iam/given_datasets.py`, ADR `20261125_offer_gives_outside_resources`,
   "Datasets"): `read_datasets` answers every namespace of the deployment (and any closed one it lost), its
   number of datasets, `offered` (closed neither here nor in "<O> access"), `closed_above`, `editable`, `reason`;

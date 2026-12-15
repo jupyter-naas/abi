@@ -435,6 +435,12 @@ export function WorkspaceOfferEditor({
       setOffer(await offerApi.saveOntologies(workspaceId, { [row.id]: on }));
       return true;
     }, `${row.label} ${on ? 'added to' : 'removed from'} the offer.`);
+  /** Every ontology file, the ones added later too, as one ref (#2016); off names each file. */
+  const toggleEveryOntology = (on: boolean) =>
+    void saveNow(async () => {
+      setOffer(await offerApi.saveOntologies(workspaceId, { '*': on }));
+      return true;
+    }, on ? 'Every ontology is offered, including future ontologies.' : 'Each ontology is now offered by name.');
 
   const featureRow = (row: FeatureRow, label = row.label) => {
     const on = row.choice === 'everyone';
@@ -599,6 +605,18 @@ export function WorkspaceOfferEditor({
             <p className="access-policy-muted">No ontology file is listed on this deployment.</p>
           ) : (
             <ul className="access-offer-list">
+              <li className="access-offer-row" data-offer-ontologies-every="">
+                <OfferSwitch
+                  label="Every ontology"
+                  on={!!offer.ontologies.every}
+                  disabled={!editable || saving || (!offer.ontologies.every && !!offer.ontologies.every_closed_by)}
+                  onChange={toggleEveryOntology}
+                />
+                <span className="access-offer-name">Every ontology, including future ontologies</span>
+                {!offer.ontologies.every && offer.ontologies.every_closed_by && (
+                  <span className="access-offer-note">{`${offer.ontologies.every_closed_by} names some ontologies only`}</span>
+                )}
+              </li>
               {offer.ontologies.rows.map((row) => (
                 <li key={row.id} className="access-offer-row" data-offer-ontology={row.id}>
                   <OfferSwitch

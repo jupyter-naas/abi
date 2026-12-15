@@ -6,6 +6,7 @@ import {
   resourceExportRow,
   resourceRows,
   resourceSearchTexts,
+  withOntologies,
   type ResourceEntry,
 } from './resource-access-model';
 
@@ -27,6 +28,14 @@ describe('what the draft gives each resource', () => {
     expect([on!.access, off!.access]).toEqual(['enabled', 'disabled']);
     expect(resourceCellValues(on!, 'enabled')).toEqual(['Enabled']);
     expect(resourceCellValues(off!, 'availability')).toEqual(['Unavailable']);
+  });
+
+  it('ontologies: every file enables each row; taking one back names the others (#2016)', () => {
+    const every = { every: true, enabled: ['people', 'gone'] };
+    expect(resourceRows('ontologies', [people, gone], every).map((row) => row.enabled)).toEqual([true, true]);
+    expect(resourceRows('ontologies', [people], { every: true }).map((row) => row.enabled)).toEqual([true]);
+    expect(withOntologies(every, ['gone'], false)).toEqual({ every: false, enabled: ['people'] });
+    expect(withOntologies(every, ['gone'], true)).toEqual({ every: true, enabled: ['people', 'gone'] });
   });
 
   it('graphs: edit, read or none; a read-only graph is never editable; owned graphs when included', () => {
