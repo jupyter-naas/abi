@@ -302,10 +302,11 @@ class World:
         run = self.run_of(task_id)
         return run.status if run is not None else None
 
-    def quiet(self, task_id: int) -> None:
-        """Waits until no run of the task is live. Leaving a stage stops its agent in the background, and Done waits
-        for the task's agents for one `stop_wait` only: on a loaded machine the review agent can take longer, or its
-        stop can miss its `stop_wait` until the sweep tries it again."""
+    def quiet(self, task_id: int, here: str) -> None:
+        """Waits until no run of the task is live but those of its column `here` (QA's helper works while the task
+        is there). Leaving a stage stops its agent in the background, and Done waits for the task's agents for
+        `stop_wait` and a grace only: on a loaded machine the review agent's stop can miss its `stop_wait` (it was
+        still starting) until the sweep tries it again."""
 
         seen: list[Any] = []
 
@@ -316,7 +317,7 @@ class World:
                 (r.agent, r.status, r.session_id and self.state(r.session_id))
                 for r in runs
             ]
-            return not any(r.status in LIVE_RUNS for r in runs)
+            return not any(r.status in LIVE_RUNS and r.column != here for r in runs)
 
         try:
             self.wait(none_live, "the task's agents to stop")
@@ -565,7 +566,7 @@ def in_qa(world: World, task_id: int) -> int:
     then. Its number."""
     world.move(task_id, "security", "qa")
     world.host.run_settled()  # QA opens or updates the pull request in the background: Done must not come first
-    world.quiet(task_id)  # the review agent stops once the task left Review
+    world.quiet(task_id, "qa")  # the review agent stops once the task left Review
 
     def opened() -> int | None:
         record = world.landing(task_id).pull_request
