@@ -36,7 +36,7 @@ export function OntologyFileNetwork({ workspaceId, path, fileTerms, restrictions
   const [slices, setSlices] = useState<Slices | null>(null);
   const [selected, setSelected] = useState<{ path: string; ids: Set<string> }>({ path, ids: new Set() });
   const [focusRequestKey, setFocusRequestKey] = useState(0);
-  const [zonesOn, setZonesOn] = useState(false);
+  const [zonesOn, setZonesOn] = useState(true);
   const [restrictionsOn, setRestrictionsOn] = useState(true);
   const [objectPropertiesOn, setObjectPropertiesOn] = useState(false);
   const zones = zonesProp ?? zonesOn;

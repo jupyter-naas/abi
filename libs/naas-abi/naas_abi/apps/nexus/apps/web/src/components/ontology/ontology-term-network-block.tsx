@@ -33,7 +33,7 @@ export function OntologyTermNetworkBlock({
   const params = useSearchParams();
   const graph = useMemo(() => filterTermGraph(buildTermGraph(term, terms), BFO_LAYOUT_RELATIONS), [term, terms]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [zones, setZones] = useState(false);
+  const [zones, setZones] = useState(true);
   const [focusRequestKey, setFocusRequestKey] = useState(0);
   const block = useRef<HTMLElement>(null);
   useEffect(() => {

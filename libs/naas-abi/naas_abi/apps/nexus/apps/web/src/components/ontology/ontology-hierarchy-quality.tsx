@@ -134,7 +134,7 @@ export function OntologyHierarchyQuality({
         <div className="ontology-bfo-buckets-head">
           <h2 id="ontology-bfo-heading" className="ontology-viz-title">BFO 7 buckets</h2>
           <button type="button" className="ontology-open-view" aria-label="Open Network" onClick={onOpenNetwork}>
-            <ArrowRight size={14} aria-hidden />
+            <ArrowRight size={12} aria-hidden />
           </button>
         </div>
         <div className="ontology-bfo-bucket-chart">

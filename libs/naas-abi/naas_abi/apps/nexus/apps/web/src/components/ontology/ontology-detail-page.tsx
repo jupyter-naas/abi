@@ -178,7 +178,7 @@ export function OntologyDetailPage({
                 <KpiCard className="ontology-kpi-card h-full" label={figure.label} value={number(figure.count)} />
               </button>
               <button type="button" className="ontology-open-view" aria-label={`Open Network for ${figure.label}`} onClick={() => navigate(ontologyTabRoute(query, 'types'))}>
-                <ArrowRight size={14} aria-hidden />
+                <ArrowRight size={12} aria-hidden />
               </button>
             </div>
           );

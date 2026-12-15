@@ -98,7 +98,7 @@ export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, 
   const api = useDatabaseViews(workspaceId, network ? termNetworkViewsFor(kind) : catalog ? termCatalogViewsFor(kind) : termViewsFor(kind));
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(PAGE_SIZE);
-  const [zones, setZones] = useState(false);
+  const [zones, setZones] = useState(true);
   const [restrictionsOn, setRestrictionsOn] = useState(true);
   const [objectPropertiesOn, setObjectPropertiesOn] = useState(false);
   const opened = useRef(false);
