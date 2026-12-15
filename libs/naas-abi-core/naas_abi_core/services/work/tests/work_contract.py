@@ -659,6 +659,9 @@ class WorkContract:
         work.add_note(task.id, "Check the redirect.")
         work.add_file(task.id, "spec.md", "text/markdown", b"# Spec")
         work.update_task(task.id, TaskChanges(summary="Done soon."))
+        # The run of the task in Scoping starts in the background: settled first, or one read sees it and the other
+        # does not.
+        service.host.run_settled()
         reads: list[tuple[Any, Any]] = [
             (work.list_projects(WS), service.list_projects(WS)),
             (work.get_project(project.id), service.get_project(project.id)),
