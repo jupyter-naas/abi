@@ -779,19 +779,31 @@ Landing is forge only: no git runs in the work service. The agent commits and pu
 sandbox; QA opens a pull request on the forge, and Done merges it. No sandbox has to be alive at QA or at Done.
 
 **The head that Done merges.** Done merges only the head that was reviewed: the head the task's pull request was
-opened or updated at when the task last entered the column that opens it (QA on Standard; `PullRequestRecord.pushed`).
-The refresh never changes it: a push during QA shows as the record's `head_commit`, not as `pushed`.
+opened or updated at when the task last entered the column that opens it (QA on Standard; `PullRequestRecord.pushed`,
+with `pushed_head` its branch). A failed open there keeps the head it read too. The guard fails closed:
 
-- Done reads the branch's head again (`Lands.push`, with the scan). Another head merges nothing: the landing fails
-  with "PR #N's head moved after the review at <sha>: it is <sha> now, so nothing merged" (`HeadNotReviewed`), and
-  nothing on the record or the forge changes.
+- Only entering the column reviews a head (`PullRequestService.task_moved`). A re-open in the column (`open`, `retry`)
+  keeps the head that was reviewed: a branch at another head fails the record with the reason, and nothing is opened
+  or updated. The refresh never changes `pushed`: a push during QA shows as the record's `head_commit`.
+- Done reads the branch's head again (`Lands.push`, with the scan), right after the scan and before "nothing to land"
+  or "not pushed": a branch put back onto its target, or deleted, after the review is not what was reviewed either. A
+  record with a pull request (or a head that was reviewed) and another head, or no such head, merges nothing: the
+  landing fails with "PR #N's head moved after the review at <sha>: it is <sha> now, so nothing merged" or "PR #N has
+  no head that was reviewed" (`HeadNotReviewed`). Nothing is published, so `pushed` does not change. The pull request
+  on the forge follows its branch, so it shows the new head (and `read_for_landing` keeps it as `head_commit`): a
+  person could still merge it there by hand.
+- A record that holds a head that was reviewed never falls back to a merge of the branch as it is now (`Lands.land`).
 - The merge is pinned to that head (`merge(head_sha=...)`): a push between Done's read and the merge is refused by the
-  forge, and the landing fails with "PR #N's head moved after it was read at <sha>".
-- After either failure a Retry refuses again, since the record still holds the head that was reviewed. The text says
-  what to do: move the task back to QA (or send it back), which updates the pull request at the new head, then move
-  it to Done again.
-- A task with no pull request at Done (none opened at QA, or `pull_requests` off) has no head that was reviewed: Done
-  opens the pull request and merges it at once, pinned to the head it reads.
+  forge, and the landing fails with "PR #N's head moved after it was read at <sha>". A forge that still shows another
+  head after `head_tries` reads fails the same way (a Retry helps only if the forge was slow).
+- After a failure a Retry refuses again, since the record still holds the head that was reviewed. The text says what
+  to do: move the task back to QA (or send it back), which updates the pull request at the new head, then move it to
+  Done again.
+- A task with no pull request record at Done (`pull_requests` off, or QA skipped) has no head that was reviewed: Done
+  opens the pull request and merges it at once, pinned to the head it reads. A record from before repositories (a
+  number, no repository) counts as none.
+- Not yet: a task that lands on a new branch lands through `Lands.land` at the task branch's head now, and its re-open
+  in QA is not checked (the record holds the new branch's head, not the task branch's).
 
 **The repository.** `Project.repository` is the `source_control` id of the repository the project's tasks land in:
 `acme/app` on the default forge, `github:acme/app` on a named forge. None: it names none, and nothing of it lands.

@@ -311,8 +311,12 @@ async def test_a_secret_found_after_a_send_back_keeps_the_pull_request_and_the_n
     w.lander.commit = "feedfacecafe0123456789abcdef0123456789ab"
     w.world.push(BRANCH, w.lander.commit)
     w.tasks.change(stage="qa")
+    w.service.task_moved(
+        12, "qa", "in_progress"
+    )  # back in QA: the new head is the one reviewed now
+    await w.service.settled()
 
-    again = await w.service.open(12)
+    again = await w.pulls.get(12)
 
     assert [spec.lease for spec in w.lander.pushes] == [None, COMMIT, COMMIT]
     assert (again.number, again.reason, again.pushed) == (1, None, w.lander.commit)

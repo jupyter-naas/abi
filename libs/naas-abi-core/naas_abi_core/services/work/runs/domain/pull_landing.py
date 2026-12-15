@@ -196,6 +196,14 @@ class PullLanding:
                 return _failed(
                     opened.reason or "The pull request could not be opened.", opened
                 )
+            if opened is not None and opened.pushed is not None:
+                # A head was reviewed there: only its pull request lands it, never a merge of the branch as it is now.
+                why = opened.reason or "No pull request could be opened."
+                return _failed(
+                    f"{why} The work service merges only the head that was reviewed, through its pull request: fix "
+                    "that, then Retry.",
+                    opened,
+                )
             return None  # the remote has no branch to open one into: this lands with git, as it always did
         if opened.failed:
             return _failed(
@@ -242,8 +250,9 @@ class PullLanding:
                 shown += 1
                 if shown > self._head_tries:
                     return _failed(
-                        f"PR #{number} still shows {status.head_commit[:8]}, not the {pushed[:8]} that was pushed: "
-                        "Retry.",
+                        f"PR #{number} still shows {status.head_commit[:8]}, not the {pushed[:8]} that was reviewed, "
+                        f"so nothing merged. If the branch moved: {_review_again(task)} If the forge is only slow to "
+                        "show it: Retry.",
                         record,
                     )
                 await asyncio.sleep(self._head_every)

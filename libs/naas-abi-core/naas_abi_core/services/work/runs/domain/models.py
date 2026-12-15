@@ -974,7 +974,8 @@ class PushSpec:
 @dataclass(frozen=True)
 class PushResult:
     """What pushing left: where the pull request goes. `head` and `base` are branch names on the remote; `commit` the
-    commit pushed. With `secrets_found`, nothing was pushed; with `unpushed`, nothing was pushed either, and it says why
+    commit pushed (with `nothing` or `unpushed`, the branch's head when the forge has the branch: Done compares it with
+    the head that was reviewed). With `secrets_found`, nothing was pushed; with `unpushed`, nothing was pushed either, and it says why
     (the project has no such remote, the remote lacks the base, the branch has no commits ahead of it). With `nothing`,
     that is why: the branch has no commit that both the base and the remote's target, as last fetched, lack, so a pull
     request would hold nothing. `nothing` is the commit it was compared against: the remote target's, or else the
@@ -1445,15 +1446,22 @@ class NothingToLand(RunError):
 
 class HeadNotReviewed(RunError):
     """A push for a task's landing through its pull request found its branch at a head other than the one that was
-    reviewed: the head its pull request was opened or updated at when the task last entered the column that opens it.
-    Nothing was published, and nothing is merged. `number` is the pull request's, `reviewed` the head that was
-    reviewed, `head` the branch's head now (None when the push did not say)."""
+    reviewed: the head its pull request was opened or updated at in the column that opens it, which its record keeps
+    (`pushed`). Nothing was published, and nothing is merged. `number` is the pull request's, None when opening it failed
+    there; `reviewed` the head that was reviewed, None when the record has a pull request and no such head; `head` the
+    branch's head now, None when the forge does not have the branch."""
 
-    def __init__(self, number: int, reviewed: str, head: str | None) -> None:
-        now = head[:8] if head else "unknown"
-        super().__init__(
-            f"PR #{number}'s head moved after the review at {reviewed[:8]}: it is {now} now"
-        )
+    def __init__(
+        self, number: int | None, reviewed: str | None, head: str | None
+    ) -> None:
+        subject = f"PR #{number}'s head" if number is not None else "The task's branch"
+        if reviewed is None:
+            pull = f"PR #{number}" if number is not None else "The task's pull request"
+            said = f"{pull} has no head that was reviewed"
+        else:
+            now = f"it is {head[:8]} now" if head else "it is not on the forge now"
+            said = f"{subject} moved after the review at {reviewed[:8]}: {now}"
+        super().__init__(said)
         self.number, self.reviewed, self.head = number, reviewed, head
 
 

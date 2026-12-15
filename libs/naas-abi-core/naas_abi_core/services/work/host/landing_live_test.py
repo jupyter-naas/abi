@@ -126,7 +126,8 @@ def live(request) -> tuple[str, dict[str, ISourceControlAdapter]]:
 
 
 @pytest.fixture
-def world(work_store, object_storage, tmp_path, live) -> Iterator[World]:
+def world(live, work_store, object_storage, tmp_path) -> Iterator[World]:
+    # `live` first: a case skipped for want of its variables makes no store.
     _, adapters = live
     named = {name: adapter for name, adapter in adapters.items() if name}
     sc = SourceControlService(adapters[""], forges=named or None)

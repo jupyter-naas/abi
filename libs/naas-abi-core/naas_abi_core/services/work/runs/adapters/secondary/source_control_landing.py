@@ -470,10 +470,11 @@ class SourceControlLands:
             return PushResult(unpushed=not_pushed(spec.branch, repo))
         if base is None or diff is None:
             return PushResult(
-                unpushed=f"{repo} has no branch {spec.base} to open a pull request into."
+                commit=head,
+                unpushed=f"{repo} has no branch {spec.base} to open a pull request into.",
             )
         if not diff.files and not diff.truncated:
-            return PushResult(base=spec.base, nothing=base)
+            return PushResult(base=spec.base, commit=head, nothing=base)
         if found := await self._found(spec.project_id, repo, spec.branch, diff, head):
             return PushResult(secrets_found=found)
         target = spec.head or spec.branch

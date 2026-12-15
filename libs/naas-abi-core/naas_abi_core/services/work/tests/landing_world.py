@@ -32,6 +32,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Session,
     SessionSandbox,
     SessionSandboxes,
+    StoredSessionNotFound,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.AgentSessionService import (
@@ -78,6 +79,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_contro
 from naas_abi_core.services.work.runs.adapters.secondary.source_control_heads import (
     SourceControlBranchHeads,
 )
+from naas_abi_core.services.work.runs.domain.models import RunStatus
 from naas_abi_core.services.work.WorkPorts import (
     LineComment,
     NewProject,
@@ -92,11 +94,6 @@ MAIN = "main"
 # Words of the fake agent in the build's prompt: its first turn holds until the test releases it, so its push and its
 # move happen while it works. A resume's prompt is the work service's note, with no recipe words: it does not hold.
 HOLD = "hold"
-LIVE_RUNS = (
-    "starting",
-    "running",
-    "needs_you",
-)  # a run's status while its agent session works
 FIRST = "def login(password):\n    return 1\n"
 SECOND = "def login(password):\n    return password == 'ok'\n"
 
@@ -308,21 +305,27 @@ class World:
         `stop_wait` and a grace only: on a loaded machine the review agent's stop can miss its `stop_wait` (it was
         still starting) until the sweep tries it again."""
 
-        seen: list[Any] = []
+        last: list[Any] = []
 
         def none_live() -> bool:
             with self.as_ada():
-                runs = self.work.get_task(task_id).runs
-            seen[:] = [
-                (r.agent, r.status, r.session_id and self.state(r.session_id))
-                for r in runs
-            ]
-            return not any(r.status in LIVE_RUNS and r.column != here for r in runs)
+                last[:] = self.work.get_task(task_id).runs
+            return not any(RunStatus(r.status).live and r.column != here for r in last)
 
         try:
             self.wait(none_live, "the task's agents to stop")
         except AssertionError as timeout:
+            seen = [(r.agent, r.status, self._state_of(r.session_id)) for r in last]
             raise AssertionError(f"{timeout}; the runs are {seen}") from None
+
+    def _state_of(self, session_id: str | None) -> str | None:
+        """The state of a run's session, for a message: None when it has none, or it is not in the store."""
+        if session_id is None:
+            return None
+        try:
+            return self.state(session_id)
+        except StoredSessionNotFound:
+            return None
 
     def working(self, task_id: int, held: bool = True) -> str:
         """The session of the task's build, once its run is live and linked to the task (and, `held`, while its
@@ -592,6 +595,30 @@ def through_qa_again(
     assert world.landing(task_id).pull_request.number == number
 
 
+def retried_and_refused(world: World, task_id: int, reviewed: str) -> None:
+    """Ada retries the task's failed landing: it runs again (a new landing, not the one that failed) and fails, since
+    the branch is still not at the head that was reviewed."""
+    before = world.landing(task_id).landing
+    assert before is not None and before.status == "failed"
+    with world.as_ada():
+        world.work.land_task(task_id)
+    world.host.run_settled()
+
+    def again():
+        landing = world.landing(task_id).landing
+        return (
+            landing
+            if landing is not None
+            and (landing.started_at, landing.version)
+            != (before.started_at, before.version)
+            and landing.status == "failed"
+            else None
+        )
+
+    world.wait(again, "the Retry to fail again")
+    refused_as_unreviewed(world, task_id, reviewed)
+
+
 def refused_as_unreviewed(world: World, task_id: int, reviewed: str) -> None:
     """The task's landing failed: its branch's head is not the head that was reviewed. It says what to do."""
     landing = ended(world, task_id, "failed")
@@ -618,7 +645,7 @@ def ended(world: World, task_id: int, status: str):
         seen = (landing.status, landing.error) if landing is not None else None
         with world.as_ada():
             runs = [
-                (r.agent, r.status, r.session_id and world.state(r.session_id))
+                (r.agent, r.status, world._state_of(r.session_id))
                 for r in world.work.get_task(task_id).runs
             ]
         raise AssertionError(
@@ -774,10 +801,7 @@ def a_push_after_the_review_merges_nothing(world: World, repository: str) -> Non
         assert world.stage(task_id) == "done"
 
         # A Retry does not merge the head that was not reviewed.
-        with world.as_ada():
-            world.work.land_task(task_id)
-        world.host.run_settled()
-        refused_as_unreviewed(world, task_id, first)
+        retried_and_refused(world, task_id, first)
         assert merges == []
 
         # Through QA again: the new head is reviewed, and Done lands it.
@@ -826,10 +850,7 @@ def a_push_after_the_read_merges_nothing(world: World, repository: str) -> None:
         assert world.stage(task_id) == "done"
 
         # A Retry does not merge the new head: it was not reviewed.
-        with world.as_ada():
-            world.work.land_task(task_id)
-        world.host.run_settled()
-        refused_as_unreviewed(world, task_id, first)
+        retried_and_refused(world, task_id, first)
         ada = world.people["ada"].id
         assert set(merges) == {(ada, first)}
 
