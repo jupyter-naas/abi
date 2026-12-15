@@ -239,14 +239,16 @@ function ChatLog({
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
-  const end = useRef<HTMLDivElement>(null);
+  // The log scrolls itself to its newest entry; never the page around it.
+  const log = useRef<HTMLDivElement>(null);
   const unreadAt = useMemo(
     () => (chat.entries && chat.markAt !== null ? firstUnread(chat.entries, chat.markAt) : null),
     [chat.entries, chat.markAt],
   );
   const count = chat.entries?.length ?? 0;
   useEffect(() => {
-    end.current?.scrollIntoView?.({ block: 'end' });
+    const box = log.current;
+    if (box) box.scrollTop = box.scrollHeight;
   }, [count]);
 
   const send = async () => {
@@ -266,7 +268,7 @@ function ChatLog({
 
   return (
     <>
-      <div className="work-coordinator-log" role="log" aria-live="polite" data-testid="coordinator-log">
+      <div ref={log} className="work-coordinator-log" role="log" aria-live="polite" data-testid="coordinator-log">
         {chat.error && <Notice tone="error">{chat.error}</Notice>}
         {chat.entries === null && !chat.error && <Loading label="Loading the chat…" />}
         {chat.more && (
@@ -292,7 +294,6 @@ function ChatLog({
             </article>
           </Fragment>
         ))}
-        <div ref={end} />
       </div>
       {readOnly ? (
         <Notice>This thread has ended: you can read it, not write in it.</Notice>
