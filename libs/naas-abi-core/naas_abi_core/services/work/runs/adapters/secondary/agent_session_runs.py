@@ -144,10 +144,14 @@ class AgentSessionRuns:
                 )
 
         session = await _as_caller(start)
-        self._by_run[spec.run_id] = session.id
+        self._remember(spec.run_id, session.id)
+        return SessionStarted(session.id)
+
+    def _remember(self, run_id: str, session_id: str) -> None:
+        """The session a start gave: a repeat of that start gives it again."""
+        self._by_run[run_id] = session_id
         while len(self._by_run) > REMEMBERED_STARTS:
             self._by_run.popitem(last=False)
-        return SessionStarted(session.id)
 
     async def resume(
         self, session_id: str, prompt: str, task_id: int | None = None

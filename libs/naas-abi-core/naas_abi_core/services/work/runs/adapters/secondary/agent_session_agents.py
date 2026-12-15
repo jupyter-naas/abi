@@ -1,0 +1,283 @@
+"""The agent sessions of the work agents (a coordinator, a thread's agent, a Master) on the `agent_session` service:
+`Runs` for the sessions of `Phase.COORDINATOR` and `Phase.MASTER`, which work on no task (`AgentSessionAgents`), and
+what the coordinators read of their person's run sessions (`AgentSessionRequests`, `AgentSessionOwners`).
+
+**Who acts.** Every call of `AgentSessionAgents` is the caller's, as its `CallContext` gives it: the work host makes
+each one as the agent's account on behalf of its person (`host/agent_accounts.py`, `AgentAccounts.acting`). So the
+session belongs to the person, the `agent_session` service records the account as its starter, and IAM checks both the
+account's policy and the person's rights. A read of the state, a stop and a cancel are the caller's too: the account
+reads and cancels its own sessions in its reach, where the work service's account reads only the sessions under a
+`work:project`.
+
+**Where.** A project coordinator's session is placed in its project; a workspace coordinator's in its workspace; an
+organisation coordinator's in the home project of Settings › Coordinators (`home(organisation)`); a Master's in its
+project (the Masters' project, the home project). The offer of that place's workspace applies: the `agent_session`
+service checks it at the start.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from typing import Any
+
+from naas_abi_core.engine.call_context import as_service_account, inside
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    Answer,
+    EventKind,
+    SessionNotFoundError,
+)
+from naas_abi_core.services.iam.roles import WORK_ACCOUNT
+from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
+    AgentSessionRuns,
+    _as_caller,
+    _failing,
+    run_state,
+)
+from naas_abi_core.services.work.runs.domain.models import (
+    Phase,
+    SessionFailed,
+    SessionStart,
+    SessionStarted,
+    SessionState,
+    SessionUnavailable,
+)
+
+log = logging.getLogger(__name__)
+
+NOT_AN_AGENT = "Only the agent sessions of coordinators and Masters start here."
+NO_HOME = (
+    "The organisation coordinators run in the home project of Settings › Coordinators: an Org Admin chooses it "
+    "first."
+)
+NO_PLACE = "A coordinator's agent session starts in a project or a workspace: this start names neither."
+NOT_THE_AGENTS = "This agent session is not one the work agent's account reads."
+NO_REQUEST = "The agent session has no open request to answer."
+UNCLEAR = "The answer names none of the request's options: {options}."
+REQUESTS = (EventKind.PERMISSION, EventKind.QUESTION)
+# The events of a run session that `session` reads at most, newest last.
+MAX_EVENTS = 200
+
+
+class AgentSessionAgents(AgentSessionRuns):
+    """`Runs` for the work agents' own sessions. `project_container(workspace_id, project_id)` and
+    `workspace_container(workspace_id)`: the IAM containers where sessions are placed (sync, read in a worker thread).
+    `home(organisation_id)`: the workspace and the project of the organisation's home project, None while none is
+    chosen. `profiles`: the profile of each agent provider."""
+
+    def __init__(
+        self,
+        sessions: Any,
+        project_container: Callable[[str, int], str],
+        workspace_container: Callable[[str], str],
+        home: Callable[[str], Awaitable[tuple[str, int] | None]],
+        profiles: Mapping[str, str] | None = None,
+    ) -> None:
+        super().__init__(sessions, project_container, profiles)
+        self._workspace_container = workspace_container
+        self._home = home
+
+    async def start(self, spec: SessionStart) -> SessionStarted:
+        if (known := self._by_run.get(spec.run_id)) is not None:
+            return SessionStarted(known)
+        if spec.task_id is not None or spec.phase not in (
+            Phase.COORDINATOR,
+            Phase.MASTER,
+        ):
+            raise SessionFailed(NOT_AN_AGENT)
+        workspace_id, container_of = await self._place(spec)
+        profile = self.profile_of(spec.preset.provider)
+
+        def start() -> Any:
+            with inside(container_of()):
+                return self._sessions.start(
+                    workspace_id=workspace_id,
+                    profile_id=profile,
+                    title=spec.label,
+                    prompt=_first_prompt(spec),
+                )
+
+        session = await _as_caller(start)
+        self._remember(spec.run_id, session.id)
+        return SessionStarted(session.id)
+
+    async def _place(self, spec: SessionStart) -> tuple[str, Callable[[], str]]:
+        """The workspace whose offer applies, and the container the session is placed in."""
+        if spec.project_id is not None and spec.workspace_id is not None:
+            workspace_id, project_id = spec.workspace_id, spec.project_id
+            return workspace_id, lambda: self._project_container(
+                workspace_id, project_id
+            )
+        if spec.workspace_id is not None:
+            workspace_id = spec.workspace_id
+            return workspace_id, lambda: self._workspace_container(workspace_id)
+        if spec.organisation_id is None:
+            raise SessionFailed(NO_PLACE)
+        home = await self._home(spec.organisation_id)
+        if home is None:
+            raise SessionFailed(NO_HOME)
+        workspace_id, project_id = home
+        return workspace_id, lambda: self._project_container(workspace_id, project_id)
+
+    async def cancel(self, session_id: str) -> None:
+        await _as_caller(lambda: self._sessions.cancel(session_id))
+
+    async def stop(self, session_id: str) -> None:
+        """Its turn cancelled: the session stays open until the `agent_session` service stops its idle agent, and a
+        start resumes it. One ended already is nothing to stop; one that is gone too."""
+        state = await self.state(session_id)
+        if state is None or state.ended:
+            return
+        await self.cancel(session_id)
+
+    async def state(self, session_id: str) -> SessionState | None:
+        try:
+            session = await _as_caller(lambda: self._sessions.get(session_id))
+        except SessionUnavailable:
+            raise
+        except SessionFailed as failed:
+            if isinstance(failed.__cause__, SessionNotFoundError):
+                return None
+            raise SessionUnavailable(str(failed)) from failed.__cause__
+        return run_state(session.state)
+
+
+def _first_prompt(spec: SessionStart) -> str:
+    return f"{spec.instructions}\n\n{spec.brief}" if spec.instructions else spec.brief
+
+
+class AgentSessionRequests:
+    """A run session's open request and its latest events, and the answer to that request, as the coordinator reads
+    and answers them (`board_task_agents.SessionRequests`): as the caller, the coordinator's account on behalf of its
+    person, who owns the session. LookupError for a session the caller does not see; ValueError for an answer the
+    request does not take."""
+
+    def __init__(self, sessions: Any) -> None:
+        self._sessions = sessions
+
+    async def session(self, session_id: str, events: int) -> str:
+        def read() -> str:
+            session = self._sessions.get(session_id)
+            after = max(0, session.last_seq - min(max(events, 1), MAX_EVENTS))
+            read_events = self._sessions.events(
+                session_id, after_seq=after, limit=MAX_EVENTS
+            )
+            return _described(session, read_events)
+
+        return await _reading(read)
+
+    async def answer(self, session_id: str, answer: str) -> None:
+        def answered() -> None:
+            session = self._sessions.get(session_id)
+            if not session.open_requests:
+                raise ValueError(NO_REQUEST)
+            request_id, kind = session.open_requests[0]
+            asked = _request_event(
+                self._sessions.events(
+                    session_id,
+                    after_seq=max(0, session.last_seq - MAX_EVENTS),
+                    limit=MAX_EVENTS,
+                ),
+                request_id,
+            )
+            self._sessions.answer(session_id, request_id, _answer(kind, asked, answer))
+
+        await _reading(answered)
+
+
+async def _reading(call: Callable[[], Any]) -> Any:
+    """`call` as the caller, in a worker thread: a session it does not see is LookupError; a refusal of an answer is
+    ValueError."""
+
+    def run() -> Any:
+        try:
+            return _failing(call)
+        except SessionFailed as failed:
+            if isinstance(failed.__cause__, SessionNotFoundError):
+                raise LookupError(str(failed)) from failed.__cause__  # noqa: TRY004
+            raise ValueError(str(failed)) from failed.__cause__
+
+    return await asyncio.to_thread(run)
+
+
+def _request_event(events: Iterable[Any], request_id: str) -> Any | None:
+    for event in events:
+        if event.kind in REQUESTS and event.data.get("request_id") == request_id:
+            return event
+    return None
+
+
+def _answer(kind: str, asked: Any | None, answer: str) -> Answer:
+    """A permission takes one of its options: its number (from 1), its id or its name. A question takes the text as
+    its answer (`{"answer": text}`), or declines with "decline"."""
+    text = answer.strip()
+    if kind == EventKind.PERMISSION.value:
+        options = list(asked.data.get("options") or []) if asked is not None else []
+        if text.isdigit() and 1 <= int(text) <= len(options):
+            return Answer(option_id=str(options[int(text) - 1]["id"]))
+        for option in options:
+            if text.lower() in (str(option["id"]).lower(), str(option["name"]).lower()):
+                return Answer(option_id=str(option["id"]))
+        raise ValueError(
+            UNCLEAR.format(
+                options=", ".join(
+                    f"{n}. {o['name']}" for n, o in enumerate(options, start=1)
+                )
+                or "none"
+            )
+        )
+    if text.lower() in ("decline", "cancel"):
+        return Answer(action="decline" if text.lower() == "decline" else "cancel")
+    return Answer(action="accept", content={"answer": text})
+
+
+def _described(session: Any, events: Iterable[Any]) -> str:
+    """The open request first (its title and options), then the events, one line each."""
+    events = list(events)
+    lines: list[str] = []
+    for request_id, kind in session.open_requests:
+        asked = _request_event(events, request_id)
+        title = asked.data.get("title") or asked.data.get("message") if asked else ""
+        lines.append(f"Asks ({kind}): {title or 'a request'}")
+        for number, option in enumerate(
+            (asked.data.get("options") or []) if asked else [], start=1
+        ):
+            lines.append(f"  {number}. {option.get('name')}")
+    lines.append(f"State: {session.state.value}")
+    for event in events:
+        text = event.data.get("text") or event.data.get("title") or ""
+        lines.append(f"{event.seq} {event.kind.value}: {str(text)[:300]}".rstrip(": "))
+    return "\n".join(lines)
+
+
+class AgentSessionOwners:
+    """The person each agent session belongs to, read once as the work service's account (a session's owner never
+    changes): for the coordinators, whose operations act only on their person's sessions. A session it may not read,
+    or one that is gone, is left out."""
+
+    def __init__(self, sessions: Any) -> None:
+        self._sessions = sessions
+        self._known: dict[str, str] = {}
+
+    async def owners(self, session_ids: set[str]) -> dict[str, str]:
+        missing = [s for s in session_ids if s not in self._known]
+        if missing:
+
+            def read() -> dict[str, str]:
+                found: dict[str, str] = {}
+                with as_service_account(WORK_ACCOUNT):
+                    for session_id in missing:
+                        try:
+                            found[session_id] = self._sessions.get(session_id).owner
+                        except Exception as unknown:  # noqa: BLE001 - not known: left out
+                            log.debug(
+                                "work: no owner read for %s: %r", session_id, unknown
+                            )
+                return found
+
+            self._known.update(await asyncio.to_thread(read))
+        return {s: self._known[s] for s in session_ids if s in self._known}
+
+    async def owner(self, session_id: str) -> str | None:
+        return (await self.owners({session_id})).get(session_id)

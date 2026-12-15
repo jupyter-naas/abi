@@ -63,6 +63,15 @@ from naas_abi_core.services.work.host.composition import (
     compose,
 )
 from naas_abi_core.services.work.host.lease import LEASE_SECONDS, WorkLease
+from naas_abi_core.services.work.host.organisation import (
+    OrganisationBinding,
+    OrganisationWork,
+    compose_organisation,
+)
+from naas_abi_core.services.work.host.organisation_adapters import (
+    HostProjectPlaces,
+    HostWaitFacts,
+)
 from naas_abi_core.services.work.projects.adapters.secondary.document_project_repository import (
     PROJECTS,
 )
@@ -94,6 +103,14 @@ from naas_abi_core.services.work.schedules.adapters.secondary.iam_owner_access i
 from naas_abi_core.services.work.schedules.domain.models import ScheduleJob
 from naas_abi_core.services.work.schedules.ports import OwnerAccess
 from naas_abi_core.services.work.store.documents import WorkStore
+from naas_abi_core.services.work.waits.adapters.secondary.board_wait_facts import (
+    agent_fact,
+)
+from naas_abi_core.services.work.waits.adapters.secondary.document_wait_history import (
+    DocumentWaitHistory,
+)
+from naas_abi_core.services.work.waits.domain.models import AgentFact, Route, Wait
+from naas_abi_core.services.work.waits.domain.waits import Waits
 from naas_abi_core.services.work.WorkPorts import WorkUnavailable, WorkUnknown
 
 log = logging.getLogger(__name__)
@@ -175,6 +192,7 @@ class WorkHost:
         owners: OwnerAccess | None = None,
         revision: Callable[[], int] | None = None,
         recipes: RecipeBinding | None = None,
+        organisations: OrganisationBinding | None = None,
     ) -> None:
         """`sessions`: the agent sessions of runs (`RefusingRuns` by default). `organisation_of`: a workspace's
         organisation, read in a worker thread (IAM's container of the workspace). `owner`: this process's id in the
@@ -182,8 +200,10 @@ class WorkHost:
         `owners`: whether a schedule's owner works on its project (None: they always do); `revision`: IAM's
         authorization revision, read in a worker thread (None, or one that raises: the owners are checked each
         `OWNER_CHECK_SECONDS`). `recipes`: how workflows' recipes are checked (`RecipeBinding`: on agent profiles
-        when given them)."""
+        when given them). `organisations`: what each organisation's coordinators, waits and Masters are bound to
+        (`OrganisationBinding`); None: none is composed."""
         self.recipes = recipes or RecipeBinding()
+        self._binding = organisations
         self._store = store
         self._objects = objects
         self._sessions = sessions or RefusingRuns()
@@ -231,6 +251,14 @@ class WorkHost:
         self._owner_scan: asyncio.Task[None] | None = None
         self._side: set[asyncio.Task[None]] = set()  # `_background`'s tasks
         self.owner_scans = 0  # how many checks of the owners ran (tests, logs)
+        # The organisations' coordinators, waits routing and Masters (`organisation.py`), by organisation; the
+        # organisation of each composed workspace; the platform's waits, once the organisations are adopted.
+        self._organisations: dict[str, OrganisationWork] = {}
+        self._organisation_of_workspace: dict[str, str] = {}
+        self._organising: set[str] = set()  # organisations being composed
+        self._waits: Waits | None = None
+        # The last state of each run's agent session it follows, since when, and its owner: the waits' facts.
+        self._run_seen: dict[str, tuple[SessionState, datetime, str | None]] = {}
 
     # Life
 
@@ -241,6 +269,11 @@ class WorkHost:
         binds them once it has IAM."""
         self._owners = owners
         self._revision = revision
+
+    def bind_organisations(self, binding: OrganisationBinding | None) -> None:
+        """Before `start`: what each organisation's coordinators, waits and Masters are bound to; None: none is
+        composed."""
+        self._binding = binding
 
     def tick_in_loop(self, seconds: float | None, after: float = 0.0) -> None:
         """Before `start`: the host's own loop ticks the schedules at each multiple of `seconds` on the wall clock,
@@ -377,6 +410,8 @@ class WorkHost:
                 )
                 await work.adopt()
                 self._workspaces[workspace] = work
+                self._organisation_of_workspace[workspace] = organisation
+                self._watch_board(work)
                 try:
                     await self._follow_up(workspace, work)
                 except Exception:
@@ -387,7 +422,183 @@ class WorkHost:
             if self._ready:
                 # Composed after the adoption (its adoption failed then): the platform's sync did not see it.
                 self._background(self._sync_workspace(workspace, work))
-            return work
+        if self._binding is not None and self._ready:
+            # Outside the composition's lock: an organisation's adoption reads its workspaces.
+            with as_service_account("engine"):
+                try:
+                    await self._organise(organisation)
+                except Exception:
+                    log.exception(
+                        "work host: organisation %s was not composed", organisation
+                    )
+        return work
+
+    # The organisations
+
+    @property
+    def organisations(self) -> dict[str, OrganisationWork]:
+        """The organisations composed now, by id: their coordinators, waits routing and Masters."""
+        return dict(self._organisations)
+
+    @property
+    def waits(self) -> Waits | None:
+        """The platform's waits, once the organisations are adopted; None without organisations."""
+        return self._waits
+
+    async def organisation(self, organisation: str) -> OrganisationWork:
+        """The organisation's coordinators, waits routing and Masters, composed and adopted at its first use. On the
+        loop. KeyError without organisations (`OrganisationBinding`)."""
+        if self._binding is None:
+            raise KeyError(organisation)
+        if (found := self._organisations.get(organisation)) is not None:
+            return found
+        await self._organise(organisation)
+        return self._organisations[organisation]
+
+    async def _organise(self, organisation: str) -> None:
+        """Composes the organisation once, attaches its composed workspaces, adopts what a stopped process left of it,
+        and starts its loops once the host serves. A workspace composed meanwhile is attached at the end."""
+        binding = self._binding
+        if binding is None:
+            return
+        if (found := self._organisations.get(organisation)) is not None:
+            for work in self._workspaces_of(organisation):
+                found.attach(work)
+            return
+        if organisation in self._organising:
+            return  # its composition attaches every workspace at its end
+        self._organising.add(organisation)
+        try:
+            org = compose_organisation(
+                self._store,
+                organisation,
+                _HostScope(self, organisation),
+                binding,
+                self._clock,
+                working=lambda: self._waits.working_people() if self._waits else (),
+                worked=lambda: self._waits.last_worked_people() if self._waits else {},
+            )
+            for work in self._workspaces_of(organisation):
+                org.attach(work)
+            await org.adopt()
+            org.routing.on_reroute(self._waits_poke)
+            self._organisations[organisation] = org
+            for work in self._workspaces_of(organisation):
+                org.attach(work)
+            if self._waits is not None:
+                org.waits_changed(self._waits.open())
+                await org.start()
+        finally:
+            self._organising.discard(organisation)
+
+    def _workspaces_of(self, organisation: str) -> list[WorkspaceWork]:
+        return [
+            work
+            for workspace, work in list(self._workspaces.items())
+            if self._organisation_of_workspace.get(workspace) == organisation
+        ]
+
+    def _watch_board(self, work: WorkspaceWork) -> None:
+        """A change of the workspace's board, links or runs reads the platform's waits again."""
+        if self._binding is None:
+            return
+        work.board.on_change(self._waits_poke)
+        work.order.on_change(self._waits_poke)
+        work.runs.on_change(self._waits_poke)
+
+    def _waits_poke(self) -> None:
+        if self._waits is not None:
+            self._waits.changed()
+
+    async def _start_waits(self) -> None:
+        """The platform's waits: their facts from every composed workspace and the organisations' live agents, each
+        open wait routed by its workspace's organisation. Started after the organisations' routing."""
+        waits = Waits(
+            HostWaitFacts(lambda: list(self._workspaces.values()), self._agent_facts),
+            DocumentWaitHistory(self._store),
+            HostProjectPlaces(
+                lambda: list(self._workspaces.values()),
+                self._binding.workspace_name if self._binding else (lambda w: w),
+            ),
+            clock=self._clock,
+            on=self._route_wait,
+        )
+        waits.on_change(self._waits_heard)
+        waits.on_work(self._work_heard)
+        self._waits = waits
+        await waits.start()
+        waits.changed()
+
+    async def _agent_facts(self) -> list[AgentFact]:
+        now = self._clock()
+        facts: list[AgentFact] = []
+        for session_id, (state, since, owner) in list(self._run_seen.items()):
+            if session_id not in self._following:
+                del self._run_seen[session_id]
+                continue
+            fact = agent_fact(session_id, state, since, owner=owner)
+            if fact is not None:
+                facts.append(fact)
+        for org in list(self._organisations.values()):
+            facts.extend(org.agent_facts(now))
+        return facts
+
+    async def _see_run(self, session_id: str, task_id: int) -> None:
+        """The state of a run's agent session now, for the waits: read once per report, as the work service's
+        account reads it."""
+        if self._binding is None:
+            return
+        try:
+            state = await self._sessions.state(session_id)
+        except Exception:  # noqa: BLE001 - the next report reads it again
+            log.debug("work host: the state of %s was not read", session_id)
+            return
+        if state is None:
+            self._run_seen.pop(session_id, None)
+            return
+        before = self._run_seen.get(session_id)
+        since = (
+            before[1] if before is not None and before[0] is state else self._clock()
+        )
+        owner = (
+            before[2]
+            if before is not None
+            else await self._run_owner(session_id, task_id)
+        )
+        self._run_seen[session_id] = (state, since, owner)
+
+    async def _run_owner(self, session_id: str, task_id: int) -> str | None:
+        """Whom a run's agent session belongs to: as the agent session service says, else its task's owner."""
+        binding = self._binding
+        if binding is not None and binding.task_sessions.owner is not None:
+            try:
+                if (owner := await binding.task_sessions.owner(session_id)) is not None:
+                    return owner
+            except Exception:  # noqa: BLE001 - the task's owner then
+                log.debug("work host: the owner of %s was not read", session_id)
+        card = await self.task(task_id)
+        return card.owner_id if card is not None else None
+
+    def _route_wait(self, wait: Wait) -> Route:
+        organisation = (
+            self._organisation_of_workspace.get(wait.workspace_id)
+            if wait.workspace_id is not None
+            else None
+        )
+        org = self._organisations.get(organisation) if organisation else None
+        return org.route(wait) if org is not None else Route()
+
+    def _waits_heard(self) -> None:
+        waits = self._waits
+        if waits is None:
+            return
+        open_waits = waits.open()
+        for org in list(self._organisations.values()):
+            org.waits_changed(open_waits)
+
+    def _work_heard(self) -> None:
+        for org in list(self._organisations.values()):
+            org.quiet.changed()
 
     async def task(self, task_id: int) -> Task | None:
         """A task's card, from any project: None when there is none."""
@@ -623,16 +834,27 @@ class WorkHost:
         opened, the session stopped or failed. From any thread, at least once, in any order. Only a session of a run it
         follows, while it serves: the stage engine reads its state now, as the engine, and acts on it."""
         loop = self._loop
-        if loop is None or not self.serving or session_id not in self._following:
+        if loop is None or not self.serving:
+            return
+        if session_id not in self._following and not any(
+            org.knows(session_id) for org in list(self._organisations.values())
+        ):
             return
         with as_service_account("engine"):
             asyncio.run_coroutine_threadsafe(self._reported(session_id), loop)
 
     async def _reported(self, session_id: str) -> None:
+        if not self.serving:
+            return
+        for org in list(self._organisations.values()):
+            if org.knows(session_id):
+                org.reported(session_id)
+        self._waits_poke()
         found = self._following.get(session_id)
-        if found is None or not self.serving:
+        if found is None:
             return
         workspace, task_id = found
+        await self._see_run(session_id, task_id)
         work = self._workspaces.get(workspace)
         if work is None:
             return
@@ -658,6 +880,8 @@ class WorkHost:
                 del self._following[session_id]
         for session_id, task_id in live.items():
             self._following[session_id] = (workspace, task_id)
+            if self._binding is not None and session_id not in self._run_seen:
+                await self._see_run(session_id, task_id)
 
     async def settled(self) -> None:
         """Waits for the work the domains and the host started in the background (tests, `stop`): the check of the
@@ -666,6 +890,10 @@ class WorkHost:
             await asyncio.wait(list(self._side))
         for work in list(self._workspaces.values()):
             await work.settled()
+        if self._waits is not None:
+            await self._waits.settled()
+        for org in list(self._organisations.values()):
+            await org.settled()
 
     def run_settled(self) -> None:
         """`settled`, from another thread (tests)."""
@@ -757,6 +985,13 @@ class WorkHost:
         self._ready = False
         self._workspaces = {}
         self._following = {}
+        # The organisations' loops, wakes and starts are cancelled below with every other task: their agent sessions
+        # keep running, for the next holder of the lease to adopt.
+        self._organisations = {}
+        self._organisation_of_workspace = {}
+        self._organising = set()
+        self._waits = None
+        self._run_seen = {}
         self._composing = None
         self._job = None
         self._looped_tick = None
@@ -795,6 +1030,9 @@ class WorkHost:
         workspace whose adoption fails is adopted again at its first call."""
         self._workspaces = {}
         self._following = {}
+        self._organisations = {}
+        self._organisation_of_workspace = {}
+        self._waits = None
         await self._store.ensure(SCHEDULES, SCHEDULE_JOBS)
         for workspace in await self._known_workspaces():
             if not self._holds(term):
@@ -804,12 +1042,36 @@ class WorkHost:
             except Exception:
                 log.exception("work host: workspace %s was not adopted", workspace)
                 continue
+        if self._binding is not None:
+            await self._adopt_organisations(term)
         if self._holds(term):
             self._ready = True
             log.info("work host %s serves the work service", self.owner)
             # Serving: the calls do not wait for it. A call meanwhile is safe: the tick puts right an entry that a
             # stale read here left (it fires what the stored schedule says, and drops the entry of one gone or paused).
             await self._sync_jobs(term)
+
+    async def _adopt_organisations(self, term: int) -> None:
+        """Each organisation of the composed workspaces: composed and adopted (its coordinators and Masters, its
+        kept routed waits, those never handed handed), then the platform's waits start, then their loops. It ends
+        early when the lease is lost."""
+        for organisation in sorted(set(self._organisation_of_workspace.values())):
+            if not self._holds(term):
+                return
+            try:
+                await self._organise(organisation)
+            except Exception:
+                log.exception(
+                    "work host: organisation %s was not adopted", organisation
+                )
+        if not self._holds(term):
+            return
+        await self._start_waits()
+        for org in list(self._organisations.values()):
+            if not self._holds(term):
+                return
+            org.waits_changed(self._waits.open() if self._waits else ())
+            await org.start()
 
     async def _known_workspaces(self) -> list[str]:
         await self._store.ensure(PROJECTS)
@@ -860,6 +1122,12 @@ class WorkHost:
             await asyncio.wait_for(self.settled(), max(0.0, deadline - loop.time()))
         except Exception as exc:  # noqa: BLE001 - what still runs is cancelled below
             log.warning("work host: work still ran at stop: %r", exc)
+        try:
+            await asyncio.wait_for(
+                self._close_organisations(), max(0.0, deadline - loop.time())
+            )
+        except Exception as exc:  # noqa: BLE001 - what still runs is cancelled below
+            log.warning("work host: the organisations did not close: %r", exc)
         # What still runs is cancelled, the renewals last, before the lease goes.
         others = [t for t in asyncio.all_tasks() if t is not self._closer]
         for task in others:
@@ -868,6 +1136,7 @@ class WorkHost:
             (await asyncio.wait(others, timeout=CANCEL_SECONDS))[1] if others else set()
         )
         self._workspaces = {}
+        self._organisations = {}
         if self._expiry is not None:
             self._expiry.cancel()
         if stuck:
@@ -878,6 +1147,71 @@ class WorkHost:
             self._lease.forget()
             return
         await self._lease.release()
+
+    async def _close_organisations(self) -> None:
+        """Their loops stop and their saves end, the waits record their last sign of life: before the lease goes."""
+        organisations, self._organisations = list(self._organisations.values()), {}
+        for org in organisations:
+            await org.close()
+        waits, self._waits = self._waits, None
+        if waits is not None:
+            await waits.stop()
+
+
+class _HostScope:
+    """`organisation_adapters.Scope` of one organisation over the host: its composed workspaces, and the workspace of
+    a task, a project or a run's agent session, in that organisation alone."""
+
+    def __init__(self, host: WorkHost, organisation: str) -> None:
+        self._host = host
+        self._organisation = organisation
+
+    @property
+    def organisation(self) -> str:
+        return self._organisation
+
+    async def workspaces(self) -> list[WorkspaceWork]:
+        return sorted(
+            self._host._workspaces_of(self._organisation), key=lambda w: w.workspace
+        )
+
+    def composed(self) -> list[str]:
+        return sorted(
+            workspace
+            for workspace, organisation in list(
+                self._host._organisation_of_workspace.items()
+            )
+            if organisation == self._organisation
+        )
+
+    async def _in_organisation(self, workspace: str | None) -> WorkspaceWork | None:
+        if workspace is None:
+            return None
+        host = self._host
+        organisation = host._organisation_of_workspace.get(workspace)
+        if organisation is None:
+            organisation = await asyncio.to_thread(host._organisation_of, workspace)
+        if organisation != self._organisation:
+            return None
+        return await host.workspace(workspace)
+
+    async def of_task(self, task_id: int) -> WorkspaceWork | None:
+        card = await self._host.task(task_id)
+        if card is None:
+            return None
+        return await self.of_project(card.project_id)
+
+    async def of_project(self, project_id: int) -> WorkspaceWork | None:
+        return await self._in_organisation(
+            await self._host.project_workspace(project_id)
+        )
+
+    async def of_session(self, session_id: str) -> tuple[WorkspaceWork, int] | None:
+        found = self._host._following.get(session_id)
+        if found is None:
+            return None
+        work = await self._in_organisation(found[0])
+        return None if work is None else (work, found[1])
 
 
 class _Followed:

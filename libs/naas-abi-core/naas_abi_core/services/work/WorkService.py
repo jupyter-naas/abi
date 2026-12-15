@@ -39,6 +39,7 @@ activity log) after it is done.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import contextvars
 import dataclasses
@@ -76,6 +77,7 @@ from naas_abi_core.services.work.host.lease import LEASE_SECONDS
 from naas_abi_core.services.work.host.run_events import RunEventStream, replay_from
 from naas_abi_core.services.work.iam_catalog import (
     CATALOG,
+    COORDINATOR,
     PROJECT,
     SCHEDULE,
     SERVICE,
@@ -136,6 +138,7 @@ if TYPE_CHECKING:
         SessionEventStream,
     )
     from naas_abi_core.services.iam.IAMPorts import IIAMService
+    from naas_abi_core.services.work.host.organisation import OrganisationBinding
 
 log = logging.getLogger(__name__)
 
@@ -172,6 +175,8 @@ _INVALID: tuple[type[BaseException], ...] = (
 )
 # The most due times a preview gives.
 MAX_PREVIEW = 20
+# Why a coordinator stops when its person may no longer have it act for them.
+LOST_RIGHT = "its person no longer holds work:ConfigureCoordinator on it"
 
 
 class WorkService(ServiceBase):
@@ -263,6 +268,9 @@ class WorkService(ServiceBase):
             sweep_seconds=self._sweep_seconds,
             owners=self.owner_access(),
             revision=self._revision(),
+            organisations=self.organisation_binding(
+                services.agent_session if sessions is not None else None, sessions
+            ),
         )
         if sessions is not None and services.bus_available():
             from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
@@ -271,6 +279,269 @@ class WorkService(ServiceBase):
 
             AgentSessionRunEvents(services.bus).follow(host.session_reported)
         return host
+
+    def organisation_binding(
+        self, agent_sessions: Any | None = None, runs: Any | None = None
+    ) -> OrganisationBinding:
+        """What each organisation's coordinators, waits and Masters are bound to (`host/organisation.py`): their agent
+        sessions on `agent_sessions` (`AgentSessions`; None: every start refused, saying why), each call as the
+        agent's account for its person; `runs`, the runs' sessions they read and answer; the offers of the
+        organisation's workspaces; IAM's approvers and rights; the secrets by name; and this service, in process, as
+        the work API of the Masters and coordinators."""
+        from naas_abi_core.services.iam.roles import SERVICE_ACCOUNTS
+        from naas_abi_core.services.work.coordinators.adapters.secondary.allow_every_secret_right import (
+            AllowEverySecretRight,
+        )
+        from naas_abi_core.services.work.coordinators.adapters.secondary.runs_coordinator_launcher import (
+            RunsCoordinatorLauncher,
+        )
+        from naas_abi_core.services.work.host.agent_accounts import (
+            WHY,
+            AgentAccounts,
+            NotActing,
+        )
+        from naas_abi_core.services.work.host.agent_acting import (
+            ActingAgentLauncher,
+            ActingCoordinatorLauncher,
+        )
+        from naas_abi_core.services.work.host.coordinator_bindings import (
+            IamCoordinatorSecretRights,
+            IamRequestApprovers,
+            NamedCoordinatorSecrets,
+            OfferCoordinatorModels,
+            OfferMasterModels,
+        )
+        from naas_abi_core.services.work.host.organisation import (
+            OrganisationBinding,
+            OrganisationContext,
+        )
+        from naas_abi_core.services.work.host.organisation_adapters import (
+            AgentSessionsBinding,
+            OrganisationProjects,
+        )
+        from naas_abi_core.services.work.host.work_api import WorkApiDispatcher
+        from naas_abi_core.services.work.master.adapters.secondary.runs_agent_launcher import (
+            RunsAgentLauncher,
+        )
+        from naas_abi_core.services.work.master.domain.models import person_key
+        from naas_abi_core.services.work.runs.adapters.secondary.agent_session_agents import (
+            AgentSessionAgents,
+            AgentSessionOwners,
+            AgentSessionRequests,
+        )
+        from naas_abi_core.services.work.runs.adapters.secondary.in_memory_offered_models import (
+            InMemoryOfferedModels,
+        )
+        from naas_abi_core.services.work.runs.adapters.secondary.profile_offered_models import (
+            ProfileOfferedModels,
+        )
+        from naas_abi_core.services.work.runs.adapters.secondary.refusing_runs import (
+            RefusingRuns,
+        )
+        from naas_abi_core.services.work.workflows.adapters.secondary.agent_session_profiles import (
+            AgentSessionProfiles,
+        )
+
+        iam = self._iam()
+        authorizer: Any = getattr(iam, "authorizer", None)
+        in_process = iam is not None and authorizer is not None
+
+        service_accounts = frozenset(SERVICE_ACCOUNTS)
+
+        async def home(organisation: str) -> tuple[str, int] | None:
+            return await (await self.host.organisation(organisation)).context.home()
+
+        if agent_sessions is not None:
+            agents: Any = AgentSessionAgents(
+                agent_sessions,
+                self._project_container,
+                self._workspace_name,
+                home,
+                self._profiles,
+            )
+            offered: Any = ProfileOfferedModels(
+                lambda workspace: AgentSessionProfiles(
+                    agent_sessions, workspace, self._workspace_name
+                ),
+                profile_names(self._profiles),
+            )
+            owners = AgentSessionOwners(agent_sessions)
+            task_sessions = AgentSessionsBinding(
+                runs if runs is not None else RefusingRuns(),
+                AgentSessionRequests(agent_sessions),
+                owners.owners,
+                owners.owner,
+            )
+        else:
+            agents = RefusingRuns()
+            offered = InMemoryOfferedModels()
+            task_sessions = AgentSessionsBinding(
+                runs if runs is not None else RefusingRuns()
+            )
+
+        def coordinator_launcher(ctx: OrganisationContext) -> Any:
+            async def resolve(session_id: str) -> Any:
+                coordinators = ctx.coordinators
+                session = (
+                    coordinators.live_sessions().get(session_id)
+                    if coordinators is not None
+                    else None
+                )
+                return session.chat if session is not None else None
+
+            return ActingCoordinatorLauncher(
+                RunsCoordinatorLauncher(agents), ctx.acting, resolve
+            )
+
+        def agent_launcher(ctx: OrganisationContext) -> Any:
+            async def resolve(session_id: str) -> Any:
+                agent = ctx.master_agent
+                session = (
+                    agent.sessions().get(session_id) if agent is not None else None
+                )
+                if session is None:
+                    return None
+                return session.key, session.by.id if session.by is not None else None
+
+            async def key_of(launch: Any) -> Any:
+                if launch.coordinator is not None:
+                    return launch.coordinator.key
+                if launch.by is not None:
+                    return person_key(ctx.organisation, launch.by.id)
+                return None
+
+            return ActingAgentLauncher(
+                RunsAgentLauncher(agents, OrganisationProjects(ctx.scope)),
+                ctx.acting,
+                resolve,
+                key_of,
+            )
+
+        def organisation_container(organisation: str) -> str | None:
+            return (
+                iam.container(*ORGANISATION_STEP, organisation)
+                if iam is not None
+                else None
+            )
+
+        def project_container(project_id: int) -> str:
+            found = (
+                iam.container(SERVICE, PROJECT, str(project_id))
+                if iam is not None
+                else None
+            )
+            if found is None:
+                raise WorkNotFound(f"No project {project_id}")
+            return found
+
+        def approvers(ctx: OrganisationContext) -> Any:
+            if not in_process:
+                return None
+            assert iam is not None
+
+            def project_of(project_id: int) -> str | None:
+                return iam.container(SERVICE, PROJECT, str(project_id))
+
+            def workspaces_of(project_id: int | None) -> list[str]:
+                if project_id is not None:
+                    found = project_of(project_id)
+                    return [found.rsplit("/", 1)[0]] if found else []
+                return [
+                    self._workspace_name(workspace)
+                    for workspace in ctx.scope.composed()
+                ]
+
+            def members(containers: Sequence[str]) -> set[str]:
+                found: set[str] = set()
+                for container in containers:
+                    found.update(iam.list_container_members(container))
+                return found
+
+            return IamRequestApprovers(
+                authorizer,
+                project_of,
+                lambda: organisation_container(ctx.organisation),
+                members,
+                workspaces_of,
+                service_accounts,
+            )
+
+        def rights(ctx: OrganisationContext) -> Any:
+            if not in_process:
+                return None
+            assert iam is not None
+
+            def place_of(key: Any) -> str | None:
+                if key.kind.value == "project":
+                    return iam.container(SERVICE, PROJECT, str(key.id))
+                if key.kind.value == "workspace":
+                    return iam.container(WORKSPACE_SERVICE, WORKSPACE_TYPE, str(key.id))
+                return organisation_container(str(key.id))
+
+            def holds(key: Any) -> bool:
+                container = place_of(key)
+                if container is None:
+                    return False
+                from naas_abi_core.engine.call_context import CallContext
+                from naas_abi_core.services.work.schedules.adapters.secondary.iam_owner_access import (
+                    owner_principal,
+                )
+
+                resource = resource_name(
+                    SERVICE,
+                    COORDINATOR,
+                    [key.person, f"{key.kind.value}:{key.id}"],
+                    kind="path",
+                    container=container,
+                )
+                context = CallContext(
+                    principal=owner_principal(key.person, service_accounts)
+                )
+                return bool(
+                    authorizer.check(
+                        context, "work:ConfigureCoordinator", resource
+                    ).allowed
+                )
+
+            async def lost(key: Any) -> str | None:
+                try:
+                    await ctx.acting.coordinator(key)
+                except NotActing as refused:
+                    return WHY.get(refused.reason, refused.reason)
+                if not await asyncio.to_thread(holds, key):
+                    return LOST_RIGHT
+                return None
+
+            return lost
+
+        return OrganisationBinding(
+            coordinator_launcher=coordinator_launcher,
+            agent_launcher=agent_launcher,
+            coordinator_models=lambda ctx: OfferCoordinatorModels(
+                offered, ctx.workspaces
+            ),
+            master_models=lambda ctx: OfferMasterModels(offered, ctx.workspaces),
+            api=lambda ctx: WorkApiDispatcher(
+                self, ctx.organisation, ctx.scope.composed
+            ),
+            secrets=lambda ctx: NamedCoordinatorSecrets(),
+            secret_rights=lambda ctx: (
+                IamCoordinatorSecretRights(
+                    authorizer,
+                    lambda secret: resource_name("secret", "secret", secret.name),
+                    service_accounts,
+                )
+                if in_process
+                else AllowEverySecretRight()
+            ),
+            approvers=approvers,
+            task_sessions=task_sessions,
+            rights=rights,
+            accounts=AgentAccounts(iam, self._history) if in_process else None,
+            history=self._history,
+            project_container=project_container if iam is not None else None,
+            organisation_container=organisation_container,
+        )
 
     def owner_access(self) -> IAMOwnerAccess | None:
         """Whether a schedule's owner works on a project: `work:CreateTask` there, asked of IAM's authorizer for the

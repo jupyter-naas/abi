@@ -158,6 +158,8 @@ class Coordinators:
         self._listeners: list[Callable[[], None]] = []
         self._session_listeners: list[Callable[[], None]] = []
         self._switch_listeners: list[Callable[[CoordinatorKey, bool], None]] = []
+        # Coordinators halted (`halt`), with why: no wake starts them until their person switches them again.
+        self._halted: dict[CoordinatorKey, str] = {}
 
     @property
     def organisation_id(self) -> str:
@@ -306,6 +308,9 @@ class Coordinators:
                     config = replace(config, consent=was.consent)
                 await self._store.save_config(config, if_version=was.version)
                 before = was
+                self._halted.pop(
+                    key, None
+                )  # switched again by its person: a halt no longer stands
                 runtime.error = runtime.stop_error = (
                     None  # a refusal of the last start no longer stands: the next one says again
                 )
@@ -329,6 +334,22 @@ class Coordinators:
                             log.exception("a listener of coordinator switches failed")
                 self._changed()
         return await self.state(key)
+
+    async def halt(self, key: CoordinatorKey, why: str) -> None:
+        """Stops a coordinator that may no longer act for its person (its person lost the right to it, its account
+        can't act), and its threads' agents, with `why` as its state's error. Nothing starts it again, a wake included,
+        until its person switches it again (`configure`): what woke it waits. Halting a halted one changes nothing."""
+        if self._halted.get(key) == why:
+            return
+        self._halted[key] = why
+        for chat in (ChatKey(key), *self._thread_chats(key)):
+            await self._retire(chat)
+            self._runtime(chat).error = why
+        self._changed()
+
+    def halted(self, key: CoordinatorKey) -> str | None:
+        """Why the coordinator is halted (`halt`); None when it isn't."""
+        return self._halted.get(key)
 
     async def _retire(self, chat: ChatKey) -> None:
         """Stops a coordinator whose project or workspace is gone, or a thread's agent whose coordinator went off or
@@ -537,9 +558,11 @@ class Coordinators:
         self._changed()
 
     async def _check_wake(self, chat: ChatKey) -> None:
-        """Its coordinator is on, and a thread's is open. Raises StartRefused."""
+        """Its coordinator is on and not halted, and a thread's is open. Raises StartRefused."""
         if not (await self._store.config(chat.coordinator)).enabled:
             raise StartRefused(OFF)
+        if (why := self._halted.get(chat.coordinator)) is not None:
+            raise StartRefused(why)
         if chat.thread is not None:
             thread = await self._thread(chat.thread)
             if not thread.is_open:
@@ -877,7 +900,9 @@ class Coordinators:
         return True
 
     async def _wanted(self, chat: ChatKey) -> bool:
-        """Whether its agent may run: its coordinator on, and a thread's still open."""
+        """Whether its agent may run: its coordinator on and not halted, and a thread's still open."""
+        if chat.coordinator in self._halted:
+            return False
         if not (await self._store.config(chat.coordinator)).enabled:
             return False
         if chat.thread is None:

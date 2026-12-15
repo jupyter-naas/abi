@@ -547,6 +547,32 @@ async def test_switching_it_off_stops_it_and_drops_what_woke_it(parts):
     assert (await coordinators.state(WEB)).error == OFF
 
 
+async def test_a_halted_coordinator_stops_and_nothing_wakes_it_until_its_person_switches_it_again(
+    parts,
+):
+    coordinators = parts.coordinators()
+    await woken(coordinators, "first")
+
+    await coordinators.halt(WEB, "It stopped: its person left the workspace.")
+    await coordinators.tick()
+
+    assert parts.launcher.stops == [FIRST]
+    state = await coordinators.state(WEB)
+    assert (state.enabled, state.live) == (True, False)
+    assert state.error == "It stopped: its person left the workspace."
+    assert coordinators.halted(WEB) == "It stopped: its person left the workspace."
+    with pytest.raises(StartRefused, match="left the workspace"):
+        await coordinators.wake(WEB, "second")
+    assert len(parts.launcher.launches) == 1
+
+    # Switched again by its person: the halt no longer stands.
+    await coordinators.configure(replace(ON, enabled=False), by="ann")
+    await coordinators.configure(ON, by="ann")
+    assert coordinators.halted(WEB) is None
+    await woken(coordinators, "third")
+    assert len(parts.launcher.launches) == 2
+
+
 async def test_the_owner_s_stop_stops_it_until_the_next_wake_which_resumes_it(parts):
     coordinators = parts.coordinators()
     await woken(coordinators)

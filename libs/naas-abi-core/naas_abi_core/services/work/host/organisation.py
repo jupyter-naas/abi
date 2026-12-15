@@ -1,0 +1,741 @@
+"""One organisation's coordinators, waits routing and Masters, composed on the work service's `WorkStore` beside the
+per-workspace composition (`composition.py`).
+
+`compose_organisation` builds `OrganisationWork`: every person's chain of coordinators (`Coordinators`), routing of
+the waits to them (`WaitRouting`), their threads, requests, proposals, quiet projects, thread news, conversations and
+ops, the organisation's `MasterAgent` (the Masters' agent sessions) and `Master` (their requests). Its ports read the
+boards of the organisation's workspaces (`organisation_adapters.py`), and its agents act through `OrganisationBinding`:
+the agents' sessions, accounts, offers, approvers, secrets and the work API in process. The host adopts it before it
+serves, runs its loops on the host's loop, gives it the reports of its agent sessions, and drops it when it is fenced
+or stops (`host.py`).
+
+The waits are the platform's (`Waits`, one per host: the wait history is platform-wide): the host routes each open
+wait to the organisation of its workspace (`route`), and gives each organisation its own open waits (`waits_changed`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+from naas_abi_core.services.work.approvers import RequestApprovers
+from naas_abi_core.services.work.coordinators.adapters.primary.board_hand_overs import (
+    BoardHandOvers,
+)
+from naas_abi_core.services.work.coordinators.adapters.primary.board_task_proposals import (
+    BoardTaskProposals,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.agent_coordinator_masters import (
+    AgentCoordinatorMasters,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.catalog_coordinator_places import (
+    CatalogCoordinatorPlaces,
+    CatalogWorkspace,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.document_conversation_log import (
+    DocumentConversationLog,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.document_coordinator_reasons import (
+    DocumentCoordinatorReasons,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.document_coordinator_requests import (
+    DocumentCoordinatorRequests,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.document_coordinator_sessions import (
+    DocumentCoordinatorSessions,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.document_coordinator_settings import (
+    DocumentCoordinatorSettings,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.document_coordinator_threads import (
+    DocumentCoordinatorThreads,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.document_proposal_store import (
+    DocumentProposalStore,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.document_routed_waits import (
+    DocumentRoutedWaits,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.document_task_marks import (
+    DocumentTaskMarks,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.log_open_items import (
+    LogOpenItems,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.route_coordinator_board import (
+    RouteCoordinatorBoard,
+)
+from naas_abi_core.services.work.coordinators.domain.conversations import (
+    Conversations,
+)
+from naas_abi_core.services.work.coordinators.domain.coordinators import (
+    Coordinators,
+)
+from naas_abi_core.services.work.coordinators.domain.masters import Masters
+from naas_abi_core.services.work.coordinators.domain.models import (
+    CoordinatorConfig,
+    CoordinatorKey,
+    Kind,
+    Recipe,
+)
+from naas_abi_core.services.work.coordinators.domain.news import ThreadNews
+from naas_abi_core.services.work.coordinators.domain.ops import CoordinatorOps
+from naas_abi_core.services.work.coordinators.domain.proposals import Proposals
+from naas_abi_core.services.work.coordinators.domain.quiet import QuietProjects
+from naas_abi_core.services.work.coordinators.domain.requests import Requests
+from naas_abi_core.services.work.coordinators.domain.routing import WaitRouting
+from naas_abi_core.services.work.coordinators.domain.secret_ops import (
+    CoordinatorSecretOps,
+)
+from naas_abi_core.services.work.coordinators.domain.threads import Threads
+from naas_abi_core.services.work.coordinators.ports import (
+    CoordinatorLauncher,
+    CoordinatorModels,
+)
+from naas_abi_core.services.work.coordinators.secret_ports import (
+    CoordinatorSecretRights,
+    CoordinatorSecrets,
+)
+from naas_abi_core.services.work.host.agent_accounts import AgentAccounts
+from naas_abi_core.services.work.host.agent_acting import AgentActing
+from naas_abi_core.services.work.host.composition import WorkspaceWork
+from naas_abi_core.services.work.host.organisation_adapters import (
+    AgentSessionsBinding,
+    OrganisationProjects,
+    OrganisationProposalTasks,
+    OrganisationQuietTasks,
+    OrganisationRequestTasks,
+    OrganisationTaskAgents,
+    OrganisationTaskProgress,
+    Scope,
+)
+from naas_abi_core.services.work.master.adapters.secondary.conversations_master_coordinators import (
+    ConversationsMasterCoordinators,
+)
+from naas_abi_core.services.work.master.adapters.secondary.coordinator_master_events import (
+    CoordinatorMasterEvents,
+)
+from naas_abi_core.services.work.master.adapters.secondary.document_master_sessions import (
+    DocumentMasterSessions,
+)
+from naas_abi_core.services.work.master.adapters.secondary.document_master_settings import (
+    DocumentMasterSettings,
+)
+from naas_abi_core.services.work.master.adapters.secondary.document_request_log import (
+    DocumentRequestLog,
+)
+from naas_abi_core.services.work.master.adapters.secondary.in_memory_master_git import (
+    InMemoryMasterGit,
+)
+from naas_abi_core.services.work.master.adapters.secondary.route_master_board import (
+    RouteMasterBoard,
+)
+from naas_abi_core.services.work.master.adapters.secondary.runs_master_projects import (
+    RunsMasterProjects,
+)
+from naas_abi_core.services.work.master.domain.agent import MasterAgent
+from naas_abi_core.services.work.master.domain.master import Master
+from naas_abi_core.services.work.master.ports import (
+    AgentLauncher,
+    ApiDispatcher,
+    MasterModels,
+)
+from naas_abi_core.services.work.runs.adapters.secondary.refusing_runs import (
+    RefusingRuns,
+)
+from naas_abi_core.services.work.runs.domain.models import SessionState
+from naas_abi_core.services.work.store.documents import WorkStore
+from naas_abi_core.services.work.waits.adapters.secondary.board_wait_facts import (
+    agent_fact,
+)
+from naas_abi_core.services.work.waits.domain.models import AgentFact, Route, Wait
+from naas_abi_core.services.work.WorkPorts import History
+
+log = logging.getLogger(__name__)
+
+NOT_ACTING = "It stopped: {why}."
+
+
+@dataclass(frozen=True)
+class OrganisationTimings:
+    """How often the organisation's domains look again, in seconds: the domains' own defaults unless a test sets
+    them shorter."""
+
+    coordinators_every: float = 30.0
+    coordinators_settle: float = 60.0
+    routing_settle: float = 45.0
+    requests_every: float = 30.0
+    proposals_every: float = 30.0
+    masters_every: float = 30.0
+    expire_every: float = 60.0
+    rights_every: float = 60.0
+
+
+@dataclass
+class OrganisationContext:
+    """What a binding's factories read of one organisation's composition."""
+
+    organisation: str
+    scope: Scope
+    acting: AgentActing
+    workspaces: Callable[[], Awaitable[list[str]]]
+    home: Callable[[], Awaitable[tuple[str, int] | None]]
+    # Set once built: the factories that need them read them later, never while composing.
+    coordinators: Coordinators | None = None
+    master_agent: MasterAgent | None = None
+    routing: WaitRouting | None = None
+
+
+Rights = Callable[[CoordinatorKey], Awaitable[str | None]]
+
+
+@dataclass(frozen=True)
+class OrganisationBinding:
+    """What the host binds to each organisation's coordinators and Masters: factories called with the organisation's
+    context once per composition, and what they share.
+
+    `coordinator_launcher` and `agent_launcher`: the agents' sessions (`ActingCoordinatorLauncher`,
+    `ActingAgentLauncher` on `AgentSessionAgents`). `task_sessions`: the run sessions the coordinators read and
+    answer. `accounts`: the agents' accounts (None: no IAM, a call acts as the engine for its person).
+    `project_container(project_id)` and `organisation_container(org)`: IAM's containers, for the agents' reach.
+    `rights(ctx)`: why a coordinator may no longer act for its person, None while it may (None: never asked)."""
+
+    coordinator_launcher: Callable[[OrganisationContext], CoordinatorLauncher]
+    agent_launcher: Callable[[OrganisationContext], AgentLauncher]
+    coordinator_models: Callable[[OrganisationContext], CoordinatorModels]
+    master_models: Callable[[OrganisationContext], MasterModels]
+    api: Callable[[OrganisationContext], ApiDispatcher]
+    secrets: Callable[[OrganisationContext], CoordinatorSecrets]
+    secret_rights: Callable[[OrganisationContext], CoordinatorSecretRights]
+    approvers: Callable[[OrganisationContext], RequestApprovers | None] = lambda ctx: (
+        None
+    )
+    task_sessions: AgentSessionsBinding = field(
+        default_factory=lambda: AgentSessionsBinding(RefusingRuns())
+    )
+    rights: Callable[[OrganisationContext], Rights | None] = lambda ctx: None
+    accounts: AgentAccounts | None = None
+    history: History | None = None
+    project_container: Callable[[int], str] | None = None
+    organisation_container: Callable[[str], str | None] | None = None
+    workspace_name: Callable[[str], str] = lambda workspace: workspace
+    timings: OrganisationTimings = field(default_factory=OrganisationTimings)
+
+
+@dataclass
+class OrganisationWork:
+    """One organisation's coordinators, routing, threads, requests, proposals, quiet projects, news, conversations,
+    ops and Masters, with their ports bound. `workspaces`: the ids of its workspaces the host composed."""
+
+    organisation: str
+    context: OrganisationContext
+    coordinators: Coordinators
+    conversations: Conversations
+    routing: WaitRouting
+    threads: Threads
+    requests: Requests
+    proposals: Proposals
+    quiet: QuietProjects
+    news: ThreadNews
+    masters: Masters
+    ops: CoordinatorOps
+    secret_ops: CoordinatorSecretOps
+    master_agent: MasterAgent
+    master: Master
+    launcher: CoordinatorLauncher
+    agent_launcher: AgentLauncher
+    hand_overs: BoardHandOvers
+    task_proposals: BoardTaskProposals
+    acting: AgentActing
+    accounts: AgentAccounts | None
+    rights: Rights | None
+    timings: OrganisationTimings
+    workspaces: set[str] = field(default_factory=set)
+    _open: list[Wait] = field(default_factory=list)
+    _loops: list[asyncio.Task[None]] = field(default_factory=list)
+    _started: bool = False
+
+    # Life
+
+    def attach(self, work: WorkspaceWork) -> None:
+        """A workspace of the organisation, composed: its board hands its owner changes and its agents' new tasks to
+        the coordinators, and its changes reach the news and the quiet projects."""
+        if work.workspace in self.workspaces:
+            return
+        self.workspaces.add(work.workspace)
+        work.board.on_owner_change(self.hand_overs.heard)
+        work.board.propose_through(self.task_proposals)
+        work.board.on_change(self.news.changed)
+        work.board.on_change(self.quiet.changed)
+
+    async def adopt(self) -> None:
+        """What a stopped process left: live coordinators and Masters stay live until the service says their sessions
+        ended, starts a restart cut are asked again with their run ids, the Masters' requests that expired meanwhile
+        expire, and the routed waits kept are read, those never handed handed now. Before the waits start."""
+        await self.coordinators.adopt()
+        await self.master_agent.adopt()
+        await self.master.adopt()
+        await self.routing.start()
+
+    async def start(self) -> None:
+        """The loops: the coordinators' looks, the requests' tick (its sweep first), the proposals', the quiet
+        projects', the Masters' idle stop and their requests' expiry, and the check of each coordinator's right to act
+        for its person. On the host's loop, until `close`."""
+        if self._started:
+            return
+        self._started = True
+        await self.coordinators.start()
+        await self.requests.start()
+        await self.proposals.start()
+        await self.quiet.start()
+        await self.master_agent.watch()
+        loop = asyncio.get_running_loop()
+        self._loops.append(
+            loop.create_task(self.master.keep_expiring(self.timings.expire_every))
+        )
+        if self.rights is not None:
+            self._loops.append(loop.create_task(self._check_rights_every()))
+
+    async def close(self) -> None:
+        """Stops the loops and the work under way; saves under way finish. The agent sessions keep running: the next
+        holder of the lease adopts them."""
+        for task in self._loops:
+            task.cancel()
+        await asyncio.gather(*self._loops, return_exceptions=True)
+        self._loops.clear()
+        self.master.close()
+        for closing in (
+            self.master_agent.close,
+            self.masters.close,
+            self.quiet.close,
+            self.proposals.close,
+            self.requests.close,
+            self.news.close,
+            self.routing.close,
+            self.coordinators.close,
+        ):
+            try:
+                await closing()
+            except Exception:
+                log.exception(
+                    "work host: organisation %s did not close cleanly",
+                    self.organisation,
+                )
+        self._started = False
+
+    async def settled(self) -> None:
+        """Waits for the starts, deliveries, wakes and saves under way: for tests and the host's stop."""
+        await self.coordinators.settled()
+        await self.routing.settled()
+        await self.requests.settled()
+        await self.quiet.settled()
+        await self.news.settled()
+        await self.masters.settled()
+        await self.master_agent.settled()
+        await self.hand_overs.settled()
+        await self.coordinators.settled()
+
+    # The agent sessions
+
+    def knows(self, session_id: str) -> bool:
+        """Whether the session is one of its coordinators', threads' or Masters'."""
+        return (
+            session_id in self.coordinators.live_sessions()
+            or session_id in self.master_agent.sessions()
+        )
+
+    def reported(self, session_id: str) -> None:
+        """The `agent_session` service reported a change of a session: a coordinator's or a Master's of it is looked
+        at now."""
+        self.coordinators.sessions_changed({session_id})
+        self.master_agent.sessions_changed([session_id])
+
+    def agent_facts(self, since: datetime) -> list[AgentFact]:
+        """Its live coordinators' and Masters' sessions, as the waits read them: each one's last known state."""
+        facts: list[AgentFact] = []
+        seen = getattr(self.launcher, "last_seen", None)
+        for session_id, session in self.coordinators.live_sessions().items():
+            last = seen(session_id) if callable(seen) else None
+            state = last.state if last is not None else SessionState.IDLE
+            at = datetime.fromtimestamp(last.since, UTC) if last is not None else since
+            key = session.key
+            project_id = key.project_id if key.kind is Kind.PROJECT else None
+            fact = agent_fact(
+                session_id,
+                state,
+                at,
+                project_id=project_id,
+                coordinator_of=(key.kind.value, key.id),
+                owner=key.person,
+            )
+            if fact is not None:
+                facts.append(fact)
+        master_seen = getattr(self.agent_launcher, "last_seen", None)
+        for session_id, master in self.master_agent.sessions().items():
+            last = master_seen(session_id) if callable(master_seen) else None
+            state = last.state if last is not None else SessionState.IDLE
+            at = datetime.fromtimestamp(last.since, UTC) if last is not None else since
+            fact = agent_fact(
+                session_id,
+                state,
+                at,
+                project_id=master.project_id,
+                master=True,
+                owner=master.key.person,
+            )
+            if fact is not None:
+                facts.append(fact)
+        return facts
+
+    # The waits
+
+    def route(self, wait: Wait) -> Route:
+        return self.routing.route(wait)
+
+    def waits_changed(self, waits: Iterable[Wait]) -> None:
+        """The platform's open waits changed: routing keeps only its own, and the quiet projects look again."""
+        self._open = [w for w in waits if self.holds_wait(w)]
+        self.routing.observe(self._open)
+        self.quiet.changed()
+
+    def holds_wait(self, wait: Wait) -> bool:
+        return wait.workspace_id is not None and wait.workspace_id in self.workspaces
+
+    def open_waits(self) -> list[Wait]:
+        return list(self._open)
+
+    # A person's switch
+
+    async def switch(
+        self,
+        key: CoordinatorKey,
+        enabled: bool,
+        recipe: Recipe | None = None,
+        *,
+        by: str,
+        reach: list[str] | None = None,
+    ) -> Any:
+        """A person's switch of their own coordinator, in their own call: switched on, its account is made (or made
+        active again) with `reach` and their consent is stored on its config; switched off, the account is suspended.
+        The caller checks `work:ConfigureCoordinator` first. Raises what `Coordinators.configure` raises, and
+        `PermissionDeniedError` from the accounts for a call that is not the person's own."""
+        from naas_abi_core.services.work.host.agent_acting import (
+            coordinator_account,
+        )
+
+        name = coordinator_account(self.organisation, key)
+        if self.accounts is not None and enabled:
+            accounts = self.accounts
+            await asyncio.to_thread(
+                _copied, lambda: accounts.switch_on(name, reach or [])
+            )
+        state = await self.coordinators.configure(
+            CoordinatorConfig(key, enabled, recipe), by
+        )
+        if self.accounts is not None and not enabled:
+            accounts = self.accounts
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(_copied, lambda: accounts.switch_off(name))
+        return state
+
+    # Rights
+
+    async def check_rights(self) -> None:
+        """Each coordinator switched on whose person may no longer have it act for them (`rights`) is halted, with
+        the reason."""
+        if self.rights is None:
+            return
+        for key in sorted(await self.coordinators.switched_on(), key=str):
+            try:
+                why = await self.rights(key)
+            except Exception:
+                log.exception("work host: the right of %s was not read", key)
+                continue
+            if why is not None and self.coordinators.halted(key) is None:
+                log.info("work host: %s stops: %s", key, why)
+                await self.coordinators.halt(key, NOT_ACTING.format(why=why))
+
+    async def _check_rights_every(self) -> None:
+        while True:
+            await asyncio.sleep(self.timings.rights_every)
+            try:
+                await self.check_rights()
+            except Exception:
+                log.exception("work host: the coordinators' rights were not checked")
+
+
+def _copied(call: Callable[[], Any]) -> Any:
+    return call()
+
+
+def compose_organisation(
+    store: WorkStore,
+    organisation: str,
+    scope: Scope,
+    binding: OrganisationBinding,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    working: Callable[[], Iterable[tuple[int, str]]] = lambda: (),
+    worked: Callable[[], Mapping[tuple[int, str], datetime]] = dict,
+) -> OrganisationWork:
+    """The organisation's domains on `store`, their ports bound by `binding` and over its boards (`scope`).
+    `working` and `worked`: the platform's people working on each project now, and when each last worked
+    (`Waits.working_people`, `Waits.last_worked_people`), for the quiet projects."""
+    timings = binding.timings
+
+    def epoch() -> float:
+        return clock().timestamp()
+
+    settings = DocumentCoordinatorSettings(store, organisation)
+    sessions = DocumentCoordinatorSessions(store, organisation)
+
+    async def catalog_workspaces() -> list[CatalogWorkspace]:
+        return [
+            CatalogWorkspace(
+                work.workspace, binding.workspace_name(work.workspace), work.projects
+            )
+            for work in await scope.workspaces()
+        ]
+
+    async def workspace_ids() -> list[str]:
+        return [work.workspace for work in await scope.workspaces()]
+
+    places = CatalogCoordinatorPlaces(organisation, catalog_workspaces)
+
+    async def home() -> tuple[str, int] | None:
+        project_id = (await settings.settings()).home_project
+        if project_id is None:
+            return None
+        work = await scope.of_project(project_id)
+        return None if work is None else (work.workspace, project_id)
+
+    async def consent(key: CoordinatorKey) -> Any:
+        return (await settings.config(key)).consent
+
+    acting = AgentActing(
+        organisation,
+        binding.accounts,
+        consent,
+        project_container=binding.project_container,
+        organisation_container=(
+            binding.organisation_container(organisation)
+            if binding.organisation_container is not None
+            else None
+        ),
+        history=binding.history,
+    )
+    context = OrganisationContext(organisation, scope, acting, workspace_ids, home)
+
+    entries = DocumentConversationLog(store, organisation)
+    proposal_store = DocumentProposalStore(store, organisation)
+    request_store = DocumentCoordinatorRequests(store, organisation)
+    threads_store = DocumentCoordinatorThreads(store, organisation)
+    progress = OrganisationTaskProgress(scope)
+    task_agents = OrganisationTaskAgents(scope, binding.task_sessions)
+
+    # Routing is built after the coordinators, whose open items read what it holds: read through this cell.
+    routing_cell: list[WaitRouting] = []
+    items = LogOpenItems(
+        entries,
+        proposal_store,
+        held=lambda: routing_cell[0].held() if routing_cell else {},
+        held_threads=lambda: routing_cell[0].held_threads() if routing_cell else {},
+    )
+    launcher = binding.coordinator_launcher(context)
+    coordinators = Coordinators(
+        settings,
+        sessions,
+        DocumentCoordinatorReasons(store, organisation),
+        places,
+        binding.coordinator_models(context),
+        launcher,
+        items,
+        clock=epoch,
+        settle=timings.coordinators_settle,
+        every=timings.coordinators_every,
+        threads=threads_store,
+        progress=progress,
+    )
+    context.coordinators = coordinators
+    conversations = Conversations(
+        entries,
+        coordinators,
+        places,
+        items,
+        clock=clock,
+        proposals=proposal_store,
+        requests=request_store,
+    )
+    routing = WaitRouting(
+        coordinators,
+        conversations,
+        places,
+        DocumentRoutedWaits(store, organisation),
+        task_agents,
+        clock=clock,
+        settle=timings.routing_settle,
+        threads=threads_store,
+    )
+    routing_cell.append(routing)
+    context.routing = routing
+    threads = Threads(
+        threads_store,
+        coordinators,
+        conversations,
+        entries,
+        places,
+        task_agents,
+        ending=routing,
+        clock=clock,
+    )
+
+    master_cell: list[MasterAgent] = []
+    coordinator_masters = AgentCoordinatorMasters(lambda: master_cell[0])
+    approvers = binding.approvers(context)
+    requests = Requests(
+        request_store,
+        coordinators,
+        conversations,
+        places,
+        OrganisationRequestTasks(scope),
+        clock=clock,
+        every=timings.requests_every,
+        masters=coordinator_masters,
+        approvers=approvers,
+    )
+    proposals = Proposals(
+        proposal_store,
+        coordinators,
+        conversations,
+        OrganisationProposalTasks(scope),
+        clock=clock,
+        every=timings.proposals_every,
+    )
+    masters = Masters(requests, coordinator_masters, conversations, coordinators, clock)
+
+    waits_cell: list[Callable[[], list[Wait]]] = []
+    quiet = QuietProjects(
+        coordinators,
+        conversations,
+        places,
+        OrganisationQuietTasks(scope),
+        request_store,
+        working,
+        worked,
+        lambda: waits_cell[0]() if waits_cell else (),
+        clock=clock,
+    )
+    news = ThreadNews(
+        threads_store,
+        DocumentTaskMarks(store, organisation),
+        task_agents,
+        coordinators,
+        conversations,
+        clock=clock,
+        taken=_taken(routing),
+    )
+    api = binding.api(context)
+    secrets = binding.secrets(context)
+    ops = CoordinatorOps(
+        coordinators,
+        conversations,
+        places,
+        RouteCoordinatorBoard(api),
+        proposals=proposals,
+        tasks=task_agents,
+        routing=routing,
+        waits=lambda: waits_cell[0]() if waits_cell else (),
+        requests=requests,
+        clock=clock,
+        masters=masters,
+        threads=threads,
+        secrets=secrets,
+        progress=progress,
+    )
+    secret_ops = CoordinatorSecretOps(
+        coordinators,
+        places,
+        conversations,
+        secrets,
+        binding.secret_rights(context),
+        threads=threads,
+    )
+
+    master_sessions = DocumentMasterSessions(store, organisation)
+    request_log = DocumentRequestLog(store, organisation)
+    agent_launcher = binding.agent_launcher(context)
+    master_agent = MasterAgent(
+        organisation,
+        DocumentMasterSettings(store, organisation),
+        master_sessions,
+        RunsMasterProjects(OrganisationProjects(scope)),
+        binding.master_models(context),
+        agent_launcher,
+        requests=request_log,
+        events=CoordinatorMasterEvents(masters),
+        clock=epoch,
+        every=timings.masters_every,
+    )
+    master_cell.append(master_agent)
+    context.master_agent = master_agent
+    master = Master(
+        master_sessions,
+        request_log,
+        api,
+        RouteMasterBoard(api),
+        InMemoryMasterGit(),
+        clock=clock,
+        coordinators=ConversationsMasterCoordinators(conversations, master_agent),
+        agents=master_agent,
+        approvers=approvers,
+    )
+
+    # Who hears whom.
+    coordinators.on_change(routing.coordinators_changed)
+    coordinators.on_change(quiet.coordinators_changed)
+    coordinators.on_switch(quiet.switched)
+    threads.on_change(routing.threads_changed)
+
+    owner = binding.task_sessions.owner
+    work = OrganisationWork(
+        organisation,
+        context,
+        coordinators,
+        conversations,
+        routing,
+        threads,
+        requests,
+        proposals,
+        quiet,
+        news,
+        masters,
+        ops,
+        secret_ops,
+        master_agent,
+        master,
+        launcher,
+        agent_launcher,
+        BoardHandOvers(routing, threads),
+        BoardTaskProposals(proposals, session_owner=owner),
+        acting,
+        binding.accounts,
+        binding.rights(context),
+        timings,
+    )
+    waits_cell.append(work.open_waits)
+    return work
+
+
+def _taken(
+    routing: WaitRouting,
+) -> Callable[[int, int, frozenset[str]], Awaitable[bool]]:
+    """Whether a thread's coordinator holds a task's waits of those kinds (`WaitRouting.holds`), as the news ask."""
+
+    async def taken(thread_id: int, task_id: int, kinds: frozenset[str]) -> bool:
+        return routing.holds(thread_id, task_id, kinds)
+
+    return taken

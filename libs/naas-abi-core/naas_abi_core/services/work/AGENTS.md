@@ -47,7 +47,7 @@ Each domain is hexagonal:
 | `WorkScheduleJobs.py` | The kernel job `work_schedules`: the schedules' tick each minute (see "Schedules on jobs") |
 | `iam_catalog.py` | The `work` action catalog: its types, actions, levels and NATS subjects |
 | `adapters/` | `Work` over NATS: the contract and its error codes (`work_nats_contract.py`), the models on the wire (`work_codec.py`), the primary adapter (`primary/`) and the client (`secondary/WorkSecondaryAdapterNATSClient.py`) |
-| `host/` | The host: the composition of a workspace (`composition.py`), the work lease (`lease.py`), the loop, the adoption, the sweeps and the schedules' tick (`host.py`), `History` adapters (`history.py`), the agents' accounts, their consent and delegation (`agent_accounts.py`) |
+| `host/` | The host: the composition of a workspace (`composition.py`), the work lease (`lease.py`), the loop, the adoption, the sweeps and the schedules' tick (`host.py`), `History` adapters (`history.py`), the agents' accounts, their consent and delegation (`agent_accounts.py`), the composition of an organisation's coordinators, waits routing and Masters (`organisation.py`, `organisation_adapters.py`), who each agent call runs as (`agent_acting.py`), the work API in process (`work_api.py`) and the coordinators' offers, approvers and secrets (`coordinator_bindings.py`) |
 | `store/change_events.py` | The change event of each write of a project's or a workspace's documents |
 | `actor.py`, `branches.py`, `sizes.py` | Shared kernel: the actor, task branch names (`work/<number>-<slug>`), file sizes |
 | `store/documents.py` | `WorkStore`: the work service's documents on the document service |
@@ -373,6 +373,55 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   the task's sandbox (`SessionStart.branch`, `base`, `new_branch`, `setup`) and gives no base, so a build records no
   base (`_record_base`). It comes with landing (see "Not composed yet").
 
+**The organisations: coordinators, waits and Masters.** Beside the composition of each workspace, the host composes
+one per organisation (`host/organisation.py`, `compose_organisation` → `OrganisationWork`) when it is given an
+`OrganisationBinding` (`WorkHost(organisations=)`, `bind_organisations`; the work service gives one,
+`WorkService.organisation_binding`): every person's chain of coordinators (`Coordinators`), routing of the waits to
+them (`WaitRouting`), their threads, requests, proposals, quiet projects, thread news, conversations, ops and secret
+ops, the organisation's `MasterAgent` and `Master`, on the work service's `WorkStore`. Without a binding, none is
+composed (the host tests that need none).
+
+- **Life, on the lease.** At its adoption, once each workspace is composed, the host composes and adopts each
+  organisation of them (`OrganisationWork.adopt`: `Coordinators.adopt`, `MasterAgent.adopt`, `Master.adopt`, then
+  `WaitRouting.start`, which reads the routed waits kept and hands those a stopped process never handed), then starts
+  the platform's waits, then each organisation's loops (`OrganisationWork.start`: the coordinators' looks, the
+  requests' tick with its sweep first, the proposals', the quiet projects', the Masters' idle stop, the expiry of
+  their requests, and the check of each coordinator's right), on the host's loop. A workspace composed later is
+  attached to its organisation (composed then if it is new). A fence drops them with the workspaces and cancels their
+  tasks; a stop closes them (`OrganisationWork.close`, `Waits.stop`) before the lease goes. So two processes never run
+  them at the same time, in a handover too: their agent sessions keep running, and the next holder adopts them.
+- **The waits are the platform's.** The wait history is platform-wide (`DocumentWaitHistory.open_waits` reads every
+  open span), so the host keeps one `Waits`: its facts are every composed workspace's (`HostWaitFacts` over each
+  `BoardWaitFacts`), the live agent sessions of the runs it follows (their state read once per report), and each
+  organisation's live coordinators and Masters. Each open wait is routed by its workspace's organisation
+  (`OrganisationWork.route`); each organisation's routing observes only its own waits.
+- **The boards of an organisation.** Its ports read the boards of its workspaces through `Scope`
+  (`host/organisation_adapters.py`): each call goes to the board of the task, the project or the run's session it
+  names, in that organisation alone (another organisation's task is no task here), and a call that spans boards reads
+  each. The board of each workspace hands its owner changes (`BoardHandOvers`) and its agents' new tasks
+  (`BoardTaskProposals`) to the coordinators; its changes, its links' and its runs' read the waits again.
+- **Where the agents run.** A project coordinator's session is placed in its project, a workspace coordinator's in its
+  workspace, an organisation coordinator's and a Master's in the home project of Settings › Coordinators
+  (`AgentSessionAgents`, `runs/adapters/secondary/agent_session_agents.py`). The offer of that place's workspace
+  applies: the `agent_session` service checks it at the start.
+- **Who acts.** Each call of a coordinator, a thread's agent or a Master on the `agent_session` service runs as its
+  account on behalf of its person (`host/agent_acting.py`: `ActingCoordinatorLauncher`, `ActingAgentLauncher`, with
+  `AgentAccounts.acting`): a coordinator from the consent its person gave at its switch-on; a thread's agent and a
+  coordinator's Master from their coordinator's consent; a person's own Master from its start by that person. No
+  delegation (`NotActing`): a start is refused with the reason. A stop the account can no longer make is the work
+  service's account's (it cancels the turns of sessions under a `work:project`). A person's switch is
+  `OrganisationWork.switch` (in their own call: the account made with its reach, the consent stored); the operations
+  of `Work` that call it come with the routes.
+- **Reports.** The host gives each report of the `agent_session` bus topic (`session_reported`) for a coordinator's or
+  a Master's session to its organisation (`Coordinators.sessions_changed`, `MasterAgent.sessions_changed`).
+- **History.** Each start, stop and prompt of a coordinator, a thread's agent or a Master is recorded
+  (`coordinator_started`, `coordinator_stopped`, `coordinator_prompted`, `thread_*`, `master_*`) with its account and
+  its person, beside the accounts' own records.
+- **A right lost.** Each minute, and on demand (`OrganisationWork.check_rights`), each coordinator switched on is
+  checked: its account acts for its person, and its person holds `work:ConfigureCoordinator` on it. If not, it is
+  halted (`Coordinators.halt`): its session and its threads' stop, its state's error says why, and no wake starts it
+  again until its person switches it again.
+
 **Not composed yet**, each with what binds it later:
 
 | Port | Now | Later |
@@ -380,12 +429,15 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
 | `board.ArchiveRules` | `InMemoryArchiveRules`: nothing lands, so a final task archives | `LandingArchiveRules` on the landing service |
 | `board.Landings`, `board.Retargets`, `runs.Lands`, `runs.Forges`, `runs.ForgeTokens`, `runs.TaskIssues` | None: no task lands, no pull request opens | Landing, on the `source_control` adapters and the secret service |
 | The sandbox of a run's agent session (`SessionStart.branch`, `base`, `new_branch`, `setup`; `SessionStarted.base`) | `AgentSessionRuns` starts the session without them: no task branch, no base recorded | Landing: the task's sandbox and branch on the `source_control` adapters |
-| `runs.OfferedModels` | None: no consumer is composed yet | `ProfileOfferedModels`, the workspace's offered models |
+| `runs.OfferedModels` | Composed for the coordinators' and Masters' recipes only (`OfferCoordinatorModels`, `OfferMasterModels` on `ProfileOfferedModels`) | The stage recipes' model catalog |
 | `runs.RecipeSource` (`StageRecipes`, `runs.RecipeRepository`) | None: each agent runs its workflow recipe, with the task's choice | The routes of a project's own recipes and a task's choices; `ModelCatalog` on `ProfileOfferedModels` |
 | `workflows.SeedSource` | `InMemorySeedSource`: the Standard defaults | Workspace settings |
 | `projects.BranchLister`, `projects.ForgeDetector` | None | `source_control` adapters |
 | `runs.SecretSource`, `board.ProjectSecrets`, `board.TaskSecrets` | None | The secret service |
-| Coordinators, waits, the Masters, the conductor of split tasks | Not composed: no operation of `Work` reaches them | Their own operations of `Work` |
+| The operations of coordinators, waits and Masters | Composed and run by the host (see "The organisations"); no operation of `Work` reaches them | Their own operations of `Work`, and the agents' tools |
+| `coordinators.CoordinatorSecrets` | `NamedCoordinatorSecrets` lists none: the secret service has no levels yet; it never gives a value | The secret service's levels (organisation, workspace, project) and descriptions |
+| A land in a request (`RequestTasks.land`) | Refused: landing has no service yet | Landing |
+| The conductor of split tasks | Not composed | Its own subtask |
 | The schedules' sweep (`DocumentScheduleRepository.sweep`: a stopped move's copy, orphan bytes) | Not run: a stopped move's copy is harmless (the older document counts) | A sweep of the platform's schedules once, not per workspace (its object listing is the platform's) |
 | The routes | None | They call `Work` |
 
@@ -973,6 +1025,13 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   thread that follows its task; over NATS: the delegation as it is, a stream read in another thread, the next hop, a
   renewal past half its life); IAM's side in `services/iam/agent_accounts_test.py`, `agent_session`'s in its
   `tests/agent_session_agent_accounts_test.py`.
+- The organisations: `host/organisation_test.py` (in memory: a wait on a person's run wakes their coordinator, in
+  their chain alone; an adoption after a restart that neither wakes it again nor drops the wait it holds; a fence
+  that stops the coordinators; a handover where two hosts never run them at once; a coordinator whose person lost
+  the right stops with the reason), `tests/work_coordinators_test.py` (IAM and the `agent_session` service with the
+  fake ACP agent: a switch-on in the person's call, a wait on their run routed to their project coordinator, whose
+  session is theirs, started by its account, in the project; a person who left the workspace: their coordinator stops
+  with the reason), `host/work_api_test.py`, `host/coordinator_bindings_test.py`.
 - A run's events: `host/run_events_test.py` (the rules of a run's stay, the replay before a start point) and
   `tests/work_run_events_test.py` (with `work_runs_test.py`'s world: in process, and over a local `nats-server` from a
   client: a reader of the task, a start point, `GetTask` refused, the owner's later use not given, a drain that moves
@@ -981,7 +1040,8 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
 
 ## In-memory only
 
-These ports have an in-memory adapter and no ABI binding yet:
+These ports have an in-memory adapter and no ABI binding yet (the coordinators', waits' and Masters' ports are bound
+by the host: see "The organisations" and the table below):
 
 | Port | Bound by |
 |---|---|
@@ -996,28 +1056,30 @@ These ports have an in-memory adapter and no ABI binding yet:
 | `runs.ForgeTokens`, `runs.ProjectSecrets` | The secret service: a project's forge token and the values of its secrets |
 | `runs.TaskIssues` | The issue sources |
 | `runs.LandingWait` | The landing service's own wait (`InMemoryLandingWait` for tests) |
-| `runs.OfferedModels` | `ProfileOfferedModels` exists (`RecipeBinding.offered_models()`); no consumer is composed with it yet |
+| `runs.OfferedModels` | `ProfileOfferedModels`: composed for the coordinators' and Masters' recipes; the stage recipes' model catalog comes later |
 | `runs.SecretSource` | The secret service: the names of a project's secrets |
 | `runs.TaskSource`, `runs.ProjectSource`, `runs.WorkflowSource` | Already joined (`BoardTasks`, `CatalogProjects`, `CatalogRunWorkflows`); composed by the host |
 | `board.ColumnSessions`, `board.TargetRules` | Already joined to the runs (`RunsColumnSessions`, `RunsTargetRules`); composed by the host |
 | `board.ArchiveRules`, `board.LandingStatus`, `board.Landings`, `board.Retargets` | Already joined to landing (`LandingArchiveRules`, `RunsLandingStatus`, `RunsLandings`, `RunsRetargets`); the host composes `RunsLandingStatus`, the others come with landing |
 | `board.ProjectSecrets`, `board.TaskSecrets` | The secret service and the grants of secrets to sandboxes |
-| `board.TaskProposals` | The coordinators |
 | `board.AgentTaskServer`, `board.AgentTaskClient` | The agent sessions' tools, with the API |
-| `coordinators.CoordinatorPlaces` | `CatalogCoordinatorPlaces` joins it to the projects catalog; the composition comes with the API |
-| `coordinators.CoordinatorModels`, `master.MasterModels` | The offered models of the workspace (the offer readers) |
-| `coordinators.CoordinatorLauncher` | Already joined to the runs (`RunsCoordinatorLauncher`); composed with the API |
-| `coordinators.TaskAgents`, `RequestTasks`, `ProposalTasks`, `QuietTasks`, `TaskProgress`, `CoordinatorBoard` | Already joined to the board (`BoardTaskAgents`, `BoardRequestTasks`, `BoardProposalTasks`, `BoardQuietTasks`, `BoardTaskProgress`, `RouteCoordinatorBoard`); composed with the API |
-| `coordinators.CoordinatorMasters` | Already joined to the Masters (`AgentCoordinatorMasters`); composed with the API |
-| `coordinators.OpenItems` | `LogOpenItems` on the conversation log and the proposals; composed with the API |
-| `coordinators.CoordinatorSecrets` | The secret service: names, levels and descriptions, never a value |
-| `coordinators.CoordinatorSecretRights` | The work service's access port, bound to IAM (`AllowEverySecretRight` until then) |
-| `approvers.RequestApprovers` | IAM: the rights each step of a request needs, and the holders of `work:ApproveRequest` on a project (`InMemoryRequestApprovers` for tests) |
-| `BoardTaskAgents(session_owners=)`, `BoardTaskProposals(session_owner=)`, `agent_fact(owner=)` | The `agent_session` service: the owner of each agent session |
-| `waits.WaitFacts` | Already joined (`BoardWaitFacts`) to the board, the runs and the live agent sessions; composed with the API |
-| `waits.ProjectPlaces` | The projects catalog with the workspace names, with the API |
-| `master.ApiDispatcher` | The work API's in-process dispatcher, when its routes land: a Master's write is a `work` API call |
 | `master.MasterGit` | The `agent_session` service's sandboxes |
-| `master.MasterCoordinators`, `master.MasterEvents` | Already joined to the coordinators (`ConversationsMasterCoordinators`, `CoordinatorMasterEvents`); composed with the API |
-| `master.AgentLauncher`, `master.MasterProjects`, `master.MasterBoard` | Already joined (`RunsAgentLauncher`, `RunsMasterProjects`, `RouteMasterBoard`); composed with the API |
 | `board.ProjectLabels`, `board.ProjectDirectory`, `board.WorkflowSource` | Already joined (`CatalogProjectDirectory`, `CatalogWorkflowSource`, and the host's labels over every workspace it composed); composed by the host |
+
+The bindings of the coordinators, waits and Masters (`host/organisation.py`, `WorkService.organisation_binding`):
+
+| Port | Bound to |
+|---|---|
+| `coordinators.CoordinatorPlaces` | `CatalogCoordinatorPlaces` over the organisation's composed workspaces |
+| `coordinators.CoordinatorModels`, `master.MasterModels` | `OfferCoordinatorModels`, `OfferMasterModels`: the offers of the organisation's workspaces (`ProfileOfferedModels`, as agent_session's `OfferCheck` reads them) |
+| `coordinators.CoordinatorLauncher`, `master.AgentLauncher` | `ActingCoordinatorLauncher` on `RunsCoordinatorLauncher`, `ActingAgentLauncher` on `RunsAgentLauncher`, both on `AgentSessionAgents`; each call as the agent's account for its person |
+| `coordinators.TaskAgents`, `RequestTasks`, `ProposalTasks`, `QuietTasks`, `TaskProgress` | `OrganisationTaskAgents`, ... over each workspace's `BoardTaskAgents`, `BoardRequestTasks`, `BoardProposalTasks`, `BoardQuietTasks`, `BoardTaskProgress`; a run session read and answered as the caller (`AgentSessionRequests`), its owner from the service (`AgentSessionOwners`) |
+| `coordinators.CoordinatorBoard`, `master.MasterBoard`, `master.ApiDispatcher` | `RouteCoordinatorBoard`, `RouteMasterBoard` on `WorkApiDispatcher`: the `Work` service in process, for the organisation's workspaces, a write as its approver |
+| `coordinators.CoordinatorMasters`, `master.MasterCoordinators`, `master.MasterEvents`, `master.MasterProjects` | `AgentCoordinatorMasters`, `ConversationsMasterCoordinators`, `CoordinatorMasterEvents`, `RunsMasterProjects` over the organisation's projects |
+| `coordinators.OpenItems` | `LogOpenItems` on the conversation log, the proposals and what routing holds |
+| `coordinators.CoordinatorSecrets` | `NamedCoordinatorSecrets`: names, levels, descriptions, never a value (none listed until the secret service has levels) |
+| `coordinators.CoordinatorSecretRights` | `IamCoordinatorSecretRights`: the person may read the secret (`secret:Get`) |
+| `approvers.RequestApprovers` | `IamRequestApprovers`: the person's right for each step, and the holders of `work:ApproveRequest` on the project (None: in the organisation), among the members of the project, its workspace and the organisation |
+| `waits.WaitFacts`, `waits.ProjectPlaces` | `HostWaitFacts`, `HostProjectPlaces`: every composed workspace, the runs' live sessions and the organisations' agents |
+| `BoardTaskAgents(session_owners=)`, `BoardTaskProposals(session_owner=)`, `agent_fact(owner=)` | `AgentSessionOwners`; a run's session without one: its task's owner |
+| `master.MasterGit` | In memory (`InMemoryMasterGit`) |

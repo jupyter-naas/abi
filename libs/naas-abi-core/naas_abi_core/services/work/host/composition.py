@@ -24,6 +24,7 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 
 from naas_abi_core.services.object_storage.ObjectStorageService import (
     ObjectStorageService,
@@ -94,7 +95,11 @@ from naas_abi_core.services.work.runs.adapters.secondary.sources import (
 )
 from naas_abi_core.services.work.runs.domain.providers import PROVIDERS as AGENTS
 from naas_abi_core.services.work.runs.domain.service import RunService
-from naas_abi_core.services.work.runs.ports import OfferedModels, Runs
+from naas_abi_core.services.work.runs.ports import (
+    LandingRepository,
+    OfferedModels,
+    Runs,
+)
 from naas_abi_core.services.work.schedules.adapters.secondary.board_task_maker import (
     BoardTaskMaker,
 )
@@ -193,7 +198,11 @@ class WorkspaceWork:
     files: DocumentTaskFileRepository
     schedules: Schedules
     seed_agent: str = CLAUDE
+    landings: LandingRepository | None = None
     _project_locks: dict[int, asyncio.Lock] = field(default_factory=dict)
+    # The adapters that join this board to the coordinators, the waits and the Masters of its organisation, made at
+    # their first use (`organisation_adapters.py`).
+    joined: dict[str, Any] = field(default_factory=dict)
 
     def project_lock(self, project_id: int) -> asyncio.Lock:
         """Held by a task's create and a project's delete: no task is added to a project between the check that it
@@ -337,6 +346,7 @@ def compose(
         files,
         schedules,
         recipes.seed_agent,
+        landings,
     )
 
 

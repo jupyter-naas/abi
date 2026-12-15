@@ -1,0 +1,567 @@
+"""The ports of the coordinators, the waits and the Masters over the boards of every workspace of an organisation.
+
+A board is one workspace's (`WorkspaceWork`), and its joining adapters (`BoardTaskAgents`, `BoardRequestTasks`,
+`BoardProposalTasks`, `BoardQuietTasks`, `BoardTaskProgress`, `BoardWaitFacts`, `CatalogProjects`) read and act on
+one board. One `Coordinators` serves one organisation: the adapters here give each call to the board of the task, the
+project or the run session it names, in that organisation alone (a task of another organisation is no task here),
+and read every board of the organisation for a call that spans them.
+
+`Scope` is what they read of the host: the organisation's composed workspaces, the workspace of a task, of a project
+and of a run session (the sessions of runs the host follows). Ids are platform-wide, so the board of an id is found
+by its stored document.
+"""
+
+from __future__ import annotations
+
+import functools
+import logging
+from collections import defaultdict
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Protocol
+
+from naas_abi_core.services.work.actor import Actor
+from naas_abi_core.services.work.coordinators.adapters.secondary.board_proposal_tasks import (
+    BoardProposalTasks,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.board_quiet_tasks import (
+    BoardQuietTasks,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.board_request_tasks import (
+    BoardRequestTasks,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.board_task_agents import (
+    BoardTaskAgents,
+    SessionRequests,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.board_task_progress import (
+    BoardTaskProgress,
+)
+from naas_abi_core.services.work.coordinators.domain.models import (
+    ActionRefused,
+    CreatedTask,
+    TaskView,
+)
+from naas_abi_core.services.work.coordinators.domain.proposal_models import (
+    Proposal,
+    ProposalRefused,
+)
+from naas_abi_core.services.work.coordinators.domain.quiet_models import QuietTask
+from naas_abi_core.services.work.coordinators.domain.request_models import (
+    RequestTask,
+)
+from naas_abi_core.services.work.host.composition import WorkspaceWork
+from naas_abi_core.services.work.runs.adapters.secondary.sources import (
+    CatalogProjects,
+)
+from naas_abi_core.services.work.runs.domain.models import (
+    ProjectInfo,
+    Run,
+    RunNotFound,
+)
+from naas_abi_core.services.work.runs.ports import Runs
+from naas_abi_core.services.work.waits.adapters.secondary.board_wait_facts import (
+    BoardWaitFacts,
+)
+from naas_abi_core.services.work.waits.domain.models import (
+    AgentFact,
+    Facts,
+    ProjectPlace,
+)
+
+log = logging.getLogger(__name__)
+
+NO_SESSION = "No agent session {session} of a task here."
+NO_LANDING = "Tasks don't land here yet: landing comes with its own service."
+
+
+class Scope(Protocol):
+    """What the organisation's adapters read of the host."""
+
+    @property
+    def organisation(self) -> str: ...
+
+    async def workspaces(self) -> list[WorkspaceWork]:
+        """The organisation's composed workspaces, by id."""
+        ...
+
+    def composed(self) -> list[str]:
+        """The ids of the organisation's composed workspaces, from any thread."""
+        ...
+
+    async def of_task(self, task_id: int) -> WorkspaceWork | None:
+        """The organisation's workspace whose board holds the task; None for no task, or one of another
+        organisation."""
+        ...
+
+    async def of_project(self, project_id: int) -> WorkspaceWork | None:
+        """The organisation's workspace of the project; None as `of_task`."""
+        ...
+
+    async def of_session(self, session_id: str) -> tuple[WorkspaceWork, int] | None:
+        """The organisation's workspace and the task of a run's agent session the host follows; None else."""
+        ...
+
+
+@dataclass(frozen=True)
+class AgentSessionsBinding:
+    """What a board's coordinator adapters reach of the agent sessions: `runs`, the run sessions' `Runs` (a prompt is
+    the caller's); `requests`, a session's open request and its answer (as the caller); `owners`, whose each session
+    is (as the work service's account). None: not on this host (the coordinators act on no agent session)."""
+
+    runs: Runs
+    requests: SessionRequests | None = None
+    owners: Callable[[set[str]], Awaitable[dict[str, str]]] | None = None
+    owner: Callable[[str], Awaitable[str | None]] | None = None
+
+
+class _SessionRuns:
+    """The runs' buttons of one workspace as `BoardTaskAgents` calls them: a reminder and a resume name a run's agent
+    session, a start the task and its agent."""
+
+    def __init__(self, work: WorkspaceWork, scope: Scope) -> None:
+        self._work = work
+        self._scope = scope
+
+    async def _run_of(self, session_id: str) -> Run:
+        found = await self._scope.of_session(session_id)
+        if found is None or found[0] is not self._work:
+            raise RunNotFound(NO_SESSION.format(session=session_id))
+        for run in await self._work.runs.sessions(found[1]):
+            if run.session_id == session_id:
+                return run
+        raise RunNotFound(NO_SESSION.format(session=session_id))
+
+    async def remind(self, run_id: str) -> Run:
+        return await self._work.runs.remind((await self._run_of(run_id)).id)
+
+    async def resume(self, run_id: str, *, lift_hold: bool = True) -> Run:
+        run = await self._run_of(run_id)
+        return await self._work.runs.resume(run.id, lift_hold=lift_hold)
+
+    async def start(self, task_id: int, agent: str, *, lift_hold: bool = True) -> Run:
+        return await self._work.runs.start(task_id, agent, lift_hold=lift_hold)
+
+
+async def _refuse_land(
+    task_id: int, *, expect: str, unchanged_since: datetime | None
+) -> object:
+    raise ActionRefused(NO_LANDING)
+
+
+def _joined(work: WorkspaceWork, name: str, make: Callable[[], Any]) -> Any:
+    """One adapter of each kind per workspace composition: made at its first use."""
+    if name not in work.joined:
+        work.joined[name] = make()
+    return work.joined[name]
+
+
+def task_agents(
+    work: WorkspaceWork, scope: Scope, sessions: AgentSessionsBinding
+) -> BoardTaskAgents:
+    async def landing(task_id: int) -> Any:
+        return None if work.landings is None else await work.landings.get(task_id)
+
+    return _joined(
+        work,
+        "task_agents",
+        lambda: BoardTaskAgents(
+            work.board,
+            work.workflows.workflow,
+            work.runs.sessions,
+            landing,
+            _SessionRuns(work, scope),
+            sessions.runs,
+            requests=sessions.requests,
+            order=work.order,
+            session_owners=sessions.owners,
+        ),
+    )
+
+
+class OrganisationTaskAgents:
+    """`coordinators.TaskAgents` over the organisation's boards."""
+
+    def __init__(self, scope: Scope, sessions: AgentSessionsBinding) -> None:
+        self._scope = scope
+        self._sessions = sessions
+
+    async def _of_task(self, task_id: int) -> BoardTaskAgents:
+        work = await self._scope.of_task(task_id)
+        if work is None:
+            raise ActionRefused(f"No task #{task_id}.")
+        return task_agents(work, self._scope, self._sessions)
+
+    async def _of_session(self, session_id: str) -> BoardTaskAgents:
+        found = await self._scope.of_session(session_id)
+        if found is None:
+            raise ActionRefused(NO_SESSION.format(session=session_id))
+        return task_agents(found[0], self._scope, self._sessions)
+
+    async def task(self, task_id: int) -> TaskView | None:
+        work = await self._scope.of_task(task_id)
+        if work is None:
+            return None
+        return await task_agents(work, self._scope, self._sessions).task(task_id)
+
+    async def session(self, session_id: str, events: int) -> str:
+        return await (await self._of_session(session_id)).session(session_id, events)
+
+    async def answer(self, session_id: str, answer: str) -> None:
+        await (await self._of_session(session_id)).answer(session_id, answer)
+
+    async def tell(self, session_id: str, text: str) -> bool:
+        return await (await self._of_session(session_id)).tell(session_id, text)
+
+    async def remind(self, session_id: str) -> None:
+        await (await self._of_session(session_id)).remind(session_id)
+
+    async def restart(self, task_id: int, agent: str) -> None:
+        await (await self._of_task(task_id)).restart(task_id, agent)
+
+    async def resume(self, session_id: str) -> None:
+        await (await self._of_session(session_id)).resume(session_id)
+
+    async def note(self, task_id: int, author: str, body: str) -> None:
+        await (await self._of_task(task_id)).note(task_id, author, body)
+
+    async def subtask(
+        self,
+        parent_id: int,
+        title: str,
+        description: str,
+        after: tuple[int, ...],
+        who: str,
+    ) -> int:
+        return await (await self._of_task(parent_id)).subtask(
+            parent_id, title, description, after, who
+        )
+
+    async def move(self, task_id: int, column: str, expect: str, who: str) -> None:
+        await (await self._of_task(task_id)).move(task_id, column, expect, who)
+
+    async def new_task(
+        self,
+        project_id: int,
+        title: str,
+        description: str,
+        column: str | None,
+        who: str,
+        idempotency_key: str | None = None,
+        owner: str | None = None,
+    ) -> CreatedTask:
+        work = await self._scope.of_project(project_id)
+        if work is None:
+            raise ActionRefused(f"No project {project_id}.")
+        return await task_agents(work, self._scope, self._sessions).new_task(
+            project_id, title, description, column, who, idempotency_key, owner
+        )
+
+    async def made_with(self, idempotency_key: str) -> tuple[int, CreatedTask] | None:
+        for work in await self._scope.workspaces():
+            found = await task_agents(work, self._scope, self._sessions).made_with(
+                idempotency_key
+            )
+            if found is not None:
+                return found
+        return None
+
+    async def retry_landing(self, task_id: int) -> None:
+        await (await self._of_task(task_id)).retry_landing(task_id)
+
+    async def reopen_pull(self, task_id: int) -> int:
+        return await (await self._of_task(task_id)).reopen_pull(task_id)
+
+    async def link(self, task_id: int, other_id: int, lands: bool, who: str) -> bool:
+        return await (await self._of_task(task_id)).link(task_id, other_id, lands, who)
+
+    async def unlink(self, task_id: int, other_id: int, who: str) -> bool:
+        return await (await self._of_task(task_id)).unlink(task_id, other_id, who)
+
+
+class OrganisationRequestTasks:
+    """`coordinators.RequestTasks` over the organisation's boards. A land is refused until landing has its service."""
+
+    def __init__(self, scope: Scope) -> None:
+        self._scope = scope
+
+    async def _of(self, task_id: int) -> BoardRequestTasks:
+        work = await self._scope.of_task(task_id)
+        if work is None:
+            raise ActionRefused(f"No task #{task_id}.")
+        return _joined(
+            work, "request_tasks", lambda: BoardRequestTasks(work.board, _refuse_land)
+        )
+
+    async def task(self, task_id: int) -> RequestTask | None:
+        work = await self._scope.of_task(task_id)
+        if work is None:
+            return None
+        return await (await self._of(task_id)).task(task_id)
+
+    async def land(
+        self,
+        task_id: int,
+        expect: str,
+        unchanged_since: datetime | None,
+        by: Actor | None = None,
+    ) -> None:
+        await (await self._of(task_id)).land(task_id, expect, unchanged_since, by)
+
+    async def move(
+        self,
+        task_id: int,
+        column: str,
+        expect: str,
+        unchanged_since: datetime | None,
+        by: Actor | None = None,
+    ) -> None:
+        await (await self._of(task_id)).move(
+            task_id, column, expect, unchanged_since, by
+        )
+
+    async def lift_hold(
+        self,
+        task_id: int,
+        expect: str,
+        unchanged_since: datetime | None,
+        by: Actor | None = None,
+    ) -> None:
+        await (await self._of(task_id)).lift_hold(task_id, expect, unchanged_since, by)
+
+    async def choose_landing(
+        self,
+        task_id: int,
+        lands: bool,
+        expect: str,
+        unchanged_since: datetime | None,
+        by: Actor | None = None,
+    ) -> None:
+        await (await self._of(task_id)).choose_landing(
+            task_id, lands, expect, unchanged_since, by
+        )
+
+    async def note(self, task_id: int, body: str) -> None:
+        await (await self._of(task_id)).note(task_id, body)
+
+
+class OrganisationProposalTasks:
+    """`coordinators.ProposalTasks` over the organisation's boards."""
+
+    def __init__(self, scope: Scope) -> None:
+        self._scope = scope
+
+    def _board(self, work: WorkspaceWork) -> BoardProposalTasks:
+        return _joined(
+            work,
+            "proposal_tasks",
+            lambda: BoardProposalTasks(work.board, self._scope.organisation),
+        )
+
+    async def _of_task(self, task_id: int) -> BoardProposalTasks | None:
+        work = await self._scope.of_task(task_id)
+        return None if work is None else self._board(work)
+
+    async def _of_project(self, project_id: int) -> BoardProposalTasks:
+        work = await self._scope.of_project(project_id)
+        if work is None:
+            raise ProposalRefused(f"No project {project_id}.")
+        return self._board(work)
+
+    async def project_of(self, task_id: int) -> int | None:
+        board = await self._of_task(task_id)
+        return None if board is None else await board.project_of(task_id)
+
+    async def owner_of(self, task_id: int) -> str | None:
+        board = await self._of_task(task_id)
+        return None if board is None else await board.owner_of(task_id)
+
+    async def file(self, proposal: Proposal, author: str, note: str) -> tuple[int, str]:
+        return await (await self._of_project(proposal.project_id)).file(
+            proposal, author, note
+        )
+
+    async def subtask(self, proposal: Proposal, parent_id: int, note: str) -> int:
+        return await (await self._of_project(proposal.project_id)).subtask(
+            proposal, parent_id, note
+        )
+
+    async def note(self, task_id: int, author: str, body: str) -> None:
+        board = await self._of_task(task_id)
+        if board is None:
+            raise ProposalRefused(f"#{task_id} is gone or archived.")
+        await board.note(task_id, author, body)
+
+
+class OrganisationQuietTasks:
+    """`coordinators.QuietTasks` over the organisation's boards: each project asked of its workspace's."""
+
+    def __init__(self, scope: Scope) -> None:
+        self._scope = scope
+
+    async def tasks(self, project_ids: Iterable[int]) -> dict[int, list[QuietTask]]:
+        by_work: dict[int, tuple[WorkspaceWork, list[int]]] = {}
+        for project_id in project_ids:
+            work = await self._scope.of_project(project_id)
+            if work is not None:
+                by_work.setdefault(id(work), (work, []))[1].append(project_id)
+        found: dict[int, list[QuietTask]] = {}
+        for work, ids in by_work.values():
+            board = _joined(
+                work,
+                "quiet_tasks",
+                functools.partial(
+                    BoardQuietTasks, work.board, work.order.starts_waiting
+                ),
+            )
+            found.update(await board.tasks(ids))
+        return found
+
+
+class OrganisationTaskProgress:
+    """`coordinators.TaskProgress` over the organisation's boards."""
+
+    def __init__(self, scope: Scope) -> None:
+        self._scope = scope
+
+    async def columns_left(self, task_ids: Iterable[int]) -> dict[int, int]:
+        by_work: dict[int, tuple[WorkspaceWork, list[int]]] = {}
+        for task_id in task_ids:
+            work = await self._scope.of_task(task_id)
+            if work is not None:
+                by_work.setdefault(id(work), (work, []))[1].append(task_id)
+        found: dict[int, int] = {}
+        for work, ids in by_work.values():
+            board = _joined(
+                work, "progress", functools.partial(BoardTaskProgress, work.board)
+            )
+            found.update(await board.columns_left(ids))
+        return found
+
+
+class OrganisationProjects:
+    """`runs.ProjectSource` over the organisation's workspaces: the Masters' projects. LookupError for a project of
+    none of them."""
+
+    def __init__(self, scope: Scope) -> None:
+        self._scope = scope
+
+    async def project(self, project_id: int) -> ProjectInfo:
+        work = await self._scope.of_project(project_id)
+        if work is None:
+            raise LookupError(project_id)
+        source = _joined(
+            work, "projects", lambda: CatalogProjects(work.projects, work.workspace)
+        )
+        info: ProjectInfo = await source.project(project_id)
+        return info
+
+
+# The waits: the facts of every composed workspace.
+
+
+def wait_facts(work: WorkspaceWork) -> BoardWaitFacts:
+    """The facts of one workspace's board, its runs, landings, workflows and projects; no agent session (the host
+    gives every live one once)."""
+
+    async def sessions() -> Mapping[int, list[Run]]:
+        found: dict[int, list[Run]] = {}
+        for project_id in await work.board.project_ids():
+            found.update(await work.runs.project_sessions(project_id))
+        return found
+
+    async def landings() -> list[Any]:
+        found: list[Any] = []
+        if work.landings is None:
+            return found
+        for project_id in await work.board.project_ids():
+            found.extend(await work.landings.of_project(project_id))
+        return found
+
+    async def none() -> Iterable[AgentFact]:
+        return ()
+
+    return _joined(
+        work,
+        "wait_facts",
+        lambda: BoardWaitFacts(
+            work.board,
+            sessions,
+            landings,
+            work.workflows.workflows,
+            work.projects.projects,
+            none,
+            work.order.after_holds,
+        ),
+    )
+
+
+class HostWaitFacts:
+    """`waits.WaitFacts` of the platform: the facts of every composed workspace, and the live agent sessions
+    (`agents`) once."""
+
+    def __init__(
+        self,
+        workspaces: Callable[[], list[WorkspaceWork]],
+        agents: Callable[[], Awaitable[Iterable[AgentFact]]],
+    ) -> None:
+        self._workspaces = workspaces
+        self._agents = agents
+
+    async def facts(self) -> Facts:
+        tasks: list[Any] = []
+        sessions: dict[int, Any] = {}
+        landings: dict[int, Any] = {}
+        projects: list[Any] = []
+        for work in self._workspaces():
+            try:
+                facts = await wait_facts(work).facts()
+            except Exception:
+                log.exception(
+                    "work: the waits of workspace %s were not read", work.workspace
+                )
+                raise
+            tasks.extend(facts.tasks)
+            sessions.update(facts.sessions)
+            landings.update(facts.landings)
+            projects.extend(facts.projects)
+        return Facts(
+            tuple(await self._agents()),
+            tuple(tasks),
+            sessions,
+            landings,
+            tuple(projects),
+        )
+
+
+class HostProjectPlaces:
+    """`waits.ProjectPlaces`: every composed workspace's projects, named. The caller filters what its viewer sees."""
+
+    def __init__(
+        self,
+        workspaces: Callable[[], list[WorkspaceWork]],
+        workspace_name: Callable[[str], str] = lambda workspace: workspace,
+    ) -> None:
+        self._workspaces = workspaces
+        self._workspace_name = workspace_name
+
+    async def projects(self) -> list[ProjectPlace]:
+        places: list[ProjectPlace] = []
+        for work in self._workspaces():
+            name = self._workspace_name(work.workspace)
+            for project in await work.projects.projects():
+                places.append(
+                    ProjectPlace(project.id, project.name, work.workspace, name)
+                )
+        return sorted(places, key=lambda place: place.id)
+
+
+def by_organisation(
+    items: Iterable[Any], organisation_of: Callable[[Any], str | None]
+) -> dict[str, list[Any]]:
+    grouped: dict[str, list[Any]] = defaultdict(list)
+    for item in items:
+        if (organisation := organisation_of(item)) is not None:
+            grouped[organisation].append(item)
+    return dict(grouped)
