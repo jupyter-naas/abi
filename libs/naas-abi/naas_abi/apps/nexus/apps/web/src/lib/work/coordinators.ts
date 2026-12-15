@@ -281,6 +281,38 @@ export function sortCoordinators(items: readonly Coordinator[]): Coordinator[] {
   );
 }
 
+/**
+ * A coordinator's name for its person: its project's name, "This Business workspace", or the
+ * service's label (the organisation's). The service's label names the workspace by its id.
+ */
+export function coordinatorTitle(c: Pick<Coordinator, 'kind' | 'label' | 'project_id'>, projectNames: ReadonlyMap<number, string>): string {
+  if (c.kind === 'project' && c.project_id !== null) return projectNames.get(c.project_id) ?? c.label;
+  if (c.kind === 'workspace') return 'This Business workspace';
+  return c.label;
+}
+
+/**
+ * Which coordinator asks, for a person: "Alpha" (a project of this Business workspace), "This
+ * Business workspace", "The organisation", else the key the service gives.
+ */
+export function requestPlace(
+  request: Pick<CoordinatorRequest, 'coordinator' | 'workspace_id'>,
+  workspaceId: string,
+  projectNames: ReadonlyMap<number, string>,
+): string {
+  const [kind, id] = request.coordinator.split(':');
+  if (kind === 'organisation') return 'The organisation';
+  if (request.workspace_id !== workspaceId) return request.coordinator;
+  if (kind === 'workspace') return 'This Business workspace';
+  if (kind === 'project') return projectNames.get(Number(id)) ?? `Project ${id}`;
+  return request.coordinator;
+}
+
+/** The agent profile a recipe's provider names: `providers` maps an agent provider (`claude`) to its profile. */
+export function profileOf(provider: string, providers: Readonly<Record<string, string>> | undefined): string {
+  return providers?.[provider] ?? provider;
+}
+
 export function kindLabel(kind: string): string {
   if (kind === 'organisation') return 'Organisation';
   if (kind === 'workspace') return 'Business workspace';
@@ -333,9 +365,10 @@ export function mergeEntries(older: readonly LogEntry[], newer: readonly LogEntr
   return [...byId.values()].sort((a, b) => a.id - b.id);
 }
 
-/** The id of the first entry after the read mark (the "unread" line goes above it), or null. */
+/** The id of the first entry after the read mark that its person did not write (the "New" line goes above it), or null. */
 export function firstUnread(entries: readonly LogEntry[], readUpTo: number): number | null {
-  const found = entries.find((entry) => entry.id > readUpTo);
+  // The person's own words are never news to them.
+  const found = entries.find((entry) => entry.id > readUpTo && entry.kind !== 'you');
   return found ? found.id : null;
 }
 

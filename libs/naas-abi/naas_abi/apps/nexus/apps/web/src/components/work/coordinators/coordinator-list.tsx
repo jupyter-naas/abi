@@ -21,7 +21,9 @@ import { toast } from '@/components/ui/toast';
 import { errorMessage } from '@/lib/work/api';
 import {
   coordinatorState,
+  coordinatorTitle,
   kindLabel,
+  profileOf,
   type Coordinator,
   type CoordinatorRecipe,
   type CoordinatorsApi,
@@ -49,9 +51,15 @@ export function StateBadge({ view }: { view: CoordinatorStateView }) {
 }
 
 /** A recipe in words: "Profile A · model-a · high", or "Default" when it inherits. */
-export function recipeWords(recipe: CoordinatorRecipe | null, profiles: readonly RecipeOption[], inherits = false): string {
+export function recipeWords(
+  recipe: CoordinatorRecipe | null,
+  profiles: readonly RecipeOption[],
+  inherits = false,
+  providers?: Readonly<Record<string, string>>,
+): string {
   if (!recipe) return 'Default';
-  const name = profiles.find((p) => p.id === recipe.provider)?.name ?? recipe.provider;
+  const id = profileOf(recipe.provider, providers);
+  const name = profiles.find((p) => p.id === id)?.name ?? id;
   const words = [name, recipe.model, recipe.effort].filter(Boolean).join(' · ');
   return inherits ? `${words} (default)` : words;
 }
@@ -61,6 +69,8 @@ export function CoordinatorList({
   api,
   coordinators,
   profiles,
+  providers,
+  projectNames,
   openKey,
   onOpen,
   onChanged,
@@ -69,6 +79,9 @@ export function CoordinatorList({
   api: CoordinatorsApi;
   coordinators: readonly Coordinator[];
   profiles: readonly RecipeOption[];
+  /** The profile each agent provider names (`workflow-options`). */
+  providers?: Readonly<Record<string, string>>;
+  projectNames: ReadonlyMap<number, string>;
   openKey: string | null;
   onOpen: (key: string) => void;
   onChanged: (coordinator: Coordinator) => void;
@@ -83,7 +96,7 @@ export function CoordinatorList({
       // The recipe it has stays: an inherited one stays the default of its kind.
       const recipe = coordinator.inherits ? null : coordinator.recipe;
       onChanged(await api.configure(workspaceId, coordinator.key, enabled, recipe));
-      toast.success(enabled ? 'Coordinator switched on' : 'Coordinator switched off', coordinator.label);
+      toast.success(enabled ? 'Coordinator switched on' : 'Coordinator switched off', coordinatorTitle(coordinator, projectNames));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -97,6 +110,7 @@ export function CoordinatorList({
       <ul className="work-coordinators-list" aria-label="My coordinators" data-testid="my-coordinators">
         {coordinators.map((coordinator) => {
           const view = coordinatorState(coordinator);
+          const title = coordinatorTitle(coordinator, projectNames);
           const waiting = coordinator.unread + coordinator.requests + coordinator.escalations;
           return (
             <li
@@ -108,9 +122,9 @@ export function CoordinatorList({
               <div className="work-coordinators-row-main">
                 <Bot size={16} aria-hidden="true" className="work-coordinators-icon" />
                 <div className="min-w-0">
-                  <span className="work-coordinators-title">{coordinator.label}</span>
+                  <span className="work-coordinators-title">{title}</span>
                   <span className="work-coordinators-meta">
-                    {kindLabel(coordinator.kind)} · {recipeWords(coordinator.recipe, profiles, coordinator.inherits)}
+                    {kindLabel(coordinator.kind)} · {recipeWords(coordinator.recipe, profiles, coordinator.inherits, providers)}
                   </span>
                   {view.reason && (
                     <span className="work-coordinators-reason" role="note">
@@ -130,7 +144,7 @@ export function CoordinatorList({
                   size="sm"
                   variant={coordinator.key === openKey ? 'primary' : 'secondary'}
                   onClick={() => onOpen(coordinator.key)}
-                  aria-label={`Open the chat of ${coordinator.label}`}
+                  aria-label={`Open the chat of ${title}`}
                 >
                   <MessageSquare size={14} aria-hidden="true" />
                   Chat
@@ -139,7 +153,7 @@ export function CoordinatorList({
                   size="sm"
                   variant="ghost"
                   onClick={() => setProfile(coordinator)}
-                  aria-label={`Profile of ${coordinator.label}`}
+                  aria-label={`Profile of ${title}`}
                 >
                   <SlidersHorizontal size={14} aria-hidden="true" />
                   Profile
@@ -173,7 +187,7 @@ export function CoordinatorList({
       </ul>
       <ConfirmDialog
         open={consent !== null}
-        title={`Switch on ${consent?.label ?? 'this coordinator'}?`}
+        title={`Switch on the coordinator of ${consent ? coordinatorTitle(consent, projectNames) : 'this place'}?`}
         description={CONSENT_TEXT}
         confirmLabel="Switch on"
         destructive={false}
@@ -184,11 +198,12 @@ export function CoordinatorList({
       {profile && (
         <ProfileDialog
           coordinator={profile}
+          title={coordinatorTitle(profile, projectNames)}
           profiles={profiles}
           onClose={() => setProfile(null)}
           onSave={async (recipe) => {
             onChanged(await api.configure(workspaceId, profile.key, profile.enabled, recipe));
-            toast.success('Profile saved', profile.label);
+            toast.success('Profile saved', coordinatorTitle(profile, projectNames));
             setProfile(null);
           }}
         />
@@ -200,11 +215,13 @@ export function CoordinatorList({
 /** Its profile: the default of its kind (Settings › Coordinators), or an agent profile, model and effort. */
 function ProfileDialog({
   coordinator,
+  title,
   profiles,
   onClose,
   onSave,
 }: {
   coordinator: Coordinator;
+  title: string;
   profiles: readonly RecipeOption[];
   onClose: () => void;
   onSave: (recipe: CoordinatorRecipe | null) => Promise<void>;
@@ -228,7 +245,7 @@ function ProfileDialog({
   };
   return (
     <Dialog
-      title={`Profile of ${coordinator.label}`}
+      title={`Profile of ${title}`}
       description="The agent it runs. The default is the one Settings › Coordinators gives its kind."
       onClose={onClose}
       onSubmit={() => void save()}

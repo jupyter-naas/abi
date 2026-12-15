@@ -4,6 +4,7 @@ import type { WorkClient } from './api';
 import {
   approvalsForMe,
   coordinatorState,
+  coordinatorTitle,
   createCoordinatorsApi,
   entryAuthor,
   firstUnread,
@@ -17,6 +18,8 @@ import {
   panelReadsOf,
   anyRead,
   parsePanelQuery,
+  profileOf,
+  requestPlace,
   settingsErrors,
   sortCoordinators,
   threadEnded,
@@ -152,6 +155,30 @@ describe('coordinators and their states', () => {
     expect(sorted.map((c) => c.key)).toEqual(['organisation:o', 'workspace:ws', 'project:1', 'project:2']);
   });
 
+  it('names a coordinator after its project, this Business workspace, or the service', () => {
+    const names = new Map([[4, 'Alpha']]);
+    expect(coordinatorTitle(coordinator({ kind: 'project', project_id: 4, label: 'Coordinator · ws/Alpha' }), names)).toBe('Alpha');
+    expect(coordinatorTitle(coordinator({ kind: 'project', project_id: 9, label: 'Coordinator · ws/Old' }), names)).toBe('Coordinator · ws/Old');
+    expect(coordinatorTitle(coordinator({ kind: 'workspace', project_id: null, label: 'Coordinator · ws' }), names)).toBe('This Business workspace');
+    expect(coordinatorTitle(coordinator({ kind: 'organisation', project_id: null, label: 'Organisation coordinator' }), names)).toBe(
+      'Organisation coordinator',
+    );
+  });
+
+  it('shows the profile an agent provider names', () => {
+    expect(profileOf('claude', { claude: 'profile-a' })).toBe('profile-a');
+    expect(profileOf('profile-b', { claude: 'profile-a' })).toBe('profile-b');
+    expect(profileOf('claude', undefined)).toBe('claude');
+  });
+
+  it('names the coordinator that asks', () => {
+    const names = new Map([[4, 'Alpha']]);
+    expect(requestPlace({ coordinator: 'project:4:usr_1', workspace_id: 'ws1' }, 'ws1', names)).toBe('Alpha');
+    expect(requestPlace({ coordinator: 'workspace:ws1:usr_1', workspace_id: 'ws1' }, 'ws1', names)).toBe('This Business workspace');
+    expect(requestPlace({ coordinator: 'organisation:o:usr_1', workspace_id: null }, 'ws1', names)).toBe('The organisation');
+    expect(requestPlace({ coordinator: 'project:7:usr_1', workspace_id: 'ws2' }, 'ws1', names)).toBe('project:7:usr_1');
+  });
+
   it('names a workspace coordinator after the Business workspace', () => {
     expect(kindLabel('workspace')).toBe('Business workspace');
     expect(kindLabel('project')).toBe('Project');
@@ -197,6 +224,9 @@ describe('the chat', () => {
   it('puts the unread mark above the first entry after the read mark', () => {
     expect(firstUnread([entry(1), entry(2), entry(3)], 1)).toBe(2);
     expect(firstUnread([entry(1), entry(2)], 2)).toBeNull();
+    // The person's own message is not news to them.
+    expect(firstUnread([entry(1), entry(2, 'you'), entry(3)], 1)).toBe(3);
+    expect(firstUnread([entry(1), entry(2, 'you')], 1)).toBeNull();
   });
 
   it('names who wrote', () => {

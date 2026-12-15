@@ -43,6 +43,7 @@ export function CoordinatorChat({
   workspaceId,
   api,
   coordinator,
+  title,
   threadId,
   turn,
   onThread,
@@ -51,6 +52,8 @@ export function CoordinatorChat({
   workspaceId: string;
   api: CoordinatorsApi;
   coordinator: Coordinator;
+  /** Its name for its person (`coordinatorTitle`). */
+  title: string;
   /** The thread open, or null for the main chat. */
   threadId: number | null;
   /** Goes up at each change of a chat: the log and the threads are read again. */
@@ -90,7 +93,7 @@ export function CoordinatorChat({
     setBusy(true);
     try {
       onChanged(await api.wake(workspaceId, key));
-      toast.success('Coordinator woken', coordinator.label);
+      toast.success('Coordinator woken', title);
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -113,7 +116,7 @@ export function CoordinatorChat({
   };
 
   return (
-    <section className="work-coordinator-chat" aria-label={`Chat of ${coordinator.label}`} data-testid="coordinator-chat">
+    <section className="work-coordinator-chat" aria-label={`Chat of ${title}`} data-testid="coordinator-chat">
       <header className="work-coordinator-chat-header">
         {thread ? (
           <Button size="sm" variant="ghost" onClick={() => onThread(null)} aria-label="Back to its chat">
@@ -121,10 +124,10 @@ export function CoordinatorChat({
           </Button>
         ) : null}
         <div className="min-w-0 flex-1">
-          <h2 className="work-coordinators-title">{thread ? thread.title : coordinator.label}</h2>
+          <h2 className="work-coordinators-title">{thread ? thread.title : title}</h2>
           {thread ? (
             <span className="work-coordinators-meta">
-              Thread of {coordinator.label}
+              Thread of {title}
               {ended ? ` · ${thread.status === 'wrapped_up' ? 'Wrapped up' : 'Closed'}` : ''}
             </span>
           ) : null}

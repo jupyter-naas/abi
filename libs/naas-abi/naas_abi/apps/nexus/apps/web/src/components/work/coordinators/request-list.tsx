@@ -17,7 +17,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { errorMessage } from '@/lib/work/api';
-import type { CoordinatorRequest, CoordinatorsApi } from '@/lib/work/coordinators';
+import { requestPlace, type CoordinatorRequest, type CoordinatorsApi } from '@/lib/work/coordinators';
 import { workTaskPath } from '@/app/workspace/[workspaceId]/work/lib/work-route';
 import { ReasonDialog } from './reason-dialog';
 
@@ -28,6 +28,7 @@ export function RequestList({
   label,
   empty,
   focus,
+  projectNames,
   onSettled,
 }: {
   workspaceId: string;
@@ -37,6 +38,7 @@ export function RequestList({
   empty: string;
   /** The request a link names: first, and marked. */
   focus: number | null;
+  projectNames: ReadonlyMap<number, string>;
   onSettled: () => void;
 }) {
   const [busy, setBusy] = useState<number | null>(null);
@@ -92,8 +94,8 @@ export function RequestList({
                   Request {request.id}: {request.kind === 'master' ? 'a Master of its own' : request.says}
                 </span>
                 <span className="work-coordinators-meta">
-                  {request.coordinator}
-                  {request.workspace_id && request.workspace_id !== workspaceId ? ` · Business workspace ${request.workspace_id}` : ''}
+                  Coordinator of {requestPlace(request, workspaceId, projectNames)}
+                  {request.workspace_id && request.workspace_id !== workspaceId ? ` · another Business workspace (${request.workspace_id})` : ''}
                   {request.task_id !== null && request.workspace_id ? (
                     <>
                       {' · '}

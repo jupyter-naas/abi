@@ -33,6 +33,7 @@ import { MasterPanel } from '@/components/work/coordinators/master-panel';
 import { CoordinatorSettingsForm } from '@/components/work/coordinators/settings-form';
 import {
   approvalsForMe,
+  coordinatorTitle,
   myRequests,
   panelQueryString,
   parsePanelQuery,
@@ -53,6 +54,8 @@ export default function WorkCoordinatorsRoute() {
   const state = useCoordinators(shared);
   const workspaceId = shared?.workspaceId ?? null;
   const [profiles, setProfiles] = useState<RecipeOption[]>([]);
+  const [providers, setProviders] = useState<Record<string, string> | undefined>(undefined);
+  const projectNames = useMemo(() => new Map((shared?.projects ?? []).map((p) => [p.id, p.name])), [shared?.projects]);
 
   // The agent profiles a person may choose for a coordinator: the workflow editor's.
   useEffect(() => {
@@ -60,7 +63,9 @@ export default function WorkCoordinatorsRoute() {
     const controller = new AbortController();
     shared.api.workflowOptions(shared.workspaceId, controller.signal).then(
       (options) => {
-        if (!controller.signal.aborted) setProfiles(options.profiles);
+        if (controller.signal.aborted) return;
+        setProfiles(options.profiles);
+        setProviders(options.providers);
       },
       () => undefined,
     );
@@ -120,6 +125,8 @@ export default function WorkCoordinatorsRoute() {
                   api={api}
                   coordinators={coordinators}
                   profiles={profiles}
+                  providers={providers}
+                  projectNames={projectNames}
                   openKey={open?.key ?? null}
                   onOpen={(key) => navigate({ coordinator: key, thread: null })}
                   onChanged={state.noteCoordinator}
@@ -133,6 +140,7 @@ export default function WorkCoordinatorsRoute() {
                   workspaceId={workspaceId}
                   api={api}
                   coordinator={open}
+                  title={coordinatorTitle(open, projectNames)}
                   threadId={query.coordinator === open.key ? query.thread : null}
                   turn={state.chatTurn}
                   onThread={(thread) => navigate({ coordinator: open.key, thread })}
@@ -155,6 +163,7 @@ export default function WorkCoordinatorsRoute() {
                   label="My coordinators’ requests"
                   empty="Your coordinators ask you nothing now."
                   focus={query.request}
+                  projectNames={projectNames}
                   onSettled={() => state.reload({ requests: true, coordinators: true })}
                 />
                 <RequestList
@@ -164,6 +173,7 @@ export default function WorkCoordinatorsRoute() {
                   label="Approvals for me"
                   empty="No request waits for your approval."
                   focus={query.request}
+                  projectNames={projectNames}
                   onSettled={() => state.reload({ requests: true })}
                 />
                 {query.request !== null && !(state.requests ?? []).some((r) => r.id === query.request) && (
@@ -182,6 +192,9 @@ export default function WorkCoordinatorsRoute() {
               error={state.masterError}
               requests={state.masterRequests}
               focus={query.masterRequest}
+              profiles={profiles}
+              providers={providers}
+              projectNames={projectNames}
               onMaster={state.noteMaster}
               onAnswered={() => state.reload({ masterRequests: true })}
             />

@@ -19,7 +19,8 @@ import { Loading } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { errorMessage } from '@/lib/work/api';
 import { masterAction, masterState, type CoordinatorsApi, type MasterRequest, type MasterState } from '@/lib/work/coordinators';
-import { StateBadge } from './coordinator-list';
+import type { RecipeOption } from '@/lib/work/types';
+import { StateBadge, recipeWords } from './coordinator-list';
 import { ReasonDialog } from './reason-dialog';
 
 export function MasterPanel({
@@ -29,6 +30,9 @@ export function MasterPanel({
   error,
   requests,
   focus,
+  profiles,
+  providers,
+  projectNames,
   onMaster,
   onAnswered,
 }: {
@@ -38,6 +42,9 @@ export function MasterPanel({
   error: string | null;
   requests: readonly MasterRequest[] | null;
   focus: number | null;
+  profiles: readonly RecipeOption[];
+  providers?: Readonly<Record<string, string>>;
+  projectNames: ReadonlyMap<number, string>;
   onMaster: (state: MasterState) => void;
   onAnswered: () => void;
 }) {
@@ -105,8 +112,12 @@ export function MasterPanel({
           <div className="min-w-0 flex-1">
             <span className="work-coordinators-title">Your Master</span>
             <span className="work-coordinators-meta">
-              {[master.provider, master.model, master.effort].filter(Boolean).join(' · ') || 'The default profile'}
-              {master.project_id !== null ? ` · runs in project ${master.project_id}` : ''}
+              {master.provider
+                ? recipeWords({ provider: master.provider, model: master.model, effort: master.effort }, profiles, false, providers)
+                : 'The default profile'}
+              {master.project_id !== null
+                ? ` · runs in ${projectNames.get(master.project_id) ?? `project ${master.project_id}`}`
+                : ''}
             </span>
             {view.reason && (
               <span className="work-coordinators-reason" role="note">
