@@ -95,6 +95,7 @@ def _action_data(action: Action) -> dict[str, Value]:
                     "project_id": place.project_id,
                     "task_id": place.task_id,
                     "label": place.label,
+                    "session_id": place.session_id,
                 },
                 "argv": list(argv),
             }
@@ -106,7 +107,13 @@ def _action(data: dict[str, Any]) -> Action:
         return ApiAction(data["method"], data["path"], data.get("body"))
     place = data["place"]
     return GitAction(
-        Place(place["project_id"], place.get("task_id"), place.get("label", "")),
+        Place(
+            place["project_id"],
+            place.get("task_id"),
+            place.get("label", ""),
+            # Absent in a request stored before checkouts were sandboxes: none.
+            place.get("session_id"),
+        ),
         tuple(data["argv"]),
     )
 

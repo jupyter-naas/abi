@@ -43,6 +43,10 @@ class RequestLogContract:
             GIT,
             ApiAction("DELETE", "/api/work/tasks/9"),
             GitAction(Place(1), ("fetch",)),
+            # A checkout: the clone in the asking Master's own sandbox.
+            GitAction(
+                Place(1, None, "project web's checkout", "session-9"), ("fetch",)
+            ),
         ],
     )
     async def test_each_kind_of_request_comes_back_as_it_was_asked(

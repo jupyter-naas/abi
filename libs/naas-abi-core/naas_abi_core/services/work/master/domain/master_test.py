@@ -71,19 +71,22 @@ class Clock:
 
 
 class FakeGit:
-    """Answers `ran <argv>`; `available` False: its sandboxes can't run git now; `printed` replaces what it prints."""
+    """Answers `ran <argv>`; `available` False: its sandboxes can't run git now; `printed` replaces what it prints.
+    `acting_as`: the approver of each run (None for a read)."""
 
     def __init__(self) -> None:
         self.runs: list[tuple[Place, GitRun]] = []
+        self.acting_as: list[Actor | None] = []
         self.available = True
         self.printed: str | None = None
 
-    async def run(self, place, run):
+    async def run(self, place, run, *, by=None):
         if not self.available:
             raise GitUnavailable(
                 f"The sandbox of {place.label} can't run git now: try again once it runs."
             )
         self.runs.append((place, run))
+        self.acting_as.append(by)
         return GitResult(
             0,
             self.printed if self.printed is not None else f"ran {' '.join(run.argv)}\n",
@@ -486,7 +489,7 @@ async def test_a_read_only_git_command_runs_at_once_in_the_task_s_sandbox(
         "label": "task 45's sandbox (api)",
     }
     [(place, run)] = parts["git"].runs
-    assert place == SANDBOX_45 and run.read
+    assert place == SANDBOX_45 and run.read and parts["git"].acting_as == [None]
     assert run.config == (
         "log.diffMerges=separate",  # a merge's diff is never redone
         "core.fsmonitor=false",  # no file system monitor that the repository configures
@@ -497,7 +500,10 @@ async def test_a_read_only_git_command_runs_at_once_in_the_task_s_sandbox(
 async def test_git_in_a_project_s_checkout(master, parts):
     await ask(master, "git", {"argv": ["status"], "project": "web"})
 
-    assert parts["git"].runs[0][0] == Place(1, None, "project web's checkout")
+    # The clone in the asking Master's own sandbox.
+    assert parts["git"].runs[0][0] == Place(
+        1, None, "project web's checkout", session_id="session-9"
+    )
 
 
 async def test_what_git_prints_has_its_credentials_hidden(master, parts):
@@ -671,6 +677,7 @@ async def test_an_approved_git_write_runs_in_the_task_s_sandbox(master, parts):
     assert [(place, run.argv, run.read) for place, run in parts["git"].runs] == [
         (SANDBOX_45, ("branch", "-f", "x", "y"), False)
     ]
+    assert parts["git"].acting_as == [ADA]  # it runs once, for its approver
     assert (
         reply["outcome"]["code"] == 0
         and reply["outcome"]["output"] == "ran branch -f x y\n"

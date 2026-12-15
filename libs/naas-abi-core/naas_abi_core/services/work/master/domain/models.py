@@ -372,11 +372,13 @@ class ApiAction:
 @dataclass(frozen=True)
 class Place:
     """Where git runs: a task's sandbox (`task_id`), or its project's checkout (`task_id` None). `label` says what it is
-    for, as its person reads it (`task 44's sandbox`, `project web's checkout`)."""
+    for, as its person reads it (`task 44's sandbox`, `project web's checkout`). A checkout is the clone in the asking
+    Master's own sandbox: `session_id` names that Master's agent session (None for a task's sandbox)."""
 
     project_id: int
     task_id: int | None = None
     label: str = ""
+    session_id: str | None = None
 
 
 @dataclass(frozen=True)

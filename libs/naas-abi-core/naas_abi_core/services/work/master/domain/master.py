@@ -416,7 +416,9 @@ class Master:
             return await self._board.task_place(task_id)
         if not isinstance(project, str | int) or isinstance(project, bool):
             raise InvalidRequest("project takes a project's id or name.")
-        return await self._board.project_place(str(project))
+        # A checkout is the clone in the asking Master's own sandbox.
+        place = await self._board.project_place(str(project))
+        return replace(place, session_id=asker.session_id)
 
     async def _ask(
         self, action: Action, why: str, asker: MasterSession
@@ -679,7 +681,9 @@ class Master:
                         status=reply.status,
                     )
                 case GitAction(place, argv):
-                    result = _redacted(argv, await self._git.run(place, GitRun(argv)))
+                    result = _redacted(
+                        argv, await self._git.run(place, GitRun(argv), by=by)
+                    )
                     output = result.stdout + (
                         f"\n{result.stderr}"
                         if result.stdout and result.stderr

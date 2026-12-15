@@ -193,12 +193,15 @@ class MasterBoard(Protocol):
 
 @runtime_checkable
 class MasterGit(Protocol):
-    """git for the Master, in a task's sandbox or a project's checkout: the `agent_session` service's sandboxes bind it.
-    Adapters in `adapters/secondary/`, shared tests in `adapters/contracts/master_git_contract.py`."""
+    """git for the Master, in a task's sandbox or a project's checkout: the sandboxes of the agent sessions bind it
+    (`SandboxMasterGit`). Adapters in `adapters/secondary/`, shared tests in `adapters/contracts/master_git_contract.py`."""
 
-    async def run(self, place: Place, run: GitRun) -> GitResult:
-        """Runs git there. Raises GitUnavailable when the sandbox can't run it now, PlaceRefused when there is no such
-        sandbox or checkout. An adapter passes each pair of `run.config` as `-c name=value` before the subcommand
+    async def run(
+        self, place: Place, run: GitRun, *, by: Actor | None = None
+    ) -> GitResult:
+        """Runs git there. `by`: who approved the write (None: a read, which the Master runs at once). Raises
+        GitUnavailable when the sandbox can't run it now, PlaceRefused when there is no such sandbox or checkout, or
+        when it is not the Master's person's. An adapter passes each pair of `run.config` as `-c name=value` before the subcommand
         (`git -c log.diffMerges=separate log ...`), never after it: the safety of a read (`READ_CONFIG`) depends on it,
         and the shared contract can't check it without a real git.
 
