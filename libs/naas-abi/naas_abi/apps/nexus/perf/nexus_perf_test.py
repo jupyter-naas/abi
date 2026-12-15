@@ -37,9 +37,14 @@ class FixedCodes(perf.CodeSource):
 
 
 def identity_provider(
-    posted: list[dict[str, str]], *, limit: bool = False, refuse: bool = False
+    posted: list[dict[str, str]],
+    *,
+    limit: bool = False,
+    refuse: bool = False,
+    nexus: str = API,
 ):
-    """The login, the provider's code page and the callback, as the stack answers them."""
+    """The login, the provider's code page and the callback, as the stack answers them.
+    ``nexus``: where Nexus is served (its login and callback); the provider is on API."""
 
     def handle(request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -69,7 +74,7 @@ def identity_provider(
             posted.append(dict(httpx.QueryParams(request.content.decode())))
             return httpx.Response(
                 302,
-                headers={"location": f"{API}/api/auth/oidc/callback?code=c&state=s"},
+                headers={"location": f"{nexus}/api/auth/oidc/callback?code=c&state=s"},
             )
         if path == "/api/auth/oidc/callback":
             if refuse:
@@ -112,6 +117,24 @@ def test_sign_in_follows_the_provider_and_keeps_the_session_cookie():
     assert [(c["name"], c["value"], c["domain"]) for c in session.cookies] == [
         ("nexus_session", "secret-1", "api.example.org")
     ]
+
+
+def test_sign_in_follows_a_provider_on_another_origin():
+    posted: list[dict[str, str]] = []
+
+    async def go():
+        transport = identity_provider(posted, nexus=WEB)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await perf.sign_in(client, WEB, "perf-001@example.org", FixedCodes())
+
+    session = asyncio.run(go())
+    assert len(posted) == 1
+    assert session.user_id == "usr_1"
+    assert [
+        (c["name"], c["domain"])
+        for c in session.cookies
+        if c["name"] == "nexus_session"
+    ] == [("nexus_session", "nexus.example.org")]
 
 
 def test_sign_in_reports_the_provider_rate_limit():
