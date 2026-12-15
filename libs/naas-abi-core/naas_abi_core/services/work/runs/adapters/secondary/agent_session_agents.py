@@ -31,8 +31,10 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
     AgentSessionRuns,
+    _as_account,
     _as_caller,
     _failing,
+    _not_found,
     run_state,
 )
 from naas_abi_core.services.work.runs.domain.models import (
@@ -134,6 +136,15 @@ class AgentSessionAgents(AgentSessionRuns):
         started = SessionStarted(session.id)
         self._remember(spec.run_id, started)
         return started
+
+    async def _gone(self, session_id: str) -> bool:
+        """A work agent's session may be in a workspace's container (a workspace coordinator's), which the work
+        service's account does not read: it is gone only when the account and the caller (the agent's account, which
+        reads its own sessions in its reach) both find no such session. Any other answer keeps the conversation."""
+        read = lambda: self._sessions.get(session_id)
+        return await _not_found(_as_account, read) and await _not_found(
+            _as_caller, read
+        )
 
     async def _place(self, spec: SessionStart) -> tuple[str, Callable[[], str]]:
         """The workspace whose offer applies, and the container the session is placed in."""

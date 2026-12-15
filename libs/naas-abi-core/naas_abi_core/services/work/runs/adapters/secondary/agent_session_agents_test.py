@@ -125,3 +125,61 @@ def test_a_master_s_session_starts_with_its_project_s_clone(repository, cloned):
     assert {k: master[k] for k in ("repository", "branch") if k in master} == cloned
     assert not {"repository", "branch", "cut_from"} & set(coordinator)
     assert asked == [("ws-1", 7)]
+
+
+class Placed:
+    """An agent session service where session `s1` exists in a workspace's container: its resume says not found (as
+    IAM says to a caller that may not resume it), the work service's account finds none (it reads only under a
+    `work:project`), and the agent's account reads it, unless `gone`."""
+
+    def __init__(self, gone: bool) -> None:
+        self.gone = gone
+        self.readers: list[str] = []
+
+    def resume(self, session_id: str) -> None:
+        from naas_abi_core.services.agent_session.AgentSessionPorts import (
+            SessionNotFoundError,
+        )
+
+        raise SessionNotFoundError(session_id)
+
+    def get(self, session_id: str) -> Any:
+        from naas_abi_core.engine.call_context import current_call_context
+        from naas_abi_core.services.agent_session.AgentSessionPorts import (
+            SessionNotFoundError,
+        )
+        from naas_abi_core.services.iam.roles import WORK_ACCOUNT
+
+        reader = current_call_context().principal.name or ""
+        self.readers.append(reader)
+        if self.gone or reader == WORK_ACCOUNT:
+            raise SessionNotFoundError(session_id)
+        return SimpleNamespace(id=session_id)
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_a_workspace_coordinator_s_session_not_found_is_gone_only_when_its_account_finds_none(
+    gone,
+):
+    """The work service's account does not read a session in a workspace's container: its "not found" alone never
+    drops a workspace coordinator's live conversation. Gone only when the agent's account finds none either."""
+    from naas_abi_core.engine.call_context import (
+        CallContext,
+        Principal,
+        use_call_context,
+    )
+    from naas_abi_core.services.work.runs.domain.models import (
+        SessionFailed,
+        SessionGone,
+    )
+
+    sessions = Placed(gone)
+    agents = _agents(sessions)  # type: ignore[arg-type]
+    account = CallContext(
+        principal=Principal(id="sa_agent", kind="service_account", name="agent"),
+        on_behalf_of=Principal(id="usr_mia", kind="user"),
+    )
+    with use_call_context(account), pytest.raises(SessionFailed) as refused:
+        asyncio.run(agents.resume("s1", ""))
+    assert isinstance(refused.value, SessionGone) is gone
+    assert "agent" in sessions.readers

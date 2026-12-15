@@ -46,7 +46,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from naas_abi_core.engine.call_context import (
@@ -206,16 +206,9 @@ class AgentSessionRuns:
         return SessionStarted(session_id, waiting=state == AgentState.WAITING)
 
     async def _gone(self, session_id: str) -> bool:
-        """Whether the account finds no such session either. Any other answer (it reads it, a refusal, no service) is
-        not proof: False."""
-        try:
-            await _as_account(lambda: self._sessions.get(session_id))
-        except SessionFailed as failed:
-            return isinstance(failed.__cause__, SessionNotFoundError)
-        except Exception:  # unavailable, or any other failure: no telling
-            log.warning("The session %s was not read again", session_id, exc_info=True)
-            return False
-        return False
+        """Whether the account finds no such session either: a run's session is always under a `work:project`, where
+        the account reads every one. Any other answer (it reads it, a refusal, no service) is not proof: False."""
+        return await _not_found(_as_account, lambda: self._sessions.get(session_id))
 
     async def prompt(self, session_id: str, text: str) -> None:
         try:
@@ -313,6 +306,21 @@ def _started(session_id: str, spec: SessionStart) -> SessionStarted:
 def _first_prompt(spec: SessionStart) -> str:
     """The brief, after the instructions of the run's organisation, workspace and project."""
     return f"{spec.instructions}\n\n{spec.brief}" if spec.instructions else spec.brief
+
+
+async def _not_found(
+    reader: Callable[[Callable[[], Any]], Awaitable[Any]], read: Callable[[], Any]
+) -> bool:
+    """Whether `read`, by `reader` (`_as_account`, `_as_caller`), answers that there is no such session. Any other
+    answer (the session, a refusal, no service) is not proof: False."""
+    try:
+        await reader(read)
+    except SessionFailed as failed:
+        return isinstance(failed.__cause__, SessionNotFoundError)
+    except Exception:  # unavailable, or any other failure: no telling
+        log.warning("A session was not read again", exc_info=True)
+        return False
+    return False
 
 
 async def _as_caller(call: Callable[[], Any]) -> Any:
