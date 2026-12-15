@@ -63,6 +63,13 @@ class IamClient:
             "abi.iam.v1.get_principal", request, pb.GetPrincipalResponse
         )
 
+    async def resolve_user(
+        self, request: pb.ResolveUserRequest
+    ) -> pb.ResolveUserResponse:
+        return await self._transport.call(
+            "abi.iam.v1.resolve_user", request, pb.ResolveUserResponse
+        )
+
     async def list_principals(
         self, request: pb.ListPrincipalsRequest
     ) -> pb.ListPrincipalsResponse:

@@ -207,6 +207,9 @@ class IAMService(ServiceProxy):
     async def get_principal(self, principal_id: str) -> dict[str, Any]:
         return await self._request("get_principal", principal_id=principal_id)
 
+    async def resolve_user(self, user_id: str) -> dict[str, Any]:
+        return await self._request("resolve_user", user_id=user_id)
+
     async def list_principals(
         self,
         kind: str | None = None,
