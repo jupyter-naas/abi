@@ -1,0 +1,58 @@
+"""A task lands from end to end, on a project whose repository is on the default forge and on one whose repository is
+on a forge named `github`, both in memory: the scenarios of `tests/landing_world.py` (the work host with IAM, the
+`agent_session` service with the fake ACP agent, and `source_control`, wired as the engine wires them). On the SQLite
+and the PostgreSQL document adapters.
+
+- Ready → In progress (the build pushes) → Review → Security → QA (the pull request opens) → a round with a line
+  comment (the task goes back; the builder is told the note and the round's head) → a new push → QA (the pull request
+  shows it) → Done: merged, pinned to the head that was read; the branch is deleted; the task has landed.
+- A push while Done lands the task, after the head was read: the forge refuses the merge pinned to the old head,
+  nothing merges, and the task says why. A Retry lands the new head.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+import pytest
+
+from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_control import (
+    SourceControlWorld,
+)
+from naas_abi_core.services.work.tests.landing_world import (
+    InMemoryForge,
+    World,
+    a_push_after_the_read_merges_nothing,
+    landing_world,
+    lands_after_a_review_round,
+)
+
+
+@pytest.fixture(params=("acme/web", "github:acme/web"), ids=("default", "named"))
+def repository(request) -> str:
+    return request.param
+
+
+@pytest.fixture
+def world(work_store, object_storage, tmp_path) -> Iterator[World]:
+    forges = SourceControlWorld()
+    with landing_world(
+        work_store,
+        object_storage,
+        tmp_path,
+        forges.source_control,
+        InMemoryForge(forges),
+    ) as world:
+        yield world
+
+
+def test_a_task_lands_through_its_pull_request_after_a_review_round(
+    world: World, repository: str
+):
+    lands_after_a_review_round(world, repository)
+
+
+def test_a_push_after_the_head_was_read_merges_nothing_and_the_task_says_why(
+    world: World, repository: str
+):
+    a_push_after_the_read_merges_nothing(world, repository)

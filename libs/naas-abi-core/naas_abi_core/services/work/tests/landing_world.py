@@ -1,0 +1,694 @@
+"""The world of the landing from end to end, and its scenarios: the work host with IAM, the `agent_session` service with
+the fake ACP agent (in process), and a `source_control` service, wired as the engine wires them (the runs on agent
+sessions that clone the project's repository, the round heads and the landing on `source_control`).
+`host/landing_end_to_end_test.py` runs the scenarios on in-memory forges, `host/landing_live_test.py` on live ones.
+
+The fake agent runs no git: its sandbox records what it clones, and what its build pushes is a
+`source_control.upsert_files` on the task's branch, as the person the session is for, while its turn holds. Each move
+is a person's (`ada`, an admin of the workspace) but the build's own moves to Review, which are its agent's.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import threading
+import time
+from collections.abc import Callable, Iterator, Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Protocol
+
+from naas_abi_core.engine.call_context import as_service_account, current_call_context
+from naas_abi_core.engine.IEngine import IEngine
+from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapters import (
+    LivePublisherBusAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
+    FakeClock,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    EventKind,
+    Session,
+    SessionSandbox,
+    SessionSandboxes,
+)
+from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
+from naas_abi_core.services.agent_session.AgentSessionService import (
+    AgentSessionService,
+)
+from naas_abi_core.services.agent_session.iam_catalog import (
+    CATALOG as AGENT_SESSION_CATALOG,
+)
+from naas_abi_core.services.agent_session.tests.support import FAKE, build
+from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
+from naas_abi_core.services.iam.IAMService import IAMService
+from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness
+from naas_abi_core.services.source_control.iam_catalog import CATALOG as SC_CATALOG
+from naas_abi_core.services.source_control.SourceControlPorts import (
+    PROPOSAL_CLOSED,
+    BranchNotFoundError,
+    FileWrite,
+    ISourceControlAdapter,
+    Proposal,
+    RepoNotFoundError,
+)
+from naas_abi_core.services.source_control.SourceControlService import (
+    SourceControlService,
+    repo_key,
+)
+from naas_abi_core.services.work.board.domain.models import AgentLink
+from naas_abi_core.services.work.host.composition import LandingBinding
+from naas_abi_core.services.work.host.history import InMemoryHistory
+from naas_abi_core.services.work.host.host import WorkHost
+from naas_abi_core.services.work.iam_catalog import CATALOG
+from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
+    AgentSessionRunEvents,
+    AgentSessionRuns,
+)
+from naas_abi_core.services.work.runs.adapters.secondary.call_acting import (
+    CallActing,
+)
+from naas_abi_core.services.work.runs.adapters.secondary.in_memory_secret_scan import (
+    InMemorySecretScan,
+)
+from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_control import (
+    SourceControlWorld,
+)
+from naas_abi_core.services.work.runs.adapters.secondary.source_control_heads import (
+    SourceControlBranchHeads,
+)
+from naas_abi_core.services.work.WorkPorts import (
+    LineComment,
+    NewProject,
+    NewTask,
+    Run,
+    SendBack,
+)
+from naas_abi_core.services.work.WorkService import WorkService
+
+WS = "ws-1"
+MAIN = "main"
+# Words of the fake agent in the build's prompt: its first turn holds until the test releases it, so its push and its
+# move happen while it works. A resume's prompt is the work service's note, with no recipe words: it does not hold.
+HOLD = "hold"
+FIRST = "def login(password):\n    return 1\n"
+SECOND = "def login(password):\n    return password == 'ok'\n"
+
+
+def wait_for(check: Callable[[], Any], seconds: float = 30.0, what: str = "") -> Any:
+    end = time.monotonic() + seconds
+    while True:
+        value = check()
+        if value:
+            return value
+        if time.monotonic() > end:
+            raise AssertionError(f"Timed out waiting for {what or check}")
+        time.sleep(0.02)
+
+
+class Forge(Protocol):
+    """What the scenarios read on the forge, and set up there, beside the work service: never as a person."""
+
+    def prepare(self, repository: str) -> None:
+        """The repository, with its default branch `main`."""
+
+    def proposal(self, repository: str, number: int) -> Proposal: ...
+
+    def branches(self, repository: str) -> set[str]: ...
+
+    def file(self, repository: str, branch: str, path: str) -> str | None: ...
+
+    def clean(self, repository: str, branch: str) -> None:
+        """No open pull request from `branch`, and no `branch` (what an earlier run left)."""
+
+
+class InMemoryForge:
+    """The scenarios' forge side on `SourceControlWorld`'s in-memory forges."""
+
+    def __init__(self, world: SourceControlWorld) -> None:
+        self.world = world
+
+    def prepare(self, repository: str) -> None:
+        self.world.repository(repository, ["release"])
+
+    def proposal(self, repository: str, number: int) -> Proposal:
+        return self.world.proposal(repository, number)
+
+    def branches(self, repository: str) -> set[str]:
+        return self.world.branches(repository)
+
+    def file(self, repository: str, branch: str, path: str) -> str | None:
+        return self.world.file(repository, branch, path)
+
+    def clean(self, repository: str, branch: str) -> None:
+        return None
+
+
+class LiveForge:
+    """The scenarios' forge side on live forges: their adapters, by forge name (`""` for the default forge), read as
+    the adapter's bot."""
+
+    def __init__(self, adapters: Mapping[str, ISourceControlAdapter]) -> None:
+        self.adapters = dict(adapters)
+
+    def _on(self, repository: str) -> tuple[ISourceControlAdapter, str]:
+        forge, separator, rest = repository.partition(":")
+        return (
+            (self.adapters[forge], rest)
+            if separator
+            else (self.adapters[""], repository)
+        )
+
+    def prepare(self, repository: str) -> None:
+        assert MAIN in self.branches(repository), "the scratch repository has no main"
+
+    def proposal(self, repository: str, number: int) -> Proposal:
+        adapter, repo = self._on(repository)
+        return adapter.get_proposal(repo_id=repo, number=number)
+
+    def branches(self, repository: str) -> set[str]:
+        adapter, repo = self._on(repository)
+        return {branch.name for branch in adapter.list_branches(repo_id=repo)}
+
+    def file(self, repository: str, branch: str, path: str) -> str | None:
+        adapter, repo = self._on(repository)
+        try:
+            return adapter.get_file(repo_id=repo, path=path, ref=branch).text
+        except (RepoNotFoundError, BranchNotFoundError):
+            return None
+
+    def clean(self, repository: str, branch: str) -> None:
+        adapter, repo = self._on(repository)
+        for proposal in adapter.list_proposals(repo_id=repo, state="open"):
+            if proposal.source_branch == branch:
+                adapter.update_proposal(
+                    repo_id=repo, number=proposal.number, state=PROPOSAL_CLOSED
+                )
+        if branch in self.branches(repository):
+            with contextlib.suppress(BranchNotFoundError):
+                adapter.delete_branch(repo_id=repo, name=branch)
+
+
+class LocalBus:
+    """The bus's publish and subscribe in this process: each message goes to each subscriber of its topic at once."""
+
+    def __init__(self) -> None:
+        self._subscribers: list[tuple[str, Callable[[bytes], None]]] = []
+        self._lock = threading.Lock()
+
+    def publish(self, topic: str, routing_key: str, payload: bytes) -> None:
+        with self._lock:
+            subscribers = [cb for t, cb in self._subscribers if t == topic]
+        for callback in subscribers:
+            callback(payload)
+
+    def subscribe(
+        self, topic: str, routing_key: str, callback: Callable[[bytes], None]
+    ) -> None:
+        with self._lock:
+            self._subscribers.append((topic, callback))
+
+
+class Sandboxes(SessionSandboxes):
+    """A sandbox for each session, with no git in it: each records what it clones (the repository, the branch, where
+    the branch is cut from)."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.clones: dict[str, tuple[str | None, str | None, tuple[str, ...]]] = {}
+
+    def ensure(self, session: Session) -> SessionSandbox:
+        self.clones[session.id] = (session.repository, session.branch, session.cut_from)
+        workdir = self.root / session.id
+        workdir.mkdir(parents=True, exist_ok=True)
+        return SessionSandbox(environment_id=f"env-{session.id}", workdir=str(workdir))
+
+    def delete(self, session: Session) -> None:
+        self.clones.pop(session.id, None)
+
+    def sweep(self, keep: Callable[[str], bool]) -> list[str]:
+        return []
+
+
+@dataclasses.dataclass(frozen=True)
+class Times:
+    """The landing's times, and how long a test waits for each step."""
+
+    refresh_every: float = 0.05
+    check_every: float = 0.01
+    head_every: float = 0.001
+    head_tries: int = 3
+    checks_grace: float = 0.003
+    stop_wait: float = 1.0
+    poll: float = 0.001
+    wait: float = 30.0
+
+
+# On a live forge: the refresh reads each open pull request every 2 seconds, and a merge waits for the forge to show a
+# push, to work out whether it merges, and to list its checks.
+LIVE_TIMES = Times(
+    refresh_every=2.0,
+    check_every=2.0,
+    head_every=1.0,
+    head_tries=20,
+    checks_grace=8.0,
+    stop_wait=10.0,
+    poll=0.2,
+    wait=180.0,
+)
+
+
+@dataclasses.dataclass
+class World:
+    h: IAMHarness
+    work: WorkService
+    host: WorkHost
+    agent: AgentSessionService
+    sc: SourceControlService
+    forge: Forge
+    sandboxes: Sandboxes
+    people: dict[str, Any]
+    state_root: Path
+    times: Times
+    title: str  # the task's title: its branch's name follows it
+    path: str  # the file the build writes
+
+    def wait(self, check: Callable[[], Any], what: str) -> Any:
+        return wait_for(check, self.times.wait, what)
+
+    def as_ada(self):
+        return self.h.as_(self.people["ada"])
+
+    def run_of(self, task_id: int, agent: str = "build") -> Run | None:
+        """The task's newest run of `agent`."""
+        with self.as_ada():
+            runs = self.work.get_task(task_id).runs
+        return max(
+            (r for r in runs if r.agent == agent),
+            key=lambda r: r.asked_at or r.started_at,
+            default=None,
+        )
+
+    def status(self, task_id: int) -> str | None:
+        run = self.run_of(task_id)
+        return run.status if run is not None else None
+
+    def working(self, task_id: int, held: bool = True) -> str:
+        """The session of the task's build, once its run is live and linked to the task (and, `held`, while its
+        turn holds)."""
+
+        def named() -> str | None:
+            run = self.run_of(task_id)
+            return run.session_id if run is not None else None
+
+        session_id = self.wait(named, "the build's session")
+        if held:
+            self.wait(lambda: self.state(session_id) == "running", "the held turn")
+        self.wait(
+            lambda: self.status(task_id) in ("running", "needs_you"), "the live run"
+        )
+
+        async def linked(work) -> bool:
+            return await work.board.linked_task(AgentLink(session_id)) is not None
+
+        self.wait(lambda: self.work._in(WS, linked), "the agent's link")
+        return session_id
+
+    def release(self, session_id: str) -> None:
+        """Ends the fake agent's held turn."""
+        owner = self.agent.store.get_session(session_id).owner
+        folder = self.state_root / owner / session_id
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "release").write_text("go")
+
+    def state(self, session_id: str) -> str:
+        return self.agent.store.get_session(session_id).state.value
+
+    def told(self, session_id: str) -> str:
+        """What the agent of `session_id` was told: each of its prompts."""
+        return "\n".join(
+            str(event.data)
+            for event in self.agent.store.read_events(session_id, limit=1000)
+            if event.kind is EventKind.USER_MESSAGE
+        )
+
+    def push(self, repository: str, branch: str, content: str, message: str) -> str:
+        """The build's agent commits `content` at `path` on `branch` and pushes it, as the person its session is
+        for: a `source_control` tree write (the branch is cut from `main` the first time). Its new head."""
+        with self.as_ada():
+            if branch not in self.forge.branches(repository):
+                self.sc.create_branch(repo_id=repository, name=branch, from_ref=MAIN)
+            commit = self.sc.upsert_files(
+                repo_id=repository,
+                files=[FileWrite(self.path, content)],
+                message=message,
+                branch=branch,
+            )
+        return commit.sha
+
+    def agent_moves(self, session_id: str, stage: str) -> None:
+        """The agent of `session_id` moves its task (its `task.move`)."""
+
+        async def moves() -> Any:
+            work = await self.host.workspace(WS)
+            return await work.board.agent_move(AgentLink(session_id), stage)
+
+        with self.as_ada():
+            self.host.run(moves)
+
+    def move(self, task_id: int, *stages: str) -> None:
+        with self.as_ada():
+            for stage in stages:
+                self.work.move_task(task_id, stage)
+
+    def landing(self, task_id: int):
+        with self.as_ada():
+            return self.work.get_landing(task_id)
+
+    def stage(self, task_id: int) -> str:
+        with self.as_ada():
+            return self.work.get_task(task_id).task.stage
+
+    def merges(self) -> list[tuple[str | None, str | None]]:
+        """Each merge the landing asks of `source_control`: whom it acts for, and the head it is pinned to."""
+        calls: list[tuple[str | None, str | None]] = []
+        merge = self.sc.merge
+
+        def spied(*args: Any, **kwargs: Any) -> Any:
+            person = current_call_context().user
+            calls.append(
+                (person.id if person is not None else None, kwargs.get("head_sha"))
+            )
+            return merge(*args, **kwargs)
+
+        self.sc.merge = spied  # type: ignore[method-assign]
+        return calls
+
+
+@contextlib.contextmanager
+def landing_world(
+    work_store: Any,
+    object_storage: Any,
+    tmp_path: Path,
+    sc: SourceControlService,
+    forge: Forge,
+    times: Times = Times(),
+    title: str = "Fix login",
+    path: str = "login.py",
+) -> Iterator[World]:
+    """The world on `sc` (its forges unbound to IAM yet), with `forge` beside it."""
+    iam = IAMService(IAMStoreMemory())
+    iam.bootstrap()
+    for catalog in (NEXUS, CATALOG, SC_CATALOG, AGENT_SESSION_CATALOG):
+        iam._register_catalog(catalog)
+    h = IAMHarness(iam)
+    workspace = h.register(WS)
+    people = {"ada": h.user("ada")}
+    h.attach("builtin.admin", people["ada"].id, workspace)
+    sc.set_services(IEngine.Services(iam=iam))
+
+    bus = LocalBus()
+    sandboxes = Sandboxes(tmp_path / "sandboxes")
+    agent = build(
+        tmp_path,
+        sandboxes=sandboxes,
+        publisher=LivePublisherBusAdapter(bus),
+        profiles=(FAKE,),
+        clock=FakeClock(datetime.now(UTC)),
+        settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=600),
+    )
+    agent.set_services(IEngine.Services(iam=iam))
+    agent.start_runner("engine-1")
+
+    # As `WorkService.agent_sessions` binds them: each run's session clones its project's repository.
+    holder: list[WorkService] = []
+    runs = AgentSessionRuns(
+        agent,
+        lambda w, p: holder[0]._project_container(w, p),
+        {"claude": FAKE.id},
+        repository_of=lambda w, p: holder[0]._project_repository(w, p),
+    )
+    host = WorkHost(
+        work_store,
+        object_storage,
+        sessions=runs,
+        lease_seconds=1.0,
+        heads=SourceControlBranchHeads(sc),
+        landing=LandingBinding(
+            sc,
+            scan=lambda workspace, runs: InMemorySecretScan({}),
+            acting=CallActing(),
+            refresh_every=times.refresh_every,
+            check_every=times.check_every,
+            head_every=times.head_every,
+            head_tries=times.head_tries,
+            checks_grace=times.checks_grace,
+            stop_wait=times.stop_wait,
+            poll=times.poll,
+        ),
+    )
+    work = WorkService(host, InMemoryHistory())
+    holder.append(work)
+    work.set_services(IEngine.Services(iam=iam, source_control=sc))
+    AgentSessionRunEvents(bus).follow(host.session_reported)
+    host.start()
+    wait_for(lambda: host.serving, what="the work lease")
+    try:
+        yield World(
+            h,
+            work,
+            host,
+            agent,
+            sc,
+            forge,
+            sandboxes,
+            people,
+            tmp_path / "agents",
+            times,
+            title,
+            path,
+        )
+    finally:
+        host.stop()
+        agent.stop_runner()
+
+
+def _for_the_fake_agent(work: WorkService) -> None:
+    """Standard, for the fake agent: the build agent's recipe says `hold`, and QA has no helper, as on a project that
+    turned its QA agent off. (The helper's notes end with "wait for me", and on the word `wait` the fake agent holds
+    its turn until it is cancelled: leaving QA would then wind it down and stop it for up to twice `stop_wait`, longer
+    than Done waits for the task's agents to stop.)"""
+    with as_service_account("engine"):
+        standard = next(w for w in work.list_workflows(WS) if w.default)
+        definition = dict(standard.definition)
+        columns = [dict(c) for c in definition["columns"]]
+        for column in columns:
+            if column["id"] == "qa":
+                column["agents"] = []
+            for agent in column.get("agents", []):
+                if agent["id"] == "build":
+                    agent["recipe"] = {**agent["recipe"], "prompt": HOLD}
+        definition["columns"] = columns
+        work.update_workflow(WS, standard.id, definition, standard.version)
+
+
+def project_on(world: World, repository: str) -> int:
+    """A project on `repository`, placed in the workspace by a platform admin."""
+    world.forge.prepare(repository)
+    canonical = world.sc._guard.canonical_id("repo", repo_key(repository))
+    for name in (canonical, f"{canonical}/*"):
+        world.h.admin("put_placement", "source_control", name, world.h.register(WS))
+    with world.as_ada():
+        project = world.work.create_project(
+            WS, NewProject("web", repository=repository, default_branch=MAIN)
+        )
+    assert project.repository == repository
+    _for_the_fake_agent(world.work)
+    return project.id
+
+
+def built(world: World, project_id: int, repository: str) -> tuple[int, str, str]:
+    """Ada moves a new task from Ready into In progress: its build starts in a sandbox with the repository cloned,
+    pushes its branch, and moves the task to Review. The task, its branch and the pushed head."""
+    with world.as_ada():
+        task = world.work.create_task(project_id, NewTask(world.title, stage="ready"))
+    world.move(task.id, "in_progress")
+    session_id = world.working(task.id)
+    with world.as_ada():
+        changes = world.work.get_changes(task.id)
+    branch = changes.branch
+    assert branch and (changes.nothing, changes.base) == ("unpushed", MAIN)
+    assert world.sandboxes.clones[session_id] == (repository, branch, (MAIN,))
+    world.forge.clean(repository, branch)
+    head = world.push(repository, branch, FIRST, "Check the password")
+    world.agent_moves(session_id, "review")
+    world.release(session_id)
+    world.wait(lambda: world.status(task.id) == "stopped", "the build to stop")
+    return task.id, branch, head
+
+
+def in_qa(world: World, task_id: int) -> int:
+    """Ada moves the task on from Review to QA: its pull request opens (or is updated). Its number."""
+    world.move(task_id, "security", "qa")
+
+    def opened() -> int | None:
+        record = world.landing(task_id).pull_request
+        return record.number if record is not None else None
+
+    return world.wait(opened, "the pull request")
+
+
+def ended(world: World, task_id: int, status: str):
+    """The task's landing, once it has `status`; on a timeout, the error names the landing's last status and its
+    reason."""
+    last: list[Any] = [None]
+
+    def found():
+        last[0] = landing = world.landing(task_id).landing
+        return landing if landing is not None and landing.status == status else None
+
+    try:
+        return world.wait(found, f"the landing {status}")
+    except AssertionError as timeout:
+        landing = last[0]
+        seen = (landing.status, landing.error) if landing is not None else None
+        with world.as_ada():
+            runs = [
+                (r.agent, r.status, r.session_id and world.state(r.session_id))
+                for r in world.work.get_task(task_id).runs
+            ]
+        raise AssertionError(
+            f"{timeout}; the landing is {seen}; the runs are {runs}"
+        ) from None
+
+
+def lands_after_a_review_round(world: World, repository: str) -> None:
+    """Ready → build → QA (the pull request opens) → a round with a line comment → a new push → QA (the pull request
+    shows it) → Done: merged, pinned to the head that was read; the branch is deleted; the task has landed."""
+    merges = world.merges()
+    project_id = project_on(world, repository)
+    task_id, branch, first = built(world, project_id, repository)
+    try:
+        # QA opens the task's pull request on the forge, from its branch into main, at the pushed head.
+        number = in_qa(world, task_id)
+        proposal = world.forge.proposal(repository, number)
+        assert (proposal.state, proposal.source_branch, proposal.target_branch) == (
+            "open",
+            branch,
+            MAIN,
+        )
+        assert proposal.head_sha == first
+        record = world.landing(task_id).pull_request
+        assert (record.repository, record.state) == (repository, "open")
+
+        # A round: ada sends the task back from QA with a line comment.
+        comment = LineComment(
+            path=world.path,
+            line=2,
+            end_line=2,
+            commit=first,
+            text="    return 1",
+            body="Compare the password.",
+        )
+        with world.as_ada():
+            sent = world.work.send_back(
+                task_id, SendBack("One finding.", (comment,), idempotency_key="qa-1")
+            )
+        assert sent.task.stage == "in_progress"
+
+        def recorded():
+            with world.as_ada():
+                [round_] = world.work.list_rounds(task_id)
+            return round_ if round_.head is not None else None
+
+        # The stage engine reads the branch's head on the forge and records it on the round before the builder
+        # goes on.
+        round_ = world.wait(recorded, "the round's head")
+        assert (round_.number, round_.source, round_.target) == (1, "qa", "in_progress")
+        assert round_.head == first
+        assert round_.note is not None and round_.note.comments == (comment,)
+
+        # The builder is told the round's note, its line comment and its head.
+        builder = world.working(task_id, held=False)
+        world.wait(lambda: first in world.told(builder), "the round's head, told")
+        told = world.told(builder)
+        assert "One finding." in told and "Compare the password." in told
+
+        # It pushes the fix: the changes since the round are that push. It moves the task to Review again.
+        second = world.push(repository, branch, SECOND, "Compare the password")
+        assert second != first
+        with world.as_ada():
+            since = world.work.get_changes(task_id, since=1)
+        assert [f.path for f in since.files] == [world.path]
+        assert since.head == second
+        world.agent_moves(builder, "review")
+
+        # QA again: the same pull request, at the new head.
+        assert in_qa(world, task_id) == number
+        world.wait(
+            lambda: world.forge.proposal(repository, number).head_sha == second,
+            "the pull request at the new head",
+        )
+
+        # Done merges it as ada, pinned to the head it read, and deletes the branch.
+        world.move(task_id, "done")
+        landing = ended(world, task_id, "landed")
+        assert landing.pull_number == number
+        # (A forge still checking the pull request is asked again: each ask is the same.)
+        assert merges and set(merges) == {(world.people["ada"].id, second)}
+        assert world.forge.proposal(repository, number).state == "merged"
+        assert world.forge.file(repository, MAIN, world.path) == SECOND
+        world.wait(
+            lambda: branch not in world.forge.branches(repository),
+            "the branch's delete",
+        )
+        assert world.stage(task_id) == "done"
+    finally:
+        world.forge.clean(repository, branch)
+
+
+def a_push_after_the_read_merges_nothing(world: World, repository: str) -> None:
+    """The builder pushes again while Done lands the task, after the landing read the head and before its merge: the
+    forge refuses the merge pinned to the head that was read, nothing merges, and the task says why. A Retry reads the
+    new head and lands it."""
+    project_id = project_on(world, repository)
+    task_id, branch, first = built(world, project_id, repository)
+    try:
+        number = in_qa(world, task_id)
+        late: list[str] = []
+        merges: list[tuple[str | None, str | None]] = []
+        merge = world.sc.merge
+
+        def merge_after_a_push(*args: Any, **kwargs: Any) -> Any:
+            person = current_call_context().user
+            merges.append(
+                (person.id if person is not None else None, kwargs.get("head_sha"))
+            )
+            if not late:
+                late.append(world.push(repository, branch, SECOND, "One more change"))
+            return merge(*args, **kwargs)
+
+        world.sc.merge = merge_after_a_push  # type: ignore[method-assign]
+        world.move(task_id, "done")
+
+        landing = ended(world, task_id, "failed")
+        assert landing.error is not None
+        moved = f"PR #{number}'s head moved after it was read at {first[:8]}"
+        assert moved in landing.error, landing.error
+        assert world.forge.proposal(repository, number).state == "open"
+        assert world.forge.file(repository, MAIN, world.path) is None
+        assert branch in world.forge.branches(repository)
+        assert world.stage(task_id) == "done"
+
+        # A Retry reads the new head, and lands it.
+        with world.as_ada():
+            world.work.land_task(task_id)
+        ended(world, task_id, "landed")
+        ada = world.people["ada"].id
+        assert merges[0] == (ada, first) and merges[-1] == (ada, late[0])
+        assert set(merges) == {(ada, first), (ada, late[0])}
+        assert world.forge.proposal(repository, number).state == "merged"
+        assert world.forge.file(repository, MAIN, world.path) == SECOND
+    finally:
+        world.forge.clean(repository, branch)

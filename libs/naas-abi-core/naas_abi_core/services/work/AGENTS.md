@@ -1048,6 +1048,27 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   read-only cap, a repository its admin reads and one of a named forge placed in the workspace, and the refresh as the
   `work` account (it reads, and may not write). The Nexus routes do the same on a serving engine and a client engine
   (`work__primary_adapter__FastAPI_landing_test.py`).
+- **The landing from end to end.** `tests/landing_world.py` wires the work host as the engine does (`AgentSessionRuns`
+  with `repository_of`, `SourceControlBranchHeads`, `LandingBinding`), with IAM and the `agent_session` service on the
+  fake ACP agent. Its sandboxes run no git: each records what it clones, and the build's push is a
+  `source_control.upsert_files` on the task's branch, as the person its session is for, while its turn holds
+  (`hold`). QA has no helper in its workflow: the fake agent holds its turn on the word "wait" of the helper's
+  notes. Two scenarios:
+  - `lands_after_a_review_round`: Ready → In progress (the build pushes; the agent moves the task to Review) →
+    Security → QA (the pull request opens at the pushed head) → a send-back with a line comment (the round records
+    the head; the builder is told the note, the comment and the head) → a new push (the changes since round 1 are
+    that push) → QA (the same pull request, at the new head) → Done (one merge as the mover, pinned to the new head;
+    the branch is deleted; the task has landed).
+  - `a_push_after_the_read_merges_nothing`: a push after the landing read the head and before its merge. The forge
+    refuses the merge pinned to the old head, nothing merges, and the landing fails with "PR #N's head moved after
+    it was read at …". A Retry lands the new head.
+
+  `host/landing_end_to_end_test.py` runs both on the in-memory forges (the default one and `github`), on SQLite and
+  PostgreSQL, in CI. `host/landing_live_test.py` runs both on live scratch repositories: Forgejo as the default forge,
+  GitHub as the named forge `github` and gitlab.com as the named forge `gitlab`, each beside an in-memory default
+  forge. Each runs only when the variables of its adapter's own live test are set (see the file), and skips
+  otherwise. Each run writes its own file on a branch of its own, and closes its pull request and deletes its branch
+  when it fails.
 - `tests/work_contract.py` is the generic contract of `Work`: `tests/work__service__generic_test.py` binds it to the
   service in process and to the NATS client over a local `nats-server` (skipped without one; CI's job "Kernel services
   and their NATS clients over a real broker" runs it, and fails a skip). `tests/work_nats_test.py` checks the error
