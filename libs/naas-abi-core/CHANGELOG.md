@@ -24,6 +24,15 @@
 
 <!-- version list -->
 
+## v6.15.1 (2026-12-15)
+
+### Bug Fixes
+
+- **iam**: Resolve_user over NATS, so the importers run beside a serving engine
+  ([#2011](https://github.com/jupyter-naas/abi/pull/2011),
+  [`5988a5d`](https://github.com/jupyter-naas/abi/commit/5988a5de91a6a3563652eb9990fb5704c59c2afb))
+
+
 ## v6.15.0 (2026-12-15)
 
 ### Bug Fixes
