@@ -121,6 +121,20 @@
 
 <!-- version list -->
 
+## v7.30.2 (2026-12-15)
+
+### Bug Fixes
+
+- **nexus**: A conversation's file index is its owner's alone in /api/vectors
+  ([`f22d6ba`](https://github.com/jupyter-naas/abi/commit/f22d6ba08e2d92aaedd00b908b92cec00bc74526))
+
+- **nexus**: The VectorsAgent reads conversation owners on its own session
+  ([`8433a18`](https://github.com/jupyter-naas/abi/commit/8433a18b23fb7a6ed1889041d01711b4a99714d3))
+
+- **nexus**: The VectorsAgent sets a collection's model as its caller
+  ([`91d0b54`](https://github.com/jupyter-naas/abi/commit/91d0b54a92dee0f34702ead7f85c4828f0da2231))
+
+
 ## v7.30.1 (2026-12-14)
 
 ### Bug Fixes
