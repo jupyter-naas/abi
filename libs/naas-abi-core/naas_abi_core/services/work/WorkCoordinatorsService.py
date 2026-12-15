@@ -32,10 +32,16 @@ from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from naas_abi_core.engine.call_context import call_subject, current_call_context
+from naas_abi_core.engine.call_context import (
+    CallContext,
+    call_subject,
+    current_call_context,
+    use_call_context,
+)
 from naas_abi_core.services.iam.guard import NEW_ID
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.names import container_name, resource_name
+from naas_abi_core.services.iam.roles import SERVICE_ACCOUNTS
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.approvers import Approvers
 from naas_abi_core.services.work.coordinators.domain import models as coordinator_models
@@ -58,6 +64,9 @@ from naas_abi_core.services.work.iam_catalog import (
     SERVICE,
 )
 from naas_abi_core.services.work.master.domain import models as master_models
+from naas_abi_core.services.work.schedules.adapters.secondary.iam_owner_access import (
+    owner_principal,
+)
 from naas_abi_core.services.work.WorkPorts import (
     COORDINATOR_KINDS,
     Coordinator,
@@ -87,6 +96,7 @@ log = logging.getLogger(__name__)
 T = TypeVar("T")
 
 ORGANISATION_STEP = ("nexus", "organization")
+WORKSPACE_STEP = ("nexus", "workspace")
 NO_PERSON = "A coordinator is a person's: this call acts for no person."
 NO_COORDINATORS = "No coordinators are served in this organisation."
 # What its person's Wake puts in its log, and in what wakes it.
@@ -147,6 +157,12 @@ class CoordinatorOperations:
             ]
 
         found = self._coordinators_run(listed)
+        if any(state.key.kind is Kind.ORGANISATION for state, _ in found) and not (
+            self._member(organisation, workspace_id)
+        ):
+            found = [
+                item for item in found if item[0].key.kind is not Kind.ORGANISATION
+            ]
         places = {
             state.key: self._place(state.key, organisation, workspace_id)
             for state, _ in found
@@ -516,8 +532,12 @@ class CoordinatorOperations:
         owns: dict[Any, bool] = {}
 
         def own(key: Any) -> bool:
+            if "member" not in owns:
+                owns["member"] = self._member(organisation, workspace_id)
             if key not in owns:
-                owns[key] = self._allowed_own_master(key, organisation)
+                owns[key] = owns["member"] and self._allowed_own_master(
+                    key, organisation
+                )
             return owns[key]
 
         async def listed() -> list[tuple[Any, Approvers | None, int | None]]:
@@ -628,6 +648,9 @@ class CoordinatorOperations:
             )
 
         request, approvers, project_id = self._coordinators_run(read)
+        if request.master.person == person:
+            # Their own Masters are theirs through a workspace of their own.
+            self._require_member(organisation, missing, workspace_id)
 
         def own() -> str:
             return self._master_owner_name(request.master, organisation)
@@ -754,6 +777,9 @@ class CoordinatorOperations:
     def _master(self, workspace_id: str, action: str) -> tuple[str, str]:
         person = _person(action)
         organisation = self._organisation_of(workspace_id)
+        self._require_member(
+            organisation, f"No Master in workspace {workspace_id}", workspace_id
+        )
         self._require_own(
             action,
             lambda: self._master_name(person, organisation),
@@ -774,6 +800,7 @@ class CoordinatorOperations:
                 and self._organisation_container(organisation) is None
             ):
                 raise WorkNotFound(f"No coordinator {coordinator}")
+            self._require_member(organisation, f"No coordinator {coordinator}")
             place = self._place(key, organisation)
         elif key.kind is Kind.WORKSPACE:
             organisation = self._organisation_of(str(key.id))
@@ -788,6 +815,68 @@ class CoordinatorOperations:
             f"No coordinator {coordinator}",
         )
         return key, organisation, place
+
+    def _require_member(
+        self,
+        organisation: str,
+        missing: str,
+        workspace: str | None = None,
+        *,
+        person: str | None = None,
+    ) -> None:
+        if not self._member(organisation, workspace, person=person):
+            raise WorkNotFound(missing)
+
+    def _member(
+        self,
+        organisation: str,
+        workspace: str | None = None,
+        *,
+        person: str | None = None,
+    ) -> bool:
+        """Whether the caller (or `person`) has a role in the organisation: they list projects at it, or in
+        `workspace`, the one that names it, else in one of its workspaces they list. Their organisation coordinator
+        and Master are theirs wherever IAM's personal grant reaches (`roles.PERSONAL_PLACED`): this keeps them to the
+        organisations they belong to, named through a workspace of their own.
+
+        With `person`, decided in that person's own context, not in the call's: an agent session's key is narrowed
+        to the agents' own actions, and an agent's account is not its person. Only ever a refusal: it grants nothing.
+        In process only: with an IAM elsewhere, True (the person's own calls checked it, and each tool's call is still
+        checked as the person's own)."""
+        iam = self._iam()
+        if iam is None:
+            return True
+        if person is None:
+            return self._lists_projects(iam, organisation, workspace)
+        authorizer = getattr(iam, "authorizer", None)
+        if authorizer is None:
+            return True
+        context = CallContext(
+            principal=owner_principal(person, frozenset(SERVICE_ACCOUNTS))
+        )
+        with use_call_context(context):
+            return self._lists_projects(iam, organisation, workspace)
+
+    def _lists_projects(
+        self, iam: Any, organisation: str, workspace: str | None
+    ) -> bool:
+        container = self._organisation_container(organisation)
+        if container is None:
+            return False
+        places = [container]
+        if workspace is not None:
+            places.append(self._workspace_name(workspace))
+        cursor: str | None = None
+        while workspace is None:
+            page = iam.list_resources(*WORKSPACE_STEP, scope=container, cursor=cursor)
+            places += [item.name for item in page.items]
+            cursor = page.next_cursor
+            if cursor is None:
+                break
+        projects = [
+            resource_name(SERVICE, PROJECT, NEW_ID, container=place) for place in places
+        ]
+        return bool(iam.filter(self._guard.action("ListProjects"), projects).allowed)
 
     def _require_own(self, action: str, name: Callable[[], str], missing: str) -> None:
         """`action` on the caller's own coordinator or Master. A personal resource is visible to its person, even in
@@ -864,7 +953,7 @@ class CoordinatorOperations:
 
     def _master_owner_name(self, key: Any, organisation: str) -> str:
         """Where its person's rights on a Master's requests are: their own Master's resource for a person Master, and
-        for a coordinator's Master, that coordinator's (which a person with no role at the organisation has too).
+        for a coordinator's Master, that coordinator's.
         WorkNotFound when its project is gone."""
         if key.kind is master_models.MasterKind.PERSON:
             return self._master_name(key.person, organisation)

@@ -566,6 +566,16 @@ PERSONAL_PLACED: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
         ("coordinator/${principal.id}/*", "master/${principal.id}"),
         ("ApproveRequest",),
     ),
+    # A person's organisation coordinator and Master, placed at the organisation, are theirs whatever their role
+    # there: they help the person manage their own workspace and project coordinators and act within the person's
+    # own rights. The work service keeps them to the organisations where the person has a role (at it, or in one of
+    # its workspaces). A coordinator's key is a path part of its name: ":" is "%3A" there.
+    (
+        "work",
+        ("coordinator/${principal.id}/organisation%3A*",),
+        ("GetCoordinator", "TalkToCoordinator", "ConfigureCoordinator"),
+    ),
+    ("work", ("master/${principal.id}",), ("GetCoordinator", "TalkToCoordinator")),
 )
 
 

@@ -7,8 +7,8 @@
  * approves it; Deny refuses it. Each answered request shows how it ended, and its output.
  *
  * A "Needs you" item links here with `?master-request=<id>`: that request is shown first, marked.
- * A person with no Master here (no role at the organisation) sees why, not an error, and still the
- * write requests of their coordinators' Masters and those they may approve.
+ * A person with no Master here (no role in this Business workspace or at its organisation) sees why, not
+ * an error, and still the write requests of their coordinators' Masters and those they may approve.
  */
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -102,8 +102,8 @@ export function MasterPanel({
     <div className="space-y-4" data-testid="master-panel">
       {master === 'none' || view === null ? (
         <Notice>
-          You have no Master through this Business workspace: a Master runs for the people of its organisation. Ask an
-          admin of the organisation for a role there.
+          You have no Master through this Business workspace: a Master runs for the people of its organisation,
+          through a Business workspace of their own. Ask an admin for a role in this one.
         </Notice>
       ) : (
       <section className="work-coordinators-row" aria-label="Your Master">

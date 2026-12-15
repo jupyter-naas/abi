@@ -13,7 +13,7 @@ Concepts:
 | Organisation | The top scope: its instructions reach every project; the organisation coordinator of each person with a role there spans its workspaces |
 | Workspace | A group of projects: its workflows, its settings, each person's coordinator of it |
 | Project | A `work:project` in a workspace, and the partition of its documents |
-| Person | A principal who owns tasks (`owner_id`): each person has a chain of coordinators of their own, which act on that person's tasks alone. Only a person with a role at the organisation has its organisation coordinator and a Master there: a workspace Member with none has project and workspace coordinators only (the others are 404) |
+| Person | A principal who owns tasks (`owner_id`): each person has a chain of coordinators of their own, which act on that person's tasks alone. Every person with a role in the organisation (at it, or in one of its workspaces) has their own organisation coordinator and Master there (`builtin.self`, `roles.PERSONAL_PLACED`): it helps them manage their own workspace and project coordinators, within their own rights. The service keeps them to those people, named through a workspace of their own (`_member`): anyone else gets 404 |
 | Actor | Who did something by hand: an ABI principal id and the name it had then (`actor.py`) |
 | Run | One agent session of a stage on a task |
 | Sandbox | One per task, holding its checkout |
@@ -97,7 +97,7 @@ call's (`call_subject`), never a request field. A coordinator is named by its ke
   person (`ApproveRequest` on their coordinator or Master) or by a request approver it names (`Approvers`: a person
   who holds each action it needs on its project, `ApproveRequest` there); anyone else gets `WorkNotFound`. A
   coordinator's Master's requests are its person's through that coordinator (`GetCoordinator`, `ApproveRequest` on it),
-  so a person with no Master of their own (no role at the organisation) lists and settles them too. A
+  and a person's own requests are theirs through a workspace of their own (or the organisation) alone. A
   person may decline their own request that needs a right they do not hold, never approve it (`PermissionDeniedError`
   saying why). An update of the settings checks the Masters' part before it saves anything. A request gives its
   coordinator's workspace (`workspace_id`; None for the organisation's): a settle is recorded there, whichever

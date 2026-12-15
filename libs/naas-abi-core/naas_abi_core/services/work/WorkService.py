@@ -586,12 +586,21 @@ class WorkService(CoordinatorOperations, ServiceBase):
                     ).allowed
                 )
 
+            def member(key: Any) -> bool:
+                """An organisation coordinator is its person's while they have a role in the organisation
+                (`_member`): IAM's personal grant alone reaches it anywhere."""
+                return key.kind.value != "organisation" or self._member(
+                    str(key.id), person=key.person
+                )
+
             async def lost(key: Any) -> str | None:
                 try:
                     await ctx.acting.coordinator(key)
                 except NotActing as refused:
                     return WHY.get(refused.reason, refused.reason)
-                if not await asyncio.to_thread(holds, key):
+                if not await asyncio.to_thread(
+                    holds, key
+                ) or not await asyncio.to_thread(member, key):
                     return LOST_RIGHT
                 return None
 
@@ -1579,6 +1588,11 @@ class WorkService(CoordinatorOperations, ServiceBase):
             name = lambda: coordinator_name(key, self._place(key, found.organisation))
         else:
             name = lambda: self._master_name(found.person, found.organisation)
+        if found.coordinator is None or found.coordinator.kind.value == "organisation":
+            # Placed in the organisation: its person's while they have a role in it (`_member`).
+            self._require_member(
+                found.organisation, host_agent_tools.NOT_ONE, person=found.person
+            )
         self._require_own(action, name, host_agent_tools.NOT_ONE)
         return found
 

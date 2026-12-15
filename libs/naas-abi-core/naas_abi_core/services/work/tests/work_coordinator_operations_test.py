@@ -3,9 +3,9 @@ acts for its caller alone. On the SQLite and the PostgreSQL document adapters; n
 is refused, saying why).
 
 In workspace `ws-1` of organisation `org-1`: `mia` and `max` are Members, `ada` its Admin, `olga` the organisation's
-Admin, `otto` a Member of another workspace, `wes` a Member of `ws-1` with no role at the organisation. A Member
-reaches their own organisation coordinator and Master by a policy at the organisation (as Nexus's "Organization view"
-level grants it): with no role there, a person has project and workspace coordinators only.
+Admin, `otto` a Member of another workspace, `wes` a Member of `ws-1` with no role at the organisation. Every person with
+a role in the organisation (at it, or in one of its workspaces) has their own organisation coordinator and Master there
+(IAM's personal grant, `roles.PERSONAL_PLACED`); a person with none has none (404).
 """
 
 from __future__ import annotations
@@ -29,7 +29,6 @@ from naas_abi_core.services.iam.tests.iam_harness import (
     NEXUS,
     IAMHarness,
     org,
-    statement,
 )
 from naas_abi_core.services.work.coordinators.domain.models import project_key
 from naas_abi_core.services.work.host.history import InMemoryHistory
@@ -104,23 +103,6 @@ def world(work_store, object_storage) -> Iterator[World]:
     }
     for name in ("mia", "max"):
         h.attach("builtin.member", people[name].id, workspace)
-        # Their own organisation coordinator and Master, as Nexus's "Organization view" grants them.
-        h.grant(
-            people[name].id,
-            statement(
-                "Allow",
-                [
-                    "work:GetCoordinator",
-                    "work:TalkToCoordinator",
-                    "work:ConfigureCoordinator",
-                ],
-                [
-                    "${scope}/work:coordinator/${principal.id}/*",
-                    "${scope}/work:master/${principal.id}",
-                ],
-            ),
-            scope=org(ORG),
-        )
     h.attach("builtin.admin", people["ada"].id, workspace)
     with as_service_account("engine"):
         # The workspace's admins, as Nexus keeps them: a membership group of the workspace.
@@ -213,33 +195,49 @@ def test_a_member_switches_on_their_own_coordinator_and_sees_only_their_own(
                 call()
 
 
-def test_a_member_with_no_organisation_role_has_project_and_workspace_coordinators_only(
+def test_a_member_with_no_organisation_role_has_their_organisation_coordinator_and_master(
     world: World, project: int
 ):
-    """Only a person with a role at the organisation has an organisation coordinator and a Master there. A workspace
-    Member with none lists their project and workspace coordinators, with no error, and switches them on; their
-    organisation coordinator and their Master are not found (404)."""
+    """The organisation coordinator helps its person manage their own workspace and project coordinators, within
+    their own rights: a workspace Member with no role at the organisation has it, and their Master, as every person of
+    the organisation does."""
     mine = f"project:{project}"
     with world.as_("wes"):
         assert _keys(world.work.list_coordinators(WS)) == {
+            f"organisation:{ORG}": False,
             f"workspace:{WS}": False,
             mine: False,
         }
         assert world.work.configure_coordinator(mine, True).enabled
         assert world.work.configure_coordinator(f"workspace:{WS}", True).enabled
+        assert world.work.get_coordinator(f"organisation:{ORG}").enabled is False
+        assert world.work.configure_coordinator(f"organisation:{ORG}", True).enabled
         assert _keys(world.work.list_coordinators(WS)) == {
+            f"organisation:{ORG}": True,
             f"workspace:{WS}": True,
             mine: True,
         }
+        assert world.work.talk_to_coordinator(f"organisation:{ORG}", "Hello").text
+        world.work.get_master(WS)
+        assert world.work.list_master_requests(WS) == []
+
+
+def test_a_person_outside_the_organisation_has_no_coordinator_or_master_there(
+    world: World,
+):
+    """IAM's personal grant reaches a person's own organisation coordinator and Master anywhere: the work service keeps
+    them to the organisations where the person has a role. Nora has none in this one: each is not found (404)."""
+    world.people["nora"] = world.h.user("nora")
+    with world.as_("nora"):
         for call in (
             lambda: world.work.get_coordinator(f"organisation:{ORG}"),
             lambda: world.work.configure_coordinator(f"organisation:{ORG}", True),
+            lambda: world.work.talk_to_coordinator(f"organisation:{ORG}", "Hi"),
             lambda: world.work.get_master(WS),
             lambda: world.work.start_master(WS),
         ):
             with pytest.raises(WorkNotFound):
                 call()
-        assert world.work.list_master_requests(WS) == []
 
 
 def test_a_coordinator_key_is_checked(world: World, project: int):
@@ -475,9 +473,11 @@ def test_a_member_reads_and_starts_their_own_master(world: World):
         else:
             assert not started.live
         assert not world.work.stop_master(WS).live
-    # A Member of another workspace of the organisation, with no Master of their own there.
-    with world.as_("otto"), pytest.raises(WorkNotFound):
-        world.work.get_master(WS)
+    # A Member of another workspace of the organisation has their own Master, through their own workspace alone.
+    with world.as_("otto"):
+        with pytest.raises(WorkNotFound):
+            world.work.get_master(WS)
+        assert world.work.get_master("ws-2").live is False
 
 
 def test_a_person_s_own_master_requests_stay_listed_behind_other_people_s(

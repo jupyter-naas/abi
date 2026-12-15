@@ -37,7 +37,10 @@ from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.adapters.secondary.WorkSecondaryAdapterNATSClient import (
     WorkSecondaryAdapterNATSClient,
 )
-from naas_abi_core.services.work.coordinators.domain.models import project_key
+from naas_abi_core.services.work.coordinators.domain.models import (
+    organisation_key,
+    project_key,
+)
 from naas_abi_core.services.work.host.agent_tools import NOT_ONE
 from naas_abi_core.services.work.master.domain.models import MasterSettings
 from naas_abi_core.services.work.runs.domain.agent_tools import (
@@ -305,6 +308,28 @@ def test_an_account_a_switch_off_did_not_suspend_is_suspended_at_the_next_check(
 
     world.on_loop(check)
     assert status() == "suspended"
+
+
+def test_an_organisation_coordinator_stops_once_its_person_has_no_role_left_in_the_organisation(
+    world,
+):
+    """IAM's personal grant reaches a person's organisation coordinator anywhere: the check of the rights stops it once
+    its person has no role left in the organisation (here, the projects of her workspace hidden from her)."""
+    mia = world.people["mia"].id
+    key = organisation_key(ORG, mia)
+    org_container = world.h.iam.container("nexus", "organization", ORG)
+    assert org_container is not None
+    _switch_on(world, key, "mia", reach=[org_container])
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def check() -> None:
+        await org.check_rights()
+
+    world.on_loop(check)
+    assert org.coordinators.halted(key) is None
+    world.h.grant(mia, statement("Deny", ["work:ListProjects"], ["*"]))
+    world.on_loop(check)
+    assert org.coordinators.halted(key) is not None
 
 
 def test_another_person_gets_no_tool_and_their_coordinator_refuses_a_task_not_theirs(

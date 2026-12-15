@@ -569,9 +569,7 @@ def test_a_wait_its_coordinator_escalates_is_its_persons_one_item(world: World):
     )
     [request] = world.events(run, EventKind.PERMISSION)
     # The agent sessions asked the work service as the request opened, and recorded its answer: no item of theirs.
-    assert world.agent.store.get_session(run).taken_requests == (
-        request.data["request_id"],
-    )
+    assert world.agent.store.get_session(run).taken_requests == (request.data["request_id"],)
     assert world.items("mia") == []
 
     read = _data(world.call(session, "coordinator_session", task=task.id))
@@ -678,15 +676,21 @@ def test_a_master_calls_its_tools_over_the_route(world: World):
         lambda: world.on_loop(lambda: org.master_agent.state(mia)).session_id,
         what="Mia's Master",
     )
-    # A person's Master is in the organisation: without a role there, Mia's key gets none of its tools.
-    assert world.tools(session) == {ASK}
-    world.nexus.grant("mia", "member", world.nexus.org("org-1"))
+    # A person's Master is in the organisation: Mia, a Member of one of its workspaces, gets its tools.
     assert world.tools(session) == MASTER_TOOLS | {ASK}
     listed = _data(world.call(session, "master_tasks"))
     assert task.id in {t["id"] for t in listed["tasks"]}
     # A coordinator's tool is not in a Master's profile.
     other = world.call(session, "coordinator_status")
     assert other.is_error and "Unknown tool" in _text(other)
+    # With no role left in the organisation (her workspace's projects hidden from her), she gets none of them.
+    world.nexus.deny(
+        "mia",
+        ["work:ListProjects"],
+        ["${scope}/work:project/*"],
+        world.nexus.workspace("org-1", WS),
+    )
+    assert world.tools(session) == {ASK}
 
 
 def test_any_refusal_of_the_work_service_reaches_the_agent_with_its_reason(

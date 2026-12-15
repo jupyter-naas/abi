@@ -25,7 +25,8 @@ named now; their operations come with the tasks that serve them.
 A coordinator is personal, as an agent session is: ``coordinator/<person>/<key>``, placed in its project, its
 workspace or its organisation; a person's Master is ``master/<person>``, placed in its organisation. The person of the
 call is its owner, never a request field. A person holds the actions on their own coordinators and Master (their role
-reaches ``${principal.id}``), and nobody else reads them. ``ConfigureCoordinator`` (write) is a person's switch of
+reaches ``${principal.id}``; their organisation coordinator and Master through ``builtin.self``, which the service
+keeps to the people of the organisation), and nobody else reads them. ``ConfigureCoordinator`` (write) is a person's switch of
 their own coordinator. ``ApproveRequest`` (admin) answers a request: on a person's own coordinator and Master through
 ``builtin.self`` (``roles.PERSONAL_PLACED``), and on a project for the people who answer the requests a person may not
 (Workspace Admins by default). ``UpdateCoordinatorSettings`` (admin) is Settings > Coordinators of an organisation,

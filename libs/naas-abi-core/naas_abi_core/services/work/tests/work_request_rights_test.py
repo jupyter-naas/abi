@@ -221,8 +221,7 @@ def _master_listed(world: World, who: str, request: int) -> Any:
 def test_a_coordinator_s_master_s_move_over_the_gate_is_listed_and_settled_by_the_approvers(
     world,
 ):
-    """Mia has no role at the organisation, so no Master of her own: her coordinator's Master's request is still hers
-    to read, and Ada's to approve."""
+    """Her coordinator's Master's request is Mia's through that coordinator, to read, and Ada's to approve."""
     _admins(world)
     project = _project(world)
     task = _task_in_qa(world, "mia", project)
