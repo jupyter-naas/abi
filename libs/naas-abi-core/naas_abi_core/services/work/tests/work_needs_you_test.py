@@ -6,7 +6,7 @@ Mia's run asks her a permission while her coordinator of the project is on: her 
 has no item. It escalates the wait: one item opens for her, and her answer closes it. Up the chain, her workspace
 coordinator holds the wait until the timeout. A request of her coordinator with a step she may not do (a move: she
 may not move tasks here) goes to her and to the project's request approvers: Ada approves it, the step runs as Ada's,
-and every item closes. A wait on a
+and its item closes for both. A wait on a
 task with no owner goes to the request approvers. A request that the work service did not take keeps the agent
 sessions' one item (after a restart, or an answer past the time); one it took after one it did not gets its item once
 the first is answered.
@@ -150,6 +150,17 @@ def _no_work_item(world: World) -> None:
         return [i for i in org.needs_you.items if i.ref.startswith("wait:")]
 
     assert world.on_loop(synced) == []
+
+
+def _closed(world: World, who: str, key: str) -> None:
+    """`who`'s item of `key` closes. Other items can open meanwhile: the run goes on after an answer, and its next
+    wait (its agent ended its turn) is an item of its own."""
+    wait_for(
+        lambda: all(i.key != key for i in _items(world, who)),
+        what=f"{who}'s item {key} to close",
+    )
+    [had] = [i for i in _items(world, who, "recent") if i.key == key]
+    assert not had.is_open
 
 
 def _answer(world: World, session: str, request_id: str) -> None:
@@ -304,6 +315,7 @@ def test_up_the_chain_the_workspace_coordinator_holds_the_wait_until_the_timeout
     _switch(world, "mia", f"workspace:{WS}")
     task, run, request_id = _run_asking(world, "mia", project)
     _held_by(world, key)
+    _taken(world, run, (request_id,))
     _escalate(world, _live(world, key), task.id)
     _held_by(world, up)
     assert _items(world, "mia") == []
@@ -321,9 +333,10 @@ def test_up_the_chain_the_workspace_coordinator_holds_the_wait_until_the_timeout
         "web: its agent waits at an open request.\nIt waited on your coordinators for too long."
     )
 
+    # The answer closes it. The run goes on, and its next wait (the agent ended its turn) is another wait: with the
+    # clock moved on, it reaches Mia too, under a key of its own.
     _answer(world, run, request_id)
-    wait_for(lambda: not _items(world, "mia"), what="the item to close")
-    assert [i.key for i in _items(world, "mia", "recent")] == [item.key]
+    _closed(world, "mia", item.key)
 
 
 def _admins(world: World) -> None:
@@ -380,10 +393,11 @@ def test_a_request_that_needs_an_admin_goes_to_its_person_and_the_approvers(worl
     assert (settled.state, settled.settled_by, settled.ran) == ("approved", ada, 1)
     with world.as_("ada"):
         assert world.work.get_task(task.id).task.stage == "scoping"
+    # The request's item closes for both. The move ran as Ada's: the run it started in Scoping is her session, and its
+    # next wait (its agent ended its turn) is an item of hers, under a key of its own.
     for who in ("mia", "ada"):
-        wait_for(lambda who=who: not _items(world, who), what=f"{who}'s item to close")
-        [had] = _items(world, who, "recent")
-        assert had.key == keyed and not had.is_open
+        _closed(world, who, keyed)
+    assert not any(i.key == keyed for i in _items(world, "max", "recent"))
 
 
 def test_a_wait_on_a_task_with_no_owner_goes_to_the_request_approvers(world):
