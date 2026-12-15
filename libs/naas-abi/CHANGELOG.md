@@ -121,6 +121,121 @@
 
 <!-- version list -->
 
+## v7.31.0 (2026-12-15)
+
+### Bug Fixes
+
+- **nexus**: Identity events capture every write, and with the right type
+  ([#1956](https://github.com/jupyter-naas/abi/pull/1956),
+  [`a7bbc48`](https://github.com/jupyter-naas/abi/commit/a7bbc48eacab54d47916ddfe4c7bcd12f086fd76))
+
+- **nexus**: Identity events name an organization's contact and a member's profile fields, never
+  their values ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`704d76e`](https://github.com/jupyter-naas/abi/commit/704d76e2bde02b1232028d24300d46dccb23cc48))
+
+- **nexus**: Route matrix and workspace resources tests match the code
+  ([#1962](https://github.com/jupyter-naas/abi/pull/1962),
+  [`510008d`](https://github.com/jupyter-naas/abi/commit/510008de83503223ee6f392f73e8e8d9469d7b2f))
+
+- **nexus**: The platform's colors are recorded as a ConfigurationChange
+  ([#1862](https://github.com/jupyter-naas/abi/pull/1862),
+  [`08660af`](https://github.com/jupyter-naas/abi/commit/08660afb5c1a1afcd9da7487cb866d4e39a88df7))
+
+### Chores
+
+- **iam**: The core services leave the S6 gap list of the coverage gate
+  ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`3844c89`](https://github.com/jupyter-naas/abi/commit/3844c89e6795d42dd7de89ec50eaec69f1c07a09))
+
+### Documentation
+
+- Access › Audit shows both families; unknown copied operations are other changes
+  ([#1866](https://github.com/jupyter-naas/abi/pull/1866),
+  [`e5913d7`](https://github.com/jupyter-naas/abi/commit/e5913d77463f6db55dca7b314a87276e4c0ac090))
+
+- Administration changes in the event log, S4 of the activity permissions bridge
+  ([#1866](https://github.com/jupyter-naas/abi/pull/1866),
+  [`4a590a3`](https://github.com/jupyter-naas/abi/commit/4a590a3eb4c43b9ee165178170a4e99c29e8e170))
+
+### Features
+
+- **iam**: Coverage gate between Permissions and Activity, with one exemption registry
+  ([#1867](https://github.com/jupyter-naas/abi/pull/1867),
+  [`f9b62d9`](https://github.com/jupyter-naas/abi/commit/f9b62d96f63ae52b7ff70e29662f5ed5f47c2b03))
+
+- **iam**: Log actions at enforcement, load core ontologies at start
+  ([#1865](https://github.com/jupyter-naas/abi/pull/1865),
+  [`31cebaa`](https://github.com/jupyter-naas/abi/commit/31cebaa3f9032aa8fb37fe5c03f87c5324c87e44))
+
+- **nexus**: A request's row, events and spans share its trace_id; one actor naming
+  ([#1864](https://github.com/jupyter-naas/abi/pull/1864),
+  [`9c0e067`](https://github.com/jupyter-naas/abi/commit/9c0e067818fec30b78767ac7139c221ebaae280b))
+
+- **nexus**: Access > Audit shows IAM's sign-outs everywhere and submitted manifests
+  ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`7ab07cc`](https://github.com/jupyter-naas/abi/commit/7ab07ccf4856f2a73544427af72a3ffa9479ff6e))
+
+- **nexus**: Access shows what each action emits; Activity shows what authorized each event
+  ([#1869](https://github.com/jupyter-naas/abi/pull/1869),
+  [`b859046`](https://github.com/jupyter-naas/abi/commit/b859046e46f40817361f6b3758e819a87a5de897))
+
+- **nexus**: Access › Audit lists the System changes and the other changes, with their service
+  ([#1866](https://github.com/jupyter-naas/abi/pull/1866),
+  [`0cda228`](https://github.com/jupyter-naas/abi/commit/0cda228b03d624b550d660c7c3fd0b0c710abc1a))
+
+- **nexus**: Access › Audit reads the IAM and System changes; unknown copied operations are other
+  changes ([#1866](https://github.com/jupyter-naas/abi/pull/1866),
+  [`40c72c3`](https://github.com/jupyter-naas/abi/commit/40c72c3db9f3ddf7752f37c3942bef1f90444f8a))
+
+- **nexus**: Access › Audit renders Activity's Events database of the administration changes
+  ([#1875](https://github.com/jupyter-naas/abi/pull/1875),
+  [`7b5920e`](https://github.com/jupyter-naas/abi/commit/7b5920e97eaae8f39df35185badbaad7497307fd))
+
+- **nexus**: Access › Audit shows and filters the type of each change
+  ([#1866](https://github.com/jupyter-naas/abi/pull/1866),
+  [`56f7dbf`](https://github.com/jupyter-naas/abi/commit/56f7dbfd106f7e21234d7b0ececd4ad222c31bbe))
+
+- **nexus**: Activity files IAM's action records under the iam service
+  ([#1865](https://github.com/jupyter-naas/abi/pull/1865),
+  [`36a5289`](https://github.com/jupyter-naas/abi/commit/36a52896dabfc595c28469d6b604e6c5eef18237))
+
+- **nexus**: Administration changes are written to the event log, fail-closed
+  ([#1866](https://github.com/jupyter-naas/abi/pull/1866),
+  [`2a61e3d`](https://github.com/jupyter-naas/abi/commit/2a61e3d5f043cca9f22e550dd970f9eb2506b9ad))
+
+- **nexus**: API for what each action emits and what authorized an event
+  ([#1869](https://github.com/jupyter-naas/abi/pull/1869),
+  [`cb9c974`](https://github.com/jupyter-naas/abi/commit/cb9c974d77be4cd073446d8464dff6aadd67a795))
+
+- **nexus**: Audit's default table shows the changed service beside the service; its subtitle names
+  the system ([#1875](https://github.com/jupyter-naas/abi/pull/1875),
+  [`138ae35`](https://github.com/jupyter-naas/abi/commit/138ae35f31aa18a85067cc570039c26f15beeba6))
+
+- **nexus**: Audit-scoped event log routes, kept to the administration change types on the server
+  ([#1875](https://github.com/jupyter-naas/abi/pull/1875),
+  [`d03baef`](https://github.com/jupyter-naas/abi/commit/d03baef3a403f58a66e88efda3be26e0b72d0364))
+
+- **nexus**: Copy the sign-in history of audit_logs once into the event log (auth_events_v1)
+  ([#1941](https://github.com/jupyter-naas/abi/pull/1941),
+  [`186f515`](https://github.com/jupyter-naas/abi/commit/186f515fde52a4ce66bcaa81a3c21a8d8f54eff8))
+
+- **nexus**: Log Nexus's enforcement, show action records in Activity
+  ([#1865](https://github.com/jupyter-naas/abi/pull/1865),
+  [`ab61fbb`](https://github.com/jupyter-naas/abi/commit/ab61fbb92f25172c1fb10f160767ef19f671497a))
+
+- **nexus**: Nexus's write actions name their events; permanent exemptions for content and
+  high-volume actions ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`ab55ff4`](https://github.com/jupyter-naas/abi/commit/ab55ff43137246735209ab9365eb3b3a5c5f50b9))
+
+- **nexus**: Sign-ins and sign-outs in the event log, batched and best effort; nothing writes
+  audit_logs ([#1941](https://github.com/jupyter-naas/abi/pull/1941),
+  [`8531302`](https://github.com/jupyter-naas/abi/commit/85313027941073b193b5cea636825283233c3754))
+
+- **nexus**: The nexus catalog's actions as ontology process types
+  ([#1863](https://github.com/jupyter-naas/abi/pull/1863),
+  [`9db9403`](https://github.com/jupyter-naas/abi/commit/9db940329431e7af91424a6fef5611088c695f5c))
+
+
 ## v7.30.2 (2026-12-15)
 
 ### Bug Fixes
