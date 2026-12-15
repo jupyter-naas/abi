@@ -790,6 +790,14 @@ def test_the_module_learns_the_workspace_of_the_grant(forwarded):
     _client().get(f"/app-remote/{grant}/acme.research/console/")
 
     assert (forwarded[0].user_id, forwarded[0].workspace_id) == ("u-42", "ws-9")
+    # With no IAM to ask, Nexus tells the module the drives are off (#1988).
+    assert forwarded[0].drives == {"platform_files": "off", "org_files": "off"}
+
+
+def test_a_request_with_no_workspace_says_nothing_of_the_drives(forwarded):
+    _client().get(f"{ROOT}/")
+
+    assert (forwarded[0].workspace_id, forwarded[0].drives) == ("", {})
 
 
 def test_the_catalog_url_opens_the_workspace_it_names(monkeypatch, forwarded, workspaces):

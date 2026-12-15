@@ -4231,22 +4231,23 @@ class IAMService(IIAMService, PolicySource):
         type) that the caller holds below every container (``names.EVERYWHERE``),
         as ``_require_held`` checks such an attachment of a policy whose holder's
         containers are not known. It may say less than the caller holds, never
-        more; it stops proving past ``grants.CALL_BUDGET``."""
+        more; each action is proven within a budget of its own
+        (``grants.CALL_BUDGET``): past it, that action's patterns are left out."""
         holdings = self._holdings(current_call_context(), EVERYWHERE)
         found: list[GrantableCatalog] = []
-        with grants.budget():
-            for catalog in self._registry.all():
-                actions: list[GrantableAction] = []
-                for spec in catalog.actions:
-                    action = catalog.qualified(spec.name)
-                    candidates: list[str] = []
-                    for type_name in spec.resource_types:
-                        declared = catalog.resource_type(type_name)
-                        if declared is None or declared.placement == "platform":
-                            continue  # a scope never reaches what the platform holds
-                        if declared.container and "${scope}" not in candidates:
-                            candidates.append("${scope}")
-                        candidates.append(f"${{scope}}/{catalog.service}:{type_name}/*")
+        for catalog in self._registry.all():
+            actions: list[GrantableAction] = []
+            for spec in catalog.actions:
+                action = catalog.qualified(spec.name)
+                candidates: list[str] = []
+                for type_name in spec.resource_types:
+                    declared = catalog.resource_type(type_name)
+                    if declared is None or declared.placement == "platform":
+                        continue  # a scope never reaches what the platform holds
+                    if declared.container and "${scope}" not in candidates:
+                        candidates.append("${scope}")
+                    candidates.append(f"${{scope}}/{catalog.service}:{type_name}/*")
+                with grants.budget(own=True):
                     kept = tuple(
                         pattern
                         for pattern in candidates
@@ -4255,10 +4256,10 @@ class IAMService(IIAMService, PolicySource):
                         )
                         is None
                     )
-                    if kept:
-                        actions.append(GrantableAction(action, kept))
-                if actions:
-                    found.append(GrantableCatalog(catalog.service, tuple(actions)))
+                if kept:
+                    actions.append(GrantableAction(action, kept))
+            if actions:
+                found.append(GrantableCatalog(catalog.service, tuple(actions)))
         return found
 
     def _grantable_chain(
