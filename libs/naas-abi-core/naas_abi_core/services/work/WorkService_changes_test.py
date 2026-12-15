@@ -56,6 +56,7 @@ class World:
     runs: InMemoryRuns
     forges: SourceControlWorld
     people: dict
+    history: InMemoryHistory
 
 
 @pytest.fixture
@@ -82,12 +83,13 @@ def world(work_store, object_storage) -> Iterator[World]:
         lease_seconds=1.0,
         heads=SourceControlBranchHeads(forges.source_control),
     )
-    work = WorkService(host, InMemoryHistory())
+    history = InMemoryHistory()
+    work = WorkService(host, history)
     work.set_services(IEngine.Services(iam=iam, source_control=forges.source_control))
     host.start()
     wait_for(lambda: host.serving)
     try:
-        yield World(h, work, runs, forges, people)
+        yield World(h, work, runs, forges, people, history)
     finally:
         host.stop()
 
@@ -269,15 +271,17 @@ def test_a_task_sent_back_with_comments_opens_a_round_its_builder_is_told(
     with world.h.as_(world.people["mia"]):
         sent = world.work.send_back(task_id, review)
     _turn_ends(world, task_id, "review")
-    assert sent.task.stage == "in_progress"
+    assert (sent.task.stage, sent.repeated) == ("in_progress", False)
     assert sent.note.body == "Two fixes." and sent.note.comments == (comment,)
 
-    # A repeat of the same call writes no second note and moves nothing.
+    # A repeat of the same call writes no second note, moves nothing and records nothing.
     with world.h.as_(world.people["mia"]):
         again = world.work.send_back(task_id, review)
         detail = world.work.get_task(task_id)
     assert again.note.id == sent.note.id and again.task.stage == "in_progress"
+    assert again.repeated
     assert [n.id for n in detail.notes if n.body == "Two fixes."] == [sent.note.id]
+    assert [a for _, a, _ in world.history.records].count("send_back") == 1
 
     with world.h.as_(world.people["vera"]):
         [round_] = world.work.list_rounds(task_id)
@@ -309,6 +313,35 @@ def test_a_task_sent_back_with_comments_opens_a_round_its_builder_is_told(
         pytest.raises(WorkInvalid, match="no round 2"),
     ):
         world.work.get_changes(task_id, since=2)
+
+
+def test_the_changes_since_a_round_the_branch_was_rebased_after_are_refused(
+    world: World, repository
+):
+    project = _project(world, repository)
+    task_id, branch = _built(world, project)
+    world.forges.push(repository, branch, {"login.py": "return 1\n"})
+    _in_review(world, task_id)
+    with world.h.as_(world.people["mia"]):
+        world.work.send_back(task_id, SendBack("Rebase it."))
+    _turn_ends(world, task_id, "review")
+    with world.h.as_(world.people["vera"]):
+        wait_for(lambda: world.work.list_rounds(task_id)[0].head is not None)
+
+    # The base moves on, and the agent rebases: its branch is made again on it, with new commits.
+    world.forges.push(repository, "main", {"base.py": "x = 1\n"})
+    double, path = world.forges.double(repository)
+    double.delete_branch(repo_id=path, name=branch)
+    world.forges.push(repository, branch, {"login.py": "return True\n"})
+
+    with (
+        world.h.as_(world.people["vera"]),
+        pytest.raises(WorkInvalid, match="no longer holds round 1's head"),
+    ):
+        world.work.get_changes(task_id, since=1)
+    with world.h.as_(world.people["vera"]):
+        whole = world.work.get_changes(task_id)
+    assert [f.path for f in whole.files] == ["login.py"]
 
 
 def test_a_comment_the_board_refuses_moves_nothing(world: World, repository):

@@ -567,6 +567,8 @@ message SendBackResponse {
   abi.common.v1.CallError error = 1;
   TaskNote note = 2;
   Task task = 3;
+  // An earlier call with the same idempotency key did it all: this one wrote nothing and moved nothing.
+  bool repeated = 4;
   optional ConflictDetail conflict_detail = 15;
 }
 

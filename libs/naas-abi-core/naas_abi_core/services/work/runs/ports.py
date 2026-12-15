@@ -339,9 +339,10 @@ class RoundRecords(Protocol):
     that builds. The stage engine records the head of the task's branch on each one, and tells it in briefs."""
 
     async def record_head(
-        self, task_id: int, source: str, target: str, head: str
+        self, task_id: int, source: str, target: str, at: datetime, head: str
     ) -> bool:
-        """On the task's newest round from `source` to `target` with no head yet: False when there is none."""
+        """On the round whose move from `source` to `target` the task made at `at` (its `stage_since` there): False
+        when there is no such round, or it has a head."""
         ...
 
     async def latest_head(self, task_id: int) -> str | None:
@@ -355,6 +356,11 @@ class BranchHeads(Protocol):
     async def head(self, repository: str, branch: str) -> str | None:
         """None when the repository has no such branch (the agent never pushed it). Raises when the forge does not
         answer, or the caller may not read the repository."""
+        ...
+
+    async def holds(self, repository: str, branch: str, commit: str) -> bool:
+        """Whether `branch` holds `commit` (the commit is the branch's head or one of its ancestors): False when the
+        branch was rebased or made again since, is gone, or the forge no longer has the commit. Raises as `head`."""
         ...
 
 

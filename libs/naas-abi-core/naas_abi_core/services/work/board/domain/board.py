@@ -51,6 +51,7 @@ from naas_abi_core.services.work.board.domain.models import (
     ProposedTask,
     Retarget,
     Retargeted,
+    Reviewed,
     Round,
     StagedFile,
     StaleEdit,
@@ -1542,15 +1543,15 @@ class TaskBoard:
         ]
 
     async def record_round_head(
-        self, task_id: int, source: str, target: str, head: str
+        self, task_id: int, source: str, target: str, at: datetime, head: str
     ) -> Round | None:
-        """Records `head`, the head commit of the task's branch, on its newest round from `source` to `target` that has
-        none yet: what the stage engine read on the forge once it heard that move. The round as it is then; None when
-        there is no such round (it was recorded already, or the move was not one)."""
+        """Records `head`, the head commit of the task's branch, on the round whose move from `source` to `target` the
+        task made at `at` (its `stage_since` in `target`): what the stage engine read on the forge once it heard that
+        move, never another round's. The round as it is then; None when there is no such round, or it has a head."""
         if self._events is None:
             return None
         for found in reversed(await self.rounds(task_id)):
-            if (found.source, found.target) != (source, target):
+            if (found.source, found.target, found.at) != (source, target, at):
                 continue
             if found.head is not None:
                 return None
@@ -1630,14 +1631,19 @@ class TaskBoard:
         self._changed()
 
     def _event(
-        self, task: Task, kind: EventKind, actor: Doer, **details: Any
+        self,
+        task: Task,
+        kind: EventKind,
+        actor: Doer,
+        at: datetime | None = None,
+        **details: Any,
     ) -> TaskEvent:
         return TaskEvent(
             "",
             task.id,
             kind,
             actor.author,
-            self._clock(),
+            at if at is not None else self._clock(),
             actor.by,
             project_id=task.project_id,
             **details,
@@ -1999,10 +2005,12 @@ class TaskBoard:
             round_note = (
                 note_id if note_id is not None else await self._round_note(task, actor)
             )
+        # The move's time is the task's `stage_since` in its new column: it names the round to its listeners.
         event = self._event(
             task,
             EventKind.MOVED,
             actor,
+            now,
             source=task.stage,
             target=stage,
             sent_back=sent_back,
@@ -2920,7 +2928,7 @@ class TaskBoard:
         send_back: bool = False,
         by: Actor | None = None,
         key: str | None = None,
-    ) -> tuple[TaskNote, Task]:
+    ) -> Reviewed:
         """You review a task's changes: one note signed "you", holding the summary (Markdown, which may be empty
         with comments) and every comment. With `send_back`, the task then moves to the column whose agent builds, as when
         you move it by hand: no gate applies, the counts that hold it reset, and the move is announced like any other.
@@ -2928,8 +2936,9 @@ class TaskBoard:
         moves nothing.
 
         `key` makes it idempotent: a repeat finds the note written with that key, and moves the task only if the first
-        call's move was not saved (the move's op comes from the key, see `_moved`). A repeat of a call that was done
-        gives its note and the task as it is now, and announces nothing."""
+        call's move was not saved (the move's op comes from the key, see `_chosen`) and the task did not change since
+        that call read it: a later change (another move) is newer than the lost move, which stays lost. A repeat that
+        moves nothing gives its note and the task as it is now, `repeated`, and announces nothing."""
         body = _note(summary or "", comments)
         op = _review_op(task_id, key) if key is not None and send_back else None
         async with self._lock:
@@ -2939,8 +2948,10 @@ class TaskBoard:
                 await self._notes.of_key(task.id, key) if key is not None else None
             )
             chosen = await self._chosen(task, op) if op is not None else None
-            if written is not None and (op is None or chosen is True):
-                return written, task  # done already
+            if written is not None and (
+                op is None or chosen is True or await self._overtaken(task, written, op)
+            ):
+                return Reviewed(written, task, True)  # done already, or overtaken
             target = (
                 (workflow.column(chosen) if isinstance(chosen, str) else None)
                 or build_column(workflow, task.stage)
@@ -2979,7 +2990,19 @@ class TaskBoard:
         if moved.stage != task.stage:
             for hear_move in self._move_listeners:
                 hear_move(moved, task)
-        return note, moved
+        return Reviewed(note, moved, written is not None and moved is task)
+
+    async def _overtaken(self, task: Task, written: TaskNote, op: str) -> bool:
+        """Whether the task changed since the attempt of the change `op` that wrote `written`, whose move was not saved:
+        it entered its column after the note was written, or was saved since the attempt's events read it."""
+        if task.stage_since is not None and task.stage_since > written.created_at:
+            return True
+        if self._events is None:
+            return False
+        return any(
+            event.task_version < task.version
+            for event in await self._events.of_op(task.id, op)
+        )
 
     async def approved(self, task: Task) -> bool:
         return approved(task, await self._notes.of_task(task.id))

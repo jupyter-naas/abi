@@ -859,16 +859,18 @@ class SendBackRequest(_message.Message):
     def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., task_id: _Optional[int] = ..., review: _Optional[_Union[SendBack, _Mapping]] = ...) -> None: ...
 
 class SendBackResponse(_message.Message):
-    __slots__ = ("error", "note", "task", "conflict_detail")
+    __slots__ = ("error", "note", "task", "repeated", "conflict_detail")
     ERROR_FIELD_NUMBER: _ClassVar[int]
     NOTE_FIELD_NUMBER: _ClassVar[int]
     TASK_FIELD_NUMBER: _ClassVar[int]
+    REPEATED_FIELD_NUMBER: _ClassVar[int]
     CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
     error: _common_pb2.CallError
     note: TaskNote
     task: Task
+    repeated: bool
     conflict_detail: ConflictDetail
-    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., note: _Optional[_Union[TaskNote, _Mapping]] = ..., task: _Optional[_Union[Task, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., note: _Optional[_Union[TaskNote, _Mapping]] = ..., task: _Optional[_Union[Task, _Mapping]] = ..., repeated: bool = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
 
 class LinkTasksRequest(_message.Message):
     __slots__ = ("context", "task_id", "other_id", "kind")

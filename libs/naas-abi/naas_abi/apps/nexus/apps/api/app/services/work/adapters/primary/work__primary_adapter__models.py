@@ -418,13 +418,16 @@ class ChangedFileResponse(_Response):
         "limit, or a file the forge gave none for."
     )
     old_path: str | None
-    binary: bool
+    binary: bool = Field(
+        description="The forge's patch says the file is binary (Forgejo, GitLab). GitHub gives "
+        "no patch for a binary file: there it is false, and the patch is null."
+    )
     too_large: bool = Field(description="Its patch is over a limit, so it is left out.")
 
 
 class ChangesResponse(_Response):
-    """The task's branch (at ``head``) against ``base`` (from ``base_commit``), or since
-    round ``since``. ``truncated``: files are missing. With nothing to show, ``nothing``
+    """The task's branch (at ``head``) against ``base`` (at its head now, ``base_commit``,
+    compared from their merge base), or since round ``since``. ``truncated``: files are missing. With nothing to show, ``nothing``
     says why (``nothing``, ``landed`` with its ``commit``, ``gone``, ``no_repository``,
     ``unpushed``) and ``reason`` says it to a reader."""
 
@@ -465,6 +468,11 @@ class RoundList(BaseModel):
 class SentBackResponse(BaseModel):
     note: NoteResponse
     task: TaskResponse
+    repeated: bool = Field(
+        default=False,
+        description="An earlier call with the same idempotency_key did it all: this one wrote "
+        "nothing and moved nothing.",
+    )
 
 
 class FileList(BaseModel):

@@ -817,7 +817,7 @@ class RunService:
                 notes,
                 recipe.prompt,
                 family=_context(family, task, building=True),
-                head=await self._round_head(task.id),
+                head=await self._round_head(task, branch),
             )
             run = dataclasses.replace(run, branch=branch)
         return run, SessionStart(
@@ -1572,21 +1572,32 @@ class RunService:
         )
 
     def task_moved(
-        self, task_id: int, stage: str, previous: str, since: datetime | None = None
+        self,
+        task_id: int,
+        stage: str,
+        previous: str,
+        since: datetime | None = None,
+        entered: datetime | None = None,
     ) -> None:
         """Leaving a column stops the sessions the work service started for it. Entering a column resumes the latest
         session of each of its agents that start on entry, or starts a new one, unless the task is held. A resumed agent
-        reads the notes written since the task entered `previous`, at `since`."""
+        reads the notes written since the task entered `previous`, at `since`. `entered`: when it entered `stage` (its
+        `stage_since` there), which names the review round the move opened; None: the move's round gets no head."""
         if stage == previous:
             return
         # Counted at once: coming back before its sessions stopped waits for them (see `_resume_or_start`).
         key = (task_id, previous)
         self._leaving[key] = self._leaving.get(key, 0) + 1
         self._spawn(self._stop_on_leaving(task_id, previous, stage))
-        self._spawn(self._enter(task_id, stage, previous, since))
+        self._spawn(self._enter(task_id, stage, previous, since, entered))
 
     async def _enter(
-        self, task_id: int, stage: str, previous: str, since: datetime | None
+        self,
+        task_id: int,
+        stage: str,
+        previous: str,
+        since: datetime | None,
+        entered: datetime | None = None,
     ) -> None:
         """A split task's builder starts only when it comes back from its final review, every subtask landed: until
         then, the subtasks build, and the conductor sends it to that review."""
@@ -1601,7 +1612,7 @@ class RunService:
             and workflow.column(stage) is not None
             and any(a.role is Role.BUILDS for a in workflow.agents_in(stage))
         ):
-            await self._record_round_head(task, previous, stage)
+            await self._record_round_head(task, previous, stage, entered)
         agents = []
         for agent in _on_entry(workflow, stage):
             if (
@@ -1944,31 +1955,42 @@ class RunService:
             if since is None or s.added_at >= since
         ]
 
-    async def _record_round_head(
-        self, task: TaskInfo, previous: str, stage: str
-    ) -> None:
-        """The head of the task's branch on the forge, read as the mover and recorded on the round its move from
-        `previous` into `stage` opened: what its builder and its next reviewers are told. Nothing when it can't be read
-        (no repository, no branch yet, the forge refuses or does not answer in `ROUND_HEAD_SECONDS`): the round has no
-        head, and its briefs name none."""
-        if self._rounds is None or self._heads is None:
-            return
-        try:
+    async def _round_branch(
+        self, task: TaskInfo, branch: str | None = None
+    ) -> tuple[str, str] | None:
+        """The repository and the branch of the task's work: `branch`, else its build's, or its opened family's. None
+        without one."""
+        project = await self._projects.project(task.project_id)
+        if project.forge is None:
+            return None  # no repository to read it in
+        if branch is None:
             sessions = await self._sessions_of(task)
             build = _build_of(sessions)
             opened = _opened(task, sessions)
             branch = (build.branch if build else None) or (
                 opened.branch if opened else None
             )
-            project = await self._projects.project(task.project_id)
-            if branch is None or project.forge is None:
-                return  # never built on a branch, or no repository to read it in
-            head = await asyncio.wait_for(
-                self._heads.head(project.forge.repository, branch),
-                ROUND_HEAD_SECONDS,
-            )
+        if branch is None:
+            return None  # never built on a branch
+        return project.forge.repository, branch
+
+    async def _record_round_head(
+        self, task: TaskInfo, previous: str, stage: str, entered: datetime | None
+    ) -> None:
+        """The head of the task's branch on the forge, read as the mover and recorded on the round its move from
+        `previous` into `stage` at `entered` opened (never on a later round between the same columns, which a slow read
+        could meet): what its builder and its next reviewers are told. Nothing when it can't be read (no repository,
+        no branch yet, the forge refuses or does not answer in `ROUND_HEAD_SECONDS`): the round has no head, and its
+        briefs name none."""
+        if self._rounds is None or self._heads is None or entered is None:
+            return
+        try:
+            where = await self._round_branch(task)
+            if where is None:
+                return
+            head = await asyncio.wait_for(self._heads.head(*where), ROUND_HEAD_SECONDS)
             if head:
-                await self._rounds.record_head(task.id, previous, stage, head)
+                await self._rounds.record_head(task.id, previous, stage, entered, head)
         except LookupError:
             return  # no task
         except Exception:  # the builder starts without it
@@ -1978,15 +2000,30 @@ class RunService:
                 exc_info=True,
             )
 
-    async def _round_head(self, task_id: int) -> str | None:
-        """The head of the task's latest round, None without one (or without `rounds`)."""
-        if self._rounds is None:
+    async def _round_head(
+        self, task: TaskInfo, branch: str | None = None
+    ) -> str | None:
+        """The head of the task's latest round, while the task's branch (`branch`, else its build's) still holds it:
+        None without a round or a head, and for a branch rebased or made again since (a new build after its work was
+        discarded), whose diff since that head is not the round's."""
+        if self._rounds is None or self._heads is None:
             return None
         try:
-            return await self._rounds.latest_head(task_id)
+            head = await self._rounds.latest_head(task.id)
+            if head is None:
+                return None
+            where = await self._round_branch(task, branch)
+            if where is None:
+                return None
+            holds = await asyncio.wait_for(
+                self._heads.holds(*where, head), ROUND_HEAD_SECONDS
+            )
+            return head if holds else None
         except Exception:  # a brief goes without it
             log.warning(
-                "work: the rounds of task %s were not read", task_id, exc_info=True
+                "work: the head of task %s's latest round was not read",
+                task.id,
+                exc_info=True,
             )
             return None
 
@@ -1998,7 +2035,8 @@ class RunService:
             return ""
         task = await self._tasks.task(latest.task_id)
         if latest.role is Role.BUILDS:
-            return f"{summary_again(task.summary)}{round_head(await self._round_head(task.id))}"
+            head = await self._round_head(task, latest.branch)
+            return f"{summary_again(task.summary)}{round_head(head)}"
         if (agent := task.workflow.agent(latest.agent)) is not None and agent.helps:
             return ""
         # A parent's final review: its subtasks' work, on its family branch until it has a build of its own, or before
@@ -2013,7 +2051,7 @@ class RunService:
             project = await self._projects.project(task.project_id)
             family = await self._family(task, project.default_branch)
         findings = f"{NEW_FINDINGS} {ending_rule(Stay(task.workflow, latest.column, agent_id=latest.agent))}"
-        since = since_round(await self._round_head(task.id))
+        since = since_round(await self._round_head(task, latest.branch))
         if family is not None:
             return f"{final_again(family)}{since}{claimed(task.summary)}\n\n{findings}"
         changes = Changes(

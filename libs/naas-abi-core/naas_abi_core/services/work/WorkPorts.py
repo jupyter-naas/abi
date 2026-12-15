@@ -323,7 +323,9 @@ class TaskState:
 @dataclass(frozen=True)
 class ChangedFile:
     """A file of a task's changes. `status`: as the forge says (`added`, `modified`, `removed`, `renamed`...). `patch`
-    is None for a binary file (`binary`), a file over a limit (`too_large`), and a file the forge gave no patch for."""
+    is None for a binary file, a file over a limit (`too_large`), and a file the forge gave no patch for. `binary`: the
+    forge's patch says the file is binary (Forgejo, GitLab); GitHub gives no patch for a binary file, so there it is
+    False."""
 
     path: str
     status: str
@@ -386,8 +388,13 @@ class SendBack:
 
 @dataclass(frozen=True)
 class SentBack:
+    """What `send_back` did: its note and the task after it. `repeated`: an earlier call with the same idempotency key
+    did it all (this one wrote nothing, moved nothing and recorded nothing), or the task changed since that call and
+    its lost move was not made again."""
+
     note: Note
     task: Task
+    repeated: bool = False
 
 
 @dataclass(frozen=True)

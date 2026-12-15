@@ -4,7 +4,12 @@ since a review round's head, through `source_control` as the caller.
 - **Where.** The runs domain gives the branch and its base (`changes_place`): a build's branch, or a parent's family
   branch. The base drops an `origin/` before it: the forge has branches, not remotes.
 - **Which commits.** `list_branches` gives the head of the branch and of its base; `since` a round starts from that
-  round's head instead. `get_diff` compares the two commits as the forge does (from their merge base).
+  round's head instead. `get_diff` compares the two commits as the forge does (from their merge base). The base is
+  the base branch's head now, not the commit the task was cut at: the merge base makes them the same diff until the
+  task's branch merges the base again.
+- **A rebase.** Since a round, the branch must still hold the round's head (`holds_commit`): forges keep the commits
+  a rebase left, so a diff from the old head would succeed and show the base's changes as the round's. A branch that
+  no longer holds it gives `WorkInvalid` ("read the whole diff").
 - **The caller.** Each call has the `CallContext` of the work operation: `source_control` checks `GetDiff` (and
   `ListBranches`) itself. A repository the caller may not see gives `WorkInvalid`, an action it may not take IAM's
   `PermissionDeniedError`. No token passes.
@@ -24,6 +29,9 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     SourceControlError,
     ValidationError,
 )
+from naas_abi_core.services.work.runs.adapters.secondary.source_control_heads import (
+    holds_commit,
+)
 from naas_abi_core.services.work.runs.domain.changes import ChangeLimits, shown
 from naas_abi_core.services.work.runs.domain.models import ChangesPlace
 from naas_abi_core.services.work.WorkPorts import (
@@ -34,6 +42,10 @@ from naas_abi_core.services.work.WorkPorts import (
 )
 
 REMOTE = "origin/"
+_REBASED = (
+    "The branch no longer holds round {round}'s head {head}: it was rebased or made again since. Read the whole "
+    "diff instead."
+)
 # The limits of what one read shows.
 LIMITS = ChangeLimits()
 
@@ -76,6 +88,10 @@ def forge_changes(
             raise WorkInvalid(
                 f"{repository} has no branch {base}, which the task's work was cut from: nothing to compare with."
             )
+        if since is not None and not holds_commit(
+            source_control, repository, head, start
+        ):
+            raise WorkInvalid(_REBASED.format(round=since[0], head=start[:12]))
         diff = source_control.get_diff(repo_id=repository, base=start, head=head)
     except (WorkInvalid, PermissionDeniedError):
         raise
@@ -86,8 +102,7 @@ def forge_changes(
     except ValidationError as refused:
         if since is not None:
             raise WorkInvalid(
-                f"The forge no longer has round {since[0]}'s head {since[1][:12]}: the branch was rebased since. "
-                "Read the whole diff instead."
+                _REBASED.format(round=since[0], head=since[1][:12])
             ) from refused
         raise WorkInvalid(str(refused)) from refused
     except IAMError:

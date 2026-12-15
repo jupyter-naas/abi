@@ -520,7 +520,9 @@ def _follow(board: TaskBoard, order: TaskOrder, engine: RunService) -> None:
     """The stage engine hears the board and the links."""
 
     def moved(task: Task, before: Task) -> None:
-        engine.task_moved(task.id, task.stage, before.stage, before.stage_since)
+        engine.task_moved(
+            task.id, task.stage, before.stage, before.stage_since, task.stage_since
+        )
 
     def workflow_changed(task: Task, before: Task) -> None:
         engine.workflow_changed(task.id, moved=task.stage != before.stage)

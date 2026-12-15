@@ -1000,13 +1000,12 @@ class WorkService(ServiceBase):
             else None
         )
 
-        async def send(
-            work: WorkspaceWork,
-        ) -> tuple[board_models.TaskNote, board_models.Task]:
+        async def send(work: WorkspaceWork) -> board_models.Reviewed:
             comments = line_comments(
                 {
                     "path": c.path,
-                    "side": c.side,
+                    # An empty side (proto3's default, an SDK comment with none) is the new side.
+                    "side": c.side or "new",
                     "line": c.line,
                     "end_line": c.end_line if c.end_line is not None else c.line,
                     "commit": c.commit,
@@ -1019,18 +1018,19 @@ class WorkService(ServiceBase):
                 task_id, review.body, comments, send_back=True, by=_actor(), key=key
             )
 
-        note, moved = self._stored(
+        note, moved, repeated = self._stored(
             lambda: self._in(workspace, send), lambda: self._task_version(task_id)
         )
-        self._record(
-            "send_back",
-            workspace,
-            project=card.project_id,
-            task=task_id,
-            note=note.id,
-            target=moved.stage,
-        )
-        return SentBack(_note(note), _task(moved, workspace))
+        if not repeated:  # a repeat did nothing to audit
+            self._record(
+                "send_back",
+                workspace,
+                project=card.project_id,
+                task=task_id,
+                note=note.id,
+                target=moved.stage,
+            )
+        return SentBack(_note(note), _task(moved, workspace), repeated)
 
     def add_file(self, task_id: int, name: str, content_type: str, data: bytes) -> File:
         card, workspace = self._task_place(task_id)

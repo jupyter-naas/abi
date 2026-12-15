@@ -831,35 +831,48 @@ the note given, else the newest note the same person or agent wrote in the colum
 the board's lock. The stage engine hears the move (`task_moved`), reads the head of the task's branch on the forge as
 the mover (`runs.BranchHeads`, bound to `SourceControlBranchHeads`: `list_branches`, at most `ROUND_HEAD_SECONDS`), and
 records it on the round (`runs.RoundRecords`, bound to `BoardRounds`: `TaskBoard.record_round_head`, written once) before
-the builder starts or resumes. The builder's brief and resume note say the round's head (`round_head`); the next
-reviewers read `git diff <head>..HEAD` first (`since_round`). A head that can't be read (no repository, no branch on the
-forge, no answer) leaves the round with none: the reviewers read the whole diff. `Work.list_rounds` gives each round's
+the builder starts or resumes. The round is the one of that move: the listener passes the task's new `stage_since`, and
+the move's event has the same time, so a slow read never writes its head on a later round between the same columns.
+The builder's brief and resume note say the round's head (`round_head`); the next reviewers read `git diff <head>..HEAD`
+first (`since_round`). A head is told only while the branch the brief names still holds it (`BranchHeads.holds`): after
+a rebase, or on a new branch of a new build, the brief names none. A head that can't be read (no repository, no branch
+on the forge, no answer) leaves the round with none: the reviewers read the whole diff. `Work.list_rounds` gives each round's
 number, who sent the task back and when, its head and its note.
 
 **A send-back** (`Work.send_back`, `AddNote` and `MoveTask`) writes one note with its `LineComment`s (the rules of
 `board/domain/comments.py`; `end_line` defaults to `line`) and moves the task into the column its workflow builds in
 (`TaskBoard.review(..., send_back=True)`). With an idempotency key (kept per project), the note carries the key and the
 move takes an op id made from it: a repeat finds the note (`of_key`) and the move done, and writes nothing; a repeat
-after a lost move moves the task with the same note. A comment the board refuses writes nothing and moves nothing.
+after a lost move moves the task with the same note, unless the task changed since the first call (it entered a
+column after the note, or was saved after the lost move's events read it): that later change wins. A repeat that does
+nothing gives `SentBack.repeated` (`Reviewed.repeated` on the board): the service records no audit and the route
+announces no change. A comment with no side (proto3's empty string) is on the new side. A comment the board refuses
+writes nothing and moves nothing.
 
 **The changes** (`Work.get_changes`, `GetTask`): the runs domain gives where they are (`changes_place`: the build's
 branch, or the family branch, and its base); the project's repository says which forge. `host/task_changes.py` reads
 the branches and the diff through `source_control` in the caller's thread, as the caller (`source_control` checks
-`ListBranches` and `GetDiff`): from the head of the base branch (an `origin/` before it is dropped), or, with `since`,
-from that round's head, to the head of the task's branch. Each file gives its path, old path, status, additions,
+`ListBranches` and `GetDiff`): from the head of the base branch now (an `origin/` before it is dropped; not the commit
+the task was cut at: the forge compares from the merge base, so the diff is the same until the branch merges its base
+again), or, with `since`, from that round's head, to the head of the task's branch. Since a round, the branch must
+still hold that head (`holds_commit`: the reverse compare, from the branch's head to the old head, lists no file).
+Forges keep the commits a rebase leaves, so without that check a diff from the old head would succeed and show the
+base's changes as the round's. Each file gives its path, old path, status, additions,
 deletions and patch. The limits (`runs/domain/changes.py`): `MAX_FILES` (300) files, then `truncated` (also when the
 forge cut its own list); `MAX_FILE_PATCH` (256 KiB) of one file's patch and `MAX_PATCHES` (2 MiB) of all of them, in
 UTF-8 bytes: a file past a limit has no patch and `too_large`. A binary file (git's "Binary files … differ" or "GIT
-binary patch" line, no hunk) has no patch and `binary`. Nothing to show gives `nothing` with its reason: `NoChanges`'
+binary patch" line, no hunk) has no patch and `binary`. GitHub's compare gives no patch at all for a binary file: there
+it has neither a patch nor `binary`, as a file whose patch GitHub left out. Nothing to show gives `nothing` with its reason: `NoChanges`'
 kinds (`nothing`, `landed` with its commit, `gone`), `no_repository` (the project names none) and `unpushed` (the
 forge has no such branch). A repository the caller may not read, a missing base, a round with no head or one the
-forge no longer has (a rebase) are `WorkInvalid`; a forge that does not answer is `WorkUnavailable`; a refused
+branch no longer holds (a rebase, or a branch made again) are `WorkInvalid`; a forge that does not answer is `WorkUnavailable`; a refused
 `GetDiff` is IAM's `PermissionDeniedError`.
 
 **Tests.** `board/domain/rounds_test.py` (the rounds on the board, the keyed send-back), `runs/domain/rounds_test.py`
 (the head read and told), `runs/domain/changes_test.py` (the limits), and `WorkService_changes_test.py` (the service on
-`InMemoryRuns` and the in-memory forges, both forges, SQLite and PostgreSQL: a diff, a diff since a round, each limit, a
-send-back whose builder is told the note and the head, and the IAM checks).
+`InMemoryRuns` and the in-memory forges, both forges, SQLite and PostgreSQL: a diff, a diff since a round, a diff since
+a round the branch was rebased after, each limit, a send-back whose builder is told the note and the head, a repeat that
+records nothing, and the IAM checks).
 
 ## The coordinators' documents
 

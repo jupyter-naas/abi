@@ -6,6 +6,7 @@ from datetime import datetime
 from enum import StrEnum
 from functools import cached_property
 from types import MappingProxyType
+from typing import NamedTuple
 
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.store.ops import STAGE_OPS_KEPT
@@ -737,6 +738,15 @@ class Round:
     head: str | None = None
     note_id: int | None = None
     event_id: str = ""
+
+
+class Reviewed(NamedTuple):
+    """What `TaskBoard.review` did: its note, the task after it, and `repeated`, True when a call with the same key
+    did it all before (this one wrote nothing and moved nothing)."""
+
+    note: TaskNote
+    task: Task
+    repeated: bool = False
 
 
 @dataclass(frozen=True)

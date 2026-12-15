@@ -389,9 +389,9 @@ async def started(w, agent="build", task_id=12) -> Run:
     return await w.runs.get(run.id)
 
 
-async def moved(w, stage, task_id=12, since=None):
+async def moved(w, stage, task_id=12, since=None, entered=None):
     previous = w.tasks.put_in(stage, task_id)
-    w.service.task_moved(task_id, stage, previous, since)
+    w.service.task_moved(task_id, stage, previous, since, entered)
     await w.service.settled()
 
 

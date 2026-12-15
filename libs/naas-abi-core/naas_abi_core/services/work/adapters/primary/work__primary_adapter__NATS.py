@@ -522,7 +522,9 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
     def _send_back(self, req: pb.SendBackRequest) -> pb.SendBackResponse:
         sent = self._work.send_back(req.task_id, from_pb(req.review))
         return pb.SendBackResponse(
-            note=to_pb(sent.note, pb.TaskNote), task=to_pb(sent.task, pb.Task)
+            note=to_pb(sent.note, pb.TaskNote),
+            task=to_pb(sent.task, pb.Task),
+            repeated=sent.repeated,
         )
 
     def _link_tasks(self, req: pb.LinkTasksRequest) -> pb.LinkTasksResponse:

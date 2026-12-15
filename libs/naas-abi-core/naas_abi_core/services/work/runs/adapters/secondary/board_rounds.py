@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from naas_abi_core.services.work.board.domain.board import TaskBoard
 
 
@@ -10,10 +12,10 @@ class BoardRounds:
         self._board = board
 
     async def record_head(
-        self, task_id: int, source: str, target: str, head: str
+        self, task_id: int, source: str, target: str, at: datetime, head: str
     ) -> bool:
         return (
-            await self._board.record_round_head(task_id, source, target, head)
+            await self._board.record_round_head(task_id, source, target, at, head)
             is not None
         )
 

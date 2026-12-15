@@ -469,7 +469,9 @@ class WorkSecondaryAdapterNATSClient(Work, WorkSchedules):
     def send_back(self, task_id: int, review: SendBack) -> SentBack:
         request = pb.SendBackRequest(task_id=task_id, review=to_pb(review, pb.SendBack))
         response = self._call("send_back", request, pb.SendBackResponse)
-        return SentBack(from_pb(response.note), from_pb(response.task))
+        return SentBack(
+            from_pb(response.note), from_pb(response.task), response.repeated
+        )
 
     def add_file(self, task_id: int, name: str, content_type: str, data: bytes) -> File:
         _check_size(name, content_type, data)

@@ -413,11 +413,15 @@ class WorkService:
     # Changes and review rounds.
 
     async def get_changes(self, task_id: int, *, since: int | None = None) -> TaskDiff:
-        """The task's changes on the forge: its branch against the branch it was
-        cut from, or, with ``since``, from that review round's head. A file over a
-        limit (300 files, 256 KiB of one patch, 2 MiB of all) or a binary one has no
-        patch. With nothing to show, ``nothing`` says why. Needs ``work:GetTask``,
-        and ``source_control:GetDiff`` on the repository."""
+        """The task's changes on the forge: its branch against the head of the
+        branch it was cut from (compared from their merge base), or, with
+        ``since``, from that review round's head. A file over a limit (300 files,
+        256 KiB of one patch, 2 MiB of all) or a binary one has no patch;
+        ``binary`` is set when the forge's patch says so (not on GitHub, which
+        gives no patch for it). A round whose head the branch no longer holds (a
+        rebase) is refused: read the whole diff. With nothing to show,
+        ``nothing`` says why. Needs ``work:GetTask``, and
+        ``source_control:GetDiff`` on the repository."""
         response = await self._call("get_changes", {"task_id": task_id, "since": since})
         return decode(response.changes)
 
@@ -434,18 +438,20 @@ class WorkService:
         *,
         comments: builtins.list[LineComment] | None = None,
         idempotency_key: str | None = None,
-    ) -> tuple[TaskNote, Task]:
+    ) -> tuple[TaskNote, Task, bool]:
         """One note with ``comments`` pinned to lines of the changes, then a move
         of the task back to its build column (``work:AddNote`` and
-        ``work:MoveTask``). With ``idempotency_key``, a repeat writes no second
-        note and moves the task at most once."""
+        ``work:MoveTask``). A comment with no ``side`` is on the new side. With
+        ``idempotency_key``, a repeat writes no second note and moves the task
+        at most once. The note, the task, and whether the call was a repeat that
+        did nothing."""
         review = {
             "body": body,
             "comments": builtins.list(comments or []),
             "idempotency_key": idempotency_key,
         }
         response = await self._call("send_back", {"task_id": task_id, "review": review})
-        return decode(response.note), decode(response.task)
+        return decode(response.note), decode(response.task), response.repeated
 
     async def link_tasks(
         self, task_id: int, other_id: int, kind: str = "starts"
