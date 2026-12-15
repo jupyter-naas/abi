@@ -92,6 +92,11 @@ MAIN = "main"
 # Words of the fake agent in the build's prompt: its first turn holds until the test releases it, so its push and its
 # move happen while it works. A resume's prompt is the work service's note, with no recipe words: it does not hold.
 HOLD = "hold"
+LIVE_RUNS = (
+    "starting",
+    "running",
+    "needs_you",
+)  # a run's status while its agent session works
 FIRST = "def login(password):\n    return 1\n"
 SECOND = "def login(password):\n    return password == 'ok'\n"
 
@@ -233,7 +238,8 @@ class Sandboxes(SessionSandboxes):
 
 @dataclasses.dataclass(frozen=True)
 class Times:
-    """The landing's times, and how long a test waits for each step."""
+    """The landing's times, and how long a test waits for each step. `sweep_every`: the host's sweep, which follows up
+    the live sessions: a stop that missed its `stop_wait` on a loaded machine is tried again there."""
 
     refresh_every: float = 0.05
     check_every: float = 0.01
@@ -243,6 +249,7 @@ class Times:
     stop_wait: float = 1.0
     poll: float = 0.001
     wait: float = 30.0
+    sweep_every: float = 1.0
 
 
 # On a live forge: the refresh reads each open pull request every 2 seconds, and a merge waits for the forge to show a
@@ -256,6 +263,7 @@ LIVE_TIMES = Times(
     stop_wait=10.0,
     poll=0.2,
     wait=180.0,
+    sweep_every=5.0,
 )
 
 
@@ -293,6 +301,27 @@ class World:
     def status(self, task_id: int) -> str | None:
         run = self.run_of(task_id)
         return run.status if run is not None else None
+
+    def quiet(self, task_id: int) -> None:
+        """Waits until no run of the task is live. Leaving a stage stops its agent in the background, and Done waits
+        for the task's agents for one `stop_wait` only: on a loaded machine the review agent can take longer, or its
+        stop can miss its `stop_wait` until the sweep tries it again."""
+
+        seen: list[Any] = []
+
+        def none_live() -> bool:
+            with self.as_ada():
+                runs = self.work.get_task(task_id).runs
+            seen[:] = [
+                (r.agent, r.status, r.session_id and self.state(r.session_id))
+                for r in runs
+            ]
+            return not any(r.status in LIVE_RUNS for r in runs)
+
+        try:
+            self.wait(none_live, "the task's agents to stop")
+        except AssertionError as timeout:
+            raise AssertionError(f"{timeout}; the runs are {seen}") from None
 
     def working(self, task_id: int, held: bool = True) -> str:
         """The session of the task's build, once its run is live and linked to the task (and, `held`, while its
@@ -433,7 +462,8 @@ def landing_world(
         work_store,
         object_storage,
         sessions=runs,
-        lease_seconds=1.0,
+        lease_seconds=10.0,  # one host: a short lease is lost on a loaded machine, and nothing here takes it over
+        sweep_seconds=times.sweep_every,
         heads=SourceControlBranchHeads(sc),
         landing=LandingBinding(
             sc,
@@ -538,6 +568,7 @@ def in_qa(world: World, task_id: int) -> int:
     then. Its number."""
     world.move(task_id, "security", "qa")
     world.host.run_settled()  # QA opens or updates the pull request in the background: Done must not come first
+    world.quiet(task_id)  # the review agent stops once the task left Review
 
     def opened() -> int | None:
         record = world.landing(task_id).pull_request
