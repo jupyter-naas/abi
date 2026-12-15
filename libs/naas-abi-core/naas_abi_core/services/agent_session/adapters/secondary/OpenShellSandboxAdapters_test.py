@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import secrets
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Iterator
@@ -106,17 +108,25 @@ def _split(environment_id: str) -> tuple[str, str]:
 
 class TestOpenShellTransport(GenericAgentTransportTest):
     """The agent runs in a sandbox of the fake gateway (a local process whose
-    folder is the sandbox's root)."""
+    folder is the sandbox's root). The sandboxes' folders are made in a folder
+    of the test, the only one ``get_file`` reads: a file of the test's own
+    ``tmp_path`` is outside it, as ``/etc`` is outside ``/sandbox``."""
 
     HAS_PROCESSES = True
 
     @pytest.fixture
-    def transport(self, tmp_path: Path) -> Iterator[AgentTransportOpenShellAdapter]:
+    def transport(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> Iterator[AgentTransportOpenShellAdapter]:
+        sandboxes = tmp_path / "sandboxes"
+        sandboxes.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(sandboxes))
         with fake_gateway() as (address, state):
             self.ce = CodingEnvironmentService(_adapter(address))
             self.state = state
             self.environments: dict[str, str] = {}
             adapter = AgentTransportOpenShellAdapter()
+            adapter.read_roots = (str(sandboxes),)
             adapter.wire_services(_Services(self.ce))
             yield adapter
 
@@ -149,6 +159,12 @@ class TestOpenShellTransport(GenericAgentTransportTest):
             session_id=session_id,
             placement={PLACEMENT_ENVIRONMENT: self._environment(owner, session_id)},
         )
+
+    def readable(self, transport, target, relative):
+        # In the fake gateway, the agent sees the folder of its sandbox as it is.
+        environment = self._environment(target.owner, target.session_id)
+        local = Path(self.state.roots[_split(environment)]) / relative
+        return str(local), local
 
     def local_path(self, path: str) -> Path:
         # The fake gateway's sandbox is a folder of the test: its root is the
@@ -1033,6 +1049,192 @@ def test_a_stream_that_breaks_at_the_end_of_stdin_is_a_write_error_by_its_type(f
     message = str(refused.value)
     assert "ConnectionError" in message and "10.0.0.7" not in message
     assert service.calls[-1]["process"].killed
+
+
+# -- a file that ABI reads: a fixed script, the path as an argument ---------------------
+
+
+class _ReadProcess(_RecordedProcess):
+    """A read script's process: its stdout pieces, then its exit (or none)."""
+
+    def __init__(self, stdout: list[bytes], code: int | None = 0) -> None:
+        super().__init__(code or 0)
+        from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+            ProcessOutput,
+        )
+
+        self._items = [ProcessOutput("stderr", data=b"realpath: secret-dir")]
+        self._items += [ProcessOutput("stdout", data=piece) for piece in stdout]
+        if code is not None:
+            self._items.append(ProcessOutput("exit", exit_code=code))
+
+    async def close_stdin(self) -> None:
+        self.stdin_closed = True
+
+
+class _ReadService(_RecordingService):
+    def __init__(self, process: Any) -> None:
+        super().__init__()
+        self.process = process
+
+    async def open_process(self, *, workspace_id, argv, env, workdir):
+        if isinstance(self.process, Exception):
+            raise self.process
+        self.calls.append(
+            {"workspace": workspace_id, "argv": list(argv), "env": dict(env)}
+        )
+        self.calls[-1]["workdir"] = workdir
+        return self.process
+
+
+def _read(process: Any, path: str = "/sandbox/work/a.txt", max_bytes: int = 100):
+    service = _ReadService(process)
+    transport = AgentTransportOpenShellAdapter()
+    transport.wire_services(_Services(service))
+
+    async def run() -> tuple[str, int, bytes]:
+        async with transport.get_file(_FILE_TARGET, path, max_bytes=max_bytes) as file:
+            return file.name, file.size, b"".join([c async for c in file.chunks])
+
+    return asyncio.run(run()), service
+
+
+def test_a_file_is_read_by_a_fixed_script_with_its_path_and_the_roots_as_arguments():
+    from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAdapters import (
+        FILE_READ_SCRIPT,
+    )
+
+    process = _ReadProcess([b"1", b"1\nhello", b" world"])
+    got, service = _read(process)
+    assert got == ("a.txt", 11, b"hello world")
+    (call,) = service.calls
+    assert call["argv"] == [
+        "sh",
+        "-c",
+        FILE_READ_SCRIPT,
+        "sh",
+        "/sandbox/work/a.txt",
+        "100",
+        "/sandbox",
+        "/tmp",
+    ]
+    assert call["env"] == {} and call["workdir"] == "/sandbox"
+    assert process.stdin_closed and process.killed
+
+
+def test_a_path_outside_sandbox_and_tmp_is_refused_before_any_script():
+    from naas_abi_core.services.agent_session.AgentSessionPorts import (
+        InvalidContentError,
+    )
+
+    service = _ReadService(_ReadProcess([]))
+    transport = AgentTransportOpenShellAdapter()
+    transport.wire_services(_Services(service))
+
+    async def get(path: str) -> None:
+        async with transport.get_file(_FILE_TARGET, path, max_bytes=10):
+            pass
+
+    for path in ("/etc/passwd", "/sandboxes/a.txt", "/tmp", "/sandbox", "a.txt"):
+        with pytest.raises(InvalidContentError) as refused:
+            asyncio.run(get(path))
+        if path not in ("/tmp", "/sandbox"):  # the message names the roots
+            assert path not in str(refused.value)
+    assert service.calls == []
+    with pytest.raises(InvalidContentError, match="under /sandbox and /tmp"):
+        _read(_ReadProcess([]), "/etc/passwd")
+
+
+@pytest.mark.parametrize(
+    ("code", "error"),
+    [
+        (70, "InvalidContentError"),
+        (71, "InvalidContentError"),
+        (72, "InvalidContentError"),
+        (73, "FileTooBigError"),
+        (127, "FileReadError"),
+    ],
+)
+def test_the_script_s_refusals_by_exit_code(code, error):
+    from naas_abi_core.services.agent_session import AgentSessionPorts
+
+    with pytest.raises(getattr(AgentSessionPorts, error)) as refused:
+        _read(_ReadProcess([], code))
+    assert "secret" not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("stdout", "code"),
+    [
+        ([b"11\nhello"], 0),  # cut before its size
+        ([b"5\nhello and more"], 0),  # more than its size
+        ([b"5\nhello"], 1),  # all its bytes, then a failure
+        ([b"5\nhello"], None),  # a stream lost with no exit
+        ([b"five\nhello"], 0),  # no size
+        ([b"1" * 40], 0),  # no line break in the size's room
+        ([b"500\n"], 0),  # a size over the most bytes
+    ],
+)
+def test_a_read_that_does_not_give_the_whole_file_is_a_read_error(stdout, code):
+    from naas_abi_core.services.agent_session.AgentSessionPorts import FileReadError
+
+    with pytest.raises(FileReadError):
+        _read(_ReadProcess(stdout, code))
+
+
+def test_a_script_that_does_not_start_is_a_read_error_by_its_type():
+    from naas_abi_core.services.agent_session.AgentSessionPorts import FileReadError
+
+    with pytest.raises(FileReadError) as refused:
+        _read(ConnectionError("gateway 10.0.0.7 refused"))
+    message = str(refused.value)
+    assert "ConnectionError" in message and "10.0.0.7" not in message
+
+
+def test_the_read_script_follows_its_rules_in_a_shell(tmp_path):
+    """The script itself, in a local ``sh``, with two folders of the test as
+    its roots: the checks that the fake gateway runs as well."""
+    import subprocess
+
+    from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAdapters import (
+        FILE_READ_SCRIPT,
+    )
+
+    home, temp, other = (tmp_path / n for n in ("home", "temp", "other"))
+    for folder in (home, temp, other):
+        folder.mkdir()
+    (home / "a.txt").write_bytes(b"hello")
+    (temp / "b.bin").write_bytes(b"\x00\x01")
+    (other / "c.txt").write_bytes(b"not here")
+    (home / "in").symlink_to(home / "a.txt")
+    (home / "out").symlink_to(other / "c.txt")
+    (home / "loop").symlink_to(home / "loop")
+
+    def run(path: str, max_bytes: int = 10) -> tuple[int, bytes]:
+        done = subprocess.run(
+            ["sh", "-c", FILE_READ_SCRIPT, "sh", path, str(max_bytes)]
+            + [str(home), str(temp)],
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        return done.returncode, done.stdout
+
+    assert run(f"{home}/a.txt") == (0, b"5\nhello")
+    assert run(f"{temp}/b.bin") == (0, b"2\n\x00\x01")
+    assert run(f"{home}/in") == (0, b"5\nhello")
+    assert run(f"{home}/a.txt", 5) == (0, b"5\nhello")
+    assert run(f"{home}/a.txt", 4) == (73, b"")
+    assert run(f"{other}/c.txt") == (70, b"")
+    assert run(f"{home}/out") == (70, b"")
+    assert run(str(home)) == (70, b"")
+    assert run(f"{home}/") == (70, b"")
+    assert run(f"{home}/missing") == (71, b"")
+    assert run(f"{home}/loop") == (71, b"")
+    (home / "folder").mkdir()
+    assert run(f"{home}/folder") == (72, b"")
+    os.mkfifo(home / "fifo")
+    assert run(f"{home}/fifo") == (72, b"")
 
 
 # -- no secret to an enrolled machine ---------------------------------------------------

@@ -101,6 +101,9 @@ class SlowTransport(AgentTransport):
     async def remove_files(self, target):
         await self.inner.remove_files(target)
 
+    def get_file(self, target, path, *, max_bytes):
+        return self.inner.get_file(target, path, max_bytes=max_bytes)
+
 
 class FlakyStore(SessionStoreInMemoryAdapter):
     """Fails one write when asked to, or all of them while ``down``."""

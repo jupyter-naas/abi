@@ -49,6 +49,9 @@ approval for a workspace or a project needs ``UpdateSandboxPolicy`` there too.
 
 ``AddFile`` (write) puts a person's file into the session's sandbox (an upload
 on the transfer stream, ``add_file``); only the owner does it, as ``Prompt``.
+``ReadFile`` (write, in process only) reads a file of the session's sandbox at
+a path its agent gives (``read_file``): only the owner, as ``AddFile``; the
+session's key carries it for a tool that attaches the file somewhere.
 """
 
 from __future__ import annotations
@@ -107,7 +110,7 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=9,
+    version=10,
     resource_types=(
         ResourceType(
             "session",
@@ -192,6 +195,15 @@ CATALOG = ActionCatalog(
             ("session",),
             *ADD_FILE,
             description="Put a file into a session's sandbox, for its next prompt.",
+        ),
+        _action(
+            "ReadFile",
+            "write",
+            ("session",),
+            description=(
+                "Read a file of a session's sandbox, at a path its agent gives "
+                "(in process only)."
+            ),
         ),
         _action(
             "AskUser",

@@ -6,6 +6,7 @@ removes the folder."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import os
 import threading
@@ -26,10 +27,12 @@ from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters impo
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
+    FileReadError,
     FileTarget,
     FileTooBigError,
     FileWriteError,
     InvalidContentError,
+    SandboxFile,
     ServiceNotRunningError,
     Session,
     SessionClosedError,
@@ -41,6 +44,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
     AgentSessionFileAdded,
+    AgentSessionFileRead,
 )
 from naas_abi_core.services.agent_session.tests.nats_support import Served
 from naas_abi_core.services.agent_session.tests.support import (
@@ -728,3 +732,183 @@ def test_the_same_link_twice_goes_once(service):
     assert _said(service, session.id, turn).count("a.txt") == 1
     message = of_kind(service, session.id, EventKind.USER_MESSAGE)[-1]
     assert message.data["content"] == [{"type": "text", "text": "files"}, link]
+
+
+# -- a file that ABI reads (``read_file``) ---------------------------------------------
+
+
+def _write_in_session(service, session: Session, relative: str, data: bytes) -> str:
+    """Write a file into the session's folder, as its agent would: its path."""
+    target = service.runner.file_target(session)
+    local = service.transport.session_folder(target) / relative
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_bytes(data)
+    return str(local)
+
+
+def test_the_owner_reads_a_file_of_the_sandbox_whole(service, monkeypatch):
+    from naas_abi_core.services.agent_session import sandbox_files
+
+    monkeypatch.setattr(sandbox_files, "SPOOL_MEMORY_BYTES", 64 * 1024)
+    session = _idle(service)
+    data = os.urandom(3 * 512 * 1024 + 5)  # over the spool's memory: on disk
+    path = _write_in_session(service, session, "work/report.bin", data)
+    emitted: list[object] = []
+    service._emit = emitted.append  # type: ignore[method-assign]
+    with service.read_file(session.id, path, max_bytes=len(data)) as file:
+        assert (file.name, file.size) == ("report.bin", len(data))
+        assert file.sha256 == hashlib.sha256(data).hexdigest()
+        pieces = list(file.chunks())
+        assert b"".join(pieces) == data and max(map(len, pieces)) <= 512 * 1024
+        assert file.read() == data
+    assert file.data.closed
+    (event,) = emitted
+    assert isinstance(event, AgentSessionFileRead)
+    assert event.session_id == session.id
+    assert event.file_name == "report.bin" and event.size == len(data)
+    assert path not in repr(event) and data[:16].hex() not in repr(event)
+
+
+def test_read_file_refuses_a_path_a_folder_and_a_file_over_its_most_bytes(service):
+    session = _idle(service)
+    path = _write_in_session(service, session, "a.txt", b"hello")
+    folder = path.rsplit("/", 1)[0]
+    for refused in ("a.txt", f"{folder}/../a.txt", folder, f"{folder}/none.txt", ""):
+        with pytest.raises(InvalidContentError):
+            service.read_file(session.id, refused, max_bytes=10)
+    for most in (-1, True, 1.5, "10"):
+        with pytest.raises(InvalidContentError):
+            service.read_file(session.id, path, max_bytes=most)  # type: ignore[arg-type]
+    with pytest.raises(FileTooBigError):
+        service.read_file(session.id, path, max_bytes=4)
+    with service.read_file(session.id, path, max_bytes=5) as file:
+        assert file.read() == b"hello"
+
+
+def test_read_file_closed_failed_and_machine_sessions_are_refused(tmp_path):
+    clock = FakeClock()
+    service = build(
+        tmp_path,
+        transport=_transport(tmp_path),
+        clock=clock,
+        settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=60),
+    )
+    service.start_runner("engine-1")
+    try:
+        session = _idle(service)
+        path = _write_in_session(service, session, "a.txt", b"a")
+        clock.advance(61)
+        service.runner.check_idle()
+        assert service.get(session.id).state == SessionState.STOPPED
+        with service.read_file(session.id, path, max_bytes=1) as file:
+            assert file.read() == b"a"
+        # No agent starts for a file.
+        assert not service.runner.is_live(session.id)
+        assert service.get(session.id).state == SessionState.STOPPED
+        on_machine = service.store.create_session(
+            replace(service.get(session.id), id="s-machine", machine_id="m-1")
+        )
+        with pytest.raises(InvalidContentError, match="enrolled machine"):
+            service.read_file(on_machine.id, path, max_bytes=1)
+        service.close(session.id)
+        with pytest.raises(SessionClosedError):
+            service.read_file(session.id, path, max_bytes=1)
+        failed = service.store.create_session(
+            replace(service.get(session.id), id="s-failed", state=SessionState.FAILED)
+        )
+        with pytest.raises(SessionClosedError):
+            service.read_file(failed.id, path, max_bytes=1)
+        with pytest.raises(SessionNotFoundError):
+            service.read_file("s-none", path, max_bytes=1)
+    finally:
+        service.stop_runner()
+
+
+def test_read_file_without_the_runner_is_unavailable(tmp_path):
+    service = build(tmp_path, transport=_transport(tmp_path))
+    service.start_runner("engine-1")
+    session = _idle(service)
+    path = _write_in_session(service, session, "a.txt", b"a")
+    service.stop_runner()
+    with pytest.raises(ServiceNotRunningError):
+        service.read_file(session.id, path, max_bytes=1)
+
+
+class _ReadFails(AgentTransportInMemoryAdapter):
+    def get_file(self, target, path, *, max_bytes):
+        raise OSError("disk /srv/secret-folder failed")
+
+
+class _ReadCut(AgentTransportInMemoryAdapter):
+    """A transport that gives fewer bytes than the size it says."""
+
+    @contextlib.asynccontextmanager
+    async def get_file(self, target, path, *, max_bytes):
+        async def chunks():
+            yield b"abc"
+
+        yield SandboxFile(name="a.txt", size=4, chunks=chunks())
+
+
+def test_a_read_that_fails_is_file_read_failed_with_no_backend_text(tmp_path):
+    for cls, word in ((_ReadFails, "OSError"), (_ReadCut, "changed")):
+        service = build(tmp_path, transport=_transport(tmp_path, cls))
+        service.start_runner("engine-1")
+        try:
+            session = _idle(service)
+            with pytest.raises(FileReadError) as failed:
+                service.read_file(session.id, "/sandbox/a.txt", max_bytes=10)
+            assert word in str(failed.value)
+            assert "secret-folder" not in str(failed.value)
+        finally:
+            service.stop_runner()
+
+
+def test_read_file_is_in_the_catalog_as_a_write_on_a_session_in_process_only():
+    from naas_abi_core.services.agent_session.iam_catalog import CATALOG
+
+    (spec,) = [a for a in CATALOG.actions if a.name == "ReadFile"]
+    assert spec.level == "write" and spec.resource_types == ("session",)
+    assert spec.subjects == ()
+
+
+def test_only_the_owner_with_read_file_reads_a_file(world):
+    service, h = world
+    alice, bob, carol, admin = (h.user(n) for n in ("alice", "bob", "carol", "root"))
+    _grant(h, alice.id, ["agent_session:*"])
+    _grant(h, bob.id, ["agent_session:*"])
+    h.attach(PLATFORM_ADMIN, admin.id)
+    with h.as_(actor="api", on_behalf_of=alice):
+        session = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_state(service, session.id, "idle")
+    path = _write_in_session(service, session, "a.txt", b"alice's")
+
+    def read() -> bytes:
+        with service.read_file(session.id, path, max_bytes=100) as file:
+            return file.read()
+
+    # Another user: not found.
+    with h.as_(actor="api", on_behalf_of=bob), pytest.raises(SessionNotFoundError):
+        read()
+    # A platform admin reads every session, and no file of one.
+    with h.as_(actor="api", on_behalf_of=admin), pytest.raises(PermissionDeniedError):
+        read()
+    with h.as_(actor="api", on_behalf_of=alice):
+        assert read() == b"alice's"
+    # The owner with every action but ReadFile.
+    _grant(
+        h,
+        carol.id,
+        [
+            "agent_session:GetSession",
+            "agent_session:StartSession",
+            "agent_session:UseProfile",
+            "agent_session:AddFile",
+        ],
+    )
+    with h.as_(actor="api", on_behalf_of=carol):
+        mine = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_state(service, mine.id, "idle")
+    own = _write_in_session(service, mine, "a.txt", b"carol's")
+    with h.as_(actor="api", on_behalf_of=carol), pytest.raises(PermissionDeniedError):
+        service.read_file(mine.id, own, max_bytes=100)
