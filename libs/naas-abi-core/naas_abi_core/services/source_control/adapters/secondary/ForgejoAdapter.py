@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import difflib
 import posixpath
 import re
 import secrets
@@ -80,6 +81,12 @@ _UPSERT_MAX_ATTEMPTS = 3
 # A list endpoint's page: Forgejo's default MAX_RESPONSE_ITEMS. A list stops after MAX_PAGES pages.
 PAGE_SIZE = 50
 MAX_PAGES = 100
+# get_diff reads the two trees: at most MAX_DIFF_FILES files (then ``Diff.truncated``), and a patch only for a blob
+# of at most MAX_DIFF_BLOB bytes on each side. A blob with a NUL byte in its first BINARY_PROBE bytes is binary
+# (git's rule).
+MAX_DIFF_FILES = 300
+MAX_DIFF_BLOB = 1024 * 1024
+BINARY_PROBE = 8000
 _UPSERT_RETRY_MARKERS = (
     "pushrejected",
     "cannot lock ref",
@@ -760,19 +767,228 @@ class ForgejoAdapter(ISourceControlAdapter):
         self._request("DELETE", self._repo(repo_id, f"/branches/{_segs(name)}"))
 
     def get_diff(self, *, repo_id: str, base: str, head: str) -> Diff:
+        """The files that ``head`` changes since its merge base with ``base``
+        (git's ``base...head``), each with its status, counts and patch.
+
+        Forgejo's compare gives no usable file list: Forgejo 9 gives none,
+        Forgejo 11 gives each commit's files (a path two times when two
+        commits change it) with no patch and no counts. The web route
+        ``compare/{base}...{head}.diff`` is missing on Forgejo 9. So the
+        adapter reads the compare's commits only, takes the merge base from
+        their parents, and compares the merge base's tree with the head's
+        (``/git/trees``), going into a folder only when its tree changed. It
+        makes each text patch from the two blobs (``/git/blobs``) and counts
+        its lines. A binary file gets git's "Binary files … differ" line. A
+        blob over ``MAX_DIFF_BLOB`` gets no patch. A blob moved to a new path
+        with no change is ``renamed`` (not an empty one). The patch is a valid unified diff, but
+        its hunks can differ from git's: the lines are matched by
+        ``difflib``, not by git's algorithm.
+        """
+        compare = self._compare(repo_id, base, head)
+        commits = [c for c in compare.get("commits") or [] if isinstance(c, dict)]
+        if not commits:
+            return Diff()
+        # Forgejo lists every commit; a shorter list would hide part of the
+        # branch and its merge base.
+        cut = int(compare.get("total_commits") or 0) > len(commits)
+        tip, start = self._diff_ends(repo_id, commits)
+        changes: list[tuple[str, dict | None, dict | None]] = []
+        cut = self._tree_changes(repo_id, start, tip, "", changes) or cut
+        return Diff(files=self._diff_files(repo_id, changes), truncated=cut)
+
+    def _compare(self, repo_id: str, base: str, head: str) -> dict:
         try:
             compare = self._request(
                 "GET", self._repo(repo_id, f"/compare/{_segs(base)}...{_segs(head)}")
             )
         except RepoNotFoundError:
-            # Forgejo answers 404 for a missing repository and for a commit
+            # Forgejo answers 404 for a missing repository and for a base
             # it does not have: the repository says which one it is.
             self._request("GET", self._repo(repo_id))
-            raise ValidationError(
-                f"Unknown commit in {repo_id}: {base}...{head}", status=404
-            ) from None
-        files = compare.get("files", []) if isinstance(compare, dict) else []
-        return Diff(files=tuple(self._to_diff_file(f) for f in files))
+        except SourceControlError as exc:
+            # A head it does not have: 500, with git's "bad revision" that
+            # Forgejo shows to an administrator only. The repository and the
+            # head's commit say whether it is that.
+            if exc.status != 500:
+                raise
+            self._request("GET", self._repo(repo_id))
+            try:
+                self._request(
+                    "GET",
+                    self._repo(
+                        repo_id,
+                        f"/git/commits/{_seg(head)}?stat=false&verification=false&files=false",
+                    ),
+                )
+            except RepoNotFoundError:
+                pass
+            else:
+                raise
+        else:
+            return compare if isinstance(compare, dict) else {}
+        raise ValidationError(
+            f"Unknown commit in {repo_id}: {base}...{head}", status=404
+        ) from None
+
+    def _diff_ends(self, repo_id: str, commits: list[dict]) -> tuple[str, str | None]:
+        """The head commit of a compare's commits, and their merge base: the
+        newest of the parents outside the list (one for each merge of the base
+        into the branch). None: the branch shares no history with the base."""
+        shas = [str(c.get("sha") or "") for c in commits]
+        parents: list[str] = []
+        for commit in commits:
+            for parent in commit.get("parents") or []:
+                sha = str((parent or {}).get("sha") or "")
+                if sha and sha not in parents:
+                    parents.append(sha)
+        tip = next((sha for sha in shas if sha not in parents), shas[0])
+        outside = [sha for sha in parents if sha not in shas]
+        if not outside:
+            return tip, None
+        best = outside[0]
+        for other in outside[1:]:
+            if self._is_ancestor(repo_id, best, other):
+                best = other
+            # Else ``other`` is older than ``best``, or neither holds the
+            # other (a criss-cross merge): git also keeps one of them.
+        return tip, best
+
+    def _is_ancestor(self, repo_id: str, older: str, newer: str) -> bool:
+        """Whether ``newer`` holds ``older``: ``older`` has no commit that ``newer`` lacks."""
+        compare = self._request(
+            "GET", self._repo(repo_id, f"/compare/{_seg(newer)}...{_seg(older)}")
+        )
+        return isinstance(compare, dict) and not compare.get("commits")
+
+    def _tree(self, repo_id: str, sha: str) -> dict[str, dict]:
+        """The entries of one tree (not recursive), by name, page by page."""
+        entries: dict[str, dict] = {}
+        for page in range(1, MAX_PAGES + 1):
+            result = self._request(
+                "GET", self._repo(repo_id, f"/git/trees/{_seg(sha)}?page={page}")
+            )
+            items = (result.get("tree") if isinstance(result, dict) else None) or []
+            for item in items:
+                if isinstance(item, dict) and item.get("path"):
+                    entries[str(item["path"])] = item
+            total = (
+                int(result.get("total_count") or 0) if isinstance(result, dict) else 0
+            )
+            if not items or len(entries) >= total:
+                break
+        return entries
+
+    def _tree_changes(
+        self,
+        repo_id: str,
+        old: str | None,
+        new: str | None,
+        prefix: str,
+        out: list[tuple[str, dict | None, dict | None]],
+    ) -> bool:
+        """Add to ``out`` each path whose entry differs between the trees ``old``
+        and ``new`` (None: no tree there), as (path, old entry, new entry).
+        True when the list passed ``MAX_DIFF_FILES`` and stopped."""
+        olds = self._tree(repo_id, old) if old else {}
+        news = self._tree(repo_id, new) if new else {}
+        for name in sorted(set(olds) | set(news)):
+            if len(out) > MAX_DIFF_FILES:
+                return True
+            a, b = olds.get(name), news.get(name)
+            if (
+                a
+                and b
+                and a.get("sha") == b.get("sha")
+                and a.get("mode") == b.get("mode")
+            ):
+                continue
+            path = f"{prefix}{name}"
+            a_tree = a is not None and a.get("type") == "tree"
+            b_tree = b is not None and b.get("type") == "tree"
+            if a_tree or b_tree:
+                if self._tree_changes(
+                    repo_id,
+                    str(a["sha"]) if a is not None and a_tree else None,
+                    str(b["sha"]) if b is not None and b_tree else None,
+                    f"{path}/",
+                    out,
+                ):
+                    return True
+                # A file where there was a folder, or the reverse.
+                if a is not None and not a_tree:
+                    out.append((path, a, None))
+                if b is not None and not b_tree:
+                    out.append((path, None, b))
+                continue
+            out.append((path, a, b))
+        return len(out) > MAX_DIFF_FILES
+
+    def _diff_files(
+        self, repo_id: str, changes: list[tuple[str, dict | None, dict | None]]
+    ) -> tuple[DiffFile, ...]:
+        changes = sorted(changes[:MAX_DIFF_FILES], key=lambda change: change[0])
+        # A blob removed at one path and added at another, unchanged: a rename.
+        # Not an empty blob: any two empty files would pair.
+        removed = {
+            str(a.get("sha")): path
+            for path, a, b in changes
+            if a is not None and b is None and _renamable(a)
+        }
+        renamed: dict[str, str] = {}
+        for path, a, b in changes:
+            if a is None and b is not None and _renamable(b):
+                old_path = removed.pop(str(b.get("sha")), None)
+                if old_path is not None:
+                    renamed[path] = old_path
+        gone = set(renamed.values())
+        blobs: dict[str, bytes] = {}
+        files: list[DiffFile] = []
+        for path, a, b in changes:
+            if path in gone:
+                continue
+            if path in renamed:
+                files.append(DiffFile(path, "renamed", 0, 0, "", renamed[path]))
+                continue
+            status = "added" if a is None else "removed" if b is None else "modified"
+            patch, additions, deletions = self._entry_patch(repo_id, path, a, b, blobs)
+            files.append(DiffFile(path, status, additions, deletions, patch))
+        return tuple(files)
+
+    def _entry_patch(
+        self,
+        repo_id: str,
+        path: str,
+        a: dict | None,
+        b: dict | None,
+        blobs: dict[str, bytes],
+    ) -> tuple[str | None, int, int]:
+        """The patch of one path (from its hunks on, as a forge's ``patch``),
+        its added and its removed lines."""
+        if a is not None and b is not None and a.get("sha") == b.get("sha"):
+            return "", 0, 0  # its mode only
+        if any(e is not None and e.get("type") == "commit" for e in (a, b)):
+            # A submodule: git's "Subproject commit" lines.
+            old = [] if a is None else [f"Subproject commit {a.get('sha')}\n"]
+            new = [] if b is None else [f"Subproject commit {b.get('sha')}\n"]
+            return _unified_patch(old, new)
+        if any(
+            e is not None and int(e.get("size") or 0) > MAX_DIFF_BLOB for e in (a, b)
+        ):
+            return None, 0, 0
+        old_data = b"" if a is None else self._blob(repo_id, str(a.get("sha")), blobs)
+        new_data = b"" if b is None else self._blob(repo_id, str(b.get("sha")), blobs)
+        if b"\0" in old_data[:BINARY_PROBE] or b"\0" in new_data[:BINARY_PROBE]:
+            left = "/dev/null" if a is None else f"a/{path}"
+            right = "/dev/null" if b is None else f"b/{path}"
+            return f"Binary files {left} and {right} differ\n", 0, 0
+        return _unified_patch(_text_lines(old_data), _text_lines(new_data))
+
+    def _blob(self, repo_id: str, sha: str, blobs: dict[str, bytes]) -> bytes:
+        if sha not in blobs:
+            blob = self._request("GET", self._repo(repo_id, f"/git/blobs/{_seg(sha)}"))
+            content = blob.get("content") if isinstance(blob, dict) else None
+            blobs[sha] = base64.b64decode(content or "")
+        return blobs[sha]
 
     def create_proposal(
         self,
@@ -1246,9 +1462,126 @@ def _split_unified_diff(text: str) -> dict[str, str]:
         header = chunk.splitlines()[0]
         m = re.match(r"diff --git a/(.+?) b/(.+)$", header)
         at = chunk.find("\n@@")
+        if at == -1:
+            # No hunk: a binary file keeps git's "Binary files … differ" line.
+            at = chunk.find("\nBinary files ")
         if not m or at == -1:
             continue
         patch = chunk[at + 1 :]
         patches[m.group(1).strip()] = patch
         patches[m.group(2).strip()] = patch
     return patches
+
+
+def _renamable(entry: dict) -> bool:
+    return entry.get("type") == "blob" and int(entry.get("size") or 0) > 0
+
+
+def _text_lines(data: bytes) -> list[str]:
+    """The lines of a text blob as git splits them: at each ``\\n`` only, each
+    line with its ``\\n`` (the last one may have none)."""
+    text = data.decode("utf-8", errors="replace")
+    return [line for line in re.split(r"(?<=\n)", text) if line]
+
+
+def _hunk_range(start: int, stop: int) -> str:
+    # git's (and difflib's) form: "start,count", "start" for one line, and the
+    # line before for none.
+    count = stop - start
+    if count == 1:
+        return str(start + 1)
+    if count == 0:
+        return f"{start},0"
+    return f"{start + 1},{count}"
+
+
+def _line_opcodes(
+    old: list[str], new: list[str]
+) -> list[tuple[str, int, int, int, int]]:
+    """``difflib``'s opcodes from ``old`` to ``new``, its equal neighbours joined.
+    The lines both sides start and end with are equal blocks before the match:
+    a small change in a long file gets exact hunks. ``difflib``'s autojunk stays
+    on: without it, a 1 MiB file of repeated lines takes minutes."""
+    size = min(len(old), len(new))
+    head = 0
+    while head < size and old[head] == new[head]:
+        head += 1
+    tail = 0
+    while tail < size - head and old[-1 - tail] == new[-1 - tail]:
+        tail += 1
+    mid_old, mid_new = old[head : len(old) - tail], new[head : len(new) - tail]
+    codes = [("equal", 0, head, 0, head)]
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+        None, mid_old, mid_new
+    ).get_opcodes():
+        codes.append((tag, i1 + head, i2 + head, j1 + head, j2 + head))
+    codes.append(("equal", len(old) - tail, len(old), len(new) - tail, len(new)))
+    joined: list[tuple[str, int, int, int, int]] = []
+    for code in codes:
+        if code[1] == code[2] and code[3] == code[4]:
+            continue
+        if joined and joined[-1][0] == code[0] == "equal":
+            last = joined.pop()
+            code = ("equal", last[1], code[2], last[3], code[4])
+        joined.append(code)
+    return joined
+
+
+def _hunks(
+    codes: list[tuple[str, int, int, int, int]], context: int = 3
+) -> list[list[tuple[str, int, int, int, int]]]:
+    """The opcodes in hunks, ``context`` equal lines around each change (as
+    ``difflib.SequenceMatcher.get_grouped_opcodes``)."""
+    if not any(code[0] != "equal" for code in codes):
+        return []
+    codes = list(codes)
+    if codes[0][0] == "equal":
+        _, i1, i2, j1, j2 = codes[0]
+        codes[0] = ("equal", max(i1, i2 - context), i2, max(j1, j2 - context), j2)
+    if codes[-1][0] == "equal":
+        _, i1, i2, j1, j2 = codes[-1]
+        codes[-1] = ("equal", i1, min(i2, i1 + context), j1, min(j2, j1 + context))
+    groups: list[list[tuple[str, int, int, int, int]]] = []
+    group: list[tuple[str, int, int, int, int]] = []
+    for tag, i1, i2, j1, j2 in codes:
+        if tag == "equal" and i2 - i1 > 2 * context:
+            group.append((tag, i1, min(i2, i1 + context), j1, min(j2, j1 + context)))
+            groups.append(group)
+            group = []
+            i1, j1 = max(i1, i2 - context), max(j1, j2 - context)
+        group.append((tag, i1, i2, j1, j2))
+    if group and not (len(group) == 1 and group[0][0] == "equal"):
+        groups.append(group)
+    return groups
+
+
+def _unified_patch(old: list[str], new: list[str]) -> tuple[str, int, int]:
+    """The hunks of a unified diff from ``old`` to ``new`` (three lines of
+    context, no file header), with its added and removed lines. A last line
+    with no newline gets git's "\\ No newline at end of file"."""
+    out: list[str] = []
+    additions = deletions = 0
+
+    def emit(sign: str, lines: list[str]) -> None:
+        for line in lines:
+            if line.endswith("\n"):
+                out.append(f"{sign}{line}")
+            else:
+                out.append(f"{sign}{line}\n\\ No newline at end of file\n")
+
+    for group in _hunks(_line_opcodes(old, new)):
+        first, last = group[0], group[-1]
+        out.append(
+            f"@@ -{_hunk_range(first[1], last[2])} +{_hunk_range(first[3], last[4])} @@\n"
+        )
+        for tag, i1, i2, j1, j2 in group:
+            if tag == "equal":
+                emit(" ", old[i1:i2])
+                continue
+            if tag in ("replace", "delete"):
+                emit("-", old[i1:i2])
+                deletions += i2 - i1
+            if tag in ("replace", "insert"):
+                emit("+", new[j1:j2])
+                additions += j2 - j1
+    return "".join(out), additions, deletions

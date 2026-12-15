@@ -322,9 +322,9 @@ in its message.
   `ValidationError` (InMemory, LocalGit, and Forgejo after it checks that the
   repository exists).
 - `Diff.truncated` says that the forge cut the file list, so files that
-  changed may be missing: GitHub at 300 files, GitLab when its diffs overflow.
-  Forgejo builds the list from each commit's files, InMemory and LocalGit list
-  every file: never cut. A caller that must see each changed file (a secret
+  changed may be missing: GitHub at 300 files, GitLab when its diffs overflow,
+  Forgejo at 300 files (`MAX_DIFF_FILES`, see "Forgejo diff"). InMemory and
+  LocalGit list every file: never cut. A caller that must see each changed file (a secret
   scan) stops on a cut list.
 - Forgejo and LocalGit raise `NotImplementedError` for `mint_repo_token`
   and `revoke_repo_token`; GitLab mints one only with `repo_tokens: true`
@@ -366,7 +366,54 @@ adapter test class runs (subclass `GenericSourceControlSecondaryAdapterTest`):
   and GitLab keep their `FakeSession` tests in CI: there is no live forge there.
   GitHub runs it live in `GitHubAdapter_live_test.py` (see "GitHub adapter").
   GitLab can run it live in `GitLabAdapter_live_test.py`, but that run has not
-  been done yet (see "GitLab adapter").
+  been done yet (see "GitLab adapter"). Forgejo runs it live in
+  `ForgejoAdapter_live_test.py` (with a branch diff, see "Forgejo diff"). On
+  Forgejo 9 and 11 its steps 1 to 6 pass; step 7 fails: `list_comments` reads
+  the issue comments only, not the comment on a line (a review comment).
+
+### Forgejo diff
+
+Forgejo's compare (`GET /repos/{o}/{r}/compare/{base}...{head}`) gives no usable
+file list: Forgejo 9 gives only `total_commits` and `commits`; Forgejo 11 adds
+`files`, one entry for each commit that changed a path (a path two times when two
+commits change it), with no patch and no counts. The web route
+`compare/{base}...{head}.diff` is missing on Forgejo 9, and on Forgejo 11 it
+diffs from the base's head, not from the merge base. So `get_diff`:
+
+1. reads the compare's commits only. No commit: an empty diff, after this one
+   request.
+2. takes the head (the commit that is no other's parent) and the merge base: a
+   parent outside the list. When the branch merged the base, there are more
+   such parents; a compare of two of them says which one holds the other, and
+   the newest is the merge base (git's `base...head`). No such parent: the
+   branch shares no history with the base, and each file is added.
+3. compares the merge base's tree with the head's (`GET /git/trees/{sha}`, page
+   by page on `total_count`), and reads a folder only when its tree changed.
+4. reads each changed blob (`GET /git/blobs/{sha}`) and makes its patch: hunks
+   of three context lines, from the first `@@` on (as a forge's `patch`), with
+   git's `\ No newline at end of file`, and counts its added and removed lines.
+   The lines are matched by `difflib` (autojunk on, after the common first and
+   last lines): a valid patch whose hunks can differ from git's.
+
+Each path comes once, sorted. A blob with a NUL byte in its first 8000 bytes
+(git's rule) gets git's `Binary files a/x and b/x differ` line (`/dev/null` for
+a side that is missing), which the work service shows as binary. A blob over
+`MAX_DIFF_BLOB` (1 MiB) on one side is not read: no patch, counts 0. A mode
+change only, and a non-empty blob moved with no change (`renamed`, with
+`old_path`), get an empty patch. A submodule gets git's `Subproject commit`
+lines. Past `MAX_DIFF_FILES` (300) files, or with fewer commits than
+`total_commits`, the diff is `truncated`.
+
+A base Forgejo does not have is a 404; a head it does not have is a 500 (git's
+"bad revision", which Forgejo shows to an administrator only). Either one, in
+a repository that exists, is `ValidationError`; for a 500 the adapter first
+reads the head's commit (`GET /git/commits/{head}`), and raises the 500 again
+when the commit is there. `get_proposal_diff` keeps the `Binary files` line of
+a binary file too.
+
+Tests: `ForgejoAdapter_diff_test.py` replays the answers of Forgejo 9.0.3 and
+11.0.16 (`forgejo_recordings/`), and checks the limits on made-up answers.
+`ForgejoAdapter_live_test.py::test_live_branch_diff` runs on a live Forgejo.
 
 ### GitHub adapter
 
