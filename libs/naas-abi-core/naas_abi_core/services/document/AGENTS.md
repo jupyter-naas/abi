@@ -48,9 +48,9 @@ defect, so it is not meant to be retried or caught for recovery. Invalid
 values/declarations raise `ValueError`.
 
 The runtime protocol check validates method presence, not signatures or semantic
-conformance. A custom adapter written before `batch` existed fails it: the boot
-error names the missing methods (`missing: batch`). Add `batch` (see "Adding a
-new adapter") before upgrading. Custom adapters must also pass static signature checks and the full
+conformance. A custom adapter written before `batch` and `put_batch` existed
+fails it: the boot error names the missing methods (`missing: batch, put_batch`).
+Add `batch` and `put_batch` (see "Adding a new adapter") before upgrading. Custom adapters must also pass static signature checks and the full
 shared adapter contract. Boot does not issue probe writes to certify an adapter.
 
 `CollectionSpec` declares optional typed fields, `unique_together` and compound

@@ -49,7 +49,7 @@ async function tap(label: string): Promise<string | undefined> {
   return world.pushed.at(-1);
 }
 
-const ADDED = ['Documents', 'Sheets', 'Tasks', 'Orchestrations'];
+const ADDED = ['Documents', 'Sheets', 'Orchestrations'];
 
 beforeEach(() => inWorkspace());
 
@@ -74,7 +74,6 @@ describe('the phone More sheet', () => {
       Slides: '/workspace/ws-1/slides',
       Documents: '/workspace/ws-1/documents',
       Sheets: '/workspace/ws-1/sheets',
-      Tasks: '/workspace/ws-1/tasks',
       Orchestrations: '/workspace/ws-1/orchestrations',
       Marketplace: '/workspace/ws-1/marketplace',
     };
@@ -91,7 +90,6 @@ describe('the phone More sheet', () => {
       ['Ontology', 'ontology', '/workspace/ws-1/ontology?class=Person'],
       ['Documents', 'documents', '/workspace/ws-1/documents/doc-1'],
       ['Sheets', 'sheets', '/workspace/ws-1/sheets?open=sheet-2'],
-      ['Tasks', 'tasks', '/workspace/ws-1/tasks?iteration=3'],
       ['Orchestrations', 'orchestrations', '/workspace/ws-1/orchestrations?tab=runs'],
     ];
     for (const [, feature, route] of left) rememberFeaturePath('ws-1', feature, route);
@@ -111,11 +109,11 @@ describe('the phone More sheet', () => {
   it('closes after opening an entry', async () => {
     const onClose = vi.fn();
     await show(onClose);
-    await tap('Tasks');
+    await tap('Documents');
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('offers Documents, Sheets, Tasks and Orchestrations with their feature', async () => {
+  it('offers Documents, Sheets and Orchestrations with their feature', async () => {
     await show();
     expect(labels()).toEqual(expect.arrayContaining(ADDED));
   });
@@ -130,12 +128,27 @@ describe('the phone More sheet', () => {
     }
   });
 
-  it("follows the role's features: a member has Documents and Sheets, not Tasks or Orchestrations", async () => {
+  it("follows the role's features: a member has Documents and Sheets, not Orchestrations", async () => {
     inWorkspace(undefined, 'member');
     await show();
     expect(labels()).toEqual(expect.arrayContaining(['Documents', 'Sheets']));
-    expect(labels()).not.toContain('Tasks');
     expect(labels()).not.toContain('Orchestrations');
+  });
+
+  it('offers Work and Agent sessions only once their opt-in feature is on', async () => {
+    await show();
+    expect(labels()).not.toContain('Work');
+    expect(labels()).not.toContain('Agent sessions');
+
+    inWorkspace({ work: true, agent_session: true });
+    const expected: Record<string, string> = {
+      Work: '/workspace/ws-1/work',
+      'Agent sessions': '/workspace/ws-1/agent-sessions',
+    };
+    for (const [label, href] of Object.entries(expected)) {
+      await show();
+      expect(await tap(label)).toBe(href);
+    }
   });
 
   describe('Settings', () => {

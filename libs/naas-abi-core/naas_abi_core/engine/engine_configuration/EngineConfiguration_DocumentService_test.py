@@ -222,7 +222,8 @@ def test_the_outbox_poll_interval_has_a_bounded_default():
 
 
 class AdapterWithoutBatch:
-    """A custom adapter written before batches: every method but ``batch``."""
+    """A custom adapter written before batches: every method but ``batch`` and
+    ``put_batch``."""
 
     def __init__(self, path: str) -> None:
         self.path = path
@@ -249,5 +250,5 @@ def test_a_custom_adapter_without_a_port_method_is_refused_by_name():
             custom_config={"path": "unused"},
         )
     )
-    with pytest.raises(TypeError, match=r"missing: batch$"):
+    with pytest.raises(TypeError, match=r"missing: batch, put_batch$"):
         configuration.document_adapter.load()
