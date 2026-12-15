@@ -28,7 +28,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from naas_abi_core.services.iam.catalog import CatalogRegistry
 from naas_abi_core.services.iam.IAMPorts import Policy, Seal
@@ -199,6 +199,18 @@ def looks_like_agent_account(name: str | None) -> bool:
     """Whether ``name`` starts like an agent's account (a valid one or not): no other
     path makes an account of these forms."""
     return isinstance(name, str) and name.split("/", 1)[0] in FORMS and "/" in name
+
+
+def principal_name(principal: Any, iam: Any) -> str | None:
+    """A call principal's name: its own, else the name of IAM's record of it (a principal named by its id only, as an
+    engine token names it). None when neither gives one: a remote IAM gives no record, and a delegation for an agent's
+    account always carries its name (``abi_name``)."""
+    name = principal.name
+    resolve = getattr(iam, "resolve_principal", None)
+    if name is None and resolve is not None:
+        record = resolve(principal)
+        name = record.name if record is not None else None
+    return name
 
 
 def account_resource(name: str) -> str:

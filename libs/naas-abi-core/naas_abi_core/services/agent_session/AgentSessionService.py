@@ -150,7 +150,10 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     branch_name_ok,
     repository_ok,
 )
-from naas_abi_core.services.iam.agent_accounts import is_agent_account
+from naas_abi_core.services.iam.agent_accounts import (
+    is_agent_account,
+    principal_name,
+)
 from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
@@ -908,15 +911,9 @@ class AgentSessionService(ServiceBase, AgentSessions):
     def _is_agent_account(self, principal: Any) -> bool:
         if principal.kind != "service_account":
             return False
-        name = principal.name
         # Named by its id only (an engine token names its account too): the
-        # name is IAM's. A remote IAM gives no record: a delegation for such an
-        # account always carries its name (``abi_name``).
-        resolve = getattr(self._guard.iam, "resolve_principal", None)
-        if name is None and resolve is not None:
-            record = resolve(principal)
-            name = record.name if record is not None else None
-        return is_agent_account(name)
+        # name is IAM's (``agent_accounts.principal_name``).
+        return is_agent_account(principal_name(principal, self._guard.iam))
 
     def _acting_account(self) -> str | None:
         """The service account that acts on behalf of the call's user, by id

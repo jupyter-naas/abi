@@ -53,7 +53,11 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from naas_abi_core.engine.call_context import call_subject, current_call_context
+from naas_abi_core.engine.call_context import (
+    call_subject,
+    current_call_context,
+    vouched_by_first_party,
+)
 from naas_abi_core.services.document.DocumentPort import VersionConflict
 from naas_abi_core.services.iam import agent_accounts as iam_agent_accounts
 from naas_abi_core.services.iam.guard import NEW_ID, ServiceGuard
@@ -1544,8 +1548,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
         (`work:master/<person>`). Its person alone, never another's: `WorkNotFound` (`NOT_ONE`). Never a work agent's
         own account, which acts for that person too: a coordinator's account would drive its person's Master."""
         caller = call_subject()
-        principal = current_call_context().principal
-        if iam_agent_accounts.looks_like_agent_account(principal.name):
+        if self._may_be_agent_account():
             raise PermissionDeniedError(
                 self._guard.action(action),
                 "work:agent_tools",
@@ -1565,6 +1568,24 @@ class WorkService(CoordinatorOperations, ServiceBase):
             name = lambda: self._master_name(found.person, found.organisation)
         self._require_own(action, name, host_agent_tools.NOT_ONE)
         return found
+
+    def _may_be_agent_account(self) -> bool:
+        """Whether the call's actor is, or may be, a work agent's account: its name has an agent account's form, read
+        from IAM when the principal carries only its id (`agent_accounts.principal_name`). A service account that is
+        not first party and acts for a person, whose name cannot be found, may be one: refused too."""
+        context = current_call_context()
+        principal = context.principal
+        if principal.kind != "service_account":
+            return iam_agent_accounts.looks_like_agent_account(principal.name)
+        if vouched_by_first_party(context):
+            return False
+        try:
+            name = iam_agent_accounts.principal_name(principal, self._iam())
+        except Exception:  # noqa: BLE001 - a name that can't be read is none: refused below
+            name = None
+        if name is None:
+            return context.on_behalf_of is not None
+        return iam_agent_accounts.looks_like_agent_account(name)
 
     # Schedules
 

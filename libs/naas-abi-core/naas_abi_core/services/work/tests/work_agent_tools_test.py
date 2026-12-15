@@ -15,7 +15,13 @@ from typing import Any
 
 import pytest
 
-from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.engine.call_context import (
+    CallContext,
+    Principal,
+    as_service_account,
+    use_call_context,
+    user,
+)
 from naas_abi_core.engine.nats_auth import AGENT_AUDIENCE, RenewingTokenSource
 from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
 from naas_abi_core.services.agent_session.AgentSessionPorts import Answer
@@ -435,6 +441,16 @@ def test_a_call_for_its_person_without_the_right_on_the_agent_gets_no_tool(world
         assert world.work.agent_tools(session) == []
         with pytest.raises(PermissionDeniedError, match="work agent's account"):
             world.work.agent_operation(session, "coordinator_status", {})
+    # Named by its id only, as a token can name it: its name is IAM's, and it is refused the same. So is an account
+    # acting for her whose name cannot be found.
+    with as_service_account("engine"):
+        record = world.h.iam.find_service_account(account)
+    for actor_id in (record.id, "sa_nobody_knows"):
+        by_id = Principal(id=actor_id, kind="service_account")
+        with use_call_context(CallContext(principal=by_id, on_behalf_of=user(mia.id))):
+            assert world.work.agent_tools(session) == []
+            with pytest.raises(PermissionDeniedError, match="work agent's account"):
+                world.work.agent_operation(session, "coordinator_status", {})
     assert _called(world, "coordinator_status") == []  # a read: none recorded anyway
 
 
