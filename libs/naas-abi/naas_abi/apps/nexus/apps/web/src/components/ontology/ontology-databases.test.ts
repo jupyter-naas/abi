@@ -1,6 +1,6 @@
 /**
  * The Ontology page's databases, rendered: the ontologies' Gallery keeps today's tiles grouped
- * by module, and the Types tab's table shows the columns of the type the sidebar picked.
+ * by module, and the Terms tab's table shows the columns of the type the sidebar picked.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';

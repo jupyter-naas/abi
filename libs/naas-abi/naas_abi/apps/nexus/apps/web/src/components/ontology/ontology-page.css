@@ -1,5 +1,5 @@
 /* The Ontology page, Datasets-style (#1719): the ontologies as a database, then one
-   ontology's detail (KPIs, tabs Types · Network · Details). The tiles and the KPI cards
+   ontology's detail (KPIs, tabs Terms · Details). The tiles and the KPI cards
    reuse `ontology-dashboard.css`; these classes only lay the page out. */
 
 .ontology-page { display:flex; flex:1; min-height:0; min-width:0; background:var(--background-hex); color:var(--foreground-hex); font-size:13px; line-height:1.5; }

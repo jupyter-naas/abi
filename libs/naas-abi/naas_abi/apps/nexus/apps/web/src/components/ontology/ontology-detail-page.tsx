@@ -2,7 +2,7 @@
 
 /**
  * One ontology opened from the Ontology page (`dashboardFile`): back, then tabs
- * (Overview · Types · Details). A term is a separate page.
+ * (Overview · Terms · Details). A term is a separate page.
  */
 import { useCallback, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -48,7 +48,7 @@ const number = (value: number) => value.toLocaleString();
 
 const TABS: TabItem<OntologyTab>[] = [
   { id: 'overview', label: 'Overview' },
-  { id: 'types', label: 'Types' },
+  { id: 'types', label: 'Terms' },
   { id: 'details', label: 'Details' },
 ];
 
@@ -175,7 +175,7 @@ export function OntologyDetailPage({
               title={
                 figure.type === 'restriction'
                   ? 'Distinct owl:Restriction statements made in this ontology.'
-                  : `Filter the sidebar and open Types for ${figure.label}`
+                  : `Filter the sidebar and open Terms for ${figure.label}`
               }
             >
               <KpiCard className="ontology-kpi-card h-full" label={figure.label} value={number(figure.count)} />
@@ -262,7 +262,7 @@ export function OntologyDetailPage({
             </div>
           ))}
         </dl>
-        <p className="ontology-page-section-note">Open a type in Types to read its dictionary entry here.</p>
+        <p className="ontology-page-section-note">Open a term in Terms to read its dictionary entry here.</p>
       </div>
     );
   }

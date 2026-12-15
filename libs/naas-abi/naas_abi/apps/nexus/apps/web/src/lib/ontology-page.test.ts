@@ -216,7 +216,7 @@ describe('the ontology detail', () => {
     ]);
   });
 
-  it('reads its tab off the route: Overview, Types, Network or Details', () => {
+  it('reads its tab off the route: Overview, Terms or Details', () => {
     const base = `browser=dictionary&dashboardFile=${encodeURIComponent(people.path)}`;
     expect(ontologyDetailTab(`${base}&view=overview`)).toBe('overview');
     expect(ontologyDetailTab(`${base}&view=hierarchy`)).toBe('overview');

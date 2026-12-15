@@ -60,7 +60,7 @@ function TermTile({ record, index, visible, onOpen }: { record: TermRecord; inde
 function TermGallery({ groups, visible, onOpen }: { groups: RecordGroup<TermRecord>[]; visible: TermKey[]; onOpen: (record: TermRecord) => void }) {
   let index = 0;
   return <>{groups.map(group => {
-    const grid = <div className="ontology-dashboard-grid" aria-label={group.key === '__all__' ? 'Types' : group.label}>
+    const grid = <div className="ontology-dashboard-grid" aria-label={group.key === '__all__' ? 'Terms' : group.label}>
       {group.records.map(record => <TermTile key={record.key} record={record} index={index++} visible={visible} onOpen={() => onOpen(record)} />)}
     </div>;
     return group.key === '__all__' ? <div key={group.key}>{grid}</div>
@@ -126,15 +126,7 @@ export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, 
   const count = view.type === 'network' ? networkCount : shown.reduce((n, group) => n + group.records.length, 0);
   const visibleGroups = useMemo(() => limitGroups(shown, limit), [shown, limit]);
   const noun = view.type === 'network' ? ['class', 'classes'] : kind === 'restriction' ? ['restriction', 'restrictions'] : ['type', 'types'];
-  const openBuckets = () => {
-    const buckets = api.views.find((item) => item.type === 'network');
-    if (view.type !== 'network') {
-      if (buckets) api.selectView(buckets.id);
-      setZones(true);
-      return;
-    }
-    setZones((on) => !on);
-  };
+  const openBuckets = () => setZones((on) => !on);
 
   return <div className={view.type === 'network' ? 'ontology-page-database is-network' : 'ontology-page-database'}>
     <ViewBar api={api} schema={TERMS_SCHEMA} viewTypes={VIEW_TYPES} records={records} search={search}
@@ -142,8 +134,8 @@ export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, 
       count={count} countLabel={n => `${n} ${n === 1 ? noun[0] : noun[1]}`}
       defaultFilterProperty={kind === 'all' ? 'type' : kind === 'restriction' ? 'property' : 'definition'}
       groupedTypes={[]} drawnTypes={DRAWN_TYPES} iconOnly singleRow flush
-      afterViews={graph && <div className="ml-2 flex shrink-0 items-center gap-1" role="group" aria-label="Graph">
-        <button type="button" className="ontology-quick-filter" aria-pressed={view.type === 'network' && zones} onClick={openBuckets}>Zone</button>
+      afterViews={graph && view.type === 'network' && <div className="ml-2 flex shrink-0 items-center gap-1" role="group" aria-label="Graph">
+        <button type="button" className="ontology-quick-filter" aria-pressed={zones} onClick={openBuckets}>Zone</button>
       </div>} />
     {view.type === 'network' && graph && workspaceId ? (
       <OntologyFileNetwork

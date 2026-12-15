@@ -1,7 +1,7 @@
 /**
  * The Ontology page, Datasets-style (#1719): the workspace's ontologies as a database
  * (Gallery grouped by module, Table, List), and one ontology's detail page with its KPIs
- * and the tabs Types · Details. The Types tab lists the ontology's terms as a
+ * and the tabs Terms · Details. The Terms tab lists the ontology's terms as a
  * database too; the sidebar's type picker decides which type, and the type decides the
  * columns. Pure helpers: the components read and route through them.
  */
@@ -393,7 +393,7 @@ export type TermReturnView = (typeof TERM_RETURN_VIEWS)[number];
 
 export const TERM_RETURN_LABELS: Record<TermReturnView, string> = {
   overview: 'Overview',
-  types: 'Types',
+  types: 'Terms',
   network: 'BFO 7 Buckets',
   details: 'Details',
 };
@@ -470,7 +470,7 @@ export function ontologyMenuRoute(query: string, view: string): URLSearchParams 
 export type TermsKind = 'all' | DictionaryTerm['type'] | 'restriction';
 
 /**
- * The type the Types tab lists: the one picked in the sidebar's "All types" picker, or OWL
+ * The type the Terms tab lists: the one picked in the sidebar's "All types" picker, or OWL
  * Restriction from the breakdown. Several picked show every type's columns over those types.
  */
 export function termsKind(query: string): { kind: TermsKind; kinds: DictionaryTerm['type'][] } {
@@ -512,7 +512,7 @@ function termRecord(term: DictionaryTerm): TermRecord {
   };
 }
 
-/** The rows of the Types tab: the ontology's terms of the picked types, or its restrictions. */
+/** The rows of the Terms tab: the ontology's terms of the picked types, or its restrictions. */
 export function termRecords(
   { kind, kinds }: { kind: TermsKind; kinds: DictionaryTerm['type'][] },
   fileTerms: DictionaryTerm[],
