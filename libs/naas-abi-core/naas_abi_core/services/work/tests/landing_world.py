@@ -522,9 +522,14 @@ def built(world: World, project_id: int, repository: str) -> tuple[int, str, str
     assert world.sandboxes.clones[session_id] == (repository, branch, (MAIN,))
     world.forge.clean(repository, branch)
     head = world.push(repository, branch, FIRST, "Check the password")
-    world.agent_moves(session_id, "review")
-    world.release(session_id)
-    world.wait(lambda: world.status(task.id) == "stopped", "the build to stop")
+    try:
+        world.agent_moves(session_id, "review")
+        world.release(session_id)
+        world.wait(lambda: world.status(task.id) == "stopped", "the build to stop")
+    except BaseException:
+        # The scenario's own clean-up never starts: the branch must not stay.
+        world.forge.clean(repository, branch)
+        raise
     return task.id, branch, head
 
 
