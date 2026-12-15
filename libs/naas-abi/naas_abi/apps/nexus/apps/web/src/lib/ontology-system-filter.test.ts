@@ -22,8 +22,15 @@ test('checkbox changes clear stale drill-down and preserve other sidebar filters
   const next = systemFilterRoute(current, ['alpha', 'beta']);
   assert.deepEqual(next.getAll('systemFilter'), ['alpha', 'beta']);
   assert.deepEqual(next.getAll('dictionaryFile'), ['a', 'b']);
-  for (const key of ['system', 'subsystem', 'process', 'term', 'termType', 'processView']) assert.equal(next.get(key), null);
+  for (const key of ['system', 'subsystem', 'process', 'processView']) assert.equal(next.get(key), null);
+  assert.equal(next.get('view'), 'system');
+  assert.equal(next.get('term'), 'x');
+  assert.equal(next.get('termType'), 'entity');
   assert.equal(next.get('termFilter'), 'entity');
+  const stayed = systemFilterRoute('view=overview&browser=dictionary', []);
+  assert.equal(stayed.get('view'), 'overview');
+  assert.equal(stayed.get('browser'), 'dictionary');
+  assert.equal(stayed.has('system'), false);
   const drill = systemRoute(next.toString(), 'beta', undefined, 'engage');
   assert.deepEqual(drill.getAll('systemFilter'), ['alpha', 'beta']);
   assert.deepEqual(systemRoute(drill.toString()).getAll('systemFilter'), ['alpha', 'beta']);

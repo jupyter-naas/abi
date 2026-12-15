@@ -11,9 +11,15 @@ import {
   ontologyDetailTab,
   ontologyGroups,
   ontologyKpis,
+  ontologyMetadataCoverage,
   ontologyMenuRoute,
   ontologyRecords,
   oldestComputedAt,
+  appliedFilterLabel,
+  appliedOntologyFilters,
+  presentQuickModules,
+  toggleQuickModule,
+  ontologyDetailsEntryRoute,
   ontologyTabRoute,
   termGroups,
   termRecords,
@@ -68,7 +74,10 @@ describe('the ontologies database', () => {
     ]));
     const byName = Object.fromEntries(records.map((r) => [r.name, r]));
     // People: Person, lives in, age, Alice and its owl:Ontology declaration.
-    expect(byName.People).toMatchObject({ module: 'people', source: 'Module', types: 5, imports: ['PlacesOntology', 'bfo'] });
+    expect(byName.People).toMatchObject({
+      module: 'people', source: 'Module', types: 5, classes: 1, properties: 2, individuals: 1,
+      imports: ['PlacesOntology', 'bfo'],
+    });
     // Labels 5/5, definitions 3/5, examples 1/5: the mean of the three.
     expect(byName.People.coverage).toBeCloseTo((1 + 0.6 + 0.2) / 3);
     expect(byName.Places).toMatchObject({ types: 1, imports: [] });
@@ -98,13 +107,45 @@ describe('the ontologies database', () => {
     expect(importName('https://example.org/core/')).toBe('core');
   });
 
-  it('starts on a Gallery, then a Table and a Board whose columns are the modules', () => {
+  it('starts on a Gallery, then a Table', () => {
     const views = ONTOLOGY_VIEWS.defaultViews();
-    expect(views.map((v) => [v.type, v.name])).toEqual([['gallery', 'Gallery'], ['table', 'Table'], ['board', 'Board']]);
+    expect(views.map((v) => [v.type, v.name])).toEqual([['gallery', 'Gallery'], ['table', 'Table']]);
+    expect(views[0].visible).toEqual(['classes', 'properties', 'individuals']);
     expect(views[0].groupBy).toBeNull();
-    expect(views[2].groupBy).toBe('module');
     expect(views[1].visible).toEqual(['module', 'source', 'types', 'coverage', 'imports']);
-    expect(ONTOLOGY_VIEWS.storagePrefix).toMatch(/^nexus\.ontology\.ontologies\.views/);
+    expect(ONTOLOGY_VIEWS.storagePrefix).toBe('nexus.ontology.ontologies.views.v4');
+  });
+
+  it('offers BFO and CCO as a one-click module filter when those modules are listed', () => {
+    expect(presentQuickModules(['people', 'CCO', 'bfo', 'cco'])).toEqual([
+      { key: 'bfo', value: 'bfo' },
+      { key: 'cco', value: 'CCO' },
+    ]);
+    expect(presentQuickModules(['people'])).toEqual([]);
+    const source = { id: 's', property: 'source' as const, operator: 'is' as const, value: 'Module' };
+    const on = toggleQuickModule([source], 'bfo');
+    expect(on).toEqual([source, { id: 'quick-module', property: 'module', operator: 'is', value: 'bfo' }]);
+    expect(toggleQuickModule(on, 'CCO')).toEqual([source, { id: 'quick-module', property: 'module', operator: 'is', value: 'CCO' }]);
+    expect(toggleQuickModule(on, 'bfo')).toEqual([source]);
+  });
+
+  it('names an applied filter and skips one still empty', () => {
+    const moduleFilter = { id: 'quick-module', property: 'module' as const, operator: 'is' as const, value: 'bfo' };
+    const draft = { id: 'd', property: 'source' as const, operator: 'is' as const, value: '  ' };
+    expect(appliedFilterLabel(moduleFilter)).toBe('Module is BFO');
+    expect(appliedOntologyFilters([moduleFilter, draft])).toEqual([moduleFilter]);
+    expect(appliedFilterLabel({ id: 'e', property: 'description', operator: 'is_empty', value: '' })).toBe('Description is empty');
+  });
+
+  it('uses an ontology comment when the file lists no description', () => {
+    const commented: OntologyDeclaration = {
+      id: 'https://example.org/agent', name: 'Agent Ontology', type: 'ontology',
+      description: 'Agents and their roles.', sources: [people],
+    };
+    const [fromComment] = ontologyRecords(buildOntologyDashboard([people], []), [], [commented]);
+    expect(fromComment.description).toBe('Agents and their roles.');
+    const [stated] = ontologyRecords(buildOntologyDashboard([{ ...people, description: 'From dcterms' }], []), [], [commented]);
+    expect(stated.description).toBe('From dcterms');
   });
 
   it('searches, filters and sorts the ontologies; types sort as numbers', () => {
@@ -143,15 +184,40 @@ describe('the ontology detail', () => {
     expect(kpis.breakdown.map((b) => [b.type, b.count])).toEqual([
       ['entity', 1], ['relationship', 1], ['attribute', 1], ['annotation', 0], ['individual', 1], ['restriction', 1],
     ]);
+    expect(kpis.figures.map((figure) => [figure.label, figure.count, figure.labelRatio, figure.definitionRatio, figure.exampleRatio])).toEqual([
+      ['Class', 1, 1, 1, 0],
+      ['Object Property', 1, 1, 0, 0],
+      ['Data Property', 1, 1, 1, 1],
+      ['Annotation Property', 0, null, null, null],
+      ['Restrictions', 1, 0, 0, 0],
+    ]);
     // Places' terms are not counted.
     const placesKpis = ontologyKpis(tiles().find((t) => t.path === places.path)!, TERMS, ONTOLOGIES);
     expect(placesKpis.total).toBe(1);
     expect(placesKpis.breakdown.find((b) => b.type === 'restriction')!.count).toBe(0);
   });
 
-  it('reads its tab off the route: Types, Network or Details', () => {
+  it('builds metadata coverage cards: global average and per-kind shares', () => {
+    const tile = tiles().find((t) => t.path === people.path)!;
+    const kpis = ontologyKpis(tile, TERMS, ONTOLOGIES);
+    const cards = ontologyMetadataCoverage(kpis.figures);
+    expect(cards.map((card) => card.label)).toEqual(['RDFS:label', 'SKOS:definition', 'SKOS:example']);
+    expect(cards.every((card) => card.definition.length > 20)).toBe(true);
+    // Weighted over Class, properties and annotations only; restrictions are excluded.
+    expect(cards.map((card) => card.average)).toEqual([1, 2 / 3, 1 / 3]);
+    expect(cards[1].byKind.map((row) => [row.label, row.ratio])).toEqual([
+      ['Class', 1],
+      ['Object Property', 0],
+      ['Data Property', 1],
+      ['Annotation Property', null],
+    ]);
+  });
+
+  it('reads its tab off the route: Overview, Types, Network or Details', () => {
     const base = `browser=dictionary&dashboardFile=${encodeURIComponent(people.path)}`;
-    expect(ontologyDetailTab(`${base}&view=overview`)).toBe('types');
+    expect(ontologyDetailTab(`${base}&view=overview`)).toBe('overview');
+    expect(ontologyDetailTab(`${base}&view=hierarchy`)).toBe('hierarchy');
+    expect(ontologyDetailTab(`${base}&view=types`)).toBe('types');
     expect(ontologyDetailTab(`${base}&view=network`)).toBe('network');
     expect(ontologyDetailTab(`${base}&view=classes&term=x&termType=entity`)).toBe('details');
     expect(ontologyDetailTab(`${base}&view=details`)).toBe('details');
@@ -169,13 +235,19 @@ describe('the ontology detail', () => {
     expect(details.get('term')).toBe(person.id);
     // No term open: the ontology's own details.
     expect(ontologyTabRoute(base, 'details').get('view')).toBe('details');
+    const ontologyDetails = ontologyDetailsEntryRoute(base, ONTOLOGIES[0].id);
+    expect(ontologyDetails.get('view')).toBe('details');
+    expect(ontologyDetails.get('term')).toBe(ONTOLOGIES[0].id);
+    expect(ontologyDetails.get('termType')).toBe('ontology');
     const types = ontologyTabRoute(details.toString(), 'types');
-    expect(types.get('view')).toBe('overview');
+    expect(types.get('view')).toBe('types');
     expect(types.get('dashboardFile')).toBe(people.path);
     expect(types.getAll('termFilter')).toEqual(['entity']);
+    expect(ontologyTabRoute(base, 'overview').get('view')).toBe('overview');
+    expect(ontologyTabRoute(base, 'hierarchy').get('view')).toBe('hierarchy');
   });
 
-  it('View › Dashboard opens the Types tab of the open ontology, else the ontologies', () => {
+  it('View › Dashboard opens the Overview of the open ontology, else the ontologies', () => {
     const open = `browser=dictionary&dashboardFile=${encodeURIComponent(people.path)}&dictionaryFile=${encodeURIComponent(people.path)}&view=network`;
     const inside = ontologyMenuRoute(open, 'overview');
     expect(inside.get('view')).toBe('overview');
@@ -183,8 +255,9 @@ describe('the ontology detail', () => {
     const landing = ontologyMenuRoute('browser=dictionary&view=network', 'overview');
     expect(landing.get('view')).toBe('overview');
     expect(landing.has('dashboardFile')).toBe(false);
-    expect(ontologyMenuRoute(open, 'network').get('dashboardFile')).toBe(people.path);
-    expect(ontologyDetailTab(ontologyMenuRoute(open, 'details').toString())).toBe('details');
+    expect(ontologyMenuRoute(open, 'network').has('dashboardFile')).toBe(false);
+    expect(ontologyMenuRoute(open, 'network').get('view')).toBe('network');
+    expect(ontologyMenuRoute(open, 'details').has('dashboardFile')).toBe(false);
     // Without an ontology open, Details is the dictionary's type view, as before.
     expect(ontologyMenuRoute('browser=dictionary&view=overview', 'details').get('view')).toBe('classes');
   });

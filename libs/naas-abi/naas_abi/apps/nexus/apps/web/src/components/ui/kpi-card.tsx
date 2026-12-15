@@ -19,20 +19,20 @@ export function KpiCard({ label, value, hint, icon: Icon, trend, className }: Kp
   return (
     <div
       className={cn(
-        'border border-border/60 bg-card p-5 transition-colors',
+        'min-w-0 border border-border/60 bg-card p-5 transition-colors',
         'hover:border-workspace-accent/40',
         className,
       )}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex-1 min-w-0">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          <p className="kpi-card-label truncate text-xs font-medium uppercase tracking-wide text-muted-foreground" title={label}>
             {label}
           </p>
           <p className="mt-2 text-3xl font-semibold tracking-tight text-foreground">
             {value}
           </p>
-          {hint && <p className="mt-1.5 text-xs text-muted-foreground truncate">{hint}</p>}
+          {hint && <p className="kpi-card-hint mt-1.5 text-xs text-muted-foreground truncate">{hint}</p>}
           {trend && (
             <p
               className={cn(

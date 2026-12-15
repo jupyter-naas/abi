@@ -5,7 +5,7 @@
 .ontology-system-tree-row { display:flex; align-items:center; min-width:0; min-height:28px; border-radius:var(--org-border-radius,4px); }
 .ontology-system-tree-row[data-selected] { background:color-mix(in srgb,var(--workspace-accent,var(--color-primary)) 10%,transparent); color:var(--workspace-accent,var(--color-primary)); }
 .ontology-system-tree-disclosure, .ontology-system-tree-spacer { display:flex; align-items:center; justify-content:center; width:16px; min-height:28px; flex-shrink:0; }
-.ontology-system-tree-term { display:flex; align-items:center; flex:1; min-width:0; text-align:left; padding:3px 2px; }
+.ontology-system-tree-term { display:flex; align-items:center; justify-content:flex-start; gap:6px; flex:1; min-width:0; text-align:left; padding:3px 2px; }
 .ontology-system-tree-term span { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ontology-system-tree-open { display:flex; padding:5px; color:var(--muted-foreground-hex); opacity:0; }
 .ontology-system-tree-row:hover .ontology-system-tree-open, .ontology-system-tree-row:focus-within .ontology-system-tree-open { opacity:1; }

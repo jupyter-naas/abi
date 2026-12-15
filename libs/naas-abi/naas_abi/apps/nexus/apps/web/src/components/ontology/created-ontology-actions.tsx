@@ -27,6 +27,14 @@ export function attachmentName(header: string | null, fallback: string): string 
   return plain ? plain[1] : fallback;
 }
 
+/** Writes the workspace ontology Turtle to the workspace drive root (#1718). */
+export async function saveOntologyToDrive(path: string): Promise<string> {
+  const res = await authFetch(`${getApiUrl()}/api/ontology/ontologies/drive${ontologyApiQuery({ ontology_path: path })}`, { method: 'POST' });
+  if (!res.ok) throw await failure(res, 'Could not save to the drive');
+  const saved = (await res.json()) as { name: string };
+  return saved.name;
+}
+
 export function CreatedOntologyActions({ path, name }: { path: string; name: string }) {
   const [busy, setBusy] = useState<'drive' | 'download' | null>(null);
   const fallback = `${path.split('/').pop() || name}.ttl`;
@@ -34,10 +42,8 @@ export function CreatedOntologyActions({ path, name }: { path: string; name: str
   const saveToDrive = async () => {
     setBusy('drive');
     try {
-      const res = await authFetch(`${getApiUrl()}/api/ontology/ontologies/drive${ontologyApiQuery({ ontology_path: path })}`, { method: 'POST' });
-      if (!res.ok) throw await failure(res, 'Could not save to the drive');
-      const saved = (await res.json()) as { name: string };
-      toast.success('Saved to drive', saved.name);
+      const fileName = await saveOntologyToDrive(path);
+      toast.success('Saved to drive', fileName);
     } catch (error) {
       toast.error('Could not save to the drive', error instanceof Error ? error.message : undefined);
     } finally {

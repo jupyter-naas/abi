@@ -8,20 +8,19 @@
  */
 import { useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { BookOpen, Boxes, Link2, Loader2, Plus, Shapes } from 'lucide-react';
+import { Loader2, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { PageHeader } from '@/components/ui/page-header';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useOntologyStore } from '@/stores/ontology';
 import { useOntologyDictionaryStore } from '@/stores/ontology-dictionary';
-import { DASHBOARD_KINDS, buildOntologyDashboard, dashboardOntologies, dashboardRestrictions, dashboardRoute, isPseudoKind } from '@/lib/ontology-dashboard';
+import { buildOntologyDashboard, dashboardOntologies, dashboardRestrictions, dashboardRoute, isPseudoKind } from '@/lib/ontology-dashboard';
 import { systemOntologyPaths } from '@/lib/ontology-system-filter';
 import { dictionaryFiles } from '@/lib/ontology-file-filter';
 import { dictionaryFilters, ontologyBrowser } from '@/lib/ontology-navigation';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
-import { oldestComputedAt, ontologiesBadge, ontologiesKpis, ontologyRecords, type OntologyRecord } from '@/lib/ontology-page';
-import { computedNote } from '@/lib/computed-at';
+import { ontologiesBadge, ontologiesKpis, ontologyRecords, type OntologyRecord } from '@/lib/ontology-page';
 import { OntologiesDatabase } from './ontologies-database';
 import { OntologyDetailPage } from './ontology-detail-page';
 import { useOntologyInventory } from './use-ontology-inventory';
@@ -30,6 +29,14 @@ import './ontology-page.css';
 
 const EMPTY_TERMS: DictionaryTerm[] = [];
 const number = (value: number) => value.toLocaleString();
+
+/** The OWL name under a figure; the reference's definition shows while the pointer is on it. */
+function KpiDefinition({ term, definition }: { term: string; definition: string }) {
+  return <span className="ontology-kpi-def" tabIndex={0}>
+    {term}
+    <span className="ontology-kpi-def-long" role="tooltip">{definition}</span>
+  </span>;
+}
 
 export function OntologyOverview({ onNewOntology }: {
   /** Given, "New ontology" shows at the top right (S4, #1718); hidden until then. */
@@ -60,12 +67,10 @@ export function OntologyOverview({ onNewOntology }: {
   const kinds = dictionaryFilters(query);
   const dashboardType = params.get('dashboardType');
   const kind = dashboardType && isPseudoKind(dashboardType) ? dashboardType : !kinds.length ? 'all' : kinds.length === 1 ? kinds[0] : 'multiple';
-  const kindLabel = DASHBOARD_KINDS.find(item => item.type === kind)?.label;
   const countOf = (record: OntologyRecord) => kind === 'ontology' ? dashboardOntologies(ontologies, [record.path]).length
     : kind === 'restriction' ? restrictionCounts.get(record.path) || 0
     : kind === 'all' ? record.tile.terms.length : record.tile.terms.filter(term => kinds.includes(term.type)).length;
   const shown = kind === 'all' ? records : records.filter(record => record.failed || countOf(record) > 0);
-  const countLabel = (record: OntologyRecord) => `${number(countOf(record))} ${kind === 'all' || kind === 'multiple' ? 'types' : kindLabel?.toLowerCase()}`;
 
   const filePath = params.get('dashboardFile');
   const reload = () => { reloadInventory(); if (workspaceId) void dictionary.load(workspaceId, revision, true); };
@@ -84,9 +89,6 @@ export function OntologyOverview({ onNewOntology }: {
     return <OntologyDetailPage workspaceId={workspaceId} tile={tile} record={records.find(item => item.path === filePath)} meta={inventory.meta.get(filePath)}
       terms={workspaceTerms} ontologies={ontologies} onReload={reload} />;
   }
-  // The server's counts of the listed ontologies (the read model, #1737): how old the oldest is.
-  const computedAt = oldestComputedAt(shown);
-  const computed = computedNote(computedAt);
   const kpis = ontologiesKpis(shown);
   const open = (record: OntologyRecord) => router.push(`?${dashboardRoute(query, record.path)}`, { scroll: false });
   return <div className="ontology-page">
@@ -96,13 +98,12 @@ export function OntologyOverview({ onNewOntology }: {
         actions={onNewOntology ? <Button size="sm" onClick={onNewOntology}><Plus size={14} aria-hidden="true" />New ontology</Button> : undefined} />
       {notice}
       {shown.length > 0 && <div className="ontology-overview-kpis" role="group" aria-label="Ontology figures" data-testid="ontologies-kpis">
-        <KpiCard label="Ontologies" value={number(kpis.ontologies)} icon={BookOpen} hint={`${number(kpis.modules)} ${kpis.modules === 1 ? 'module' : 'modules'}`} />
-        <KpiCard label="Classes" value={number(kpis.classes)} icon={Shapes}
-          hint={computed ? <span data-testid="ontologies-computed-at" title={computedAt ?? undefined}>{computed}</span> : 'Declared in the ontologies listed'} />
-        <KpiCard label="Properties" value={number(kpis.properties)} icon={Link2} hint="Object, data and annotation" />
-        <KpiCard label="Individuals" value={number(kpis.individuals)} icon={Boxes} hint="Named instances" />
+        <KpiCard className="ontology-kpi-card" label="Ontologies" value={number(kpis.ontologies)} hint={<KpiDefinition term="OWL:Ontologies" definition="Information in OWL is gathered into ontologies, which can then be stored as documents in the World Wide Web. An OWL document consists of optional ontology headers plus any number of class axioms, property axioms, and facts about individuals." />} />
+        <KpiCard className="ontology-kpi-card" label="Classes" value={number(kpis.classes)} hint={<KpiDefinition term="OWL:Classes" definition="Classes provide an abstraction mechanism for grouping resources with similar characteristics. Every OWL class is associated with a set of individuals, called the class extension. The individuals in the class extension are called the instances of the class." />} />
+        <KpiCard className="ontology-kpi-card" label="Properties" value={number(kpis.properties)} hint={<KpiDefinition term="OWL:Properties" definition="Object properties link individuals to individuals. Datatype properties link individuals to data values. OWL also has annotation properties, which annotate classes, properties, individuals and ontology headers." />} />
+        <KpiCard className="ontology-kpi-card" label="Individuals" value={number(kpis.individuals)} hint={<KpiDefinition term="OWL:Individuals" definition="The individuals in the class extension are called the instances of the class. Individuals are defined with individual axioms (also called facts): class membership, property values, and identity." />} />
       </div>}
-      <OntologiesDatabase workspaceId={workspaceId} records={shown} total={tiles.length} countLabel={countLabel} onOpen={open}
+      <OntologiesDatabase workspaceId={workspaceId} records={shown} total={tiles.length} onOpen={open}
         emptyHint="No ontology is offered to this workspace yet: an administrator gives them in Settings › Ontologies." />
     </main>
   </div>;

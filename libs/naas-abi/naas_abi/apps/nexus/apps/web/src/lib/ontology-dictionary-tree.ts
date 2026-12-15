@@ -98,6 +98,33 @@ export function filterDictionaryTree(nodes: DictionaryNode[], query: string): Di
   });
 }
 
-export function dictionaryKindLabel(kind: DictionaryTerm['type']): string {
-  return { entity: 'Class', relationship: 'Object Property', attribute: 'Data Property', annotation: 'Annotation', individual: 'Individual' }[kind];
+export function dictionaryKindLabel(kind: DictionaryTerm['type'] | 'ontology'): string {
+  return { entity: 'Class', relationship: 'Object Property', attribute: 'Data Property', annotation: 'Annotation', individual: 'Individual', ontology: 'Ontology' }[kind];
+}
+
+export const DICTIONARY_TERM_KIND_ORDER: DictionaryTerm['type'][] = [
+  'entity', 'relationship', 'attribute', 'annotation', 'individual',
+];
+
+const KIND_GROUP_LABELS: Record<DictionaryTerm['type'], string> = {
+  entity: 'Classes',
+  relationship: 'Object Properties',
+  attribute: 'Data Properties',
+  annotation: 'Annotation Properties',
+  individual: 'Individuals',
+};
+
+export type DictionaryKindGroup = { kind: DictionaryTerm['type']; label: string; terms: DictionaryTerm[] };
+
+/** Sidebar Types layout: OWL kinds in product order, terms A–Z inside each group. */
+export function groupDictionaryTermsByKind(terms: DictionaryTerm[]): DictionaryKindGroup[] {
+  const buckets = new Map<DictionaryTerm['type'], DictionaryTerm[]>();
+  for (const kind of DICTIONARY_TERM_KIND_ORDER) buckets.set(kind, []);
+  for (const term of terms) buckets.get(term.type)?.push(term);
+  const sort = (list: DictionaryTerm[]) => list.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  return DICTIONARY_TERM_KIND_ORDER.map((kind) => ({
+    kind,
+    label: KIND_GROUP_LABELS[kind],
+    terms: sort(buckets.get(kind) || []),
+  })).filter((group) => group.terms.length > 0);
 }

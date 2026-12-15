@@ -1,5 +1,7 @@
 import type { DictionaryTerm } from './ontology-dictionary-tree';
 import { featureReturnPath } from '@/lib/feature-return-path';
+import { dictionaryFilesRoute } from './ontology-file-filter';
+import { systemFilterRoute } from './ontology-system-filter';
 
 export const termViews = {
   entity: 'classes', relationship: 'relations', attribute: 'attributes',
@@ -59,7 +61,7 @@ export function viewRoute(current: string, view: string) {
   if (view === 'system') return systemRoute(current);
   const params = new URLSearchParams(current);
   const filters = dictionaryFilters(current);
-  const canvasView = ['details', 'network', 'overview'].includes(view);
+  const canvasView = ['details', 'network', 'overview', 'hierarchy'].includes(view);
   if (view === 'details') {
     const selectedKind = params.get('termType');
     const selectedView = selectedKind && Object.prototype.hasOwnProperty.call(termViews, selectedKind) ? termViews[selectedKind as DictionaryTerm['type']] : undefined;
@@ -123,4 +125,10 @@ export function systemRoute(current: string, systemId?: string, subsystemId?: st
   if (subsystemId) params.set('subsystem', subsystemId);
   if (processId) params.set('process', processId);
   return params;
+}
+
+/** Systems, ontology files and OWL type filters on the dictionary sidebar. */
+export function clearDictionarySidebarFilters(query: string): URLSearchParams {
+  const files = dictionaryFilesRoute(systemFilterRoute(query, []).toString(), []);
+  return dictionaryFiltersRoute(files.toString(), []);
 }

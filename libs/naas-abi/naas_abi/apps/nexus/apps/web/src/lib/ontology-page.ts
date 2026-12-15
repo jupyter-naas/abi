@@ -5,11 +5,12 @@
  * database too; the sidebar's type picker decides which type, and the type decides the
  * columns. Pure helpers: the components read and route through them.
  */
-import { createSchema, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
+import { createSchema, FILTER_OPERATOR_LABELS, operatorNeedsValue, type Filter, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
 import type { DatabaseViewsOptions } from '@/components/database-view/use-database-views';
 import { BFO_BUCKET_BY_URI } from './bfo-buckets';
 import {
   DASHBOARD_KINDS,
+  DASHBOARD_METADATA,
   dashboardCoverage,
   dashboardOntologies,
   dashboardRestrictions,
@@ -63,6 +64,10 @@ export interface OntologyRecord {
   description: string;
   /** Unique types it declares, its owl:Ontology included (the detail's "Unique types"). */
   types: number;
+  /** Classes, object/data/annotation properties and individuals it declares. */
+  classes: number;
+  properties: number;
+  individuals: number;
   /** The mean of its label, definition and example coverage; null without types. */
   coverage: number | null;
   imports: string[];
@@ -82,13 +87,15 @@ export function ontologyRecords(
     const info = meta.get(tile.path);
     const counted = info?.stats ?? null;
     const local = counted ? null : localCounts(tile, ontologies);
+    const kinds = kindCounts(tile.terms);
     return {
       path: tile.path,
       name: tile.name,
       module: tile.moduleName,
       source: info?.source === 'workspace' ? 'Workspace' : 'Module',
-      description: tile.description || '',
+      description: tile.description || ontologies.find(item => item.description && item.sources?.some(source => source.path === tile.path))?.description || '',
       types: counted ? counted.types : local!.types,
+      ...kinds,
       coverage: counted ? counted.coverage : local!.coverage,
       imports: (info?.imports || []).map(importName),
       failed: tile.failed,
@@ -96,6 +103,19 @@ export function ontologyRecords(
       computedAt: counted?.computedAt ?? null,
     };
   });
+}
+
+/** Classes, properties and individuals declared in one file (the gallery card's figures). */
+function kindCounts(terms: DictionaryTerm[]) {
+  let classes = 0;
+  let properties = 0;
+  let individuals = 0;
+  for (const term of terms) {
+    if (term.type === 'entity') classes += 1;
+    else if (term.type === 'relationship' || term.type === 'attribute' || term.type === 'annotation') properties += 1;
+    else if (term.type === 'individual') individuals += 1;
+  }
+  return { classes, properties, individuals };
 }
 
 /** Types and coverage of one file from the dictionary, when the server has not counted it. */
@@ -116,8 +136,8 @@ export function oldestComputedAt(records: Array<{ computedAt: string | null }>):
   return records.map((record) => record.computedAt!).sort()[0];
 }
 
-export type OntologyKey = 'name' | 'module' | 'source' | 'description' | 'types' | 'coverage' | 'imports';
-export type OntologyViewType = 'gallery' | 'table' | 'board';
+export type OntologyKey = 'name' | 'module' | 'source' | 'description' | 'types' | 'classes' | 'properties' | 'individuals' | 'coverage' | 'imports';
+export type OntologyViewType = 'gallery' | 'table';
 
 const ONTOLOGY_PROPERTIES: PropertyDef<OntologyRecord, OntologyKey>[] = [
   { key: 'name', label: 'Ontology', type: 'title', values: (r) => [r.name] },
@@ -125,6 +145,9 @@ const ONTOLOGY_PROPERTIES: PropertyDef<OntologyRecord, OntologyKey>[] = [
   { key: 'source', label: 'Source', type: 'select', values: (r) => [r.source], options: ['Module', 'Workspace'] },
   { key: 'description', label: 'Description', type: 'text', values: (r) => one(r.description) },
   { key: 'types', label: 'Types', type: 'text', values: (r) => [r.types.toLocaleString()], sortValue: (r) => numberKey(r.types) },
+  { key: 'classes', label: 'Classes', type: 'text', values: (r) => [r.classes.toLocaleString()], sortValue: (r) => numberKey(r.classes) },
+  { key: 'properties', label: 'Properties', type: 'text', values: (r) => [r.properties.toLocaleString()], sortValue: (r) => numberKey(r.properties) },
+  { key: 'individuals', label: 'Individuals', type: 'text', values: (r) => [r.individuals.toLocaleString()], sortValue: (r) => numberKey(r.individuals) },
   {
     key: 'coverage', label: 'Coverage', type: 'text',
     values: (r) => one(percent(r.coverage)), sortValue: (r) => numberKey(r.coverage),
@@ -134,27 +157,63 @@ const ONTOLOGY_PROPERTIES: PropertyDef<OntologyRecord, OntologyKey>[] = [
 
 export const ONTOLOGIES_SCHEMA = createSchema<OntologyRecord, OntologyKey>(ONTOLOGY_PROPERTIES);
 
-const VIEW_TYPE_LABELS: Record<OntologyViewType, string> = { gallery: 'Gallery', table: 'Table', board: 'Board' };
+/** Upper-ontology modules that get a one-click filter beside the views, when the list has them. */
+const QUICK_MODULES = ['bfo', 'cco'] as const;
+export type QuickModule = (typeof QUICK_MODULES)[number];
+
+/** BFO and CCO, in that order, using the module name the list actually stores. */
+export function presentQuickModules(modules: Iterable<string>): { key: QuickModule; value: string }[] {
+  const found = new Map<string, string>();
+  for (const name of modules) {
+    const key = name.trim().toLowerCase();
+    if ((key === 'bfo' || key === 'cco') && !found.has(key)) found.set(key, name);
+  }
+  return QUICK_MODULES.filter((key) => found.has(key)).map((key) => ({ key, value: found.get(key)! }));
+}
+
+/** The module filter the quick button applies: on again clears it, and it replaces any other module filter. */
+export function toggleQuickModule(filters: Filter<OntologyKey>[], value: string): Filter<OntologyKey>[] {
+  const needle = value.trim().toLowerCase();
+  const on = filters.some((filter) => filter.property === 'module' && filter.operator === 'is' && filter.value.trim().toLowerCase() === needle);
+  const rest = filters.filter((filter) => filter.property !== 'module');
+  return on ? rest : [...rest, { id: 'quick-module', property: 'module', operator: 'is', value }];
+}
+
+/** Filters that actually narrow the list. A row still being filled in the menu is left out. */
+export function appliedOntologyFilters(filters: Filter<OntologyKey>[]): Filter<OntologyKey>[] {
+  return filters.filter((filter) => filter.property in ONTOLOGIES_SCHEMA.propertyByKey && (!operatorNeedsValue(filter.operator) || filter.value.trim() !== ''));
+}
+
+/** "Module is BFO". BFO and CCO keep the name the quick button shows. */
+export function appliedFilterLabel(filter: Filter<OntologyKey>): string {
+  const property = ONTOLOGIES_SCHEMA.propertyByKey[filter.property].label;
+  const operator = FILTER_OPERATOR_LABELS[filter.operator];
+  if (!operatorNeedsValue(filter.operator)) return `${property} ${operator}`;
+  const raw = filter.value.trim();
+  const value = filter.property === 'module' && (raw.toLowerCase() === 'bfo' || raw.toLowerCase() === 'cco') ? raw.toUpperCase() : raw;
+  return `${property} ${operator} ${value}`;
+}
+
+const VIEW_TYPE_LABELS: Record<OntologyViewType, string> = { gallery: 'Gallery', table: 'Table' };
+
+const CARD_FIGURES: OntologyKey[] = ['classes', 'properties', 'individuals'];
 
 const ONTOLOGY_VISIBLE: Record<OntologyViewType, OntologyKey[]> = {
-  // A card: the module and source as badges, then the figures.
-  gallery: ['module', 'source', 'types', 'coverage'],
+  // A card: its description, then classes, properties and individuals.
+  gallery: [...CARD_FIGURES],
   table: ['module', 'source', 'types', 'coverage', 'imports'],
-  // The module is the column.
-  board: ['source', 'types', 'coverage'],
 };
 
 export const ONTOLOGY_VIEWS: DatabaseViewsOptions<OntologyKey, OntologyViewType> = {
-  // v2: Board replaced List (#1714): views saved before are not read back.
-  storagePrefix: 'nexus.ontology.ontologies.views.v2',
+  // v4: Board is not a view of this page (#1714). Older saves are not read back.
+  storagePrefix: 'nexus.ontology.ontologies.views.v4',
   viewTypeLabels: VIEW_TYPE_LABELS,
   propertyKeys: ONTOLOGY_PROPERTIES.map((p) => p.key),
   titleKey: 'name',
-  // The Board's columns are the modules.
   createView: (type, name) => ({
-    name, type, visible: [...ONTOLOGY_VISIBLE[type]], filters: [], sort: null, groupBy: type === 'board' ? 'module' : null,
+    name, type, visible: [...ONTOLOGY_VISIBLE[type]], filters: [], sort: null, groupBy: null,
   }),
-  defaultViews: () => (['gallery', 'table', 'board'] as const).map((type) => ONTOLOGY_VIEWS.createView(type, VIEW_TYPE_LABELS[type])),
+  defaultViews: () => (['gallery', 'table'] as const).map((type) => ONTOLOGY_VIEWS.createView(type, VIEW_TYPE_LABELS[type])),
 };
 
 /** The figures over the ontologies the page lists (after the sidebar's filters): how many and
@@ -190,6 +249,31 @@ export function ontologyGroups(records: OntologyRecord[], view: ViewConfig<Ontol
 
 export type OntologyBreakdown = { type: (typeof DASHBOARD_KINDS)[number]['type']; label: string; symbol: string; color: string; count: number };
 
+/** The five figures of one ontology, in the order the detail page shows them. */
+const KIND_FIGURES = [
+  { type: 'entity', label: 'Class' },
+  { type: 'relationship', label: 'Object Property' },
+  { type: 'attribute', label: 'Data Property' },
+  { type: 'annotation', label: 'Annotation Property' },
+  { type: 'restriction', label: 'Restrictions' },
+] as const;
+
+export type OntologyKindFigure = {
+  type: (typeof KIND_FIGURES)[number]['type'];
+  label: string;
+  count: number;
+  /** Share of this kind carrying the literal in this file; null when the kind is empty. */
+  labelRatio: number | null;
+  definitionRatio: number | null;
+  exampleRatio: number | null;
+};
+
+/** How many of `terms` carry that literal in this file. Empty kinds have no share. */
+function annotationShare(terms: DictionaryTerm[], path: string, key: 'label' | 'definition' | 'example') {
+  if (!terms.length) return null;
+  return terms.filter((term) => term.metadata?.[key]?.includes(path)).length / terms.length;
+}
+
 /** One ontology's KPIs: unique types, label/definition/example coverage, and its types by kind. */
 export function ontologyKpis(tile: DashboardTile, terms: DictionaryTerm[], ontologies: OntologyDeclaration[]) {
   const paths = [tile.path];
@@ -201,21 +285,93 @@ export function ontologyKpis(tile: DashboardTile, terms: DictionaryTerm[], ontol
     type: kind.type, label: kind.label, symbol: kind.symbol, color: kind.color,
     count: kind.type === 'restriction' ? restrictions.length : tile.terms.filter((term) => term.type === kind.type).length,
   }));
-  return { total: coverage.total, metrics: coverage.metrics, breakdown, restrictions };
+  const ofKind = (type: OntologyKindFigure['type']) => tile.terms.filter((term) => term.type === type);
+  const figures: OntologyKindFigure[] = KIND_FIGURES.map((kind) => {
+    const members = kind.type === 'restriction' ? [] : ofKind(kind.type);
+    const count = kind.type === 'restriction' ? restrictions.length : members.length;
+    // A restriction is a statement, not a named term, so none of these literals apply.
+    const ratio = (key: 'label' | 'definition' | 'example') => members.length ? annotationShare(members, tile.path, key) : count ? 0 : null;
+    return {
+      type: kind.type, label: kind.label, count,
+      labelRatio: ratio('label'), definitionRatio: ratio('definition'), exampleRatio: ratio('example'),
+    };
+  });
+  return { total: coverage.total, metrics: coverage.metrics, breakdown, figures, restrictions };
 }
 
-export type OntologyTab = 'types' | 'network' | 'details';
+/** Labels on the detail page's metadata coverage visuals. */
+export const ONTOLOGY_METADATA_LABELS = {
+  label: 'RDFS:label',
+  definition: 'SKOS:definition',
+  example: 'SKOS:example',
+} as const;
+
+/** Shown on hover over each metadata coverage card title. */
+export const ONTOLOGY_METADATA_DEFINITIONS = {
+  label: 'rdfs:label provides a human-readable name for a resource (class, property, individual, or ontology).',
+  definition: 'skos:definition states the meaning of a concept, in prose or another literal.',
+  example: 'skos:example gives an example of how a concept is used or instantiated.',
+} as const;
+
+const FIGURE_METADATA_RATIO = {
+  label: 'labelRatio',
+  definition: 'definitionRatio',
+  example: 'exampleRatio',
+} as const satisfies Record<(typeof DASHBOARD_METADATA)[number]['key'], keyof OntologyKindFigure>;
+
+export type OntologyMetadataCoverageCard = {
+  key: (typeof DASHBOARD_METADATA)[number]['key'];
+  label: string;
+  definition: string;
+  average: number | null;
+  byKind: Array<{ label: string; ratio: number | null }>;
+};
+
+/** Weighted mean over kinds that declare terms; restrictions carry no literals and are omitted. */
+function metadataCoverageAverage(figures: OntologyKindFigure[], key: (typeof DASHBOARD_METADATA)[number]['key']) {
+  const ratioKey = FIGURE_METADATA_RATIO[key];
+  let total = 0;
+  let weighted = 0;
+  for (const figure of figures) {
+    if (!figure.count) continue;
+    const ratio = figure[ratioKey];
+    if (ratio === null) continue;
+    total += figure.count;
+    weighted += ratio * figure.count;
+  }
+  return total ? weighted / total : null;
+}
+
+/** Global average and per-kind shares for the three metadata visuals under the KPIs. */
+export function ontologyMetadataCoverage(figures: OntologyKindFigure[]): OntologyMetadataCoverageCard[] {
+  const kinds = figures.filter((figure) => figure.type !== 'restriction');
+  return DASHBOARD_METADATA.map((field) => ({
+    key: field.key,
+    label: ONTOLOGY_METADATA_LABELS[field.key],
+    definition: ONTOLOGY_METADATA_DEFINITIONS[field.key],
+    average: metadataCoverageAverage(kinds, field.key),
+    byKind: kinds.map((figure) => ({
+      label: figure.label,
+      ratio: figure[FIGURE_METADATA_RATIO[field.key]],
+    })),
+  }));
+}
+
+export type OntologyTab = 'overview' | 'hierarchy' | 'types' | 'network' | 'details';
 
 /**
- * The open ontology's tab: Network; Details (the ontology's own, or the open term's entry);
- * else Types. A type view without a term (the sidebar's type picker) lists the types.
+ * The open ontology's tab: Overview by default; Network; Details (its own, or the open
+ * term's entry); Types when the route asks for the type list. A type view without a term
+ * (the sidebar's type picker) lists the types.
  */
 export function ontologyDetailTab(query: string): OntologyTab {
   const params = new URLSearchParams(query);
   const view = params.get('view') || 'overview';
   if (view === 'network') return 'network';
   if (view === 'details' || (kindForView(view) && params.get('term'))) return 'details';
-  return 'types';
+  if (view === 'hierarchy') return 'hierarchy';
+  if (view === 'types' || kindForView(view)) return 'types';
+  return 'overview';
 }
 
 /** A tab of the open ontology: the ontology stays open, and the sidebar's filters too. */
@@ -228,20 +384,33 @@ export function ontologyTabRoute(query: string, tab: OntologyTab): URLSearchPara
     params.set('view', 'details');
     return params;
   }
-  params.set('view', 'overview');
+  const view: Record<'overview' | 'hierarchy' | 'types', string> = { overview: 'overview', hierarchy: 'hierarchy', types: 'types' };
+  params.set('view', view[tab as keyof typeof view] ?? 'overview');
   params.delete('term');
   params.delete('termType');
   return params;
 }
 
+/** Details of the open ontology file: same dictionary entry as any other term. */
+export function ontologyDetailsEntryRoute(query: string, declarationId: string): URLSearchParams {
+  const params = ontologyTabRoute(query, 'details');
+  params.set('term', declarationId);
+  params.set('termType', 'ontology');
+  return params;
+}
+
 /**
- * View menu: with an ontology open, Dashboard, Network and Details open its tabs; without
- * one, Dashboard is the ontologies and the others as before.
+ * View menu: with an ontology open, Dashboard keeps its Overview page; other views leave
+ * the detail page and use the dictionary canvas. Without an open file, unchanged.
  */
 export function ontologyMenuRoute(query: string, view: string): URLSearchParams {
   const open = !!new URLSearchParams(query).get('dashboardFile');
-  if (view === 'overview') return open ? ontologyTabRoute(query, 'types') : dashboardRoute(query);
-  if (open && (view === 'network' || view === 'details')) return ontologyTabRoute(query, view);
+  if (view === 'overview') return open ? ontologyTabRoute(query, 'overview') : dashboardRoute(query);
+  if (open) {
+    const params = viewRoute(query, view);
+    params.delete('dashboardFile');
+    return params;
+  }
   return viewRoute(query, view);
 }
 

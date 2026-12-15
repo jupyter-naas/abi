@@ -11,7 +11,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { buildOntologyDashboard } from '@/lib/ontology-dashboard';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
 import { ontologyRecords, termRecords } from '@/lib/ontology-page';
-import { OntologiesDatabase } from './ontologies-database';
+import { OntologiesDatabase, OntologyFilterStrip } from './ontologies-database';
 import { OntologyTermsDatabase } from './ontology-terms-database';
 
 const people = { path: '/m/people/PeopleOntology.ttl', name: 'People', moduleName: 'people' };
@@ -25,15 +25,55 @@ const person: DictionaryTerm = { id: 'https://example.org/Person', name: 'Person
 describe('the ontologies database', () => {
   const records = ontologyRecords(buildOntologyDashboard([people, places], [person, livesIn]), [person, livesIn], []);
   const html = renderToStaticMarkup(createElement(OntologiesDatabase, {
-    workspaceId: null, records, total: 2, countLabel: (r) => `${r.types} types`, onOpen: () => {},
+    workspaceId: null, records, total: 2, onOpen: () => {},
   }));
 
-  it('opens on the Gallery: one data card per ontology', () => {
+  it('opens on the Gallery: logo, title, description and the three figures', () => {
     expect(html).toContain('class="data-card');
     expect(html).toContain(`data-ontology="${people.path}"`);
     expect(html).toContain(`aria-label="Open ${people.name}"`);
-    expect(html).toContain('2 types');
+    expect(html).toContain('ontology-card-description');
+    expect(html).toContain('>Classes<');
+    expect(html).toContain('>Properties<');
+    expect(html).toContain('>Individuals<');
+    expect(html).not.toContain('>Types<');
+    expect(html).not.toContain('>Coverage<');
+    expect(html).not.toContain('>Board<');
+    expect(html).not.toContain('>BFO<');
+    expect(html).not.toContain('>CCO<');
+    expect(html).not.toContain('Applied filters');
     expect(html).toContain('2 ontologies');
+  });
+
+  it('puts BFO and CCO beside the views when those modules are listed', () => {
+    const bfo = { path: '/m/bfo/bfo-core.ttl', name: 'BFO', moduleName: 'bfo' };
+    const cco = { path: '/m/cco/AgentOntology.ttl', name: 'Agent Ontology', moduleName: 'cco' };
+    const html = renderToStaticMarkup(createElement(OntologiesDatabase, {
+      workspaceId: null, total: 2, onOpen: () => {},
+      records: ontologyRecords(buildOntologyDashboard([bfo, cco], []), [], []),
+    }));
+    expect(html).toContain('aria-label="Filter by module"');
+    expect(html).toContain('ontology-quick-filter');
+    expect(html).toContain('>BFO<');
+    expect(html).toContain('>CCO<');
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'ontology-page.css'), 'utf8');
+    const quick = css.slice(css.indexOf('.ontology-quick-filter {'), css.indexOf('.ontology-overview-kpis'));
+    expect(quick).toContain('border:0');
+    expect(quick).toContain('color:var(--workspace-accent,var(--color-primary))');
+    expect(quick).toContain('background-color:var(--workspace-accent,var(--color-primary))');
+    expect(quick).toContain('color:#fff');
+  });
+
+  it('shows an applied filter under the bar, with a way to clear it', () => {
+    const html = renderToStaticMarkup(createElement(OntologyFilterStrip, {
+      filters: [{ id: 'quick-module', property: 'module', operator: 'is', value: 'cco' }],
+      onRemove: () => {}, onClear: () => {},
+    }));
+    expect(html).toContain('Applied filters');
+    expect(html).toContain('Module is CCO');
+    expect(html).toContain('aria-label="Clear Module is CCO"');
+    expect(html).toContain('>Clear<');
+    expect(renderToStaticMarkup(createElement(OntologyFilterStrip, { filters: [], onRemove: () => {}, onClear: () => {} }))).toBe('');
   });
 
   it('paints each gallery icon with the workspace colour, not the platform green', () => {
@@ -43,11 +83,13 @@ describe('the ontologies database', () => {
     const tile = css.slice(css.indexOf('.ontology-page-database .data-card-icon'), css.indexOf('.ontology-page-database .data-card:hover'));
     expect(tile).toContain('color:var(--workspace-accent,var(--color-primary))');
     expect(tile).toContain('background-color:color-mix(in srgb,var(--workspace-accent,var(--color-primary)) 10%,transparent)');
+    expect(css).toContain('.ontology-page-database .database-gallery { grid-auto-rows:1fr; }');
+    expect(css).toContain('-webkit-line-clamp:3');
   });
 
   it('says when nothing matches the sidebar\'s filters', () => {
     const empty = renderToStaticMarkup(createElement(OntologiesDatabase, {
-      workspaceId: null, records: [], total: 2, countLabel: () => '', onOpen: () => {},
+      workspaceId: null, records: [], total: 2, onOpen: () => {},
     }));
     expect(empty).toContain('No ontology matches this view');
   });

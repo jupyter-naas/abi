@@ -384,6 +384,7 @@ export function ViewBar<R, K extends string, T extends string>({
   drawnTypes = [],
   defaultGroupBy,
   actions,
+  afterViews,
   tabs,
   pinnedTab,
   iconOnly = false,
@@ -411,6 +412,8 @@ export function ViewBar<R, K extends string, T extends string>({
   defaultGroupBy?: K;
   /** Extra controls at the end of the bar (e.g. a "New" button). */
   actions?: ReactNode;
+  /** Sits just to the right of the view tabs (a page's quick filters). */
+  afterViews?: ReactNode;
   /** Replaces the saved-view tabs (the page picks what the tabs mean). */
   tabs?: ReactNode;
   /** A tab that is not a saved view, right after the first one (e.g. "Templates"). */
@@ -464,11 +467,17 @@ export function ViewBar<R, K extends string, T extends string>({
       )}
     >
       {singleRow ? (
-        <div className="min-w-0 flex-1">
-          {tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} flush={flush} pinned={pinnedTab} />}
+        <div className="flex min-w-0 flex-1 items-center">
+          <div className="min-w-0">
+            {tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} flush={flush} pinned={pinnedTab} />}
+          </div>
+          {afterViews}
         </div>
       ) : (
-        (tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} flush={flush} pinned={pinnedTab} />)
+        <>
+          {tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} flush={flush} pinned={pinnedTab} />}
+          {afterViews}
+        </>
       )}
 
       <div className={cn('ml-auto flex items-center gap-1 py-1', singleRow && 'shrink-0')}>
