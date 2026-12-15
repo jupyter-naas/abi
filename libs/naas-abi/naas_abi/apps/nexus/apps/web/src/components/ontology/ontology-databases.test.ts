@@ -2,6 +2,9 @@
  * The Ontology page's databases, rendered: the ontologies' Gallery keeps today's tiles grouped
  * by module, and the Types tab's table shows the columns of the type the sidebar picked.
  */
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -31,6 +34,15 @@ describe('the ontologies database', () => {
     expect(html).toContain(`aria-label="Open ${people.name}"`);
     expect(html).toContain('2 types');
     expect(html).toContain('2 ontologies');
+  });
+
+  it('paints each gallery icon with the workspace colour, not the platform green', () => {
+    expect(html).toContain('class="data-card-icon"');
+    expect(html).toContain('ontology-card-icon');
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'ontology-page.css'), 'utf8');
+    const tile = css.slice(css.indexOf('.ontology-page-database .data-card-icon'), css.indexOf('.ontology-page-database .data-card:hover'));
+    expect(tile).toContain('color:var(--workspace-accent,var(--color-primary))');
+    expect(tile).toContain('background-color:color-mix(in srgb,var(--workspace-accent,var(--color-primary)) 10%,transparent)');
   });
 
   it('says when nothing matches the sidebar\'s filters', () => {
