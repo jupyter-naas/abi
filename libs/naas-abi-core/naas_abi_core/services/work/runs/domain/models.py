@@ -346,6 +346,9 @@ class Run:
         None  # the task card's version that change was written on
     )
     real: bool = True
+    # The names (never a value) of the secrets its agent session got at its start, from its profile: the keys the
+    # secret scan of the branch it works on uses. None: not known (its start could not read them).
+    secret_keys: tuple[str, ...] | None = None
     version: int = field(
         default=0, compare=False
     )  # the stored version it was read at; 0: never saved
@@ -427,6 +430,8 @@ class SessionStarted:
     family_base: str | None = None
     family_base_remote: str | None = None
     made_from: str | None = None
+    # The names (never a value) of the secrets the session got from its profile; None: not known.
+    secret_keys: tuple[str, ...] | None = None
 
 
 def is_real_run(run: Run, stage_ops: Iterable[str]) -> bool:

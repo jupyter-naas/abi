@@ -923,6 +923,9 @@ class RunService:
                 base=base,
                 base_remote=base_remote,
                 asked_at=asked,
+                secret_keys=started.secret_keys
+                if started.secret_keys is not None
+                else r.secret_keys,
             ),
         )
         await self._went_live(live, asked, in_column)

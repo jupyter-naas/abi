@@ -5,6 +5,7 @@ import asyncio
 import dataclasses
 import logging
 from collections.abc import Callable, Coroutine, Iterable
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -53,6 +54,8 @@ if TYPE_CHECKING:
     from naas_abi_core.services.work.runs.domain.pull_landing import PullLanding
 
 log = logging.getLogger(__name__)
+# `_started`'s person by default: the caller's (`Acting.who`).
+_CALLER = object()
 
 # Nothing can land, or be discarded, while one of these goes on, or after it.
 BUSY = {
@@ -234,18 +237,37 @@ class LandingService:
         self._spawn(self._land_lifted(task_id))
 
     async def _land_lifted(self, task_id: int) -> None:
-        try:
-            async with self._lock(task_id):
-                try:
-                    task = await self._tasks.task(task_id)
-                except LookupError:
-                    return
-                if task.archived or not task.workflow.lands_in(task.stage):
-                    return  # it moved on meanwhile: entering the column again lands it
-                ready = await self._record_entering(task_id)
-        finally:
-            _uncount(self._entering, task_id)
-        if ready is not None:
+        """It lands for the person whose move put it into the column that lands (`TaskSource.moved_in_by`), never for
+        the caller that lifted its last link (the work service's refresh, the person who landed the other task). With
+        no such person (an agent's or the work service's move), it fails for a Retry."""
+        person: str | None = None
+        acting: AbstractContextManager[object] = nullcontext()
+        if self._acting is not None:
+            try:
+                person = await self._tasks.moved_in_by(task_id)
+            except LookupError:
+                person = None
+            if person is not None:
+                acting = self._acting.acting_for(person)
+        with acting:
+            try:
+                async with self._lock(task_id):
+                    try:
+                        task = await self._tasks.task(task_id)
+                    except LookupError:
+                        return
+                    if task.archived or not task.workflow.lands_in(task.stage):
+                        return  # it moved on meanwhile: entering the column again lands it
+                    ready = await self._record_entering(task_id, person=person)
+            finally:
+                _uncount(self._entering, task_id)
+            if ready is None:
+                return
+            if self._acting is not None and person is None:
+                await self._end_if_still(
+                    ready[0], LandingStatus.FAILED, error=NO_PERSON_LIFTED
+                )
+                return
             await self._land(*ready)
 
     def landing_chosen(self, task_id: int, lands: bool) -> None:
@@ -445,7 +467,7 @@ class LandingService:
             await self._land(*ready)
 
     async def _record_entering(
-        self, task_id: int
+        self, task_id: int, *, person: str | None | object = _CALLER
     ) -> tuple[TaskLanding, Run, ProjectInfo] | None:
         """The landing of a task that entered the column that lands, saved as landing; None when nothing lands (it
         failed, with the reason, when there was something to land). With its landing off, its work stays for you."""
@@ -474,10 +496,10 @@ class LandingService:
             if landed is not None and landed.status in BUSY:
                 return None  # back in Done while git lands or discards its work: that finishes
             # The task waits where it lands with the reason, for a Retry.
-            if (started := await self._started(task_id, found)) is not None:
+            if (started := await self._started(task_id, found, person)) is not None:
                 await self._end(started, LandingStatus.FAILED, error=str(refusal))
             return None
-        if (landing := await self._started(task_id, build)) is None:
+        if (landing := await self._started(task_id, build, person)) is None:
             return None  # saved elsewhere meanwhile: what is stored stands
         return landing, build, project
 
@@ -608,9 +630,16 @@ class LandingService:
             return None
         return family_work(task, sessions)
 
-    async def _started(self, task_id: int, build: Run) -> TaskLanding | None:
-        """The landing saved as landing; None when another process saved the task's landing meanwhile."""
+    async def _started(
+        self, task_id: int, build: Run, person: str | None | object = _CALLER
+    ) -> TaskLanding | None:
+        """The landing saved as landing; None when another process saved the task's landing meanwhile. It acts for
+        `person`, by default the caller's (`Acting.who`)."""
         current = await self._landings.get(task_id)
+        if person is _CALLER:
+            acting_for = self._acting.who() if self._acting is not None else None
+        else:
+            acting_for = person if isinstance(person, str) else None
         return await self._save(
             TaskLanding(
                 task_id,
@@ -619,7 +648,7 @@ class LandingService:
                 _branch(build),
                 self._clock(),
                 base=build.base,
-                acting_for=self._acting.who() if self._acting is not None else None,
+                acting_for=acting_for,
                 version=current.version if current is not None else 0,
             )
         )
@@ -1200,6 +1229,10 @@ LAND_BROKE = "The landing failed without saying why: Retry, and ask for help whe
 DISCARD_BROKE = "The discard failed without saying why: Discard again, and ask for help when it fails again."
 PULL_NOT_CLOSED = "Its pull request may still be open on the forge: close it there."
 SAVED_ELSEWHERE = "Its landing was saved elsewhere meanwhile: look again."
+NO_PERSON_LIFTED = (
+    "The tasks it waited for landed, but no person moved it into this column to land it for (an agent or the work "
+    "service did): Retry, and it lands for you."
+)
 ARCHIVED_WAITING = "It was archived while it waited for the checks of its pull request: nothing landed."
 
 

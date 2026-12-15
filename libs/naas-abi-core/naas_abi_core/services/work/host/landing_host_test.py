@@ -6,6 +6,7 @@ which may not write there."""
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -193,6 +194,8 @@ def world(work_store, object_storage) -> Iterator[World]:
     for role in ("viewer", "member", "admin"):
         people[role] = h.user(role)
         h.attach(f"builtin.{role}", people[role].id, workspace)
+    people["quinn"] = h.user("quinn")  # a second admin
+    h.attach("builtin.admin", people["quinn"].id, workspace)
     host, work = serve()
     world = World(h, work, host, forge, work_store, people, workspace, reads, serve)
     try:
@@ -474,6 +477,135 @@ def test_a_landing_waiting_for_checks_goes_on_after_a_restart_for_the_same_perso
     )
     assert world.forge.proposal(repository, number).state == "merged"
     assert merged_by == [admin.id]
+
+
+def merges_by(world: World) -> dict[int, str | None]:
+    """Whom each merge of a pull request acts for, by its number: spied on the forge."""
+    merged: dict[int, str | None] = {}
+    merge = world.forge.source_control.merge
+
+    def spied(*args, **kwargs):
+        person = current_call_context().user
+        merged[kwargs["number"]] = person.id if person is not None else None
+        return merge(*args, **kwargs)
+
+    world.forge.source_control.merge = spied  # type: ignore[method-assign]
+    return merged
+
+
+def opened(world: World, task_id: int) -> int:
+    wait_for(lambda: (world.landing(task_id).pull_request or _none).number is not None)
+    return world.landing(task_id).pull_request.number
+
+
+def landed(world: World, task_id: int) -> None:
+    wait_for(
+        lambda: (world.landing(task_id).landing or _none).status == "landed",
+        seconds=30,
+    )
+
+
+def held_after(world: World, repository: str):
+    """Task A in QA with its pull request; task B moved into Done by the admin while it lands after A."""
+    project = project_on(world, repository)
+    first = world.built_task(project, repository, stage="security")
+    second = world.built_task(project, repository, stage="security")
+    admin = world.people["admin"]
+    with world.h.as_(admin):
+        world.work.move_task(first.id, "qa")
+        world.work.move_task(second.id, "qa")
+    numbers = opened(world, first.id), opened(world, second.id)
+    with world.h.as_(admin):
+        world.work.link_tasks(second.id, first.id, "lands")
+        world.work.move_task(second.id, "done")
+    world.settled()
+    assert world.landing(second.id).landing is None  # held: it waits for A
+    return first, second, numbers
+
+
+def test_a_held_task_lands_for_who_moved_it_once_a_pull_request_merged_by_hand_lifts_it(
+    world,
+):
+    repository = "acme/web"
+    merged = merges_by(world)
+    first, second, (first_number, second_number) = held_after(world, repository)
+
+    # A's pull request is merged by hand: the refresh, as the work account, brings A to Done, and A's landing lifts
+    # B's link. B lands for the admin who moved it into Done, never as the work account.
+    world.forge.change_by_hand(repository, first_number, PullState.MERGED)
+    landed(world, first.id)
+    landed(world, second.id)
+    assert world.forge.proposal(repository, second_number).state == "merged"
+    assert merged == {second_number: world.people["admin"].id}
+    stored = world.work._in(WS, lambda work: work.landing.landing(second.id))
+    assert stored.acting_for == world.people["admin"].id
+
+
+def test_a_held_task_lands_for_who_moved_it_once_another_person_landed_the_task_it_waits_for(
+    world,
+):
+    repository = "acme/web"
+    merged = merges_by(world)
+    first, second, (first_number, second_number) = held_after(world, repository)
+
+    with world.h.as_(world.people["quinn"]):
+        world.work.move_task(first.id, "done")
+    landed(world, first.id)
+    landed(world, second.id)
+    assert merged == {
+        first_number: world.people["quinn"].id,
+        second_number: world.people["admin"].id,
+    }
+
+
+def test_a_task_that_landed_enters_done_again_without_a_landing_check(world):
+    repository = "acme/web"
+    project = project_on(world, repository)
+    task = world.built_task(project, repository, stage="qa")
+    admin = world.people["admin"]
+    with world.h.as_(admin):
+        world.work.move_task(task.id, "done")
+    landed(world, task.id)
+    world.h.grant(admin.id, statement("Deny", ["source_control:Merge"], ["*"]))
+    with world.h.as_(admin):
+        world.work.move_task(task.id, "qa")
+        assert world.work.move_task(task.id, "done").stage == "done"
+    world.settled()
+    assert world.landing(task.id).landing.status == "landed"
+
+
+def test_a_project_saved_with_its_repository_unchanged_checks_nothing(world):
+    repository = "acme/web"
+    project = project_on(world, repository)
+    admin = world.people["admin"]
+    # The admin no longer reads the repository: a form that sends each field again still saves.
+    world.h.grant(admin.id, statement("Deny", ["source_control:ListBranches"], ["*"]))
+    with world.h.as_(admin):
+        changed = world.work.update_project(
+            project, ProjectChanges(name="web app", repository=f" {repository} ")
+        )
+        assert (changed.name, changed.repository) == ("web app", repository)
+        with pytest.raises(WorkInvalid, match="may not read it"):
+            world.work.update_project(project, ProjectChanges(repository="acme/api"))
+
+
+def test_a_workspace_composed_while_the_host_stops_starts_no_refresh(world):
+    world.h.register("ws-2")
+    host = world.host
+
+    async def composed_while_closing():
+        host._closing = True
+        try:
+            work = await host.workspace("ws-2")
+            return work.pulls._refreshing, work.landing._stopping
+        finally:
+            host._closing = False
+
+    assert host._loop is not None
+    refreshing, stopping = asyncio.run_coroutine_threadsafe(
+        composed_while_closing(), host._loop
+    ).result(10)
+    assert (refreshing, stopping) == (None, True)
 
 
 class _None:

@@ -393,9 +393,15 @@ class WorkHost:
                 )
                 await work.adopt()
                 self._workspaces[workspace] = work
-                # The refresh reads the forge as the work service's account: never as the caller that composed it.
-                with as_service_account(WORK_ACCOUNT):
-                    await work.start_refresh()
+                if self._closing:
+                    # Composed while the host stops (`_close` stopped the workspaces it knew): no refresh, and its
+                    # landings that wait for checks stop at their wait.
+                    await work.stop_refresh()
+                else:
+                    # The refresh reads the forge as the work service's account: never as the caller that composed
+                    # it. Its start makes its task at once: `_close`, which sets `_closing` first, stops it.
+                    with as_service_account(WORK_ACCOUNT):
+                        await work.start_refresh()
                 try:
                     await self._follow_up(workspace, work)
                 except Exception:

@@ -304,8 +304,8 @@ class WorkService(ServiceBase):
         from naas_abi_core.services.work.runs.adapters.secondary.call_acting import (
             CallActing,
         )
-        from naas_abi_core.services.work.runs.adapters.secondary.profile_secret_keys import (
-            ProfileSecretKeys,
+        from naas_abi_core.services.work.runs.adapters.secondary.run_secret_keys import (
+            RunSecretKeys,
         )
         from naas_abi_core.services.work.runs.adapters.secondary.secret_service_scan import (
             SecretServiceScan,
@@ -320,7 +320,7 @@ class WorkService(ServiceBase):
         def scan(workspace: str, runs: Any) -> Any:
             if secrets is None:
                 return None
-            keys = ProfileSecretKeys(
+            keys = RunSecretKeys(
                 runs, names.profile_of, self._profile_secrets(sessions, workspace)
             )
             return SecretServiceScan(secrets, keys)
@@ -533,7 +533,14 @@ class WorkService(ServiceBase):
             lambda: self._project_name(project_id, workspace),
             f"No project {project_id}",
         )
-        self._check_repository(changes.repository, workspace)
+        if changes.repository is not None:
+            stored = self._in(
+                workspace, lambda work: work.projects.project(project_id)
+            ).repository
+            if changes.repository.strip() != (stored or ""):
+                # Only a new repository is checked: a form that sends each field saves its other changes when the
+                # placement of the stored one moved, or its editor no longer reads it.
+                self._check_repository(changes.repository, workspace)
 
         async def update(work: WorkspaceWork) -> project_models.Project:
             # One write of the project, its workflow with it: the workflow is kept (not deleted) from its check to
@@ -2205,12 +2212,14 @@ async def _lands_on_entering(
 ) -> tuple[str | None, int | None] | None:
     """Where a move of `task` into `target` lands it (its repository, and its pull request there), when the move
     enters the column that lands and the task lands in a repository; else None."""
+    # Nothing lands: not its column, landing off, landed already, or archived.
     if (
         work.landing is None
         or workflow.landing is None
         or target != workflow.landing
         or task.stage == target
         or not task.lands
+        or task.landed
         or task.archived
     ):
         return None

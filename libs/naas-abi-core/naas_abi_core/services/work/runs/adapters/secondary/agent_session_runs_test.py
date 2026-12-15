@@ -120,3 +120,57 @@ def test_a_repeated_start_gives_the_same_report_and_starts_nothing():
     first = _start(runs, _spec())
     assert _start(runs, _spec()) == first
     assert len(sessions.starts) == 1
+
+
+class Copied(Sessions):
+    """A session service that gives each session its copy of the profile, as the in-process one does."""
+
+    def start(self, **kwargs: Any) -> Any:
+        session = super().start(**kwargs)
+        session.profile = type(
+            "P",
+            (),
+            {
+                "secrets": (
+                    ("ANTHROPIC_API_KEY", "anthropic", "TEAM_ANTHROPIC"),
+                    ("GH_TOKEN", "github", "BOT_TOKEN"),
+                    ("OTHER", "github", "BOT_TOKEN"),
+                )
+            },
+        )()
+        return session
+
+
+class Read(Sessions):
+    """A session service over NATS: no copy of the profile on the session; `get_profile` reads it, or fails."""
+
+    def __init__(self, fails: bool = False) -> None:
+        super().__init__()
+        self.fails = fails
+        self.read: list[tuple[str, str]] = []
+
+    def get_profile(self, profile_id: str, *, workspace_id: str) -> Any:
+        self.read.append((profile_id, workspace_id))
+        if self.fails:
+            raise PermissionError("not yours")
+        spec = type("Spec", (), {"secrets": {"a": "TEAM_ANTHROPIC", "b": ""}})()
+        return type("View", (), {"profile": type("Profile", (), {"spec": spec})()})()
+
+
+def test_a_start_records_the_names_of_the_secrets_the_session_got_from_its_copy_of_the_profile():
+    started = _start(_runs(Copied()), _spec())
+    assert started.secret_keys == ("TEAM_ANTHROPIC", "BOT_TOKEN")
+
+
+def test_with_no_copy_a_start_reads_the_profile_as_its_starter():
+    sessions = Read()
+    started = _start(_runs(sessions), _spec())
+    assert started.secret_keys == ("TEAM_ANTHROPIC",)
+    assert sessions.read == [("claude", "ws-1")]
+
+
+def test_a_profile_a_start_can_t_read_records_no_keys_and_starts_all_the_same():
+    sessions = Read(fails=True)
+    started = _start(_runs(sessions), _spec())
+    assert started.secret_keys is None
+    assert len(sessions.starts) == 1

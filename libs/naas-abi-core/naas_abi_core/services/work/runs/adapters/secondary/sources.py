@@ -9,8 +9,10 @@ from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.board.domain.board import TaskBoard
 from naas_abi_core.services.work.board.domain.models import (
     WORK,
+    YOU,
     AgentLink,
     CommentSide,
+    EventKind,
     LineComment,
     LinkView,
     Task,
@@ -218,6 +220,20 @@ class BoardTasks:
 
     async def task_landed(self, task_id: int) -> None:
         await self._board.landed(task_id)
+
+    async def moved_in_by(self, task_id: int) -> str | None:
+        task = await self._board.task(task_id)
+        moves = [
+            event
+            for event in await self._board.history(task_id)
+            if event.kind is EventKind.MOVED and event.target == task.stage
+        ]
+        if not moves:
+            return None
+        newest = moves[-1]
+        if newest.author != YOU or newest.by is None:
+            return None
+        return newest.by.id
 
     async def notes(self, task_id: int) -> list[NoteInfo]:
         await self._board.task(task_id)

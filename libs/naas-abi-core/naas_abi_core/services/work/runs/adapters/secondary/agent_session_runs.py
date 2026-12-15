@@ -44,6 +44,7 @@ reads then, not on the event's, and reads every live session again from time to 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
@@ -143,7 +144,7 @@ class AgentSessionRuns:
         workspace_id, project_id = spec.workspace_id, spec.project_id
         profile = self.profile_of(spec.preset.provider)
 
-        def start() -> tuple[Any, bool]:
+        def start() -> tuple[Any, bool, tuple[str, ...] | None]:
             repository = (
                 self._repository_of(workspace_id, project_id)
                 if self._repository_of is not None and spec.branch
@@ -167,14 +168,36 @@ class AgentSessionRuns:
                     prompt=_first_prompt(spec),
                     **clone,
                 )
-            return session, bool(clone)
+                keys = self._secret_keys(session, profile, workspace_id)
+            return session, bool(clone), keys
 
-        session, cloned = await _as_caller(start)
+        session, cloned, keys = await _as_caller(start)
         started = _started(session.id, spec) if cloned else SessionStarted(session.id)
+        started = dataclasses.replace(started, secret_keys=keys)
         self._by_run[spec.run_id] = started
         while len(self._by_run) > REMEMBERED_STARTS:
             self._by_run.popitem(last=False)
         return started
+
+    def _secret_keys(
+        self, session: Any, profile: str, workspace_id: str
+    ) -> tuple[str, ...] | None:
+        """The names of the secrets the session got: its copy of the profile when the service gives it (in process),
+        else the profile as the person who started it reads it now. None when neither is read: the scan of its branch
+        then reads its profile at the landing."""
+        copy = getattr(session, "profile", None)
+        if copy is not None:
+            return tuple(dict.fromkeys(key for _env, _kind, key in copy.secrets if key))
+        try:
+            view = self._sessions.get_profile(profile, workspace_id=workspace_id)
+        except Exception:  # noqa: BLE001 - not read: the landing reads it, and stops by its name if it can't
+            log.warning(
+                "work: the secrets of profile %s were not read at a start", profile
+            )
+            return None
+        return tuple(
+            dict.fromkeys(key for key in view.profile.spec.secrets.values() if key)
+        )
 
     async def resume(
         self, session_id: str, prompt: str, task_id: int | None = None

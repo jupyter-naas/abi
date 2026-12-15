@@ -327,6 +327,12 @@ class TaskSource(Protocol):
         """The task's branch landed. Raises LookupError for a task deleted."""
         ...
 
+    async def moved_in_by(self, task_id: int) -> str | None:
+        """The person (a principal id) whose move put the task into the column it is in, as its history says: the
+        newest move into it, when a person made it; None when an agent or the work service made it, or none is
+        recorded. A task that lands once its links lift lands for that person. Raises LookupError."""
+        ...
+
 
 class RoundRecords(Protocol):
     """The review rounds of the board's tasks (`board.TaskBoard.rounds`): a move that sent a task back into a column
@@ -708,9 +714,13 @@ class SecretScan(Protocol):
     secret value enters the work service. `SecretServiceScan` binds it; `InMemorySecretScan` is for tests. Shared tests
     in `adapters/contracts/secret_scan_contract.py`."""
 
-    async def held(self, project_id: int, texts: Sequence[str]) -> tuple[str, ...]:
+    async def held(
+        self, project_id: int, texts: Sequence[str], branch: str | None = None
+    ) -> tuple[str, ...]:
         """The names of the secrets given to the project's agents whose value is in one of `texts`, each once; () for a
-        project without secrets. Raises SecretsUnopened, by name, when it can't scan some of them."""
+        project without secrets. `branch`: the branch the texts come from: only the secrets of the agents that worked
+        on it count (`SecretServiceScan` with `RunSecretKeys`). Raises SecretsUnopened, by name, when it can't scan some
+        of them."""
         ...
 
 

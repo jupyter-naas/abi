@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import dataclasses
 import logging
 from datetime import UTC, datetime, timedelta
@@ -17,6 +18,7 @@ from naas_abi_core.services.work.runs.domain.builds import has_landed
 from naas_abi_core.services.work.runs.domain.landing import (
     DISCARD_BROKE,
     LAND_BROKE,
+    NO_PERSON_LIFTED,
     SAVED_ELSEWHERE,
     LandingService,
     family_work,
@@ -118,6 +120,14 @@ class Tasks:
             None  # task 12's parent, task 31, once it is a subtask
         )
         self.others: list[TaskInfo] = []  # the project's other tasks on the board
+        self.moved_in: str | None = (
+            None  # the person whose move put task 12 into its column
+        )
+
+    async def moved_in_by(self, task_id):
+        if task_id != 12:
+            raise LookupError(task_id)
+        return self.moved_in
 
     async def project_ids(self):
         return [10]
@@ -243,6 +253,7 @@ async def setup(
     projects=None,
     target=None,
     lands=True,
+    acting=None,
 ):
     lander = lander or Lander()
     repository = InMemoryRunRepository()
@@ -253,6 +264,7 @@ async def setup(
     landings = InMemoryLandingRepository()
     service = LandingService(
         tasks, projects or Projects(), lander, repository, landings, clock=lambda: T0, stop_wait=stop_wait, poll=0.001,
+        acting=acting,
     )  # fmt: skip
     heard = SimpleNamespace(starts=[], failures=[], landed=[])
     service.on_start(heard.starts.append)
@@ -2098,6 +2110,82 @@ async def test_once_its_last_link_lifts_it_lands_by_itself():
 
     assert (await w.landings.get(12)).status is LandingStatus.LANDED
     assert w.heard.landed == [12]
+
+
+class Acting:
+    """`runs.Acting` as a call's person: `who` is the caller, `acting_for` makes a person the caller while it holds.
+    Each landing records whom its lander acted for (`for_whom`)."""
+
+    def __init__(self, caller: str | None) -> None:
+        self.caller = caller
+
+    def who(self):
+        return self.caller
+
+    @contextlib.contextmanager
+    def acting_for(self, person):
+        before, self.caller = self.caller, person
+        try:
+            yield
+        finally:
+            self.caller = before
+
+
+class ActingLander(Lander):
+    def __init__(self, acting: Acting) -> None:
+        super().__init__()
+        self.acting = acting
+        self.for_whom: list[str | None] = []
+
+    async def land(self, spec):
+        self.for_whom.append(self.acting.who())
+        return await super().land(spec)
+
+
+async def lifted_by(caller: str | None, moved_in: str | None):
+    """Task 12 entered Done held by a link, moved in by `moved_in`; `caller` lifts the link."""
+    acting = Acting("user:ada")
+    w = await setup(lander=ActingLander(acting), acting=acting)
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, lands_after=LANDS_AFTER)
+    await entered_done(w)
+    w.tasks.moved_in = moved_in
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, lands_after=None)
+    acting.caller = caller
+    w.service.links_lifted(12)
+    acting.caller = (
+        "user:nobody"  # what runs in the background copies nothing from here on
+    )
+    await w.service.settled()
+    return w
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        "service:work",  # the refresh moved the task it waited for into Done: its pull request merged by hand
+        "user:quinn",  # another person landed the task it waited for
+    ],
+)
+async def test_a_task_that_lands_once_its_link_lifts_lands_for_the_person_who_moved_it_into_done(
+    caller,
+):
+    w = await lifted_by(caller, moved_in="user:ada")
+
+    landing = await w.landings.get(12)
+    assert landing.status is LandingStatus.LANDED
+    assert landing.acting_for == "user:ada"
+    assert w.lander.for_whom == ["user:ada"]
+
+
+async def test_a_task_that_no_person_moved_into_done_fails_for_a_retry_once_its_link_lifts():
+    w = await lifted_by("service:work", moved_in=None)
+
+    landing = await w.landings.get(12)
+    assert landing.status is LandingStatus.FAILED
+    assert landing.error == NO_PERSON_LIFTED
+    assert landing.acting_for is None
+    assert w.lander.for_whom == []
+    assert w.heard.landed == []
 
 
 async def test_a_lift_on_a_task_that_left_the_column_that_lands_lands_nothing():

@@ -458,10 +458,22 @@ else `proposal/<repo>/-`): refused before the move with `WorkRefused` (`WORK_REF
 Nexus), never after. `land_task` checks the same. Each landing records whom it acts for (`TaskLanding.acting_for`,
 from `runs.Acting`, bound by `CallActing` to the call's user). After a restart, a landing that waited for the checks of
 its pull request goes on as the engine acting for that person (`on_behalf_of`): their rights decide, and a person who
-is no longer active is refused. One with no person fails, for a Retry. The scan's keys are those of the `agent_session`
-profiles that the project's runs started (`ProfileSecretKeys`, read as the caller in the workspace): a profile not read
-stops the landing by its name. Not in the keys: the bot token of a forge that mints no repository token
-(`coding_environment`'s `token_secret`).
+is no longer active is refused. One with no person fails, for a Retry. A task moved into Done while a `lands` link holds
+it lands when the link lifts, for the person whose move put it into Done (`TaskSource.moved_in_by`: the newest move
+into its column in its history, made by hand), never for the caller that lifted the link (the refresh, as `work`,
+when a pull request merged by hand; another person who landed the task it waited for). With no such person (an
+agent or the work service moved it in), it fails for a Retry, and the Retry lands it for the person who asks. A move
+into Done of a task that landed already lands nothing, and needs no `LandTask`.
+
+**Decision: the secret keys of a scan.** The scan's keys are the names of the secrets the agent sessions of the
+branch's runs got (`RunSecretKeys`): each run records them at its start (`Run.secret_keys`, from the session's copy of
+its profile, or the profile as its starter reads it). The runs of a branch: each task with a run on it, and the tasks
+cut from those (a subtask lands onto its family branch). So a profile deleted later, or a personal profile of another
+member, stops no landing: the lander reads no profile. A run with no keys recorded (started before they were, or a
+start that could not read them) has its profile's as the lander reads it now; a profile not read then stops the
+landing by its name, and the way out is a Retry by someone who may read it, or the profile made again with the same
+id and slots. Not in the keys: the bot token of a forge that mints no repository token (`coding_environment`'s
+`token_secret`).
 
 **In the holder of the work lease only.** The adoption of a workspace adopts its landings (`LandingService.adopt`:
 it reads the board of each project; a landing cut short fails for a Retry, one waiting for checks goes on). Then the
@@ -470,7 +482,15 @@ each project's records one by one) as the work service's account (`work`): `buil
 `source_control:GetProposal`, `ListChecks`, `ListBranches` and `GetDiff`, and nothing more. A pull request merged on
 the forge moves its task into Done (as the account); its branch delete is then refused, and becomes a note. `stop`
 ends the refresh, and cuts the landings waiting for checks (`LandingService.stop_waiting`: their records stay, and the
-next adoption goes on with them); a fence cancels all of it. The landing's wait for checks is its own
+next adoption goes on with them); a fence cancels all of it. A workspace composed while the host stops starts no
+refresh, and its landings stop at their wait.
+
+**Decision: the reads of the work account, and who sees a pull request.** `builtin.work`'s four `source_control`
+reads are on every resource (`"*"`): the repository of a project is set at run time, and IAM has no condition that
+names "a repository placed in a workspace". The account reads only, and only the refresh acts as it; a placement
+condition in IAM would let the policy name placed repositories only. `get_landing` gives each reader of the task
+(`GetTask`) the state of its pull request and its checks, also one who may not read the repository: they are part of
+the task's landing, as its board shows it. Who may not see them may not read the task. The landing's wait for checks is its own
 (`runs.LandingWait`, the domain's `_Wait`).
 
 **Operations** (`Work`, NATS, the SDK and Nexus): `get_landing` (`GetTask`: the task's `Landing` and `PullRequest`,
@@ -480,7 +500,7 @@ starts the work and answers at once; the records change as it goes, and each cha
 `task_landings` or `pull_requests` (the change stream sends them to who may list the task). A project's `repository`
 (`NewProject`, `ProjectChanges`: empty clears it) needs `UpdateProject` (or `CreateProject`), and the caller must list
 its branches in `source_control`; a repository of a named forge must also be placed in the project's workspace
-(`iam:PutPlacement`, a platform admin's). `pull_requests` turns on and off with `UpdateProject` too.
+(`iam:PutPlacement`, a platform admin's). An update that sends the stored repository again checks nothing. `pull_requests` turns on and off with `UpdateProject` too.
 
 **Notes for a host.** GitHub's "Automatically delete head branches" deletes a task's branch when its pull request
 merges by hand: a new-branch task then finds no branch at Done. A landing with `pull_requests` off, and a family

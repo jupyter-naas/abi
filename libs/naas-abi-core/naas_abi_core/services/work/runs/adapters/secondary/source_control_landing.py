@@ -732,7 +732,7 @@ class SourceControlLands:
             raise LandingFailed(too_many_files(branch))
         files = await self._landing(lambda: self._texts(repo, diff, head))
         try:
-            return await secrets_in_files(self._scan, project_id, files, head)
+            return await secrets_in_files(self._scan, project_id, files, head, branch)
         except SecretsUnopened as unopened:
             raise LandingFailed(unscannable(unopened.names)) from None
 
