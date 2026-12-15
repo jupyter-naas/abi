@@ -43,6 +43,10 @@ from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__pri
 from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__stats import (  # noqa: E501
     folder_stats_router,
 )
+from naas_abi.apps.nexus.apps.api.app.services.files.drive_access import (
+    offered,
+    require_offered,
+)
 from naas_abi.apps.nexus.apps.api.app.services.files.drives.scripts.legacy_storage_migration import (
     LegacyStorageMigrator,
 )
@@ -71,6 +75,11 @@ from naas_abi.apps.nexus.apps.api.app.services.files.placement import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
+from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import (
+    OFF,
+    ORG_FILES,
+    PLATFORM_FILES,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_of
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
@@ -385,7 +394,9 @@ async def _authorize_organization_drive_path(
     one in no organization has none. The workspace's ``files`` feature is checked
     there; who may list, read or change them is decided at the organization's container
     (``ListOrgFiles``, ``GetOrgFile``, ``PutOrgFile``, ``DeleteOrgFile``): its roles
-    by level, then the policies attached there.
+    by level, then the policies attached there. And the workspace's offer must give
+    them (``GivenOrgFiles``; ``write`` for a write, ``drive_access``, #1988), for an
+    organization's admin and the platform admin too.
     """
     if not workspace_id:
         raise HTTPException(
@@ -413,21 +424,28 @@ async def _authorize_organization_drive_path(
         org=organization_id,
         id=("organization", *_below(scoped, organization_drive_root(organization_id))),
     )
+    await require_offered(normalized_workspace, ORG_FILES, op)
     if not viewing():  # placing a drive is a write
         await ensure_organization_drive_placed(organization_id)
     return scoped
 
 
-async def _authorize_platform_drive_path(current_user: User, path: str, op: str) -> str:
+async def _authorize_platform_drive_path(
+    current_user: User, path: str, op: str, workspace_id: str | None = None
+) -> str:
     """Platform Files, decided at the platform (``platform_file/platform/<path>``):
-    no role holds it, a policy at the platform grants it, whatever workspace the
-    request comes from."""
+    no role holds it, a policy at the platform grants it (a workspace's offer gives it
+    to its people). From a workspace, its offer must give them too (``GivenPlatformFiles``;
+    ``write`` for a write, ``drive_access``, #1988), for the platform admin as well.
+    Without a workspace, IAM's decision alone."""
     scoped = _resolve_platform_drive_scoped_path(path)
     await authz.require(
         _ACTIONS[op][SCOPE_PLATFORM_DRIVE],
         user=current_user,
         id=(_PLATFORM_FILES_ROOT_ID, *_below(scoped, PLATFORM_DRIVE_ROOT)),
     )
+    if workspace_id:
+        await require_offered(_normalize_workspace_id(workspace_id), PLATFORM_FILES, op)
     return scoped
 
 
@@ -472,7 +490,9 @@ async def _authorize_path(
             op=op,
         )
     if scope == SCOPE_PLATFORM_DRIVE:
-        return await _authorize_platform_drive_path(current_user=current_user, path=path, op=op)
+        return await _authorize_platform_drive_path(
+            current_user=current_user, path=path, op=op, workspace_id=workspace_id
+        )
     if scope == SCOPE_SYSTEM_DRIVE:
         return await _authorize_system_drive_path(current_user=current_user, path=path, op=op)
     return await _authorize_workspace_path(
@@ -490,8 +510,10 @@ _FILE_SYSTEM = "file_system"
 
 async def _organization_files_view(current_user: User, workspace_id: str) -> FileView | None:
     """Organization Files, as ``_authorize_organization_drive_path`` decides it: the
-    organization IAM registered the workspace in, the workspace's ``files`` feature,
-    then ``ListOrgFiles`` at the organization."""
+    workspace's offer gives them, the organization IAM registered the workspace in, the
+    workspace's ``files`` feature, then ``ListOrgFiles`` at the organization."""
+    if await offered(workspace_id, ORG_FILES) == OFF:
+        return None
     container = await authz.AUTHZ.container_of(workspace_id)
     organization_id = org_of(container) if container is not None else None
     if organization_id is None:
@@ -508,6 +530,24 @@ async def _organization_files_view(current_user: User, workspace_id: str) -> Fil
         drive=_FILE_SYSTEM,
         scope=SCOPE_ORGANIZATION_DRIVE,
         root=organization_drive_root(organization_id),
+    )
+
+
+async def _platform_files_view(current_user: User, workspace_id: str | None) -> FileView | None:
+    """Platform Files, as ``_authorize_platform_drive_path`` decides it: from a
+    workspace, its offer gives them; then ``ListPlatformFiles`` at the platform."""
+    if workspace_id and await offered(workspace_id, PLATFORM_FILES) == OFF:
+        return None
+    if not await authz.allowed(
+        _ACTIONS["list"][SCOPE_PLATFORM_DRIVE], user=current_user, id=(_PLATFORM_FILES_ROOT_ID,)
+    ):
+        return None
+    return FileView(
+        id="platform_files",
+        label="Platform Files",
+        drive=_FILE_SYSTEM,
+        scope=SCOPE_PLATFORM_DRIVE,
+        root=PLATFORM_DRIVE_ROOT,
     )
 
 
@@ -536,10 +576,13 @@ async def list_file_views(
     """The views of the file system the caller may open, from ``workspace_id``: IAM's
     ``List*`` on each view's root, decided as the files routes decide them. Without a
     workspace, the views that belong to none (My Files, Platform Files, System Files).
+    From a workspace, Platform Files and Organization Files also need its offer to give
+    them (``drive_access``, #1988): a platform admin sees them only where it does.
     In a view of someone's workspace (``view_as``), My Files and System Files are not
     listed, as the files routes refuse them there."""
     user_id = current_user.id
     in_view = viewing()
+    workspace = _normalize_workspace_id(workspace_id) if workspace_id else None
     checks: list[Awaitable[FileView | None]] = []
     if not in_view:
         checks.append(
@@ -554,8 +597,7 @@ async def list_file_views(
                 ),
             )
         )
-    if workspace_id:
-        workspace = _normalize_workspace_id(workspace_id)
+    if workspace:
         checks.append(
             _view_if(
                 authz.allowed(
@@ -574,22 +616,7 @@ async def list_file_views(
             )
         )
         checks.append(_organization_files_view(current_user, workspace))
-    checks.append(
-        _view_if(
-            authz.allowed(
-                _ACTIONS["list"][SCOPE_PLATFORM_DRIVE],
-                user=current_user,
-                id=(_PLATFORM_FILES_ROOT_ID,),
-            ),
-            FileView(
-                id="platform_files",
-                label="Platform Files",
-                drive=_FILE_SYSTEM,
-                scope=SCOPE_PLATFORM_DRIVE,
-                root=PLATFORM_DRIVE_ROOT,
-            ),
-        )
-    )
+    checks.append(_platform_files_view(current_user, workspace))
     if not in_view:
         checks.append(
             _view_if(

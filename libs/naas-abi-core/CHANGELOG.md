@@ -24,6 +24,28 @@
 
 <!-- version list -->
 
+## v6.14.1 (2026-12-14)
+
+### Bug Fixes
+
+- **iam**: Grantable gives each action its own budget and skips what a broader held pattern embeds
+  ([#1995](https://github.com/jupyter-naas/abi/pull/1995),
+  [`6539aa7`](https://github.com/jupyter-naas/abi/commit/6539aa70b92e9ccbf6bedc2ddb3878ea7066e8a1))
+
+
+## v6.14.0 (2026-12-11)
+
+### Bug Fixes
+
+- **core**: Rename the agent tool loop variables that shadowed the tool import (ruff F402)
+  ([`0d155cc`](https://github.com/jupyter-naas/abi/commit/0d155cc9d387fd9d58ad03db42679a0e21b92140))
+
+### Features
+
+- **discovery**: GetModuleMaps action and maps digest checks
+  ([`59a78d3`](https://github.com/jupyter-naas/abi/commit/59a78d3c62a29bb8210adec9b56348bb88d555cb))
+
+
 ## v6.13.0 (2026-12-09)
 
 ### Bug Fixes

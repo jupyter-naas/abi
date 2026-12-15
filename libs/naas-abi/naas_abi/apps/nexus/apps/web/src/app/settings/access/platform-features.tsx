@@ -9,6 +9,7 @@
  * organization access", the features a new organization starts offering (a copy, made once).
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import Link from 'next/link';
 import { AlertCircle } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -24,6 +25,7 @@ import {
 } from '@/components/settings/users-table/settings-table';
 import { TablePager } from '@/components/settings/users-table/table-pager';
 import { NEW_ORGANIZATIONS_TARGET, PLATFORM_TARGET } from '@/lib/access-model/target';
+import { platformFeaturePage } from '../features/features-paths';
 import {
   createFeatureAccessApi,
   type FeatureAccessApi,
@@ -140,6 +142,9 @@ export function PlatformFeatures({
   };
 
   const offeredCount = rows.filter((row) => row.choice === 'everyone').length;
+  // A feature's page under Features (Datasets, Vectors), for New organizations: the platform's own
+  // offer names no namespace or collection.
+  const hasPages = rows.some((row) => platformFeaturePage(row.key, target) !== null);
 
   return (
     <div className="space-y-6">
@@ -192,9 +197,12 @@ export function PlatformFeatures({
                     disabled={saving}
                   />
                 }
+                trailing={hasPages ? <th aria-label="Configure" /> : undefined}
               />
               <tbody>
-                {table.shown.length === 0 && <SettingsTableNoMatch colSpan={COLUMNS.length + 1} noun="features" />}
+                {table.shown.length === 0 && (
+                  <SettingsTableNoMatch colSpan={COLUMNS.length + (hasPages ? 2 : 1)} noun="features" />
+                )}
                 {table.paged.pageRows.map((row) => (
                   <tr key={row.key} data-feature={row.key} className="align-top">
                     <SelectRowCell selection={selection} rowKey={row.key} label={row.label} disabled={saving || !row.editable} />
@@ -218,6 +226,18 @@ export function PlatformFeatures({
                         </p>
                       ) : null}
                     </td>
+                    {hasPages ? (
+                      <td className="whitespace-nowrap text-right">
+                        {(() => {
+                          const href = platformFeaturePage(row.key, target);
+                          return href ? (
+                            <Link href={href} className="text-xs text-primary hover:underline" data-action="configure">
+                              Configure {row.label} →
+                            </Link>
+                          ) : null;
+                        })()}
+                      </td>
+                    ) : null}
                   </tr>
                 ))}
               </tbody>

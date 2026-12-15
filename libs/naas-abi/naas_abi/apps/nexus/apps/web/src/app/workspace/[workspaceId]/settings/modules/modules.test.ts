@@ -51,9 +51,9 @@ function setup(after: OfferState = OFFER) {
   return { offerApi, api };
 }
 
-async function render(parts: ReturnType<typeof setup>) {
+async function render(parts: ReturnType<typeof setup>, workspaceId = 'ws-1') {
   mounted = await mount(WorkspaceModules, {
-    workspaceId: 'ws-1',
+    workspaceId,
     api: parts.api,
     offerApi: parts.offerApi as unknown as OfferApi,
   });
@@ -181,19 +181,17 @@ describe('Settings › Access › Modules', () => {
     expect((mounted.host.querySelector('input[type="search"]') as HTMLInputElement).value).toBe('acme.sales');
   });
 
-  it("in a workspace's Settings, edits the policy picked in the column, with no dropdown of its own", async () => {
+  it("in a workspace's Settings, edits the policy of the URL, its Policy dropdown atop the page", async () => {
     const parts = setup();
     mounted = await mount(WorkspaceModules, {
       workspaceId: 'ws-1',
       api: parts.api,
       offerApi: parts.offerApi as unknown as OfferApi,
       initialPolicy: 'pol_grants',
-      policyPicker: false,
     });
     await mounted.flush();
     expect(parts.offerApi.read).toHaveBeenCalledWith('ws-1', 'pol_grants');
-    expect(mounted.host.querySelector('[data-policy-picker]')).toBeNull();
-    expect(mounted.host.querySelector('select[data-field="policy"]')).toBeNull();
+    expect(mounted.host.querySelector('[data-policy-picker] select[data-field="policy"]')).not.toBeNull();
   });
 
   it('is read-only when IAM does not let the caller change "<W> access"', async () => {
@@ -239,5 +237,85 @@ describe('Settings › Access › Modules', () => {
       'pol_grants',
     );
     expect(mounted.host.querySelector('[data-modules-notice]')?.textContent).toBe('acme.people added to Analysts grants.');
+  });
+
+  it("lists an organization's admins no module beyond its access, the platform admin every one", async () => {
+    const ORG = 'abi:nexus:organization/acme';
+    const orgOffer = { ...OFFER, workspace_id: ORG, scope: ORG, access_policy: { id: 'pol_o', name: 'Acme access', owner_scope: ORG } };
+    // Its owners and admins (they only narrow it): the API's ceiling is the policy itself.
+    const admins = setup();
+    admins.offerApi.read.mockResolvedValue({
+      ...orgOffer,
+      ceiling: { agents: [{ module: 'acme.people', name: '*' }], apps: [], workflows: [], pipelines: [], jobs: [] },
+    });
+    let m = await render(admins, 'org:acme');
+    expect(rowKeys(m)).toEqual(['acme.people']);
+    await mounted?.unmount();
+    // The platform admin (who widens it): no ceiling, every module of the platform.
+    const platform = setup();
+    platform.offerApi.read.mockResolvedValue({ ...orgOffer, ceiling: null });
+    m = await render(platform, 'org:acme');
+    expect(rowKeys(m)).toEqual(['acme.people', 'acme.sales']);
+  });
+});
+
+describe('Modules of an access policy in an older form, no allow-list yet (#1910)', () => {
+  const ORG = 'abi:nexus:organization/acme';
+  const older = {
+    ...OFFER,
+    workspace_id: ORG,
+    scope: ORG,
+    access_policy: { id: 'pol_o', name: 'Acme access', owner_scope: ORG },
+    offered: { agents: [], apps: [], workflows: [], pipelines: [], jobs: [] },
+    ceiling: null,
+    allow_list: false,
+  } as OfferState;
+
+  it('says it narrows nothing, shows every module offered whole and switches none', async () => {
+    const parts = setup();
+    parts.offerApi.read.mockResolvedValue(older);
+    const m = await render(parts, 'org:acme');
+    expect(m.host.querySelector('[data-unnarrowed]')?.textContent).toContain(
+      'Acme access does not narrow anything yet: everything is allowed.',
+    );
+    expect(m.host.textContent).not.toContain('Read-only');
+    expect(rowKeys(m)).toEqual(['acme.people', 'acme.sales']);
+    for (const name of ['acme.people', 'acme.sales']) {
+      expect(moduleSwitch(m, name)?.checked).toBe(true);
+      expect(moduleSwitch(m, name)?.disabled).toBe(true);
+      expect(m.host.querySelector(`tr[data-module="${name}"]`)?.textContent).toContain('Whole module');
+    }
+    // Its contents, unfolded: every kind whole, every item offered, none switched.
+    await m.click(m.host.querySelector('tr[data-module="acme.sales"] [data-action="contents"]'));
+    expect(kindSwitch(m, 'workflows|acme.sales')?.checked).toBe(true);
+    expect(kindSwitch(m, 'workflows|acme.sales')?.disabled).toBe(true);
+    await m.click(m.host.querySelector('tr[data-module-kind="workflows|acme.sales"] [data-action="items"]'));
+    await m.flush();
+    const items = [...m.host.querySelectorAll<HTMLInputElement>('tr[data-offer-item] input[data-offer-switch]')];
+    expect(items.map((i) => [i.checked, i.disabled])).toEqual([
+      [true, true],
+      [true, true],
+    ]);
+    await m.click(moduleSwitch(m, 'acme.people'));
+    await m.click(m.host.querySelector('input[data-select-row="acme.people"]'));
+    await m.flush();
+    expect(m.host.querySelector('[data-bulk-bar]')).toBeNull();
+    expect(parts.offerApi.save).not.toHaveBeenCalled();
+  });
+
+  it('leaves an allow-list as it is', async () => {
+    const parts = setup();
+    parts.offerApi.read.mockResolvedValue({ ...older, allow_list: true });
+    const m = await render(parts, 'org:acme');
+    expect(m.host.querySelector('[data-unnarrowed]')).toBeNull();
+    expect(moduleSwitch(m, 'acme.people')?.checked).toBe(false);
+    expect(moduleSwitch(m, 'acme.people')?.disabled).toBe(false);
+  });
+
+  it('says an organization, not a workspace, has no access policy yet', async () => {
+    const parts = setup();
+    parts.offerApi.read.mockResolvedValue({ ...older, allow_list: true, editable: false, access_policy: null });
+    const m = await render(parts, 'org:acme');
+    expect(m.host.textContent).toContain('This organization has no access policy yet.');
   });
 });

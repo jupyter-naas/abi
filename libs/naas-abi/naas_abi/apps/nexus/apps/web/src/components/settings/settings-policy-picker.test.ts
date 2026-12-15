@@ -19,7 +19,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('./settings-scope-switcher', () => ({ SettingsScopeSwitcher: () => null }));
 
 import { SettingsLevelsNav } from './settings-levels-nav';
-import { usePolicyViewStore } from './settings-policy-picker';
+import { usePolicyChoiceStore, usePolicyViewStore } from './settings-policy-picker';
 import { useFeaturesSubgroup } from './features-subgroup';
 
 const WS = 'abi:nexus:organization/acme/nexus:workspace/ws-1';
@@ -78,13 +78,14 @@ afterEach(async () => {
   NAV.pushed = [];
   NAV.path = '/workspace/ws-1/settings/datasets';
   usePolicyViewStore.setState({ views: {} });
+  usePolicyChoiceStore.setState({ chosen: {} });
   useFeaturesSubgroup.setState({ open: false });
 });
 
 const hrefs = (m: Mounted) => [...m.host.querySelectorAll('nav a')].map((a) => a.getAttribute('href'));
 
-describe('the Policy picker of a workspace’s Settings column', () => {
-  it('hangs under Access › Features with the Features pages, folded by default, its toggle at the row\'s right', async () => {
+describe('the policy of a workspace’s Settings column', () => {
+  it('hangs the Features pages under Access › Features, folded by default, with no Policy picker', async () => {
     NAV.path = '/workspace/ws-1/settings/users';
     usePolicyViewStore.setState({
       views: { 'ws-1|': { status: 'ready', state: state(ACCESS, [row('agents', 'everyone'), row('datasets', 'everyone')]) } },
@@ -102,8 +103,9 @@ describe('the Policy picker of a workspace’s Settings column', () => {
     const toggle = mounted.host.querySelector('a[href="/workspace/ws-1/settings/features"] + button[data-action="subgroup"]')!;
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     await mounted.click(toggle);
-    const picker = mounted.host.querySelector('[data-features-subgroup] [data-policy-picker]');
-    expect(picker?.textContent).toContain('Alpha access');
+    // The policy is picked atop the pages (`WorkspacePolicyPicker`), not in the column.
+    expect(mounted.host.querySelector('[data-features-subgroup]')).not.toBeNull();
+    expect(mounted.host.querySelector('[data-policy-picker], .search-picker-trigger')).toBeNull();
     expect(hrefs(mounted)).toEqual([
       '/workspace/ws-1/settings/users',
       '/workspace/ws-1/settings/features',
@@ -128,7 +130,8 @@ describe('the Policy picker of a workspace’s Settings column', () => {
     mounted = await mount(SettingsLevelsNav, { level: LEVEL });
     await mounted.flush();
     // A page of the sub-group open: it unfolds by itself (a Configure link of Access › Features).
-    expect(mounted.host.querySelector('[data-features-subgroup] [data-policy-picker]')?.textContent).toContain('Analysts grants');
+    expect(mounted.host.querySelector('[data-features-subgroup]')).not.toBeNull();
+    expect(mounted.host.querySelector('[data-policy-picker], .search-picker-trigger')).toBeNull();
     expect(hrefs(mounted)).toEqual([
       '/workspace/ws-1/settings/users',
       '/workspace/ws-1/settings/features?policy=pol_g',
@@ -139,6 +142,47 @@ describe('the Policy picker of a workspace’s Settings column', () => {
     expect(mounted.host.querySelector('nav a[aria-current="page"]')?.getAttribute('href')).toBe(
       '/workspace/ws-1/settings/datasets?policy=pol_g'
     );
+  });
+
+  it('keeps the policy picked on its links while another page is open, and drops it on "<W> access"', async () => {
+    usePolicyViewStore.setState({
+      views: {
+        'ws-1|pol_g': { status: 'ready', state: state(GRANTS, [row('agents', 'everyone'), row('datasets', 'everyone')]) },
+        'ws-1|': { status: 'ready', state: state(ACCESS, [row('agents', 'everyone'), row('datasets', 'everyone')]) },
+      },
+    });
+    // Datasets on Analysts grants, then Users.
+    NAV.policy = 'pol_g';
+    mounted = await mount(SettingsLevelsNav, { level: LEVEL });
+    await mounted.flush();
+    await mounted.unmount();
+    NAV.policy = null;
+    NAV.path = '/workspace/ws-1/settings/users';
+    mounted = await mount(SettingsLevelsNav, { level: LEVEL });
+    await mounted.flush();
+    // The Features pages stay unfolded since Datasets was open.
+    expect(hrefs(mounted)).toEqual([
+      '/workspace/ws-1/settings/users',
+      '/workspace/ws-1/settings/features?policy=pol_g',
+      '/workspace/ws-1/settings/agents?policy=pol_g',
+      '/workspace/ws-1/settings/datasets?policy=pol_g',
+      '/workspace/ws-1/settings/modules?policy=pol_g',
+    ]);
+    // Modules opened without `?policy=` (a link of another page): "<W> access", for the column too.
+    await mounted.unmount();
+    NAV.path = '/workspace/ws-1/settings/modules';
+    mounted = await mount(SettingsLevelsNav, { level: LEVEL });
+    await mounted.flush();
+    expect(hrefs(mounted)).toEqual([
+      '/workspace/ws-1/settings/users',
+      '/workspace/ws-1/settings/features',
+      '/workspace/ws-1/settings/agents',
+      '/workspace/ws-1/settings/datasets',
+      '/workspace/ws-1/settings/files',
+      '/workspace/ws-1/settings/modules',
+    ]);
+    // Remembered by workspace.
+    expect(usePolicyChoiceStore.getState().chosen).toEqual({ 'ws-1': null });
   });
 
   it('reads the policies once per workspace and policy', async () => {
@@ -176,5 +220,77 @@ describe('the search of a Settings column', () => {
       '/workspace/ws-1/settings/features',
       '/workspace/ws-1/settings/modules',
     ]);
+  });
+});
+
+describe('the Features pages of an organization and of the platform', () => {
+  const orgLink = (page: string, label: string, icon = Bot) => ({ href: `/organizations/acme/settings/${page}`, label, icon });
+  const ORG: SettingsLevel = {
+    id: 'organization',
+    label: 'Organization',
+    index: '/organizations/acme/settings/general',
+    groups: [
+      { label: null, links: [orgLink('general', 'General', Users)] },
+      { label: 'Access', links: [orgLink('features', 'Features', SlidersHorizontal), orgLink('modules', 'Modules', Package)] },
+      { label: 'Features', links: [orgLink('datasets', 'Datasets', Database), orgLink('files', 'Files', Files)] },
+    ],
+  };
+  const PLATFORM: SettingsLevel = {
+    id: 'platform',
+    label: 'Platform',
+    index: '/settings/general',
+    groups: [
+      { label: null, links: [{ href: '/settings/general', label: 'General', icon: Users }] },
+      {
+        label: 'Access',
+        links: [
+          { href: '/settings/access/features', label: 'Features', icon: SlidersHorizontal },
+          { href: '/settings/access/modules', label: 'Modules', icon: Package },
+        ],
+      },
+      {
+        label: 'Features',
+        links: [
+          { href: '/settings/features/datasets', label: 'Datasets', icon: Database },
+          { href: '/settings/features/files', label: 'Files', icon: Files },
+        ],
+      },
+    ],
+  };
+
+  it('hang under the organization’s Access › Features, folded, with no Features heading', async () => {
+    NAV.path = '/organizations/acme/settings/general';
+    mounted = await mount(SettingsLevelsNav, { level: ORG });
+    await mounted.flush();
+    expect([...mounted.host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Access']);
+    expect(hrefs(mounted)).toEqual([
+      '/organizations/acme/settings/general',
+      '/organizations/acme/settings/features',
+      '/organizations/acme/settings/modules',
+    ]);
+    await mounted.click(mounted.host.querySelector('a[href="/organizations/acme/settings/features"] + button[data-action="subgroup"]')!);
+    expect(hrefs(mounted)).toEqual([
+      '/organizations/acme/settings/general',
+      '/organizations/acme/settings/features',
+      '/organizations/acme/settings/datasets',
+      '/organizations/acme/settings/files',
+      '/organizations/acme/settings/modules',
+    ]);
+  });
+
+  it('hang under the platform’s Access › Features, unfolded when one of them is open', async () => {
+    NAV.path = '/settings/features/files';
+    mounted = await mount(SettingsLevelsNav, { level: PLATFORM });
+    await mounted.flush();
+    expect([...mounted.host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Access']);
+    expect(mounted.host.querySelector('a[href="/settings/access/features"] + button[data-action="subgroup"]')?.getAttribute('aria-expanded')).toBe('true');
+    expect(hrefs(mounted)).toEqual([
+      '/settings/general',
+      '/settings/access/features',
+      '/settings/features/datasets',
+      '/settings/features/files',
+      '/settings/access/modules',
+    ]);
+    expect(mounted.host.querySelector('nav a[aria-current="page"]')?.getAttribute('href')).toBe('/settings/features/files');
   });
 });
