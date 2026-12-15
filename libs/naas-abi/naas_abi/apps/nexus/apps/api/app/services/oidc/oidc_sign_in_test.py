@@ -1511,16 +1511,18 @@ class TestNexusSignInWithFakeIdP(NexusSignInContract):
 
     @pytest.mark.asyncio
     async def test_sign_out_ends_a_session_its_provider_cannot_vouch_for_now(
-        self, nexus, harness, monkeypatch
+        self, nexus, harness, monkeypatch, recorded
     ):
         """#906 review: a due refresh whose provider is down verifies no session, yet
         the web app's sign-out (its CSRF token) still ends it and clears the cookie;
-        otherwise the next person at the computer is signed in once the provider is back."""
+        otherwise the next person at the computer is signed in once the provider is back.
+        The sign-out is recorded as any other (#1941), from the session it ended."""
         from naas_abi_core.services.identity.IdentityPorts import ProviderUnavailableError
 
-        client, _, sessions = nexus
+        client, iam, sessions = nexus
         user = harness.create_user(f"pat-{os.urandom(3).hex()}@example.com")
         await self._sign_in(client, harness, user)
+        principal = iam.store.find_user(harness.issuer, user.subject).id
         csrf = (await client.get("/api/auth/oidc/session")).json()["csrf_token"]
         async with sessions() as db:
             await db.execute(
@@ -1551,6 +1553,12 @@ class TestNexusSignInWithFakeIdP(NexusSignInContract):
         )
         async with sessions() as db:
             assert (await db.execute(select(AuthSessionModel))).scalars().one().revoked_at
+        (signed_out,) = [e for e in recorded.nexus() if isinstance(e, SignOut)]
+        assert (signed_out.provider, signed_out.user_id, signed_out.method) == (
+            harness.provider_name,
+            principal,
+            "session",
+        )
         # The provider is back: the old cookie names nobody.
         monkeypatch.undo()
         client.cookies.set(runtime.session_cookie_name(), secret or "", domain="testserver")
