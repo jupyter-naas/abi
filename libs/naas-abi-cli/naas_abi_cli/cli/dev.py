@@ -565,6 +565,12 @@ def _project_identity() -> dict | None:
         return None
 
 
+def _web_origin(nexus_port: int) -> str:
+    """Where the browser reaches the web app: Nexus's ``FRONTEND_URL``, and so
+    the login page the built-in IdP sends the browser back to after sign-out."""
+    return f"http://{BROWSER_HOST}:{nexus_port}"
+
+
 def _api_origin(ports: dict[str, int]) -> str:
     """Where the browser reaches the API, and so where the built-in IdP's
     issuer URL (`<origin>/idp`) and its redirect back to Nexus live."""
@@ -922,7 +928,7 @@ def _set_public_hosts(env: dict[str, str], nexus_port: int, api_port: int) -> No
     # allocated local web port used by `abi dev up`.
     # Must match the origin the browser is actually on, or the link
     # lands on a second origin with no session.
-    env["FRONTEND_URL"] = f"http://{BROWSER_HOST}:{nexus_port}"
+    env["FRONTEND_URL"] = _web_origin(nexus_port)
     # Keep config-templated frontend URLs in sync when they reference
     # {{ secret.PUBLIC_WEB_HOST }}.
     env["PUBLIC_WEB_HOST"] = f"{BROWSER_HOST}:{nexus_port}"
@@ -1335,10 +1341,12 @@ def _start_module(module, overlay: dict) -> ServiceSpec:
     base = dict(os.environ)
     if is_builtin_idp(module):
         # Only the IdP is told the secret of the client Nexus signs in with.
+        ports = _load_or_create_instance()["ports"]
         base.update(
             idp_environment(
-                _api_origin(_load_or_create_instance()["ports"]),
+                _api_origin(ports),
                 ensure_idp_client_secret(_project_root() / ".env"),
+                web_origin=_web_origin(ports["nexus-web"]),
             )
         )
     env = module_environment(

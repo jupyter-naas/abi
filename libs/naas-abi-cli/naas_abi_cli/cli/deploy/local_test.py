@@ -27,6 +27,23 @@ def _services(compose: Path) -> dict:
     return yaml.safe_load(compose.read_text(encoding="utf-8"))["services"]
 
 
+def _nexus_login_page(public_web_host: str) -> str:
+    """The post_logout_redirect_uri Nexus sends after sign-out: the
+    frontend_url of the project template's config.local.yaml, without a
+    trailing slash, plus /auth/login; ``public_web_host`` as the compose
+    file spells the secret."""
+    import naas_abi_cli
+
+    template = (
+        Path(naas_abi_cli.__file__).parent
+        / "cli/new/templates/project/config.local.yaml"
+    ).read_text(encoding="utf-8")
+    (frontend_url,) = re.findall(r'frontend_url: "([^"]+)"', template)
+    assert "{{ secret.PUBLIC_WEB_HOST }}" in frontend_url
+    rendered = frontend_url.replace("{{ secret.PUBLIC_WEB_HOST }}", public_web_host)
+    return rendered.rstrip("/") + "/auth/login"
+
+
 def _assert_nats_is_opt_in(services: dict) -> None:
     assert services["nats"]["profiles"] == ["nats"]
     for name, service in services.items():
@@ -86,6 +103,12 @@ def test_a_generated_nats_stack_runs_the_idp_in_its_own_container(
     assert (
         environment["ABI_IDP_REDIRECT_URIS"]
         == "${NEXUS_API_URL}/api/auth/oidc/callback"
+    )
+    # Sign-out returns to the web login page, the exact string Nexus sends.
+    assert (
+        environment["ABI_IDP_POST_LOGOUT_REDIRECT_URIS"]
+        == "https://${PUBLIC_WEB_HOST:-localhost}/auth/login"
+        == _nexus_login_page("${PUBLIC_WEB_HOST:-localhost}")
     )
     assert environment["ABI_IDP_CLIENT_SECRET"].startswith("${ABI_IDP_CLIENT_SECRET")
     # No broker password or signing secret is handed to it.

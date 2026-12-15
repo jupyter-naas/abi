@@ -415,6 +415,22 @@ def test_abi_is_built_from_the_project_dockerfile_without_a_source_mount(
     assert "API_URL=${NEXUS_API_URL}" in services["abi"]["environment"]
 
 
+def test_sign_out_returns_to_the_web_login_page(tmp_path: Path) -> None:
+    from naas_abi_cli.cli.deploy.local_test import _nexus_login_page
+
+    services = _deploy(_project(tmp_path, nats=True))["services"]
+    idp = dict(e.split("=", 1) for e in services["idp"]["environment"])
+
+    # The exact string Nexus sends as post_logout_redirect_uri; the sign-in
+    # redirect URI stays the API's callback alone.
+    assert (
+        idp["ABI_IDP_POST_LOGOUT_REDIRECT_URIS"]
+        == "https://${PUBLIC_WEB_HOST}/auth/login"
+        == _nexus_login_page("${PUBLIC_WEB_HOST}")
+    )
+    assert idp["ABI_IDP_REDIRECT_URIS"] == "${NEXUS_API_URL}/api/auth/oidc/callback"
+
+
 @pytest.mark.parametrize("nats, coding", MODES)
 def test_the_env_holds_every_variable_the_compose_needs(
     tmp_path: Path, nats: bool, coding: bool

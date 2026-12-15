@@ -622,6 +622,10 @@ services:
       - ABI_IDP_CLIENT_ID=abi
       - ABI_IDP_CLIENT_SECRET=${ABI_IDP_CLIENT_SECRET:?run abi deploy local}
       - ABI_IDP_REDIRECT_URIS=${NEXUS_API_URL}/api/auth/oidc/callback
+      # After sign-out Nexus sends its login page (frontend_url + /auth/login,
+      # config.local.yaml) as post_logout_redirect_uri; the IdP redirects only
+      # to an exact entry. Not a sign-in redirect URI.
+      - ABI_IDP_POST_LOGOUT_REDIRECT_URIS=https://${PUBLIC_WEB_HOST:-localhost}/auth/login
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
     depends_on:
       abi:

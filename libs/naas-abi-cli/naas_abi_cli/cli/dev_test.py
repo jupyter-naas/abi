@@ -1561,7 +1561,9 @@ def test_only_the_idp_module_is_told_the_client_secret(monkeypatch, tmp_path) ->
     monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
     monkeypatch.setattr(dev, "_read_pid", lambda spec: None)
     monkeypatch.setattr(
-        dev, "_load_or_create_instance", lambda: {"ports": {"api": 9942}}
+        dev,
+        "_load_or_create_instance",
+        lambda: {"ports": {"api": 9942, "nexus-web": 9943}},
     )
     monkeypatch.setattr(
         dev,
@@ -1588,6 +1590,15 @@ def test_only_the_idp_module_is_told_the_client_secret(monkeypatch, tmp_path) ->
     assert (
         spawned["idp"]["ABI_IDP_REDIRECT_URIS"]
         == "http://localhost:9942/api/auth/oidc/callback"
+    )
+    # The exact login page Nexus sends after sign-out: its FRONTEND_URL plus
+    # /auth/login.
+    public: dict[str, str] = {}
+    dev._set_public_hosts(public, 9943, 9942)
+    assert (
+        spawned["idp"]["ABI_IDP_POST_LOGOUT_REDIRECT_URIS"]
+        == public["FRONTEND_URL"] + "/auth/login"
+        == "http://localhost:9943/auth/login"
     )
     assert not any(k.startswith("ABI_IDP_") for k in spawned["researcher"])
 
