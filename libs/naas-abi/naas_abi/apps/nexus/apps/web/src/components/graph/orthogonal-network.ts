@@ -13,9 +13,14 @@ type DrawnEdge = RoutedEdge & { points: Point[]; labelBox?: Box };
  * margin the layout left for the connectors outside the cards, ``frame`` the
  * box the drawing is fitted to, which labels keep inside.
  */
-type State = { edges: RoutedEdge[]; selected: string[]; direction?: 'LR' | 'TD'; sidesFor?: SidesFor | null; room?: Room; frame?: Box | null };
+type State = {
+  edges: RoutedEdge[]; selected: string[]; direction?: 'LR' | 'TD'; sidesFor?: SidesFor | null; room?: Room; frame?: Box | null;
+  /** The selected node: its connectors are drawn moving, the others fade and drop their labels. */
+  focus?: string | null;
+};
 
 const LINE_GAP = 3; // between two lines of a label
+const PLACE_LIMIT = 150; // connectors past which labels keep the quick spot beside their longest run
 
 /** The text of an edge's label, its font size and face. */
 function labelFont(style: Edge) {
@@ -49,7 +54,7 @@ export function installOrthogonalEdges(network: Network, container: HTMLElement,
   }
 
   function draw(ctx: CanvasRenderingContext2D) {
-    const { edges, selected, direction, sidesFor, room, frame } = read();
+    const { edges, selected, direction, sidesFor, room, frame, focus } = read();
     if (edges !== previousEdges) { lanes = parallelLanes(edges); previousEdges = edges; geometryKey = ''; }
     if (sidesFor !== previousSides) { previousSides = sidesFor; geometryKey = ''; }
     const positions = network.getPositions();
@@ -63,14 +68,8 @@ export function installOrthogonalEdges(network: Network, container: HTMLElement,
       boxes.set(id, { left: point.x - halfWidth, right: point.x + halfWidth, top: point.y - halfHeight, bottom: point.y + halfHeight });
     }
     const key = JSON.stringify([direction, dragging, room, frame, [...boxes]]);
-    if (key !== geometryKey && sidesFor && !dragging) {
-      geometryKey = key;
-      const routes = routeEdges(boxes, edges, { direction, sidesFor, room });
-      drawn = edges.flatMap(edge => {
-        const points = routes.get(edge.id);
-        return points ? [{ ...edge, points }] : [];
-      });
-      // Every label at once, measured in the font it is drawn in.
+    // Every label at once, measured in the font it is drawn in, kept on its line and off the others.
+    const place = () => {
       ctx.save();
       placed = placeLabels(drawn.filter(edge => edge.style.label).map(edge => {
         const { size, face } = labelFont(edge.style);
@@ -79,6 +78,15 @@ export function installOrthogonalEdges(network: Network, container: HTMLElement,
         return { id: edge.id, points: edge.points, width: Math.max(...lines.map(line => ctx.measureText(line).width)), height: lines.length * (size + LINE_GAP) };
       }), [...boxes.values()], frame);
       ctx.restore();
+    };
+    if (key !== geometryKey && sidesFor && !dragging) {
+      geometryKey = key;
+      const routes = routeEdges(boxes, edges, { direction, sidesFor, room });
+      drawn = edges.flatMap(edge => {
+        const points = routes.get(edge.id);
+        return points ? [{ ...edge, points }] : [];
+      });
+      place();
     } else if (key !== geometryKey) {
       geometryKey = key;
       placed = new Map();
@@ -88,24 +96,31 @@ export function installOrthogonalEdges(network: Network, container: HTMLElement,
         const obstacles = [...boxes].filter(([id]) => id !== edge.source && id !== edge.target).map(([, box]) => box);
         return [{ ...edge, points: orthogonalRoute(from, to, { ...lanes.get(edge.id), loop: edge.source === edge.target, obstacles, direction }) }];
       });
+      // Placing is a search over every label: skip it mid-drag and on very large drawings.
+      if (!dragging && drawn.length <= PLACE_LIMIT) place();
     }
     const labelBackground = getComputedStyle(container).getPropertyValue('--background-hex').trim() || '#ffffff';
     const selectedIds = new Set(selected);
-    const active = (edge: DrawnEdge) => selectedIds.has(edge.id) || hovered === edge.id;
+    const related = (edge: DrawnEdge) => focus != null && (edge.source === focus || edge.target === focus);
+    const faded = (edge: DrawnEdge) => focus != null && !related(edge) && !selectedIds.has(edge.id);
+    const active = (edge: DrawnEdge) => selectedIds.has(edge.id) || hovered === edge.id || related(edge);
     const ordered = [...drawn.filter(edge => !active(edge)), ...drawn.filter(active)];
+    // The dashes of the selected node's connectors run toward the arrow, as React Flow's animated edges do.
+    const dashOffset = -((performance.now() / 50) % 10);
     ctx.save();
     ctx.lineJoin = 'miter'; ctx.lineCap = 'butt'; ctx.shadowBlur = 0; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
     for (const edge of ordered) {
       const style = edge.style, highlighted = active(edge);
       const colors = typeof style.color === 'object' ? style.color : { color: style.color || '#94a3b8' };
       const color = (highlighted ? colors.highlight : colors.color) || '#94a3b8';
-      ctx.globalAlpha = highlighted ? 1 : colors.opacity ?? 1;
+      ctx.globalAlpha = faded(edge) ? 0.28 : highlighted ? 1 : colors.opacity ?? 1;
       ctx.strokeStyle = color; ctx.fillStyle = color;
       ctx.lineWidth = highlighted ? Math.max(2, Number(style.width || 1) + 1) : Number(style.width || 1);
-      ctx.setLineDash(Array.isArray(style.dashes) ? style.dashes : style.dashes ? [5, 5] : []);
+      if (related(edge)) { ctx.setLineDash([5, 5]); ctx.lineDashOffset = dashOffset; }
+      else ctx.setLineDash(Array.isArray(style.dashes) ? style.dashes : style.dashes ? [5, 5] : []);
       ctx.beginPath();
       edge.points.forEach((point, index) => { if (index) ctx.lineTo(point.x, point.y); else ctx.moveTo(point.x, point.y); });
-      ctx.stroke(); ctx.setLineDash([]);
+      ctx.stroke(); ctx.setLineDash([]); ctx.lineDashOffset = 0;
       const arrow = typeof style.arrows === 'object' ? style.arrows.to : undefined;
       if (arrow === true || (typeof arrow === 'object' && arrow.enabled)) {
         const end = edge.points[edge.points.length - 1], previous = edge.points[edge.points.length - 2];
@@ -120,7 +135,7 @@ export function installOrthogonalEdges(network: Network, container: HTMLElement,
     // Draw labels last, at full opacity, to keep their text readable over crossing links.
     for (const edge of ordered) {
       edge.labelBox = undefined;
-      if (!edge.style.label) continue;
+      if (!edge.style.label || faded(edge)) continue;
       const { font, size, face } = labelFont(edge.style);
       ctx.globalAlpha = 1; ctx.font = `${size}px ${face}`;
       ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
@@ -156,6 +171,18 @@ export function installOrthogonalEdges(network: Network, container: HTMLElement,
     if (canvas) canvas.style.cursor = originalCursor;
     network.redraw();
   }
+  // Nothing moves at rest: the canvas only redraws on its own while a node is selected.
+  let frameId = 0, lastFrame = 0;
+  function tick(time: number) {
+    frameId = requestAnimationFrame(tick);
+    if (time - lastFrame < 33) return;
+    lastFrame = time;
+    network.redraw();
+  }
+  function animate(on: boolean) {
+    if (on && !frameId) frameId = requestAnimationFrame(tick);
+    if (!on && frameId) { cancelAnimationFrame(frameId); frameId = 0; network.redraw(); }
+  }
   function dragStart(params: { nodes?: unknown[] }) { if (params?.nodes?.length) dragging = true; }
   function dragEnd() { if (!dragging) return; dragging = false; network.redraw(); }
   network.on('beforeDrawing', draw);
@@ -164,7 +191,9 @@ export function installOrthogonalEdges(network: Network, container: HTMLElement,
   container.addEventListener('pointermove', pointerMove);
   container.addEventListener('pointerleave', pointerLeave);
   network.redraw();
-  return { hitTest, destroy() {
+  return { hitTest, animate, destroy() {
+    if (frameId) cancelAnimationFrame(frameId);
+    frameId = 0;
     network.off('beforeDrawing', draw);
     network.off('dragStart', dragStart);
     network.off('dragEnd', dragEnd);

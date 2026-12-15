@@ -63,6 +63,8 @@ import {
 
 type PreviewType = 'network' | 'sparql' | 'table' | 'flat';
 
+const COUNT_BADGE = 'inline-flex shrink-0 items-center bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary';
+
 const PREVIEW_TYPE_DEFS: { id: PreviewType; label: string; icon: LucideIcon }[] = [
   { id: 'network', label: 'Network', icon: Share2 },
   { id: 'sparql', label: 'Sparql Query', icon: Code },
@@ -2066,37 +2068,44 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
     if (type === 'network') {
       return (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <header className="relative z-10 flex shrink-0 items-center justify-between border-b bg-muted/40 px-4 py-2">
-            <div className="flex items-center gap-2">
-              <Share2 size={14} className="text-muted-foreground" />
+          <header className="relative z-10 shrink-0 border-b bg-muted/40 px-4 py-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <Share2 size={14} className="shrink-0 text-muted-foreground" />
               <h3 className="text-sm font-semibold">Network</h3>
+              {/* Counts sit beside the title, as PageHeader badges. */}
+              <span className={COUNT_BADGE}>{classGraphNodes.length.toLocaleString()} {classGraphNodes.length === 1 ? 'class' : 'classes'}</span>
+              <span className={COUNT_BADGE}>{displayInstances.length.toLocaleString()} {displayInstances.length === 1 ? 'individual' : 'individuals'}</span>
+              <span className={COUNT_BADGE}>{uniqueFilteredRelationCount.toLocaleString()} {uniqueFilteredRelationCount === 1 ? 'relation' : 'relations'}</span>
+              {/* The graph's quick filter: which nodes it draws. Hidden when there are
+                  too many individuals to draw legibly. */}
+              {individualsViewAvailable && (
+                <div className="ml-auto flex items-center gap-1" role="group" aria-label="Draw">
+                  {(['classes', 'individuals'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={networkViewMode === mode}
+                      onClick={() => setNetworkViewMode(mode)}
+                      className={cn(
+                        'inline-flex h-7 items-center px-2.5 text-xs font-semibold capitalize tracking-wide',
+                        networkViewMode === mode
+                          ? 'bg-workspace-accent text-white'
+                          : 'bg-workspace-accent-15 text-workspace-accent hover:opacity-80'
+                      )}
+                    >
+                      {mode}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
-            <span className="text-xs text-muted-foreground">
-              {classGraphNodes.length} classes · {displayInstances.length} individuals · {uniqueFilteredRelationCount} relations
-            </span>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {networkViewMode === 'individuals'
+                ? 'The individuals the search found, and the relations between them; ticked rows stand out.'
+                : 'The classes of the individuals the search found, joined by the relations between their individuals.'}
+            </p>
           </header>
           <div className="relative min-h-0 flex-1 overflow-hidden">
-            {/* View toggle — overlaid top-right of the canvas. Hidden entirely
-                when there are too many individuals to draw legibly. */}
-            {individualsViewAvailable && (
-              <div className="absolute right-3 top-3 z-10 flex overflow-hidden rounded border bg-card/90 text-xs shadow backdrop-blur-sm">
-                {(['classes', 'individuals'] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => setNetworkViewMode(mode)}
-                    className={cn(
-                      'px-2 py-1 capitalize',
-                      networkViewMode === mode
-                        ? 'bg-workspace-accent text-white'
-                        : 'text-muted-foreground hover:bg-muted'
-                    )}
-                  >
-                    {mode}
-                  </button>
-                ))}
-              </div>
-            )}
             {graphNodes.length === 0 ? (
               <EmptyState
                 icon={Filter}
@@ -2114,6 +2123,8 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                 circularNodes={true}
                 viewportLayoutKey={networkViewportLayoutKey}
                 fillContainer={previewSplitActive}
+                orthogonalEdges
+                overview
               />
             ) : (
               <VisNetwork
@@ -2126,6 +2137,8 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                 stabilizeKey={stabilizeKey}
                 viewportLayoutKey={networkViewportLayoutKey}
                 fillContainer={previewSplitActive}
+                orthogonalEdges
+                overview
               />
             )}
           </div>

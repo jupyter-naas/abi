@@ -1,6 +1,10 @@
 .ontology-term-network { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; background:var(--background-hex); }
-.ontology-term-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; min-height:48px; padding:8px 16px; border-bottom:1px solid var(--border-hex); }
-.ontology-term-toolbar h1 { flex:1 1 160px; min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; font-weight:600; }
+.ontology-term-toolbar { display:flex; flex-direction:column; align-items:stretch; gap:10px; padding:12px 16px 8px; border-bottom:1px solid var(--border-hex); }
+.ontology-term-head { min-width:0; }
+.ontology-term-toolbar h1 { min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--font-size-lg,18px); font-weight:600; line-height:1.4; }
+.ontology-term-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; }
+.ontology-term-legend { display:flex; align-items:center; gap:6px; min-height:28px; margin-left:auto; color:var(--foreground-hex); font-size:12px; cursor:pointer; }
+.ontology-term-legend input { width:13px; height:13px; margin:0; accent-color:var(--workspace-accent,var(--color-primary)); cursor:pointer; }
 .ontology-term-toolbar button { display:flex; align-items:center; justify-content:center; gap:6px; min-height:28px; padding:4px 8px; border:1px solid transparent; border-radius:0; background:transparent; color:var(--muted-foreground-hex); font-size:12px; cursor:pointer; }
 .ontology-term-toolbar button:hover { background:var(--muted-bg-hex); color:var(--foreground-hex); }
 .ontology-term-presentation { display:flex; gap:0; border-bottom:1px solid var(--border-hex); }
@@ -11,6 +15,11 @@
 .ontology-term-controls input { width:13px; height:13px; margin:0; accent-color:var(--workspace-accent,var(--color-primary)); cursor:pointer; }
 .ontology-term-layout { display:flex; align-items:center; gap:6px; color:var(--muted-foreground-hex); font-size:12px; }
 .ontology-term-layout select { max-width:150px; min-height:28px; padding:4px 6px; border:1px solid var(--border-hex); border-radius:0; background:var(--background-hex); color:var(--foreground-hex); font:inherit; cursor:pointer; }
+/* The quick filters keep the ontology Network look over this toolbar's plain buttons. */
+.ontology-term-toolbar .ontology-quick-filter { min-height:28px; height:28px; padding:0 10px; border:0; background-color:color-mix(in srgb,var(--workspace-accent,var(--color-primary)) 14%,transparent); color:var(--workspace-accent,var(--color-primary)); font-size:var(--font-size-xs); font-weight:600; letter-spacing:0.04em; }
+.ontology-term-toolbar .ontology-quick-filter:hover { background-color:color-mix(in srgb,var(--workspace-accent,var(--color-primary)) 22%,transparent); color:var(--workspace-accent,var(--color-primary)); }
+.ontology-term-toolbar .ontology-quick-filter[aria-pressed="true"],
+.ontology-term-toolbar .ontology-quick-filter[aria-pressed="true"]:hover { background-color:var(--workspace-accent,var(--color-primary)); color:#fff; }
 .ontology-term-toolbar .ontology-term-title { display:block; max-width:100%; padding:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--foreground-hex); font:inherit; text-align:left; }
 .ontology-term-toolbar .ontology-term-title:hover { background:transparent; color:var(--workspace-accent,var(--color-primary)); }
 .ontology-term-status-hint { margin-left:auto; font-size:11px; }
@@ -23,5 +32,5 @@
 .ontology-term-status button { color:var(--workspace-accent,var(--color-primary)); cursor:pointer; }
 .ontology-term-status button:hover { text-decoration:underline; }
 .ontology-term-network :is(button,input,select):focus-visible { outline:2px solid var(--workspace-accent,var(--color-primary)); outline-offset:2px; }
-@media(max-width:900px) { .ontology-term-body { flex-direction:column; } .ontology-term-toolbar h1 { flex-basis:100%; } }
+@media(max-width:900px) { .ontology-term-body { flex-direction:column; } }
 @media(max-width:700px) { .ontology-term-toolbar { gap:6px 12px; } }

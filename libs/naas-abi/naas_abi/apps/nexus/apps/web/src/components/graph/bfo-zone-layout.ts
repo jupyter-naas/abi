@@ -533,7 +533,7 @@ function withAlpha(hex: string, alpha: number) {
 export function drawBfoZones(
   ctx: CanvasRenderingContext2D,
   layout: ZoneLayout,
-  buckets: Record<string, { label: string; color: string } | undefined>,
+  buckets: Record<string, { label: string; color: string; border?: string } | undefined>,
   { dark = false, bands = true, zones = true } = {},
 ) {
   ctx.save();
@@ -562,14 +562,18 @@ export function drawBfoZones(
     for (const zone of layout.zones) {
       const bucket = buckets[zone.key];
       const color = bucket?.color || '#9ca3af';
-      ctx.fillStyle = withAlpha(color, 0.07);
+      // A wash of the bucket colour (16 %) inside a dashed frame, as on the ontology Network view.
+      ctx.fillStyle = withAlpha(color, 0.16);
       ctx.fillRect(zone.x, zone.y, zone.width, zone.height);
-      ctx.strokeStyle = withAlpha(color, 0.55);
+      ctx.strokeStyle = bucket?.border || color;
       ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
       ctx.strokeRect(zone.x + 0.5, zone.y + 0.5, zone.width - 1, zone.height - 1);
-      ctx.fillStyle = color;
-      ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif';
-      const title = bucket ? `${bucket.label.toUpperCase()} · ${zone.key}` : zone.key.toUpperCase();
+      ctx.setLineDash([]);
+      // The title reads like the ontology Network view's: small, muted, in capitals.
+      ctx.fillStyle = dark ? '#a1a1aa' : '#71717a';
+      ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+      const title = (bucket ? `${bucket.label} · ${zone.key}` : zone.key).toUpperCase();
       ctx.fillText(title, zone.x + 12, zone.y + 10);
     }
   }

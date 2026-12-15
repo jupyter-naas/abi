@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import type { GraphEdge, GraphNode } from '@/stores/knowledge-graph';
-import { Maximize2 } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import { individualHref } from '@/lib/graph-instance-browser';
 import { explorerQuery } from '@/lib/graph-explorer';
 import { instanceDomainGraph, instanceDomainRelationsKey, type InstanceRelation } from '@/lib/detail-network';
@@ -64,10 +64,9 @@ export function DetailNetwork({
           ontologyCards={ontologyCards}
         />
         {onOpen && (
-          <button type="button" className="graph-detail-network-open" onClick={onOpen}>
+          <button type="button" className="graph-detail-network-open" onClick={onOpen} aria-label="Open Network" title="Open Network">
             <span>
-              <Maximize2 size={12} />
-              Open Network
+              <ArrowUpRight size={12} />
             </span>
           </button>
         )}
