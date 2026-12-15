@@ -97,8 +97,11 @@ STOPPED = "The work service stopped while this request ran: check what it did be
 NOT_THEIRS = "Task {task} is not your person's task: it is not in its scope."
 HANDED_OVER = "Task {task} is no longer {person}'s: the write didn't run. Ask again on a task of theirs."
 # Each matches a route as `route_of` gives it, never the raw path: `/api/work/%74asks/44` is task 44's.
-# A route that names a task: the Master reaches it only for its person's task.
-TASK_PATH = re.compile(r"^/api/(?:work/)?tasks/(\d+)(?:/|$)")
+# A route names a task by the segment after `tasks`: the Master reaches it only for its person's task. That segment is
+# ASCII digits alone (`TASK_ID`): the API reads `+46`, `46.0`, `4_6` or ` 46` as task 46 too, so any other form is
+# refused, for every method (`_tasks_named`).
+TASK_ID = re.compile(r"[0-9]+")
+NOT_A_TASK_ID = "{route} names a task by {segment!r}: name it by its number alone, like /api/work/tasks/44."
 # A board: read, it holds its person's tasks alone.
 BOARD_PATH = re.compile(r"^/api/(?:work/)?(?:workspaces/[^/]+/)?board$")
 # Any other read that holds tasks of everyone (a list of tasks, a project's tasks, the board's changes): refused.
@@ -320,8 +323,9 @@ class Master:
             )
         method, path = check_route(method, path)
         route = route_of(path)
-        if (task_id := _task_named(path)) is not None:
-            await self._own_task(task_id, asker)
+        if named := _tasks_named(path):
+            for task_id in named:
+                await self._own_task(task_id, asker)
         elif (
             method == "GET"
             and not BOARD_PATH.match(route)
@@ -475,9 +479,9 @@ class Master:
         match request.action:
             case GitAction(place, _):
                 return place.project_id
-            case ApiAction(_, path, _) if (task_id := _task_named(path)) is not None:
+            case ApiAction(_, path, _) if named := _tasks_named(path, refuse=False):
                 try:
-                    whole = await self._board.show(task_id)
+                    whole = await self._board.show(named[0])
                 except MasterError:
                     return None
                 task = _task_of(whole)
@@ -486,24 +490,30 @@ class Master:
         return None
 
     async def _handed_over(self, request: MasterRequest) -> str | None:
-        """Why the request's write may no longer run: the task it names is not its Master's person's now. None when it
-        names no task, or the task is still theirs."""
+        """Why the request's write may no longer run: a task it names is not its Master's person's now. None when it
+        names no task, or each is still theirs."""
         match request.action:
             case GitAction(place, _):
-                task_id = place.task_id
+                named: tuple[int, ...] = (
+                    (place.task_id,) if place.task_id is not None else ()
+                )
             case ApiAction(_, path, _):
-                task_id = _task_named(path)
+                try:
+                    named = _tasks_named(path)
+                except InvalidRequest as refused:
+                    return str(
+                        refused
+                    )  # never asked so: a request kept before the rule
             case _:
-                task_id = None
-        if task_id is None:
-            return None
-        try:
-            owner = _task_of(await self._board.show(task_id)).get("owner_id")
-        except MasterError:
-            owner = None
-        if owner == request.master.person:
-            return None
-        return HANDED_OVER.format(task=task_id, person=request.master.person)
+                named = ()
+        for task_id in named:
+            try:
+                owner = _task_of(await self._board.show(task_id)).get("owner_id")
+            except MasterError:
+                owner = None
+            if owner != request.master.person:
+                return HANDED_OVER.format(task=task_id, person=request.master.person)
+        return None
 
     async def _may(self, request: MasterRequest, by: Actor, approve: bool) -> None:
         why = (await self.approvers(request)).refusal(request.id, by.id, approve)
@@ -775,14 +785,26 @@ def _step(request: MasterRequest) -> str:
     return request.kind.value
 
 
-def _task_named(path: str) -> int | None:
-    """The task an API path names, read on the route it reaches."""
-    named = TASK_PATH.match(route_of(path))
-    return int(named.group(1)) if named is not None else None
+def _tasks_named(path: str, refuse: bool = True) -> tuple[int, ...]:
+    """Each task an API path names, read on the route it reaches: the segment after each `tasks` segment. Raises
+    InvalidRequest for one not named by ASCII digits alone (`+46`, `46.0`, `4_6`, ` 46`), which the API would read
+    as a task number too; without `refuse`, such a segment names none."""
+    route = route_of(path)
+    segments = route.split("/")
+    named = []
+    for at, segment in enumerate(segments[:-1]):
+        if segment != "tasks":
+            continue
+        following = segments[at + 1]
+        if TASK_ID.fullmatch(following):
+            named.append(int(following))
+        elif refuse:
+            raise InvalidRequest(NOT_A_TASK_ID.format(route=route, segment=following))
+    return tuple(named)
 
 
 def _their_board(body: Any, person: str) -> Any:
-    """The board as one person's Master reads it: their tasks alone, with their sessions and waits."""
+    """The board as one person's Master reads it: their tasks alone, with their tasks' states, sessions and waits."""
     if not isinstance(body, dict) or not isinstance(body.get("tasks"), list):
         return body
     tasks = [
@@ -790,6 +812,10 @@ def _their_board(body: Any, person: str) -> Any:
     ]
     ids = {t.get("id") for t in tasks}
     kept: dict[str, Any] = {**body, "tasks": tasks}
+    if isinstance(body.get("states"), list):
+        kept["states"] = [
+            s for s in body["states"] if isinstance(s, dict) and s.get("task_id") in ids
+        ]
     if isinstance(body.get("sessions"), dict):
         kept["sessions"] = {
             k: v for k, v in body["sessions"].items() if _number_of(k) in ids

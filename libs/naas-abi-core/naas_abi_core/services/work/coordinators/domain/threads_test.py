@@ -423,7 +423,7 @@ async def test_two_threads_run_at_once_stop_when_idle_and_resume_their_own_conve
     assert not (await setup.sessions.get(WEB, second.id)).live
     assert set(setup.launcher.stops) == {"session-5", "session-6"}
 
-    await threads.message(WEB, first.id, "Ada", "And the lint?")
+    await threads.message(WEB, first.id, "Ada", "And the lint?", "ann")
     await coordinators.settled()
     *_, again = setup.launcher.launches
     assert (again.resume, again.thread.thread.id, again.run_id) == (
@@ -483,14 +483,14 @@ async def test_switching_the_coordinator_off_stops_its_threads_agents_which_stay
     assert not (await setup.sessions.get(WEB, thread.id)).live
     assert (await threads.get(thread.id)).status is ThreadStatus.OPEN
     with pytest.raises(StartRefused, match=OFF):
-        await threads.message(WEB, thread.id, "Ada", "Still there?")
+        await threads.message(WEB, thread.id, "Ada", "Still there?", "ann")
     assert await setup.reasons.pending(WEB, thread.id) == []
     assert [e.text for e in (await threads.page(WEB, thread.id))[0]] == [
         "The CI fails: find why."
     ]
 
     await coordinators.configure(CoordinatorConfig(WEB, enabled=True), by="ann")
-    await threads.message(WEB, thread.id, "Ada", "Back on.")
+    await threads.message(WEB, thread.id, "Ada", "Back on.", "ann")
     await coordinators.settled()
     assert (await setup.sessions.get(WEB, thread.id)).live
 
@@ -512,7 +512,7 @@ async def test_the_seventh_open_thread_is_refused_naming_the_open_ones(setup):
     )
     assert 'Open: 1 "T0"; 2 "T1"' in str(refused.value)
     # Wrapped-up and closed threads don't count.
-    await threads.close(WEB, 1, "Ada")
+    await threads.close(WEB, 1, "Ada", "ann")
     await opened(threads, coordinators, title="Seventh")
 
 
@@ -588,7 +588,7 @@ async def test_follow_and_unfollow_racing_a_close_or_a_wrap_up_change_nothing():
     coordinators, threads = setup.build()
     thread = await opened(threads, coordinators, key=ACME, tasks=[44])
     seen = thread  # as the agent's command read it, before the owner's Close took the thread's lock
-    await threads.close(ACME, thread.id, "Ada")
+    await threads.close(ACME, thread.id, "Ada", "ann")
     logged = await setup.log.page(ACME, None, 100, thread.id)
 
     with pytest.raises(
@@ -665,7 +665,7 @@ async def test_writing_in_a_wrapped_up_thread_opens_it_again_in_the_same_convers
     thread = await opened(threads, coordinators)
     await threads.wrap_up(thread, "Done.")
 
-    await threads.message(WEB, thread.id, "Ada", "One more thing.")
+    await threads.message(WEB, thread.id, "Ada", "One more thing.", "ann")
     await coordinators.settled()
 
     assert (await threads.get(thread.id)).status is ThreadStatus.OPEN
@@ -677,22 +677,22 @@ async def test_reopening_is_refused_when_the_cap_is_full_or_a_task_has_another_o
     setup = Setup(settings=CoordinatorSettings(max_open_threads=1))
     coordinators, threads = setup.build()
     first = await opened(threads, coordinators, title="One", tasks=[44])
-    await threads.close(WEB, first.id, "Ada")
+    await threads.close(WEB, first.id, "Ada", "ann")
     second = await opened(threads, coordinators, title="Two", tasks=[44])
 
     with pytest.raises(
         ThreadRefused, match="Thread 1 can't open again: .* open threads"
     ):
-        await threads.message(WEB, first.id, "Ada", "Back?")
+        await threads.message(WEB, first.id, "Ada", "Back?", "ann")
 
     await coordinators.configure_settings(CoordinatorSettings(max_open_threads=3))
     with pytest.raises(
         ThreadRefused,
         match='Thread 1 can\'t open again: #44 is followed by thread 2 "Two"',
     ):
-        await threads.message(WEB, first.id, "Ada", "Back?")
-    await threads.close(WEB, second.id, "Ada")
-    await threads.message(WEB, first.id, "Ada", "Back?")
+        await threads.message(WEB, first.id, "Ada", "Back?", "ann")
+    await threads.close(WEB, second.id, "Ada", "ann")
+    await threads.message(WEB, first.id, "Ada", "Back?", "ann")
     assert (await threads.get(first.id)).is_open
 
 
@@ -700,7 +700,7 @@ async def test_close_stops_the_thread_and_logs_a_closed_entry(setup):
     coordinators, threads = setup.build()
     thread = await opened(threads, coordinators, tasks=[44])
 
-    closed = await threads.close(WEB, thread.id, "Ada")
+    closed = await threads.close(WEB, thread.id, "Ada", "ann")
 
     assert closed.status is ThreadStatus.CLOSED
     assert not (await setup.sessions.get(WEB, thread.id)).live
@@ -712,9 +712,26 @@ async def test_close_stops_the_thread_and_logs_a_closed_entry(setup):
         'Ada closed thread 1 "Fix the CI".',
     )
     assert not entry.unread
-    assert await threads.close(WEB, thread.id, "Ada") == closed  # again: as it is
+    assert (
+        await threads.close(WEB, thread.id, "Ada", "ann") == closed
+    )  # again: as it is
     with pytest.raises(CoordinatorNotFound):
-        await threads.close(API, thread.id, "Ada")  # through another coordinator
+        await threads.close(API, thread.id, "Ada", "ann")  # through another coordinator
+
+
+async def test_another_person_neither_writes_in_a_thread_nor_closes_it(setup):
+    coordinators, threads = setup.build()
+    thread = await opened(threads, coordinators, tasks=[44])
+    entries = len(setup.log._of(WEB))
+
+    with pytest.raises(OutOfScope, match="their own coordinators alone"):
+        await threads.message(WEB, thread.id, "Bob", "Stop that.", "bob")
+    with pytest.raises(OutOfScope, match="their own coordinators alone"):
+        await threads.close(WEB, thread.id, "Bob", "bob")
+
+    assert (await threads.get(thread.id)).status is ThreadStatus.OPEN
+    assert len(setup.log._of(WEB)) == entries
+    await coordinators.close()
 
 
 async def test_a_thread_that_holds_a_wait_isn_t_wrapped_up_and_its_close_hands_it_back(
@@ -746,7 +763,7 @@ async def test_a_thread_that_holds_a_wait_isn_t_wrapped_up_and_its_close_hands_i
 
     with pytest.raises(ThreadRefused, match="holds the wait"):
         await threads.wrap_up(thread, "Done.")
-    await threads.close(WEB, thread.id, "Ada")
+    await threads.close(WEB, thread.id, "Ada", "ann")
     assert calls == [thread.id]
 
 
@@ -803,7 +820,7 @@ async def test_threads_are_listed_open_first_then_wrapped_up_then_closed_with_un
     one = await opened(threads, coordinators, title="One")
     two = await opened(threads, coordinators, title="Two")
     three = await opened(threads, coordinators, title="Three")
-    await threads.close(WEB, one.id, "Ada")
+    await threads.close(WEB, one.id, "Ada", "ann")
     await threads.wrap_up(two, "Done.")
     await setup.log.add(_reply(three.id))
 
@@ -838,7 +855,7 @@ async def test_listing_with_a_limit_keeps_the_open_ones_and_the_latest_ended_alo
     await opened(threads, coordinators, title="Four")
     await threads.wrap_up(one, "Done.")  # ended first
     setup.now += timedelta(minutes=1)
-    await threads.close(WEB, three.id, "Ada")
+    await threads.close(WEB, three.id, "Ada", "ann")
     setup.now += timedelta(minutes=1)
     await threads.wrap_up(two, "Done too.")  # ended last
 
@@ -902,7 +919,7 @@ async def test_a_reopening_whose_agent_can_t_take_the_message_leaves_the_thread_
         refused  # the service stopped answering between the checks and the start
     )
     with pytest.raises(StartRefused, match="did not answer"):
-        await threads.message(WEB, thread.id, "Ada", "One more thing.")
+        await threads.message(WEB, thread.id, "Ada", "One more thing.", "ann")
 
     assert (
         await threads.get(thread.id) == wrapped
@@ -933,7 +950,7 @@ async def test_a_message_that_reopens_a_thread_while_its_wrap_up_stops_the_agent
     wrapping = asyncio.create_task(threads.wrap_up(thread, "Done."))
     await stopping.wait()
     writing = asyncio.create_task(
-        threads.message(WEB, thread.id, "Ada", "Wait, one more thing.")
+        threads.message(WEB, thread.id, "Ada", "Wait, one more thing.", "ann")
     )
     await asyncio.sleep(0.01)
     assert not writing.done()  # it waits for the stop
@@ -956,7 +973,7 @@ async def test_a_wrap_up_waits_for_a_message_not_typed_in_yet(setup):
     thread = await opened(
         threads, coordinators
     )  # working on its brief: nothing goes in yet
-    await threads.message(WEB, thread.id, "Ada", "Also the lint.")
+    await threads.message(WEB, thread.id, "Ada", "Also the lint.", "ann")
 
     with pytest.raises(InvalidRequest, match="hasn't reached you yet"):
         await threads.wrap_up(thread, "Done.")
@@ -968,7 +985,7 @@ async def test_reopening_drops_the_last_wrap_up_s_summary_and_end(setup):
     thread = await opened(threads, coordinators)
     await threads.wrap_up(thread, "Done.")
 
-    await threads.message(WEB, thread.id, "Ada", "One more thing.")
+    await threads.message(WEB, thread.id, "Ada", "One more thing.", "ann")
 
     reopened = await threads.get(thread.id)
     assert (reopened.status, reopened.summary, reopened.ended_at) == (
@@ -1006,7 +1023,7 @@ async def test_a_close_the_service_didn_t_answer_is_no_failed_agent(setup):
     thread = await opened(threads, coordinators)
     setup.launcher.answers = False  # the agent session service stops answering
 
-    await threads.close(WEB, thread.id, "Ada")
+    await threads.close(WEB, thread.id, "Ada", "ann")
 
     run = coordinators.thread_runs()[thread.id]
     assert (run.live, run.stop_unanswered, run.failed) == (False, True, False)
@@ -1018,7 +1035,7 @@ async def test_a_message_in_a_thread_waits_as_a_message(setup):
     coordinators, threads = setup.build()
     thread = await opened(threads, coordinators)  # its agent works on its opening
 
-    await threads.message(WEB, thread.id, "Ada", "And this.")
+    await threads.message(WEB, thread.id, "Ada", "And this.", "ann")
 
     assert [
         (r.message, r.task_id) for r in await setup.reasons.pending(WEB, thread.id)

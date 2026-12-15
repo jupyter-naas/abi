@@ -1791,7 +1791,7 @@ async def test_a_thread_holding_a_wait_can_t_wrap_up_and_its_close_hands_the_wai
         await threaded.threads.wrap_up(thread, "Done.")
     assert (await threaded.threads.get(thread.id)).is_open
 
-    await threaded.threads.close(WEB, thread.id, "Ada")
+    await threaded.threads.close(WEB, thread.id, "Ada", "ann")
 
     assert threaded.routing.route(waiting()) == Route(
         On.YOU, FIX_THE_CI, why='Thread 1 "Fix the CI" was closed.'
@@ -1849,7 +1849,7 @@ async def test_a_reopened_thread_takes_only_the_waits_that_began_after_it_reopen
         threaded.routing.route(meanwhile).holder == WEB_HOLDS
     )  # ended: its coordinator's
 
-    await threaded.threads.message(WEB, thread.id, "Ada", "Look again.")
+    await threaded.threads.message(WEB, thread.id, "Ada", "Look again.", "ann")
     await threaded.settled()
     later = Wait(
         "task:44:held",

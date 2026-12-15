@@ -735,8 +735,9 @@ and each document id that holds its key, holds the person: a principal id as `ca
   scope. A task with no owner is no coordinator's.
 - **The person of the call.** Each domain call that a person makes takes that person, and refuses another
   (`OutOfScope`): `Coordinators.configure(config, by)` and `stop(key, by)`, `Conversations.message(..., by)` and
-  `mark_read(key, up_to, by)`, `Threads.open` (an opener of no known person opens none on a coordinator) and
-  `mark_read(key, thread, up_to, by)`, `MasterAgent.stop_for(key, by)`. The service layer gives the caller's
+  `mark_read(key, up_to, by)`, `Threads.open` (an opener of no known person opens none on a coordinator),
+  `message(key, thread, author, text, by)`, `close(key, thread, author, by)` and `mark_read(key, thread, up_to, by)`,
+  `MasterAgent.stop_for(key, by)`. The service layer gives the caller's
   `call_subject()`, never a request field. `Conversations.wake` and `Coordinators.wake` take no person: no person calls
   them; the work service wakes the coordinator that a wait, a quiet project or a request of its person's chain goes to
   (routing, quiet, requests). A person wakes their coordinator by writing to it.
@@ -835,9 +836,13 @@ coordinator, and its waits stay with "you". The holder of a routed wait names it
 
 - **One Master per person per organisation** (`person_key`), and one per coordinator, keyed as the coordinator is
   (its person too). A Master acts for its person alone: `master.tasks` lists their tasks, `show`, `git` on a task and an
-  `api` path that names a task refuse another person's task (`NotMine`), an `api` read of a board keeps their tasks,
+  `api` path that names a task refuse another person's task (`NotMine`), an `api` read of a board keeps their tasks
+  (and their tasks' `states`, `sessions` and `waits`),
   and its `coordinator-*` reach their coordinators alone. The `api` rules read the route a path reaches (`route_of`:
-  decoded, normalised, in small letters), never the raw path: `/api/work/%74asks/44` is task 44's. A read of
+  decoded, normalised, in small letters), never the raw path: `/api/work/%74asks/44` is task 44's. The segment after
+  each `tasks` segment names a task by ASCII digits alone (`_tasks_named`): the API reads `+46`, `46.0`, `4_6` or
+  ` 46` as task 46 too, so any other form is refused for every method, and the owner check, the project's approvers
+  and the hand-over check at Approve each find the task the API acts on. A read of
   everyone's tasks (a path with a `tasks` or `changes` segment that names no task, and is no board) is refused.
   Its other reads (projects, workflows, schedules, a project's settings) hold no task, and the domain filters none of
   them: IAM covers them, as the Master's account reads what its person reads. A write on a task that went to another

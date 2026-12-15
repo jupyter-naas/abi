@@ -243,7 +243,7 @@ async def test_unfollowed_and_ended_threads_hear_nothing_and_lose_their_marks(ro
 
     room.change(44, stage="security")
     await room.news.check()
-    await room.threads.close(WEB, thread.id, "Ada")
+    await room.threads.close(WEB, thread.id, "Ada", "ann")
     room.change(45, stage="security")
     await room.news.check()
 

@@ -231,6 +231,7 @@ async def test_a_master_reads_the_board_with_its_person_s_tasks_alone(parts):
     board = {
         "tasks": [{"id": 44, "owner_id": "usr_ada"}, {"id": 12, "owner_id": "usr_bob"}],
         "sessions": {"44": [{"id": "r1"}], "12": [{"id": "r2"}]},
+        "states": [{"task_id": 44, "held": None}, {"task_id": 12, "held": "Bob's"}],
         "waits": [
             {"task_id": 44},
             {"task_id": 12},
@@ -248,6 +249,7 @@ async def test_a_master_reads_the_board_with_its_person_s_tasks_alone(parts):
 
     assert [t["id"] for t in body["tasks"]] == [44]
     assert list(body["sessions"]) == ["44"]
+    assert body["states"] == [{"task_id": 44, "held": None}]
     assert body["waits"] == [{"task_id": 44}, {"task_id": None, "person": "usr_ada"}]
 
 
@@ -272,6 +274,64 @@ async def test_a_task_path_encoded_or_written_another_way_is_still_another_perso
         with pytest.raises(NotMine, match="Task 46 is not your person's task"):
             await ask(master, "api", args)
     assert parts["api"].calls == [] and await master.pending() == []
+
+
+# Forms the API reads as task 46 too, which name it by more than its digits.
+NOT_DIGITS = ["+46", "%2B46", "46.0", "4_6", "%2046", "46%20", "%D9%A4%D9%A6"]
+
+
+@pytest.mark.parametrize("method", ["GET", "POST", "PATCH", "PUT", "DELETE"])
+@pytest.mark.parametrize("segment", NOT_DIGITS)
+async def test_a_task_named_by_more_than_its_digits_is_refused_for_every_method(
+    master, parts, method, segment
+):
+    """Else no rule finds the task, and a write on another person's task would be filed for approval."""
+    for path in (
+        f"/api/work/tasks/{segment}",
+        f"/api/work/tasks/{segment}/notes",
+        f"/api/tasks/{segment}/links/12",
+        f"/api/work/projects/2/tasks/{segment}",
+    ):
+        args = {"method": method, "path": path, "why": "Gone."}
+        with pytest.raises(InvalidRequest, match="name it by its number alone"):
+            await ask(master, "api", args)
+    assert parts["api"].calls == [] and await master.pending() == []
+
+
+# Forms the rule reads as task 44: each finds the task, its project and its owner.
+DIGITS_44 = [
+    "/api/work/tasks/44",
+    "/api/work/tasks/%34%34",
+    "/api/work/%74asks/44",
+    "/api/work/tasks/044",
+    "/api/tasks/44/notes",
+]
+
+
+@pytest.mark.parametrize("path", DIGITS_44)
+async def test_each_form_of_a_task_path_finds_its_project_s_approvers(parts, path):
+    approvers = InMemoryRequestApprovers(
+        rights={"usr_ada": {"git"}}, approvers={2: {"usr_bob"}, None: {"usr_eve"}}
+    )
+    master = build(parts, wait=0.0, approvers=approvers)
+
+    asked = await ask(master, "api", {"method": "DELETE", "path": path, "why": "Go."})
+
+    who = await master.approvers(await master.request(asked["request"]["id"]))
+    assert who.others == {"usr_bob"}  # project 2's, not the organisation's
+
+
+@pytest.mark.parametrize("path", DIGITS_44)
+async def test_each_form_of_a_task_path_is_denied_once_the_task_is_handed_over(
+    parts, path
+):
+    master = build(parts, wait=0.0)
+    asked = await ask(master, "api", {"method": "DELETE", "path": path, "why": "Go."})
+    hand_over(parts, 44, "usr_bob")
+
+    done = await master.approve(asked["request"]["id"], by=ADA)
+
+    assert done.state is RequestState.DENIED and parts["api"].calls == []
 
 
 @pytest.mark.parametrize(

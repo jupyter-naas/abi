@@ -545,12 +545,15 @@ class Threads:
     # Writing in one
 
     async def message(
-        self, key: CoordinatorKey, thread_id: int, author: str, text: object
+        self, key: CoordinatorKey, thread_id: int, author: str, text: object, by: str
     ) -> LogEntry:
-        """A message in the thread, typed into its agent marked "From <author>:" (it starts, resuming its conversation,
-        if need be). A wrapped-up or closed thread opens again first, unless the cap is full or one of its tasks has
-        another open thread now. Raises ThreadRefused, StartRefused (its coordinator off, its session refused: nothing is
-        kept), CoordinatorNotFound or InvalidRequest."""
+        """A message in the thread from its coordinator's person (`by`, their principal id, always given; `author`, their
+        name), typed into its agent marked "From <author>:" (it starts, resuming its conversation, if need be). A
+        wrapped-up or closed thread opens again first, unless the cap is full or one of its tasks has another open thread
+        now. Raises OutOfScope (another person), ThreadRefused, StartRefused (its coordinator off, its session refused:
+        nothing is kept), CoordinatorNotFound or InvalidRequest."""
+        if by != key.person:
+            raise OutOfScope(NOT_YOUR_COORDINATOR)
         text = message_text(text)
         author = author_name(author)
         await self.of(key, thread_id)
@@ -744,14 +747,17 @@ class Threads:
     # Closing
 
     async def close(
-        self, key: CoordinatorKey, thread_id: int, by: str
+        self, key: CoordinatorKey, thread_id: int, author: str, by: str
     ) -> CoordinatorThread:
-        """My Close: always works. It stops the thread's agent, frees its tasks, hands what it still holds to me,
-        and logs a `thread` entry in the main chat. A closed thread stays as it is. Raises CoordinatorNotFound."""
+        """Its person's Close (`by`, their principal id, always given; `author`, their name): always works. It stops the
+        thread's agent, frees its tasks, hands what it still holds to them, and logs a `thread` entry in the main chat. A
+        closed thread stays as it is. Raises OutOfScope (another person) or CoordinatorNotFound."""
+        if by != key.person:
+            raise OutOfScope(NOT_YOUR_COORDINATOR)
         thread = await self.of(key, thread_id)
         if thread.status is ThreadStatus.CLOSED:
             return thread
-        return await self._close(thread, author_name(by), by_you=True)
+        return await self._close(thread, author_name(author), by_you=True)
 
     async def _close(
         self, thread: CoordinatorThread, by: str, by_you: bool, why: str = ""
