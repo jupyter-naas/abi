@@ -6,7 +6,7 @@ click (`api` on behalf of them): IAM checks the person's rights. A call without 
 read) runs as the call's own context: the agent's account for its person when the host made it so.
 
 **The routes.** The routes the agents read, over every workspace of the organisation: `GET /api/work/board` (the
-tasks, the projects, the agent sessions of each task, the open waits), `GET /api/work/projects`, and
+tasks, the projects, the agent sessions of each task, and the open waits of the caller's person on those tasks), `GET /api/work/projects`, and
 `GET /api/work/tasks/{id}`. The task writes the web app makes: `POST /api/work/projects/{id}/tasks`,
 `PATCH /api/work/tasks/{id}`, `POST /api/work/tasks/{id}/notes`, `.../move`, `.../approve`, `.../archive`,
 `.../unarchive`, `.../links`, `DELETE .../links/{other}`, `POST .../runs`, `POST .../runs/{run}/stop`. Any other route
@@ -29,6 +29,7 @@ from enum import Enum
 from typing import Any
 
 from naas_abi_core.engine.call_context import (
+    call_subject,
     current_call_context,
     service_account,
     use_call_context,
@@ -57,7 +58,7 @@ NOT_HERE = "No such route of the work API here."
 class WorkApiDispatcher:
     """`master.ApiDispatcher` over `work` (the `Work` service) for one organisation. `workspaces()`: the organisation's
     workspaces (sync, read in the worker thread). `waits()`: the organisation's open waits (`waits.Wait`, sync); none
-    without it."""
+    without it. The board gives only those of the caller's person."""
 
     def __init__(
         self,
@@ -224,10 +225,22 @@ class WorkApiDispatcher:
             "tasks": tasks,
             "projects": self._projects(),
             "sessions": sessions,
-            "waits": [_json(wait) for wait in self._waits()]
-            if self._waits is not None
-            else [],
+            "waits": [
+                _json(wait) for wait in self._own_waits({t["id"] for t in tasks})
+            ],
         }
+
+    def _own_waits(self, tasks: set[int]) -> list[Any]:
+        """The open waits of the caller's person (the person a Master or a coordinator acts for) on the tasks the board
+        read gave: never another person's, also on a task the person sees."""
+        if self._waits is None:
+            return []
+        person = call_subject()
+        return [
+            wait
+            for wait in self._waits()
+            if wait.task_id in tasks and person is not None and wait.person == person
+        ]
 
 
 def _json(value: Any) -> Any:

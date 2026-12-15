@@ -3,13 +3,21 @@ workspaces, its open waits, a write as the approver, and nothing of another orga
 it."""
 
 import asyncio
+import dataclasses
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
-from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.engine.call_context import (
+    as_service_account,
+    current_call_context,
+    service_account,
+    use_call_context,
+    user,
+)
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.host.host import WorkHost
 from naas_abi_core.services.work.host.work_api import WorkApiDispatcher
@@ -129,13 +137,59 @@ def test_a_task_of_another_organisation_named_in_the_body_is_no_task_here(work):
     )
 
 
-def test_the_board_shows_the_organisations_open_waits(work):
-    since = datetime(2026, 12, 1, tzinfo=UTC)
-    wait = Wait("task:7:held", WaitKind.HELD, 7, 3, "ws-1", since, person="usr_mia")
-    api = WorkApiDispatcher(work, "org-1", lambda: ["ws-1"], lambda: [wait])
+def _for(person: str) -> Any:
+    """A call of the work agent of `person`: its account, on their behalf."""
+    return use_call_context(
+        dataclasses.replace(
+            current_call_context(),
+            principal=service_account("work-agent-of-" + person),
+            on_behalf_of=user(person),
+        )
+    )
 
-    (shown,) = call(api, "GET", "/api/work/board").body["waits"]
-    assert shown["id"] == "task:7:held"
+
+def test_the_board_shows_the_open_waits_of_the_callers_person_alone(work):
+    """Mia's Master reads the board: her own wait on a task of it, never Max's wait on a task she sees too, nor a
+    wait on a task the board did not give."""
+    with as_service_account("engine"):
+        web = work.create_project("ws-1", NewProject("web"))
+        hers = work.create_task(web.id, NewTask("Mia's task"))
+        his = work.create_task(web.id, NewTask("Max's task"))
+    since = datetime(2026, 12, 1, tzinfo=UTC)
+    waits = [
+        Wait(
+            f"task:{hers.id}:held",
+            WaitKind.HELD,
+            hers.id,
+            web.id,
+            "ws-1",
+            since,
+            person="usr_mia",
+        ),
+        Wait(
+            f"task:{his.id}:held",
+            WaitKind.HELD,
+            his.id,
+            web.id,
+            "ws-1",
+            since,
+            person="usr_max",
+        ),
+        Wait(
+            "task:999:held", WaitKind.HELD, 999, web.id, "ws-1", since, person="usr_mia"
+        ),
+        Wait(f"task:{his.id}:ready", WaitKind.READY, his.id, web.id, "ws-1", since),
+    ]
+    api = WorkApiDispatcher(work, "org-1", lambda: ["ws-1"], lambda: waits)
+
+    with _for("usr_mia"):
+        board = asyncio.run(api.call("GET", "/api/work/board")).body
+    assert {t["id"] for t in board["tasks"]} == {hers.id, his.id}
+    (shown,) = board["waits"]
+    assert shown["id"] == f"task:{hers.id}:held"
     assert shown["kind"] == "held"
     assert shown["since"] == since.isoformat()
     assert shown["person"] == "usr_mia"
+    with _for("usr_max"):
+        board = asyncio.run(api.call("GET", "/api/work/board")).body
+    assert [w["id"] for w in board["waits"]] == [f"task:{his.id}:held"]
