@@ -166,6 +166,7 @@ every page once, unmeasured, before measuring, but its numbers stay a dev server
 | `search` | Search calls, with a term (`{q}`) from `search_terms` |
 | `method`, `json`, `read_only` | A `POST` that only reads, and its body |
 | `note` | Why the call matters (cost, writes left out) |
+| `feature` | A call made only when the user has this feature too (the Search page's scopes) |
 
 Top level: `boot` (the app's start, once per user), `every_page` (calls the shell makes
 on every page; empty: a client-side navigation refetches nothing of the shell),
