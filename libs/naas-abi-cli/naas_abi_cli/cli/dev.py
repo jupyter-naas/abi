@@ -69,7 +69,6 @@ from naas_abi_cli.cli.admin_credentials import (
     ADMIN_EMAIL,
     configured_superadmins,
     ensure_admin_email,
-    ensure_api_key,
     ensure_idp_client_secret,
     ensure_nats_callout_seed,
     ensure_nats_passwords,
@@ -880,10 +879,6 @@ def _launch_api(
     env = os.environ.copy()
     if config_overlay is not None:
         env[CONFIG_OVERLAY_ENV] = str(config_overlay)
-    # Generated per project so Bearer auth works without a hand-authored .env.
-    # Never overwrites an explicit value from the parent environment.
-    if not env.get("ABI_API_KEY"):
-        env["ABI_API_KEY"] = ensure_api_key(_project_root() / ".env")
     # Engine boot phases (services → modules → ontologies) are DEBUG-level;
     # without this the long silence after "naas_abi_core imported" is opaque.
     env["LOG_LEVEL"] = _resolve_log_level(log_level)
@@ -1690,21 +1685,9 @@ def _sign_in_hint(ports: dict[str, int]) -> list[str]:
     ]
 
 
-def _ensure_default_api_key_env() -> str:
-    """Ensure `.env` holds a generated ``ABI_API_KEY`` (never the old ``abi``).
-
-    Also ``setdefault`` into the current process so spawned children inherit
-    the key via ``os.environ.copy()``. An explicit value in the process
-    environment wins. Only called from ``abi dev up``.
-    """
-    key = ensure_api_key(_project_root() / ".env")
-    os.environ.setdefault("ABI_API_KEY", key)
-    return os.environ["ABI_API_KEY"]
-
-
 def _ensure_project_nats_env() -> None:
     """Generate the secrets a project config's `nats:` block names into `.env`
-    (the broker's passwords, the auth callout's seed), as for the API key.
+    (the broker's passwords, the auth callout's seed).
 
     The engine renders the whole config before it merges the dev overlay, and
     a missing ``{{ secret.X }}`` fails without a TTY: needed in NATS mode, and
@@ -2270,7 +2253,6 @@ def dev_up(
     ports: dict[str, int] = instance["ports"]
     _ensure_storage_layout()
     config_overlay: Path | None = None
-    _ensure_default_api_key_env()
     _ensure_project_nats_env()
     # A config that reads its platform administrator from .env (the ABI
     # repository's own): asked for once, kept there.
