@@ -65,7 +65,11 @@ publishes `ProposalMergeBlocked` with the reason, as for
 `Proposal.head_sha` (12), and the error code `PROPOSAL_HEAD_CHANGED`, which the
 client raises again as `ProposalHeadChangedError`. GitHub compares the head
 before it asks, then sends `sha` in the merge body, and maps its 409 "Head
-branch was modified" to `ProposalHeadChangedError`.
+branch was modified" to `ProposalHeadChangedError`. Just after a push, GitHub
+can still show the old head and answer the merge with 405 ("Base branch was
+modified. Review and try the merge again." or "Pull Request is not
+mergeable"): the adapter then reads the pull request again and gives
+`ProposalHeadChangedError` once the head moved (see "GitHub adapter").
 
 ### Update a proposal
 
@@ -605,7 +609,7 @@ source_control:
 | `list_checks` | On the head commit: `GET /commits/{sha}/check-runs` (not completed: pending; success, neutral, skipped: success, `conclusion` the forge's word; else failure) and `GET /commits/{sha}/status` (success; pending; failure or error: failure) |
 | `list_workflow_runs` | `GET /actions/runs?per_page=<limit>` (`status`: the conclusion once completed; `workflow_id`: the workflow file) |
 | `set_branch_protection` | `PUT /branches/{b}/protection` (required approving reviews, required status check contexts). 403 on a plan without protection: `AccessDeniedError` with GitHub's reason |
-| `merge` | `GET /pulls/{n}` (not open: `MergeBlockedError`; another head: `ProposalHeadChangedError`), then `PUT /pulls/{n}/merge` with `merge_method` (`merge`, `squash`, `rebase`) and `sha` = `head_sha`. 409: `ProposalHeadChangedError`; 405: `MergeConflictError` when `mergeable` is false, else `MergeBlockedError` with GitHub's reason |
+| `merge` | `GET /pulls/{n}` (not open: `MergeBlockedError`; another head: `ProposalHeadChangedError`), then `PUT /pulls/{n}/merge` with `merge_method` (`merge`, `squash`, `rebase`) and `sha` = `head_sha`. 409: `ProposalHeadChangedError`. 405: nothing merged; `GET /pulls/{n}` again: another head is `ProposalHeadChangedError`, `mergeable` false is `MergeConflictError`. Else, for the 405s that GitHub gives while it still works on a push ("Base branch was modified. Review and try the merge again.", "Pull Request is not mergeable"; `_MERGE_RETRY_REASONS`), the same merge (still pinned to `head_sha`) after 0.5, 1, 2 and 4 seconds (`MERGE_RETRY_WAITS`). After the last wait, or for any other 405 (a branch rule): `MergeBlockedError` with GitHub's reason. Live, the merge pinned to the head read before a push got 405 "Pull Request is not mergeable", and the read after it showed the new head |
 | `mint_repo_token` | `auth: app`: `POST /app/installations/{id}/access_tokens` with `repositories: [<name>]` and `permissions: {contents: <read or write>, metadata: read}`; username `x-access-token`; `expires_at` is GitHub's (1 hour at most, whatever `ttl_seconds`). `auth: token`: `NotImplementedError` (the sandbox gets the one token through the secret grant) |
 | `revoke_repo_token` | `auth: app`: `GET /installation/repositories` with that token (401, or another repository: nothing to revoke), then `DELETE /installation/token` with it (401: revoked already). `auth: token`: `NotImplementedError` |
 
