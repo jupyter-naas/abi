@@ -1,17 +1,24 @@
 """`AgentSessionRuns.taken`: what the agent sessions recorded with each open request of a session, read from their
-store (the same on every engine, and after a restart)."""
+store (the same on every engine, and after a restart). `AgentSessionRunEvents`: the events that report a change."""
 
 from dataclasses import replace
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
+from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapters import (
+    encode_event,
+)
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    EventKind,
     Session,
+    SessionEvent,
     SessionNotFoundError,
     SessionState,
 )
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
+    AgentSessionRunEvents,
     AgentSessionRuns,
 )
 
@@ -72,3 +79,35 @@ async def test_a_request_that_was_not_taken_keeps_the_session_the_agent_sessions
 async def test_no_open_request_or_no_session_is_not_taken():
     assert not await runs(a_session()).taken("s1")
     assert not await runs().taken("s1")
+
+
+class Bus:
+    def __init__(self) -> None:
+        self.handler: Any = None
+
+    def subscribe(self, topic: str, key: str, handler: Any) -> None:
+        self.handler = handler
+
+
+@pytest.mark.parametrize(
+    ("kind", "reported"),
+    [
+        (EventKind.STATUS, True),
+        # A request that opens or is answered changes the open requests, and which of them were taken, also when the
+        # session's state stays `waiting`.
+        (EventKind.PERMISSION, True),
+        (EventKind.QUESTION, True),
+        (EventKind.PERMISSION_ANSWER, True),
+        (EventKind.QUESTION_ANSWER, True),
+        (EventKind.TEXT, False),
+        (EventKind.TOOL_CALL, False),
+    ],
+)
+def test_the_events_that_report_a_change_of_a_session(kind, reported):
+    bus = Bus()
+    heard: list[str] = []
+    AgentSessionRunEvents(bus).follow(heard.append)
+
+    bus.handler(encode_event(SessionEvent("s1", 3, NOW, kind, {"request_id": "r1"})))
+
+    assert heard == (["s1"] if reported else [])

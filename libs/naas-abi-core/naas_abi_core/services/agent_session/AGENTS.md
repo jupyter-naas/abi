@@ -2690,7 +2690,9 @@ restart (`loadSession: true`); a load replays it, then sends its commands
 (`available_commands_update`, not history), as the real adapters do. It declares `loadSession` and HTTP MCP
 servers; its environment can take them away: `FAKE_ACP_NO_LOAD=1`,
 `FAKE_ACP_NO_HTTP_MCP=1` (a profile's `env`). Words in the prompt choose what it does: `text`,
-`tool`, `diff`, `plan`, `permission`, `question` (only with form elicitation),
+`tool`, `diff`, `plan`, `permission`, `pair` (a permission, then a second one
+once a file `pair` is in `DIR`, with the first still open), `question` (only
+with form elicitation),
 `usage`, `mode`, `wait` (until a cancel), `hold` (until a file `release` in
 `DIR`), `error`, `env`, `system` (the system prompt the client gave in
 `_meta.systemPrompt`), `mcp` (the MCP servers of the session's new or load:

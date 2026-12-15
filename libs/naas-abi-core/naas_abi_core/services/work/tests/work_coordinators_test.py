@@ -142,8 +142,8 @@ class World:
             return self.host.run(operation)
 
 
-def _asking(work: WorkService) -> None:
-    """The build agent's recipe says `permission`: its first turn asks its person."""
+def _asking(work: WorkService, prompt: str = ASKS) -> None:
+    """The build agent's recipe says `permission` (or `prompt`): its first turn asks its person."""
     with as_service_account("engine"):
         standard = next(w for w in work.list_workflows(WS) if w.default)
         definition = dict(standard.definition)
@@ -151,7 +151,7 @@ def _asking(work: WorkService) -> None:
         for column in columns:
             for agent in column.get("agents", []):
                 if agent["id"] == "build":
-                    agent["recipe"] = {**agent["recipe"], "prompt": ASKS}
+                    agent["recipe"] = {**agent["recipe"], "prompt": prompt}
         definition["columns"] = columns
         work.update_workflow(WS, standard.id, definition, standard.version)
 

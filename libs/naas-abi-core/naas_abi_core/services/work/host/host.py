@@ -607,7 +607,8 @@ class WorkHost:
             if before is not None
             else await self._run_owner(session_id, task_id)
         )
-        # Read with each report while it waits: each request that opens is reported.
+        # Read with each report while it waits: each request that opens and each answer is reported, also on a
+        # session that stays waiting (`AgentSessionRunEvents`).
         taken = (
             await self._run_taken(session_id, before)
             if state is SessionState.WAITING
@@ -934,8 +935,8 @@ class WorkHost:
     # The agent sessions of runs (`RunEvents`)
 
     def session_reported(self, session_id: str) -> None:
-        """The `agent_session` service reported a change of a session's state: a turn started or ended, a request
-        opened, the session stopped or failed. From any thread, at least once, in any order. Only a session of a run it
+        """The `agent_session` service reported a change of a session: a turn started or ended, a request opened or
+        was answered, the session stopped or failed. From any thread, at least once, in any order. Only a session of a run it
         follows, while it serves: the stage engine reads its state now, as the engine, and acts on it."""
         loop = self._loop
         if loop is None or not self.serving:

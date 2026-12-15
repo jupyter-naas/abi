@@ -270,16 +270,31 @@ def _failing(call: Callable[[], Any], not_the_owner: str | None = None) -> Any:
         raise SessionFailed(str(exc)) from exc
 
 
+# The events that report a change of a session for the work service: its state (`status`), and each request that
+# opens or is answered. A request on a session that already waits, and an answer that leaves another request open,
+# change no state but change its open requests, and which of them the work service took (`Runs.taken`).
+REPORTED = frozenset(
+    {
+        EventKind.STATUS,
+        EventKind.PERMISSION,
+        EventKind.QUESTION,
+        EventKind.PERMISSION_ANSWER,
+        EventKind.QUESTION_ANSWER,
+    }
+)
+
+
 class AgentSessionRunEvents:
-    """The states of agent sessions as their `status` events report them, from the `agent_session` bus topic: one
-    subscription in this process, made by `follow`."""
+    """The changes of agent sessions as their events report them (`REPORTED`: each `status`, each request and each
+    answer), from the `agent_session` bus topic: one subscription in this process, made by `follow`. The agent
+    session service stores the session before it publishes an event: a read after the report reads the change."""
 
     def __init__(self, bus: Any) -> None:
         self._bus = bus
         self._callback: Callable[[str], None] | None = None
 
     def follow(self, callback: Callable[[str], None]) -> None:
-        """Gives `callback` the session id of each `status` event, from the bus's thread. Once per process: a bus
+        """Gives `callback` the session id of each `REPORTED` event, from the bus's thread. Once per process: a bus
         subscription has no end; a later call only replaces the callback."""
         first = self._callback is None
         self._callback = callback
@@ -293,7 +308,7 @@ class AgentSessionRunEvents:
             log.warning("work: an unreadable agent session event: %s", exc)
             return
         callback = self._callback
-        if event.kind is EventKind.STATUS and callback is not None:
+        if event.kind in REPORTED and callback is not None:
             try:
                 callback(event.session_id)
             except Exception:

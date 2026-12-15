@@ -364,7 +364,11 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   (`AgentSessionService.get`), though the store says `stopped` until the agent is up: a resumed run is not ended by
   its own catch-up, a late report or a sweep.
 - **RunEvents.** `AgentSessionRunEvents` subscribes once per process to the `agent_session` bus topic (every routing
-  key) and gives the session id of each `status` event to `WorkHost.session_reported`, from the bus's thread. The host
+  key) and gives the session id of each `status` event, and of each request and answer event (`permission`,
+  `question`, `permission_answer`, `question_answer`), to `WorkHost.session_reported`, from the bus's thread: a
+  request that opens on a session that already waits, or an answer that leaves another request open, changes no
+  state, but changes which of its open requests the work service took (`Runs.taken`), which the host reads again at
+  each report of a waiting session. The host
   follows the sessions its workspaces started or resumed (`_Followed`; `Runs.resume` takes the run's `task_id` for
   that) and calls `RunService.report` (as the engine) for each: it reads the session's state then and acts on it
   (`session_changed`). Delivery is at least once, in no set order, and a message can be lost, so each handler acts
@@ -1189,8 +1193,9 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   `tests/work_needs_you_test.py` (with `work_coordinators_test.py`'s world and a real notification service
   (`NEEDS_YOU_INBOX = True`): one item for the wait a coordinator escalates and none while it holds it, the chain to
   the timeout, a request that needs an approver's right, a task with no owner, a request not taken that stays one
-  item after a restart, an answer past the time), `runs/adapters/secondary/agent_session_runs_test.py`
-  (`Runs.taken`: two requests, one taken), `agent_session`'s `tests/agent_session_waits_test.py` (a wait the work
+  item after a restart, an answer past the time, a request taken after one that was not, which gets its item once
+  the first is answered, with the session waiting all along), `runs/adapters/secondary/agent_session_runs_test.py`
+  (`Runs.taken`: two requests, one taken; the events that report a change), `agent_session`'s `tests/agent_session_waits_test.py` (a wait the work
   service takes, recorded with its request; a taker that fails or is late; the runner's loop free while it waits;
   two requests of one session with the coordinator switched on between them) and, over ABI's MCP route on SQLite and
   PostgreSQL, Nexus's `agent_sessions__primary_adapter__MCP_work_test.py` (the escalation of the wait, its one item

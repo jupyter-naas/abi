@@ -7,7 +7,9 @@ has no item. It escalates the wait: one item opens for her, and her answer close
 coordinator holds the wait until the timeout. A request of her coordinator with a step she may not do (a move: she
 may not move tasks here) goes to her and to the project's request approvers: Ada approves it, the step runs as Ada's,
 and every item closes. A wait on a
-task with no owner goes to the request approvers.
+task with no owner goes to the request approvers. A request that the work service did not take keeps the agent
+sessions' one item (after a restart, or an answer past the time); one it took after one it did not gets its item once
+the first is answered.
 """
 
 from __future__ import annotations
@@ -242,6 +244,54 @@ def test_an_answer_past_the_time_is_recorded_as_not_taken(world, monkeypatch):
     assert [i.key for i in _items(world, "mia")] == [item.key]
     _answer(world, run, request_id)
     wait_for(lambda: not _items(world, "mia"), what="the item to close")
+
+
+def _open_requests(world: World, session: str, count: int) -> list[str]:
+    def found() -> list[str] | None:
+        ids = list(world.agent.store.get_session(session).open_request_ids)
+        return ids if len(ids) == count else None
+
+    return wait_for(found, what=f"{count} open request(s)")
+
+
+def test_a_request_taken_after_one_that_was_not_gets_its_item_once_the_first_is_answered(
+    world, tmp_path
+):
+    """Mia's run asks her a first permission while her coordinator is off: the agent sessions' item. She switches
+    her coordinator on, which then holds the wait, and the run asks a second permission with the first still open:
+    the work service takes it, and it has no item of the agent sessions'. She answers the first: its item closes,
+    and the session stays waiting on the second, with no change of its state. The host reads again which of its
+    requests were taken, so the escalation of the wait gives her one item, the work service's."""
+    project = _project(world)
+    _asking(world.work, "pair")
+    mia = world.people["mia"].id
+    key = project_key(project.id, mia)
+    task, run, first = _run_asking(world, "mia", project)
+    _taken(world, run, ())
+    [own] = wait_for(lambda: _items(world, "mia"), what="the agent sessions' item")
+    assert own.key == f"agent_session/{run}/{first}"
+
+    _switch(world, "mia", f"project:{project.id}")
+    _held_by(world, key)
+    [state] = [p for p in tmp_path.rglob(run) if p.is_dir()]
+    (state / "pair").write_text("")  # the agent asks again
+    [_, second] = _open_requests(world, run, 2)
+    _taken(world, run, (second,))
+    assert [i.key for i in _items(world, "mia")] == [own.key]
+
+    _answer(world, run, first)
+    _open_requests(world, run, 1)
+    wait_for(lambda: not _items(world, "mia"), what="the first item to close")
+    _escalate(world, _live(world, key), task.id)
+    [item] = wait_for(lambda: _items(world, "mia"), what="Mia's item")
+    assert item.key.startswith(f"work/{ORG}/wait/")
+    assert item.body.endswith("Your coordinator escalated it to you.")
+
+    _answer(world, run, second)
+    wait_for(lambda: not _items(world, "mia"), what="the item to close")
+    assert sorted(i.key for i in _items(world, "mia", "recent")) == sorted(
+        [own.key, item.key]
+    )
 
 
 def test_up_the_chain_the_workspace_coordinator_holds_the_wait_until_the_timeout(world):

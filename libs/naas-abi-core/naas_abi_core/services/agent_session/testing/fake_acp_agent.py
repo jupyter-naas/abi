@@ -18,6 +18,9 @@ Words in the prompt choose what it does, in their order:
 ``plan``        a plan of two entries
 ``permission``  asks for permission (``allow`` / ``reject``); the tool runs,
                 or not, from the answer; a cancelled request cancels the turn
+``pair``        asks for permission, then again once the file ``pair`` is in
+                its state folder, with the first request still open; then
+                waits for both answers (a cancelled one cancels the turn)
 ``question``    a form question (``elicitation/create``), only when the
                 client declares form elicitation; else it says it cannot ask
 ``usage``       a ``usage_update``, and usage in the prompt's answer
@@ -458,6 +461,37 @@ class FakeAcpAgent:
                 ],
             ),
         )
+        return None
+
+    async def _do_pair(self, session_id: str, cancelled: asyncio.Event) -> str | None:
+        assert self.client is not None
+        client = self.client
+
+        def ask(tool: str) -> asyncio.Future[Any]:
+            return asyncio.ensure_future(
+                client.request_permission(
+                    session_id=session_id,
+                    tool_call=ToolCallUpdate(tool_call_id=tool, title="Run make"),
+                    options=[
+                        PermissionOption(
+                            option_id="allow", name="Allow once", kind="allow_once"
+                        )
+                    ],
+                )
+            )
+
+        asked = [ask(self._tool_id())]
+        second = self.state / "pair"
+        while not second.exists():
+            if cancelled.is_set():
+                return "cancelled"
+            await asyncio.sleep(0.02)
+        second.unlink(missing_ok=True)
+        asked.append(ask(self._tool_id()))
+        answers = await asyncio.gather(*asked)
+        if any(answer.outcome.outcome == "cancelled" for answer in answers):
+            return "cancelled"
+        await self._say(session_id, "both answered")
         return None
 
     async def _do_question(
