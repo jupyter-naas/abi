@@ -1261,8 +1261,42 @@ class LivePublisher(ABC):
     ) -> Subscription: ...
 
 
+WaitTaker = Callable[[Session], bool]
+"""Whether another service takes a session's wait to its owner's inbox now (the
+work service, when a coordinator of the owner holds it): asked for a session
+under a ``work:project`` only, when one of its requests opens."""
+
+WORK_PROJECT_STEP = "/work:project/"
+
+
+def under_work_project(container: str | None) -> bool:
+    """Whether a session is placed under a ``work:project`` (a run's, a
+    coordinator's, a Master's)."""
+    return container is not None and WORK_PROJECT_STEP in container
+
+
 class WaitNotifier(ABC):
-    """A permission request or a question waits for the owner ("Needs you")."""
+    """A permission request or a question waits for the owner ("Needs you").
+
+    ``take_with`` binds a ``WaitTaker``: ``taken(session)`` asks it for a
+    session under a ``work:project`` only. A taker that fails, or none, takes
+    nothing: the owner gets the session's own item."""
+
+    _taker: WaitTaker | None = None
+
+    def take_with(self, taker: WaitTaker | None) -> None:
+        self._taker = taker
+
+    def taken(self, session: Session) -> bool:
+        """Whether the taker takes the session's wait now: then this notifier
+        opens no item of its own for it."""
+        taker = self._taker
+        if taker is None or not under_work_project(session.container):
+            return False
+        try:
+            return bool(taker(session))
+        except Exception:  # noqa: BLE001 - the owner gets the session's own item
+            return False
 
     @abstractmethod
     def open(

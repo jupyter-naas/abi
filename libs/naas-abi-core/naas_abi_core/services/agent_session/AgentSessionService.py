@@ -71,6 +71,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     TerminalSize,
     TerminalStream,
     WaitNotifier,
+    WaitTaker,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import (
     AcpRunner,
@@ -815,6 +816,12 @@ class AgentSessionService(ServiceBase, AgentSessions):
             return False
 
     # -- the runner (the serving engine) ------------------------------------------------
+
+    def take_waits_with(self, taker: WaitTaker | None) -> None:
+        """The work service, which takes the waits of sessions under a
+        ``work:project`` that a coordinator of their owner holds: those open
+        no "Needs you" item here (`WaitNotifier.taken`). None: it takes none."""
+        self.waits.take_with(taker)
 
     def start_runner(self, instance_id: str, *, reconcile: bool = False) -> None:
         """This engine serves: run agents, and clean a crashed runner's

@@ -2560,6 +2560,20 @@ item in the session owner's "Needs you" inbox (the notification service,
   `agent_session` never makes the engine load `notification`. In NATS mode
   the adapter gets the notification facade, which calls the owner with the
   engine's token.
+- **A wait the work service takes opens no item here.** A run's session is
+  under a `work:project`. When its owner's coordinator holds the wait of its
+  request, the work service puts one item for that wait in the owner's inbox
+  when the wait reaches the owner (its `AGENTS.md`, "The waits' documents"),
+  and this service opens none: one item per wait. `WaitNotifier.take_with`
+  binds a `WaitTaker` (`AgentSessionService.take_waits_with`, which the work
+  service calls with its host's answer). `WaitNotifier.taken(session)` asks it
+  for a session under a `work:project` only, on the runner's thread, as the
+  request opens. A taker that is not bound, that raises, or that says no (no
+  coordinator of the owner is on, this process does not hold the work lease,
+  or the answer took more than 2 s) gives the owner this service's item, as
+  before. The close of a taken wait is still sent: it closes nothing. A
+  coordinator switched on after a request opened does not take its item away:
+  that wait keeps this service's item.
 
 ## Engine configuration
 

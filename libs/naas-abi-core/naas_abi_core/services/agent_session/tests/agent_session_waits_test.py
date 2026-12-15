@@ -732,3 +732,59 @@ def test_long_text_is_cut_to_the_limits():
 def test_ids_in_the_link_are_quoted():
     values = sent((FAKE,), a_session(workspace_id="a/b", id="s 1"))
     assert values["link"] == "/workspace/a%2Fb/agent-sessions/s%201"
+
+
+# -- the work service takes a wait ----------------------------------------------------
+
+UNDER_PROJECT = "nexus:workspace/ws-1/work:project/3"
+
+
+def _wired_adapter(taker: Any) -> tuple[WaitNotifierNotificationAdapter, _Recording]:
+    adapter = WaitNotifierNotificationAdapter(cast(Any, catalog(FAKE)))
+    recording = _Recording()
+    adapter.wire_services(IEngine.Services(notification=cast(Any, recording)))
+    adapter.take_with(taker)
+    return adapter, recording
+
+
+def test_a_wait_the_work_service_takes_opens_no_item_here():
+    asked: list[str] = []
+
+    def taker(session: Session) -> bool:
+        asked.append(session.id)
+        return True
+
+    adapter, recording = _wired_adapter(taker)
+    adapter.open(a_session(container=UNDER_PROJECT), "r1", EventKind.PERMISSION, "t")
+
+    assert asked == ["s1"] and recording.calls == []
+
+
+def test_a_wait_the_work_service_does_not_take_or_fails_on_is_the_owners_item():
+    for taker in (lambda session: False, lambda session: 1 / 0):
+        adapter, recording = _wired_adapter(taker)
+        adapter.open(
+            a_session(container=UNDER_PROJECT), "r1", EventKind.PERMISSION, "t"
+        )
+        assert [recipients for recipients, _ in recording.calls] == [[OWNER]]
+
+
+def test_a_session_under_no_work_project_never_asks_the_work_service():
+    asked: list[str] = []
+
+    def taker(session: Session) -> bool:
+        asked.append(session.id)
+        return True
+
+    adapter, recording = _wired_adapter(taker)
+    adapter.open(a_session(), "r1", EventKind.PERMISSION, "t")
+
+    assert asked == [] and len(recording.calls) == 1
+
+
+def test_the_service_binds_its_waits_to_the_work_service(tmp_path, notifications):
+    service = wired(tmp_path, notifications)
+    service.take_waits_with(lambda session: True)
+    assert service.waits.taken(a_session(container=UNDER_PROJECT))
+    service.take_waits_with(None)
+    assert not service.waits.taken(a_session(container=UNDER_PROJECT))
