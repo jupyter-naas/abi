@@ -445,6 +445,44 @@ def test_a_delegation_that_cannot_be_made_is_an_error_not_the_sources_own_token(
         source.token_for(_user())
 
 
+def test_a_delegation_is_renewed_again_from_its_newest_renewal():
+    """A block longer than two half lives: each renewal is made from the one
+    before (the token first held is past its life by then), while the caller
+    keeps sending the token it was given."""
+    now = [1000.0]
+    renewed_from: list[str] = []
+
+    def held(issued_at: float, number: int) -> str:
+        return jwt.encode(
+            {"iat": issued_at, "exp": issued_at + 600, "n": number},
+            "a-test-signing-key-of-32-bytes!!",
+            algorithm="HS256",
+        )
+
+    def renew(token: str) -> IssuedToken:
+        renewed_from.append(token)
+        return IssuedToken(held(now[0], len(renewed_from)), now[0] + 600)
+
+    source = RenewingTokenSource(
+        "engine",
+        lambda: IssuedToken("own", now[0] + 600),
+        renew=renew,
+        clock=lambda: now[0],
+    )
+    first = held(now[0], 0)
+    assert source.renew_delegation(first) == first  # young: as it is
+    now[0] += 301
+    second = source.renew_delegation(first)
+    assert renewed_from == [first]
+    assert source.renew_delegation(first) == second  # held until its half life
+    now[0] += 301
+    third = source.renew_delegation(first)
+    now[0] += 301
+    fourth = source.renew_delegation(first)
+    assert renewed_from == [first, second, third]
+    assert len({first, second, third, fourth}) == 4
+
+
 def test_a_delegation_failing_to_renew_is_an_error_not_the_held_token():
     """Past half its life a delegation is made again; if that fails (the user
     was suspended, the engine is away) the call fails: the held token is not

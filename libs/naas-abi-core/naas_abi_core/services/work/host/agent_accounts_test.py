@@ -430,11 +430,18 @@ def test_a_delegation_past_half_its_life_is_renewed(world):
             renewed = client._current_token(client._served_user())
             assert renewed != first
             assert client._current_token(client._served_user()) == renewed
+            # Near the end of the renewal's life: renewed again, from the renewal (the first token is past its
+            # life by then).
+            later = jwt.decode(renewed, options={"verify_signature": False})
+            now[0] = later["exp"] - 1
+            third = client._current_token(client._served_user())
+            assert third not in (first, renewed)
     finally:
         client.close()
-    again = jwt.decode(renewed, options={"verify_signature": False})
-    assert (again["aud"], again["sub"], again["act"]["sub"]) == (
-        AGENT_AUDIENCE,
-        world.alice.id,
-        account.id,
-    )
+    for token in (renewed, third):
+        again = jwt.decode(token, options={"verify_signature": False})
+        assert (again["aud"], again["sub"], again["act"]["sub"]) == (
+            AGENT_AUDIENCE,
+            world.alice.id,
+            account.id,
+        )

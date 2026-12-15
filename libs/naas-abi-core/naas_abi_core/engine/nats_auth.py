@@ -764,9 +764,12 @@ class RenewingTokenSource(TokenSource):
             held = self._renewals.get(token)
         if held is not None and now < held[1]:
             return held[0].token
-        # A renewal that fails is an error, never the old token sent past its
-        # life, and never the source's own (which would drop the actor).
-        issued = self._renew(token)
+        # Renewed from its newest renewal: by then the token first held is
+        # past its life. The key stays that first token, which the caller
+        # keeps sending. A renewal that fails is an error, never the old token
+        # sent past its life, and never the source's own (which would drop the
+        # actor).
+        issued = self._renew(held[0].token if held is not None else token)
         with self._lock:
             self._renewals[token] = (
                 issued,
