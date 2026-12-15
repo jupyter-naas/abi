@@ -345,6 +345,58 @@ def test_the_drives_are_nexus_s_word_alone(tmp_path):
     asyncio.run(scenario())
 
 
+HOST = "01kc3m4n5p6q7r8s9t0v1w2x3y"  # a host's account, as discovery records it
+OTHER_HOST = "01kc3m4n5p6q7r8s9t0v1w2x3z"
+
+
+def test_the_drives_come_with_the_delegation_nexus_makes_for_this_host(tmp_path):
+    """Nexus calls a module's app for a signed-in user with a delegation addressed to
+    the host, and IAM names the host's own account as the actor (its ``api`` never
+    shows): that delegation carries Nexus's word on the drives. A delegation naming
+    another module's account does not, nor this host's account acting for no one."""
+    fastapi = pytest.importorskip("fastapi")
+    app = fastapi.FastAPI()
+
+    @app.get("/api/drives")
+    async def drives(request: fastapi.Request):
+        return request.scope["abi"]["files"]
+
+    def asked(**modes):
+        return _request(
+            "/api/drives",
+            user_id="u-7",
+            workspace_id="ws-1",
+            context=common_pb2.CallContext(container=WS),
+            **modes,
+        )
+
+    def acting(host, account: str, user: str = "u-7"):
+        host.session.service_account = HOST
+        host.session.client._call.return_value = discovery_pb.AuthorizeAppResponse(
+            caller_identity=user or f"sa_{account}",
+            caller_user_id=user,
+            caller_principal_id=f"sa_{account}",
+            caller_principal_kind="service_account",
+            caller_principal_name="module/acme/acme.research",
+        )
+        return host
+
+    async def scenario():
+        nexus = acting(_host(tmp_path / "nexus", app), HOST)
+        said = await _send(nexus, asked(platform_files="read", org_files="write"))
+        assert json.loads(said.body) == {"platform_files": "read", "org_files": "write"}
+
+        other = acting(_host(tmp_path / "other", app), OTHER_HOST)
+        claimed = await _send(other, asked(platform_files="write", org_files="write"))
+        assert json.loads(claimed.body) == {"platform_files": "off", "org_files": "off"}
+
+        alone = acting(_host(tmp_path / "alone", app), HOST, user="")
+        itself = await _send(alone, asked(platform_files="write", org_files="write"))
+        assert json.loads(itself.body) == {"platform_files": "off", "org_files": "off"}
+
+    asyncio.run(scenario())
+
+
 def test_without_a_backend_unknown_paths_are_404(tmp_path):
     async def scenario():
         response = await _send(_host(tmp_path), _request("/api/x", method="POST"))

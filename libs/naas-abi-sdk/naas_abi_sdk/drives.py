@@ -13,9 +13,12 @@ answer with it; the app host puts it in ``request.scope["abi"]["files"]``::
     {"platform_files": "read", "org_files": "off"}
 
 each ``off``, ``read`` or ``write``, for the verified ``user_id`` in ``workspace_id``.
-The host keeps it only when the verified actor is Nexus (its service account ``api``),
-never from the browser nor from another caller; anything else, or an older Nexus that
-says nothing, reads ``off``. A write needs ``write``::
+The host keeps it only when Nexus sent it for a verified user: the actor is Nexus's
+service account ``api``, or, as Nexus calls an app for a signed-in user, the delegation
+IAM made for that user naming the host's own account as the actor (only a first-party
+identity gets one for another account). Never from the browser nor from another caller;
+anything else, or an older Nexus that says nothing, reads ``off``. A write needs
+``write``::
 
     from naas_abi_sdk import drives
 
@@ -41,8 +44,9 @@ MODES = (OFF, READ, WRITE)
 PLATFORM_FILES = "platform_files"
 ORG_FILES = "org_files"
 DRIVES = (PLATFORM_FILES, ORG_FILES)
-# The verified actor whose word the app host keeps: Nexus's service account,
-# ``(principal kind, principal name)`` as discovery verifies it.
+# A verified actor whose word the app host keeps: Nexus's service account,
+# ``(principal kind, principal name)`` as discovery verifies it. A user's request
+# comes with a delegation naming the host's own account instead (``app_host``).
 NEXUS_PRINCIPAL = ("service_account", "api")
 
 
