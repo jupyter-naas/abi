@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Simulation } from '@/lib/iam-admin/types';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { WS, ada, catalogsView, fakeApi } from '../access-fixtures';
-import { headline, reasonText, statementFacts } from './simulator-model';
+import { headline, reasonText, simulatorHref, simulatorPrefill, statementFacts } from './simulator-model';
 import { SimulatorView } from './simulator';
 
 let mounted: Mounted | null = null;
@@ -133,5 +133,44 @@ describe('SimulatorView', () => {
 
     await mounted!.type(field('Resource'), '');
     expect(button('Simulate')?.disabled).toBe(true);
+  });
+
+  it('fills the form from its address, the question asked once submitted (#1869)', async () => {
+    const href = simulatorHref({ principal: ada.id, action: 'triple_store:DropGraph', resource: `${WS}/triple_store:graph/main` });
+    expect(simulatorPrefill(new URL(href, 'http://nexus.test').searchParams)).toEqual({
+      principal: ada.id,
+      action: 'triple_store:DropGraph',
+      resource: `${WS}/triple_store:graph/main`,
+    });
+    window.history.replaceState({}, '', href);
+    const simulate = vi.fn().mockResolvedValue(denied);
+    try {
+      mounted = await mount(SimulatorView, {
+        api: fakeApi({
+          simulate,
+          listPrincipals: vi.fn().mockResolvedValue({ items: [ada], next_after: null }),
+          catalogs: vi.fn().mockResolvedValue(catalogsView),
+        }),
+        can: () => true,
+      });
+      await mounted.flush();
+      expect((field('Principal') as HTMLInputElement).value).toBe(ada.id);
+      expect((field('Action') as HTMLInputElement).value).toBe('triple_store:DropGraph');
+      expect((field('Resource') as HTMLInputElement).value).toBe(`${WS}/triple_store:graph/main`);
+      expect(simulate).not.toHaveBeenCalled();
+      await mounted.click(button('Simulate') ?? null);
+      await mounted.flush();
+      expect(simulate).toHaveBeenCalledWith({ principal_id: ada.id, action: 'triple_store:DropGraph', resource: `${WS}/triple_store:graph/main` });
+    } finally {
+      window.history.replaceState({}, '', '/');
+    }
+  });
+});
+
+describe('simulator addresses', () => {
+  it('names only what is known, and reads nothing missing', () => {
+    expect(simulatorHref({ principal: 'usr_a', action: 'x:Y', resource: '' })).toBe('/settings/access/simulator?principal=usr_a&action=x%3AY');
+    expect(simulatorHref({})).toBe('/settings/access/simulator');
+    expect(simulatorPrefill(new URLSearchParams('action=x:Y'))).toEqual({ principal: '', action: 'x:Y', resource: '' });
   });
 });

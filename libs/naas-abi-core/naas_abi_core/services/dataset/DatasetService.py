@@ -30,6 +30,21 @@ from naas_abi_core.services.dataset.iam_catalog import (
 from naas_abi_core.services.dataset.ontologies.classes.ontology_naas_ai.abi.dataset.DatasetCatalogPressure import (
     DatasetCatalogPressure,
 )
+from naas_abi_core.services.dataset.ontologies.classes.ontology_naas_ai.abi.dataset.DatasetCreated import (
+    DatasetCreated,
+)
+from naas_abi_core.services.dataset.ontologies.classes.ontology_naas_ai.abi.dataset.DatasetDropped import (
+    DatasetDropped,
+)
+from naas_abi_core.services.dataset.ontologies.classes.ontology_naas_ai.abi.dataset.DatasetError import (
+    DatasetError,
+)
+from naas_abi_core.services.dataset.ontologies.classes.ontology_naas_ai.abi.dataset.DatasetMaintained import (
+    DatasetMaintained,
+)
+from naas_abi_core.services.dataset.ontologies.classes.ontology_naas_ai.abi.dataset.DatasetWritten import (
+    DatasetWritten,
+)
 from naas_abi_core.services.dataset.sql_references import referenced_datasets
 from naas_abi_core.services.iam.enforcement import ResourceGuard
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
@@ -44,6 +59,20 @@ def _deadline(timeout_seconds: float | None) -> dict[str, float]:
     """A caller's deadline, passed on only when given: an adapter written
     before the keyword keeps working for every call without one."""
     return {} if timeout_seconds is None else {"timeout_seconds": timeout_seconds}
+
+
+class _CountedRows:
+    """The rows of a stream, counted as the adapter reads them: what a
+    ``DatasetWritten`` reports without reading the stream twice."""
+
+    def __init__(self, rows: Iterable[dict[str, Any]]):
+        self._rows = rows
+        self.count = 0
+
+    def __iter__(self) -> Iterator[dict[str, Any]]:
+        for row in self._rows:
+            self.count += 1
+            yield row
 
 
 class DatasetService(ServiceBase, IDatasetPort):
@@ -133,6 +162,34 @@ class DatasetService(ServiceBase, IDatasetPort):
                 continue
         return None
 
+    def __publish(self, event: Any) -> None:
+        """Record a change in the event log: best effort, never failing it."""
+        if not self.services_wired or not self.services.events_available():
+            return
+        try:
+            self.services.events.emit(event)
+        except Exception as exc:  # noqa: BLE001 - event publication is fail-open
+            logger.warning("Dataset event publication failed: {}", type(exc).__name__)
+
+    @contextmanager
+    def __recorded_failure(
+        self, operation: str, name: str, namespace: str
+    ) -> Iterator[None]:
+        """An adapter failure of ``operation`` as a ``DatasetError``, then raised.
+        The exception's class only: its message may quote row values."""
+        try:
+            yield
+        except Exception as exc:
+            self.__publish(
+                DatasetError(
+                    dataset_name=name,
+                    namespace=namespace,
+                    operation=operation,
+                    error_type=type(exc).__name__,
+                )
+            )
+            raise
+
     @property
     def adapter(self) -> IDatasetPort:
         """The wrapped secondary adapter -- public so callers (e.g.
@@ -153,7 +210,8 @@ class DatasetService(ServiceBase, IDatasetPort):
             prefix_exists=lambda: bool(self.__adapter.list(namespace=spec.namespace)),
             not_found=lambda: DatasetNotFoundError(spec.name, spec.namespace),
         )
-        info = self.__adapter.create(spec)
+        with self.__recorded_failure("create", spec.name, spec.namespace):
+            info = self.__adapter.create(spec)
         try:
             commit()
         except PermissionDeniedError:
@@ -161,6 +219,13 @@ class DatasetService(ServiceBase, IDatasetPort):
             # first: the table this call created (a create is exclusive) goes.
             self.__adapter.drop(spec.name, namespace=spec.namespace)
             raise
+        self.__publish(
+            DatasetCreated(
+                dataset_name=spec.name,
+                namespace=spec.namespace,
+                snapshot_id=info.snapshot_id,
+            )
+        )
         return info
 
     def __exists(self, name: str, namespace: str) -> bool:
@@ -210,14 +275,26 @@ class DatasetService(ServiceBase, IDatasetPort):
     ) -> DatasetInfo:
         namespace = self._namespace(namespace)
         self.__dataset("Write", name, namespace)
-        return self.__adapter.write(
-            name,
-            rows,
-            namespace=namespace,
-            mode=mode,
-            snapshot_id=snapshot_id,
-            **_deadline(timeout_seconds),
+        with self.__recorded_failure("write", name, namespace):
+            info = self.__adapter.write(
+                name,
+                rows,
+                namespace=namespace,
+                mode=mode,
+                snapshot_id=snapshot_id,
+                **_deadline(timeout_seconds),
+            )
+        self.__publish(
+            DatasetWritten(
+                dataset_name=name,
+                namespace=namespace,
+                write_mode=mode,
+                row_count=len(rows),
+                snapshot_id=info.snapshot_id,
+                streamed=False,
+            )
         )
+        return info
 
     def authorize_write_stream(self, name: str, *, namespace: str = "default") -> None:
         """Raise unless the caller may ``write_stream`` into ``name``: what a
@@ -236,14 +313,27 @@ class DatasetService(ServiceBase, IDatasetPort):
     ) -> DatasetInfo:
         namespace = self._namespace(namespace)
         self.__dataset("WriteStream", name, namespace)
-        return self.__adapter.write_stream(
-            name,
-            rows,
-            namespace=namespace,
-            mode=mode,
-            snapshot_id=snapshot_id,
-            **_deadline(timeout_seconds),
+        counted = _CountedRows(rows)
+        with self.__recorded_failure("write_stream", name, namespace):
+            info = self.__adapter.write_stream(
+                name,
+                counted,
+                namespace=namespace,
+                mode=mode,
+                snapshot_id=snapshot_id,
+                **_deadline(timeout_seconds),
+            )
+        self.__publish(
+            DatasetWritten(
+                dataset_name=name,
+                namespace=namespace,
+                write_mode=mode,
+                row_count=counted.count,
+                snapshot_id=info.snapshot_id,
+                streamed=True,
+            )
         )
+        return info
 
     def query(
         self,
@@ -286,9 +376,16 @@ class DatasetService(ServiceBase, IDatasetPort):
     ) -> QueryResult:
         namespace = self._namespace(namespace)
         self.__dataset("Compact", name, namespace)
-        return self.__adapter.compact(
-            name, namespace=namespace, **_deadline(timeout_seconds)
+        with self.__recorded_failure("compact", name, namespace):
+            result = self.__adapter.compact(
+                name, namespace=namespace, **_deadline(timeout_seconds)
+            )
+        self.__publish(
+            DatasetMaintained(
+                dataset_name=name, namespace=namespace, operation="compact"
+            )
         )
+        return result
 
     def flush(
         self,
@@ -299,9 +396,14 @@ class DatasetService(ServiceBase, IDatasetPort):
     ) -> QueryResult:
         namespace = self._namespace(namespace)
         self.__dataset("Flush", name, namespace)
-        return self.__adapter.flush(
-            name, namespace=namespace, **_deadline(timeout_seconds)
+        with self.__recorded_failure("flush", name, namespace):
+            result = self.__adapter.flush(
+                name, namespace=namespace, **_deadline(timeout_seconds)
+            )
+        self.__publish(
+            DatasetMaintained(dataset_name=name, namespace=namespace, operation="flush")
         )
+        return result
 
     def inlined_row_count(self, name: str, *, namespace: str = "default") -> int:
         namespace = self._namespace(namespace)
@@ -324,21 +426,14 @@ class DatasetService(ServiceBase, IDatasetPort):
                 count,
                 threshold_records,
             )
-            if self.services_wired and self.services.events_available():
-                try:
-                    self.services.events.emit(
-                        DatasetCatalogPressure(
-                            dataset_name=name,
-                            namespace=namespace,
-                            inlined_records=count,
-                            threshold_records=threshold_records,
-                        )
-                    )
-                except Exception as exc:  # noqa: BLE001 - event publication is fail-open
-                    logger.warning(
-                        "Dataset catalog pressure event publication failed: {}",
-                        type(exc).__name__,
-                    )
+            self.__publish(
+                DatasetCatalogPressure(
+                    dataset_name=name,
+                    namespace=namespace,
+                    inlined_records=count,
+                    threshold_records=threshold_records,
+                )
+            )
         return count
 
     def list_snapshots(self) -> builtins.list[DatasetSnapshotInfo]:
@@ -383,4 +478,6 @@ class DatasetService(ServiceBase, IDatasetPort):
     def drop(self, name: str, *, namespace: str = "default") -> None:
         namespace = self._namespace(namespace)
         self.__dataset("Drop", name, namespace)
-        self.__adapter.drop(name, namespace=namespace)
+        with self.__recorded_failure("drop", name, namespace):
+            self.__adapter.drop(name, namespace=namespace)
+        self.__publish(DatasetDropped(dataset_name=name, namespace=namespace))

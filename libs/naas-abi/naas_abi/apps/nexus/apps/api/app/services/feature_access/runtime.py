@@ -64,8 +64,8 @@ def _default() -> FeatureAccessService:
     )
     from naas_abi.apps.nexus.apps.api.app.services.iam_admin.runtime import AUDIT_PREFIX
     from naas_abi.apps.nexus.apps.api.app.services.registry import ServiceRegistry
-    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.sql_audit_log import (  # noqa: E501
-        SqlAdminAuditLog,
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
+        default_audit_log,
     )
     from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.primary.resource_access import (  # noqa: E501
         offer_ontology_catalog,
@@ -74,7 +74,7 @@ def _default() -> FeatureAccessService:
     return FeatureAccessService(
         EngineIamGateway(),
         SqlFeaturePolicyStore(lambda: database.AsyncSessionLocal()),
-        SqlAdminAuditLog(lambda: database.async_engine, prefix=AUDIT_PREFIX),
+        default_audit_log(AUDIT_PREFIX),
         container_of=AUTHZ.container_of,
         defaults_of=CONTAINER_DEFAULTS.record_of,
         features=_features,

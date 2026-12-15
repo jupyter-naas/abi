@@ -117,8 +117,110 @@ class ProposalMergeBlocked(_SourceControlEvent):
     reason: Annotated[str, Field(description="Why the merge was blocked.")] | None = None
 
 
+class RepoChange(_SourceControlEvent):
+    """A repository was ensured, created or deleted, a collaborator added to it,
+    or one of its branches protected; ``operation`` names which."""
+
+    _class_uri: ClassVar[str] = f"{_NS}RepoChange"
+    _name: ClassVar[str] = "RepoChange"
+    _property_uris: ClassVar[dict] = _common_uris(
+        {
+            "operation": f"{_NS}operation",
+            "repo_id": f"{_NS}repoId",
+            "branch": f"{_NS}branch",
+            "collaborator": f"{_NS}collaborator",
+            "permission": f"{_NS}permission",
+            "required_approvals": f"{_NS}requiredApprovals",
+        }
+    )
+    _object_properties: ClassVar[set[str]] = set()
+
+    operation: Annotated[str, Field(description="ensure_repo, create_repo, delete_repo, add_collaborator or set_branch_protection.")] | None = None
+    repo_id: Annotated[str, Field(description="Repository id (owner/name).")] | None = None
+    branch: Annotated[str, Field(description="Protected branch (set_branch_protection).")] | None = None
+    collaborator: Annotated[str, Field(description="Forge username added (add_collaborator).")] | None = None
+    permission: Annotated[str, Field(description="Permission granted (add_collaborator).")] | None = None
+    required_approvals: Annotated[int, Field(description="Approvals required (set_branch_protection).")] | None = None
+
+
+class BranchChange(_SourceControlEvent):
+    """A branch was created or deleted; ``operation`` names which."""
+
+    _class_uri: ClassVar[str] = f"{_NS}BranchChange"
+    _name: ClassVar[str] = "BranchChange"
+    _property_uris: ClassVar[dict] = _common_uris(
+        {
+            "operation": f"{_NS}operation",
+            "repo_id": f"{_NS}repoId",
+            "branch": f"{_NS}branch",
+        }
+    )
+    _object_properties: ClassVar[set[str]] = set()
+
+    operation: Annotated[str, Field(description="create_branch or delete_branch.")] | None = None
+    repo_id: Annotated[str, Field(description="Repository id (owner/name).")] | None = None
+    branch: Annotated[str, Field(description="Branch created or deleted.")] | None = None
+
+
+class FilesCommitted(_SourceControlEvent):
+    """Files were written to (or removed from) a branch in one commit: the
+    commit and how many paths, never their content."""
+
+    _class_uri: ClassVar[str] = f"{_NS}FilesCommitted"
+    _name: ClassVar[str] = "FilesCommitted"
+    _property_uris: ClassVar[dict] = _common_uris(
+        {
+            "repo_id": f"{_NS}repoId",
+            "branch": f"{_NS}branch",
+            "sha": f"{_NS}sha",
+            "file_count": f"{_NS}fileCount",
+        }
+    )
+    _object_properties: ClassVar[set[str]] = set()
+
+    repo_id: Annotated[str, Field(description="Repository id (owner/name).")] | None = None
+    branch: Annotated[str, Field(description="Branch committed to.")] | None = None
+    sha: Annotated[str, Field(description="Commit sha.")] | None = None
+    file_count: Annotated[int, Field(description="Number of paths written or removed.")] | None = None
+
+
+class CommentAdded(_SourceControlEvent):
+    """A comment was added to a proposal: which one, never its body."""
+
+    _class_uri: ClassVar[str] = f"{_NS}CommentAdded"
+    _name: ClassVar[str] = "CommentAdded"
+    _property_uris: ClassVar[dict] = _common_uris(
+        {
+            "repo_id": f"{_NS}repoId",
+            "number": f"{_NS}number",
+            "comment_id": f"{_NS}commentId",
+        }
+    )
+    _object_properties: ClassVar[set[str]] = set()
+
+    repo_id: Annotated[str, Field(description="Repository id (owner/name).")] | None = None
+    number: Annotated[int, Field(description="Proposal number within the repository.")] | None = None
+    comment_id: Annotated[str, Field(description="Identifier of the comment.")] | None = None
+
+
+class GitTokenMinted(_SourceControlEvent):
+    """A git token was minted for a forge user: whose, never the token."""
+
+    _class_uri: ClassVar[str] = f"{_NS}GitTokenMinted"
+    _name: ClassVar[str] = "GitTokenMinted"
+    _property_uris: ClassVar[dict] = _common_uris({"username": f"{_NS}username"})
+    _object_properties: ClassVar[set[str]] = set()
+
+    username: Annotated[str, Field(description="Forge username the token is for.")] | None = None
+
+
 # Rebuild models to resolve forward references
 ProposalOpened.model_rebuild()
 ReviewSubmitted.model_rebuild()
 ProposalMerged.model_rebuild()
 ProposalMergeBlocked.model_rebuild()
+RepoChange.model_rebuild()
+BranchChange.model_rebuild()
+FilesCommitted.model_rebuild()
+CommentAdded.model_rebuild()
+GitTokenMinted.model_rebuild()

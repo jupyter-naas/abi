@@ -698,6 +698,36 @@ async def _offer_moves() -> None:
             logging.getLogger(__name__).exception(f"{move.MIGRATION_NAME} could not run")
 
 
+async def _copy_audit_history() -> None:
+    """What ``audit_logs`` holds, copied once into the event log: the administration
+    changes as their change types (``audit_events_v1``, #1866), then the sign-ins,
+    sign-outs and token revocations (``auth_events_v1``, #1941). Each is written there
+    only now. Retried at the next start when it cannot run (no event log, a failure)."""
+    from naas_abi.apps.nexus.apps.api.app.core.database import async_engine
+    from naas_abi.apps.nexus.apps.api.app.services.oidc import auth_logs_migration
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary import (
+        audit_logs_migration,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
+        engine_events,
+    )
+
+    log = logging.getLogger(__name__)
+    for migration, what in (
+        (audit_logs_migration, "audit"),
+        (auth_logs_migration, "sign-in"),
+    ):
+        try:
+            report = await migration.migrate(lambda: async_engine, engine_events())
+        except Exception:  # noqa: BLE001 - retried at the next start
+            log.exception(
+                f"The {what} history was not copied into the event log: the next start retries"
+            )
+            continue
+        if report is not None:
+            log.info(f"The {what} history copied into the event log: {report.to_json()}")
+
+
 async def _place_workspace_resources() -> None:
     from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
     from naas_abi.apps.nexus.apps.api.app.services.iam import placements
@@ -892,6 +922,11 @@ async def _after_boot(app: FastAPI) -> None:
         asyncio.create_task(run_claimed("drives.backfill", BOOT_JOB_SECONDS, _backfill_drives))
         # After seeds and the moves: pending invitations become invited people.
         asyncio.create_task(_migrate_pending_invitations())
+        # The audit_logs history, copied once into the event log (#1866, #1941), by
+        # one of the API processes starting together.
+        asyncio.create_task(
+            run_claimed("audit_history.copy", BOOT_JOB_SECONDS, _copy_audit_history)
+        )
         # The access move's report: who gains and loses what, compared from IAM as
         # it was before the move, while the API serves.
         asyncio.create_task(_complete_access_report())
@@ -1007,6 +1042,11 @@ async def _shutdown(app: FastAPI) -> None:
         task.cancel()
     _BACKGROUND.clear()
     _stop_coordination()
+
+    from naas_abi.apps.nexus.apps.api.app.services.oidc import sign_in_log
+
+    # The sign-ins and sign-outs still queued go to the event log (#1941).
+    sign_in_log.close(timeout=5.0)
 
 
 @asynccontextmanager
@@ -1228,6 +1268,14 @@ def _configure_middleware(app: FastAPI) -> None:
     app.add_middleware(RequestBodyLimitMiddleware, max_bytes=settings.max_request_body_bytes)
     app.add_middleware(CORSMiddleware, **cors_kwargs)
     app.add_middleware(SecurityHeadersMiddleware)
+
+    # Each request is the boundary of IAM's action log (#1865): the actions it was
+    # allowed are recorded once it succeeded.
+    from naas_abi.apps.nexus.apps.api.app.services.iam.action_scope import (
+        ActionScopeMiddleware,
+    )
+
+    app.add_middleware(ActionScopeMiddleware)
 
     # Per-actor HTTP activity log. Reads ActivityLogService from
     # app.state.activity_log_service (wired by the engine); if absent,

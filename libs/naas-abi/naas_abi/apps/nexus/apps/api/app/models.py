@@ -348,6 +348,10 @@ class WorkspaceModel(Base):
     inference_servers = relationship(
         "InferenceServerModel", back_populates="workspace", cascade="all, delete-orphan"
     )
+    # Deleted through the ORM with their workspace, not left to the foreign key's
+    # ON DELETE CASCADE, so the identity events log each one (#1956).
+    agent_configs = relationship("AgentConfigModel", cascade="all, delete-orphan")
+    app_configs = relationship("AppConfigModel", cascade="all, delete-orphan")
 
 
 # ============================================

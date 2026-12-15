@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import (
+    ABI_NAMESPACE,
     MAX_FACET_CHOICES,
     MAX_SUMMARY_EVENTS,
     InvalidFrameError,
@@ -77,6 +78,10 @@ def test_a_type_names_its_service_and_errors_by_its_name():
     assert service_of(BUS_ERROR) == "bus"
     assert service_of(LOG) == "platform"
     assert service_of("urn:other:Thing") == "platform"
+    # #1865: IAM's action records are iam's, though their IRI has no service segment.
+    assert service_of(ABI_NAMESPACE + "ActionPerformed") == "iam"
+    assert service_of(ABI_NAMESPACE + "ActionDenied") == "iam"
+    assert not is_error_type(ABI_NAMESPACE + "ActionDenied")
     assert label_of(KV_SET) == "KeyValueSet"
     assert is_error_type(BUS_ERROR) and not is_error_type(KV_SET)
 
@@ -85,6 +90,14 @@ def test_the_actor_is_the_user_it_happened_for():
     assert actor_of({"actor_user_id": "usr_1", "user_id": "usr_2"}) == "usr_1"
     assert actor_of({"user_id": "usr_2"}) == "usr_2"
     assert actor_of({"actor_user_id": "  "}) is None
+
+
+def test_the_actor_is_the_principal_id_when_the_event_names_it():
+    """#1864: ``actor_id``, the call's principal id (as the activity log names
+    actors), wins; a service account is an actor too."""
+    assert actor_of({"actor_id": "usr_1", "actor_user_id": "usr_1", "user_id": "usr_2"}) == "usr_1"
+    assert actor_of({"actor_id": "engine"}) == "engine"
+    assert actor_of({"actor_id": "", "actor_user_id": "usr_3"}) == "usr_3"
 
 
 def test_a_frame_sums_its_events_services_actors_errors_and_timeline():
@@ -175,3 +188,10 @@ def test_types_join_the_registered_and_the_stored():
     ]
     assert rows[0]["last_at"] is None and rows[1]["last_at"] is None
     assert rows[2]["service"] == "keyvalue" and rows[2]["last_at"] == "2026-12-08T11:00:00+00:00"
+
+
+def test_the_administration_changes_are_iam_s_and_the_system_app_s():
+    # The records of #1866: IAM's changes under iam, the System app's under sysadmin.
+    assert service_of("http://ontology.naas.ai/abi/iam/PolicyAttachmentChange") == "iam"
+    assert service_of("http://ontology.naas.ai/abi/iam/AccountChange") == "iam"
+    assert service_of("http://ontology.naas.ai/abi/sysadmin/ResourceReveal") == "sysadmin"

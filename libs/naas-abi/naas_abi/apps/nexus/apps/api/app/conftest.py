@@ -17,6 +17,26 @@ def secrets_key(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_action_log_between_tests():
+    """IAM's action log (core ``services/iam/action_log``), turned on by an engine
+    a test starts, stops with the test."""
+    from naas_abi_core.services.iam import action_log
+
+    yield
+    action_log.close(timeout=0)
+
+
+@pytest.fixture(autouse=True)
+def no_sign_in_log_between_tests():
+    """Nexus's sign-in records (``oidc/sign_in_log``, #1941), queued by a sign-in or
+    a sign-out a test makes, stop with the test."""
+    from naas_abi.apps.nexus.apps.api.app.services.oidc import sign_in_log
+
+    yield
+    sign_in_log.close(timeout=0)
+
+
+@pytest.fixture(autouse=True)
 def no_dns(monkeypatch):
     """Domain proofs read DNS (``organizations/domain_proof.py``): no test does. A
     test publishes records by setting ``domain_proof.txt_records`` itself."""
@@ -82,3 +102,19 @@ def workspace_activity():
     store = InMemoryActivityStore()
     with use_activity_service(WorkspaceActivityService(store, IamReadAccess())):
         yield store
+
+
+@pytest.fixture(autouse=True)
+def admin_changes(monkeypatch):
+    """Nexus's own administration changes (``services/audit.audited_change``: the
+    settings' configuration, an organization's domains) are recorded in memory,
+    never in an event log: the log, whose ``records`` a test reads (``fail`` refuses
+    every record, as an event log that cannot record does)."""
+    from naas_abi.apps.nexus.apps.api.app.services import audit
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.in_memory_resources import (  # noqa: E501
+        InMemoryAuditLog,
+    )
+
+    log = InMemoryAuditLog()
+    monkeypatch.setattr(audit, "audit_log", lambda prefix: log)
+    return log

@@ -25,6 +25,9 @@ class EventAdapterSqliteConfiguration(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     db_path: str = "storage/events/events.sqlite"
+    # A read gives up past this many seconds (QUERY_TIMEOUT); null: never.
+    # Reads run beside the appends, never in front of them.
+    read_timeout_seconds: float | None = Field(default=10.0, gt=0, allow_inf_nan=False)
 
 
 class EventAdapterPostgreSQLConfiguration(BaseModel):

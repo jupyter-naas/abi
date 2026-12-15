@@ -19,6 +19,7 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.projects.port import (
     AppProjectRepositoryPort,
     AppRepoPublisherPort,
     AppSubmission,
+    AppSubmissionLogPort,
     AppSubmitUnavailableError,
     ModuleAppSource,
     ModuleAppSourcePort,
@@ -168,6 +169,7 @@ def _service(**kwargs: Any) -> tuple[AppProjectsService, FakeRepository, FakeDra
         drafts=drafts,
         module_source=kwargs.get("modules", FakeModules()),
         publisher=kwargs.get("publisher"),
+        submissions=kwargs.get("submissions"),
         now=lambda: "2026-09-11T00:00:00+00:00",
     )
     return service, repo, drafts
@@ -458,3 +460,46 @@ def test_submit_refuses_an_unknown_module() -> None:
     key = info_key(service.create_project(WS, title="Demo", author=ALICE))
     with pytest.raises(AppProjectError, match="nope"):
         service.submit(key, author=ALICE, module="nope")
+
+
+# -- a submission is recorded (apps:AppProjectSubmitted, #1868) --------------------
+
+
+class FakeSubmissions(AppSubmissionLogPort):
+    def __init__(self, fail: bool = False) -> None:
+        self.fail = fail
+        self.recorded: list[tuple[AppProjectKey, AppSubmission]] = []
+
+    def submitted(self, key: AppProjectKey, submission: AppSubmission) -> None:
+        if self.fail:
+            raise RuntimeError("no event log")
+        self.recorded.append((key, submission))
+
+
+def test_a_submission_is_recorded_once_its_branch_is_open() -> None:
+    submissions = FakeSubmissions()
+    service, _, _ = _service(publisher=FakePublisher(), submissions=submissions)
+    key = info_key(service.create_project(WS, title="Team Map", author=ALICE))
+
+    submission = service.submit(key, author=ALICE, module="plans")
+
+    assert submissions.recorded == [(key, submission)]
+    assert submission.target_path == "src/plans/apps/team-map"
+
+
+def test_a_lost_record_never_undoes_the_submission() -> None:
+    service, repo, _ = _service(publisher=FakePublisher(), submissions=FakeSubmissions(fail=True))
+    key = info_key(service.create_project(WS, title="Demo", author=ALICE))
+
+    submission = service.submit(key, author=ALICE)
+
+    assert repo.metas[key.branch]["submission"]["branch"] == submission.branch
+
+
+def test_nothing_is_recorded_when_nothing_was_submitted() -> None:
+    submissions = FakeSubmissions()
+    service, _, _ = _service(publisher=FakePublisher(configured=False), submissions=submissions)
+    key = info_key(service.create_project(WS, title="Demo", author=ALICE))
+    with pytest.raises(AppSubmitUnavailableError):
+        service.submit(key, author=ALICE)
+    assert submissions.recorded == []

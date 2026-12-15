@@ -55,6 +55,7 @@ OPERATIONS = {
     "email": ["send", "list_sent", "get_sent", "delete_sent"],
     "event": [
         "append",
+        "append_many",
         "query",
         "max_seq",
         "get_cursor",

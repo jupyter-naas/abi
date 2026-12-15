@@ -106,7 +106,12 @@ _ENTRIES: list[PlatformTableEntry] = [
         ),
         ("secrets", "Secrets", "Workspace secrets (values are encrypted)."),
         ("rate_limit_events", "Rate limit events", "Requests counted by the rate limiter."),
-        ("audit_logs", "Audit logs", "Security-relevant actions: who did what, from where."),
+        (
+            "audit_logs",
+            "Audit logs",
+            "Audit records of earlier releases, read only: copied once into the event log, "
+            "where sign-ins, sign-outs and administration changes are recorded now.",
+        ),
         (
             "iam_migrations",
             "IAM migrations",

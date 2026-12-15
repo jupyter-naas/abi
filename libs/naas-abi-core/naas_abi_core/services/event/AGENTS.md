@@ -127,6 +127,42 @@ Consequences:
   events published by remote modules or bus handlers on behalf of a terminal
   call do not name the git author.
 
+### Actor and trace (#1864)
+
+`publish` also stamps, unless the event sets its own:
+
+- `actor_id` (`abi:actorId`): the call's IAM principal id, `call_subject()`:
+  its user, else the service account that made the call (`api`, `engine`, a
+  module); unset for an anonymous call. It is the activity log's `actor_id`,
+  same name and same value, so an event and a request join on their actor.
+  `actor_user_id` stays: the user, or the terminal's author label.
+- `trace_id` (`abi:traceId`) and `span_id` (`abi:spanId`): the call's W3C trace
+  (`engine/correlation.py`, `current_trace`): `CallContext.trace_id` when it
+  is a trace id (Nexus sets it per HTTP request; a NATS request carries it in
+  its `context` envelope), else the current OpenTelemetry span's (over NATS it
+  continues the caller's `traceparent`). The span id only when the span is in
+  that trace. A request's spans, its events and its activity-log row (its
+  `trace_id` attribute) share the trace id.
+
+Stamping happens where `publish` runs: in the caller's process for a remote
+`EventService` (the payload travels stamped). Events appended by other means
+(`append_stored`, the SDK) are not stamped. Events recorded before carry none of
+the three fields and read as before (`None`).
+
+The one actor form across the stores is the IAM principal id:
+
+| Store | Field | Holds |
+|---|---|---|
+| `LogProcess` | `actor_id` | the principal id (#1864 on) |
+| `LogProcess` | `actor_user_id` | the user's principal id; a terminal's author label (`email-sha256:…`) when there is no user |
+| some event types | `user_id` | whom the event is about, read as the actor only on events with neither field above |
+| activity log | `actor_id` | the principal id; logs written before IAM: `user:<id>` (the user `<id>`) and `anonymous` (now `api` with `anonymous: true`) |
+| Nexus Access audit | `actor_id` of its `abi:AdminChange` events (#1866) | the administrator's id as a session names it (its principal id); rows copied from `audit_logs` without a user have an empty one |
+| Live traffic | `caller` | the `sub` of the NATS token: the user of a delegation, else the calling account (`call_subject` of the served call) |
+
+Readers take the first present of `actor_id`, `actor_user_id`, `user_id`
+(Nexus `event_log.summary.ACTOR_KEYS`, the web's `eventActor`).
+
 The Nexus System app (Data tab) browses the log read-only through these: event
 types as folders, events newest first. The log is append-only by design.
 
@@ -195,7 +231,7 @@ EventBridge-style: `eq`, `prefix`, `suffix`, `contains`, `in`, `gt`, `gte`, `lt`
 
 | Adapter | Backend / Notes |
 |---|---|
-| `EventSQLiteAdapter` (`adapter: sqlite`, the default) | SQLite (WAL). Tables: `events(seq, id, event_type, timestamp, payload)`, `consumer_cursors(consumer_id, event_type, last_seq, updated_at)` |
+| `EventSQLiteAdapter` (`adapter: sqlite`, the default) | SQLite (WAL). Tables: `events(seq, id, event_type, timestamp, payload)`, `consumer_cursors(consumer_id, event_type, last_seq, updated_at)`. Writes (appends, cursors, `query_for_consumer`) go through one connection, one at a time; reads (`query`, `max_seq`, `list_event_types`, `get_cursor`) run on read-only connections of their own (at most 4), so a slow read never holds an append back. A read gives up after `read_timeout_seconds` (10 by default, `null`: never) with `EventQueryTimeoutError`. A `since_timestamp` also bounds `seq` (the window's first event, found on the timestamp index), so a read by `seq` stops at the window's start. An in-memory log reads through its one connection. |
 | `EventPostgreSQLAdapter` (`adapter: postgresql`) | PostgreSQL, one schema (default `abi_event`). The same two tables, a `JSONB` copy of JSON payloads for `json_filter`, and a one-row `event_sequence` counter: appends are gapless, visible in `seq` order across engines, and numbers are never reused. Shared by every engine, so deploys can hand over without downtime. Keeps 7 days (`archive_after_days`); its `event_archive` job moves older events to the dataset `events_archive`. |
 
 `EventPostgreSQLAdapter` filter semantics follow SQLite's, with two deliberate
@@ -298,7 +334,9 @@ a timeout can hide a completed operation. Reconcile its outcome before retrying.
 
 A malformed filter raises `FilterError` (a `ValueError`) on every adapter: the
 primary answers non-retryable `INVALID_FILTER`, and the client raises
-`FilterError` again.
+`FilterError` again. A read that gave up (`EventQueryTimeoutError`) is
+non-retryable `QUERY_TIMEOUT`, raised again as `EventQueryTimeoutError`, on a
+unary query as on a stream: read again with narrower bounds.
 
 ### Streamed queries
 
@@ -308,7 +346,7 @@ highest `seq` (of `event_type` when given) is pinned when the block opens:
 events appended while it is read are not included, so the stream always ends.
 The port's default reads `STREAM_PAGE` (500) events at a time by keyset on
 `seq` (`since_seq`, or `until_seq` for `newest_first`), honouring `limit`; the
-SQLite adapter holds its lock per page only. Over NATS the primary hosts
+SQLite adapter reads each page on a read connection, under its deadline. Over NATS the primary hosts
 `transfer/v1` sessions on `abi.svc.event.v1.transfer` (operation `query`,
 metadata a `QueryRequest`, frames `StoredEvents` batches of about 256 KiB built
 in `adapters/event_stream_codec.py`); the core client pins `max_seq` before

@@ -504,7 +504,13 @@ class OrganizationService:
     async def in_directory(self, org_id: str, user_id: str) -> bool:
         """Whether the user is in the organization's directory: a role in it or in
         one of its workspaces."""
-        return any(e.user_id == user_id for e in await self.memberships.org_directory(org_id))
+        return await self._directory_entry(org_id, user_id) is not None
+
+    async def _directory_entry(self, org_id: str, user_id: str) -> DirectoryEntry | None:
+        return next(
+            (e for e in await self.memberships.org_directory(org_id) if e.user_id == user_id),
+            None,
+        )
 
     async def list_members(self, org_id: str) -> list[OrganizationMemberRecord]:
         """The organization's directory (``Memberships.org_directory``): its members,
@@ -524,10 +530,7 @@ class OrganizationService:
     ) -> OrganizationMemberRecord | None:
         """One member of the directory, as ``list_members`` shows them: their entry, then
         their account and their profile alone, never every member's (#1608)."""
-        entry = next(
-            (e for e in await self.memberships.org_directory(org_id) if e.user_id == user_id),
-            None,
-        )
+        entry = await self._directory_entry(org_id, user_id)
         if entry is None:
             return None
         user = (await self.adapter.get_users_by_ids([user_id])).get(user_id)
@@ -606,7 +609,8 @@ class OrganizationService:
         interest: str | None = None,
     ) -> OrganizationMemberRecord | None:
         """Edit the member's profile in this organization only (never the account)."""
-        if not await self.in_directory(org_id, user_id):
+        entry = await self._directory_entry(org_id, user_id)
+        if entry is None:
             return None
         await self.adapter.update_organization_member_profile(
             org_id=org_id,
@@ -618,15 +622,17 @@ class OrganizationService:
             service_line=service_line,
             country=country,
             interest=interest,
+            role=entry.role,
         )
         return await self.get_organization_member(org_id, user_id)
 
     async def set_member_avatar(self, org_id: str, user_id: str, avatar: str | None) -> str | None:
         """Set or clear the org avatar; returns the previous org avatar to clean up."""
-        if not await self.in_directory(org_id, user_id):
+        entry = await self._directory_entry(org_id, user_id)
+        if entry is None:
             return None
         return await self.adapter.set_organization_member_avatar(
-            org_id=org_id, user_id=user_id, avatar=avatar
+            org_id=org_id, user_id=user_id, avatar=avatar, role=entry.role
         )
 
     async def remove_member(self, org_id: str, user_id: str, *, by: Any) -> bool:

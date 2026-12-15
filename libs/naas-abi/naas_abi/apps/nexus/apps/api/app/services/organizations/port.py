@@ -336,16 +336,21 @@ class OrganizationPermissionPort(ABC):
         service_line: str | None = None,
         country: str | None = None,
         interest: str | None = None,
+        role: str | None = None,
     ) -> OrganizationMemberProfileRecord:
         """Set the member's profile in this org (kept from the first edit on);
-        ``None`` leaves a field unchanged."""
+        ``None`` leaves a field unchanged. ``role``: the organization role the person
+        holds (IAM's), kept on the profile row its first edit makes, so its
+        ``AddUserToOrganization`` carries it; None: someone who holds none there
+        (workspace access only), the column's default (#1956)."""
         raise NotImplementedError
 
     @abstractmethod
     async def set_organization_member_avatar(
-        self, org_id: str, user_id: str, avatar: str | None
+        self, org_id: str, user_id: str, avatar: str | None, *, role: str | None = None
     ) -> str | None:
-        """Set (or clear, with ``None``) the org avatar; returns the previous org avatar."""
+        """Set (or clear, with ``None``) the org avatar; returns the previous org avatar.
+        ``role`` as for ``update_organization_member_profile``."""
         raise NotImplementedError
 
     @abstractmethod

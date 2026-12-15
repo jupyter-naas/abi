@@ -364,23 +364,6 @@ export type Simulation = {
   statement: DecidingStatement | null;
 };
 
-// -- audit ------------------------------------------------------------------------------
-
-export type AuditPhase = 'requested' | 'succeeded' | 'failed';
-
-export type AuditEntry = {
-  at: string;
-  actor_id: string;
-  actor: string;
-  /** `create_policy`, `attach_policy`, `approve_manifest`, `create_key`, ... */
-  operation: string;
-  resource_id: string;
-  /** What changed in words (a policy name, a scope), never a secret. */
-  detail: string;
-  phase: AuditPhase;
-  error: string;
-};
-
 // -- what the caller may do ---------------------------------------------------------------
 
 /** The actions the caller may perform, to show only the pages and buttons that will answer:

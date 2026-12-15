@@ -24,7 +24,7 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -48,6 +48,7 @@ from naas_abi_core.services.event.EventFilter import (
 from naas_abi_core.services.event.EventPort import (
     EventTypeSummary,
     IEventAdapter,
+    NewEvent,
     StoredEvent,
 )
 
@@ -372,6 +373,50 @@ class EventPostgreSQLAdapter(IEventAdapter):
             timestamp=timestamp,
             payload=payload,
         )
+
+    def append_many(self, events: Sequence[NewEvent]) -> list[StoredEvent]:
+        """One transaction: the counter moves once, by the batch's size, and
+        the rows are inserted with the numbers it reserved, in order."""
+        if not events:
+            return []
+        with self._transaction() as conn:
+            row = conn.execute(
+                f"UPDATE {self._sequence} SET last_seq = last_seq + %s "  # nosec B608
+                "WHERE id = 1 RETURNING last_seq",
+                (len(events),),
+            ).fetchone()
+            assert row is not None
+            first = int(row[0]) - len(events) + 1
+            rows = []
+            for offset, event in enumerate(events):
+                body = _json_body(event.payload)
+                rows.append(
+                    (
+                        first + offset,
+                        event.event_id,
+                        event.event_type,
+                        event.timestamp,
+                        event.payload,
+                        None if body is None else Jsonb(body),
+                    )
+                )
+            with conn.cursor() as cursor:
+                cursor.executemany(
+                    f"INSERT INTO {self._events} "  # nosec B608
+                    "(seq, id, event_type, timestamp, payload, body) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)",
+                    rows,
+                )
+        return [
+            StoredEvent(
+                id=event.event_id,
+                event_type=event.event_type,
+                seq=first + offset,
+                timestamp=event.timestamp,
+                payload=event.payload,
+            )
+            for offset, event in enumerate(events)
+        ]
 
     # ------------------------------------------------------------------
     # query

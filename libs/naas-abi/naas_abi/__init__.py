@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI
@@ -30,6 +31,28 @@ from naas_abi.apps.nexus.files_config import FilesConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
+
+# Generated from the nexus catalog (``...services/iam/action_types.py``); named here,
+# not imported, so loading the module does not load the Nexus API.
+NEXUS_ACTION_TYPES_FILE = (
+    Path(__file__).resolve().parent
+    / "apps/nexus/apps/api/app/services/iam/ontologies/modules/NexusActionTypes.ttl"
+)
+# The event types of Nexus's own administration changes (#1866) and its other events
+# (#1868: identity events, settings, organizations, app projects), which realize nexus
+# actions, and the links of the engine's event types to the nexus actions they record.
+NEXUS_EVENT_ONTOLOGY_FILES = tuple(
+    Path(__file__).resolve().parent / f"apps/nexus/apps/api/app/services/{path}"
+    for path in (
+        "accounts/ontologies/modules/AccountEventOntology.ttl",
+        "apps/ontologies/modules/AppProjectEventOntology.ttl",
+        "iam/ontologies/modules/NexusActionEventOntology.ttl",
+        "identity_events/ontologies/modules/IdentityEventOntology.ttl",
+        "organizations/ontologies/modules/OrganizationEventOntology.ttl",
+        "settings/ontologies/modules/SettingsEventOntology.ttl",
+        "sysadmin/ontologies/modules/SysadminEventOntology.ttl",
+    )
+)
 
 
 def _initialize_nexus_service_registry() -> None:
@@ -875,6 +898,12 @@ class ABIModule(BaseModule):
 
     def on_load(self):
         super().on_load()
+        # The nexus catalog's actions as process types (NexusActionTypes, #1863):
+        # loaded into the schema graph beside the engine's own (#1865).
+        # Its own event types (#1866), named by those actions' events.
+        for path in (NEXUS_ACTION_TYPES_FILE, *NEXUS_EVENT_ONTOLOGY_FILES):
+            if str(path) not in self.ontologies:
+                self.ontologies.append(str(path))
         # from naas_abi_core.services.triple_store.TripleStorePorts import OntologyEvent
         # from rdflib import URIRef
 

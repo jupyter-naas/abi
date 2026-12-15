@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import get_current_user_required
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
+from naas_abi.apps.nexus.apps.api.app.services.audit import audited_change
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import guard
 from naas_abi.apps.nexus.apps.api.app.services.providers.adapters.primary.providers__primary_adapter__schemas import (  # noqa: E501
     Model,
@@ -72,7 +73,15 @@ async def update_model(
     service: ProviderService = Depends(get_provider_service),
 ) -> Model:
     updates = body.model_dump(exclude_unset=True)
-    model = await service.update_model(canonical_or_model_id=model_id, updates=updates)
+    # A configuration change of the platform's settings, recorded first (#1868).
+    model = await audited_change(
+        "settings.",
+        "providers",
+        "update_provider_model",
+        model_id,
+        lambda: service.update_model(canonical_or_model_id=model_id, updates=updates),
+        detail=", ".join(sorted(updates)) or "nothing",
+    )
     if model is None:
         raise HTTPException(status_code=404, detail=f"Model {model_id!r} not found")
     return to_model_schema(model)

@@ -15,7 +15,7 @@ from itertools import islice
 import pytest
 
 from naas_abi_core.services.event.EventFilter import FilterError
-from naas_abi_core.services.event.EventPort import IEventAdapter
+from naas_abi_core.services.event.EventPort import IEventAdapter, NewEvent
 
 A, B = "urn:Type:A", "urn:Type:B"
 
@@ -43,6 +43,37 @@ class EventSecondaryAdapterContract(ABC):
                     {"i": i, "status": "ok" if i % 2 else "fail", "pad": "p" * pad}
                 ).encode(),
             )
+
+    def test_append_many_stores_a_batch_in_order_after_what_is_there(
+        self, adapter: IEventAdapter
+    ):
+        adapter.append("urn:e0", A, _ts(0), b"p0")
+
+        stored = adapter.append_many(
+            [NewEvent(f"urn:e{i}", B if i % 2 else A, _ts(i), b"p") for i in (1, 2, 3)]
+        )
+
+        assert [(e.id, e.seq) for e in stored] == [
+            ("urn:e1", 2),
+            ("urn:e2", 3),
+            ("urn:e3", 4),
+        ]
+        assert [e.id for e in adapter.query()] == [f"urn:e{i}" for i in range(4)]
+        assert adapter.append("urn:e4", A, _ts(4), b"p").seq == 5
+
+    def test_append_many_stores_all_or_none(self, adapter: IEventAdapter):
+        adapter.append("urn:taken", A, _ts(0), b"p")
+
+        with pytest.raises(Exception):
+            adapter.append_many(
+                [
+                    NewEvent("urn:new", A, _ts(1), b"p"),
+                    NewEvent("urn:taken", A, _ts(2), b"p"),
+                ]
+            )
+
+        assert [e.id for e in adapter.query()] == ["urn:taken"]
+        assert adapter.append_many([]) == []
 
     def test_query_stream_reads_what_query_reads(self, adapter: IEventAdapter):
         # About 600 KiB: more than one 500-event page and one 256 KiB frame.

@@ -92,3 +92,25 @@ async def test_every_role_reads_servers_and_a_stranger_does_not(world) -> None:
         assert (await http.get(f"{BASE}/ws-2/abi-servers")).status_code == 403
         # A server id of this workspace is not reachable through another one.
         assert (await http.get(f"{BASE}/ws-2/abi-servers/{server_id}")).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_each_server_change_is_a_configuration_change(world, admin_changes) -> None:
+    """#1868: recorded first, the api key never part of the record."""
+    async with world("admin") as http:
+        server_id = (await http.post(f"{BASE}/ws-1/abi-servers", json=NEW)).json()["id"]
+        url = f"{BASE}/ws-1/abi-servers/{server_id}"
+        await http.put(url, json={"enabled": False, "api_key": "a-new-key"})
+        await http.delete(url)
+    assert [(r.action.operation, r.phase) for r in admin_changes.records] == [
+        (operation, phase)
+        for operation in ("create_abi_server", "update_abi_server", "delete_abi_server")
+        for phase in ("requested", "succeeded")
+    ]
+    assert admin_changes.records[2].action.detail == "in ws-1: api_key, enabled"
+    assert all("a-new-key" not in r.action.detail for r in admin_changes.records)
+    admin_changes.fail = "no event log"
+    async with world("admin") as http:
+        assert (await http.post(f"{BASE}/ws-1/abi-servers", json=NEW)).status_code == 503
+        admin_changes.fail = ""
+        assert (await http.get(f"{BASE}/ws-1/abi-servers")).json() == []

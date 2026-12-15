@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     Action,
+    AdminAction,
     AuditEntry,
     AuditRecord,
     AuditUnavailable,
@@ -99,11 +101,19 @@ class InMemoryResources:
 
 
 class InMemoryAuditLog:
-    def __init__(self, *, fail: str = "", actors: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        fail: str = "",
+        actors: dict[str, str] | None = None,
+        type_of: Callable[[AdminAction], str] | None = None,
+    ) -> None:
         self.records: list[AuditRecord] = []
         self._stamped: list[tuple[str, AuditRecord]] = []
         self.fail = fail
         self.actors = actors or {}
+        # The event type of a record (``AuditEntry.type``): none by default.
+        self.type_of = type_of or (lambda _action: "")
 
     async def record(self, record: AuditRecord) -> None:
         if self.fail:
@@ -112,7 +122,12 @@ class InMemoryAuditLog:
         self._stamped.append((datetime.now(UTC).isoformat(), record))
 
     async def history(
-        self, *, service: str | None = None, resource_id: str | None = None, limit: int = 50
+        self,
+        *,
+        service: str | None = None,
+        resource_id: str | None = None,
+        limit: int = 50,
+        types: Sequence[str] | None = None,
     ) -> list[AuditEntry]:
         if self.fail:
             raise AuditUnavailable(self.fail)
@@ -129,9 +144,12 @@ class InMemoryAuditLog:
                 resource_id=r.action.resource_id,
                 phase=r.phase,
                 error=r.error,
+                detail=r.action.detail,
+                type=self.type_of(r.action),
             )
             for at, r in self._stamped
             if (service is None or r.action.service == service)
             and (resource_id is None or r.action.resource_id == resource_id)
+            and (types is None or self.type_of(r.action) in types)
         ]
         return list(reversed(entries))[:limit]

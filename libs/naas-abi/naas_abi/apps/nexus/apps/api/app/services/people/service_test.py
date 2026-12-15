@@ -59,6 +59,7 @@ class Store(PeopleStorePort):
         self.uncommitted: dict[str, PlatformUser] = {}
         self.provisioned: set[tuple[str, str]] = set()
         self.profiles: dict[tuple[str, str], dict[str, str]] = {}
+        self.profile_roles: dict[tuple[str, str], str | None] = {}
         self.taken_on_add: str | None = None
         self.log: list[str] = []
 
@@ -99,8 +100,11 @@ class Store(PeopleStorePort):
         self.rows[user_id] = replace(row, status=UserStatus.ACTIVE)
         return True
 
-    async def write_profile(self, organization_id, user_id, profile: Mapping[str, str]):
+    async def write_profile(
+        self, organization_id, user_id, profile: Mapping[str, str], *, role=None
+    ):
         self.profiles[(organization_id, user_id)] = dict(profile)
+        self.profile_roles[(organization_id, user_id)] = role
 
     async def record_provisioned(self, provider, subject, email, *, now):
         self.provisioned.add((provider, subject))
@@ -332,6 +336,8 @@ async def test_a_new_email_is_a_bound_invited_user_in_its_groups_before_any_sign
     assert world.access.levels[user.id] == "member"
     assert world.store.provisioned == {("builtin", "sub-bob")}
     assert world.store.profiles == {("org-1", user.id): {"job_title": "Analyst"}}
+    # Workspace access alone: no organization role on their profile row (#1956).
+    assert world.store.profile_roles == {("org-1", user.id): None}
     assert result.created and result.provisioned and result.sign_in_email_sent
     assert world.mailer.invitations == [
         ("bob@example.com", "builtin", Placement("Acme", None, "Research", "member"), True)
@@ -551,6 +557,19 @@ async def test_an_org_grant_on_a_link_writes_the_profile(world):
         profile={"job_title": "CFO"},
     )
     assert world.store.profiles == {("org-1", "alice"): {"job_title": "CFO"}}
+    # The organization role the grant gives is on their profile row (#1956).
+    assert world.store.profile_roles == {("org-1", "alice"): "admin"}
+
+
+@pytest.mark.asyncio
+async def test_the_organizations_people_carry_the_level_asked_as_their_role(world):
+    await _create(
+        world,
+        grant=Grant("org-1", level="viewer"),
+        organization_id="org-1",
+        profile={"job_title": "Analyst"},
+    )
+    assert list(world.store.profile_roles.values()) == ["viewer"]
 
 
 @pytest.mark.asyncio

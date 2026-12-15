@@ -284,16 +284,20 @@ class OrganizationSecondaryAdapterPostgres(OrganizationPermissionPort):
         )
         return result.scalar_one_or_none()
 
-    async def _profile_row(self, org_id: str, user_id: str) -> OrganizationMemberModel:
+    async def _profile_row(
+        self, org_id: str, user_id: str, role: str | None
+    ) -> OrganizationMemberModel:
         """The row a member's profile is kept in, made on the first edit. Who holds
-        which role is IAM's: ``role`` here is only the column's placeholder."""
+        which role is IAM's: the row keeps the one its person held when it was made
+        (``role``; None, someone with workspace access only: the column's default),
+        so its ``AddUserToOrganization`` names it (#1956). Never changed after."""
         row = await self._find_profile_row(org_id, user_id)
         if row is None:
             row = OrganizationMemberModel(
                 id=str(uuid4()),
                 organization_id=org_id,
                 user_id=user_id,
-                role="member",
+                role=role or "member",
                 created_at=datetime.now(UTC).replace(tzinfo=None),
             )
             self.db.add(row)
@@ -325,8 +329,9 @@ class OrganizationSecondaryAdapterPostgres(OrganizationPermissionPort):
         service_line: str | None = None,
         country: str | None = None,
         interest: str | None = None,
+        role: str | None = None,
     ) -> OrganizationMemberProfileRecord:
-        row = await self._profile_row(org_id, user_id)
+        row = await self._profile_row(org_id, user_id, role)
         for field, value in (
             ("name", name),
             ("organization_name", organization),
@@ -342,9 +347,9 @@ class OrganizationSecondaryAdapterPostgres(OrganizationPermissionPort):
         return self._to_profile(row)
 
     async def set_organization_member_avatar(
-        self, org_id: str, user_id: str, avatar: str | None
+        self, org_id: str, user_id: str, avatar: str | None, *, role: str | None = None
     ) -> str | None:
-        row = await self._profile_row(org_id, user_id)
+        row = await self._profile_row(org_id, user_id, role)
         previous = row.avatar
         row.avatar = avatar
         await self.db.flush()
@@ -532,13 +537,17 @@ class OrganizationSecondaryAdapterPostgres(OrganizationPermissionPort):
         ).first()
         if found is None:
             return False
-        # SQLite has no row locks (FOR UPDATE is not emitted): a write takes the
-        # database for this transaction, so another writer waits for it.
-        await self.db.execute(
-            update(OrganizationModel)
-            .where(OrganizationModel.id == org_id)
-            .values(updated_at=OrganizationModel.updated_at)
-        )
+        connection = await self.db.connection()
+        if connection.dialect.name == "sqlite":
+            # SQLite has no row locks (FOR UPDATE is not emitted): a write takes the
+            # database for this transaction, so another writer waits for it. A lock,
+            # not a change: run on the connection, never as an ORM statement, so the
+            # identity events neither log it nor warn of a bypass (#1956).
+            await connection.execute(
+                update(OrganizationModel)
+                .where(OrganizationModel.id == org_id)
+                .values(updated_at=OrganizationModel.updated_at)
+            )
         return True
 
     async def delete_organization(self, org_id: str) -> bool:
