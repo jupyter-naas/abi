@@ -65,6 +65,7 @@ class Desk:
     landing failed and task 2 in Review, project 4 (api) with task 3, and an archived task 4 of project 3."""
 
     def __init__(self, *configs, approvers=None) -> None:
+        self.approvers = approvers
         self.parts = Parts(
             *(
                 configs
@@ -1130,6 +1131,53 @@ async def test_an_approved_request_s_steps_are_the_approver_s():
     ).state is RequestState.APPROVED
     assert desk.tasks.by == [ada]
     await desk.coordinators.close()
+
+
+async def test_a_move_over_a_gate_needs_the_right_to_approve_the_stage(shared):
+    """As ann's own move to Done would: she may move tasks, not approve a stage. A move from Review to Done approves
+    one on this workflow, and goes to the project's request approvers; a move that approves nothing is hers."""
+    gated = shared.tasks.add(
+        3, "review", owner_id="ann", gates=frozenset({("review", "done")})
+    )
+    asked = await shared.ask(gated, ["move:done"])
+
+    who = await shared.requests.approvers(asked)
+    assert (who.needs, who.others) == (
+        ("approve:done",),
+        frozenset({"user:5", "user:6"}),
+    )
+    with pytest.raises(RequestRefused, match="needs a right ann doesn't hold"):
+        await shared.requests.approve(asked.id, by=ANN)
+    ada = Actor("user:5", "Ada")
+    assert (
+        await shared.requests.approve(asked.id, by=ada)
+    ).state is RequestState.APPROVED
+    assert shared.tasks.tasks[gated].stage == "done" and shared.tasks.by == [ada]
+
+    # Two steps: the second move leaves from where the first left it, and only it crosses the gate.
+    two = shared.tasks.add(
+        3, "in_progress", owner_id="ann", gates=frozenset({("review", "done")})
+    )
+    asked = await shared.ask(two, ["move:review", "move:done"])
+    assert (await shared.requests.approvers(asked)).needs == ("approve:done",)
+    plain = await shared.ask(
+        shared.tasks.add(3, "in_progress", owner_id="ann"), ["move:review"]
+    )
+    assert (await shared.requests.approvers(plain)).needs == ()
+
+
+async def test_each_step_is_checked_for_its_approver_as_it_runs(shared):
+    """Grace approves requests on project 3, but she no longer holds the right to land when she approves: the step is
+    refused for her, and nothing runs."""
+    asked = await shared.ask(shared.done, ["land"])
+    shared.approvers.rights["user:6"] = set()
+    grace = Actor("user:6", "Grace")
+
+    settled = await shared.requests.approve(asked.id, by=grace)
+
+    assert settled.state is RequestState.FAILED
+    assert "Grace doesn't hold the right it needs (land)" in settled.outcome
+    assert shared.tasks.landed == [] and shared.tasks.done == []
 
 
 async def test_who_settles_a_request_is_named_and_each_step_is_theirs():

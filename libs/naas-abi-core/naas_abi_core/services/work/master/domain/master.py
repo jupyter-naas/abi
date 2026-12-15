@@ -31,9 +31,12 @@ from typing import Any
 
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.approvers import (
+    LACKS,
     Approvers,
     RequestApprovers,
+    approve_right,
     approvers_of,
+    lacking,
 )
 from naas_abi_core.services.work.master.domain.agent import MasterAgent
 from naas_abi_core.services.work.master.domain.fitting import encoded_size, fit_text
@@ -80,6 +83,7 @@ from naas_abi_core.services.work.master.ports import (
     MasterGit,
     MasterSessions,
     RequestLog,
+    StageGates,
 )
 
 log = logging.getLogger(__name__)
@@ -177,12 +181,14 @@ class Master:
         poll: float = POLL,
         lease: timedelta = RUN_LEASE,
         approvers: RequestApprovers | None = None,
+        gates: StageGates | None = None,
     ) -> None:
         """`wait` is how long a write waits for an admin's answer before handing back its id. `coordinators`: what
         `master_coordinator_*` reaches (none: it is refused). `agents`: the Masters' lives, which `finish` ends (none: it
         is refused). `poll`: how often a wait reads its request again, for an answer another process gave. `lease`: how long this
         process holds a request it runs; it renews the hold every quarter of it. `approvers`: the rights a request needs;
-        without them, its Master's person alone answers a request."""
+        without them, its Master's person alone answers a request. `gates`: whether a move or a run start approves a
+        stage, which needs `approve:<column>` too (none: no write is read as one)."""
         self._sessions = sessions
         self._requests = requests
         self._api = api
@@ -195,6 +201,7 @@ class Master:
         self._poll = poll
         self._lease = lease
         self._approvers = approvers
+        self._gates = gates
         self._answered: dict[int, asyncio.Event] = {}
         self._closing = False
         self._listeners: list[Callable[[], None]] = []
@@ -481,7 +488,47 @@ class Master:
         if self._approvers is None:
             return Approvers(person)
         return await approvers_of(
-            self._approvers, person, await self.project_of(request), (_step(request),)
+            self._approvers,
+            person,
+            await self.project_of(request),
+            await self._rights(request),
+        )
+
+    async def _rights(self, request: MasterRequest) -> tuple[str, ...]:
+        """The rights the write needs, as its person's own call would: its step (`api:<METHOD> <path>`,
+        `git:<command>`), and `approve:<column>` for a move, or a run start, that approves a stage."""
+        step = _step(request)
+        match request.action:
+            case ApiAction(method, path, body) if (
+                self._gates is not None
+                and method.upper() == "POST"
+                and (named := _tasks_named(path, refuse=False))
+            ):
+                body = body if isinstance(body, dict) else {}
+                ending = path.partition("?")[0].rstrip("/").rsplit("/", 1)[-1]
+                stage = body.get("stage") or body.get("column")
+                gate: str | None = None
+                if ending == "move" and isinstance(stage, str):
+                    gate = await self._gates.gate(named[0], stage=stage)
+                elif ending == "runs" and isinstance(body.get("agent"), str):
+                    gate = await self._gates.gate(named[0], agent=body["agent"])
+                if gate is not None:
+                    return (step, approve_right(gate))
+        return (step,)
+
+    async def _lacking(self, request: MasterRequest, by: Actor | None) -> str | None:
+        """Why the approver may not run the write now, None when they may: each right it needs, checked for them as it
+        runs. A right lost since the approval stops it."""
+        if by is None or self._approvers is None:
+            return None
+        right = await lacking(
+            self._approvers,
+            by.id,
+            await self.project_of(request),
+            await self._rights(request),
+        )
+        return (
+            None if right is None else LACKS.format(who=by.name or by.id, right=right)
         )
 
     async def project_of(self, request: MasterRequest) -> int | None:
@@ -668,6 +715,8 @@ class Master:
     async def _run(self, request: MasterRequest, by: Actor | None) -> Outcome:
         action = request.action
         try:
+            if (lacked := await self._lacking(request, by)) is not None:
+                return Outcome(error=f"{lacked}: it did not run.")
             match action:
                 case ApiAction(method, path, body):
                     reply = await self._api.call(method, path, body, as_actor=by)

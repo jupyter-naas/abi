@@ -722,7 +722,8 @@ class CoordinatorProposal:
 class CoordinatorRequest:
     """What a coordinator (`coordinator`, its place: `project:3`) asked its person (`person`) to approve: steps on a
     task (`steps`, as `move:done`, `landing:off`), or a Master of its own (`kind` `master`), and what they do, in words
-    (`says`: "move it to Done"). `needs`: the steps its person may not do: a request approver of the project settles it
+    (`says`: "move it to Done"). `needs`: the rights its person doesn't hold, by step (`landing:off`), or
+    `approve:<column>` for a move over a gate (QA to Done, on Standard): a request approver of the project settles it
     then. `yours`: the caller is its person. `may_approve`, `may_decline`: what the caller may do with it.
     `workspace_id`: its coordinator's workspace (None for the organisation's), where a change of it is recorded."""
 

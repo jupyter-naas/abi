@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from naas_abi_core.engine.call_context import call_subject, current_call_context
 from naas_abi_core.services.iam.guard import NEW_ID
-from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam.IAMPorts import IAMError, PermissionDeniedError
 from naas_abi_core.services.iam.names import container_name, resource_name
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.approvers import Approvers
@@ -261,7 +261,7 @@ class CoordinatorOperations:
     ) -> CoordinatorLogEntry:
         key, organisation, place = self._coordinator(coordinator, "TalkToCoordinator")
         thread = _optional_id(thread_id, "thread_id")
-        author = _name()
+        author = self._name()
 
         async def talk() -> LogEntry:
             org = await self._organisation(organisation, place[1])
@@ -282,7 +282,7 @@ class CoordinatorOperations:
 
     def wake_coordinator(self, coordinator: str) -> Coordinator:
         key, organisation, place = self._coordinator(coordinator, "TalkToCoordinator")
-        why = WOKEN.format(name=_name())
+        why = WOKEN.format(name=self._name())
 
         async def wake() -> tuple[Any, LogCounts]:
             org = await self._organisation(organisation, place[1])
@@ -318,7 +318,7 @@ class CoordinatorOperations:
         task_ids: Sequence[int] = (),
     ) -> CoordinatorThread:
         key, organisation, place = self._coordinator(coordinator, "TalkToCoordinator")
-        opener = Opener(_name(), principal_id=key.person)
+        opener = Opener(self._name(), principal_id=key.person)
 
         async def opened() -> ThreadView:
             org = await self._organisation(organisation, place[1])
@@ -342,7 +342,7 @@ class CoordinatorOperations:
     ) -> CoordinatorThread:
         key, organisation, place = self._coordinator(coordinator, "TalkToCoordinator")
         thread = _id(thread_id, "thread_id")
-        author = _name()
+        author = self._name()
 
         async def closed() -> ThreadView:
             org = await self._organisation(organisation, place[1])
@@ -449,7 +449,7 @@ class CoordinatorOperations:
             ),
             others=lambda: self._approver_name(project_id, organisation),
         )
-        actor = _actor()
+        actor = self._actor()
 
         async def settle() -> Any:
             org = await self._organisation(organisation, workspace_id)
@@ -490,7 +490,7 @@ class CoordinatorOperations:
 
     def _master_life(self, workspace_id: str, action: str) -> MasterState:
         person, organisation = self._master(workspace_id, "TalkToCoordinator")
-        actor = _actor()
+        actor = self._actor()
         assert actor is not None  # _person() checked it
 
         async def change() -> Any:
@@ -506,11 +506,16 @@ class CoordinatorOperations:
         return _master(state)
 
     def list_master_requests(self, workspace_id: str) -> list[MasterRequest]:
+        """The requests of the caller's own Masters (their person Master's, and each of their coordinators' Master's,
+        that they may read), and those they may approve as a request approver."""
         person = _person()
         organisation = self._organisation_of(workspace_id)
-        own = self._allowed(
-            "GetCoordinator", lambda: self._master_name(person, organisation)
-        )
+        owns: dict[Any, bool] = {}
+
+        def own(key: Any) -> bool:
+            if key not in owns:
+                owns[key] = self._allowed_own_master(key, organisation)
+            return owns[key]
 
         async def listed() -> list[tuple[Any, Approvers | None, int | None]]:
             org = await self._organisation(organisation, workspace_id)
@@ -530,7 +535,7 @@ class CoordinatorOperations:
         shown: list[MasterRequest] = []
         for request, approvers, project_id in self._coordinators_run(listed):
             if request.master.person == person:
-                if not own:
+                if not own(request.master):
                     continue
             elif not (
                 approvers is not None
@@ -569,7 +574,7 @@ class CoordinatorOperations:
         request, approvers = self._master_request(
             organisation, workspace_id, number, person, approve=approve
         )
-        actor = _actor()
+        actor = self._actor()
 
         async def answer() -> Any:
             master = (await self._organisation(organisation, workspace_id)).master
@@ -620,7 +625,10 @@ class CoordinatorOperations:
             )
 
         request, approvers, project_id = self._coordinators_run(read)
-        own = lambda: self._master_name(person, organisation)
+
+        def own() -> str:
+            return self._master_owner_name(request.master, organisation)
+
         if approve is None:
             # Its output: its Master's person reads it, or a request approver it names.
             if request.master.person == person:
@@ -831,6 +839,40 @@ class CoordinatorOperations:
             SERVICE, MASTER, person, container=self._organisation_name(organisation)
         )
 
+    def _actor(self) -> Actor:
+        """The caller, with the name people know them by: the call's, else IAM's label of them (display name, else
+        email), never a bare principal id when IAM has better."""
+        actor = _actor()
+        if actor.name != actor.id:
+            return actor
+        iam = self._iam()
+        if iam is None:
+            return actor
+        try:
+            record = iam.get_principal(actor.id)  # the caller's own record
+        except IAMError:
+            return actor
+        return Actor(actor.id, record.display_name or record.email or actor.name)
+
+    def _name(self) -> str:
+        return self._actor().name
+
+    def _master_owner_name(self, key: Any, organisation: str) -> str:
+        """Where its person's rights on a Master's requests are: their own Master's resource for a person Master, and
+        for a coordinator's Master, that coordinator's (which a person with no role at the organisation has too).
+        WorkNotFound when its project is gone."""
+        if key.kind is master_models.MasterKind.PERSON:
+            return self._master_name(key.person, organisation)
+        coordinator = _coordinator_of_master(key)
+        return _coordinator_name(coordinator, self._place(coordinator, organisation))
+
+    def _allowed_own_master(self, key: Any, organisation: str) -> bool:
+        try:
+            name = self._master_owner_name(key, organisation)
+        except WorkNotFound:
+            return False
+        return self._allowed("GetCoordinator", lambda: name)
+
     def _approver_name(self, project_id: int | None, organisation: str) -> str:
         """Where a request approver holds `ApproveRequest`: the request's project, else the organisation's projects."""
         if project_id is not None:
@@ -920,10 +962,6 @@ def _actor() -> Actor:
     return Actor(person, principal.name or person)
 
 
-def _name() -> str:
-    return _actor().name
-
-
 # Names and keys
 
 
@@ -955,6 +993,16 @@ def _key(coordinator: str, person: str) -> CoordinatorKey:
 
 def _key_text(key: CoordinatorKey) -> str:
     return f"{key.kind.value}:{key.id}"
+
+
+def _coordinator_of_master(key: Any) -> CoordinatorKey:
+    """The coordinator whose Master `key` is."""
+    kinds = {
+        master_models.MasterKind.PROJECT: Kind.PROJECT,
+        master_models.MasterKind.WORKSPACE: Kind.WORKSPACE,
+        master_models.MasterKind.ORGANISATION: Kind.ORGANISATION,
+    }
+    return CoordinatorKey(kinds[key.kind], key.id, key.person)
 
 
 def _coordinator_name(key: CoordinatorKey, place: tuple[str, str | None]) -> str:

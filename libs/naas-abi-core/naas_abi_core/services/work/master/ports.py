@@ -192,6 +192,19 @@ class MasterBoard(Protocol):
 
 
 @runtime_checkable
+class StageGates(Protocol):
+    """Whether a Master's write approves a stage, as the board's own move checks it (`workflow.crosses_a_gate`): such a
+    write needs `work:ApproveStage` too (`approvers.APPROVE`). The work host binds it to the organisation's boards."""
+
+    async def gate(
+        self, task_id: int, *, stage: str | None = None, agent: str | None = None
+    ) -> str | None:
+        """The column a move of the task to `stage`, or a start of its `agent` (which moves it to the agent's column),
+        approves: None when it approves none, or for no such task, column or agent."""
+        ...
+
+
+@runtime_checkable
 class MasterGit(Protocol):
     """git for the Master, in a task's sandbox or a project's checkout: the sandboxes of the agent sessions bind it
     (`SandboxMasterGit`). Adapters in `adapters/secondary/`, shared tests in `adapters/contracts/master_git_contract.py`."""

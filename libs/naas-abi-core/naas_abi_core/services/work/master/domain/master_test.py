@@ -103,8 +103,9 @@ def parts(clock):
     moves: list[str] = []
 
     def move(body, id):
-        moves.append(body["stage"])
-        return 200, {"id": int(id), "stage": body["stage"]}
+        stage = body.get("stage") or body["column"]
+        moves.append(stage)
+        return 200, {"id": int(id), "stage": stage}
 
     return {
         "sessions": InMemoryMasterSessions(MASTER),
@@ -379,7 +380,7 @@ async def test_a_write_needing_a_right_its_person_lacks_goes_to_the_project_s_ap
     parts,
 ):
     approvers = InMemoryRequestApprovers(
-        rights={"usr_ada": {"git"}}, approvers={2: {"usr_bob"}}
+        rights={"usr_ada": {"git"}, "usr_bob": {"api"}}, approvers={2: {"usr_bob"}}
     )
     master = build(parts, wait=0.0, approvers=approvers)
     asked = (
@@ -398,6 +399,104 @@ async def test_a_write_needing_a_right_its_person_lacks_goes_to_the_project_s_ap
         await master.approve(asked["id"], by=Actor("usr_eve", "Eve"))
     done = await master.approve(asked["id"], by=BOB)
     assert done.decided_by == BOB and parts["api"].acting_as == [BOB]
+
+
+async def test_an_approver_without_the_right_the_write_needs_runs_nothing(parts):
+    """Bob approves requests on the project but holds no right of the write itself: it is checked for him as it
+    runs, and nothing runs."""
+    approvers = InMemoryRequestApprovers(
+        rights={"usr_ada": {"git"}}, approvers={2: {"usr_bob"}}
+    )
+    master = build(parts, wait=0.0, approvers=approvers)
+    asked = (
+        await ask(
+            master,
+            "api",
+            {"method": "DELETE", "path": "/api/work/tasks/44", "why": "Gone."},
+        )
+    )["request"]
+
+    done = await master.approve(asked["id"], by=BOB)
+
+    assert done.outcome is not None and done.outcome.error == (
+        "Bob doesn't hold the right it needs (api:DELETE /api/work/tasks/44): it did not run."
+    )
+    assert parts["api"].acting_as == []
+
+
+class Gates:
+    """Moves to Done, and starts of its agent `qa-agent`, approve a stage."""
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[int, str | None, str | None]] = []
+
+    async def gate(self, task_id, *, stage=None, agent=None):
+        self.asked.append((task_id, stage, agent))
+        return "done" if stage == "done" or agent == "qa-agent" else None
+
+
+@pytest.mark.parametrize(
+    ("body", "needs"),
+    [
+        ({"stage": "done"}, ("approve:done",)),
+        ({"column": "done"}, ("approve:done",)),
+        ({"stage": "ready"}, ()),
+    ],
+)
+async def test_a_move_that_approves_a_stage_needs_the_right_to_approve_it(
+    parts, body, needs
+):
+    """As a person's own move does: Ada may move tasks (`api`), not approve a stage; a move to Done goes to Bob."""
+    approvers = InMemoryRequestApprovers(
+        rights={"usr_ada": {"api"}, "usr_bob": {"api", "approve"}},
+        approvers={2: {"usr_bob"}},
+    )
+    master = build(parts, wait=0.0, approvers=approvers, gates=Gates())
+    asked = (
+        await ask(
+            master,
+            "api",
+            {
+                "method": "POST",
+                "path": "/api/work/tasks/44/move",
+                "body": body,
+                "why": "It is done.",
+            },
+        )
+    )["request"]
+
+    who = await master.approvers(await master.request(asked["id"]))
+    assert who.needs == needs
+    by = BOB if needs else ADA
+    if needs:
+        with pytest.raises(InvalidRequest, match="needs a right usr_ada doesn't hold"):
+            await master.approve(asked["id"], by=ADA)
+    done = await master.approve(asked["id"], by=by)
+    assert done.outcome is not None and done.outcome.error is None
+    assert parts["api"].acting_as == [by]
+
+
+async def test_a_run_start_that_approves_a_stage_needs_the_right_to_approve_it(parts):
+    approvers = InMemoryRequestApprovers(
+        rights={"usr_ada": {"api"}}, approvers={2: {"usr_bob"}}
+    )
+    gates = Gates()
+    master = build(parts, wait=0.0, approvers=approvers, gates=gates)
+    asked = (
+        await ask(
+            master,
+            "api",
+            {
+                "method": "POST",
+                "path": "/api/work/tasks/44/runs",
+                "body": {"agent": "qa-agent"},
+                "why": "Check it.",
+            },
+        )
+    )["request"]
+
+    who = await master.approvers(await master.request(asked["id"]))
+    assert who.needs == ("approve:done",) and (44, None, "qa-agent") in gates.asked
 
 
 def hand_over(parts, task_id, to):

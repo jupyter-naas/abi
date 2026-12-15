@@ -43,9 +43,11 @@ from datetime import UTC, datetime, timedelta
 
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.approvers import (
+    LACKS,
     Approvers,
     RequestApprovers,
     approvers_of,
+    lacking,
 )
 from naas_abi_core.services.work.coordinators.domain.conversations import (
     Conversations,
@@ -86,7 +88,9 @@ from naas_abi_core.services.work.coordinators.domain.request_models import (
     Step,
     StepKind,
     parse_step,
+    rights,
     says,
+    step_rights,
 )
 from naas_abi_core.services.work.coordinators.ports import CoordinatorPlaces
 from naas_abi_core.services.work.coordinators.request_ports import (
@@ -286,7 +290,7 @@ class Requests:
                 thread_id=thread,
             )
             await self._settleable(
-                place.person, task.project_id, tuple(str(s) for s in resolved)
+                place.person, task.project_id, rights(resolved, task.stage, task)
             )
             request, replaced = await self._keep(draft, replaced)
         if replaced is not None:
@@ -390,27 +394,35 @@ class Requests:
 
     async def approvers(self, request: CoordinatorRequest) -> Approvers:
         """Who may settle the request: its person, and the project's request approvers when a step needs a right the
-        person doesn't hold. Without `approvers`, its person alone."""
+        person doesn't hold (a move over a gate needs `approve:<column>` too, as the person's own move does). Without
+        `approvers`, its person alone."""
         if self._approvers is None:
             return Approvers(request.person)
+        task = await self._task_of(request)
+        needed = (
+            rights(request.steps, request.stage, task)
+            if request.stage is not None and not request.for_master
+            else request.step_names
+        )
         return await approvers_of(
-            self._approvers,
-            request.person,
-            await self.project_of(request),
-            request.step_names,
+            self._approvers, request.person, self._project(request, task), needed
         )
 
     async def project_of(self, request: CoordinatorRequest) -> int | None:
         """The project a request is on: its task's, else its project coordinator's; None for one of a workspace or
         organisation coordinator on no task (the organisation's approvers answer it)."""
-        project_id: int | None = (
-            request.key.project_id if request.key.kind is Kind.PROJECT else None
-        )
-        if request.task_id is not None:
-            task = await self._tasks.task(request.task_id)
-            if task is not None:
-                project_id = task.project_id
-        return project_id
+        return self._project(request, await self._task_of(request))
+
+    async def _task_of(self, request: CoordinatorRequest) -> RequestTask | None:
+        if request.task_id is None:
+            return None
+        return await self._tasks.task(request.task_id)
+
+    @staticmethod
+    def _project(request: CoordinatorRequest, task: RequestTask | None) -> int | None:
+        if task is not None:
+            return task.project_id
+        return request.key.project_id if request.key.kind is Kind.PROJECT else None
 
     async def _settleable(
         self, person: str, project_id: int | None, steps: tuple[str, ...]
@@ -588,6 +600,8 @@ class Requests:
                         changed,
                         Refusal(index, _moved(current, expect), stale=True),
                     )
+                if (lacked := await self._lacking(current, step, by)) is not None:
+                    return done, changed, Refusal(index, lacked)
                 said, changes = await self._step(current, step, expect, since, by)
             except ChangedMeanwhile:
                 return (
@@ -622,6 +636,20 @@ class Requests:
                 )
                 since = None
         return done, changed, None
+
+    async def _lacking(
+        self, task: RequestTask, step: Step, by: Actor | None
+    ) -> str | None:
+        """Why the approver may not run `step` now, None when they may: each right it needs from where the task is,
+        checked for them as it runs, as their own action would be. A right lost since the approval stops it."""
+        if by is None or self._approvers is None:
+            return None
+        right = await lacking(
+            self._approvers, by.id, task.project_id, step_rights(step, task.stage, task)
+        )
+        return (
+            None if right is None else LACKS.format(who=by.name or by.id, right=right)
+        )
 
     async def _step(
         self,

@@ -71,6 +71,7 @@ from naas_abi_core.services.iam.names import (
 from naas_abi_core.services.ServiceBase import ServiceBase
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.board.domain import models as board_models
+from naas_abi_core.services.work.board.domain.workflow import crosses_a_gate
 from naas_abi_core.services.work.host import agent_tools as host_agent_tools
 from naas_abi_core.services.work.host.composition import (
     RecipeBinding,
@@ -1035,7 +1036,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
                     workflow = await work.board.new_workflow(
                         project_id, new.workflow_id
                     )
-                    if _crosses_a_gate(workflow, workflow.first, new.stage):
+                    if crosses_a_gate(workflow, workflow.first, new.stage):
                         raise _NeedsApproval()
                 return await work.board.create(
                     project_id,
@@ -1088,7 +1089,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
         async def gate(work: WorkspaceWork) -> tuple[str, bool]:
             task = await work.board.task(task_id)
-            return task.stage, _crosses_a_gate(
+            return task.stage, crosses_a_gate(
                 await work.board.workflow_of(task), task.stage, stage
             )
 
@@ -1300,7 +1301,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             if (
                 not approves
                 and column is not None
-                and _crosses_a_gate(workflow, task.stage, column)
+                and crosses_a_gate(workflow, task.stage, column)
             ):
                 raise _NeedsApproval()
             return await work.runs.start(
@@ -2219,30 +2220,6 @@ def _actor() -> Actor | None:
         return None
     principal = context.user or context.principal
     return Actor(subject, principal.name or subject)
-
-
-def _crosses_a_gate(workflow: board_models.Workflow, source: str, target: str) -> bool:
-    """Whether a move from `source` to `target` is an approval: it goes over an edge of `you` whose source is at or
-    after the workflow's first column that builds, forward. An edge of `you` before the build (Ready to In progress,
-    on Standard) starts the work: it approves nothing."""
-    if workflow.column(source) is None or workflow.column(target) is None:
-        return False
-    builds = [i for i, column in enumerate(workflow.columns) if column.builds]
-    first_build = builds[0] if builds else 0
-    start, end = workflow.index(source), workflow.index(target)
-    for edge in workflow.edges:
-        if (
-            edge.by is board_models.By.YOU
-            and workflow.column(edge.source) is not None
-            and workflow.column(edge.target) is not None
-        ):
-            gate_from, gate_to = (
-                workflow.index(edge.source),
-                workflow.index(edge.target),
-            )
-            if first_build <= gate_from and start <= gate_from < gate_to <= end:
-                return True
-    return False
 
 
 def _column_of(workflow: board_models.Workflow, agent: str) -> str | None:

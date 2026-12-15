@@ -53,11 +53,22 @@ class InMemoryRequestTasks:
         held: str | None = None,
         lands: bool = True,
         owner_id: str | None = None,
+        gates: frozenset[tuple[str, str]] = frozenset(),
     ) -> int:
+        """`gates`: the moves that approve a stage, as (from, to); none by default."""
         task_id = self._next
         self._next += 1
         self.tasks[task_id] = RequestTask(
-            task_id, project_id, stage, COLUMNS, T0, archived, held, lands, owner_id
+            task_id,
+            project_id,
+            stage,
+            COLUMNS,
+            T0,
+            archived,
+            held,
+            lands,
+            owner_id,
+            gates,
         )
         return task_id
 

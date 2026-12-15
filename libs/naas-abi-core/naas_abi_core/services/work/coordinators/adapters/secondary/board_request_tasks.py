@@ -21,7 +21,10 @@ from naas_abi_core.services.work.board.domain.models import (
 from naas_abi_core.services.work.board.domain.models import (
     TaskChanged as BoardTaskChanged,
 )
-from naas_abi_core.services.work.board.domain.workflow import hold_reason
+from naas_abi_core.services.work.board.domain.workflow import (
+    crosses_a_gate,
+    hold_reason,
+)
 from naas_abi_core.services.work.coordinators.domain.models import (
     ActionRefused,
     ColumnView,
@@ -72,6 +75,12 @@ class BoardRequestTasks:
             held,
             task.lands,
             task.owner_id,
+            frozenset(
+                (source.id, target.id)
+                for source in workflow.columns
+                for target in workflow.columns
+                if crosses_a_gate(workflow, source.id, target.id)
+            ),
         )
 
     async def land(

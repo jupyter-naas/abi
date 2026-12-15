@@ -143,6 +143,7 @@ STEP_ACTIONS = {
     "lift-hold": "work:StartRun",
     "landing": "work:UpdateTask",
     "git": "work:LandTask",
+    "approve": "work:ApproveStage",  # `approve:<column>`: a move over a gate (`approvers.APPROVE`)
 }
 API_ACTIONS = (
     # A Master's call of the work API, by its route, from the most precise.

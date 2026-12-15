@@ -22,6 +22,8 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from naas_abi_core.services.work.actor import Actor
+from naas_abi_core.services.work.board.domain.models import TaskNotFound
+from naas_abi_core.services.work.board.domain.workflow import crosses_a_gate
 from naas_abi_core.services.work.coordinators.adapters.secondary.board_proposal_tasks import (
     BoardProposalTasks,
 )
@@ -346,6 +348,39 @@ class OrganisationRequestTasks:
 
     async def note(self, task_id: int, body: str) -> None:
         await (await self._of(task_id)).note(task_id, body)
+
+
+class OrganisationStageGates:
+    """`master.StageGates` over the organisation's boards: the board's own rule of a move that approves a stage
+    (`workflow.crosses_a_gate`), on the task's own workflow, where it is now."""
+
+    def __init__(self, scope: Scope) -> None:
+        self._scope = scope
+
+    async def gate(
+        self, task_id: int, *, stage: str | None = None, agent: str | None = None
+    ) -> str | None:
+        work = await self._scope.of_task(task_id)
+        if work is None:
+            return None
+        try:
+            task = await work.board.task(task_id)
+        except TaskNotFound:
+            return None
+        workflow = await work.board.workflow_of(task)
+        target = stage
+        if target is None and agent is not None:
+            target = next(
+                (
+                    c.id
+                    for c in workflow.columns
+                    if any(a.id == agent for a in c.agents)
+                ),
+                None,
+            )
+        if target is None or not crosses_a_gate(workflow, task.stage, target):
+            return None
+        return target
 
 
 class OrganisationProposalTasks:

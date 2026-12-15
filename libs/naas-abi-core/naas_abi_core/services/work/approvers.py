@@ -6,13 +6,21 @@ step, and record who settled the request (`by`). Each step then runs as its appr
 
 A step is named as its domain names it: `land`, `move:<column>`, `lift-hold`, `landing:on`, `landing:off` and `master`
 (a coordinator's own Master) for a coordinator's request; `api:<METHOD> <path>` and `git:<command>` for a Master's.
-`RequestApprovers` is in memory alone here (`InMemoryRequestApprovers`); the work service binds it to IAM."""
+A step that moves a task over a gate (`board.domain.workflow.crosses_a_gate`: QA to Done, on Standard) needs one more
+right, named `approve:<column>` (`APPROVE`): a person's own move there needs `work:ApproveStage` as well as
+`work:MoveTask`, and so does the step. So a request needs the same rights as its person's own action.
+
+Each step is checked again as it runs, for its approver (`lacking`): a right the approver lost since, or never held,
+stops the step and the rest. `RequestApprovers` is in memory alone here (`InMemoryRequestApprovers`); the work service
+binds it to IAM."""
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
+APPROVE = "approve"  # `approve:<column>`: a move over a gate approves a stage (`work:ApproveStage`)
 NOT_YOURS = "Request {id} is {person}'s to settle: only they settle it."
+LACKS = "{who} doesn't hold the right it needs ({right})"
 NEEDS = "Request {id} needs a right {person} doesn't hold ({steps}): one of the project's request approvers settles it."
 NOBODY = (
     "It needs a right {person} doesn't hold ({steps}), and no one approves requests on this project or in the "
@@ -88,6 +96,22 @@ async def approvers_of(
         if not others and project_id is not None:
             others = await port.holders(None)
     return Approvers(person, tuple(needs), others)
+
+
+async def lacking(
+    port: RequestApprovers, person: str, project_id: int | None, rights: Iterable[str]
+) -> str | None:
+    """The first of `rights` that `person` doesn't hold on the project now, None when they hold each: what a step
+    checks as it runs, for its approver."""
+    for right in rights:
+        if not await port.may(person, project_id, right):
+            return right
+    return None
+
+
+def approve_right(column: str) -> str:
+    """The right a move over a gate into `column` needs too."""
+    return f"{APPROVE}:{column}"
 
 
 class InMemoryRequestApprovers:

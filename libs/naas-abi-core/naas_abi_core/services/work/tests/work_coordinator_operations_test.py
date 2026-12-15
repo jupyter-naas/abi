@@ -131,7 +131,9 @@ def world(work_store, object_storage) -> Iterator[World]:
         iam.add_group_member(admins.id, people["ada"].id)
     h.attach("builtin.admin", people["olga"].id, org(ORG))
     h.attach("builtin.member", people["otto"].id, h.register("ws-2", ORG))
-    h.attach("builtin.member", people["wes"].id, workspace)  # and no role at the organisation
+    h.attach(
+        "builtin.member", people["wes"].id, workspace
+    )  # and no role at the organisation
 
     holder: list[WorkService] = []
     host = WorkHost(
@@ -268,6 +270,25 @@ def test_a_member_sets_their_coordinator_s_recipe(world: World, project: int):
         assert world.work.get_coordinator(key).recipe == default.recipe
 
 
+def test_the_chat_names_a_person_as_iam_knows_them_never_by_a_bare_id(
+    world: World, project: int
+):
+    """The call names no one: the chat says who woke it, or wrote, by the display name IAM keeps (else the email)."""
+    with as_service_account("engine"):
+        world.h.iam.ensure_user(
+            "https://idp.example", "mia", display_name="Mia Park", email="mia@x.test"
+        )
+    key = f"project:{project}"
+    with world.as_("mia"):
+        world.work.configure_coordinator(key, True)
+        said = world.work.talk_to_coordinator(key, "What is left on web?")
+        world.work.wake_coordinator(key)
+        texts = [e.text for e in world.work.read_coordinator_log(key).entries]
+    assert said.author == "Mia Park"
+    assert "Mia Park woke it." in texts
+    assert not any(world.people["mia"].id in text for text in texts)
+
+
 def test_a_member_talks_to_their_coordinator_and_in_a_thread(
     world: World, project: int
 ):
@@ -370,7 +391,8 @@ def test_an_approver_settles_only_a_request_that_names_them(world: World, projec
         world.work.configure_coordinator(f"project:{project}", True)
         moved = world.work.create_task(project, NewTask("Write docs", stage="ready"))
         landed = world.work.create_task(project, NewTask("Ship it", stage="ready"))
-    own = _ask(world, "mia", project, moved.id, ["move:done"])
+    # A move over no gate: her own right settles it (a move to Done is an approval, an admin's).
+    own = _ask(world, "mia", project, moved.id, ["move:review"])
     # Landing is an admin's right: a request approver of the project settles it.
     needs = _ask(world, "mia", project, landed.id, ["land"])
 
@@ -380,7 +402,7 @@ def test_an_approver_settles_only_a_request_that_names_them(world: World, projec
         assert listed[own].yours and listed[own].may_approve
         assert listed[needs].needs == ("land",) and not listed[needs].may_approve
         assert listed[needs].coordinator == f"project:{project}"
-        assert listed[own].says == "move it to Done"
+        assert listed[own].says == "move it to Review"
         with pytest.raises(PermissionDeniedError):
             world.work.approve_coordinator_request(WS, needs)
     with world.as_("ada"):

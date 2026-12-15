@@ -24,6 +24,31 @@ def landing_columns(workflows: Mapping[int, Workflow]) -> dict[int, str | None]:
     return {task_id: workflow.landing for task_id, workflow in workflows.items()}
 
 
+def crosses_a_gate(workflow: Workflow, source: str, target: str) -> bool:
+    """Whether a move from `source` to `target` is an approval: it goes over an edge of `you` whose source is at or
+    after the workflow's first column that builds, forward. An edge of `you` before the build (Ready to In progress,
+    on Standard) starts the work: it approves nothing. It needs `work:ApproveStage` as well as `work:MoveTask`: a person's
+    move, a run start that moves the task, and each request step that moves it (`approvers.APPROVE`)."""
+    if workflow.column(source) is None or workflow.column(target) is None:
+        return False
+    builds = [i for i, column in enumerate(workflow.columns) if column.builds]
+    first_build = builds[0] if builds else 0
+    start, end = workflow.index(source), workflow.index(target)
+    for edge in workflow.edges:
+        if (
+            edge.by is By.YOU
+            and workflow.column(edge.source) is not None
+            and workflow.column(edge.target) is not None
+        ):
+            gate_from, gate_to = (
+                workflow.index(edge.source),
+                workflow.index(edge.target),
+            )
+            if first_build <= gate_from and start <= gate_from < gate_to <= end:
+                return True
+    return False
+
+
 def agent_moves(workflow: Workflow, column: str) -> tuple[str, ...]:
     """The columns agents may move a task to from `column`, in the order the workflow lists its edges."""
     return tuple(

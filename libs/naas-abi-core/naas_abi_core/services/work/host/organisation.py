@@ -110,6 +110,7 @@ from naas_abi_core.services.work.host.organisation_adapters import (
     OrganisationProposalTasks,
     OrganisationQuietTasks,
     OrganisationRequestTasks,
+    OrganisationStageGates,
     OrganisationTaskAgents,
     OrganisationTaskProgress,
     Scope,
@@ -784,6 +785,7 @@ def compose_organisation(
         coordinators=ConversationsMasterCoordinators(conversations, master_agent),
         agents=master_agent,
         approvers=approvers,
+        gates=OrganisationStageGates(scope),
     )
 
     needs_you = NeedsYou(

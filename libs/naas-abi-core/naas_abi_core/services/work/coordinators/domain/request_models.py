@@ -12,6 +12,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from naas_abi_core.services.work.actor import Actor
+from naas_abi_core.services.work.approvers import approve_right
 from naas_abi_core.services.work.coordinators.domain.models import (
     ActionRefused,
     ColumnView,
@@ -262,6 +263,9 @@ class RequestTask:
     owner_id: str | None = (
         None  # whose task it is: a coordinator asks only on its person's
     )
+    # The moves that approve a stage on its workflow, as (from, to) column ids (`workflow.crosses_a_gate`): such a
+    # move needs `approve:<column>` too.
+    gates: frozenset[tuple[str, str]] = frozenset()
 
     def column(self, wanted: str) -> ColumnView | None:
         """A column by its id, or by its label in any case."""
@@ -272,3 +276,30 @@ class RequestTask:
 
     def label(self, column_id: str) -> str:
         return next((c.label for c in self.columns if c.id == column_id), column_id)
+
+
+def step_rights(step: Step, stage: str, task: RequestTask | None) -> tuple[str, ...]:
+    """The rights `step` needs from the column `stage`, as `RequestApprovers` checks them: its own name, and
+    `approve:<column>` for a move that approves a stage on the task's workflow, as a person's own move needs
+    `work:ApproveStage` there too."""
+    if (
+        step.kind is StepKind.MOVE
+        and step.column is not None
+        and task is not None
+        and (stage, step.column) in task.gates
+    ):
+        return (str(step), approve_right(step.column))
+    return (str(step),)
+
+
+def rights(
+    steps: tuple[Step, ...], stage: str, task: RequestTask | None
+) -> tuple[str, ...]:
+    """The rights a request's steps need, in order from the column `stage` it was asked in: each move leaves the task
+    in its column for the next step."""
+    needed: list[str] = []
+    for step in steps:
+        needed.extend(r for r in step_rights(step, stage, task) if r not in needed)
+        if step.kind is StepKind.MOVE and step.column is not None:
+            stage = step.column
+    return tuple(needed)

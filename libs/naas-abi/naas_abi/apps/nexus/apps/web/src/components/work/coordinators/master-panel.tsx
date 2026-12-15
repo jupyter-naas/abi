@@ -7,7 +7,8 @@
  * approves it; Deny refuses it. Each answered request shows how it ended, and its output.
  *
  * A "Needs you" item links here with `?master-request=<id>`: that request is shown first, marked.
- * A person with no Master here (no role at the organisation) sees why, not an error.
+ * A person with no Master here (no role at the organisation) sees why, not an error, and still the
+ * write requests of their coordinators' Masters and those they may approve.
  */
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -58,16 +59,8 @@ export function MasterPanel({
 
   if (error) return <Notice tone="error">{error}</Notice>;
   if (master === null) return <Loading label="Loading your Master…" />;
-  if (master === 'none') {
-    return (
-      <Notice>
-        You have no Master through this Business workspace: a Master runs for the people of its organisation. Ask an
-        admin of the organisation for a role there.
-      </Notice>
-    );
-  }
 
-  const view = masterState(master);
+  const view = master === 'none' ? null : masterState(master);
   const life = async (what: 'start' | 'new' | 'stop') => {
     setBusy(what);
     try {
@@ -107,6 +100,12 @@ export function MasterPanel({
 
   return (
     <div className="space-y-4" data-testid="master-panel">
+      {master === 'none' || view === null ? (
+        <Notice>
+          You have no Master through this Business workspace: a Master runs for the people of its organisation. Ask an
+          admin of the organisation for a role there.
+        </Notice>
+      ) : (
       <section className="work-coordinators-row" aria-label="Your Master">
         <div className="work-coordinators-row-main">
           <div className="min-w-0 flex-1">
@@ -151,6 +150,7 @@ export function MasterPanel({
           )}
         </div>
       </section>
+      )}
 
       <section aria-label="Its write requests" className="work-coordinators-section">
         <h3 className="work-coordinators-section-title">Write requests</h3>
@@ -171,6 +171,7 @@ export function MasterPanel({
                   {request.why && <p className="work-coordinators-reason-text">“{request.why}”</p>}
                   <span className="work-coordinators-meta">
                     Request {request.id}
+                    {request.master !== 'Master' ? ` · ${request.master}` : ''}
                     {request.yours ? '' : ` · Master of ${request.person}`}
                     {request.needs.length > 0 ? ` · needs ${request.needs.join(', ')}` : ''}
                     {request.status !== null ? ` · answered ${request.status}` : ''}
