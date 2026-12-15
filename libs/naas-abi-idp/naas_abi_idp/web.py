@@ -549,7 +549,7 @@ class IdPWeb:
             return None
         audience = self._hint_audience(hint) or _unverified_audience(hint)
         client = self.service.get_client(audience) if audience else None
-        if client is None or not client.post_logout_redirect_uris:
+        if client is None or client.disabled or not client.post_logout_redirect_uris:
             return None
         return client.post_logout_redirect_uris[0], "Sign in again"
 

@@ -413,3 +413,89 @@ def test_the_admin_api_creates_a_client_with_logout_uris(service):
             "/clients", json={**body, "post_logout_redirect_uris": bad}
         )
         assert refused.status_code == 400
+
+
+def test_no_link_for_a_disabled_client(client, service):
+    service.set_client_disabled("abi", True)
+    for hint in (id_token(service), id_token(service, key=other_key())):
+        out = logout(client, id_token_hint=hint, post_logout_redirect_uri=LOGIN)
+        assert is_signed_out_page(out) and "Sign in again" not in out.text
+
+
+# -- the stored client: readable by an IdP older than the field -----------------------
+
+# The fields of a client document before post_logout_redirect_uris existed.
+OLDER_CLIENT_FIELDS = {
+    "client_id",
+    "name",
+    "created_at",
+    "redirect_uris",
+    "grant_types",
+    "scopes",
+    "secret_hash",
+    "disabled",
+    "source",
+}
+
+
+def test_an_empty_list_is_not_stored(service):
+    from naas_abi_idp.models import Client
+
+    assert "post_logout_redirect_uris" not in Client("c", "c", 0.0).to_doc()
+    robot = service.store.get("clients", "robot").data  # seeded with no list
+    assert set(robot) == OLDER_CLIENT_FIELDS
+    service.set_client_disabled("robot", True)  # a later write adds nothing
+    assert set(service.store.get("clients", "robot").data) == OLDER_CLIENT_FIELDS
+    created, _ = service.create_client("ci")
+    assert set(service.store.get("clients", created.client_id).data) == (
+        OLDER_CLIENT_FIELDS
+    )
+    # A client with a list stores it.
+    assert service.store.get("clients", "abi").data["post_logout_redirect_uris"] == [
+        LOGIN
+    ]
+
+
+def test_a_document_without_the_field_reads_as_an_empty_list(service):
+    from naas_abi_idp.models import Client
+
+    doc = Client("c", "c", 0.0).to_doc()
+    assert set(doc) == OLDER_CLIENT_FIELDS
+    assert Client.from_doc(doc).post_logout_redirect_uris == []
+
+
+def test_seeding_with_no_list_leaves_a_client_of_the_older_idp_as_it_is(
+    mailer, clock, monkeypatch
+):
+    from naas_abi_idp.adapters.memory import MemoryDocumentStore, MemorySecretStore
+    from naas_abi_idp.secrets_hash import hash_secret
+    from naas_abi_idp.service import IdPService
+
+    configured = ClientConfiguration(
+        client_id="abi",
+        secret="abi-secret-abi-secret",
+        redirect_uris=["http://localhost:9879/api/auth/oidc/callback"],
+    )
+    configuration = IdPConfiguration(issuer=ISSUER, clients=[configured])
+    store = MemoryDocumentStore()
+    service = IdPService(store, MemorySecretStore(), mailer, configuration, clock=clock)
+    older = {
+        "client_id": "abi",
+        "name": "abi",
+        "created_at": clock(),
+        "redirect_uris": list(configured.redirect_uris),
+        "grant_types": list(configured.grant_types),
+        "scopes": list(configured.scopes),
+        "secret_hash": hash_secret("abi-secret-abi-secret"),
+        "disabled": False,
+        "source": "config",
+    }
+    store.create("clients", "abi", dict(older))
+
+    def no_write(*args, **kwargs):
+        raise AssertionError("seeding rewrote the client")
+
+    monkeypatch.setattr(store, "replace", no_write)
+    service.seed_clients(configuration.clients)
+    assert store.get("clients", "abi").data == older
+    assert service.get_client("abi").post_logout_redirect_uris == []
