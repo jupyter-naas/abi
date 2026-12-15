@@ -11,7 +11,10 @@
 .ontology-page-title-icon { --ontology-topic-size:28px; color:var(--workspace-accent,var(--color-primary)); }
 .ontology-page-database { display:flex; flex-direction:column; gap:16px; min-width:0; }
 .ontology-page-row-icon { --ontology-topic-size:16px; flex-shrink:0; color:var(--muted-foreground-hex); }
-.ontology-page-tile-fact { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:var(--muted-foreground-hex); }
+.ontology-card-icon { --ontology-topic-size:18px; color:inherit; }
+/* The page's figures, under its header (the KPI cards of the platform's overviews). */
+.ontology-overview-kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:var(--space-3,12px); }
+.ontology-overview-kpis > * { min-width:0; }
 /* The KPIs sit right under the header: no gap of their own below. */
 .ontology-page-kpis { display:flex; flex-direction:column; gap:8px; }
 .ontology-page-kpis .ontology-dashboard-metrics { margin-bottom:0; }

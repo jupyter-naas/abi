@@ -117,7 +117,7 @@ export function oldestComputedAt(records: Array<{ computedAt: string | null }>):
 }
 
 export type OntologyKey = 'name' | 'module' | 'source' | 'description' | 'types' | 'coverage' | 'imports';
-export type OntologyViewType = 'gallery' | 'table' | 'list';
+export type OntologyViewType = 'gallery' | 'table' | 'board';
 
 const ONTOLOGY_PROPERTIES: PropertyDef<OntologyRecord, OntologyKey>[] = [
   { key: 'name', label: 'Ontology', type: 'title', values: (r) => [r.name] },
@@ -134,25 +134,49 @@ const ONTOLOGY_PROPERTIES: PropertyDef<OntologyRecord, OntologyKey>[] = [
 
 export const ONTOLOGIES_SCHEMA = createSchema<OntologyRecord, OntologyKey>(ONTOLOGY_PROPERTIES);
 
-const VIEW_TYPE_LABELS: Record<OntologyViewType, string> = { gallery: 'Gallery', table: 'Table', list: 'List' };
+const VIEW_TYPE_LABELS: Record<OntologyViewType, string> = { gallery: 'Gallery', table: 'Table', board: 'Board' };
 
 const ONTOLOGY_VISIBLE: Record<OntologyViewType, OntologyKey[]> = {
-  gallery: ['types'],
+  // A card: the module and source as badges, then the figures.
+  gallery: ['module', 'source', 'types', 'coverage'],
   table: ['module', 'source', 'types', 'coverage', 'imports'],
-  list: ['module', 'types', 'coverage'],
+  // The module is the column.
+  board: ['source', 'types', 'coverage'],
 };
 
 export const ONTOLOGY_VIEWS: DatabaseViewsOptions<OntologyKey, OntologyViewType> = {
-  storagePrefix: 'nexus.ontology.ontologies.views.v1',
+  // v2: Board replaced List (#1714): views saved before are not read back.
+  storagePrefix: 'nexus.ontology.ontologies.views.v2',
   viewTypeLabels: VIEW_TYPE_LABELS,
   propertyKeys: ONTOLOGY_PROPERTIES.map((p) => p.key),
   titleKey: 'name',
-  // The Gallery keeps the tiles grouped by module.
+  // The Board's columns are the modules.
   createView: (type, name) => ({
-    name, type, visible: [...ONTOLOGY_VISIBLE[type]], filters: [], sort: null, groupBy: type === 'gallery' ? 'module' : null,
+    name, type, visible: [...ONTOLOGY_VISIBLE[type]], filters: [], sort: null, groupBy: type === 'board' ? 'module' : null,
   }),
-  defaultViews: () => (['gallery', 'table', 'list'] as const).map((type) => ONTOLOGY_VIEWS.createView(type, VIEW_TYPE_LABELS[type])),
+  defaultViews: () => (['gallery', 'table', 'board'] as const).map((type) => ONTOLOGY_VIEWS.createView(type, VIEW_TYPE_LABELS[type])),
 };
+
+/** The figures over the ontologies the page lists (after the sidebar's filters): how many and
+ *  in how many modules, then their classes, properties (object, data, annotation) and
+ *  individuals, each counted once however many of the listed files declare it. */
+export function ontologiesKpis(records: OntologyRecord[]) {
+  const seen = { entity: new Set<string>(), property: new Set<string>(), individual: new Set<string>() };
+  for (const record of records) {
+    for (const term of record.tile.terms) {
+      if (term.type === 'entity') seen.entity.add(term.id);
+      else if (term.type === 'relationship' || term.type === 'attribute' || term.type === 'annotation') seen.property.add(`${term.type}:${term.id}`);
+      else if (term.type === 'individual') seen.individual.add(term.id);
+    }
+  }
+  return {
+    ontologies: records.length,
+    modules: new Set(records.map((record) => record.module)).size,
+    classes: seen.entity.size,
+    properties: seen.property.size,
+    individuals: seen.individual.size,
+  };
+}
 
 /** The rows a view shows: its filters, the search, its sort, then its grouping. */
 export function ontologyGroups(records: OntologyRecord[], view: ViewConfig<OntologyKey, OntologyViewType>, search: string) {
@@ -320,6 +344,8 @@ export const TERM_COLUMNS: Record<TermsKind, TermKey[]> = {
   restriction: ['property', 'constraint', 'target'],
 };
 
+const TERM_VIEW_TYPE_LABELS: Record<TermViewType, string> = { gallery: 'Gallery', table: 'Table', list: 'List' };
+
 const TERM_VIEWS = new Map<TermsKind, DatabaseViewsOptions<TermKey, TermViewType>>();
 
 /** A type's views, saved apart from the other types' (each keeps its sort, filters and columns). */
@@ -328,7 +354,7 @@ export function termViewsFor(kind: TermsKind): DatabaseViewsOptions<TermKey, Ter
   if (cached) return cached;
   const options: DatabaseViewsOptions<TermKey, TermViewType> = {
     storagePrefix: `nexus.ontology.terms.${kind}.views.v1`,
-    viewTypeLabels: VIEW_TYPE_LABELS,
+    viewTypeLabels: TERM_VIEW_TYPE_LABELS,
     propertyKeys: TERM_PROPERTIES.map((p) => p.key),
     titleKey: 'name',
     // The Gallery keeps the type tiles: their kind shows on each.

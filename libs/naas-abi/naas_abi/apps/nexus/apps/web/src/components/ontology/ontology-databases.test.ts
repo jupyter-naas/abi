@@ -25,10 +25,10 @@ describe('the ontologies database', () => {
     workspaceId: null, records, total: 2, countLabel: (r) => `${r.types} types`, onOpen: () => {},
   }));
 
-  it('opens on the Gallery: one tile per ontology, grouped by module', () => {
-    expect(html).toContain('aria-label="people"');
-    expect(html).toContain('aria-label="places"');
+  it('opens on the Gallery: one data card per ontology', () => {
+    expect(html).toContain('class="data-card');
     expect(html).toContain(`data-ontology="${people.path}"`);
+    expect(html).toContain(`aria-label="Open ${people.name}"`);
     expect(html).toContain('2 types');
     expect(html).toContain('2 ontologies');
   });

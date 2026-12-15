@@ -19,9 +19,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowUpRight, GraphStar, Plus, Rows3, SearchX } from 'lucide-react';
+import { ArrowUpRight, Boxes, Building2, GraphStar, Network, PencilLine, Plus, Rows3, SearchX } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
+import { KpiCard } from '@/components/ui/kpi-card';
 import { Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
 import { SearchBox } from '@/components/ui/search-box';
@@ -44,7 +45,7 @@ import {
 } from '@/lib/graph-explorer';
 import type { ApiDiscoveryInstance } from '../individuals-table';
 import { InstanceInspector } from '../instance-inspector';
-import { GraphsDatabase, formatCount, graphRecords, graphsBadge } from './graphs-database';
+import { GraphsDatabase, THIS_WORKSPACE, formatCount, graphRecords, graphsBadge, type GraphRecord } from './graphs-database';
 import { InstancesTable, type InstancesExporter } from './instances-table';
 import '../instance-browser.css';
 import './graph-explorer.css';
@@ -55,6 +56,33 @@ const DESCRIPTION: Record<KnowledgeGraphTarget['scope'], string> = {
 };
 
 // ── The graphs ───────────────────────────────────────────────────────────────
+
+const sum = (values: Array<number | null>) => values.reduce<number>((total, value) => total + (value ?? 0), 0);
+
+/** The figures over the graphs the page lists (after the sidebar's filters): how many, their
+ *  instances and triples, and, in a workspace, how many it may write (on the platform: how
+ *  many workspaces own them). */
+export function graphsKpis(records: GraphRecord[], scope: KnowledgeGraphTarget['scope']) {
+  const roles = new Set(records.map((record) => record.role)).size;
+  return {
+    graphs: records.length,
+    roles,
+    instances: sum(records.map((record) => record.instances)),
+    triples: sum(records.map((record) => record.triples)),
+    fourth:
+      scope === 'workspace'
+        ? {
+            label: 'Writable',
+            value: records.filter((record) => record.access === 'Read and write').length,
+            hint: `${records.filter((record) => record.owner === THIS_WORKSPACE).length.toLocaleString()} owned by this workspace`,
+          }
+        : {
+            label: 'Workspaces',
+            value: new Set(records.map((record) => record.owner).filter(Boolean)).size,
+            hint: 'Owning these graphs',
+          },
+  };
+}
 
 export interface KnowledgeGraphListProps {
   target: KnowledgeGraphTarget;
@@ -90,6 +118,18 @@ export function KnowledgeGraphList({
   const canCreate = !!onNewGraph && overview?.permissions?.can_create_graph === true;
   const pending = overview?.pending?.length ?? 0;
   const computed = pending === 0 && records.length > 0 ? computedNote(overview?.computed_at) : null;
+  const kpis = graphsKpis(records, target.scope);
+  // Under the figures: still counting, else how old the counts are.
+  const countsHint =
+    pending > 0 ? (
+      <span role="status">Counting {pending} of {records.length} graphs…</span>
+    ) : computed ? (
+      <span data-testid="graphs-computed-at" title={overview?.computed_at ?? undefined}>
+        {computed}
+      </span>
+    ) : (
+      'Across the graphs listed'
+    );
 
   let body: ReactNode;
   if (error)
@@ -158,15 +198,23 @@ export function KnowledgeGraphList({
           </button>
         </p>
       ) : null}
-      {pending > 0 && !error ? (
-        <p className="knowledge-graph-note" role="status">
-          Counting {pending} of {records.length} graphs… Their figures show as soon as they are counted.
-        </p>
-      ) : null}
-      {computed && !error ? (
-        <p className="knowledge-graph-note" role="status" data-testid="graphs-computed-at" title={overview?.computed_at ?? undefined}>
-          {computed}
-        </p>
+      {!error && records.length > 0 ? (
+        <div className="knowledge-graph-kpis" role="group" aria-label="Graph figures" data-testid="graphs-kpis">
+          <KpiCard
+            label="Graphs"
+            value={formatCount(kpis.graphs)}
+            icon={GraphStar}
+            hint={`${kpis.roles.toLocaleString()} ${kpis.roles === 1 ? 'role' : 'roles'}`}
+          />
+          <KpiCard label="Instances" value={formatCount(kpis.instances)} icon={Boxes} hint={countsHint} />
+          <KpiCard label="Triples" value={formatCount(kpis.triples)} icon={Network} hint="Statements stored" />
+          <KpiCard
+            label={kpis.fourth.label}
+            value={formatCount(kpis.fourth.value)}
+            icon={target.scope === 'workspace' ? PencilLine : Building2}
+            hint={kpis.fourth.hint}
+          />
+        </div>
       ) : null}
       {body}
     </div>

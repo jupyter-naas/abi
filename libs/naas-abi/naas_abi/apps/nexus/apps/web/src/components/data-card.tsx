@@ -11,6 +11,7 @@ import './data-card.css';
  */
 export function DataCard({
   icon: Icon,
+  iconNode,
   title,
   titleHint,
   actions,
@@ -24,6 +25,8 @@ export function DataCard({
 }: {
   /** The icon tile; none leaves the title alone (a workspace's namespace cards). */
   icon?: LucideIcon;
+  /** The icon tile's content when it is no Lucide icon (an ontology's topic icon). */
+  iconNode?: ReactNode;
   title: ReactNode;
   /** The title's tooltip (the full id when the title is shortened). */
   titleHint?: string;
@@ -42,6 +45,10 @@ export function DataCard({
         {Icon ? (
           <span className="data-card-icon">
             <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
+          </span>
+        ) : iconNode ? (
+          <span className="data-card-icon" aria-hidden="true">
+            {iconNode}
           </span>
         ) : null}
         <span className="data-card-title" title={titleHint}>

@@ -2,11 +2,14 @@
 
 /**
  * The named graphs as a database (the Datasets pattern, `components/database-view`):
- * gallery, table and list views, a search, filters, a sort, a grouping and the properties
- * shown, saved per workspace. The gallery keeps the graph tiles, grouped by role.
+ * Gallery, Table and Board views, a search, filters, a sort, a grouping and the properties
+ * shown, saved per workspace. Gallery and Board show the platform's data cards (`DataCard`,
+ * as Vectors and Datasets); the Board's columns are the graphs' roles.
  */
-import { useMemo, useState, type CSSProperties } from 'react';
-import { LayoutGrid, List, Table2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Columns3, GraphStar, LayoutGrid, Table2 } from 'lucide-react';
+import { DataCard } from '@/components/data-card';
+import { Badge } from '@/components/ui/badge';
 import { createSchema, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
 import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/database-view/use-database-views';
 import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
@@ -33,7 +36,7 @@ export interface GraphRecord {
 }
 
 export type GraphKey = 'name' | 'role' | 'iri' | 'triples' | 'instances' | 'owner' | 'access' | 'updated';
-export type GraphViewType = 'gallery' | 'table' | 'list';
+export type GraphViewType = 'gallery' | 'table' | 'board';
 
 export const THIS_WORKSPACE = 'This workspace';
 
@@ -99,21 +102,26 @@ const PROPERTIES: PropertyDef<GraphRecord, GraphKey>[] = [
 
 export const GRAPHS_SCHEMA = createSchema<GraphRecord, GraphKey>(PROPERTIES);
 
-const VIEW_TYPE_LABELS: Record<GraphViewType, string> = { gallery: 'Gallery', table: 'Table', list: 'List' };
+const VIEW_TYPE_LABELS: Record<GraphViewType, string> = { gallery: 'Gallery', table: 'Table', board: 'Board' };
 
 const DEFAULT_VISIBLE: Record<GraphViewType, GraphKey[]> = {
-  // The tiles of before: the instances, then the triples.
-  gallery: ['instances', 'triples'],
+  // A card: the role and access as badges, then the figures (the date stays in the table).
+  gallery: ['role', 'access', 'instances', 'triples'],
   table: ['role', 'triples', 'instances', 'owner', 'access', 'updated'],
-  list: ['role', 'triples', 'instances', 'updated'],
+  // The role is the column.
+  board: ['access', 'instances', 'triples'],
 };
+
+/** The properties a card shows as badges; the others are its facts. */
+const BADGE_KEYS: GraphKey[] = ['role', 'access', 'owner'];
 
 /** The views of a scope. The platform shows no access: its administrators read every graph. */
 export function graphViews(scope: KnowledgeGraphTarget['scope']): DatabaseViewsOptions<GraphKey, GraphViewType> {
   const visible = (type: GraphViewType) =>
     DEFAULT_VISIBLE[type].filter((key) => scope === 'workspace' || key !== 'access');
   const options: DatabaseViewsOptions<GraphKey, GraphViewType> = {
-    storagePrefix: 'nexus.graph.graphs.views.v1',
+    // v2: Board replaced List (#1714): views saved before are not read back.
+    storagePrefix: 'nexus.graph.graphs.views.v2',
     viewTypeLabels: VIEW_TYPE_LABELS,
     propertyKeys: PROPERTIES.map((p) => p.key),
     titleKey: 'name',
@@ -123,9 +131,9 @@ export function graphViews(scope: KnowledgeGraphTarget['scope']): DatabaseViewsO
       visible: visible(type),
       filters: [],
       sort: null,
-      groupBy: type === 'gallery' ? 'role' : null,
+      groupBy: type === 'board' ? 'role' : null,
     }),
-    defaultViews: () => [options.createView('gallery', 'Gallery'), options.createView('table', 'Table')],
+    defaultViews: () => (['gallery', 'table', 'board'] as const).map((type) => options.createView(type, VIEW_TYPE_LABELS[type])),
   };
   return options;
 }
@@ -133,7 +141,7 @@ export function graphViews(scope: KnowledgeGraphTarget['scope']): DatabaseViewsO
 const VIEW_TYPES: ViewTypeDef<GraphViewType>[] = [
   { type: 'gallery', label: VIEW_TYPE_LABELS.gallery, icon: LayoutGrid },
   { type: 'table', label: VIEW_TYPE_LABELS.table, icon: Table2 },
-  { type: 'list', label: VIEW_TYPE_LABELS.list, icon: List },
+  { type: 'board', label: VIEW_TYPE_LABELS.board, icon: Columns3 },
 ];
 
 /** The rows a view shows: its filters, the search, its sort, then its grouping. */
@@ -142,89 +150,71 @@ export function graphGroups(records: GraphRecord[], view: ViewConfig<GraphKey, G
   return groupRecords(applySort(applySearch(applyFilters(records, view.filters, view.columnFilters), search), view.sort), view.groupBy);
 }
 
-const PALETTE = ['#3b82f6', '#0891b2', '#8b5cf6', '#d97706', '#16a34a', '#db2777'];
-
-/** Two letters of the graph's name, as the tiles show it. */
-export function graphSymbol(label: string): string {
-  return (
-    label
-      .split(/[^\p{L}\p{N}]+/u)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((word) => word[0])
-      .join('')
-      .toUpperCase() || 'G'
-  );
-}
-
 function PropertyText({ record, propertyKey }: { record: GraphRecord; propertyKey: GraphKey }) {
   const text = GRAPHS_SCHEMA.propertyText(record, propertyKey);
   return <span className={text ? undefined : 'text-muted-foreground'}>{text || '—'}</span>;
 }
 
-/** A tile's line for a property: "90 instances", "1,200 triples", or the label and value. */
-function tileLine(record: GraphRecord, key: GraphKey): string {
-  if (key === 'instances') return `${formatCount(record.instances)} instances`;
-  if (key === 'triples') return `${formatCount(record.triples)} triples`;
-  const text = GRAPHS_SCHEMA.propertyText(record, key);
-  return `${GRAPHS_SCHEMA.propertyByKey[key].label}: ${text || '—'}`;
+/** A card's figure: "Counting…" while the graph is counted. */
+function figure(record: GraphRecord, key: GraphKey) {
+  if (record.pending && (key === 'instances' || key === 'triples')) return <span className="text-muted-foreground">Counting…</span>;
+  return <PropertyText record={record} propertyKey={key} />;
 }
 
-/** The graph tile of the gallery (the Knowledge graph's cards since the Explorer). */
-export function GraphTile({
+/** A graph as the platform's data card (`DataCard`, as a vector collection or a namespace):
+ *  the view's badge properties under the title, its other properties as facts. */
+export function GraphCard({
   record,
-  index,
-  color,
   visible,
   onOpen,
 }: {
   record: GraphRecord;
-  /** Its place in its role (01, 02, …). */
-  index: number;
-  color: string;
+  /** The properties the view shows, in its order. */
   visible: GraphKey[];
   onOpen: () => void;
 }) {
-  const figures = visible.filter((key) => key === 'instances' || key === 'triples');
-  const others = visible.filter((key) => key !== 'instances' && key !== 'triples');
+  const badges = visible
+    .filter((key) => BADGE_KEYS.includes(key))
+    .map((key) => {
+      const text = GRAPHS_SCHEMA.propertyText(record, key);
+      // A graph without a role says nothing about it on its card.
+      if (key === 'role' && record.role === 'unknown') return null;
+      return text ? (
+        <Badge key={key} variant={key === 'access' && record.access === 'Read and write' ? 'primary' : 'neutral'} title={GRAPHS_SCHEMA.propertyByKey[key].label}>
+          {text}
+        </Badge>
+      ) : null;
+    })
+    .filter(Boolean);
+  if (record.unavailable.length > 0) {
+    badges.push(
+      <Badge key="unavailable" variant="warning" title={`Unavailable: ${record.unavailable.join(', ')}`}>
+        Incomplete metrics
+      </Badge>,
+    );
+  }
+  const facts = visible
+    .filter((key) => !BADGE_KEYS.includes(key) && key !== 'name')
+    .map((key) => ({ id: key, label: GRAPHS_SCHEMA.propertyByKey[key].label, value: figure(record, key) }));
   return (
-    <button
-      type="button"
-      className="graph-tile"
-      title={record.uri}
-      aria-label={`Open ${record.label}`}
+    <DataCard
+      icon={GraphStar}
+      title={record.label}
+      titleHint={record.uri}
+      badges={badges.length > 0 ? badges : undefined}
+      facts={facts}
       data-graph={record.uri}
-      style={{ '--tile-color': color } as CSSProperties}
+      aria-label={`Open ${record.label}`}
+      role="button"
+      tabIndex={0}
       onClick={onOpen}
-    >
-      <span className="graph-tile-index">
-        <span>{String(index + 1).padStart(2, '0')}</span>
-        <span>Graph</span>
-      </span>
-      <span className="graph-tile-symbol">{graphSymbol(record.label)}</span>
-      <strong>{record.label}</strong>
-      {record.pending && figures.length > 0 ? (
-        <span className="graph-tile-meta">
-          <span>Computing…</span>
-        </span>
-      ) : (
-        figures.map((key) => (
-          <span className="graph-tile-meta" key={key}>
-            <span>{tileLine(record, key)}</span>
-          </span>
-        ))
-      )}
-      {others.map((key) => (
-        <span className="graph-tile-meta" key={key}>
-          <span>{tileLine(record, key)}</span>
-        </span>
-      ))}
-      {record.unavailable.length > 0 ? (
-        <span className="graph-tile-meta" title={`Unavailable: ${record.unavailable.join(', ')}`}>
-          <span>Incomplete metrics</span>
-        </span>
-      ) : null}
-    </button>
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onOpen();
+        }
+      }}
+    />
   );
 }
 
@@ -247,21 +237,6 @@ export function GraphsDatabase({
   const view = api.activeView;
   const shown = useMemo(() => graphGroups(records, view, search), [records, view, search]);
   const count = shown.reduce((n, group) => n + group.records.length, 0);
-  // Colours by role, as the tiles had them; numbers by place in the role.
-  const colors = useMemo(() => {
-    const roles = [...new Set(records.map((r) => r.role))].sort();
-    return new Map(roles.map((role, i) => [role, PALETTE[i % PALETTE.length]]));
-  }, [records]);
-  const places = useMemo(() => {
-    const seen = new Map<string, number>();
-    const place = new Map<string, number>();
-    for (const record of shown.flatMap((group) => group.records)) {
-      const n = seen.get(record.role) ?? 0;
-      place.set(record.uri, n);
-      seen.set(record.role, n + 1);
-    }
-    return place;
-  }, [shown]);
 
   return (
     <div className="graph-database">
@@ -275,7 +250,7 @@ export function GraphsDatabase({
         count={count}
         countLabel={graphsBadge}
         defaultFilterProperty="role"
-        groupedTypes={[]}
+        groupedTypes={['board']}
         defaultGroupBy="role"
         iconOnly
         singleRow
@@ -293,15 +268,9 @@ export function GraphsDatabase({
             onViewChange={api.updateActiveView}
             getId={(record) => record.uri}
             onOpen={(record) => onOpen(record.uri)}
-            renderCard={(record, visible) => (
-              <GraphTile
-                record={record}
-                index={places.get(record.uri) ?? 0}
-                color={colors.get(record.role) ?? PALETTE[0]}
-                visible={visible}
-                onOpen={() => onOpen(record.uri)}
-              />
-            )}
+            fitColumns
+            renderCard={(record, visible) => <GraphCard record={record} visible={visible} onOpen={() => onOpen(record.uri)} />}
+            renderLeading={() => <GraphStar size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />}
             renderValue={(record, key) => <PropertyText record={record} propertyKey={key} />}
           />
         )

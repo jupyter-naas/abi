@@ -3,13 +3,14 @@
 /**
  * The Ontology page, Datasets-style (#1719). Without an open ontology: the header (title,
  * subtitle, "N ontologies" after the sidebar's filters, "New ontology" when the page gives
- * one) and the ontologies as a database. With one (`dashboardFile`): its detail page.
- * No KPIs on the page itself: they are the open ontology's.
+ * one), the figures of the ontologies listed (KPIs), then the ontologies as a database. With
+ * one (`dashboardFile`): its detail page.
  */
 import { useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Loader2, Plus } from 'lucide-react';
+import { BookOpen, Boxes, Link2, Loader2, Plus, Shapes } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { KpiCard } from '@/components/ui/kpi-card';
 import { PageHeader } from '@/components/ui/page-header';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useOntologyStore } from '@/stores/ontology';
@@ -19,7 +20,7 @@ import { systemOntologyPaths } from '@/lib/ontology-system-filter';
 import { dictionaryFiles } from '@/lib/ontology-file-filter';
 import { dictionaryFilters, ontologyBrowser } from '@/lib/ontology-navigation';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
-import { oldestComputedAt, ontologiesBadge, ontologyRecords, type OntologyRecord } from '@/lib/ontology-page';
+import { oldestComputedAt, ontologiesBadge, ontologiesKpis, ontologyRecords, type OntologyRecord } from '@/lib/ontology-page';
 import { computedNote } from '@/lib/computed-at';
 import { OntologiesDatabase } from './ontologies-database';
 import { OntologyDetailPage } from './ontology-detail-page';
@@ -86,6 +87,7 @@ export function OntologyOverview({ onNewOntology }: {
   // The server's counts of the listed ontologies (the read model, #1737): how old the oldest is.
   const computedAt = oldestComputedAt(shown);
   const computed = computedNote(computedAt);
+  const kpis = ontologiesKpis(shown);
   const open = (record: OntologyRecord) => router.push(`?${dashboardRoute(query, record.path)}`, { scroll: false });
   return <div className="ontology-page">
     <main className="ontology-page-body" aria-label="Ontologies">
@@ -93,8 +95,15 @@ export function OntologyOverview({ onNewOntology }: {
         badge={ontologiesBadge(shown.length)}
         actions={onNewOntology ? <Button size="sm" onClick={onNewOntology}><Plus size={14} aria-hidden="true" />New ontology</Button> : undefined} />
       {notice}
-      {computed && <p className="ontology-dashboard-notice" role="status" data-testid="ontologies-computed-at" title={computedAt ?? undefined}>{computed}</p>}
-      <OntologiesDatabase workspaceId={workspaceId} records={shown} total={tiles.length} countLabel={countLabel} onOpen={open} />
+      {shown.length > 0 && <div className="ontology-overview-kpis" role="group" aria-label="Ontology figures" data-testid="ontologies-kpis">
+        <KpiCard label="Ontologies" value={number(kpis.ontologies)} icon={BookOpen} hint={`${number(kpis.modules)} ${kpis.modules === 1 ? 'module' : 'modules'}`} />
+        <KpiCard label="Classes" value={number(kpis.classes)} icon={Shapes}
+          hint={computed ? <span data-testid="ontologies-computed-at" title={computedAt ?? undefined}>{computed}</span> : 'Declared in the ontologies listed'} />
+        <KpiCard label="Properties" value={number(kpis.properties)} icon={Link2} hint="Object, data and annotation" />
+        <KpiCard label="Individuals" value={number(kpis.individuals)} icon={Boxes} hint="Named instances" />
+      </div>}
+      <OntologiesDatabase workspaceId={workspaceId} records={shown} total={tiles.length} countLabel={countLabel} onOpen={open}
+        emptyHint="No ontology is offered to this workspace yet: an administrator gives them in Settings › Ontologies." />
     </main>
   </div>;
 }

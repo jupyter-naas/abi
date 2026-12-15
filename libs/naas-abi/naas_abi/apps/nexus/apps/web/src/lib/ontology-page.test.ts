@@ -98,10 +98,11 @@ describe('the ontologies database', () => {
     expect(importName('https://example.org/core/')).toBe('core');
   });
 
-  it('starts on a Gallery grouped by module, then a Table and a List', () => {
+  it('starts on a Gallery, then a Table and a Board whose columns are the modules', () => {
     const views = ONTOLOGY_VIEWS.defaultViews();
-    expect(views.map((v) => [v.type, v.name])).toEqual([['gallery', 'Gallery'], ['table', 'Table'], ['list', 'List']]);
-    expect(views[0].groupBy).toBe('module');
+    expect(views.map((v) => [v.type, v.name])).toEqual([['gallery', 'Gallery'], ['table', 'Table'], ['board', 'Board']]);
+    expect(views[0].groupBy).toBeNull();
+    expect(views[2].groupBy).toBe('module');
     expect(views[1].visible).toEqual(['module', 'source', 'types', 'coverage', 'imports']);
     expect(ONTOLOGY_VIEWS.storagePrefix).toMatch(/^nexus\.ontology\.ontologies\.views/);
   });

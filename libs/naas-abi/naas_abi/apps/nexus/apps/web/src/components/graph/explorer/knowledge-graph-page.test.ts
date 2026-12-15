@@ -97,26 +97,29 @@ function listProps(overrides: Partial<KnowledgeGraphListProps> = {}): KnowledgeG
 const text = (m: Mounted) => m.host.textContent ?? '';
 
 describe('KnowledgeGraphList', () => {
-  it('is a page header with the graphs counted, a New graph button and no KPIs', async () => {
+  it('is a page header with the graphs counted, a New graph button, then the figures of the graphs listed', async () => {
     const onNewGraph = vi.fn();
     mounted = await mount(KnowledgeGraphList, listProps({ onNewGraph }));
     expect(mounted.host.querySelector('h2')?.textContent).toBe('Knowledge graph');
     expect(text(mounted)).toContain('3 graphs');
-    for (const kpi of ['Label coverage', 'Named graphs', 'Breakdown']) expect(text(mounted)).not.toContain(kpi);
+    // The list's figures, under the header: not one graph's (no coverage, no breakdown).
+    const kpis = mounted.host.querySelector('[data-testid="graphs-kpis"]');
+    for (const kpi of ['Graphs', 'Instances', 'Triples', 'Writable']) expect(kpis?.textContent).toContain(kpi);
+    for (const kpi of ['Label coverage', 'Breakdown']) expect(text(mounted)).not.toContain(kpi);
     const button = [...mounted.host.querySelectorAll('button')].find((b) => b.textContent?.includes('New graph'));
     await mounted.click(button ?? null);
     expect(onNewGraph).toHaveBeenCalled();
   });
 
-  it('keeps the graph tiles in the gallery, grouped by role, a tile opening its graph', async () => {
+  it('shows the graphs as data cards in the gallery, a card opening its graph', async () => {
     const onOpen = vi.fn();
     mounted = await mount(KnowledgeGraphList, listProps({ onOpen }));
-    const tiles = [...mounted.host.querySelectorAll<HTMLButtonElement>('.graph-tile')];
-    expect(tiles.map((t) => t.querySelector('strong')?.textContent)).toEqual(['Leads', 'Sales', 'Schema']);
-    expect(tiles[1].textContent).toContain('1,200 triples');
-    expect(tiles[1].textContent).toContain('90 instances');
-    expect(text(mounted)).toMatch(/data\s*2/);
-    await mounted.click(tiles[1]);
+    const cards = [...mounted.host.querySelectorAll<HTMLElement>('.data-card[data-graph]')];
+    expect(cards.map((c) => c.querySelector('.data-card-title')?.textContent)).toEqual(['Leads', 'Sales', 'Schema']);
+    expect(cards[1].textContent).toMatch(/Triples\s*1,200/);
+    expect(cards[1].textContent).toMatch(/Instances\s*90/);
+    expect(cards[1].textContent).toContain('data');
+    await mounted.click(cards[1]);
     expect(onOpen).toHaveBeenCalledWith('https://ontology.example.org/graph/sales');
   });
 
@@ -175,7 +178,9 @@ describe('KnowledgeGraphList', () => {
     expect(mounted.host.querySelector('[data-scope="platform"]')).not.toBeNull();
     expect(mounted.host.querySelector('h2')?.textContent).toBe('Knowledge graph');
     expect(text(mounted)).toContain('3 graphs');
-    expect(mounted.host.querySelectorAll('.graph-tile')).toHaveLength(3);
+    expect(mounted.host.querySelectorAll('.data-card[data-graph]')).toHaveLength(3);
+    // The platform counts the owning workspaces, not what one workspace may write.
+    expect(mounted.host.querySelector('[data-testid="graphs-kpis"]')?.textContent).toContain('Workspaces');
   });
 });
 

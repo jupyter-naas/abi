@@ -80,10 +80,11 @@ describe('the graphs database', () => {
     expect(leads.owner).toBe('Demo');
   });
 
-  it('opens on a gallery grouped by role, then a table with every property', () => {
-    const [gallery, table] = WORKSPACE.defaultViews();
-    expect(gallery).toMatchObject({ type: 'gallery', groupBy: 'role', visible: ['instances', 'triples'] });
+  it('opens on a gallery, then a table with every property, then a board by role', () => {
+    const [gallery, table, board] = WORKSPACE.defaultViews();
+    expect(gallery).toMatchObject({ type: 'gallery', groupBy: null, visible: ['role', 'access', 'instances', 'triples'] });
     expect(table).toMatchObject({ type: 'table', groupBy: null });
+    expect(board).toMatchObject({ type: 'board', groupBy: 'role' });
     expect(table.visible).toEqual(['role', 'triples', 'instances', 'owner', 'access', 'updated']);
     expect(graphViews('platform').createView('table', 'Table').visible).not.toContain('access');
   });

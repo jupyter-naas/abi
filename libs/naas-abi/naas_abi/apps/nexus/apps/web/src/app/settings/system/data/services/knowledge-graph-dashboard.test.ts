@@ -76,7 +76,7 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     expect(page?.getAttribute('data-scope')).toBe('platform');
     expect(page?.querySelector('h2')?.textContent).toBe('Knowledge graph');
     expect(page?.textContent).toContain('1 graph');
-    expect(mounted.host.querySelectorAll('.graph-tile')).toHaveLength(1);
+    expect(mounted.host.querySelectorAll('.data-card[data-graph]')).toHaveLength(1);
     // No workspace is named: the platform reads its own routes.
     expect(reads.map((r) => r.endpoint)).toEqual(expect.arrayContaining(['admin/explorer/catalog', 'admin/explorer/overview']));
     expect(reads.every((r) => !('workspace_id' in r.body))).toBe(true);
@@ -95,7 +95,7 @@ describe('Platform Settings › Data › Knowledge graph', () => {
 
   it('opens a graph on its detail page: its KPIs, then its instances as the settings table', async () => {
     mounted = await mount(PlatformKnowledgeGraph, {});
-    await mounted.click(mounted.host.querySelector('.graph-tile'));
+    await mounted.click(mounted.host.querySelector('.data-card[data-graph]'));
     const target = nav.push.mock.calls[0][0] as string;
     expect(target.startsWith('/settings/data/knowledge-graph?')).toBe(true);
     await mounted.unmount();
