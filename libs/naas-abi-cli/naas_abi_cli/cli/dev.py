@@ -1342,6 +1342,7 @@ def _start_module(module, overlay: dict) -> ServiceSpec:
     if is_builtin_idp(module):
         # Only the IdP is told the secret of the client Nexus signs in with.
         ports = _load_or_create_instance()["ports"]
+        configured = base.get("ABI_IDP_POST_LOGOUT_REDIRECT_URIS", "").strip()
         base.update(
             idp_environment(
                 _api_origin(ports),
@@ -1349,6 +1350,10 @@ def _start_module(module, overlay: dict) -> ServiceSpec:
                 web_origin=_web_origin(ports["nexus-web"]),
             )
         )
+        if configured:
+            # A project whose config.yaml sets nexus_config.frontend_url names
+            # its own login page.
+            base["ABI_IDP_POST_LOGOUT_REDIRECT_URIS"] = configured
     env = module_environment(
         module,
         overlay,

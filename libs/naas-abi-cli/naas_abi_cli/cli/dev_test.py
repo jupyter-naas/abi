@@ -1557,6 +1557,7 @@ def test_the_overlay_adds_the_builtin_idp_as_the_identity_provider(
 
 def test_only_the_idp_module_is_told_the_client_secret(monkeypatch, tmp_path) -> None:
     spawned: dict = {}
+    monkeypatch.delenv("ABI_IDP_POST_LOGOUT_REDIRECT_URIS", raising=False)
     monkeypatch.setattr(dev, "_dev_dir", lambda: tmp_path)
     monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
     monkeypatch.setattr(dev, "_read_pid", lambda spec: None)
@@ -1601,6 +1602,16 @@ def test_only_the_idp_module_is_told_the_client_secret(monkeypatch, tmp_path) ->
         == "http://localhost:9943/auth/login"
     )
     assert not any(k.startswith("ABI_IDP_") for k in spawned["researcher"])
+
+    # A value the project sets (its own frontend_url) is kept.
+    monkeypatch.setenv(
+        "ABI_IDP_POST_LOGOUT_REDIRECT_URIS", "https://app.example.com/auth/login"
+    )
+    dev._start_module(implicit_idp_module(), overlay)
+    assert (
+        spawned["idp"]["ABI_IDP_POST_LOGOUT_REDIRECT_URIS"]
+        == "https://app.example.com/auth/login"
+    )
 
 
 def test_nexus_web_keeps_its_open_key_next_to_nats() -> None:
