@@ -31,6 +31,7 @@ from naas_abi_core.services.document.adapters.document_nats_codec import (
     encode_document,
     encode_spec,
 )
+from naas_abi_core.services.document.DocumentPort import DocumentWrite
 from naas_abi_core.services.document.DocumentService import DocumentService
 from naas_abi_core.services.iam.enforcement import authorization_error_code
 from naas_abi_proto.common.v1 import common_pb2
@@ -44,6 +45,7 @@ OPERATIONS = {
     "collections": "Collections",
     "collection_spec": "CollectionSpec",
     "put": "Put",
+    "put_batch": "PutBatch",
     "get": "Get",
     "delete": "Delete",
     "find": "Find",
@@ -149,6 +151,22 @@ class DocumentPrimaryAdapterNATS(ServicePrimary):
                 else None,
             )
             return response(document=encode_document(doc))
+        elif operation == "put_batch":
+            return response(
+                versions=service.put_batch(
+                    [
+                        DocumentWrite(
+                            collection=write.collection,
+                            id=write.id,
+                            data=decode_data(write.data),
+                            if_version=write.if_version
+                            if write.HasField("if_version")
+                            else None,
+                        )
+                        for write in request.writes
+                    ]
+                )
+            )
         elif operation == "get":
             return response(
                 document=encode_document(service.get(request.collection, request.id))

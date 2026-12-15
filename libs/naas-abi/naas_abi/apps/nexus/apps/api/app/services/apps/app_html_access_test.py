@@ -43,7 +43,7 @@ def test_a_session_opens_no_app_html_page(iam: IAMService) -> None:
     """The page's own link is the credential (the web app makes one for the
     signed-in user): a session is never put in an iframe's URL. Neither a token the
     engine issued for a session nor one signed with Nexus's old secret opens one."""
-    from jose import jwt
+    import jwt
     from naas_abi_core.engine.call_context import as_service_account
     from naas_abi_core.services.iam.IAMPorts import TOKEN_TYPE_SESSION, TokenExchange
 

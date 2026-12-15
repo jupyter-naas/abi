@@ -138,7 +138,9 @@ def test_stage_requires_exactly_one_source_and_a_real_image(client_for) -> None:
     assert private.status_code == 400
 
 
-def test_current_restores_the_pointer_when_the_file_is_still_in_home(client_for) -> None:
+def test_current_answers_from_the_file_still_in_home_and_writes_nothing(client_for) -> None:
+    """A GET writes nothing (#1956): with the pointer cleared, the wallpaper still in
+    ``.home`` is answered from the file, and the workspace row is left as it is."""
     client, workspaces = client_for("admin")
     # No wallpaper is a normal state, not an error: 200 with a null URL.
     missing = client.get("/api/workspaces/ws-1/background-image/current")
@@ -151,12 +153,14 @@ def test_current_restores_the_pointer_when_the_file_is_still_in_home(client_for)
     client.post("/api/workspaces/ws-1/background-image", json={"draft": draft})
     # The file stays in .home; the column is what a restart used to clear.
     workspaces.url = None
+    writes = len(workspaces.updates)
 
     current = client.get("/api/workspaces/ws-1/background-image/current")
     assert current.status_code == 200
     expected = f"/api/workspaces/ws-1/background-image?v={draft}"
-    assert current.json()["background_image_url"] == expected
-    assert workspaces.url == expected
+    assert current.json() == {"background_image_url": expected}
+    assert len(workspaces.updates) == writes
+    assert workspaces.url is None
 
 
 def test_discard_removes_the_draft(client_for) -> None:

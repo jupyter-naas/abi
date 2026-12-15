@@ -36,6 +36,7 @@ from naas_abi_core.engine.call_context import (
     service_account,
     use_call_context,
 )
+from naas_abi_core.services.iam import action_log
 from naas_abi_core.services.iam.catalog import ActionCatalog, ResourceType
 from naas_abi_core.services.iam.IAMPorts import (
     IIAMService,
@@ -141,8 +142,10 @@ class ResourceGuard:
             return
         actions = [a for a in self.catalog.actions if type in a.resource_types]
         name = self.name(type, parts)
-        decision = iam.authorize(self.catalog.qualified(actions[0].name), name)
+        qualified = self.catalog.qualified(actions[0].name)
+        decision = iam.authorize(qualified, name)
         if not decision.visible:
+            action_log.denied(qualified, name, decision, visible=False)
             raise not_found() if not_found is not None else ResourceNotFoundError(name)
 
     def require_all(
@@ -160,12 +163,19 @@ class ResourceGuard:
             return
         qualified = self.action(action)
         if iam.allows_every(qualified, self.service, type):
+            # Every resource of the type: one record for the whole call.
+            action_log.allowed(qualified, f"{PLATFORM}{self.service}:{type}/*")
             return
         names = [self.name(type, item) for item in parts]
         allowed = set(iam.filter(qualified, names).allowed)
         for name in names:
             if name not in allowed:
                 iam.require(qualified, name, not_found=not_found)
+        # One record per call, not one per item of a bulk call.
+        if len(names) == 1:
+            action_log.allowed(qualified, names[0])
+        elif names:
+            action_log.allowed(qualified, f"{PLATFORM}{self.service}:{type}/*")
 
     def allowed(self, action: str, type: str, parts: Parts = ()) -> bool:
         iam = self.iam
@@ -308,6 +318,9 @@ class ResourceGuard:
                 # A child takes its prefix's placement; the container of the call
                 # only decides for a new name, and never moves an existing one.
                 if exists is None or not exists():
+                    action_log.denied(
+                        qualified, name, visible=True, reason="container_mismatch"
+                    )
                     raise PermissionDeniedError(
                         qualified,
                         name,
@@ -317,6 +330,12 @@ class ResourceGuard:
         if target == UNRESOLVED:
             # A container IAM does not know (or named under another path): the
             # create is not found, whoever asks.
+            action_log.denied(
+                qualified,
+                resource_name(self.service, type, parts, kind=resource_type.id),
+                visible=False,
+                reason="unknown_container",
+            )
             raise (
                 not_found()
                 if not_found is not None
@@ -335,11 +354,7 @@ class ResourceGuard:
                     unit_id,
                     container,
                     exact_only=not unit.id_prefix,
-                    denied=lambda: PermissionDeniedError(
-                        qualified,
-                        name,
-                        message=f"{name} was placed in another container first",
-                    ),
+                    denied=lambda: _lost_race(qualified, name),
                 )
 
         return commit
@@ -389,6 +404,14 @@ class ResourceGuard:
                 held = iam.claim_placement(self.service, key, container)
                 if held.container != container:
                     raise denied()
+
+
+def _lost_race(action: str, name: str) -> PermissionDeniedError:
+    """A create whose name another create placed elsewhere first: refused."""
+    action_log.denied(action, name, visible=True, reason="container_mismatch")
+    return PermissionDeniedError(
+        action, name, message=f"{name} was placed in another container first"
+    )
 
 
 def scan_allowed(

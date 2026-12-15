@@ -1,0 +1,67 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+@prefix mod: <http://ontology.naas.ai/abi/module/> .
+
+mod:ModuleRunEventOntology a owl:Ontology ;
+  dc:title "Module Run Event Ontology"@en ;
+  dc:description "Events recorded when a run of a module's workflow, pipeline or job is started: the module scopes' run actions (services/iam/module_scopes.py)."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage    "naas_abi_core.services.discovery" ;
+  abi:ontologyResource "ontologies/modules/ModuleRunEventOntology.ttl" ;
+  abi:pythonResource   "ontologies/modules/ModuleRunEventOntology.py" ;
+  dc11:date "2026-12-09"^^xsd:date .
+
+# RunStarted: published when a job's host accepts a manual trigger and starts the run
+# (DiscoveryService.authorize_job for a module's host, the engine's job authorizer
+# for an engine module's).
+mod:RunStarted a owl:Class ;
+    rdfs:label "RunStarted"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/module/RunJob>,
+        <http://ontology.naas.ai/abi/action/module/RunPipeline>,
+        <http://ontology.naas.ai/abi/action/module/RunWorkflow> ;
+    skos:definition "An event recorded when a caller's run of a module's workflow, pipeline or job is accepted by the job's host and starts."@en .
+
+mod:runKind a owl:DatatypeProperty ;
+    rdfs:label "run kind"@en ;
+    rdfs:domain mod:RunStarted ;
+    rdfs:range xsd:string ;
+    skos:definition "Module scope type of what runs: 'workflow', 'pipeline' or 'job'."@en .
+
+mod:moduleScope a owl:DatatypeProperty ;
+    rdfs:label "module scope"@en ;
+    rdfs:domain mod:RunStarted ;
+    rdfs:range xsd:string ;
+    skos:definition "The module scope that runs, '<type>/<module>/<name>' of the module catalog (its container is the call's)."@en .
+
+mod:moduleId a owl:DatatypeProperty ;
+    rdfs:label "module id"@en ;
+    rdfs:domain mod:RunStarted ;
+    rdfs:range xsd:string ;
+    skos:definition "Identifier of the module whose workflow, pipeline or job runs."@en .
+
+mod:runName a owl:DatatypeProperty ;
+    rdfs:label "run name"@en ;
+    rdfs:domain mod:RunStarted ;
+    rdfs:range xsd:string ;
+    skos:definition "Name of the workflow, pipeline or job that runs."@en .
+
+mod:runId a owl:DatatypeProperty ;
+    rdfs:label "run id"@en ;
+    rdfs:domain mod:RunStarted ;
+    rdfs:range xsd:string ;
+    skos:definition "Identifier of the run (its job name and trigger sequence)."@en .
+
+mod:project a owl:DatatypeProperty ;
+    rdfs:label "project"@en ;
+    rdfs:domain mod:RunStarted ;
+    rdfs:range xsd:string ;
+    skos:definition "Discovery project the module's jobs run in."@en .

@@ -103,3 +103,40 @@ def test_nin_and_empty_in_predicates_never_add_a_gin_hint(compiler):
         params: list = []
         predicate = compiler.predicates(where, params)
         assert "data @>" not in predicate
+
+
+def test_a_range_on_text_bounds_the_index_prefix_on_postgresql_only(compiler):
+    """A PostgreSQL field index holds the text's first characters, not the text: a range
+    bounds them too, so the index scans the range, not every entry (#1916). Numbers compare
+    on the numeric part, which the index holds whole."""
+    from datetime import UTC, datetime
+
+    at = datetime(2026, 12, 8, tzinfo=UTC)
+    params = []
+    clause = compiler.predicates(
+        [("timestamp", "gte", at), ("timestamp", "lt", at), ("seq", "gt", 3)], params
+    )
+    prefix = compiler.index_text(compiler.sort_parts("timestamp").text)
+    numeric = compiler.sort_parts("timestamp").numeric
+    if compiler.pg:
+        assert f"{prefix} >= left(%s, 256)" in clause
+        assert f"{prefix} <= left(%s, 256)" in clause
+        assert f"{numeric} = 0" in clause
+        assert compiler.index_text(compiler.sort_parts("seq").text) not in clause
+        # Each placeholder's value, in order: rank, the time, the time again (its prefix).
+        stamp = "2026-12-08T00:00:00.000000+00:00"
+        assert params[:3] == [4, stamp, stamp]
+        assert params[3:6] == [4, stamp, stamp]
+        assert clause.count("%s") == len(params)
+    else:
+        assert "left(" not in clause
+        assert clause.count("?") == len(params)
+
+
+def test_the_index_holds_the_prefix_queries_repeat(compiler):
+    spec = CollectionSpec(
+        name="records", fields=(FieldSpec(name="at", type="datetime", indexed=True),)
+    )
+    statement = compiler.index_statements("module", spec)[0][1]
+    prefix = compiler.index_text(compiler.sort_parts("at").text)
+    assert (prefix in statement) is compiler.pg

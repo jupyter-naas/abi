@@ -206,6 +206,12 @@ def _section(sid: Any) -> str | None:
     return base if base in (CAP_SID, GRANT_SID) else None
 
 
+def is_cap(sid: Any) -> bool:
+    """Whether ``sid`` is a cap's (``AccessLevelCap`` or one of its numbered parts): a
+    statement "<W> access" holds beside its offer (``workspace_offer.in_offer_form``)."""
+    return _section(sid) == CAP_SID
+
+
 def _statements(document: Any) -> list[Mapping[str, Any]]:
     raw = (
         document.get("statements")
@@ -364,6 +370,7 @@ def rows(
 
 __all__ = [
     "CAP_SID",
+    "is_cap",
     "GRANT_SID",
     "LEVELS",
     "LevelGroup",

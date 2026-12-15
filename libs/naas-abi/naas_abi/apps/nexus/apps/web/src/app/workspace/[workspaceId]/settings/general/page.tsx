@@ -2,21 +2,22 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Brush,
   Camera,
-  Check,
   Image as ImageIcon,
   Palette,
   RefreshCw,
   Save,
   Trash2,
 } from 'lucide-react';
-import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
 import { Notice } from '@/components/ui/notice';
 import { Card } from '@/components/ui/card';
+import { ColorChoices } from '@/components/settings/color-choices';
+import { toast } from '@/components/ui/toast';
+import { useSuperadminAccess } from '@/hooks/use-superadmin-access';
+import { usePermissionCache } from '@/lib/permission-cache';
 import { usePageDraft } from '@/hooks/use-page-state';
 import { getApiUrl } from '@/lib/config';
 import { fetchCurrentBackgroundImage } from '@/lib/home-background';
@@ -25,6 +26,7 @@ import { existingWorkspaceGroups } from '@/lib/workspace-groups';
 import { AccountPageHeader } from '@/app/account/components/account-page-header';
 import { AccountSectionCard } from '@/app/account/components/account-section-card';
 import { authFetch } from '@/stores/auth';
+import { useOrganizationStore } from '@/stores/organization';
 import {
   useWorkspaceStore,
   PRESET_COLORS,
@@ -33,6 +35,9 @@ import {
 import { BackgroundImageEditor, type WallpaperControl } from '../../home/components/background-image-editor';
 import { resolveDeskImageUrl } from '../../home/home-desk';
 import { WorkspaceConfiguration } from './workspace-configuration';
+import { organizationChoices } from './organization-choices';
+import { MoveOrganizationDialog } from './move-organization-dialog';
+import { moveTargets, refreshAfterMove, type MoveChoice } from './organization-move';
 import { organizationColors } from './organization-colors';
 import { WorkspaceGroupSelect } from '@/app/organizations/[orgId]/settings/workspaces/workspace-group-select';
 import '@/app/account/profile/profile.css';
@@ -101,7 +106,6 @@ export default function GeneralSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
-  const [customColor, setCustomColor] = useState(theme.primaryColor);
   const [uploading, setUploading] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -115,10 +119,6 @@ export default function GeneralSettingsPage() {
   const [wallpaperDirty, setWallpaperDirty] = useState(false);
   // The organization's colors, offered first among the color choices.
   const [orgColors, setOrgColors] = useState<{ name: string; value: string }[]>([]);
-
-  useEffect(() => {
-    if (workspace) setCustomColor(workspace.theme?.primaryColor || DEFAULT_THEME.primaryColor);
-  }, [workspace]);
 
   const organizationId = workspace?.organizationId;
   useEffect(() => {
@@ -138,6 +138,18 @@ export default function GeneralSettingsPage() {
       cancelled = true;
     };
   }, [organizationId]);
+
+  // The organizations the caller may list, for the Organization field (read once).
+  const organizations = useOrganizationStore((state) => state.organizations);
+  const fetchOrganizations = useOrganizationStore((state) => state.fetchOrganizations);
+  useEffect(() => {
+    if (organizations.length === 0) void fetchOrganizations();
+  }, [organizations.length, fetchOrganizations]);
+  // Moving the workspace to another organization (#1860): the organizations the caller may
+  // move it to; none keeps the field read-only.
+  const platformAdmin = useSuperadminAccess() === 'authorized';
+  const fetchWorkspaces = useWorkspaceStore((state) => state.fetchWorkspaces);
+  const [moveTo, setMoveTo] = useState<MoveChoice | null>(null);
 
   const ownGroup = workspace?.group ?? '';
   useEffect(() => {
@@ -183,7 +195,6 @@ export default function GeneralSettingsPage() {
 
   const handleColorChange = (color: string) => {
     updateWorkspaceTheme({ primaryColor: color });
-    setCustomColor(color);
   };
 
   const trimmedName = name.trim();
@@ -299,11 +310,31 @@ export default function GeneralSettingsPage() {
       primaryColor: DEFAULT_THEME.primaryColor,
       accentColor: DEFAULT_THEME.accentColor,
     });
-    setCustomColor(DEFAULT_THEME.primaryColor);
   };
 
-  const selectedRing = 'ring-2 ring-foreground ring-offset-2 ring-offset-background';
-  const isCustomColor = !colorChoices.some((c) => c.value === theme.primaryColor);
+  // The Organization field: the workspace's own and, for who may move it, where it may go.
+  const ownChoices = organizationChoices(organizations, workspace);
+  const moveTargetChoices = moveTargets(organizations, workspace, platformAdmin);
+  const organizationFieldChoices =
+    moveTargetChoices.length === 0
+      ? ownChoices
+      : [
+          ...ownChoices.filter((choice) => choice.id === (workspace.organizationId ?? '')),
+          ...moveTargetChoices,
+        ].sort((a, b) => a.label.localeCompare(b.label));
+  const ownOrganization = ownChoices.find((choice) => choice.id === (workspace.organizationId ?? '')) ?? {
+    id: '',
+    label: 'No organization',
+  };
+  const handleMoved = async (to: MoveChoice) => {
+    await refreshAfterMove({
+      fetchWorkspaces,
+      fetchOrganizations,
+      invalidatePermissions: () => usePermissionCache.getState().invalidate(),
+    });
+    setMoveTo(null);
+    toast({ tone: 'success', title: `${workspace.name} moved to ${to.label}` });
+  };
 
   return (
     <div className="workspace-general space-y-6">
@@ -441,6 +472,35 @@ export default function GeneralSettingsPage() {
               className="account-profile-field-input"
             />
           </div>
+          {/* The organization the workspace belongs to, before its group. Choosing another one
+              asks to move the workspace there (a confirmation reads what the move changes);
+              read-only for a caller who may move it nowhere. */}
+          <div className="account-profile-field" data-workspace-organization="">
+            <label className="account-profile-field-label" htmlFor="workspace-organization">
+              Organization
+            </label>
+            <select
+              id="workspace-organization"
+              value={workspace.organizationId ?? ''}
+              disabled={moveTargetChoices.length === 0}
+              onChange={(event) => {
+                const target = moveTargetChoices.find((choice) => choice.id === event.target.value);
+                if (target) setMoveTo(target);
+              }}
+              className="account-profile-field-input"
+            >
+              {organizationFieldChoices.map((org) => (
+                <option key={org.id} value={org.id}>
+                  {org.label}
+                </option>
+              ))}
+            </select>
+            {moveTargetChoices.length > 0 ? (
+              <p className="account-profile-field-hint">
+                Choose another organization to move this workspace there.
+              </p>
+            ) : null}
+          </div>
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="workspace-group">
               Workspace Group
@@ -533,72 +593,30 @@ export default function GeneralSettingsPage() {
       >
         <div className="space-y-6">
           <Field label="Primary Color" hint={`Current: ${theme.primaryColor}`}>
-            <div className="flex flex-wrap gap-3">
-              {colorChoices.map((color) => (
-                <button
-                  key={color.value}
-                  type="button"
-                  onClick={() => handleColorChange(color.value)}
-                  className={cn(
-                    'flex h-10 w-10 items-center justify-center transition-transform hover:scale-110',
-                    theme.primaryColor === color.value && selectedRing
-                  )}
-                  style={{ backgroundColor: color.value }}
-                  title={color.name}
-                >
-                  {theme.primaryColor === color.value && <Check size={18} className="text-white" />}
-                </button>
-              ))}
-
-              <div className="relative">
-                <input
-                  type="color"
-                  value={customColor}
-                  onChange={(e) => handleColorChange(e.target.value)}
-                  className="absolute inset-0 h-10 w-10 cursor-pointer opacity-0"
-                  title="Custom color"
-                />
-                <div
-                  className={cn(
-                    'flex h-10 w-10 items-center justify-center border-2 border-dashed border-muted-foreground/50',
-                    isCustomColor && selectedRing
-                  )}
-                  style={{ backgroundColor: isCustomColor ? theme.primaryColor : 'transparent' }}
-                >
-                  {isCustomColor ? (
-                    <Check size={18} className="text-white" />
-                  ) : (
-                    <Brush size={16} className="text-muted-foreground" />
-                  )}
-                </div>
-              </div>
-            </div>
+            <ColorChoices choices={colorChoices} value={theme.primaryColor} onChange={handleColorChange} custom />
           </Field>
 
           <Field label="Accent Color" hint={`Current: ${theme.accentColor || 'Not set'}`}>
-            <div className="flex flex-wrap gap-3">
-              {colorChoices.map((color) => (
-                <button
-                  key={color.value}
-                  type="button"
-                  onClick={() => updateWorkspaceTheme({ accentColor: color.value })}
-                  className={cn(
-                    'flex h-10 w-10 items-center justify-center transition-transform hover:scale-110',
-                    theme.accentColor === color.value && selectedRing
-                  )}
-                  style={{ backgroundColor: color.value }}
-                  title={color.name}
-                >
-                  {theme.accentColor === color.value && <Check size={16} className="text-white" />}
-                </button>
-              ))}
-            </div>
+            <ColorChoices
+              choices={colorChoices}
+              value={theme.accentColor ?? ''}
+              onChange={(color) => updateWorkspaceTheme({ accentColor: color })}
+              size={16}
+            />
           </Field>
-
         </div>
       </Card>
 
       {canEdit && workspace && <WorkspaceConfiguration workspaceId={workspace.id} />}
+
+      <MoveOrganizationDialog
+        workspaceId={workspace.id}
+        workspaceName={workspace.name}
+        from={ownOrganization}
+        to={moveTo}
+        onCancel={() => setMoveTo(null)}
+        onMoved={handleMoved}
+      />
     </div>
   );
 }

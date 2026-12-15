@@ -16,6 +16,7 @@ from __future__ import annotations
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import (
     agents,
     apps,
+    branding,
     chat,
     code,
     datasets,
@@ -84,7 +85,9 @@ SERVICE = "nexus"
 #     ``DeleteVectorCollection``) and their writes from a workspace (``vector_collection_write``:
 #     ``CreateVectorCollection``, ``DeleteCollectionVectors``, ``SetVectorCollectionModel``,
 #     admin).
-VERSION = 24
+# 25: the platform's colors (``platform_branding``, platform-level: ``UpdatePlatformColors``,
+#     Platform Settings > General), no role's.
+VERSION = 25
 
 _MODULES = (
     organizations,
@@ -106,6 +109,7 @@ _MODULES = (
     platform,
     users,
     drives,
+    branding,
     realtime,
 )
 

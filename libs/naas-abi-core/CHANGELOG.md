@@ -24,6 +24,179 @@
 
 <!-- version list -->
 
+## v6.15.0 (2026-12-15)
+
+### Bug Fixes
+
+- **identity**: Identity:SignIn records real sign-ins only
+  ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`e013e05`](https://github.com/jupyter-naas/abi/commit/e013e05b564d184ac0ebd5086de4d13a36ebc52a))
+
+### Documentation
+
+- Administration changes in the event log, S4 of the activity permissions bridge
+  ([#1866](https://github.com/jupyter-naas/abi/pull/1866),
+  [`4a590a3`](https://github.com/jupyter-naas/abi/commit/4a590a3eb4c43b9ee165178170a4e99c29e8e170))
+
+### Features
+
+- **core**: Abi:AdminChange types the other changes copied from an earlier release
+  ([#1866](https://github.com/jupyter-naas/abi/pull/1866),
+  [`765e89b`](https://github.com/jupyter-naas/abi/commit/765e89b0cc14c30c61585fdb1c2491b6bcfe1c5a))
+
+- **core**: Event log append_many, and IAM's action event types
+  ([#1865](https://github.com/jupyter-naas/abi/pull/1865),
+  [`133d097`](https://github.com/jupyter-naas/abi/commit/133d0971abb8190ae193ec14cc0a11470d563dfb))
+
+- **core**: Every IAM action an ontology process type, linked to its event types
+  ([#1863](https://github.com/jupyter-naas/abi/pull/1863),
+  [`595963d`](https://github.com/jupyter-naas/abi/commit/595963d46ff905ab5058862c5a278f5f44e9b99d))
+
+- **core**: IAM's administration changes as event types realizing their actions
+  ([#1866](https://github.com/jupyter-naas/abi/pull/1866),
+  [`3b2cbf2`](https://github.com/jupyter-naas/abi/commit/3b2cbf2f32d5a19613897d072daa1994ce18b149))
+
+- **core**: Trace_id and actor_id on every LogProcess, one correlation key
+  ([#1864](https://github.com/jupyter-naas/abi/pull/1864),
+  [`13405ea`](https://github.com/jupyter-naas/abi/commit/13405ea01cb1566918c7ddeb316945d25e468465))
+
+- **dataset**: Domain events for dataset writes and maintenance
+  ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`4483122`](https://github.com/jupyter-naas/abi/commit/4483122838b7195cdf6169013259eca651ec3809))
+
+- **discovery**: Domain events for registrations, job runs and module runs
+  ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`95130f4`](https://github.com/jupyter-naas/abi/commit/95130f48baa66fcbd4a7ae96e7d94c15c231bec9))
+
+- **document**: Domain events for collections and documents, mirroring vector_store
+  ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`6b1da18`](https://github.com/jupyter-naas/abi/commit/6b1da18850e554a41103ca7ffebfecf6ad0806c0))
+
+- **iam**: Coverage gate between Permissions and Activity, with one exemption registry
+  ([#1867](https://github.com/jupyter-naas/abi/pull/1867),
+  [`f9b62d9`](https://github.com/jupyter-naas/abi/commit/f9b62d96f63ae52b7ff70e29662f5ed5f47c2b03))
+
+- **iam**: IAM records the users it creates or links, token revocations and submitted manifests
+  ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`8fa6157`](https://github.com/jupyter-naas/abi/commit/8fa6157897c5bf44112206ffb48785ff869416da))
+
+- **iam**: Log actions at enforcement, load core ontologies at start
+  ([#1865](https://github.com/jupyter-naas/abi/pull/1865),
+  [`31cebaa`](https://github.com/jupyter-naas/abi/commit/31cebaa3f9032aa8fb37fe5c03f87c5324c87e44))
+
+- **identity**: Identity:SignOut, named by identity:SignIn; EventService.stamp for batched events
+  ([#1941](https://github.com/jupyter-naas/abi/pull/1941),
+  [`a59cbcd`](https://github.com/jupyter-naas/abi/commit/a59cbcde3b70917726e7bc986385b46f7d1f28d6))
+
+- **identity**: One identity:SignIn event per sign-in
+  ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`1275514`](https://github.com/jupyter-naas/abi/commit/12755141f5b44d16239120f536a224d52fa536ac))
+
+- **source_control,email**: Domain events for repositories, branches, commits, comments, git tokens
+  and deleted emails ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`b34826d`](https://github.com/jupyter-naas/abi/commit/b34826de630d59c65286d3d262ad8fe4bf14213f))
+
+- **triple_store**: A RemoveSchema action guards remove_schema, and SchemaRemoved realizes it
+  ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`33a48a4`](https://github.com/jupyter-naas/abi/commit/33a48a4c95f21a2043c67fca8377ab76ff33ea31))
+
+### Testing
+
+- **discovery**: The integration test's modules send no ontologies
+  ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`f1255fc`](https://github.com/jupyter-naas/abi/commit/f1255fc7db27b29fa9f92904ea27f5819d004c8b))
+
+
+## v6.14.1 (2026-12-14)
+
+### Bug Fixes
+
+- **iam**: Grantable gives each action its own budget and skips what a broader held pattern embeds
+  ([#1995](https://github.com/jupyter-naas/abi/pull/1995),
+  [`6539aa7`](https://github.com/jupyter-naas/abi/commit/6539aa70b92e9ccbf6bedc2ddb3878ea7066e8a1))
+
+
+## v6.14.0 (2026-12-11)
+
+### Bug Fixes
+
+- **core**: Rename the agent tool loop variables that shadowed the tool import (ruff F402)
+  ([`0d155cc`](https://github.com/jupyter-naas/abi/commit/0d155cc9d387fd9d58ad03db42679a0e21b92140))
+
+### Features
+
+- **discovery**: GetModuleMaps action and maps digest checks
+  ([`59a78d3`](https://github.com/jupyter-naas/abi/commit/59a78d3c62a29bb8210adec9b56348bb88d555cb))
+
+
+## v6.13.0 (2026-12-09)
+
+### Bug Fixes
+
+- **core**: Query_across over NATS is one transfer session
+  ([#1916](https://github.com/jupyter-naas/abi/pull/1916),
+  [`30a1329`](https://github.com/jupyter-naas/abi/commit/30a13294e5d3d5625845b37616bb8b8d939718c2))
+
+### Performance Improvements
+
+- **core**: Read the activity log across actors by its time index
+  ([#1916](https://github.com/jupyter-naas/abi/pull/1916),
+  [`1d5712f`](https://github.com/jupyter-naas/abi/commit/1d5712f9245b135ef0128458c3aba25591cf8b03))
+
+
+## v6.12.0 (2026-12-08)
+
+
+## v6.11.1 (2026-12-08)
+
+### Bug Fixes
+
+- **nexus**: Coordination starts on the engine's bus and key-value store
+  ([#1888](https://github.com/jupyter-naas/abi/pull/1888),
+  [`35f207c`](https://github.com/jupyter-naas/abi/commit/35f207c88aff761a191bf2758465261db09c9a88))
+
+
+## v6.11.0 (2026-12-08)
+
+### Features
+
+- **core**: A wrong embedding model of a filled collection can be corrected
+  ([`931098a`](https://github.com/jupyter-naas/abi/commit/931098acf00e5f6ae42d2e0a5c2ae64820ab0e73))
+
+- **document**: Put_batch, a list of writes in one transaction
+  ([#1847](https://github.com/jupyter-naas/abi/pull/1847),
+  [`65b3b56`](https://github.com/jupyter-naas/abi/commit/65b3b5675c635c3998ca5e0bc000447db708e871))
+
+- **iam**: Group-membership reads cached in the service
+  ([#1850](https://github.com/jupyter-naas/abi/pull/1850),
+  [`b25bd5e`](https://github.com/jupyter-naas/abi/commit/b25bd5e43e0996da152164eb9b9228d588724a59))
+
+### Performance Improvements
+
+- **activity_log**: A batch stored in one put_batch, one call and one transaction
+  ([#1847](https://github.com/jupyter-naas/abi/pull/1847),
+  [`8bae665`](https://github.com/jupyter-naas/abi/commit/8bae6653114c731b3804da3e83ae5bc2372e93bd))
+
+- **core**: SELECT bindings read back without from_n3 for the forms the engine sends
+  ([#1849](https://github.com/jupyter-naas/abi/pull/1849),
+  [`6ea6213`](https://github.com/jupyter-naas/abi/commit/6ea6213efab4017120602de5c956984bb6e77f3b))
+
+### Testing
+
+- **core**: The bus adapter's third raw send, publish_many (#1827), goes through claim_check like
+  the other two
+  ([`be67960`](https://github.com/jupyter-naas/abi/commit/be679606e2005600d1c182c09a9c598bff8a85d3))
+
+
+## v6.10.1 (2026-12-07)
+
+### Bug Fixes
+
+- **bus**: JetStream publish_many flushes once per batch, not once per message
+  ([#1827](https://github.com/jupyter-naas/abi/pull/1827),
+  [`54d8e06`](https://github.com/jupyter-naas/abi/commit/54d8e06fde5f5aabe6acea74dbf80722926e7884))
+
+
 ## v6.10.0 (2026-12-04)
 
 ### Features

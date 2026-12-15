@@ -4,6 +4,7 @@ import socket
 import subprocess
 import time
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from threading import Event as ThreadingEvent
 from threading import Thread
 from unittest.mock import AsyncMock
@@ -14,7 +15,10 @@ from naas_abi_core import logger
 from naas_abi_core.engine.nats_auth import StaticTokenSource
 from naas_abi_core.engine.nats_test_tokens import OTHER_TOKENS, TEST_TOKENS
 from naas_abi_core.proto.common.v1 import common_pb2
-from naas_abi_core.services.activity_log.ActivityLogPort import ActivityEvent
+from naas_abi_core.services.activity_log.ActivityLogPort import (
+    ActivityEvent,
+    ActivityLogQuery,
+)
 from naas_abi_core.services.activity_log.adapters.primary.activity_log__primary_adapter__NATS import (
     ActivityLogPrimaryAdapterNATS,
 )
@@ -213,7 +217,9 @@ def nats_url(tmp_path_factory):
         # ObjectStorageSecondaryAdapterNATSClient_test.py.
         from testcontainers.core.container import DockerContainer
 
-        with DockerContainer("nats:2.14.7-alpine").with_exposed_ports(4222) as container:
+        with DockerContainer("nats:2.14.7-alpine").with_exposed_ports(
+            4222
+        ) as container:
             host = container.get_container_host_ip()
             port = container.get_exposed_port(4222)
             url = f"nats://{host}:{port}"
@@ -291,3 +297,77 @@ def test_the_client_presents_its_credentials_token():
         "nats://127.0.0.1:4222", StaticTokenSource("token-1", "api")
     )
     assert client._current_token() == "token-1"
+
+
+# ---------------------------------------------------------------------------
+# query_across: every actor's events over ONE transfer session, read by the
+# engine's own store, however many actors there are.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def across(nats_url, tmp_path):
+    wrapped = ActivityLogSqliteAdapter(data_dir=str(tmp_path))
+    server = _PrimaryAdapterServer(nats_url, JWT_SECRET, wrapped)
+    server.start()
+    client = ActivityLogSecondaryAdapterNATSClient(
+        nats_url=nats_url,
+        credentials=TEST_TOKENS.source("api"),
+        timeout_seconds=10.0,
+    )
+    sessions: list[str] = []
+    opened = client._transfer_stream
+
+    def counting(prefix, operation, *args, **kwargs):
+        sessions.append(operation)
+        return opened(prefix, operation, *args, **kwargs)
+
+    client._transfer_stream = counting  # type: ignore[method-assign]
+    yield wrapped, client, sessions
+    client.close()
+    server.stop()
+    wrapped.shutdown()
+
+
+def _record_actors(wrapped, actors, start):
+    for index, actor in enumerate(actors):
+        wrapped.record(
+            ActivityEvent(
+                actor_id=actor,
+                event_type="x",
+                timestamp=start + timedelta(seconds=index),
+            )
+        )
+
+
+@pytest.mark.integration
+def test_query_across_reads_more_actors_than_a_caller_s_sessions_in_one(across):
+    """A caller holds at most a quarter of a host's transfer sessions (8 of
+    32): one per actor would be refused (RESOURCE_EXHAUSTED)."""
+    wrapped, client, sessions = across
+    actors = [f"actor-{index:02d}" for index in range(20)]
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    _record_actors(wrapped, actors, start)
+
+    with client.query_across(ActivityLogQuery(newest_first=True)) as events:
+        assert [e.actor_id for e in events] == actors[::-1]
+    newest = ActivityLogQuery(newest_first=True, limit=3, since=start)
+    with client.query_across(newest, actors=actors[:10]) as events:
+        assert [e.actor_id for e in events] == ["actor-09", "actor-08", "actor-07"]
+    assert sessions == ["query_across", "query_across"]
+
+
+@pytest.mark.integration
+def test_query_across_names_too_many_actors_by_keeping_them_itself(across):
+    """Past a transfer's metadata budget the engine is asked for every actor
+    and the client keeps the ones named."""
+    wrapped, client, sessions = across
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    _record_actors(wrapped, ["named-a", "other", "named-b"], start)
+    named = ["named-a", "named-b", *(f"absent-{'x' * 40}-{i}" for i in range(400))]
+
+    with client.query_across(ActivityLogQuery(limit=5), actors=named) as events:
+        assert [e.actor_id for e in events] == ["named-a", "named-b"]
+    with client.query_across(ActivityLogQuery(limit=1), actors=named) as events:
+        assert [e.actor_id for e in events] == ["named-a"]
+    assert sessions == ["query_across", "query_across"]

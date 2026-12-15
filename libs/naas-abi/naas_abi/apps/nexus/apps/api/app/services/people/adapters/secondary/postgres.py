@@ -22,7 +22,7 @@ from naas_abi.apps.nexus.apps.api.app.services.people.port import (
     PlatformUser,
     UserStatus,
 )
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -111,29 +111,51 @@ class PeopleSecondaryAdapterPostgres(PeopleStorePort):
             raise EmailTakenError(user.email) from exc
         return _user(model)
 
-    async def remove(self, user_id: str) -> None:
-        await self.db.execute(
-            delete(UserModel).where(
-                UserModel.id == user_id, UserModel.status == UserStatus.INVITED.value
+    async def _invited(self, user_id: str) -> UserModel | None:
+        """The row, held for writing until the transaction ends, when it is still
+        ``invited``. Written through the ORM, so the identity events log the change
+        (#1956); the lock keeps "once" true when two calls race (PostgreSQL)."""
+        row = (
+            await self.db.execute(
+                select(UserModel)
+                .where(UserModel.id == user_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
-        )
+        ).scalar_one_or_none()
+        if row is None or row.status != UserStatus.INVITED.value:
+            return None
+        return row
+
+    async def remove(self, user_id: str) -> None:
+        row = await self._invited(user_id)
+        if row is not None:
+            await self.db.delete(row)
+            await self.db.flush()
 
     async def activate(self, user_id: str, *, now: datetime) -> bool:
-        result = await self.db.execute(
-            update(UserModel)
-            .where(UserModel.id == user_id, UserModel.status == UserStatus.INVITED.value)
-            .values(status=UserStatus.ACTIVE.value, activated_at=now, updated_at=now)
-            .execution_options(synchronize_session=False)
-        )
-        return bool(result.rowcount)  # type: ignore[attr-defined]
+        row = await self._invited(user_id)
+        if row is None:
+            return False
+        row.status = UserStatus.ACTIVE.value  # type: ignore[assignment]
+        row.activated_at = now  # type: ignore[assignment]
+        row.updated_at = now  # type: ignore[assignment]
+        await self.db.flush()
+        return True
 
     async def write_profile(
-        self, organization_id: str, user_id: str, profile: Mapping[str, str]
+        self,
+        organization_id: str,
+        user_id: str,
+        profile: Mapping[str, str],
+        *,
+        role: str | None = None,
     ) -> None:
         await OrganizationSecondaryAdapterPostgres(self.db).update_organization_member_profile(
             organization_id,
             user_id,
             name=None,
+            role=role,
             organization=profile.get("organization"),
             job_title=profile.get("job_title"),
             bio=profile.get("bio"),

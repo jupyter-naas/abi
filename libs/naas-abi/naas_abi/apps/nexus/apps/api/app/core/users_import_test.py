@@ -282,3 +282,39 @@ async def test_capabilities_are_joined_in_each_of_the_persons_organizations(db) 
         "capability workflow_runners of org-1: no organization access to bound it",
         "capability nope: not a capability group",
     }
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_moved_to_another_organization_is_joined_where_it_is(db, iam) -> None:
+    """#1859: the import names a workspace by its slug and gives its roles where the
+    workspace is now: a workspace moved to ``org-2`` is neither moved back nor joined
+    under ``org-1``."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+    from naas_abi_core.engine.call_context import as_service_account
+
+    iam.org("org-2")
+    with as_service_account("api"):
+        moved = iam.iam.move_container(
+            "abi:nexus:organization/org-1/nexus:workspace/ws-1", "abi:nexus:organization/org-2"
+        )
+    workspace = (
+        await db.execute(select(WorkspaceModel).where(WorkspaceModel.id == "ws-1"))
+    ).scalar_one()
+    workspace.organization_id = "org-2"
+    await db.commit()
+
+    await import_users(
+        db, [{"email": "late@example.com", "workspaces": [{"slug": "one", "role": "viewer"}]}]
+    )
+    await db.commit()
+    late = (
+        await db.execute(select(UserModel).where(UserModel.email == "late@example.com"))
+    ).scalar_one()
+
+    assert moved.after == "abi:nexus:organization/org-2/nexus:workspace/ws-1"
+    assert await MEMBERSHIPS.role_at(late.id, moved.after) == "viewer"
+    assert await MEMBERSHIPS.role_at(late.id, moved.before) is None
+    workspace = (
+        await db.execute(select(WorkspaceModel).where(WorkspaceModel.id == "ws-1"))
+    ).scalar_one()
+    assert workspace.organization_id == "org-2"

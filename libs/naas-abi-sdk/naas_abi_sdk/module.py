@@ -37,6 +37,7 @@ from naas_abi_sdk.discovery import (
 from naas_abi_sdk.health import HealthServer
 from naas_abi_sdk.jobs import JobsMixin
 from naas_abi_sdk.listers import ListerHost, check_listers, declared_listers
+from naas_abi_sdk.maps import MapsHost, MapsManifest, discover_maps
 from naas_abi_sdk.ontologies import (
     OntologyFile,
     OntologyLoader,
@@ -207,6 +208,9 @@ class BaseModule(JobsMixin, Generic[Config]):
     # Web apps it serves over NATS. None: one per apps/<name>/manifest.json
     # next to the module's package (naas_abi_sdk.apps.discover_apps).
     apps: tuple[AppDescriptor, ...] | None = None
+    # Maps feeds and basemaps it ships (naas_abi_sdk.maps), served to Nexus. None:
+    # every artifacts/maps/{layers/**,basemaps/*}/manifest.json next to the package.
+    maps: tuple[MapsManifest, ...] | None = None
     # The permission manifest an admin approves (naas_abi_sdk.permissions):
     # a policy document. None: permissions.yaml beside the module, else the
     # defaults of ``dependencies``.
@@ -332,6 +336,15 @@ class BaseModule(JobsMixin, Generic[Config]):
         if "_discovered_apps" not in cls.__dict__:
             cls._discovered_apps = discover_apps(cls)
         return cls._discovered_apps
+
+    @classmethod
+    def get_maps(cls) -> tuple[MapsManifest, ...]:
+        """The declared maps manifests, else those under the package's artifacts/maps."""
+        if cls.maps is not None:
+            return tuple(cls.maps)
+        if "_discovered_maps" not in cls.__dict__:
+            cls._discovered_maps = discover_maps(cls)
+        return cls._discovered_maps
 
     @classmethod
     def get_ontologies(cls) -> tuple[OntologyFile, ...]:
@@ -805,6 +818,7 @@ async def run_module(
         model_host = None
         app_host = None
         lister_host = None
+        maps_host = None
         job_host = None
         jobs_after_cutover: asyncio.Task | None = None
         ontologies_task: asyncio.Task | None = None
@@ -872,6 +886,11 @@ async def run_module(
                     registration, str((catalog or {}).get("service", "")), listers
                 )
                 await lister_host.start()
+            maps = module_type.get_maps()
+            if maps and registration is not None:
+                # Before readiness, like the listers: Nexus asks READY instances.
+                maps_host = MapsHost(registration, maps)
+                await maps_host.start()
             apps = module_type.get_apps()
             if apps:
                 if registration is None:
@@ -1055,6 +1074,8 @@ async def run_module(
                     await app_host.close()
                 if lister_host:
                     await lister_host.close()
+                if maps_host:
+                    await maps_host.close()
                 if agent_host:
                     await agent_host.close()
                 await _invoke(module.on_unloaded)

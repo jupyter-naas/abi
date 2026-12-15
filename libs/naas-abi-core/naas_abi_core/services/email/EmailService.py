@@ -10,6 +10,7 @@ from naas_abi_core.services.email.EmailPorts import (
 )
 from naas_abi_core.services.email.iam_catalog import CATALOG, DEFAULT_SENDER
 from naas_abi_core.services.email.ontologies.modules.EmailEventOntology import (
+    EmailDeleted,
     EmailError,
     EmailSent,
 )
@@ -131,3 +132,4 @@ class EmailService(ServiceBase):
         )
         self._adapter.delete_sent(message_id)
         self._guard.forget("message", message_id)
+        self.__publish_event(EmailDeleted(message_id=message_id))

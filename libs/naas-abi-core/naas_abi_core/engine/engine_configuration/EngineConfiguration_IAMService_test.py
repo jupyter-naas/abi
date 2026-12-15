@@ -92,6 +92,9 @@ def test_allow_all_is_an_explicit_opt_out_that_warns():
         "tokens: {access_ttl_seconds: 601}",
         "cache_ttl_seconds: 120",
         "unknown: true",
+        "action_log: {levels: [delete]}",
+        "action_log: {read_sample_rate: 2}",
+        "action_log: {unknown: true}",
     ],
 )
 def test_invalid_blocks_are_refused(block):
@@ -150,3 +153,30 @@ def test_shipped_configurations_choose_the_store_and_enforce(path, adapter):
     )
     assert block.store.adapter == adapter
     assert block.authorizer == "policy"
+
+
+def test_the_action_log_records_writes_admin_and_denials_by_default():
+    """#1865: allowed reads stay in Requests; the engine's own bookkeeping too."""
+    policy = IAMServiceConfiguration().action_log.policy()
+    assert policy.enabled and policy.denials
+    assert policy.levels == frozenset({"write", "admin"})
+    assert policy.read_sample_rate == 0.0
+    assert policy.skip_service_accounts == frozenset({"engine"})
+
+
+def test_the_action_log_is_configured_per_level():
+    configuration = _configuration("""
+  iam:
+    action_log:
+      levels: [read, write, admin]
+      read_sample_rate: 0.01
+      denials: false
+      max_batch: 50
+""")
+    policy = configuration.services.iam.action_log.policy()
+    assert policy.levels == frozenset({"read", "write", "admin"})
+    assert (policy.read_sample_rate, policy.denials, policy.max_batch) == (
+        0.01,
+        False,
+        50,
+    )

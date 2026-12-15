@@ -194,4 +194,8 @@ describe('permission request boundaries', () => {
       expect(changesPermissions(`${base}${path}`, 'POST', base)).toBe(false);
     }
   });
+  it("invalidates a workspace's move to another organization, not the plan that reads it (#1860)", () => {
+    expect(changesPermissions(`${base}/api/workspaces/ws-1/move`, 'POST', base)).toBe(true);
+    expect(changesPermissions(`${base}/api/workspaces/ws-1/move?organization_id=org-2`, 'GET', base)).toBe(false);
+  });
 });

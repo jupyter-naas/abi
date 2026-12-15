@@ -6,7 +6,11 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from naas_abi_core.services.identity.IdentityPorts import ProviderInfo, SignIn
+from naas_abi_core.services.identity.IdentityPorts import (
+    ProviderInfo,
+    ProviderUnavailableError,
+    SignIn,
+)
 
 
 @dataclass(frozen=True)
@@ -168,6 +172,11 @@ class OidcSessionPersistencePort(ABC):
 
     @abstractmethod
     async def commit(self) -> None: ...
+
+
+class IdentityServiceNotLoaded(ProviderUnavailableError):
+    """The gateway has no identity service to call: the call never reached it
+    (so it recorded nothing, ``sign_in_log``)."""
 
 
 class IdentityGateway(ABC):

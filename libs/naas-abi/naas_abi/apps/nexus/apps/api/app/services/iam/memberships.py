@@ -578,6 +578,13 @@ class _Reading:
         return {p: level for p, level in found.items() if p in wanted}
 
 
+def _records(iam: Any) -> Any | None:
+    """What reads the IAM store's records without a decision, in the engine: the
+    service's cached records (``IAMService.records``, as fresh as its decisions),
+    else its store; None for an IAM with neither (over NATS)."""
+    return getattr(iam, "records", None) or getattr(iam, "store", None)
+
+
 def _prefetch_roles(
     store: Any, principal_ids: list[str], group_records: dict[str, Any]
 ) -> tuple[dict[str, list[str]], dict[str, list[Any]]] | None:
@@ -906,7 +913,7 @@ class Memberships:
         their Role, which the route authorized its caller to read."""
 
         def work(iam: Any) -> dict[str, str]:
-            store = getattr(iam, "store", None) or iam
+            store = _records(iam) or iam
             names: dict[str, str] = {}
             for group_id in group_ids:
                 try:
@@ -995,9 +1002,10 @@ class Memberships:
                 except (IAMNotFoundError, ResourceNotFoundError):
                     own_name = ""
             names: dict[str, str] = {}
-            # Read from the store the service reads (in the engine): a list of a hundred
-            # people asks no decision per group of each (the route authorized its caller).
-            store = getattr(iam, "store", None)
+            # Read from the store the service reads (in the engine), through its record
+            # caches (#1833): a list of a hundred people asks no decision per group of
+            # each (the route authorized its caller), and a list read again no store read.
+            store = _records(iam)
             group_records: dict[str, Any] = {}
 
             def policy_name(policy_id: str) -> str:

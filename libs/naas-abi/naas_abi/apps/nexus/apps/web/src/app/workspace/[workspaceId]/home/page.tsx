@@ -19,6 +19,7 @@ import { BackgroundImageDialog } from './components/background-image-dialog';
 import { DeskWallpaper } from './components/desk-wallpaper';
 import { HomeMenuBar } from './components/home-menu-bar';
 import { buildHomeFileMenuRows } from './home-desk-nav';
+import { appsForHomeDesk } from './home-desk-apps';
 import { deskSurfaceIcons, resolveDeskImageUrl, type DeskSurfaceId } from './home-desk';
 import type { StarredItem } from '@/stores/files';
 
@@ -75,7 +76,7 @@ export default function HomePage() {
   }, [currentWorkspaceId, fetchApps]);
 
   const surfaceIcons = deskSurfaceIcons({ chat: canChat, files: canFiles });
-  const desktopApps = apps.filter((a) => a.installed && a.url);
+  const desktopApps = appsForHomeDesk(apps);
   const desktopFiles = starredItems.filter((item) => item.workspaceId === currentWorkspaceId);
 
   const openSurface = useCallback(

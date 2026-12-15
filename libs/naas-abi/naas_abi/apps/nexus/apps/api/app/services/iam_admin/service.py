@@ -139,8 +139,10 @@ ACCOUNT_ACTIONS: tuple[str, ...] = (
 )
 # The platform's drives (Platform Settings > Drives): answered at the platform only.
 DRIVE_ACTIONS: tuple[str, ...] = ("nexus:ListDrives",)
+# The platform's colors (Platform Settings > General): answered at the platform only.
+BRANDING_ACTIONS: tuple[str, ...] = ("nexus:UpdatePlatformColors",)
 # The ``nexus`` actions Platform Settings asks of the platform, each on ``<type>/-``.
-PLATFORM_NEXUS_ACTIONS: tuple[str, ...] = (*ACCOUNT_ACTIONS, *DRIVE_ACTIONS)
+PLATFORM_NEXUS_ACTIONS: tuple[str, ...] = (*ACCOUNT_ACTIONS, *DRIVE_ACTIONS, *BRANDING_ACTIONS)
 
 # Each module's key and the ``module`` catalog types it exposes (its agents, apps,
 # workflows, pipelines), for ``publishers``.
@@ -187,8 +189,12 @@ class IamAdminService:
         org_access_of: OrgAccessOf | None = None,
         account_names: AccountNames | None = None,
         follow_group: GroupFollower | None = None,
+        audit_types: Mapping[str, str] | None = None,
     ) -> None:
         self._gateway = gateway
+        # The event types Activity's Administration filter lists, by IRI: their names (#1866). The IAM
+        # changes, the System app's and the other changes, as audit_logs held them all.
+        self._audit_types = dict(audit_types or {})
         self._org_access_of = org_access_of
         self._audit = audit
         self._clock = clock
@@ -429,9 +435,10 @@ class IamAdminService:
         return await AUTHZ.allowed("ReadSystem", user=user)
 
     async def _platform_nexus_actions(self, user: Any) -> dict[str, bool]:
-        """Platform Settings > Users (``services/accounts``) and Drives (``services/drives``):
-        each ``nexus`` action on the platform's accounts and drives, as its routes ask it
-        (``abi:nexus:user/-``, ``abi:nexus:drive/-``)."""
+        """Platform Settings > Users (``services/accounts``), Drives (``services/drives``) and
+        General's colors (``services/tenant``): each ``nexus`` action on the platform's
+        accounts, drives and branding, as its routes ask it (``abi:nexus:user/-``,
+        ``abi:nexus:drive/-``, ``abi:nexus:platform_branding/-``)."""
         from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 
         held = await asyncio.gather(
@@ -1270,11 +1277,18 @@ class IamAdminService:
         operation: str | None = None,
         resource_id: str | None = None,
         limit: int = 100,
+        event_type: str | None = None,
     ) -> dict[str, Any]:
-        """Every change made through these pages, newest first (requested, then
-        succeeded or failed)."""
+        """Every administration change, newest first (requested, then succeeded or
+        failed), as the event log records them (#1866): IAM's and the System app's, and
+        the other changes copied from an earlier release, optionally of one event type
+        (``types`` lists them with their names)."""
+        if event_type is not None and event_type not in self._audit_types:
+            raise ValueError(f"{event_type!r} is not a type of administration change")
         entries = await self._audit.history(
-            service=SERVICE, resource_id=resource_id, limit=min(max(limit, 1), AUDIT_LIMIT)
+            resource_id=resource_id,
+            limit=min(max(limit, 1), AUDIT_LIMIT),
+            types=(tuple(self._audit_types) or None) if event_type is None else (event_type,),
         )
         return {
             "items": [
@@ -1282,15 +1296,18 @@ class IamAdminService:
                     "at": e.at,
                     "actor_id": e.actor_id,
                     "actor": e.actor,
+                    "service": e.service,
                     "operation": e.operation,
                     "resource_id": e.resource_id,
                     "detail": e.detail,
                     "phase": e.phase,
                     "error": e.error,
+                    "type": e.type,
                 }
                 for e in entries
                 if operation is None or e.operation == operation
-            ]
+            ],
+            "types": [{"uri": uri, "label": label} for uri, label in self._audit_types.items()],
         }
 
 

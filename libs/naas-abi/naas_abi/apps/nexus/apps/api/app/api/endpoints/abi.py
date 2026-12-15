@@ -11,12 +11,18 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.secrets import deprecated_en
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
 from naas_abi.apps.nexus.apps.api.app.models import ABIServerModel
+from naas_abi.apps.nexus.apps.api.app.services.audit import audited_change
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import guard
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
+# An ABI server added, changed or removed is a configuration change of the
+# workspace's settings, recorded first (``audited_change``, #1868); the
+# administrator is the request's.
+AUDIT_PREFIX = "settings."
+AUDIT_SERVICE = "abi_servers"
 
 
 # ============ Pydantic Schemas ============
@@ -116,9 +122,18 @@ async def create_abi_server(
         updated_at=now,
     )
 
-    db.add(row)
-    await db.commit()
+    async def create() -> None:
+        db.add(row)
+        await db.commit()
 
+    await audited_change(
+        AUDIT_PREFIX,
+        AUDIT_SERVICE,
+        "create_abi_server",
+        server_id,
+        create,
+        detail=f"{server.name} in {workspace_id}",
+    )
     return _to_abi_server(row)
 
 
@@ -168,18 +183,27 @@ async def update_abi_server(
 
     now = datetime.now(UTC).replace(tzinfo=None)
 
-    if updates.name is not None:
-        row.name = updates.name
-    if updates.endpoint is not None:
-        row.endpoint = updates.endpoint
-    if updates.api_key is not None:
-        row.api_key = deprecated_encrypt(updates.api_key) if updates.api_key else None
-    if updates.enabled is not None:
-        row.enabled = updates.enabled
+    async def update() -> None:
+        if updates.name is not None:
+            row.name = updates.name
+        if updates.endpoint is not None:
+            row.endpoint = updates.endpoint
+        if updates.api_key is not None:
+            row.api_key = deprecated_encrypt(updates.api_key) if updates.api_key else None
+        if updates.enabled is not None:
+            row.enabled = updates.enabled
+        row.updated_at = now
+        await db.commit()
 
-    row.updated_at = now
-    await db.commit()
-
+    changed = sorted(updates.model_dump(exclude_unset=True))
+    await audited_change(
+        AUDIT_PREFIX,
+        AUDIT_SERVICE,
+        "update_abi_server",
+        server_id,
+        update,
+        detail=f"in {workspace_id}: {', '.join(changed) or 'nothing'}",
+    )
     return _to_abi_server(row)
 
 
@@ -203,7 +227,16 @@ async def delete_abi_server(
     if not row:
         raise HTTPException(status_code=404, detail="ABI server not found")
 
-    await db.delete(row)
-    await db.commit()
+    async def delete() -> None:
+        await db.delete(row)
+        await db.commit()
 
+    await audited_change(
+        AUDIT_PREFIX,
+        AUDIT_SERVICE,
+        "delete_abi_server",
+        server_id,
+        delete,
+        detail=f"{row.name} in {workspace_id}",
+    )
     return {"status": "deleted"}

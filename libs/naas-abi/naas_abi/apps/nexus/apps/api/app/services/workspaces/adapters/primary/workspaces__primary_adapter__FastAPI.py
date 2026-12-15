@@ -34,6 +34,7 @@ from naas_abi.apps.nexus.apps.api.app.core.workspace_seed_catalog import catalog
 from naas_abi.apps.nexus.apps.api.app.services.agents.adapters.primary.agents__primary_adapter__FastAPI import (
     seed_workspace_agents,
 )
+from naas_abi.apps.nexus.apps.api.app.services.audit import audited_change
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__FastAPI import (
     _get_object_storage,
 )
@@ -67,6 +68,9 @@ from naas_abi.apps.nexus.apps.api.app.services.iam_admin.roles import (
     role_groups_of,
     role_options,
     roles_of_batch,
+)
+from naas_abi.apps.nexus.apps.api.app.services.organizations import (
+    logo_store as org_logo_store,
 )
 from naas_abi.apps.nexus.apps.api.app.services.organizations.adapters.secondary.postgres import (
     OrganizationSecondaryAdapterPostgres,
@@ -136,6 +140,9 @@ router.include_router(resource_access_router)
 
 # The workspace invite routes' counters (per inviting user, per address).
 _INVITE_LIMIT = "/api/workspaces/members/invite"
+# A server added, changed or removed is a configuration change of the workspace's
+# settings, recorded first (``audited_change``, #1868).
+SETTINGS_AUDIT = "settings."
 
 
 def _member_denied(role: str) -> HTTPException:
@@ -214,6 +221,9 @@ class WorkspaceCreate(BaseModel):
 
 class WorkspaceUpdate(BaseModel):
     owner_id: str | None = None
+    # Never changed here: a workspace moves with ``POST /{id}/move`` (``workspace_move``).
+    # Named so that a request sending it is refused, not silently ignored.
+    organization_id: str | None = None
     name: str | None = None
     logo_url: str | None = None
     logo_emoji: str | None = None
@@ -407,8 +417,10 @@ def _to_schema(
         updated_at=record.updated_at,
         organization_name=record.organization_name,
         organization_slug=record.organization_slug,
-        organization_logo_url=record.organization_logo_url,
-        organization_logo_rectangle_url=record.organization_logo_rectangle_url,
+        organization_logo_url=org_logo_store.public_logo_url(record.organization_logo_url),
+        organization_logo_rectangle_url=org_logo_store.public_logo_url(
+            record.organization_logo_rectangle_url
+        ),
         current_user_role=current_user_role,
         # No role brings a feature: without IAM's answer, none is shown.
         feature_flags=feature_flags
@@ -628,6 +640,12 @@ async def update_workspace(
     # The drive flags of earlier versions are gone: Platform Files and System Files are
     # IAM's (``GET /api/files/views``). An older client sending them is ignored.
     changes = updates.model_dump(exclude_unset=True)
+    if "organization_id" in changes:
+        raise HTTPException(
+            status_code=400,
+            detail="A workspace moves to another organization with "
+            f"POST /api/workspaces/{workspace_id}/move",
+        )
     role = await service.get_workspace_role(current_user.id, workspace_id)
 
     if "owner_id" in changes:
@@ -1343,16 +1361,24 @@ async def create_inference_server(
     current_user: User = Depends(get_current_user_required),
     service: WorkspaceService = Depends(get_workspace_service),
 ) -> InferenceServer:
-    server = await service.create_inference_server(
-        workspace_id=workspace_id,
-        name=server_data.name,
-        server_type=server_data.type,
-        endpoint=server_data.endpoint,
-        description=server_data.description,
-        enabled=server_data.enabled,
-        api_key=deprecated_encrypt(server_data.api_key) if server_data.api_key else None,
-        health_path=server_data.health_path,
-        models_path=server_data.models_path,
+    server = await audited_change(
+        SETTINGS_AUDIT,
+        "servers",
+        "create_server",
+        server_data.name,
+        lambda: service.create_inference_server(
+            workspace_id=workspace_id,
+            name=server_data.name,
+            server_type=server_data.type,
+            endpoint=server_data.endpoint,
+            description=server_data.description,
+            enabled=server_data.enabled,
+            api_key=deprecated_encrypt(server_data.api_key) if server_data.api_key else None,
+            health_path=server_data.health_path,
+            models_path=server_data.models_path,
+        ),
+        user=current_user,
+        detail=f"in {workspace_id}",
     )
     return InferenceServer(**server.__dict__)
 
@@ -1372,16 +1398,25 @@ async def update_inference_server(
     if updates.api_key is not None:
         api_key = deprecated_encrypt(updates.api_key) if updates.api_key else None
 
-    server = await service.update_inference_server(
-        workspace_id=workspace_id,
-        server_id=server_id,
-        name=updates.name,
-        endpoint=updates.endpoint,
-        description=updates.description,
-        enabled=updates.enabled,
-        api_key=api_key,
-        health_path=updates.health_path,
-        models_path=updates.models_path,
+    server = await audited_change(
+        SETTINGS_AUDIT,
+        "servers",
+        "update_server",
+        server_id,
+        lambda: service.update_inference_server(
+            workspace_id=workspace_id,
+            server_id=server_id,
+            name=updates.name,
+            endpoint=updates.endpoint,
+            description=updates.description,
+            enabled=updates.enabled,
+            api_key=api_key,
+            health_path=updates.health_path,
+            models_path=updates.models_path,
+        ),
+        user=current_user,
+        detail=f"in {workspace_id}: "
+        + (", ".join(sorted(updates.model_dump(exclude_unset=True))) or "nothing"),
     )
     if server is None:
         raise HTTPException(status_code=404, detail="Server not found")
@@ -1398,7 +1433,15 @@ async def delete_inference_server(
     current_user: User = Depends(get_current_user_required),
     service: WorkspaceService = Depends(get_workspace_service),
 ) -> dict:
-    deleted = await service.delete_inference_server(workspace_id=workspace_id, server_id=server_id)
+    deleted = await audited_change(
+        SETTINGS_AUDIT,
+        "servers",
+        "delete_server",
+        server_id,
+        lambda: service.delete_inference_server(workspace_id=workspace_id, server_id=server_id),
+        user=current_user,
+        detail=f"in {workspace_id}",
+    )
     if not deleted:
         raise HTTPException(status_code=404, detail="Server not found")
     return {"status": "deleted"}
@@ -1692,8 +1735,9 @@ async def get_current_background_image(
 
     The URL on the workspace row is the pointer. When that pointer is empty
     but a file is still committed under ``.home/background-img`` (a restart
-    used to clear the column), point the workspace at the file again. No
-    wallpaper at all is ``background_image_url: null``, not a 404.
+    used to clear the column), its URL is answered from the file. A read writes
+    nothing (#1956): the row keeps its pointer until an admin commits or removes
+    a wallpaper. No wallpaper at all is ``background_image_url: null``, not a 404.
     """
     record = await service.get_workspace(workspace_id=workspace_id)
     if record is None:
@@ -1703,12 +1747,7 @@ async def get_current_background_image(
     name = WorkspaceBackgroundImage(files_service, workspace_id).current_name()
     if not name:
         return BackgroundImageCurrent(background_image_url=None)
-    url = background_image_url(workspace_id, name)
-    await service.update_workspace(
-        workspace_id=workspace_id,
-        updates=WorkspaceUpdateInput(background_image_url=url),
-    )
-    return BackgroundImageCurrent(background_image_url=url)
+    return BackgroundImageCurrent(background_image_url=background_image_url(workspace_id, name))
 
 
 @router.get("/{workspace_id}/background-image", dependencies=[guard("GetWorkspace")])

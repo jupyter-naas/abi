@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { createVectorsOfferApi, type VectorsOfferApi } from './vectors-offer-api';
 import { bulkChanges, rowNote, vectorOfferExportRow, type VectorOfferRow, type VectorsOfferState } from './vectors-offer-model';
@@ -74,6 +75,8 @@ describe('the vectors offer API', () => {
     await api.save('ws1', { docs: false }, 'pol 2');
     expect(fetcher.mock.calls[1][0]).toBe('/api/workspaces/ws1/offer/vectors?policy=pol%202');
     expect(fetcher.mock.calls[1][1]).toMatchObject({ method: 'PUT', body: JSON.stringify({ changes: { docs: false } }) });
+    await api.read('new-organizations');
+    expect(fetcher.mock.calls[2][0]).toBe('/api/platform/default-organization/offer/vectors');
   });
 });
 
@@ -149,6 +152,23 @@ describe('VectorsOffer', () => {
     const m = await render(org, 'org:acme');
     expect(org.read).toHaveBeenCalledWith('org:acme', null);
     expect(m.host.textContent).toContain('workspaces of this organization');
+  });
+
+  it('on New organizations, edits what a new organization starts closing, the picker atop', async () => {
+    const api = fakeApi();
+    mounted = await mount(VectorsOffer, {
+      target: 'new-organizations',
+      policyId: null,
+      api: api as unknown as VectorsOfferApi,
+      pickerPrefix: createElement('span', { 'data-organization-picker': '' }, 'Organization'),
+    });
+    await mounted.flush();
+    expect(api.read).toHaveBeenCalledWith('new-organizations', null);
+    expect(mounted.host.textContent).toContain('a new organization starts offering its workspaces');
+    expect(mounted.host.querySelector('[data-policy-picker] [data-organization-picker]')).not.toBeNull();
+    await mounted.click(box(mounted, 'docs'));
+    await mounted.flush();
+    expect(api.save).toHaveBeenCalledWith('new-organizations', { docs: false }, null);
   });
 });
 

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
@@ -10,9 +10,14 @@ from naas_abi_core.services.activity_log.ActivityLogPort import (
     ActivityLogQuery,
     IActivityLogAdapter,
     IActivityLogDomain,
+    across_filters,
 )
 from naas_abi_core.services.activity_log.iam_catalog import CATALOG
 from naas_abi_core.services.iam.guard import ServiceGuard
+from naas_abi_core.services.iam.IAMPorts import (
+    PermissionDeniedError,
+    ResourceNotFoundError,
+)
 from naas_abi_core.services.ServiceBase import ServiceBase
 
 if TYPE_CHECKING:
@@ -31,10 +36,12 @@ class ActivityLogService(ServiceBase, IActivityLogDomain):
     never break the call site that produced the event.
 
     Wired with IAM (an owner), every operation is authorized against the
-    ``activity_log`` catalog on ``actor/<principal id>``. A recorded event's
-    actor is the call's (``call_actor``), never the event's ``actor_id``: an
-    anonymous call records nothing. A facade over NATS is not wired, and the
-    owner it calls checks and names the actor.
+    ``activity_log`` catalog on ``actor/<principal id>``. An event passed to
+    ``record`` is recorded under the call's actor (``call_actor``), never the
+    event's ``actor_id``; a batch (``record_many``) keeps each event's actor,
+    which the caller must be allowed to record for. An anonymous call records
+    nothing. A facade over NATS is not wired, and the owner it calls checks and
+    names the actor.
     """
 
     __adapter: IActivityLogAdapter
@@ -75,6 +82,48 @@ class ActivityLogService(ServiceBase, IActivityLogDomain):
 
             logger.warning(f"activity_log.record failed: {exc}")
 
+    def record_many(self, events: list[ActivityEvent]) -> None:
+        """Record a batch, each event under its own ``actor_id``, in order.
+
+        Unlike ``record``, the actor is the event's: wired with IAM, the
+        caller needs ``Record`` on each actor the batch names, checked once per
+        actor. The events of an actor refused are dropped, the others kept; an
+        anonymous call records nothing. Never raises, as ``record``.
+        """
+        from naas_abi_core import logger
+
+        try:
+            if not events:
+                return
+            if self._guard.enforcing:
+                if call_actor() is None:
+                    logger.debug(
+                        "activity_log.record_many: anonymous call, not recorded"
+                    )
+                    return
+                allowed: dict[str, bool] = {}
+                for event in events:
+                    if event.actor_id not in allowed:
+                        allowed[event.actor_id] = self._may_record(event.actor_id)
+                events = [event for event in events if allowed[event.actor_id]]
+                if not events:
+                    return
+            self.__adapter.record_many(events)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"activity_log.record_many failed: {exc}")
+
+    def _may_record(self, actor: str) -> bool:
+        try:
+            self._guard.require("Record", "actor", actor)
+        except (PermissionDeniedError, ResourceNotFoundError) as exc:
+            from naas_abi_core import logger
+
+            logger.warning(
+                f"activity_log.record_many: events of an actor dropped: {exc}"
+            )
+            return False
+        return True
+
     def query(
         self, actor_id: str, query: ActivityLogQuery | None = None
     ) -> list[ActivityEvent]:
@@ -87,6 +136,29 @@ class ActivityLogService(ServiceBase, IActivityLogDomain):
     ) -> Iterator[Iterator[ActivityEvent]]:
         self._guard.require("QueryStream", "actor", actor_id)
         with self.__adapter.query_stream(actor_id, query) as events:
+            yield events
+
+    @contextmanager
+    def query_across(
+        self,
+        query: ActivityLogQuery | None = None,
+        actors: Collection[str] | None = None,
+    ) -> Iterator[Iterator[ActivityEvent]]:
+        """The events of every actor (or of ``actors``) in one stream ordered
+        by time (``IActivityLogAdapter.query_across``). Wired with IAM, only
+        the actors the caller may ``QueryStream``: the others are left out,
+        as ``list_actors`` leaves out those it may not list."""
+        query = across_filters(query)
+        if self._guard.enforcing:
+            candidates = (
+                self.__adapter.list_actors() if actors is None else list(actors)
+            )
+            allowed = self._guard.filter(
+                "QueryStream", "actor", candidates, lambda actor: actor
+            )
+            if actors is not None or len(allowed) < len(candidates):
+                actors = allowed
+        with self.__adapter.query_across(query, actors) as events:
             yield events
 
     def list_actors(self) -> list[str]:

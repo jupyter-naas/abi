@@ -197,3 +197,50 @@ def test_wire_codes_round_trip():
             raise_authorization_error(code, str(error))
     assert authorization_error_code(ValueError()) is None
     raise_authorization_error("SOMETHING_ELSE", "x")  # not ours: returns
+
+
+# -- IAM's action log (#1865): the guard's own refusals are recorded ----------------
+
+
+def _recorded(log) -> list:
+    sent: list = []
+    log._send = sent.extend  # the queue's sink, read back
+    log.flush()
+    return sent
+
+
+def test_a_create_in_an_unknown_container_is_recorded_as_refused(h, guard, bob):
+    from naas_abi_core.services.iam import action_log
+
+    h.register("ws-1")
+    log = action_log.configure(action_log.ActionLogPolicy(), lambda _: None)
+    with _as(bob, workspace("ws-unregistered")), pytest.raises(BoxNotFound):
+        guard.create("CreateBox", "box", "b", not_found=lambda: BoxNotFound("b"))
+
+    [event] = _recorded(log)
+    assert (event.action_name, event.outcome, event.decision_reason) == (
+        "boxes:CreateBox",
+        "not_found",
+        "unknown_container",
+    )
+    assert event.actor_id == bob.id
+    assert event.principal_id == "api"
+
+
+def test_a_create_refused_for_its_container_is_recorded_as_refused(h, guard, bob):
+    from naas_abi_core.services.iam import action_log
+
+    h.register("ws-1")
+    h.register("ws-2")
+    h.admin("put_placement", "boxes", "b", WS1)
+    log = action_log.configure(action_log.ActionLogPolicy(), lambda _: None)
+    with _as(bob, WS2), pytest.raises(PermissionDeniedError):
+        guard.create("CreateBox", "box", "b")
+
+    [event] = _recorded(log)
+    assert (event.action_name, event.outcome, event.decision_reason) == (
+        "boxes:CreateBox",
+        "denied",
+        "container_mismatch",
+    )
+    assert event.resource_name == f"{WS1}/boxes:box/b"

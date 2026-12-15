@@ -8,8 +8,9 @@ import { DEFAULT_FRAMING, type BackgroundFraming } from '@/lib/home-background';
  * The Home desk wallpaper, drawn the same way on the desk and in the Edit
  * background image preview so what is framed there is what the desk shows:
  * the image covers the frame, its focal point (x%, y%) is kept in view, and
- * it is scaled by `zoom` around that point. A light workspace-accent tint keeps
- * desk icons legible.
+ * it is scaled by `zoom` around that point. The image is shown as it is, with
+ * no colour layer over it: desk icons stay legible on their own dark tiles and
+ * text shadow. Without an image, the desk falls back to a light accent tint.
  */
 export function DeskWallpaper({
   imageUrl,
@@ -31,13 +32,8 @@ export function DeskWallpaper({
   };
 
   return (
-    <div className={cn('overflow-hidden bg-workspace-accent-30', className)} aria-hidden>
-      {imageUrl && (
-        <>
-          <div className="absolute inset-0" style={imageStyle} />
-          <div className="absolute inset-0 bg-workspace-accent-30" />
-        </>
-      )}
+    <div className={cn('overflow-hidden', !imageUrl && 'bg-workspace-accent-30', className)} aria-hidden>
+      {imageUrl && <div className="absolute inset-0" style={imageStyle} />}
     </div>
   );
 }

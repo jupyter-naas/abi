@@ -170,14 +170,16 @@ every page once, unmeasured, before measuring, but its numbers stay a dev server
 Top level: `boot` (the app's start, once per user), `every_page` (calls the shell makes
 on every page; empty: a client-side navigation refetches nothing of the shell),
 `detail_ratio`, `search_ratio`. A call whose placeholder has no value (an empty list,
-no id) is not made. A feature the stack does not have (Vectors before #1720, Code where
-the feature is off) answers 404 or 403: set its `weight` to 0.
+no id) is not made. A feature the stack does not have (Vectors before #1720) answers
+404: set its `weight` to 0.
 
 ## What a virtual user does
 
 Signed in (one account per virtual user, accounts reused round-robin when there are
 fewer), it makes the app's start calls (`boot`), then, until the run ends: picks a
-feature by `weight`, opens its page (the shell's `every_page` calls and the feature's
+feature by `weight` among those its sidebar shows (the workspace's `feature_flags` in
+`/api/workspaces`: the offer and the user's level; a feature without a flag, Home, is
+always there), opens its page (the shell's `every_page` calls and the feature's
 `list` calls, in parallel as the browser does), opens a detail (`detail_ratio`, an id
 from the list) and runs a search (`search_ratio`, a term from `search_terms`), with a
 think time between pages. Edit `scenario.json` to change the mix; the page-load

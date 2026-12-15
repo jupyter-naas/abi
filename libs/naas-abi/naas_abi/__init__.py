@@ -1,4 +1,5 @@
 from datetime import timedelta
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI
@@ -15,6 +16,7 @@ from naas_abi_core.services.cache.CacheService import CacheService
 from naas_abi_core.services.dataset.DatasetService import DatasetService
 from naas_abi_core.services.email.EmailService import EmailService
 from naas_abi_core.services.event.EventService import EventService
+from naas_abi_core.services.keyvalue.KeyValueService import KeyValueService
 from naas_abi_core.services.model_registry.ModelRegistryService import (
     ModelRegistryService,
 )
@@ -39,6 +41,28 @@ from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
 from naas_abi.apps.nexus.ontology_iri import normalize_domain, ontology_namespace
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
+
+# Generated from the nexus catalog (``...services/iam/action_types.py``); named here,
+# not imported, so loading the module does not load the Nexus API.
+NEXUS_ACTION_TYPES_FILE = (
+    Path(__file__).resolve().parent
+    / "apps/nexus/apps/api/app/services/iam/ontologies/modules/NexusActionTypes.ttl"
+)
+# The event types of Nexus's own administration changes (#1866) and its other events
+# (#1868: identity events, settings, organizations, app projects), which realize nexus
+# actions, and the links of the engine's event types to the nexus actions they record.
+NEXUS_EVENT_ONTOLOGY_FILES = tuple(
+    Path(__file__).resolve().parent / f"apps/nexus/apps/api/app/services/{path}"
+    for path in (
+        "accounts/ontologies/modules/AccountEventOntology.ttl",
+        "apps/ontologies/modules/AppProjectEventOntology.ttl",
+        "iam/ontologies/modules/NexusActionEventOntology.ttl",
+        "identity_events/ontologies/modules/IdentityEventOntology.ttl",
+        "organizations/ontologies/modules/OrganizationEventOntology.ttl",
+        "settings/ontologies/modules/SettingsEventOntology.ttl",
+        "sysadmin/ontologies/modules/SysadminEventOntology.ttl",
+    )
+)
 
 
 def _initialize_nexus_service_registry() -> None:
@@ -690,6 +714,8 @@ class ABIModule(BaseModule):
             DatasetService,
             VectorStoreService,
             BusService,
+            # Nexus's limits shared by its API processes (coordination, #1795).
+            KeyValueService,
             CacheService,
             EmailService,
             ActivityLogService,
@@ -936,6 +962,12 @@ class ABIModule(BaseModule):
 
     def on_load(self):
         super().on_load()
+        # The nexus catalog's actions as process types (NexusActionTypes, #1863):
+        # loaded into the schema graph beside the engine's own (#1865).
+        # Its own event types (#1866), named by those actions' events.
+        for path in (NEXUS_ACTION_TYPES_FILE, *NEXUS_EVENT_ONTOLOGY_FILES):
+            if str(path) not in self.ontologies:
+                self.ontologies.append(str(path))
         # from naas_abi_core.services.triple_store.TripleStorePorts import OntologyEvent
         # from rdflib import URIRef
 
@@ -945,10 +977,8 @@ class ABIModule(BaseModule):
         #     OntologyEvent.INSERT,
         # )
 
-    def api(self, app: FastAPI) -> None:
-        # Initialize Nexus platform (graphs + agent metadata in the triple
-        # store). Deferred from on_initialized so non-API entry points
-        # (Dagster run workers, CLI commands, tests) don't pay this cost.
+    def _apply_platform_pipeline(self) -> None:
+        """The Nexus platform (graphs + agent metadata in the triple store)."""
         from naas_abi.scripts.apply_nexus_platform_pipeline import (
             apply_nexus_platform_pipeline,
         )
@@ -958,6 +988,66 @@ class ABIModule(BaseModule):
             triple_store=self.engine.services.triple_store,
             object_storage=self.engine.services.object_storage,
         )
+
+    def _resolve_secrets_key(self, *, may_generate: bool = True) -> None:
+        """The workspace secrets' key: configured, else the stored one, else (when
+        ``may_generate``) one generated and stored: a first start."""
+        from naas_abi.apps.nexus.apps.api.app.core import config as nexus_config
+        from naas_abi.apps.nexus.apps.api.app.core.secret_key import (
+            read_secrets_key,
+            resolve_secrets_key,
+        )
+
+        resolve = resolve_secrets_key if may_generate else read_secrets_key
+        nexus_config.settings.secrets_encryption_key = resolve(
+            nexus_config.settings.secrets_encryption_key, self.engine.services.secret
+        )
+
+    @staticmethod
+    def _api_may_generate_secrets_key() -> bool:
+        """Whether this API process may make the secrets key (#1797): only as the
+        one process of ``all``. The API apart from the engine (``api``), with one
+        worker or several, reads the key the engine process made, or refuses to
+        start: workers starting together would each store a different key."""
+        import os
+
+        from naas_abi_core.engine.api_workers import current_api_workers
+        from naas_abi_core.engine.process_mode import current_process_mode
+
+        return (
+            current_process_mode(os.environ) != "api"
+            and current_api_workers(os.environ) == 1
+        )
+
+    def database_pools(self, workers: int) -> list[Any]:
+        """Nexus's PostgreSQL pool, in each of the API's ``workers`` processes
+        (#1797): the engine process opens none. None on SQLite."""
+        from naas_abi.apps.nexus.apps.api.app.core.config import settings
+        from naas_abi.apps.nexus.apps.api.app.core.database import nexus_pool_share
+
+        share = nexus_pool_share(settings, workers=workers)
+        return [] if share is None else [share]
+
+    def on_engine_process(self) -> None:
+        """The engine apart from the API (``ABI_PROCESS_MODE=engine``, #1796):
+        the platform pipeline runs here, once, instead of in every API process;
+        and a first start's secrets key is made here, before the API processes
+        read it."""
+        self._apply_platform_pipeline()
+        self._resolve_secrets_key()
+
+    def api(self, app: FastAPI) -> None:
+        # Initialize Nexus platform (graphs + agent metadata in the triple
+        # store). Deferred from on_initialized so non-API entry points
+        # (Dagster run workers, CLI commands, tests) don't pay this cost. The
+        # API apart from the engine (``api`` mode) leaves it to the engine
+        # process (``on_engine_process``).
+        import os
+
+        from naas_abi_core.engine.process_mode import current_process_mode
+
+        if current_process_mode(os.environ) != "api":
+            self._apply_platform_pipeline()
 
         # Keep API and Nexus CORS aligned from a single source of truth.
         app.state.abi_cors_origins = self.engine.api_configuration.cors_origins
@@ -977,18 +1067,14 @@ class ABIModule(BaseModule):
         if self.engine.services.activity_log_available():
             app.state.activity_log_service = self.engine.services.activity_log
 
-        # Only the API process resolves the key: generating it here rather than
+        # Only the API process resolves the key (and the engine process before
+        # it, when apart: ``on_engine_process``): generating it here rather than
         # in ``on_initialized`` keeps Dagster and CLI engines from racing the
-        # API to write a different one.
+        # API to write a different one. The API apart only reads it (#1797).
+        self._resolve_secrets_key(may_generate=self._api_may_generate_secrets_key())
         from naas_abi.apps.nexus.apps.api.app.core import config as nexus_config
-        from naas_abi.apps.nexus.apps.api.app.core.secret_key import (
-            legacy_secret_keys,
-            resolve_secrets_key,
-        )
+        from naas_abi.apps.nexus.apps.api.app.core.secret_key import legacy_secret_keys
 
-        nexus_config.settings.secrets_encryption_key = resolve_secrets_key(
-            nexus_config.settings.secrets_encryption_key, self.engine.services.secret
-        )
         # What the old signing key encrypted moves under the new key at start.
         app.state.legacy_secret_keys = legacy_secret_keys(
             nexus_config.settings.secret_key, self.engine.services.secret

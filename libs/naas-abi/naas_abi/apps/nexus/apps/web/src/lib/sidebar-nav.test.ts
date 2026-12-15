@@ -29,7 +29,7 @@ describe('mergeNavOrder', () => {
     const persisted = ['apps', 'apps', 'not-a-section', 'lab'];
     const merged = mergeNavOrder(persisted);
     expect(merged.filter((id) => id === 'apps')).toHaveLength(1);
-    expect(merged.slice(0, 3)).toEqual(['home', 'search', 'apps']);
+    expect(merged.slice(0, 5)).toEqual(['home', 'search', 'chat', 'tasks', 'apps']);
     expect(merged).not.toContain('lab');
   });
 
@@ -44,10 +44,10 @@ describe('mergeNavOrder', () => {
 
   it('leaves a customised order where the user put search', () => {
     const custom = ['home', 'chat', 'tasks', 'apps', 'files', 'search', 'maps', 'ontology', 'graph', 'datasets', 'slides', 'documents', 'sheets', 'code', 'marketplace'];
-    // Orchestrations and Vectors, new since, come after their catalog predecessors (Sheets, Datasets).
+    // Orchestrations and Vectors, new since, come after their catalog predecessors (Maps, Datasets).
     const merged = mergeNavOrder(custom);
     expect(merged.filter((id) => id !== 'orchestrations' && id !== 'vectors')).toEqual(custom);
-    expect(merged.indexOf('orchestrations')).toBe(merged.indexOf('sheets') + 1);
+    expect(merged.indexOf('orchestrations')).toBe(merged.indexOf('maps') + 1);
     expect(merged.indexOf('vectors')).toBe(merged.indexOf('datasets') + 1);
   });
 
@@ -83,6 +83,25 @@ describe('mergeNavOrder', () => {
 
   it('puts vectors right after datasets', () => {
     expect(DEFAULT_NAV_ORDER.indexOf('vectors')).toBe(DEFAULT_NAV_ORDER.indexOf('datasets') + 1);
+  });
+
+  it('groups the default by kind: base, artifacts, data, other', () => {
+    expect([...DEFAULT_NAV_ORDER]).toEqual([
+      'home', 'search', 'chat', 'tasks',
+      'apps', 'slides', 'documents', 'sheets',
+      'files', 'datasets', 'vectors', 'ontology', 'graph', 'maps',
+      'orchestrations', 'code', 'marketplace',
+    ]);
+  });
+
+  it('follows the grouped default when the saved order is the one before it', () => {
+    const beforeGroups = ['home', 'search', 'apps', 'files', 'chat', 'tasks', 'maps', 'ontology', 'graph', 'datasets', 'vectors', 'slides', 'documents', 'sheets', 'orchestrations', 'code', 'marketplace'];
+    expect(mergeNavOrder(beforeGroups)).toEqual([...DEFAULT_NAV_ORDER]);
+  });
+
+  it('keeps a customised order through the regrouping', () => {
+    const custom = ['home', 'chat', 'search', 'apps', 'files', 'tasks', 'maps', 'ontology', 'graph', 'datasets', 'vectors', 'slides', 'documents', 'sheets', 'orchestrations', 'code', 'marketplace'];
+    expect(mergeNavOrder(custom)).toEqual(custom);
   });
 });
 

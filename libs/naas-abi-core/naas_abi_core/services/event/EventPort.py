@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from threading import Thread
@@ -14,6 +14,12 @@ class EventNotFoundError(Exception):
 
 class InvalidEventError(Exception):
     """Raised when a published object is not a LogProcess subclass instance."""
+
+
+class EventQueryTimeoutError(Exception):
+    """A read of the log gave up past its deadline (or found no free
+    connection in time): narrower bounds (period, type, filters) read less.
+    Over NATS: ``QUERY_TIMEOUT``."""
 
 
 @dataclass(frozen=True)
@@ -29,6 +35,17 @@ class StoredEvent:
     seq: int           # global monotonic sequence
     timestamp: str     # ISO 8601
     payload: bytes     # serialized RDF graph (n-triples)
+
+
+@dataclass(frozen=True)
+class NewEvent:
+    """An event to append, already serialized: what ``append`` takes, as one
+    value, for ``append_many``."""
+
+    event_id: str
+    event_type: str
+    timestamp: str
+    payload: bytes
 
 
 @dataclass(frozen=True)
@@ -56,6 +73,12 @@ class IEventAdapter(ABC):
         payload: bytes,
     ) -> StoredEvent:
         """Persist one event. Returns the stored record with its assigned `seq`."""
+
+    @abstractmethod
+    def append_many(self, events: Sequence[NewEvent]) -> list[StoredEvent]:
+        """Persist ``events`` in one transaction, in order: all or none. Returns
+        them stored, with the ``seq`` each was given (ascending). A batch writer
+        (IAM's action log, #1865) uses it: one call and one commit per batch."""
 
     @abstractmethod
     def query(
@@ -309,6 +332,18 @@ class IEventService(ABC):
         Its publisher stamped it and broadcasts it on its own bus, so this
         only makes it durable: nothing is broadcast here.
         """
+
+    @abstractmethod
+    def append_stored_many(self, events: Sequence[NewEvent]) -> list[StoredEvent]:
+        """``append_stored`` for several events, in one transaction: all are
+        appended or none. The caller needs ``event:Append`` on each event's type."""
+
+    @abstractmethod
+    def publish_many(self, events: Sequence[Any]) -> list[StoredEvent]:
+        """``publish`` for several events (LogProcess instances), stored in one
+        call and one transaction, then broadcast one by one. Each is stamped
+        from the current call where it does not say otherwise, so a batch writer
+        sets the fields of the call each event belongs to before it queues it."""
 
     @abstractmethod
     def max_seq(self, event_type: str | None = None) -> int:

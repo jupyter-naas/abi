@@ -165,6 +165,9 @@ def test_payload_summary_keeps_the_telling_fields():
         "created_at": "2026-10-02T15:20:47+00:00",
         "triggered_via": "api",
         "actor_user_id": "user-1",
+        "actor_id": "user-1",
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "span_id": "00f067aa0ba902b7",
         "prefix": "naas_abi/nexus",
         "key": "metadata.json",
         "size_bytes": 1108,
@@ -177,5 +180,7 @@ def test_payload_summary_keeps_the_telling_fields():
     assert summary.startswith("path=naas_abi/nexus/metadata.json · graph_name=nexus-identity")
     assert "size=1.1 KB" in summary
     assert "_uri" not in summary and "triggered_via" not in summary
+    # The actor and the correlation key (#1864) are the entry's, not the summary's.
+    assert not any(k in summary for k in ("actor_id", "trace_id", "span_id"))
     assert payload_summary("not an object") == ""
     assert len(payload_fields({"note": "y" * 200})[0][1]) == 48

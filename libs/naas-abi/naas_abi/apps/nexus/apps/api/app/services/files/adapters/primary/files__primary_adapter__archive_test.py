@@ -241,6 +241,67 @@ def test_slots_are_bounded_per_person_and_in_all() -> None:
     assert slots.in_flight == 0
 
 
+def test_the_bounds_hold_across_api_processes() -> None:
+    # Two API processes on one key-value store (#1795): the caps are the deployment's.
+    from naas_abi.apps.nexus.apps.api.app.services.coordination.adapters.secondary.kv_slots import (  # noqa: E501
+        KeyValueSlots,
+    )
+    from naas_abi_core.services.keyvalue.adapters.secondary.PythonAdapter import PythonAdapter
+
+    kv = PythonAdapter()
+    first = archive_adapter.ArchiveSlots(max_concurrent=2, max_per_user=1, store=KeyValueSlots(kv))
+    second = archive_adapter.ArchiveSlots(max_concurrent=2, max_per_user=1, store=KeyValueSlots(kv))
+
+    a = first.claim("a")
+    assert a is not None
+    assert second.claim("a") is None  # theirs is streaming in the other process
+    assert second.held_by("a") == 1
+    b = second.claim("b")
+    assert b is not None
+    assert first.claim("c") is None  # two in flight in all
+    assert first.in_flight == second.in_flight == 2
+    a.release()
+    assert second.claim("c") is not None
+
+
+def test_a_long_stream_keeps_its_slot(monkeypatch) -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.coordination.adapters.secondary.memory_slots import (  # noqa: E501
+        MemorySlots,
+    )
+
+    now = [1000.0]
+    store = MemorySlots(clock=lambda: now[0])
+    monkeypatch.setattr(archive_adapter.time, "monotonic", lambda: now[0])
+    slots = archive_adapter.ArchiveSlots(max_concurrent=1, max_per_user=1, store=store)
+    slot = slots.claim("a")
+    assert slot is not None
+
+    def chunks():  # noqa: ANN202
+        for _ in range(3):
+            now[0] += archive_adapter.LEASE_SECONDS * 0.6
+            yield b"x"
+
+    assert list(slot.kept(chunks())) == [b"x", b"x", b"x"]
+    assert slots.claim("b") is None  # renewed while it streamed: still held
+    slot.release()
+    assert slots.in_flight == 0
+
+
+def test_a_dead_process_frees_its_slots() -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.coordination.adapters.secondary.memory_slots import (  # noqa: E501
+        MemorySlots,
+    )
+
+    now = [1000.0]
+    store = MemorySlots(clock=lambda: now[0])
+    slots = archive_adapter.ArchiveSlots(max_concurrent=1, max_per_user=1, store=store)
+    assert slots.claim("a") is not None  # never released: its process died
+
+    now[0] += archive_adapter.LEASE_SECONDS + 1
+
+    assert slots.claim("b") is not None
+
+
 # -- off the event loop, and no database session held ------------------------------------
 
 

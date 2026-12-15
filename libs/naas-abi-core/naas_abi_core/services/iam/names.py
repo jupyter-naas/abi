@@ -20,7 +20,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote, unquote
 
 IdKind = Literal["opaque", "path", "singleton"]
@@ -276,6 +276,30 @@ def within(container: str, ancestor: str) -> bool:
     if ancestor == PLATFORM:
         return True
     return container == ancestor or container.startswith(ancestor + "/")
+
+
+def rebased(value: str, old: str, new: str) -> str:
+    """``value`` with the container ``old`` at its start written ``new``, when it
+    is ``old`` itself or a name, scope or pattern below it (``old/...``); any other
+    value as it is (a container moving, ``IAMService.move_container``). The platform
+    is never rebased: everything sits within it."""
+    if old == PLATFORM or not within(value, old):
+        return value
+    return new + value[len(old) :]
+
+
+def rebased_json(value: Any, old: str, new: str) -> Any:
+    """``value`` (a JSON document: a policy, narrowing statements, a manifest) with
+    every string in it ``rebased``; keys are left as they are."""
+    if isinstance(value, str):
+        return rebased(value, old, new)
+    if isinstance(value, list):
+        return [rebased_json(item, old, new) for item in value]
+    if isinstance(value, tuple):
+        return tuple(rebased_json(item, old, new) for item in value)
+    if isinstance(value, dict):
+        return {key: rebased_json(item, old, new) for key, item in value.items()}
+    return value
 
 
 def anywhere(rest: str) -> list[str]:

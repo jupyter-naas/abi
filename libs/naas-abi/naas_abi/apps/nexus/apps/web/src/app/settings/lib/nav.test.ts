@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { Bot, LayoutGrid, Network } from 'lucide-react';
 import {
   DRIVES_ITEM,
+  FEATURE_DETAIL_ITEMS,
   firstPlatformSettingsPath,
   holds,
   GENERAL_ITEM,
@@ -8,6 +10,7 @@ import {
   NEXUS_TABLES_ITEM,
   ORGANIZATIONS_ITEM,
   parsePlatformSettingsRoute,
+  platformFeaturePage,
   platformSettingsGroups,
   platformSettingsItemFor,
   ACCESS_ITEMS,
@@ -45,7 +48,7 @@ const ids = (actions: PlatformActions | null) =>
   visiblePlatformSettingsGroups(actions).flatMap((group) => group.items.map((item) => item.id));
 
 // The first group has no heading: the Platform tab names it.
-const GROUPS = [null, 'Access', 'System', 'Activity', 'Resources', 'Data'];
+const GROUPS = [null, 'Access', 'Features', 'System', 'Observability', 'Resources', 'Data'];
 const items = (label: string | null) =>
   (platformSettingsGroups.find((group) => group.label === label)?.items ?? []).map((item) => [
     item.label,
@@ -53,7 +56,7 @@ const items = (label: string | null) =>
   ]);
 
 describe('platformSettingsGroups', () => {
-  it('is its pages (no heading), then Access, System, Activity, Resources and Data', () => {
+  it('is its pages (no heading), then Access, Features, System, Observability, Resources and Data', () => {
     expect(platformSettingsGroups.map((group) => group.label)).toEqual(GROUPS);
     expect(items(null)).toEqual([
       ['General', '/settings/general'],
@@ -71,8 +74,20 @@ describe('platformSettingsGroups', () => {
       ['Service accounts', '/settings/access/service-accounts'],
       ['Module approvals', '/settings/access/approvals'],
       ['Simulator', '/settings/access/simulator'],
-      ['Audit', '/settings/access/audit'],
       ['Models', '/settings/models'],
+    ]);
+    // The detail of a feature, as a workspace's Features group (#1911): an organization's, picked atop.
+    // Agents, Apps and Orchestrations: Access › Modules on their kinds (#1982). A to Z.
+    expect(items('Features')).toEqual([
+      ['Agents', '/settings/features/agents'],
+      ['Apps', '/settings/features/apps'],
+      ['Datasets', '/settings/features/datasets'],
+      ['Files', '/settings/features/files'],
+      ['Models', '/settings/features/models'],
+      ['Ontologies', '/settings/features/ontologies'],
+      ['Orchestrations', '/settings/features/orchestrations'],
+      ['Search', '/settings/features/search'],
+      ['Vectors', '/settings/features/vectors'],
     ]);
     expect(items('System')).toEqual([
       ['Overview', '/settings/system'],
@@ -86,12 +101,11 @@ describe('platformSettingsGroups', () => {
       ['Layers', '/settings/system/layers'],
       ['Diagrams', '/settings/system/diagrams'],
     ]);
-    expect(items('Activity')).toEqual([
-      ['Live traffic', '/settings/activity/traffic'],
-      ['Traces', '/settings/activity/traces'],
-      ['Events', '/settings/activity/events'],
-      ['Event store', '/settings/activity/event-store'],
-      ['Activity log', '/settings/activity/log'],
+    // What happened, who called, how it ran (#1916): Traces left System, its URL did not.
+    expect(items('Observability')).toEqual([
+      ['Activity', '/settings/activity'],
+      ['Requests', '/settings/activity/requests'],
+      ['Traces', '/settings/system/traces'],
     ]);
     expect(items('Resources')).toEqual([
       // Workflows first: what the modules bring that no feature shows yet.
@@ -127,7 +141,16 @@ describe('platformSettingsGroups', () => {
     expect(new Set(all.map((item) => item.id)).size).toBe(all.length);
     expect(new Set(all.map((item) => item.href)).size).toBe(all.length);
     expect(all.every((item) => item.icon)).toBe(true);
-    expect(new Set(all.map((item) => item.icon)).size).toBe(all.length);
+    // The Features pages take a workspace's icons (the same feature, the same icon at every
+    // level), some also a store's or Access › Models': every other page has one of its own.
+    const own = all.filter((item) => !FEATURE_DETAIL_ITEMS.includes(item));
+    expect(new Set(own.map((item) => item.icon)).size).toBe(own.length);
+    const icon = (id: string) => FEATURE_DETAIL_ITEMS.find((item) => item.id === id)?.icon;
+    expect([icon('features-agents'), icon('features-apps'), icon('features-orchestrations')]).toEqual([
+      Bot,
+      LayoutGrid,
+      Network,
+    ]);
   });
 
   it('needs nexus:ListUsers or iam:ListAttachments for Users, nexus:ListDrives for Drives, its own IAM actions for each Access page, nexus:ReadSystem for the rest', () => {
@@ -137,7 +160,6 @@ describe('platformSettingsGroups', () => {
       'access-service-accounts': ['iam:ListPrincipals'],
       'access-approvals': ['iam:ListManifests'],
       'access-simulator': ['iam:Explain'],
-      'access-audit': ['nexus:ReadSystem'],
     };
     const single: Record<string, string> = { drives: 'nexus:ListDrives', models: 'iam:ListPolicies' };
     for (const item of platformSettingsGroups.flatMap((group) => group.items)) {
@@ -156,7 +178,10 @@ describe('platformSettingsGroups', () => {
 
 describe('what the caller sees', () => {
   it('shows a platform admin everything, General first', () => {
-    expect(ids(platformAdmin)).toHaveLength(44);
+    // 48: Live traffic became the Live mode of Traces (#1872), the Event store Activity's Types (#1871);
+    // Datasets and Vectors moved from Access to the Features group (#1911); 51: Agents, Apps and
+    // Orchestrations joined it (#1982); 50: Access › Audit is Activity's Administration filter (#1862).
+    expect(ids(platformAdmin)).toHaveLength(50);
     expect(ids(platformAdmin)).toContain('users');
     expect(ids(platformAdmin)).toContain('drives');
     expect(visiblePlatformSettingsGroups(platformAdmin).map((group) => group.label)).toEqual(GROUPS);
@@ -175,12 +200,22 @@ describe('what the caller sees', () => {
     expect(firstPlatformSettingsPath(holdingsLister)).toBe('/settings/users');
   });
 
-  it('shows a reader of the system everything but Users and the IAM pages of Access, its Audit included', () => {
+  it('shows a reader of the system everything but Users and the IAM pages of Access', () => {
     expect(ids(systemReader).filter((id) => id.startsWith('access-'))).toEqual([
       'access-features',
       'access-core-services',
       'access-modules',
-      'access-audit',
+    ]);
+    expect(ids(systemReader).filter((id) => id.startsWith('features-'))).toEqual([
+      'features-agents',
+      'features-apps',
+      'features-datasets',
+      'features-files',
+      'features-models',
+      'features-ontologies',
+      'features-orchestrations',
+      'features-search',
+      'features-vectors',
     ]);
     expect(ids(systemReader)).not.toContain('users');
     expect(ids(systemReader)).not.toContain('drives');
@@ -191,7 +226,18 @@ describe('what the caller sees', () => {
     const groups = visiblePlatformSettingsGroups(systemReader);
     expect(groups.map((group) => group.label)).toEqual(GROUPS);
     expect(groups[0].items.map((item) => item.label)).toEqual(['General', 'Theme', 'Organizations']);
-    expect(groups[1].items.map((item) => item.label)).toEqual(['Features', 'Core Services', 'Modules', 'Audit']);
+    expect(groups[1].items.map((item) => item.label)).toEqual(['Features', 'Core Services', 'Modules']);
+    expect(groups[2].items.map((item) => item.label)).toEqual([
+      'Agents',
+      'Apps',
+      'Datasets',
+      'Files',
+      'Models',
+      'Ontologies',
+      'Orchestrations',
+      'Search',
+      'Vectors',
+    ]);
   });
 
   it('shows Users to whoever IAM lets list the users, and nothing else to them', () => {
@@ -220,6 +266,25 @@ describe('what the caller sees', () => {
     expect(holds(policies, { 'iam:CreatePolicy': true })).toBe(true);
     expect(holds(policies, { 'iam:ListAttachments': true })).toBe(true);
     expect(holds(policies, { 'iam:ListPolicies': false })).toBe(false);
+  });
+});
+
+describe('platformFeaturePage', () => {
+  it("is a feature's page under Features, the organization picked kept, for the features that have one", () => {
+    expect(platformFeaturePage('datasets', 'org:org-1')).toBe('/settings/features/datasets?org=org-1');
+    expect(platformFeaturePage('vectors', 'new-organizations')).toBe('/settings/features/vectors?org=new-organizations');
+    expect(platformFeaturePage('datasets', 'platform')).toBeNull();
+    // Chat's page is Models, the ontology's Ontologies, as a workspace's (#1913).
+    expect(platformFeaturePage('chat', 'org:org-1')).toBe('/settings/features/models?org=org-1');
+    expect(platformFeaturePage('ontology', 'new-organizations')).toBe('/settings/features/ontologies?org=new-organizations');
+    expect(platformFeaturePage('search', 'org:org-1')).toBe('/settings/features/search?org=org-1');
+    expect(platformFeaturePage('files', 'org:org-1')).toBe('/settings/features/files?org=org-1');
+    // Agents, Apps and Orchestrations: Access › Modules on their kinds (#1982).
+    expect(platformFeaturePage('agents', 'org:org-1')).toBe('/settings/features/agents?org=org-1');
+    expect(platformFeaturePage('apps', 'new-organizations')).toBe('/settings/features/apps?org=new-organizations');
+    expect(platformFeaturePage('orchestrations', 'org:org-1')).toBe('/settings/features/orchestrations?org=org-1');
+    expect(platformFeaturePage('agents', 'platform')).toBeNull();
+    expect(platformFeaturePage('graph', 'org:org-1')).toBeNull();
   });
 });
 
@@ -254,7 +319,9 @@ describe('parsePlatformSettingsRoute', () => {
   it('parses System, Activity and service pages, the Access pages and a person under Users', () => {
     expect(parsePlatformSettingsRoute('/settings/system').item?.id).toBe('system-overview');
     expect(parsePlatformSettingsRoute('/settings/system/orchestrations').item?.id).toBe('system-orchestrations');
-    expect(parsePlatformSettingsRoute('/settings/activity/events').item?.id).toBe('system-events');
+    expect(parsePlatformSettingsRoute('/settings/activity').item?.id).toBe('system-events');
+    // Requests is its own page, not the Activity page it sits under.
+    expect(parsePlatformSettingsRoute('/settings/activity/requests').item?.id).toBe('system-requests');
     expect(parsePlatformSettingsRoute('/settings/system/bus').item?.id).toBe('service-bus');
     expect(parsePlatformSettingsRoute('/settings/resources/models').item?.id).toBe('service-model_registry');
     expect(parsePlatformSettingsRoute('/settings/data/documents').item?.id).toBe('service-document');
@@ -276,7 +343,8 @@ describe('parsePlatformSettingsRoute', () => {
   });
 
   it('matches the longest item', () => {
-    expect(platformSettingsItemFor('/settings/activity/traces?trace=abc')?.id).toBe('system-traces');
+    expect(platformSettingsItemFor('/settings/system/traces?trace=abc')?.id).toBe('system-traces');
+    expect(platformSettingsItemFor('/settings/system/traces?view=live')?.id).toBe('system-traces');
     expect(platformSettingsItemFor('/settings/data/documents?item=ns%2Fa')?.id).toBe('service-document');
     expect(platformSettingsItemFor('/settings/systemic')).toBeNull();
     expect(platformSettingsItemFor('/settings')).toBeNull();

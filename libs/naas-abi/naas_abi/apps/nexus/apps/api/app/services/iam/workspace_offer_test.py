@@ -36,6 +36,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     offer_of,
     offer_section,
     with_offer,
+    within_ceiling,
 )
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
 from naas_abi_core.services.iam import module_scopes
@@ -134,6 +135,34 @@ def test_nothing_offered_is_the_nothing_document_and_other_statements_are_kept()
     assert [s["sid"] for s in written["statements"]] == ["Older", "TurnedOff", "OfferFeatures"]
     assert with_offer(nothing_document(), Offer()) == nothing_document()
     assert item_pattern("apps", "a b", "x/y") == "${scope}/module:app/a%20b/x%2Fy"
+
+
+def test_a_cap_beside_the_offer_keeps_it_an_offer():
+    """Issue #1974: the access levels' caps (``AccessLevelCap``, Deny) live in "<W> access"
+    beside the offer; the policy stays an allow-list, read as the same offer, and a rewrite
+    of the offer keeps the caps."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import access_levels
+
+    offer = Offer.of(agents=[("acme.sales", "SalesAgent")], features=["chat", "files"])
+    capped = access_levels.with_levels(
+        offer_document(offer), "cap", {"feature:graph": "read", "service:triple_store": "read"}
+    )
+    caps = [s for s in capped["statements"] if s["sid"].startswith(access_levels.CAP_SID)]
+    assert [s["sid"] for s in caps] == ["AccessLevelCap", "AccessLevelCap2"]
+    assert in_offer_form(capped)
+    assert offer_of(capped) == offer
+    rewritten = with_offer(capped, offer.merged(Offer.of(features=["datasets"])))
+    assert [s for s in rewritten["statements"] if s in caps] == caps
+    assert in_offer_form(rewritten)
+
+    # Only a cap's own shape: a Deny under no section, a cap that allows, or a grant
+    # (another policy's) is still no allow-list.
+    for stray in (
+        {**caps[0], "sid": "TurnedOff"},
+        {**caps[0], "effect": "Allow"},
+        {**caps[0], "sid": access_levels.GRANT_SID, "effect": "Allow"},
+    ):
+        assert not in_offer_form({**capped, "statements": [*capped["statements"], stray]})
 
 
 def test_the_seed_resolves_its_agents_and_names_what_it_cannot():
@@ -653,3 +682,31 @@ def test_nothing_above_or_an_older_ceiling_bounds_nothing():
     org = Offer.of(agents=[("acme", "Helper")])
     found = ceiling_of([offer_document(org), older])
     assert found is not None and found.offers("agents", "acme", "Helper")
+
+
+def test_an_offer_within_a_ceiling_keeps_what_both_allow_and_what_either_closes():
+    offer = Offer.of(
+        features=["chat", "files"],
+        modules=["acme"],
+        models=["*"],
+        default_model="gpt-x",
+        search_sources=["chat", "web.wikipedia"],
+        datasets_closed=["hr"],
+    )
+    ceiling = Offer.of(
+        features=["chat"],
+        agents=[("acme", "Sales")],
+        models=["gpt-x", "gpt-y"],
+        search_sources=["chat"],
+        vectors_closed=["notes"],
+    )
+    met = within_ceiling(offer, ceiling)
+    assert met.features == {"chat"} and met.search_sources == {"chat"}
+    # A whole module below one agent of it: that agent.
+    assert met.agents == {("acme", "Sales")} and not met.apps
+    # Every model below two: those two; the default while the ceiling allows it.
+    assert met.models == {"gpt-x", "gpt-y"} and met.default_model == "gpt-x"
+    assert (met.datasets_closed, met.vectors_closed) == ({"hr"}, {"notes"})
+    assert (
+        within_ceiling(offer, replace(ceiling, models=frozenset({"gpt-y"}))).default_model is None
+    )

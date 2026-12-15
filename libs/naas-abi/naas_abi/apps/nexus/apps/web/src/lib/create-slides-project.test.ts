@@ -99,6 +99,8 @@ describe('openSlidesAgentPane', () => {
 
   const seedAgents = (withSlides = false): void => {
     useAgentsStore.setState({
+      // The pane binds only from the current workspace's roster (#1967).
+      agentsWorkspaceId: 'ws-1',
       agents: [
         {
           id: ABI_ID,

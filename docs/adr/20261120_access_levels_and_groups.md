@@ -48,8 +48,8 @@ Administrators reason about people in two axes: **where** someone works (a works
 
    | Policy | Actions | Features | Instances and models |
    |---|---|---|---|
-   | "Viewer access" | read | apps, datasets | no model |
-   | "Member access" | write | apps, chat, files, datasets, graph, maps, ontology, search | the workspace's agents and apps; the deployment's member model set |
+   | "Viewer access" | read | apps | no model |
+   | "Member access" | write | apps, chat, files, datasets, graph, maps, ontology, search, tasks, vectors | the workspace's agents and apps; the deployment's member model set |
    | "Workspace admin access" | admin, at W | all | adds workflows, pipelines and maps; all models |
 
    No copy of these policies exists per workspace.
@@ -134,3 +134,8 @@ Administrators reason about people in two axes: **where** someone works (a works
 - **What a workspace shows is narrower than what IAM allows** for org and platform admins (decision 11). An org admin who calls the API for an item their workspace does not offer is still allowed: the separation of clients is what Nexus shows, and who may widen offers.
 - **An organization's people hold its view only** (decision 12). Organization Files reach someone through a workspace's offer or a policy attached at the organization; core IAM has one more mark on a container type, `no_membership_roles`.
 - **Deployment-specific choices are configuration,** not code: the member model set, a default admin for workspaces left empty, personal workspaces, and the features of the Viewer and Member levels (`feature_flags.level_features`: one deployment caps Viewers at apps and lets each workspace's offer decide its Members' features, another keeps the defaults).
+
+## Amendment (2026-12-09, #1926)
+
+A Viewer uses apps only (datasets and vectors removed); a Member also uses tasks. A deployment's
+`feature_flags.level_features` still overrides both lists. Level policies are rewritten at the next start.

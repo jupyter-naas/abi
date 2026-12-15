@@ -33,7 +33,15 @@ one. So a workspace has collections of its own besides those it is offered.
    `admin`: `CreateVectorCollection`, `DeleteCollectionVectors`. Every action needs the `vectors` feature in the
    workspace the request names.
 3. **What workspace W shows** (`services/vectors/access.py`), of the collections the kernel lets the caller list:
-   - a collection placed in W is W's: always shown, whatever W's offer says;
+   - a conversation's file index (`chat_<conversation>`) is its conversation's: shown only to the conversation's
+     owner (`conversations.user_id`) and to the platform admin. Conversations are personal (`iam/catalog/chat.py`,
+     `personal=True`), and the index holds the text of the conversation's files, as the chat's own retrieval
+     keeps only the owner's chunks. An index whose conversation is gone is shown to the platform admin only. In
+     `/api/vectors`, the same rule applies to every read and write of one collection (describe, vectors,
+     search, model, vector deletes, drop), and to the VectorsAgent's tools, which call the routes (on the
+     session of their own call, not on the API's pool). A `chat_` name is always a conversation index: neither a
+     workspace nor Platform Settings creates a collection with one (400);
+   - any other collection placed in W is W's: always shown, whatever W's offer says;
    - a collection placed in another workspace is that workspace's: never shown in W, even to a member of both;
    - any other (the platform's, an organization's) is shown unless W's offer, or its organization's, closes it.
 
@@ -65,8 +73,17 @@ one. So a workspace has collections of its own besides those it is offered.
 
 ## Consequences
 
-- A workspace's people see its conversation indexes and the collections created there, and nothing of another
-  workspace's, without any setting.
+- A workspace's people see the collections created there, and nothing of another workspace's, without any
+  setting. Each person sees only the file indexes of their own conversations; workspace owners and admins do not
+  see, search or change the indexes of other people's conversations.
+- The rule is Nexus's (`/api/vectors` and the VectorsAgent), not the kernel's: `VectorStoreService` still gives
+  workspace roles list and read on a conversation index placed in their workspace. The PlatformServicesAgent's
+  `vector_list_collections` and `vector_collection_size` show its name and size, and a direct call to the vector
+  store (SDK, NATS) can read its vectors. Closing that path is the kernel's work.
+- A collection with a `chat_` name that is not a conversation index (made before this rule) is shown to the
+  platform admin only, as an index whose conversation is gone.
+- A call that names conversation indexes does one IAM check (is the caller the platform admin?) and, when not,
+  one database read for the owners of their conversations. A call that names none does neither.
 - A collection of the platform reaches workspace roles only where the kernel lets it: today the platform admin,
   or a deployment grant or policy on `vector_store:collection/<name>`. There is no `shared_vector_collections`
   setting yet (datasets have `shared_dataset_namespaces`); the offer's closures matter once one exists.
@@ -77,3 +94,8 @@ one. So a workspace has collections of its own besides those it is offered.
 - Listing reads each shown collection's info (dimension, distance, size): one kernel call per collection.
 - Platform Settings reads each collection's placement once per call (one IAM read) and the workspaces' names once
   per listing (one database read); without the database the Placement falls back to the workspace's id.
+
+## Amendment (2026-12-09, #1926)
+
+`vectors` is no longer a Viewer's by default: the Member level uses it, the Viewer level does not
+(`levels.VIEWER_FEATURES` is apps only). Decision 1 reads "used by the Member level".

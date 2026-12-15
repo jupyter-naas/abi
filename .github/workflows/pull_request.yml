@@ -80,6 +80,41 @@ jobs:
         working-directory: libs/naas-abi-cli
         run: uv run pytest -q
 
+  # Permissions and Activity share one taxonomy
+  # (docs/adr/20261209_activity_permissions_bridge.md): the committed action types
+  # are those of the IAM catalogs, and the coverage gate (#1867) passes over every
+  # registered catalog: each write or admin action records a domain event, each
+  # event type realizes an action, or Nexus's
+  # services/iam/action_coverage_exemptions.yaml exempts it with a reason.
+  iam-activity-coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        with:
+          enable-cache: true
+          python-version: '3.12'
+      - name: Install dependencies
+        run: uv sync --python 3.12
+      - name: The committed action types are those of the catalogs
+        run: |
+          uv run python -m naas_abi_core.services.iam.action_types --check
+          uv run python -m naas_abi.apps.nexus.apps.api.app.services.iam.action_types --check
+      - name: Core action types and the gate's rules
+        run: |
+          uv run pytest --import-mode=importlib -q \
+            libs/naas-abi-core/naas_abi_core/services/iam/action_types_test.py \
+            libs/naas-abi-core/naas_abi_core/services/iam/action_coverage_test.py
+      - name: Nexus action types and the coverage gate over every catalog
+        run: |
+          uv run pytest -q -o asyncio_mode=auto -c /dev/null \
+            --rootdir libs/naas-abi/naas_abi/apps/nexus/apps/api \
+            libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/action_types_test.py \
+            libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/action_coverage_test.py
+      - name: The coverage report (counts and exemptions by reason)
+        if: always()
+        run: uv run python -m naas_abi.apps.nexus.apps.api.app.services.iam.action_coverage
+
   # The Nexus web app's vitest suite (`pnpm test`): every *.test.ts under src/
   # runs on vitest, none on node:test.
   nexus-web-tests:

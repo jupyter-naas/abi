@@ -38,6 +38,10 @@ The workspace is the ``/workspaces/{id}`` path segment, else a
 Handlers that learn the workspace from the body (chat) set ``agent_container``
 themselves — a view of the same context.
 
+The context's ``trace_id`` is the request's trace (``correlation.request_trace_id``):
+the server span's, else the ``traceparent`` header's, else a new one. Every event the
+request causes, its activity log row and the NATS calls it makes carry it (#1864).
+
 **A view** (``services/view_as``): a cookie session with a running view makes the
 request the person's, in the viewed workspace. The credential and the context become
 the person's together (user id, ``on_behalf_of``, and the identity provider groups
@@ -73,6 +77,7 @@ from naas_abi_core.engine.call_context import (
     service_account,
     use_call_context,
 )
+from naas_abi_core.engine.correlation import request_trace_id
 from naas_abi_core.services.iam.names import UNRESOLVED
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -232,6 +237,9 @@ async def request_call_context(scope: Scope) -> CallContext:
             workspace_id_from_request(scope.get("path", ""), scope.get("query_string", b""))
         ),
         triggered_via="api",
+        # The request's correlation key (#1864): its events, its activity log row
+        # and the NATS calls it makes (their envelope) carry it.
+        trace_id=request_trace_id(headers.get("traceparent")),
     )
 
 

@@ -456,7 +456,9 @@ def test_bridged_workflows_of_a_base_module_are_listed_by_the_engine_as_jobs():
     engine._Engine__configuration = SimpleNamespace(nats=nats)  # type: ignore[attr-defined]
     engine._Engine__modules = {"acme.mod": module}  # type: ignore[attr-defined]
     engine._Engine__services = SimpleNamespace(  # type: ignore[attr-defined]
-        dataset_available=lambda: False, all=[]
+        dataset_available=lambda: False,
+        triple_store_snapshot_available=lambda: False,
+        all=[],
     )
     engine._Engine__agent_checkpointer = None  # type: ignore[attr-defined]
 

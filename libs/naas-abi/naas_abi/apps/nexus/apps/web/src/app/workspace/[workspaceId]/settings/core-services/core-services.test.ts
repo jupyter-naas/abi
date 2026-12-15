@@ -141,4 +141,110 @@ describe('Settings › Access › Services', () => {
     expect(level(ro, 'secret', 'write')?.disabled).toBe(true);
     expect(ro.host.textContent).toContain('IAM does not let you change Alpha access.');
   });
+
+  it('shows, for each action unfolded, the event types it emits, read once, each a link to Activity', async () => {
+    const api = { read: vi.fn().mockResolvedValue(state()), save: vi.fn() };
+    const ABI = 'http://ontology.naas.ai/abi/';
+    const emitsApi = {
+      read: vi.fn().mockResolvedValue({
+        ok: true,
+        data: {
+          actions: [
+            { action: 'triple_store:Get', service: 'triple_store', name: 'Get', level: 'read', resource_types: ['graph'], events: [] },
+            { action: 'triple_store:Put', service: 'triple_store', name: 'Put', level: 'write', resource_types: ['graph'], events: [`${ABI}triple_store/TriplesInserted`, `${ABI}triple_store/TripleStoreError`] },
+            { action: 'triple_store:Drop', service: 'triple_store', name: 'Drop', level: 'admin', resource_types: ['graph'], events: [] },
+          ],
+          types: [
+            { event_type: `${ABI}triple_store/TriplesInserted`, label: 'TriplesInserted', service: 'triple_store' },
+            { event_type: `${ABI}triple_store/TripleStoreError`, label: 'TripleStoreError', service: 'triple_store' },
+          ],
+        },
+      }),
+    };
+    const m = (mounted = await mount(CoreServices, { workspaceId: 'ws1', api: api as unknown as AccessLevelsApi, emitsApi }));
+    await m.flush();
+    await m.flush();
+    // One read for the page, of its services.
+    expect(emitsApi.read).toHaveBeenCalledTimes(1);
+    expect(emitsApi.read).toHaveBeenCalledWith(['secret', 'triple_store']);
+
+    const put = m.host.querySelector('tr[data-service="triple_store"] [data-action-row="triple_store:Put"]')!;
+    const chips = [...put.querySelectorAll('a[data-emits-type]')];
+    expect(chips.map((a) => a.textContent)).toEqual(['TriplesInserted', 'TripleStoreError']);
+    expect(chips[0].getAttribute('href')).toBe(
+      `/settings/activity?view=events&type=${encodeURIComponent(`${ABI}triple_store/TriplesInserted`)}`,
+    );
+    expect(chips[0].getAttribute('title')).toBe('TriplesInserted: open its events in Activity.');
+    // An action without a type of its own says why; one the catalogs do not know shows nothing.
+    expect(m.host.querySelector('[data-action-row="triple_store:Get"] [data-emits-none]')?.textContent).toBe(
+      'No event: an allowed read is not recorded',
+    );
+    expect(m.host.querySelector('[data-action-row="triple_store:Drop"] [data-emits-none]')?.textContent).toContain('ActionPerformed');
+    expect(m.host.querySelector('[data-action-row="secret:Get"] [data-emits]')).toBeNull();
+    expect(m.host.querySelector('tr[data-service="triple_store"] [data-emits-note]')?.textContent).toContain('open one in Activity');
+  });
+
+  it('shows the actions as a plain list when nothing is read of what they emit', async () => {
+    const api = { read: vi.fn().mockResolvedValue(state()), save: vi.fn() };
+    const m = (mounted = await mount(CoreServices, { workspaceId: 'ws1', api: api as unknown as AccessLevelsApi, emitsApi: null }));
+    await m.flush();
+    expect(m.host.querySelector('[data-action-row]')).toBeNull();
+    expect(m.host.querySelector('tr[data-service="secret"] [data-level-actions]')?.textContent).toContain('Write: secret:Put');
+  });
+
+  it("offers an organization's admins no level above its access, the platform admin every level", async () => {
+    // Its owners and admins: the API caps each row at the policy's own level.
+    const capped = state({ workspace_id: 'abi:nexus:organization/acme', rows: [{ ...ROWS[0], level: 'read', ceiling: 'read' }] });
+    const api = { read: vi.fn().mockResolvedValue(capped), save: vi.fn() };
+    let m = (mounted = await mount(CoreServices, { workspaceId: 'org:acme', api: api as unknown as AccessLevelsApi }));
+    await m.flush();
+    expect(level(m, 'triple_store', 'read')).not.toBeNull();
+    expect(level(m, 'triple_store', 'write')).toBeNull();
+    expect(level(m, 'triple_store', 'admin')).toBeNull();
+    await mounted.unmount();
+    // The platform admin: no ceiling, every level.
+    const open = state({ workspace_id: 'abi:nexus:organization/acme', rows: [{ ...ROWS[0], level: 'read', ceiling: null }] });
+    m = mounted = await mount(CoreServices, {
+      workspaceId: 'org:acme',
+      api: { read: vi.fn().mockResolvedValue(open), save: vi.fn() } as unknown as AccessLevelsApi,
+    });
+    await m.flush();
+    expect(level(m, 'triple_store', 'admin')).not.toBeNull();
+  });
+});
+
+describe('Core Services of an access policy in an older form, no allow-list yet (#1910)', () => {
+  const OLDER = 'Acme access does not narrow anything yet: everything is allowed. It is in an older form, so items cannot be switched here.';
+
+  it('says it narrows nothing, once, and sets no level', async () => {
+    const older = state({
+      access_policy: { ...ACCESS, name: 'Acme access' },
+      policy: { ...ACCESS, name: 'Acme access' },
+      editable: false,
+      reason:
+        'Acme access does not narrow anything yet: everything is allowed. It is in an older form, so items cannot be switched here until the access migration converts it.',
+      allow_list: false,
+    });
+    const api = { read: vi.fn().mockResolvedValue(older), save: vi.fn() };
+    const m = (mounted = await mount(CoreServices, { workspaceId: 'org:acme', api: api as unknown as AccessLevelsApi }));
+    await m.flush();
+    expect(m.host.querySelector('[data-unnarrowed]')?.textContent).toBe(OLDER);
+    // The notice alone, not the API's reason beside it.
+    expect(m.host.textContent).not.toContain('until the access migration');
+    expect(level(m, 'triple_store', 'admin')?.getAttribute('aria-checked')).toBe('true');
+    expect(level(m, 'triple_store', 'read')?.disabled).toBe(true);
+    await m.click(level(m, 'triple_store', 'read'));
+    await m.click(m.host.querySelector('input[data-select-row="service:triple_store"]'));
+    await m.flush();
+    expect(m.host.querySelector('[data-bulk-bar]')).toBeNull();
+    expect(api.save).not.toHaveBeenCalled();
+  });
+
+  it('leaves an allow-list as it is', async () => {
+    const api = { read: vi.fn().mockResolvedValue(state({ allow_list: true })), save: vi.fn() };
+    const m = (mounted = await mount(CoreServices, { workspaceId: 'ws1', api: api as unknown as AccessLevelsApi }));
+    await m.flush();
+    expect(m.host.querySelector('[data-unnarrowed]')).toBeNull();
+    expect(level(m, 'triple_store', 'read')?.disabled).toBe(false);
+  });
 });

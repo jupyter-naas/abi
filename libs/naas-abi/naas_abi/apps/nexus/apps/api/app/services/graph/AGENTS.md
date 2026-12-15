@@ -106,6 +106,21 @@ rule of its own.
   (`graph__primary_adapter__read_model.py`, mounted on this router): `GET /terms/search`
   (the pickers), `GET /admin/read-model`, `POST /admin/read-model/rebuild`. Tests:
   `graph_read_model_test.py` (real IAM and store), `graph_read_model_routes_test.py`.
+- **The catalog is kept in the process** (#1849). Nexus's catalog (the
+  `KnowledgeGraph` rows of `graph/nexus`: label, role) is read as `api` for no user,
+  so it is the same for every caller; `_CATALOG` keeps it per catalog store, as a
+  tuple of frozen rows. `list_graphs` applies the caller's view to it on every call
+  (the graphs it reads, `can_write`, the graphs its offer gives that the catalog does
+  not list). Every change of the generations drops it: a write to any graph
+  (`_invalidate_graph_cache`, including create, rename, role change and delete), a
+  workspace's refresh (`clear_cache`), a full wipe (`clear_graph_service_caches`), in
+  this process or heard from another on the `graph.*` channels. Concurrent misses
+  share one read; a read overlapping a drop is not kept.
+  **Staleness bound:** a change made through Nexus is seen at once in this process
+  and within one NATS publish in the others; a change no invalidation reaches (the
+  engine's `NexusPlatformPipeline` writing `graph/nexus`, a broadcast lost while the
+  bus restarts) after at most `CATALOG_TTL_SECONDS` (30 s). Who may see a graph is
+  never cached here: the view comes from IAM per request.
 
 ## Tests
 

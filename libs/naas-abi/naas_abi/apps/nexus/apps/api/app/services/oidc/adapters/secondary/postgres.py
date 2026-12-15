@@ -153,24 +153,42 @@ class OidcSessionSecondaryAdapterPostgres(OidcSessionPersistencePort):
             return existing
         return _user(model)
 
+    # The user rows a sign-in changes are written through the ORM, so the identity
+    # events log them (#1956). A conditional change reads its row with FOR UPDATE:
+    # of two sign-ins racing, the second waits, then sees the first one's change.
+
+    async def _locked_user(self, user_id: str) -> UserModel | None:
+        return (
+            await self.db.execute(
+                select(UserModel)
+                .where(UserModel.id == user_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+
     async def update_user(
         self, user_id: str, *, email: str | None, name: str | None, now: datetime
     ) -> None:
-        values: dict[str, object] = {"updated_at": now}
+        model = await self.db.get(UserModel, user_id)
+        if model is None:
+            return
         if email is not None:
-            values["email"] = email
+            model.email = email  # type: ignore[assignment]
         if name is not None:
-            values["name"] = name
-        await self.db.execute(update(UserModel).where(UserModel.id == user_id).values(**values))
+            model.name = name  # type: ignore[assignment]
+        model.updated_at = now  # type: ignore[assignment]
+        await self.db.flush()
 
     async def activate_user(self, user_id: str, *, now: datetime) -> bool:
-        result = await self.db.execute(
-            update(UserModel)
-            .where(UserModel.id == user_id, UserModel.status == "invited")
-            .values(status="active", activated_at=now, updated_at=now)
-            .execution_options(synchronize_session=False)
-        )
-        return bool(result.rowcount)  # type: ignore[attr-defined]
+        model = await self._locked_user(user_id)
+        if model is None or model.status != "invited":
+            return False
+        model.status = "active"  # type: ignore[assignment]
+        model.activated_at = now  # type: ignore[assignment]
+        model.updated_at = now  # type: ignore[assignment]
+        await self.db.flush()
+        return True
 
     async def legacy_user_by_email(self, email: str) -> OidcUser | None:
         model = (
@@ -214,42 +232,28 @@ class OidcSessionSecondaryAdapterPostgres(OidcSessionPersistencePort):
         subject: str,
         now: datetime,
     ) -> OidcUser:
+        model = await self._locked_user(user_id)
+        if model is None:
+            raise UserConflictError(user_id)
+        if model.principal_id is not None or model.idp_issuer is not None:
+            # Linked already: by this identity (a sign-in racing this one), or another.
+            if (
+                model.principal_id != principal_id
+                or model.idp_issuer != issuer
+                or model.idp_subject != subject
+            ):
+                raise UserConflictError(user_id)
+            return _user(model)
+        model.principal_id = principal_id  # type: ignore[assignment]
+        model.idp_provider = provider  # type: ignore[assignment]
+        model.idp_issuer = issuer  # type: ignore[assignment]
+        model.idp_subject = subject  # type: ignore[assignment]
+        model.updated_at = now  # type: ignore[assignment]
         try:
-            linked = await self.db.execute(
-                update(UserModel)
-                .where(
-                    UserModel.id == user_id,
-                    UserModel.principal_id.is_(None),
-                    UserModel.idp_issuer.is_(None),
-                )
-                .values(
-                    principal_id=principal_id,
-                    idp_provider=provider,
-                    idp_issuer=issuer,
-                    idp_subject=subject,
-                    updated_at=now,
-                )
-                .execution_options(synchronize_session=False)
-            )
             await self.db.flush()
         except IntegrityError as exc:
             await self.db.rollback()
             raise UserConflictError(user_id) from exc
-        model = (
-            await self.db.execute(
-                select(UserModel)
-                .where(UserModel.id == user_id)
-                .execution_options(populate_existing=True)
-            )
-        ).scalar_one_or_none()
-        if model is None:
-            raise UserConflictError(user_id)
-        if linked.rowcount != 1 and (  # type: ignore[attr-defined]
-            model.principal_id != principal_id
-            or model.idp_issuer != issuer
-            or model.idp_subject != subject
-        ):
-            raise UserConflictError(user_id)
         return _user(model)
 
     async def provider_for_domain(self, domain: str) -> str | None:

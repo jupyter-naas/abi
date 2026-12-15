@@ -12,8 +12,8 @@ export type AccountSettingsNavItem = {
 export const accountSettingsNav: AccountSettingsNavItem[] = [
   { href: '/account/profile', label: 'Profile', icon: User },
   { href: '/account/appearance', label: 'Appearance', icon: Palette },
+  { href: '/account/api-keys', label: 'API Keys', icon: Key },
   // Deactivated (not implemented yet):
-  { href: '/account/api-keys', label: 'API Keys', icon: Key, enabled: false },
   { href: '/account/security', label: 'Security', icon: Shield, enabled: false },
   { href: '/account/notifications', label: 'Notifications', icon: Bell, enabled: false },
 ];

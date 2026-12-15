@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import posixpath
 import re
 import unicodedata
@@ -38,6 +39,7 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.projects.port import (
     AppProjectRepositoryPort,
     AppRepoPublisherPort,
     AppSubmission,
+    AppSubmissionLogPort,
     AppSubmitUnavailableError,
     ModuleAppSourcePort,
     workspace_segment,
@@ -45,6 +47,8 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.projects.port import (
 from naas_abi.apps.nexus.apps.api.app.services.apps.projects.starter import (
     starter_files,
 )
+
+logger = logging.getLogger(__name__)
 
 MANIFEST = "manifest.json"
 SUBMIT_BRANCH_PREFIX = "nexus-apps/"
@@ -147,12 +151,14 @@ class AppProjectsService:
         drafts: AppDraftStorePort,
         module_source: ModuleAppSourcePort | None = None,
         publisher: AppRepoPublisherPort | None = None,
+        submissions: AppSubmissionLogPort | None = None,
         now: Callable[[], str] | None = None,
     ) -> None:
         self.repository = repository
         self.drafts = drafts
         self.module_source = module_source
         self.publisher = publisher
+        self.submissions = submissions
         self._now = now or (lambda: datetime.now(UTC).isoformat())
 
     # -- projects ---------------------------------------------------------------
@@ -559,6 +565,11 @@ class AppProjectsService:
             message=f"chore(apps): {key.slug} submitted as {branch}",
             author=author,
         )
+        if self.submissions is not None:
+            try:
+                self.submissions.submitted(key, submission)
+            except Exception:  # noqa: BLE001 - the review branch is open: never undone
+                logger.warning("The submission of %s was not recorded", key.slug, exc_info=True)
         return submission
 
     # -- internals ----------------------------------------------------------------

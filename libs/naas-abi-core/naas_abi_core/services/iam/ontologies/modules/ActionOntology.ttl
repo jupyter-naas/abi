@@ -1,0 +1,62 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+@prefix bfo: <http://purl.obolibrary.org/obo/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+
+# IAM actions as BFO process types, and the link from the event types the
+# EventService records to the action they realize.
+# Decision: docs/adr/20261209_activity_permissions_bridge.md (#1863).
+#
+# Every action of a registered IAM catalog is a class
+# <http://ontology.naas.ai/abi/action/<service>/<Action>>, a subclass of
+# abi:ActionType. Those classes are generated from the catalogs and committed
+# (EngineActionTypes.ttl here, NexusActionTypes.ttl in naas_abi): never written
+# by hand.
+
+abi:ActionOntology a owl:Ontology ;
+  dc:title "Action Ontology"@en ;
+  dc:description "IAM actions as BFO process types (abi:ActionType), and abi:realizesAction, from an event type (abi:LogProcess subclass) to the action type it realizes."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService> ;
+  abi:pythonPackage    "naas_abi_core.services.iam" ;
+  abi:ontologyResource "ontologies/modules/ActionOntology.ttl" ;
+  abi:pythonResource   "ontologies/modules/ActionOntology.py" ;
+  dc11:date "2026-12-09"^^xsd:date .
+
+# Reference: BFO Process (parent class, included for the generator to resolve the hierarchy).
+bfo:BFO_0000015 a owl:Class ;
+    rdfs:label "process"@en ;
+    skos:definition "(Elucidation) p is a process means p is an occurrent that has some temporal proper part and for some time t, p has some material entity as participant"@en .
+
+# ActionType: the root of the IAM actions.
+abi:ActionType a owl:Class ;
+    rdfs:label "action type"@en ;
+    rdfs:subClassOf bfo:BFO_0000015 ;
+    skos:definition "A process in which a principal performs an action of a registered IAM action catalog on a resource. Each action of a catalog is a subclass, <http://ontology.naas.ai/abi/action/<service>/<Action>>; each time the action runs, that run is an instance of its class."@en ;
+    skos:example "keyvalue:Set; triple_store:CreateGraph; nexus:CreateWorkspace"@en .
+
+# realizesAction: class to class, an annotation (see the ADR: an object
+# property between classes needs OWL 2 punning, and a someValuesFrom
+# restriction per action would wrongly say that an event type naming two
+# actions realizes both at once).
+abi:realizesAction a owl:AnnotationProperty ;
+    rdfs:label "realizes action"@en ;
+    skos:definition "Links an event type (a subclass of abi:LogProcess) to an action type (a subclass of abi:ActionType): every instance of the event type is a run of one of the action types it names, a part of one, or the record of its failure (an *Error event type names the actions whose failure it records)."@en ;
+    skos:example "keyvalue:KeyValueSet realizes keyvalue:Set and keyvalue:SetIfNotExists; keyvalue:KeyValueError realizes every key-value mutation."@en ;
+    skos:scopeNote "The reverse link is ActionSpec.events in the action's catalog; a test keeps the two equal."@en .
+
+# The name an action type stands for, as Permissions shows and policies grant it.
+abi:iamAction a owl:AnnotationProperty ;
+    rdfs:label "IAM action"@en ;
+    rdfs:range xsd:string ;
+    skos:definition "The qualified catalog name of the action an action type stands for, <service>:<Action> (e.g. keyvalue:Set): what a policy statement grants."@en .
+
+abi:actionLevel a owl:AnnotationProperty ;
+    rdfs:label "action level"@en ;
+    rdfs:range xsd:string ;
+    skos:definition "The access level of the action an action type stands for: list, read, write or admin."@en .

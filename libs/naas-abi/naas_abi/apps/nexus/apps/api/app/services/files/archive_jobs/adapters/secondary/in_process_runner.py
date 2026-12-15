@@ -16,7 +16,8 @@ in any process stops it at the next entry; a cancel made here stops it at once.
 It looks for work when a job is queued here (``wake``), else every
 ``poll_seconds`` (a job queued by another process, or left waiting by a restart),
 and runs the purge at start and every ``purge_seconds``, stale jobs every
-``recover_seconds``.
+``recover_seconds``: each in one API process per period, the one whose claim lands
+(``JobClaimsPort``, #1795; the runner's own memory claims when none is given).
 
 Every build runs as Nexus's ``api`` service account on behalf of the person who
 asked for it: the folder is read with their rights (the zip is written by the
@@ -33,6 +34,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
+from naas_abi.apps.nexus.apps.api.app.services.coordination.adapters.secondary.memory_job_claims import (  # noqa: E501
+    MemoryJobClaims,
+)
+from naas_abi.apps.nexus.apps.api.app.services.coordination.port import JobClaimsPort
 from naas_abi.apps.nexus.apps.api.app.services.files.archive_jobs.port import (
     ArchiveJob,
     ArchiveRunnerPort,
@@ -45,6 +50,11 @@ from naas_abi_core.engine.call_context import as_service_account, use_call_conte
 
 # How long a build waits for the event loop to record its progress.
 REPORT_TIMEOUT_SECONDS = 30.0
+# The jobs one API process runs for all (``JobClaimsPort``), and how much of their
+# period a claim must be old to be taken again.
+PURGE_JOB = "files.archive.purge"
+RECOVER_JOB = "files.archive.recover"
+CLAIM_SLACK = 0.9
 
 
 class InProcessArchiveRunner(ArchiveRunnerPort):
@@ -56,10 +66,12 @@ class InProcessArchiveRunner(ArchiveRunnerPort):
         poll_seconds: float = 5.0,
         purge_seconds: float = 3600.0,
         recover_seconds: float = 60.0,
+        claims: JobClaimsPort | None = None,
     ) -> None:
         if max_concurrent < 1:
             raise ValueError("max_concurrent is positive")
         self.service = service
+        self.claims: JobClaimsPort = claims if claims is not None else MemoryJobClaims()
         self.max_concurrent = max_concurrent
         self.poll_seconds = poll_seconds
         self.purge_seconds = purge_seconds
@@ -133,11 +145,16 @@ class InProcessArchiveRunner(ArchiveRunnerPort):
         while not self._stopping:
             now = time.monotonic()
             if now >= next_purge:
-                await self._safely("purge", self.service.purge)
+                await self._safely(
+                    "purge", self._claimed(PURGE_JOB, self.purge_seconds, self.service.purge)
+                )
                 next_purge = now + self.purge_seconds
                 next_recover = now + self.recover_seconds
             elif now >= next_recover:
-                await self._safely("recover", self.service.recover_stale)
+                await self._safely(
+                    "recover",
+                    self._claimed(RECOVER_JOB, self.recover_seconds, self.service.recover_stale),
+                )
                 next_recover = now + self.recover_seconds
             await self._safely("claim", self._fill)
             assert self._wakeup is not None
@@ -146,6 +163,16 @@ class InProcessArchiveRunner(ArchiveRunnerPort):
             except TimeoutError:
                 pass
             self._wakeup.clear()
+
+    def _claimed(self, name: str, every: float, step):  # noqa: ANN001, ANN202 - async callables
+        """``step``, run only by the process whose claim of ``name`` lands this period
+        (a little under ``every``, so the process that ran it last runs it next)."""
+
+        async def run() -> None:
+            if await self.claims.claim(name, every * CLAIM_SLACK):
+                await step()
+
+        return run
 
     async def _safely(self, what: str, step) -> None:  # noqa: ANN001 - an async callable
         try:

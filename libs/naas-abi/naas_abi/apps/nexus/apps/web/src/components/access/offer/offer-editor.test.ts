@@ -438,6 +438,30 @@ describe('WorkspaceOfferEditor: models', () => {
     await render(setup(OFFER));
     expect(document.querySelector('[data-offer-section="models"]')).toBeNull();
   });
+
+  it('shows closed a model a policy above closes, never picked, still taken back (#1913)', async () => {
+    const offer = withModels(['gpt-x', 'qwen-3.8'], 'qwen-3.8', ['gpt-x', 'mistral', 'qwen-3.8']);
+    const parts = setup({
+      ...offer,
+      models: {
+        ...offer.models!,
+        ceiling: ['gpt-x', 'qwen-3.8'],
+        every_closed_by: 'Acme access',
+        closed: { mistral: 'Acme access' },
+      },
+    });
+    const saveModels = vi.fn().mockResolvedValue(withModels(['gpt-x'], 'gpt-x'));
+    Object.assign(parts.offerApi, { saveModels });
+    await render(parts);
+    expect(switchOf('[data-offer-model="mistral"]')?.disabled).toBe(true);
+    expect(document.querySelector('[data-offer-model="mistral"]')?.textContent).toContain('Not offered by Acme access');
+    // Every model is beyond a limit naming some only.
+    expect(switchOf('[data-offer-models-every]')?.disabled).toBe(true);
+    expect(document.querySelector('[data-offer-models-every]')?.textContent).toContain('Acme access names some models only');
+    await mounted!.click(switchOf('[data-offer-model="qwen-3.8"]'));
+    await mounted!.flush();
+    expect(saveModels).toHaveBeenLastCalledWith('ws-1', ['gpt-x'], 'gpt-x');
+  });
 });
 
 describe('WorkspaceOfferEditor: maps', () => {

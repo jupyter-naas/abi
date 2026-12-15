@@ -94,17 +94,25 @@ class AccountStorePostgres(AccountStorePort):
     async def made_by_abi(self, provider: str, subject: str) -> bool:
         return await self.db.get(ProvisionedIdentityModel, (provider, subject)) is not None
 
+    # The rows of the identity tables change through the ORM, never a bulk
+    # statement: identity event capture (``identity_events/capture.py``) records
+    # each one (nexus:UpdateUser, DeleteUser, RemoveUserFrom*, #1868).
+    async def _user_row(self, user_id: str) -> UserModel | None:
+        return await self.db.get(UserModel, user_id)
+
     async def rename(self, user_id: str, name: str, *, now: datetime) -> None:
-        await self.db.execute(
-            update(UserModel).where(UserModel.id == user_id).values(name=name, updated_at=now)
-        )
+        row = await self._user_row(user_id)
+        if row is not None:
+            row.name = name
+            row.updated_at = now
+            await self.db.flush()
 
     async def set_superadmin_flag(self, user_id: str, on: bool, *, now: datetime) -> None:
-        await self.db.execute(
-            update(UserModel)
-            .where(UserModel.id == user_id)
-            .values(is_superadmin=on, updated_at=now)
-        )
+        row = await self._user_row(user_id)
+        if row is not None:
+            row.is_superadmin = on
+            row.updated_at = now
+            await self.db.flush()
 
     async def count_sessions(self, user_id: str, *, now: datetime) -> int:
         result = await self.db.execute(
@@ -128,25 +136,20 @@ class AccountStorePostgres(AccountStorePort):
         return int(result.rowcount or 0)  # type: ignore[attr-defined]
 
     async def retire(self, user_id: str, *, now: datetime) -> None:
+        # Sessions are no identity record: one statement.
         await self.db.execute(delete(AuthSessionModel).where(AuthSessionModel.user_id == user_id))
-        await self.db.execute(
-            delete(OrganizationMemberModel).where(OrganizationMemberModel.user_id == user_id)
-        )
-        await self.db.execute(
-            delete(WorkspaceMemberModel).where(WorkspaceMemberModel.user_id == user_id)
-        )
-        await self.db.execute(
-            update(UserModel)
-            .where(UserModel.id == user_id)
-            .values(
-                email=retired_email(user_id),
-                avatar=None,
-                is_superadmin=False,
-                deleted_at=now,
-                updated_at=now,
-            )
-            .execution_options(synchronize_session=False)
-        )
+        for model in (OrganizationMemberModel, WorkspaceMemberModel):
+            rows = await self.db.execute(select(model).where(model.user_id == user_id))
+            for member in rows.scalars():
+                await self.db.delete(member)
+        row = await self._user_row(user_id)
+        if row is not None:
+            row.email = retired_email(user_id)
+            row.avatar = None
+            row.is_superadmin = False
+            row.deleted_at = now
+            row.updated_at = now
+        await self.db.flush()
 
     async def organizations(self) -> dict[str, list[OrganizationRole]]:
         service = OrganizationService(adapter=OrganizationSecondaryAdapterPostgres(db=self.db))

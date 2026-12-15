@@ -40,13 +40,15 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, TypeVar
 
 from fastapi import HTTPException
+from naas_abi.apps.nexus.apps.api.app.services.coordination.runtime import INVALIDATION
 from naas_abi.apps.nexus.apps.api.app.services.iam import runtime
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import (
     FEATURE_OF,
+    NEXUS_CATALOG,
     TYPE_OF,
     TYPES_BY_NAME,
 )
@@ -67,8 +69,11 @@ from naas_abi_core.engine.call_context import (
     service_account,
     use_call_context,
 )
-from naas_abi_core.services.iam import module_scopes
+from naas_abi_core.services.iam import action_log, module_scopes
 from starlette.concurrency import run_in_threadpool
+
+# The levels of Nexus's actions, which IAM's action log reads (#1865).
+action_log.know(NEXUS_CATALOG)
 
 
 def upgrading() -> bool:
@@ -96,12 +101,16 @@ def feature_exists(key: str) -> bool:
 NEXUS_IDENTITY = "api"
 _T = TypeVar("_T")
 # How long a workspace's container is remembered by this process: a change made
-# here forgets it at once (``forget_workspace``); one made elsewhere is seen in this
-# time.
+# by Nexus, in this process or another, forgets it at once (``forget_workspace``,
+# broadcast on ``CHANNEL_WORKSPACES``); one made outside Nexus, or whose message was
+# lost, is seen in this time.
 _CONTAINER_CACHE_SECONDS = 30.0
-# How long a workspace's offer is remembered, the same way: a change made here forgets
-# every one (``forget_offers``).
+# How long a workspace's offer is remembered, the same way: a change made by Nexus
+# forgets every one (``forget_offers``, broadcast on ``CHANNEL_OFFERS``).
 _OFFER_CACHE_SECONDS = 30.0
+# The channels on which the API processes drop these together (``coordination``).
+CHANNEL_WORKSPACES = "iam.workspaces"
+CHANNEL_OFFERS = "iam.offers"
 
 
 class AuthzDenied(HTTPException):
@@ -129,11 +138,18 @@ class ModuleScope:
 
 @dataclass(frozen=True)
 class Decision:
-    """IAM's decision, with ``feature_disabled`` for a flag that is off."""
+    """IAM's decision, with ``feature_disabled`` for a flag that is off.
+
+    ``action`` and ``resource``: what was decided (the qualified action, the
+    resource's name when it has one); ``statement``: IAM's deciding statement.
+    What the action log records (#1865); not part of the decision's equality."""
 
     allowed: bool
     visible: bool
     reason: str
+    action: str | None = field(default=None, compare=False)
+    resource: str | None = field(default=None, compare=False)
+    statement: Any = field(default=None, compare=False)
 
 
 class Authz:
@@ -182,14 +198,29 @@ class Authz:
         return container
 
     def forget_workspace(self, workspace: str) -> None:
-        self._containers.pop(workspace, None)
+        """Read ``workspace``'s container again, here and in every API process."""
+        self._drop_workspace(workspace)
+        INVALIDATION.tell_others(CHANNEL_WORKSPACES, workspace)
 
     def forget_workspaces(self) -> None:
-        self._containers.clear()
-        self._offers.clear()
+        """Read every container and offer again, here and in every API process."""
+        self._drop_workspace(None)
+        INVALIDATION.tell_others(CHANNEL_WORKSPACES)
 
     def forget_offers(self) -> None:
-        """Read each workspace's offer again (one was changed)."""
+        """Read each workspace's offer again (one was changed), here and in every
+        API process."""
+        self._drop_offers(None)
+        INVALIDATION.tell_others(CHANNEL_OFFERS)
+
+    def _drop_workspace(self, workspace: str | None) -> None:
+        if workspace is None:
+            self._containers.clear()
+            self._offers.clear()
+        else:
+            self._containers.pop(workspace, None)
+
+    def _drop_offers(self, _key: str | None) -> None:
         self._offers.clear()
 
     async def offer_of(self, container: str) -> Any:
@@ -227,6 +258,34 @@ class Authz:
         offer = await run_in_threadpool(read)
         self._offers[container] = (offer, now + _OFFER_CACHE_SECONDS)
         return offer
+
+    async def files_offered(self, workspace: str, field: str) -> str:
+        """The mode ``workspace``'s offer gives a drive outside it (``given_files``:
+        ``platform_files`` or ``org_files``, the ``GivenPlatformFiles`` and
+        ``GivenOrgFiles`` sections of "<W> access"): ``off``, ``read`` or ``write``.
+
+        ``off`` for a workspace IAM does not know, while the sets wait to become
+        policies (``upgrading``), and when the offer does not give it; Organization
+        Files only as the workspace's own organization's. ``write``, nothing to
+        narrow by, for a workspace whose offer cannot be read (no record, or a policy
+        that is no allow-list yet), as ``filter_scopes``."""
+        from naas_abi.apps.nexus.apps.api.app.services.iam import given_files
+        from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_of
+
+        if field not in (given_files.PLATFORM_FILES, given_files.ORG_FILES):
+            raise ValueError(f"{field!r} is not platform_files or org_files")
+        container = None if upgrading() else await self.container_of(workspace)
+        if container is None:
+            return given_files.OFF
+        offer = await self.offer_of(container)
+        if offer is None:
+            return given_files.WRITE
+        if field == given_files.ORG_FILES:
+            given = offer.org_files
+            if given is None or given.organization != org_of(container):
+                return given_files.OFF
+            return given.mode
+        return offer.platform_files or given_files.OFF
 
     async def where(self, *, workspace: str | None = None, org: str | None = None) -> str | None:
         """The container a decision is made in: the workspace's (looked up, unless
@@ -272,7 +331,14 @@ class Authz:
         def run() -> Decision:
             with use_call_context(ctx):
                 found = runtime.iam().authorize(action, resource)
-            return Decision(found.allowed, found.visible, found.reason)
+            return Decision(
+                found.allowed,
+                found.visible,
+                found.reason,
+                action=action,
+                resource=resource,
+                statement=getattr(found, "statement", None),
+            )
 
         return await run_in_threadpool(run)
 
@@ -288,12 +354,13 @@ class Authz:
     ) -> Decision:
         """The decision for ``action`` on its resource; the feature's first."""
         ctx = self.context(user)
+        qualified = f"{SERVICE}:{action}"
         flag = self._feature_of(action, id, feature)
         if flag is not None and not feature_exists(flag):
-            return Decision(False, False, "feature_disabled")
+            return Decision(False, False, "feature_disabled", action=qualified)
         resource = await self.name(action, workspace=workspace, org=org, id=id)
         if resource is None:
-            return Decision(False, False, "implicit_deny")
+            return Decision(False, False, "implicit_deny", action=qualified)
         if action == "UseFeature":
             return await self._decide(ctx, "nexus:UseFeature", resource)
         if flag is not None and workspace is not None:
@@ -301,8 +368,15 @@ class Authz:
             assert feature_resource is not None
             used = await self._decide(ctx, "nexus:UseFeature", feature_resource)
             if not used.allowed:
-                return Decision(False, False, "feature_disabled")
-        return await self._decide(ctx, f"nexus:{action}", resource)
+                return Decision(
+                    False,
+                    False,
+                    "feature_disabled",
+                    action=qualified,
+                    resource=resource,
+                    statement=used.statement,
+                )
+        return await self._decide(ctx, qualified, resource)
 
     async def allowed_in_any(
         self,
@@ -388,15 +462,39 @@ class Authz:
         feature: str | None = None,
         denied: str | None = None,
     ) -> None:
-        """Raise ``AuthzDenied`` unless the user may perform ``action``."""
+        """Raise ``AuthzDenied`` unless the user may perform ``action``.
+
+        An enforcement (``allowed`` and ``decide`` are probes): IAM's action log
+        notes what it allows and records what it refuses (#1865)."""
         decision = await self.decide(
             action, user=user, workspace=workspace, org=org, id=id, feature=feature
         )
+        self._log(decision, f"{SERVICE}:{action}", user)
         if decision.allowed:
             return
         raise await self._refusal(
             action, decision, user=user, workspace=workspace, org=org, denied=denied
         )
+
+    def _log(self, decision: Decision, action: str, user: Any) -> None:
+        """IAM's action log, as the call the decision was for: an allowed action
+        noted for the request's boundary, a refusal recorded now."""
+        if action_log.current() is None:
+            return
+        with use_call_context(self.context(user)):
+            if decision.allowed:
+                action_log.allowed(
+                    decision.action or action,
+                    decision.resource or "",
+                    decision,  # type: ignore[arg-type]
+                )
+            else:
+                action_log.denied(
+                    action,
+                    decision.resource or "",
+                    decision,  # type: ignore[arg-type]
+                    visible=decision.visible,
+                )
 
     async def _refusal(
         self,
@@ -503,10 +601,12 @@ class Authz:
         feature: str | None = None,
         denied: str | None = None,
     ) -> None:
-        """Raise ``AuthzDenied`` unless the user may use ``scope`` in ``workspace``."""
+        """Raise ``AuthzDenied`` unless the user may use ``scope`` in ``workspace``
+        (an enforcement, logged as ``require``'s)."""
         decision = await self.decide_scope(
             scope, user=user, workspace=workspace, action=action, feature=feature
         )
+        self._log(decision, scope.action(action), user)
         if decision.allowed:
             return
         raise await self._refusal(
@@ -609,6 +709,9 @@ def _offered(offer: Any, scope: ModuleScope) -> bool:
 
 
 AUTHZ = Authz()
+# Another API process changed a workspace's container or an offer (#1795).
+INVALIDATION.on(CHANNEL_WORKSPACES, AUTHZ._drop_workspace)
+INVALIDATION.on(CHANNEL_OFFERS, AUTHZ._drop_offers)
 require = AUTHZ.require
 allowed = AUTHZ.allowed
 allowed_ids = AUTHZ.allowed_ids

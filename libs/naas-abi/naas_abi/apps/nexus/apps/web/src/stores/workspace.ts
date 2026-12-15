@@ -577,6 +577,27 @@ const mapApiConversation = (conversation: ApiConversation): Conversation => ({
   archived: Boolean(conversation.archived),
 });
 
+/** What a workspace change drops from the Abi pane: it closes, and forgets the
+ *  previous workspace's threads and agent. It reopens on an agent of the new
+ *  workspace (agents sync binds its default, or Abi), never one kept in memory:
+ *  messages sent from it ran with the old workspace's agent (#1967). */
+function paneResetOnWorkspaceChange(): Pick<
+  WorkspaceState,
+  | 'contextPanelOpen'
+  | 'paneConversationId'
+  | 'paneOpenTabIds'
+  | 'paneAgent'
+  | 'paneAgentExplicitlySelected'
+> {
+  return {
+    contextPanelOpen: false,
+    paneConversationId: null,
+    paneOpenTabIds: [],
+    paneAgent: '',
+    paneAgentExplicitlySelected: false,
+  };
+}
+
 /** In-flight GET /api/workspaces, shared by concurrent fetchWorkspaces() callers. */
 let inFlightWorkspacesFetch: Promise<void> | null = null;
 
@@ -1120,12 +1141,11 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         id,
       ),
       activeConversationId: null,
-      // Pane tabs are workspace-scoped. Leaving paneConversationId on a thread
-      // from the previous workspace made send update a hidden conversation while
-      // the right pane stayed empty (composer cleared, nothing visible).
-      ...(state.currentWorkspaceId !== id
-        ? { paneConversationId: null, paneOpenTabIds: [] as string[] }
-        : {}),
+      // The pane is workspace-scoped: its tabs, and its agent. Leaving
+      // paneConversationId on a thread from the previous workspace made send
+      // update a hidden conversation while the right pane stayed empty; leaving
+      // paneAgent sent with the previous workspace's agent.
+      ...(state.currentWorkspaceId !== id ? paneResetOnWorkspaceChange() : {}),
     }));
     if (previousId !== id) {
       // Selected slugs are not workspace-keyed. A leftover deck/doc from the
@@ -1333,6 +1353,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         state.currentWorkspaceId,
         workspace.id,
       ),
+      ...paneResetOnWorkspaceChange(),
     }));
 
     return workspace;
@@ -1343,6 +1364,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       workspaces: state.workspaces.filter((w) => w.id !== id),
       currentWorkspaceId: state.currentWorkspaceId === id ? null : state.currentWorkspaceId,
       recentWorkspaceIds: state.recentWorkspaceIds.filter((recentId) => recentId !== id),
+      ...(state.currentWorkspaceId === id ? paneResetOnWorkspaceChange() : {}),
     }));
   },
 
@@ -1354,6 +1376,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         state.currentWorkspaceId,
         id,
       ),
+      ...(state.currentWorkspaceId !== id ? paneResetOnWorkspaceChange() : {}),
     }));
   },
 
@@ -1499,7 +1522,10 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       const { currentWorkspaceId } = get();
       if (!currentWorkspaceId || !workspaces.find(w => w.id === currentWorkspaceId)) {
         if (workspaces.length > 0) {
-          set({ currentWorkspaceId: workspaces[0].id });
+          set({
+            currentWorkspaceId: workspaces[0].id,
+            ...(currentWorkspaceId ? paneResetOnWorkspaceChange() : {}),
+          });
         }
       }
     } catch (error) {

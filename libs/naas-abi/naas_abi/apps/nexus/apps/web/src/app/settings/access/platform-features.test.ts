@@ -58,4 +58,46 @@ describe('Platform › Access › Features, the platform picked', () => {
     expect(box('sheets').checked).toBe(true);
     expect(mounted.host.querySelector('[data-platform-features-notice]')?.textContent).toBe('1 feature offered.');
   });
+
+  it('edits what a new organization starts offering, new organizations picked', async () => {
+    const outside = { ...row('sheets', 'Sheets', 'nobody'), offered: false } as FeatureRow;
+    const save = vi.fn(async () => state([row('chat', 'Chat', 'nobody'), outside]));
+    const api = { read: vi.fn(async () => state([row('chat', 'Chat', 'everyone'), outside])), save } as unknown as FeatureAccessApi;
+    mounted = await mount(PlatformFeatures, { api, target: 'new-organizations' });
+    await mounted.flush();
+    expect(api.read).toHaveBeenCalledWith('new-organizations');
+    expect(mounted.host.textContent).toContain('copied once when it is made');
+    expect(mounted.host.querySelector('[data-feature="sheets"]')?.textContent).toContain(
+      'The platform does not offer it'
+    );
+    await mounted.click(mounted.host.querySelector('[data-offered="chat"]'));
+    await mounted.flush();
+    expect(save).toHaveBeenCalledWith('new-organizations', [{ feature: 'chat', choice: 'nobody', principals: [] }]);
+  });
+
+  it("links a feature to its page under Features for new organizations, not for the platform (#1911, #1913)", async () => {
+    const rows = [
+      row('chat', 'Chat', 'everyone'),
+      row('datasets', 'Datasets', 'everyone'),
+      row('vectors', 'Vectors', 'nobody'),
+      row('graph', 'Graph', 'everyone'),
+    ];
+    const configure = (key: string) =>
+      mounted!.host.querySelector(`[data-feature="${key}"] [data-action="configure"]`)?.getAttribute('href') ?? null;
+    const api = { read: vi.fn(async () => state(rows)), save: vi.fn() } as unknown as FeatureAccessApi;
+
+    mounted = await mount(PlatformFeatures, { api, target: 'new-organizations' });
+    await mounted.flush();
+    expect(configure('datasets')).toBe('/settings/features/datasets?org=new-organizations');
+    expect(configure('vectors')).toBe('/settings/features/vectors?org=new-organizations');
+    // Chat's page is Models (#1913); a feature with no page links nowhere.
+    expect(configure('chat')).toBe('/settings/features/models?org=new-organizations');
+    expect(configure('graph')).toBeNull();
+    await mounted.unmount();
+
+    // The platform's own offer ("Platform access") names no namespace or collection.
+    mounted = await mount(PlatformFeatures, { api });
+    await mounted.flush();
+    expect(configure('datasets')).toBeNull();
+  });
 });

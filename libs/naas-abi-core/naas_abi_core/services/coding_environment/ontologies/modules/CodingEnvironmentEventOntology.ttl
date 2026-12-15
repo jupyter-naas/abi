@@ -4,6 +4,18 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+
+ce:CodingEnvironmentEventOntology a owl:Ontology ;
+  dc:title "Coding Environment Event Ontology"@en ;
+  dc:description "Events emitted by the CodingEnvironmentService when workspaces are provisioned, started, stopped, deleted or opened."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage    "naas_abi_core.services.coding_environment" ;
+  abi:ontologyResource "ontologies/modules/CodingEnvironmentEventOntology.ttl" ;
+  abi:pythonResource   "ontologies/modules/CodingEnvironmentEventOntology.py" ;
+  dc11:date "2026-12-09"^^xsd:date .
 
 #################################################################
 #    Coding Environment event classes (subclasses of abi:LogProcess)
@@ -11,31 +23,37 @@
 
 ce:WorkspaceProvisioned a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/coding_environment/Provision> ;
     rdfs:label "Workspace Provisioned"@en ;
     rdfs:comment "A coding-environment workspace was created from a template."@en .
 
 ce:WorkspaceStarted a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/coding_environment/Start> ;
     rdfs:label "Workspace Started"@en ;
     rdfs:comment "A workspace build with transition=start was issued."@en .
 
 ce:WorkspaceStopped a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/coding_environment/Stop> ;
     rdfs:label "Workspace Stopped"@en ;
     rdfs:comment "A workspace build with transition=stop was issued."@en .
 
 ce:WorkspaceDeleted a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/coding_environment/Delete> ;
     rdfs:label "Workspace Deleted"@en ;
     rdfs:comment "A workspace build with transition=delete was issued."@en .
 
 ce:WorkspaceAccessGranted a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/coding_environment/GetAccess> ;
     rdfs:label "Workspace Access Granted"@en ;
     rdfs:comment "A scoped per-user token and embeddable app URL were minted."@en .
 
 ce:WorkspaceProvisionFailed a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/coding_environment/Provision> ;
     rdfs:label "Workspace Provision Failed"@en ;
     rdfs:comment "A provision attempt failed."@en .
 

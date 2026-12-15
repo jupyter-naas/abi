@@ -22,6 +22,7 @@ side.
 | File | Role |
 |---|---|
 | `call_context.py` | The caller identity of the call being served: re-exports the SDK types, `as_service_account`, `call_subject`, `vouched_by_first_party` |
+| `correlation.py` | The correlation key of a call: its W3C trace id (`current_trace`: the call's `trace_id`, else the current span's), stamped on events and on Nexus's request rows (#1864) |
 | `call_context_types.py` | A verbatim copy of `naas_abi_sdk/call_context.py`, for a core installed without the SDK (a test keeps the two equal) |
 | `nats_identity.py` | `caller_context`: the `CallContext` of a NATS request from its verified token; the only place a NATS primary builds one |
 | `nats_auth.py` | ES256 engine tokens: `TokenVerifier`/`JWKSVerifier`, `TokenClaims`, audiences, `TokenSource`/`RenewingTokenSource`, service keys |
@@ -32,7 +33,11 @@ side.
 | `nats_rpc.py`, `nats_dispatch.py`, `nats_tracing.py`, `nats_runtime.py` | The RPC transport (`authenticate_request`), per-primary worker capacity (`DomainRPCDispatcher`), traced micro services, the shared client |
 | `nats_transfer.py`, `nats_overflow.py`, `nats_sessions.py` | Transfer sessions, RPC overflow host, session ownership at a handover |
 | `nats_test_tokens.py`, `nats_test_server.py` | Engine tokens and a local `nats-server` for tests |
-| `Engine.py`, `EngineProxy.py`, `IEngine.py` | The engine; `service_credentials(name, audience=)` gives a first-party account's token source |
+| `Engine.py`, `EngineProxy.py`, `IEngine.py` | The engine; `service_credentials(name, audience=)` gives a first-party account's token source; `serving` |
+| `process_mode.py` | `ABI_PROCESS_MODE` / `api.process_mode`: `all`, `engine`, `api` (#1796) |
+| `api_workers.py` | `ABI_API_WORKERS` / `api.workers`: the API's worker count, refused above 1 outside mode `api`; per-worker pool defaults (#1797) |
+| `pool_budget.py` | The PostgreSQL connections a deployment can open (pools x processes), logged at start, warned above `ABI_DB_MAX_CONNECTIONS` (#1797) |
+| `serving_engine.py` | Role `api` at start: wait (bounded) for the serving engine; refuse signing keys it cannot read |
 | `engine_configuration/` | Pydantic configuration (`EngineConfiguration*`): the `nats`, `identity` and `services.iam` blocks included |
 | `engine_loaders/` | Service, NATS, module and job loaders (see its guide) |
 | `ownership/` | One serving engine per NATS account (see its guide) |

@@ -1,28 +1,43 @@
 import inspect
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from typing import Any
 
+from naas_abi_core import logger
 from naas_abi_core.services.document.DocumentPort import (
     CollectionNotFound,
     CollectionSpec,
     Document,
     DocumentNotFound,
+    DocumentWrite,
     IDocumentAdapter,
     OrderBy,
     Page,
     Predicate,
+    UniqueViolation,
     Value,
+    VersionConflict,
     validate_data,
     validate_max_bytes,
     validate_name,
     validate_query,
     validate_version,
+    validate_writes,
 )
 from naas_abi_core.services.document.iam_catalog import (
     CATALOG,
     COLLECTION,
+    CORE_NAMESPACES,
     DOCUMENT,
     NAMESPACE,
+)
+from naas_abi_core.services.document.ontologies.modules.DocumentEventOntology import (
+    CollectionDropped,
+    CollectionEnsured,
+    DocumentsDeleted,
+    DocumentsPut,
+    DocumentStoreError,
 )
 from naas_abi_core.services.iam.enforcement import ResourceGuard
 from naas_abi_core.services.iam.listing import ResourceLister, named_lister
@@ -43,12 +58,22 @@ def _max_bytes(find: Callable[..., Any], max_bytes: int | None) -> dict[str, int
     return {"max_bytes": max_bytes}
 
 
+# The core's own namespaces (``naas_abi_core.*``: the activity log, the engine's
+# agent memory) record no events: the activity log stores through this service,
+# and recording its writes would make each logged request a second record.
+_UNRECORDED_PREFIX = CORE_NAMESPACES.removesuffix("*")
+# Answers to the request, not failures of the store: a missing target, a
+# conditional write that does not hold, a unique constraint.
+_OUTCOMES = (CollectionNotFound, DocumentNotFound, VersionConflict, UniqueViolation)
+
+
 class DocumentService(ServiceBase):
     """Namespace-bound collections. One document is the unit of atomicity.
 
     put replaces the complete document. if_version=None is unconditional,
     zero is create-only, and a positive version is compare-and-swap. Bulk
     helpers can commit a prefix before an error; they are not transactions.
+    put_batch is: its writes are applied together, or none is.
 
     Two adapter-specific caveats do not change results but can change timing
     or query plans across backends: the PostgreSQL adapter takes a catalog
@@ -95,6 +120,37 @@ class DocumentService(ServiceBase):
                 f"Document {self.namespace}/{collection}/{id} not found"
             ),
         )
+
+    def __publish(self, event: Any) -> None:
+        """Record a change in the event log: best effort, never failing it."""
+        if self.__namespace.startswith(_UNRECORDED_PREFIX):
+            return
+        if not self.services_wired or not self.services.events_available():
+            return
+        try:
+            self.services.events.emit(event)
+        except Exception as exc:  # noqa: BLE001
+            # The document store is the source of truth; its events never break it.
+            logger.warning(f"DocumentService: failed to publish event: {exc}")
+
+    @contextmanager
+    def __recorded_failure(self, operation: str, collection: str) -> Iterator[None]:
+        """A store failure of ``operation`` as a ``DocumentStoreError``, then
+        raised. The exception's class only: its message may quote document data."""
+        try:
+            yield
+        except _OUTCOMES:
+            raise
+        except Exception as exc:
+            self.__publish(
+                DocumentStoreError(
+                    namespace=self.__namespace,
+                    collection_name=collection,
+                    operation=operation,
+                    error_type=type(exc).__name__,
+                )
+            )
+            raise
 
     @classmethod
     def _for_engine(cls, adapter: IDocumentAdapter) -> "DocumentService":
@@ -167,13 +223,19 @@ class DocumentService(ServiceBase):
                 f"Collection {namespace}/{name} not found"
             ),
         )
-        self.__adapter.ensure_collection(namespace, spec)
+        with self.__recorded_failure("ensure_collection", name):
+            self.__adapter.ensure_collection(namespace, spec)
         commit()
+        self.__publish(CollectionEnsured(namespace=namespace, collection_name=name))
 
     def drop_collection(self, collection: str) -> None:
         collection = validate_name(collection)
         self.__collection("DropCollection", collection)
-        self.__adapter.drop_collection(self.namespace, collection)
+        with self.__recorded_failure("drop_collection", collection):
+            self.__adapter.drop_collection(self.namespace, collection)
+        self.__publish(
+            CollectionDropped(namespace=self.namespace, collection_name=collection)
+        )
 
     def collections(self) -> list[str]:
         """The namespace's collections the caller may list; none when it may
@@ -208,13 +270,58 @@ class DocumentService(ServiceBase):
         validate_data(data)
         validate_version(if_version)
         self.__document("Put", validate_name(collection), validate_name(id))
-        return self.__adapter.put(
-            self.namespace,
-            validate_name(collection),
-            validate_name(id),
-            data,
-            if_version,
+        with self.__recorded_failure("put", collection):
+            document = self.__adapter.put(
+                self.namespace,
+                validate_name(collection),
+                validate_name(id),
+                data,
+                if_version,
+            )
+        self.__publish(
+            DocumentsPut(
+                namespace=self.namespace,
+                collection_name=collection,
+                document_count=1,
+                document_id=id,
+            )
         )
+        return document
+
+    def put_batch(self, writes: Sequence[DocumentWrite]) -> list[int]:
+        """Every write in one transaction, in order: all are applied, or none
+        (``VersionConflict`` when a write's ``if_version`` does not hold).
+        Returns each write's new version. At most ``MAX_BATCH_WRITES``.
+
+        Authorized as that many ``put``: ``Put`` on each document, the first
+        refused failing the batch with its outcome, before anything is written.
+        """
+        writes = validate_writes(writes)
+        if not writes:
+            return []
+        self._guard.require_all(
+            "Put",
+            DOCUMENT,
+            [[self.namespace, write.collection, write.id] for write in writes],
+            not_found=lambda: DocumentNotFound(
+                f"A document of the batch in {self.namespace} not found"
+            ),
+        )
+        with self.__recorded_failure("put_batch", writes[0].collection):
+            versions = self.__adapter.put_batch(self.namespace, writes)
+        # One event per collection, in the order the batch first names it.
+        counts = Counter(write.collection for write in writes)
+        for collection, count in counts.items():
+            ids = [write.id for write in writes if write.collection == collection]
+            self.__publish(
+                DocumentsPut(
+                    namespace=self.namespace,
+                    collection_name=collection,
+                    document_count=count,
+                    document_id=ids[0] if count == 1 else None,
+                )
+            )
+        return versions
 
     def get(self, collection: str, id: str) -> Document:
         self.__document("Get", validate_name(collection), validate_name(id))
@@ -238,8 +345,17 @@ class DocumentService(ServiceBase):
     ) -> None:
         validate_version(if_version)
         self.__document("Delete", validate_name(collection), validate_name(id))
-        self.__adapter.delete(
-            self.namespace, validate_name(collection), validate_name(id), if_version
+        with self.__recorded_failure("delete", collection):
+            self.__adapter.delete(
+                self.namespace, validate_name(collection), validate_name(id), if_version
+            )
+        self.__publish(
+            DocumentsDeleted(
+                namespace=self.namespace,
+                collection_name=collection,
+                document_count=1,
+                document_id=id,
+            )
         )
 
     def find(

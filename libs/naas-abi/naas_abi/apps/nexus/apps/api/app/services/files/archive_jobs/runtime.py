@@ -3,7 +3,8 @@
 ``start_archive_jobs`` wires the service on Nexus's database (``SqlArchiveJobStore``)
 and the engine's object storage (``ObjectStorageArchiveExports``), with
 ``files.archive.background`` of the settings, and starts its worker
-(``InProcessArchiveRunner``: the purge at once, then hourly). The routes reach the
+(``InProcessArchiveRunner``: the purge at once, then hourly, in the one API process
+whose claim lands). The routes reach the
 service through ``archive_jobs_service``; a test installs its own with
 ``use_archive_jobs``.
 """
@@ -59,7 +60,11 @@ def build_archive_jobs(
             retention=timedelta(hours=config.retention_hours),
         ),
     )
-    runner = InProcessArchiveRunner(service, max_concurrent=config.max_concurrent)
+    from naas_abi.apps.nexus.apps.api.app.services.coordination import runtime as coordination
+
+    runner = InProcessArchiveRunner(
+        service, max_concurrent=config.max_concurrent, claims=coordination.job_claims()
+    )
     return service, runner
 
 

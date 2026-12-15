@@ -2,6 +2,64 @@
 
 <!-- version list -->
 
+## v0.13.0 (2026-12-15)
+
+### Features
+
+- **core**: Event log append_many, and IAM's action event types
+  ([#1865](https://github.com/jupyter-naas/abi/pull/1865),
+  [`133d097`](https://github.com/jupyter-naas/abi/commit/133d0971abb8190ae193ec14cc0a11470d563dfb))
+
+- **core**: Every IAM action an ontology process type, linked to its event types
+  ([#1863](https://github.com/jupyter-naas/abi/pull/1863),
+  [`595963d`](https://github.com/jupyter-naas/abi/commit/595963d46ff905ab5058862c5a278f5f44e9b99d))
+
+- **iam**: Log actions at enforcement, load core ontologies at start
+  ([#1865](https://github.com/jupyter-naas/abi/pull/1865),
+  [`31cebaa`](https://github.com/jupyter-naas/abi/commit/31cebaa3f9032aa8fb37fe5c03f87c5324c87e44))
+
+
+## v0.12.0 (2026-12-14)
+
+### Features
+
+- **proto**: Carry Nexus's drives decision with app requests
+  ([`93f908f`](https://github.com/jupyter-naas/abi/commit/93f908f0c919a3ccdfaf00b37873efff19ca63ff))
+
+
+## v0.11.0 (2026-12-11)
+
+### Features
+
+- **proto**: Maps digest in ModuleDescriptor, MapsManifests request
+  ([`19609bb`](https://github.com/jupyter-naas/abi/commit/19609bbd86aeac8a15dac824c944c95cb933e8b7))
+
+
+## v0.10.1 (2026-12-09)
+
+### Bug Fixes
+
+- **core**: Query_across over NATS is one transfer session
+  ([#1916](https://github.com/jupyter-naas/abi/pull/1916),
+  [`30a1329`](https://github.com/jupyter-naas/abi/commit/30a13294e5d3d5625845b37616bb8b8d939718c2))
+
+
+## v0.10.0 (2026-12-08)
+
+### Features
+
+- **core**: A wrong embedding model of a filled collection can be corrected
+  ([`931098a`](https://github.com/jupyter-naas/abi/commit/931098acf00e5f6ae42d2e0a5c2ae64820ab0e73))
+
+- **core**: Record_many, a batch in one call with one authorization per actor
+  ([#1817](https://github.com/jupyter-naas/abi/pull/1817),
+  [`add6ea0`](https://github.com/jupyter-naas/abi/commit/add6ea0d5d14fec41c90f8dc13dedc1d5d9603b5))
+
+- **document**: Put_batch, a list of writes in one transaction
+  ([#1847](https://github.com/jupyter-naas/abi/pull/1847),
+  [`65b3b56`](https://github.com/jupyter-naas/abi/commit/65b3b5675c635c3998ca5e0bc000447db708e871))
+
+
 ## v0.9.0 (2026-12-04)
 
 ### Features

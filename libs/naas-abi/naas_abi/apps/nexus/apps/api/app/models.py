@@ -348,6 +348,10 @@ class WorkspaceModel(Base):
     inference_servers = relationship(
         "InferenceServerModel", back_populates="workspace", cascade="all, delete-orphan"
     )
+    # Deleted through the ORM with their workspace, not left to the foreign key's
+    # ON DELETE CASCADE, so the identity events log each one (#1956).
+    agent_configs = relationship("AgentConfigModel", cascade="all, delete-orphan")
+    app_configs = relationship("AppConfigModel", cascade="all, delete-orphan")
 
 
 # ============================================
@@ -1020,6 +1024,23 @@ class MapsSettingsModel(Base):
 
     workspace_id = Column(String, ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
     settings = Column(Text, nullable=False)  # JSON MapsWorkspaceSettings
+    updated_by = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
+
+
+# ============================================
+# Platform
+# ============================================
+
+
+class PlatformSettingModel(Base):
+    """A setting of the platform a platform admin changed, one JSON document per key
+    (``colors``: Platform Settings › General's primary and accent, over ``tenant:``)."""
+
+    __tablename__ = "platform_settings"
+
+    key = Column(String(64), primary_key=True)
+    value = Column(Text, nullable=False)  # JSON
     updated_by = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
 

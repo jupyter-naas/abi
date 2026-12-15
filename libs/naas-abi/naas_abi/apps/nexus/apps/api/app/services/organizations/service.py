@@ -11,6 +11,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ, Authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     CONTAINER_DEFAULTS,
     ContainerDefaults,
+    OfferSourceNotFoundError,
     defaults_store_of,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
@@ -196,6 +197,17 @@ class OrganizationSlugAlreadyExistsError(ValueError):
 
 
 @dataclass
+class OrganizationOfferSourceNotFoundError(LookupError):
+    """A new organization asked to start from the offer of an organization with none
+    (unknown, or its defaults not made); nothing was made."""
+
+    org_id: str
+
+    def __str__(self) -> str:
+        return f"organization_offer_source_not_found:{self.org_id}"
+
+
+@dataclass
 class OrganizationMemberAlreadyExistsError(ValueError):
     org_id: str
     user_id: str
@@ -307,15 +319,22 @@ class OrganizationService:
         default_theme: str | None = None,
         org_id: str | None = None,
         identity: Mapping[str, str | None] | None = None,
+        offer_from: str | None = None,
     ) -> OrganizationRecord:
         """``org_id``: decided by the caller that checked the create on the new
         organization's own name (``new_org_id``); made here when None. ``identity``:
         the legal name, website, address... (``OrganizationCreateInput``'s identity
-        fields), as Organization Settings > General edits them."""
+        fields), as Organization Settings > General edits them. ``offer_from``: another
+        organization whose offer the new one copies (the route checked the caller may
+        read it), rather than the platform's default for new organizations
+        (``OrganizationOfferSourceNotFoundError`` when it has none: nothing is made)."""
         if slug in configured_organization_slugs() or await self.adapter.organization_slug_exists(
             slug=slug
         ):
             raise OrganizationSlugAlreadyExistsError(slug=slug)
+        store = defaults_store_of(self.adapter)
+        if offer_from and (store is None or await store.get(org_container(offer_from)) is None):
+            raise OrganizationOfferSourceNotFoundError(offer_from)
 
         org_id = org_id or new_org_id()
         record = await self.adapter.create_organization(
@@ -358,8 +377,11 @@ class OrganizationService:
             # Its access policy (nothing, the platform admin widens it) and its
             # groups first; its creator is its first admin (owner is no longer
             # assigned, #1585).
-            await self.defaults.org_created(defaults_store_of(self.adapter), record.id, name)
+            await self.defaults.org_created(store, record.id, name, offer_from=offer_from)
             await self.memberships.grant(owner_id, "admin", scope)
+        except OfferSourceNotFoundError as exc:
+            await self._undo_create(record.id)
+            raise OrganizationOfferSourceNotFoundError(exc.org_id) from exc
         except Exception:
             await self._undo_create(record.id)
             raise
@@ -482,7 +504,13 @@ class OrganizationService:
     async def in_directory(self, org_id: str, user_id: str) -> bool:
         """Whether the user is in the organization's directory: a role in it or in
         one of its workspaces."""
-        return any(e.user_id == user_id for e in await self.memberships.org_directory(org_id))
+        return await self._directory_entry(org_id, user_id) is not None
+
+    async def _directory_entry(self, org_id: str, user_id: str) -> DirectoryEntry | None:
+        return next(
+            (e for e in await self.memberships.org_directory(org_id) if e.user_id == user_id),
+            None,
+        )
 
     async def list_members(self, org_id: str) -> list[OrganizationMemberRecord]:
         """The organization's directory (``Memberships.org_directory``): its members,
@@ -502,10 +530,7 @@ class OrganizationService:
     ) -> OrganizationMemberRecord | None:
         """One member of the directory, as ``list_members`` shows them: their entry, then
         their account and their profile alone, never every member's (#1608)."""
-        entry = next(
-            (e for e in await self.memberships.org_directory(org_id) if e.user_id == user_id),
-            None,
-        )
+        entry = await self._directory_entry(org_id, user_id)
         if entry is None:
             return None
         user = (await self.adapter.get_users_by_ids([user_id])).get(user_id)
@@ -584,7 +609,8 @@ class OrganizationService:
         interest: str | None = None,
     ) -> OrganizationMemberRecord | None:
         """Edit the member's profile in this organization only (never the account)."""
-        if not await self.in_directory(org_id, user_id):
+        entry = await self._directory_entry(org_id, user_id)
+        if entry is None:
             return None
         await self.adapter.update_organization_member_profile(
             org_id=org_id,
@@ -596,15 +622,17 @@ class OrganizationService:
             service_line=service_line,
             country=country,
             interest=interest,
+            role=entry.role,
         )
         return await self.get_organization_member(org_id, user_id)
 
     async def set_member_avatar(self, org_id: str, user_id: str, avatar: str | None) -> str | None:
         """Set or clear the org avatar; returns the previous org avatar to clean up."""
-        if not await self.in_directory(org_id, user_id):
+        entry = await self._directory_entry(org_id, user_id)
+        if entry is None:
             return None
         return await self.adapter.set_organization_member_avatar(
-            org_id=org_id, user_id=user_id, avatar=avatar
+            org_id=org_id, user_id=user_id, avatar=avatar, role=entry.role
         )
 
     async def remove_member(self, org_id: str, user_id: str, *, by: Any) -> bool:

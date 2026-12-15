@@ -105,7 +105,8 @@ LEVELS = {
 }
 # Platform-level types are reached by the platform admin alone, bar the model
 # list the platform companions carry (the catalog's PLATFORM_ACCESS): the model list,
-# the datasets and the vector collections of the platform, which every workspace role reads.
+# the datasets and the vector collections of the platform, which every workspace role reads
+# (in levels as groups, a level whose features include the action's: not a Viewer, #1926).
 PLATFORM_VIEWER_ACTIONS = {
     "ListProviderModels",
     "GetProviderModel",
@@ -232,6 +233,21 @@ CAPABILITY_ROUTES: dict[tuple[str, str], tuple[str, ...]] = {
 def test_the_capability_routes_declare_what_they_authorize(table) -> None:
     found = {key: tuple(d.action for d in _declared(table[key])) for key in CAPABILITY_ROUTES}
     assert found == CAPABILITY_ROUTES
+
+
+# Platform Settings › General › Colors (#1972): the platform's own action, on the
+# platform-level ``platform_branding``; the read stays public (``GET /api/tenant``).
+PLATFORM_COLOR_ROUTES: dict[tuple[str, str], tuple[str, ...]] = {
+    ("PUT", "/api/tenant/colors"): ("UpdatePlatformColors",),
+    ("DELETE", "/api/tenant/colors"): ("UpdatePlatformColors",),
+}
+
+
+def test_the_platform_color_routes_declare_what_they_authorize(table) -> None:
+    found = {key: tuple(d.action for d in _declared(table[key])) for key in PLATFORM_COLOR_ROUTES}
+    assert found == PLATFORM_COLOR_ROUTES
+    assert TYPES_BY_NAME[TYPE_OF["UpdatePlatformColors"]].placement == "platform"
+    assert _declared(table[("GET", "/api/tenant")]) == []
 
 
 def test_a_write_method_never_authorizes_only_a_read(table) -> None:
@@ -370,8 +386,8 @@ GROUPED = ("viewer", "member", "wadmin", "oadmin", "root", "stranger")
 def grouped_world():
     import asyncio
 
-    from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import widen_offer
     from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+    from naas_abi.apps.nexus.apps.api.app.services.iam.testing import widen_org
     from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
     from naas_abi_core.engine.call_context import as_service_account
 
@@ -381,7 +397,7 @@ def grouped_world():
         org = nexus.grouped_org("org-1", "Org")
         offer = Offer.of(features=everything)
         with as_service_account("api"):
-            widen_offer(nexus.iam, org.access_policy_id, offer)
+            widen_org(nexus.iam, org, offer)
         workspace = nexus.grouped_workspace("org-1", "ws-1", "WS", offer=offer).container
         organization = org_container("org-1")
         for person in GROUPED:
@@ -412,21 +428,26 @@ def _grouped_expected(guard: Guard) -> tuple[bool, ...]:
 
     if guard.action in OWNER_ONLY_ACTIONS:
         return (False, False, False, False, True, False)
+    at_org = guard.org is not None
+    feature = FEATURE_OF.get(guard.action) if guard.feature is None else guard.feature
+
+    def by_feature(viewer: bool, member: bool) -> tuple[bool, bool]:
+        # Decided in a workspace, a Viewer and a Member use their level's features
+        # alone (#1926: a Viewer uses apps only, so not datasets nor vectors).
+        if feature is None or at_org:
+            return viewer, member
+        return viewer and feature in VIEWER_FEATURES, member and feature in MEMBER_FEATURES
+
     kind = TYPES_BY_NAME[TYPE_OF[guard.action]]
     if kind.placement == "platform":
         viewer_reads = guard.action in PLATFORM_VIEWER_ACTIONS
-        return (viewer_reads,) * 4 + (True, False)
+        return (*by_feature(viewer_reads, viewer_reads), viewer_reads, viewer_reads, True, False)
     level = LEVEL_OF[guard.action]
     reads = level in ("list", "read")
     writes = reads or level == "write"
-    at_org = guard.org is not None
-    viewer, member = reads, writes
+    viewer, member = by_feature(reads, writes)
     wadmin = writes if at_org else True
     oadmin = True
-    feature = FEATURE_OF.get(guard.action) if guard.feature is None else guard.feature
-    if feature is not None and not at_org:
-        viewer = viewer and feature in VIEWER_FEATURES
-        member = member and feature in MEMBER_FEATURES
     return (viewer, member, wadmin, oadmin, True, False)
 
 

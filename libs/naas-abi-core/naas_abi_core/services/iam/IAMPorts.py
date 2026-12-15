@@ -25,9 +25,15 @@ from typing import Any, Literal, TypeVar
 
 from naas_abi_core.engine.call_context import CallContext
 from naas_abi_core.engine.nats_auth import IssuedToken
+from naas_abi_core.services.iam import action_log
 from naas_abi_core.services.iam.catalog import ActionCatalog, CatalogRegistry
 from naas_abi_core.services.iam.listing import ResourcePage
-from naas_abi_core.services.iam.names import PLATFORM_SCOPE, container_name
+from naas_abi_core.services.iam.names import (
+    PLATFORM_SCOPE,
+    container_name,
+    rebased_json,
+    within,
+)
 from naas_abi_core.services.iam.policy import PolicyDocument, Statement
 
 PrincipalKind = Literal["user", "group", "service_account"]
@@ -415,6 +421,54 @@ class ScopeRewrite:
     merged: dict[str, str]
 
 
+# What ``IAMStore.move_container`` counts, each the rows it rewrote.
+MOVE_COUNTS = (
+    "containers",
+    "policies",
+    "principals",
+    "memberships",
+    "attachments",
+    "pending_grants",
+    "placements",
+    "keys",
+    "manifests",
+)
+
+
+@dataclass(frozen=True)
+class ContainerMove:
+    """A container that moved (``IAMService.move_container``): its name before
+    and after, and how many stored rows of each kind (``MOVE_COUNTS``) were
+    rewritten. ``before == after`` when it was in that parent already."""
+
+    before: str
+    after: str
+    counts: Mapping[str, int]
+
+
+def container_move(record: ContainerRecord, parent: str) -> tuple[str, str]:
+    """The names of ``record`` before and after it moves to ``parent``, for
+    ``IAMStore.move_container``: ``ValueError`` when ``parent`` is the container
+    or sits below it (the move would make a cycle)."""
+    before = record.name
+    if parent != PLATFORM_SCOPE and within(parent, before):
+        raise ValueError(f"{before} cannot move into itself ({parent})")
+    return before, container_name(record.service, record.type, record.id, parent=parent)
+
+
+def moved_manifest(
+    document: Mapping[str, Any], before: str, after: str
+) -> dict[str, Any]:
+    """A manifest as stored (its policy, and its catalog under ``catalog``), its
+    policy's names below ``before`` written below ``after``; the catalog as it is."""
+    moved = rebased_json(
+        {k: v for k, v in document.items() if k != "catalog"}, before, after
+    )
+    if "catalog" in document:
+        moved["catalog"] = document["catalog"]
+    return moved
+
+
 _EARLIEST = datetime.min.replace(tzinfo=UTC)
 
 
@@ -605,6 +659,17 @@ class ManifestSubmission:
     approved_now: bool = False
     # An approved version (this one or an earlier one) grants now.
     in_force: bool = False
+
+
+@dataclass(frozen=True)
+class TokenFloorRecord:
+    """A principal's token floor, with the issuer and subject of the principal
+    (``None`` for a principal without them, such as a service account)."""
+
+    principal_id: str
+    not_before: datetime
+    issuer: str | None = None
+    subject: str | None = None
 
 
 @dataclass(frozen=True)
@@ -895,6 +960,26 @@ class IAMStore(ABC):
     def delete_containers(self, records: Sequence[ContainerRecord]) -> int:
         """Forget these containers and every placement in them; how many went."""
 
+    @abstractmethod
+    def move_container(self, record: ContainerRecord, parent: str) -> dict[str, int]:
+        """Put ``record`` (the container as the caller read it) in ``parent`` and
+        write every name at or below its old path at its new one
+        (``names.rebased``), in one transaction: the container and the containers
+        below it, the owner and the document of every policy owned there (the
+        documents of policies owned elsewhere are left as they are), the owner and
+        the ``membership_of`` marker of every principal, the scope of attachments
+        and pending grants, placements (claimed ones too), keys' narrowing
+        (resource and statements) and manifests. How many of each changed, under
+        the keys of ``MOVE_COUNTS``.
+
+        Nothing changes when ``parent`` is the record's: every count is 0. Refused,
+        nothing written: ``IAMNotFoundError`` when the container or ``parent`` (a
+        container other than the platform) is not registered;
+        ``IAMConflictError`` when the container is registered in another parent
+        than ``record.parent`` (moved meanwhile) or a stored name already sits
+        at or below the new path (the destination is taken); ``ValueError`` when
+        ``parent`` is the container or below it (a cycle)."""
+
     # -- the names before container paths ------------------------------------
 
     @abstractmethod
@@ -970,6 +1055,12 @@ class IAMStore(ABC):
     @abstractmethod
     def token_floors(self) -> dict[str, datetime]:
         """Every principal's floor, by principal id."""
+
+    @abstractmethod
+    def list_token_floors(self) -> list[TokenFloorRecord]:
+        """Every floor with its principal's issuer and subject, in one read (a
+        join): what maps the subject a legacy login's tokens carry to its floor
+        without a read per principal. In no particular order."""
 
     # -- manifests --------------------------------------------------------------
 
@@ -1115,11 +1206,16 @@ class DecidingStatement:
 
 @dataclass(frozen=True)
 class Decision:
-    """``allowed``; ``visible`` tells a denied caller's "not found" from "denied"."""
+    """``allowed``; ``visible`` tells a denied caller's "not found" from "denied".
+
+    ``statement``: the statement that decided, when one did (the Allow, or the
+    Deny that refused): what the action log records as the policy matched. Not
+    part of the decision's equality."""
 
     allowed: bool
     visible: bool
     reason: Reason
+    statement: DecidingStatement | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -1277,9 +1373,14 @@ class IIAMService(ABC):
         else gets ``not_found()`` (the service's own not-found error), exactly as
         if the resource did not exist; ``ResourceNotFoundError`` by default.
         """
+        started = time.perf_counter()
         decision = self.authorize(action, resource)
         if decision.allowed:
+            action_log.allowed(action, resource, decision)
             return
+        action_log.denied(
+            action, resource, decision, decided_in=time.perf_counter() - started
+        )
         if decision.visible:
             raise PermissionDeniedError(action, resource)
         raise not_found() if not_found is not None else ResourceNotFoundError(resource)
@@ -1309,11 +1410,16 @@ class IIAMService(ABC):
         container: str | None = None,
     ) -> None:
         """``require`` for an action a module declares."""
+        started = time.perf_counter()
         decision, resource = self.authorize_declared(
             action, resource_type, parts, container=container
         )
         if decision.allowed:
+            action_log.allowed(action, resource, decision)
             return
+        action_log.denied(
+            action, resource, decision, decided_in=time.perf_counter() - started
+        )
         if decision.visible:
             raise PermissionDeniedError(action, resource)
         raise ResourceNotFoundError(resource)

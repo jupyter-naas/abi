@@ -132,6 +132,14 @@ class SetCollectionModelRequest(BaseModel):
     embedding_model: str | None = Field(default=None, min_length=1, max_length=255)
 
 
+class PlatformSetCollectionModelRequest(SetCollectionModelRequest):
+    """Platform Settings' model: ``correct`` corrects a wrong record, replacing or
+    clearing a recorded model even while the collection holds vectors (they are left as
+    they are). A workspace's route has no correction."""
+
+    correct: bool = False
+
+
 class EmbeddingModelOption(BaseModel):
     """An embedding model of the model registry. ``dimension`` is null when it does not
     say it; ``default``: the registry's default embedding model."""

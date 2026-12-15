@@ -268,6 +268,44 @@ async def test_the_purge_runs_at_start(make_service, clock):
         await runner.stop()
 
 
+async def test_two_api_processes_purge_once(make_service):
+    # Two runners on one store and one claims table: two API processes (#1795).
+    from naas_abi.apps.nexus.apps.api.app.services.coordination.adapters.secondary.memory_job_claims import (  # noqa: E501
+        MemoryJobClaims,
+    )
+
+    service = make_service()
+    purges: list[int] = []
+    recoveries: list[int] = []
+    purge, recover = service.purge, service.recover_stale
+
+    async def counted_purge():  # noqa: ANN202
+        purges.append(1)
+        return await purge()
+
+    async def counted_recover():  # noqa: ANN202
+        recoveries.append(1)
+        return await recover()
+
+    service.purge, service.recover_stale = counted_purge, counted_recover
+    claims = MemoryJobClaims()
+    runners = [
+        InProcessArchiveRunner(service, poll_seconds=0.02, recover_seconds=0.05, claims=claims)
+        for _ in range(2)
+    ]
+    for runner in runners:
+        await runner.start()
+    try:
+        await asyncio.sleep(0.3)
+    finally:
+        for runner in runners:
+            await runner.stop()
+
+    assert purges == [1]  # at start, by one of the two
+    # Each process looks every 0.05 s; one of them recovers per period.
+    assert 1 <= len(recoveries) <= 0.3 / (0.05 * 0.9) + 1
+
+
 async def test_a_job_queued_elsewhere_is_found_by_polling(make_service):
     service = make_service()
     runner = await _runner(service)

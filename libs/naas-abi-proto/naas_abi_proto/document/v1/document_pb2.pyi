@@ -212,6 +212,36 @@ class PutResponse(_message.Message):
     document: Document
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., document: _Optional[_Union[Document, _Mapping]] = ...) -> None: ...
 
+class BatchWrite(_message.Message):
+    __slots__ = ("collection", "id", "data", "if_version")
+    COLLECTION_FIELD_NUMBER: _ClassVar[int]
+    ID_FIELD_NUMBER: _ClassVar[int]
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    IF_VERSION_FIELD_NUMBER: _ClassVar[int]
+    collection: str
+    id: str
+    data: Data
+    if_version: int
+    def __init__(self, collection: _Optional[str] = ..., id: _Optional[str] = ..., data: _Optional[_Union[Data, _Mapping]] = ..., if_version: _Optional[int] = ...) -> None: ...
+
+class PutBatchRequest(_message.Message):
+    __slots__ = ("context", "namespace", "writes")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    NAMESPACE_FIELD_NUMBER: _ClassVar[int]
+    WRITES_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    namespace: str
+    writes: _containers.RepeatedCompositeFieldContainer[BatchWrite]
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., namespace: _Optional[str] = ..., writes: _Optional[_Iterable[_Union[BatchWrite, _Mapping]]] = ...) -> None: ...
+
+class PutBatchResponse(_message.Message):
+    __slots__ = ("error", "versions")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    VERSIONS_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    versions: _containers.RepeatedScalarFieldContainer[int]
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., versions: _Optional[_Iterable[int]] = ...) -> None: ...
+
 class GetRequest(_message.Message):
     __slots__ = ("context", "namespace", "collection", "id")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]

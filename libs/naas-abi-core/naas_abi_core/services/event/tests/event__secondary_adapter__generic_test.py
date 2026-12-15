@@ -15,7 +15,7 @@ from itertools import islice
 import pytest
 
 from naas_abi_core.services.event.EventFilter import FilterError
-from naas_abi_core.services.event.EventPort import IEventAdapter
+from naas_abi_core.services.event.EventPort import IEventAdapter, NewEvent
 
 A, B = "urn:Type:A", "urn:Type:B"
 
@@ -43,6 +43,37 @@ class EventSecondaryAdapterContract(ABC):
                     {"i": i, "status": "ok" if i % 2 else "fail", "pad": "p" * pad}
                 ).encode(),
             )
+
+    def test_append_many_stores_a_batch_in_order_after_what_is_there(
+        self, adapter: IEventAdapter
+    ):
+        adapter.append("urn:e0", A, _ts(0), b"p0")
+
+        stored = adapter.append_many(
+            [NewEvent(f"urn:e{i}", B if i % 2 else A, _ts(i), b"p") for i in (1, 2, 3)]
+        )
+
+        assert [(e.id, e.seq) for e in stored] == [
+            ("urn:e1", 2),
+            ("urn:e2", 3),
+            ("urn:e3", 4),
+        ]
+        assert [e.id for e in adapter.query()] == [f"urn:e{i}" for i in range(4)]
+        assert adapter.append("urn:e4", A, _ts(4), b"p").seq == 5
+
+    def test_append_many_stores_all_or_none(self, adapter: IEventAdapter):
+        adapter.append("urn:taken", A, _ts(0), b"p")
+
+        with pytest.raises(Exception):
+            adapter.append_many(
+                [
+                    NewEvent("urn:new", A, _ts(1), b"p"),
+                    NewEvent("urn:taken", A, _ts(2), b"p"),
+                ]
+            )
+
+        assert [e.id for e in adapter.query()] == ["urn:taken"]
+        assert adapter.append_many([]) == []
 
     def test_query_stream_reads_what_query_reads(self, adapter: IEventAdapter):
         # About 600 KiB: more than one 500-event page and one 256 KiB frame.
@@ -107,6 +138,22 @@ class EventSecondaryAdapterContract(ABC):
             adapter.query_stream(json_filter=malformed) as events,
         ):
             list(events)
+
+
+    def test_a_combined_filter_reads_the_same_everywhere(self, adapter: IEventAdapter):
+        # ``$or``, ``$not`` and ``$type`` travel as any filter does (a remote client too).
+        self._append(adapter, 12)
+        combined = {
+            "$or": [{"$type": B}, {"status": "fail"}],
+            "$not": {"i": {"gte": 9}},
+        }
+
+        expected = [
+            f"urn:e{i}" for i in range(9) if (i % 3 == 0) or (i % 2 == 0)
+        ]
+        assert [r.id for r in adapter.query(json_filter=combined)] == expected
+        with adapter.query_stream(json_filter=combined) as events:
+            assert [r.id for r in events] == expected
 
 
 class EventStorageContract(EventSecondaryAdapterContract):
@@ -410,3 +457,111 @@ class EventStorageContract(EventSecondaryAdapterContract):
 
         assert [r.id for r in rows] == ["urn:p0", "urn:p2"]
         assert adapter.get_cursor("c1", "urn:Type:A") == rows[-1].seq
+
+    # ---------------------------------------------------------------------------
+    # combined filters: $or, $not and the event's type ($type)
+    # ---------------------------------------------------------------------------
+
+    _NS = "http://ontology.example/abi/"
+
+    def _acts(self, adapter):
+        ns = self._NS
+        for i, (event_type, payload) in enumerate(
+            [
+                (ns + "bus/BusError", {"actor_user_id": "u1"}),
+                (ns + "keyvalue/KeyValueSet", {"user_id": "u1"}),
+                (ns + "keyvalue/KeyValueSet", {"actor_user_id": "u2", "user_id": "u1"}),
+                (ns + "Thing", {"user_id": "u2"}),
+                # Neither a case-blind nor a wildcard prefix may reach these.
+                (ns + "KEYVALUE/Shout", {}),
+                (ns + "keyXvalue/Wild", {}),
+            ]
+        ):
+            adapter.append(f"urn:x{i}", event_type, _ts(i), json.dumps(payload).encode())
+
+    def test_or_matches_any_of_its_filters(self, adapter):
+        self._acts(adapter)
+        actor_u1 = {
+            "$or": [
+                {"actor_user_id": "u1"},
+                {"actor_user_id": {"exists": False}, "user_id": "u1"},
+            ]
+        }
+        assert self._ids(adapter, actor_u1) == ["urn:x0", "urn:x1"]
+
+    def test_an_empty_or_matches_nothing_and_an_empty_branch_everything(self, adapter):
+        self._acts(adapter)
+        assert self._ids(adapter, {"$or": []}) == []
+        assert len(self._ids(adapter, {"$or": [{}, {"user_id": "u2"}]})) == 6
+
+    def test_not_matches_what_its_filter_does_not_even_without_the_key(self, adapter):
+        self._acts(adapter)
+        assert self._ids(adapter, {"$not": {"user_id": "u1"}}) == [
+            "urn:x0",
+            "urn:x3",
+            "urn:x4",
+            "urn:x5",
+        ]
+        assert self._ids(adapter, {"$not": {"$or": [{"user_id": "u1"}, {"user_id": "u2"}]}}) == [
+            "urn:x0",
+            "urn:x4",
+            "urn:x5",
+        ]
+
+    def test_and_matches_all_of_its_filters_even_two_ors(self, adapter):
+        self._acts(adapter)
+        both = {
+            "$and": [
+                {"$or": [{"user_id": "u1"}, {"actor_user_id": "u1"}]},
+                {"$or": [{"actor_user_id": {"exists": False}}, {"actor_user_id": "u2"}]},
+            ]
+        }
+        assert self._ids(adapter, both) == ["urn:x1", "urn:x2"]
+        assert len(self._ids(adapter, {"$and": []})) == 6
+
+    def test_type_filters_on_the_events_type(self, adapter):
+        self._acts(adapter)
+        ns = self._NS
+        assert self._ids(adapter, {"$type": {"prefix": ns + "keyvalue/"}}) == [
+            "urn:x1",
+            "urn:x2",
+        ]
+        assert self._ids(adapter, {"$type": ns + "Thing"}) == ["urn:x3"]
+        assert self._ids(adapter, {"$type": [ns + "Thing", ns + "bus/BusError"]}) == [
+            "urn:x0",
+            "urn:x3",
+        ]
+        assert self._ids(adapter, {"$type": {"in": [ns + "Thing"]}}) == ["urn:x3"]
+        assert self._ids(adapter, {"$type": {"ne": ns + "Thing", "suffix": "Error"}}) == [
+            "urn:x0"
+        ]
+        assert self._ids(adapter, {"$type": {"contains": "/keyvalue/"}}) == [
+            "urn:x1",
+            "urn:x2",
+        ]
+
+    def test_type_combines_with_the_payload_in_or_and_not(self, adapter):
+        self._acts(adapter)
+        ns = self._NS
+        either = {"$or": [{"$type": {"prefix": ns + "bus/"}}, {"user_id": "u2"}]}
+        assert self._ids(adapter, either) == ["urn:x0", "urn:x3"]
+        neither = {"$not": {"$type": {"prefix": ns + "keyvalue/"}}, "user_id": {"exists": True}}
+        assert self._ids(adapter, neither) == ["urn:x3"]
+
+    @pytest.mark.parametrize(
+        "malformed",
+        [
+            {"$or": "x"},
+            {"$or": ["x"]},
+            {"$and": {"user_id": "u1"}},
+            {"$not": ["x"]},
+            {"$type": {"gte": 1}},
+            {"$type": {"exists": True}},
+            {"$nope": 1},
+        ],
+    )
+    def test_a_malformed_combined_filter_raises_filter_error(self, adapter, malformed):
+        self._acts(adapter)
+        with pytest.raises(FilterError):
+            adapter.query(json_filter=malformed)
+
