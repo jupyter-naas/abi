@@ -418,6 +418,15 @@ class SessionStart:
 
 
 @dataclass(frozen=True)
+class MovedIn:
+    """The newest move of a task into the column it is in, as its history says: when (`at`), and the person who made it
+    (`by`, a principal id); `by` is None when an agent or the work service made it."""
+
+    at: datetime
+    by: str | None = None
+
+
+@dataclass(frozen=True)
 class SessionStarted:
     """An agent session started or resumed. `waiting`: it stopped at a request before it took its prompt. For a build,
     the branch its sandbox cut the task's branch from (`base`, and `base_remote` when it was the remote's), the family

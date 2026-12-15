@@ -30,6 +30,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     InstructionLayer,
     InstructionLevel,
     LinkInfo,
+    MovedIn,
     NoteInfo,
     ProjectInfo,
     Summary,
@@ -221,19 +222,23 @@ class BoardTasks:
     async def task_landed(self, task_id: int) -> None:
         await self._board.landed(task_id)
 
-    async def moved_in_by(self, task_id: int) -> str | None:
+    async def moved_in(self, task_id: int) -> MovedIn | None:
         task = await self._board.task(task_id)
+        # A move within its column (a new place on the board) enters nothing: it is not a move into it.
         moves = [
             event
             for event in await self._board.history(task_id)
-            if event.kind is EventKind.MOVED and event.target == task.stage
+            if event.kind is EventKind.MOVED
+            and event.target == task.stage
+            and event.source != task.stage
         ]
         if not moves:
             return None
         newest = moves[-1]
-        if newest.author != YOU or newest.by is None:
-            return None
-        return newest.by.id
+        by_hand = newest.author == YOU and newest.by is not None
+        # The earlier of the event's time and the card's: two reads of the clock, the card's first.
+        at = min(newest.at, task.stage_since) if task.stage_since else newest.at
+        return MovedIn(at, newest.by.id if by_hand and newest.by else None)
 
     async def notes(self, task_id: int) -> list[NoteInfo]:
         await self._board.task(task_id)

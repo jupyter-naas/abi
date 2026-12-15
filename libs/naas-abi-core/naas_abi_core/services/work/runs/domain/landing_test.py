@@ -18,10 +18,12 @@ from naas_abi_core.services.work.runs.domain.builds import has_landed
 from naas_abi_core.services.work.runs.domain.landing import (
     DISCARD_BROKE,
     LAND_BROKE,
+    LINKED_AFTER_MOVE,
     NO_PERSON_LIFTED,
     SAVED_ELSEWHERE,
     LandingService,
     family_work,
+    held_lifted,
     nothing_landed,
 )
 from naas_abi_core.services.work.runs.domain.models import (
@@ -33,6 +35,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     LandingStatus,
     LandResult,
     LandSpec,
+    MovedIn,
     NoteInfo,
     Origin,
     Phase,
@@ -120,14 +123,13 @@ class Tasks:
             None  # task 12's parent, task 31, once it is a subtask
         )
         self.others: list[TaskInfo] = []  # the project's other tasks on the board
-        self.moved_in: str | None = (
-            None  # the person whose move put task 12 into its column
-        )
+        # The newest move of task 12 into its column: when, and the person who made it.
+        self.moved: MovedIn | None = None
 
-    async def moved_in_by(self, task_id):
+    async def moved_in(self, task_id):
         if task_id != 12:
             raise LookupError(task_id)
-        return self.moved_in
+        return self.moved
 
     async def project_ids(self):
         return [10]
@@ -2142,16 +2144,31 @@ class ActingLander(Lander):
         return await super().land(spec)
 
 
-async def lifted_by(caller: str | None, moved_in: str | None):
-    """Task 12 entered Done held by a link, moved in by `moved_in`; `caller` lifts the link."""
+MOVED_AT = T0 - timedelta(minutes=1)  # Ada moved task 12 into Done then
+
+
+async def lifted_by(
+    caller: str | None,
+    moved_in: str | None,
+    *,
+    linked_at: datetime | None = MOVED_AT - timedelta(hours=1),
+    before=None,
+    held: str | None = None,
+):
+    """Task 12 entered Done held by a link, moved in by `moved_in` at MOVED_AT; `caller` lifts the link, made at
+    `linked_at`. `before(w)` runs first, on the world: a landing stored before the lift."""
     acting = Acting("user:ada")
     w = await setup(lander=ActingLander(acting), acting=acting)
     w.tasks.task_info = dataclasses.replace(w.tasks.task_info, lands_after=LANDS_AFTER)
     await entered_done(w)
-    w.tasks.moved_in = moved_in
-    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, lands_after=None)
+    if before is not None:
+        await before(w)
+    w.tasks.moved = MovedIn(MOVED_AT, moved_in)
+    w.tasks.task_info = dataclasses.replace(
+        w.tasks.task_info, lands_after=None, held=held
+    )
     acting.caller = caller
-    w.service.links_lifted(12)
+    w.service.links_lifted(12, linked_at=linked_at)
     acting.caller = (
         "user:nobody"  # what runs in the background copies nothing from here on
     )
@@ -2186,6 +2203,72 @@ async def test_a_task_that_no_person_moved_into_done_fails_for_a_retry_once_its_
     assert landing.acting_for is None
     assert w.lander.for_whom == []
     assert w.heard.landed == []
+
+
+def failed_at(started_at: datetime):
+    """A landing of task 12 that failed, started at `started_at`."""
+
+    async def store(w) -> None:
+        await put(
+            w,
+            TaskLanding(
+                12,
+                10,
+                LandingStatus.FAILED,
+                BRANCH,
+                started_at,
+                "main",
+                ended_at=started_at,
+                error="The forge did not answer.",
+            ),
+        )
+
+    return store
+
+
+async def test_a_lift_after_a_landing_that_ran_since_the_move_leaves_it_for_a_retry():
+    # Someone with only LinkTasks adds a link to a task whose landing failed, then removes it: nothing lands for Ada.
+    w = await lifted_by("user:mallory", "user:ada", linked_at=T0, before=failed_at(T0))
+
+    landing = await w.landings.get(12)
+    assert (landing.status, landing.error) == (
+        LandingStatus.FAILED,
+        "The forge did not answer.",
+    )
+    assert landing.acting_for is None
+    assert w.lander.for_whom == []
+    assert w.heard.starts == [] and w.heard.landed == []
+
+
+async def test_a_landing_from_before_the_move_does_not_stop_the_lift():
+    w = await lifted_by(
+        "service:work", "user:ada", before=failed_at(MOVED_AT - timedelta(hours=2))
+    )
+
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED
+    assert w.lander.for_whom == ["user:ada"]
+
+
+async def test_a_link_made_after_the_move_lends_no_one_s_rights():
+    w = await lifted_by(
+        "user:mallory", "user:ada", linked_at=MOVED_AT + timedelta(seconds=1)
+    )
+
+    landing = await w.landings.get(12)
+    assert (landing.status, landing.error) == (LandingStatus.FAILED, LINKED_AFTER_MOVE)
+    assert landing.acting_for is None
+    assert w.lander.for_whom == []
+
+
+async def test_a_held_task_does_not_land_once_its_link_lifts():
+    w = await lifted_by("service:work", "user:ada", held="Waits for the owner.")
+
+    landing = await w.landings.get(12)
+    assert (landing.status, landing.error) == (
+        LandingStatus.FAILED,
+        held_lifted("Waits for the owner."),
+    )
+    assert w.lander.for_whom == []
 
 
 async def test_a_lift_on_a_task_that_left_the_column_that_lands_lands_nothing():

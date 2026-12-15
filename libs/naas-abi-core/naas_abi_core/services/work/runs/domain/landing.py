@@ -24,6 +24,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     LandingFailed,
     LandingStatus,
     LandSpec,
+    MovedIn,
     Origin,
     ProjectInfo,
     PullOutcome,
@@ -230,45 +231,72 @@ class LandingService:
     def task_deleted(self, task_id: int) -> None:
         self._spawn(self._forget(task_id))
 
-    def links_lifted(self, task_id: int) -> None:
+    def links_lifted(self, task_id: int, linked_at: datetime | None = None) -> None:
         """The last link that held the task's landing lifted: in the column that lands, it lands now, as on entering
-        it. Counted at once, as a move is."""
+        it. `linked_at`: when the link that lifted was made. Counted at once, as a move is."""
         self._entering[task_id] = self._entering.get(task_id, 0) + 1
-        self._spawn(self._land_lifted(task_id))
+        self._spawn(self._land_lifted(task_id, linked_at))
 
-    async def _land_lifted(self, task_id: int) -> None:
-        """It lands for the person whose move put it into the column that lands (`TaskSource.moved_in_by`), never for
-        the caller that lifted its last link (the work service's refresh, the person who landed the other task). With
-        no such person (an agent's or the work service's move), it fails for a Retry."""
-        person: str | None = None
-        acting: AbstractContextManager[object] = nullcontext()
+    async def _land_lifted(self, task_id: int, linked_at: datetime | None) -> None:
+        """It lands for the person whose move put it into the column that lands (`TaskSource.moved_in`), never for the
+        caller that lifted its last link (the work service's refresh, the person who landed the other task, or who
+        changed a link). Only when that move is what the lift lets go on (`_lift_refusal`): a landing that ran since
+        the move stays as it is, for a Retry; no person, a link made after the move, or a hold fails it for a Retry."""
+        moved: MovedIn | None = None
         if self._acting is not None:
             try:
-                person = await self._tasks.moved_in_by(task_id)
+                moved = await self._tasks.moved_in(task_id)
             except LookupError:
-                person = None
-            if person is not None:
-                acting = self._acting.acting_for(person)
-        with acting:
-            try:
-                async with self._lock(task_id):
-                    try:
-                        task = await self._tasks.task(task_id)
-                    except LookupError:
+                moved = None
+        person = moved.by if moved is not None else None
+        refusal: str | None = None
+        try:
+            async with self._lock(task_id):
+                try:
+                    task = await self._tasks.task(task_id)
+                except LookupError:
+                    return
+                if task.archived or not task.workflow.lands_in(task.stage):
+                    return  # it moved on meanwhile: entering the column again lands it
+                if self._acting is not None:
+                    stays, refusal = await self._lift_refusal(task, moved, linked_at)
+                    if stays:
                         return
-                    if task.archived or not task.workflow.lands_in(task.stage):
-                        return  # it moved on meanwhile: entering the column again lands it
-                    ready = await self._record_entering(task_id, person=person)
-            finally:
-                _uncount(self._entering, task_id)
-            if ready is None:
-                return
-            if self._acting is not None and person is None:
-                await self._end_if_still(
-                    ready[0], LandingStatus.FAILED, error=NO_PERSON_LIFTED
-                )
-                return
+                if refusal is not None:
+                    person = None  # it acts for no one: it only fails
+                ready = await self._record_entering(task_id, person=person)
+        finally:
+            _uncount(self._entering, task_id)
+        if ready is None:
+            return
+        if refusal is not None:
+            await self._end_if_still(ready[0], LandingStatus.FAILED, error=refusal)
+            return
+        acting: AbstractContextManager[object] = (
+            self._acting.acting_for(person)
+            if self._acting is not None and person is not None
+            else nullcontext()
+        )
+        with acting:
             await self._land(*ready)
+
+    async def _lift_refusal(
+        self, task: TaskInfo, moved: MovedIn | None, linked_at: datetime | None
+    ) -> tuple[bool, str | None]:
+        """Whether a lift lands the task for the person who moved it in: (stays, refusal). `stays`: a landing started
+        since that move (it ran, failed, or kept the work), so the lift changes nothing and only a Retry lands it. Else
+        the reason it fails for a Retry, or None when it lands for that person."""
+        if moved is not None:
+            landing = await self._landings.get(task.id)
+            if landing is not None and landing.started_at >= moved.at:
+                return True, None
+        if moved is None or moved.by is None:
+            return False, NO_PERSON_LIFTED
+        if linked_at is not None and linked_at > moved.at:
+            return False, LINKED_AFTER_MOVE
+        if task.held:
+            return False, held_lifted(task.held)
+        return False, None
 
     def landing_chosen(self, task_id: int, lands: bool) -> None:
         """You turned the task's landing off, or back on. Off in Done, a landing that failed becomes work kept for you;
@@ -1229,6 +1257,17 @@ LAND_BROKE = "The landing failed without saying why: Retry, and ask for help whe
 DISCARD_BROKE = "The discard failed without saying why: Discard again, and ask for help when it fails again."
 PULL_NOT_CLOSED = "Its pull request may still be open on the forge: close it there."
 SAVED_ELSEWHERE = "Its landing was saved elsewhere meanwhile: look again."
+LINKED_AFTER_MOVE = (
+    "The link that held it was made after it was moved into this column, so it lands for no one: Retry, and it lands "
+    "for you."
+)
+
+
+def held_lifted(held: str) -> str:
+    """Why a held task did not land once its links lifted."""
+    return f"It is held, a hold only the owner lifts: {held}. Nothing landed: Retry once it is lifted."
+
+
 NO_PERSON_LIFTED = (
     "The tasks it waited for landed, but no person moved it into this column to land it for (an agent or the work "
     "service did): Retry, and it lands for you."

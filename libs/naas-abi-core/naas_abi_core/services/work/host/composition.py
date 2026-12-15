@@ -77,7 +77,7 @@ from naas_abi_core.services.work.board.adapters.secondary.runs_target_rules impo
     RunsTargetRules,
 )
 from naas_abi_core.services.work.board.domain.board import TaskBoard
-from naas_abi_core.services.work.board.domain.models import AfterKind, Task
+from naas_abi_core.services.work.board.domain.models import AfterKind, Task, TaskLink
 from naas_abi_core.services.work.board.domain.task_order import TaskOrder
 from naas_abi_core.services.work.board.domain.uploads import IDLE
 from naas_abi_core.services.work.board.ports import ProjectLabels
@@ -527,7 +527,7 @@ def _follow(board: TaskBoard, order: TaskOrder, engine: RunService) -> None:
     def workflow_changed(task: Task, before: Task) -> None:
         engine.workflow_changed(task.id, moved=task.stage != before.stage)
 
-    def lifted(task: Task, kind: AfterKind) -> None:
+    def lifted(task: Task, kind: AfterKind, link: TaskLink) -> None:
         if kind is AfterKind.STARTS:
             engine.links_lifted(task.id)
 
@@ -568,9 +568,10 @@ def _follow_landing(
         landing.landing_chosen(task.id, task.lands)
         engine.landing_chosen(task.id, task.lands)
 
-    def lifted(task: Task, kind: AfterKind) -> None:
+    def lifted(task: Task, kind: AfterKind, link: TaskLink) -> None:
         if kind is AfterKind.LANDS:
-            landing.links_lifted(task.id)
+            # When the link was made: a link made after the move into the column that lands lends no one's rights.
+            landing.links_lifted(task.id, linked_at=link.created_at)
 
     board.on_move(moved)
     board.on_delete(deleted)

@@ -90,7 +90,7 @@ def world(clock=None):
     )
     conductor = Conductor(board, status, order=order)
     lifts, changes = [], []
-    order.on_lift(lambda task, kind: lifts.append((task.id, kind)))
+    order.on_lift(lambda task, kind, link: lifts.append((task.id, kind)))
     order.on_change(lambda: changes.append(1))
     return SimpleNamespace(
         board=board,
@@ -544,7 +544,7 @@ async def test_a_parent_that_comes_after_a_task_keeps_its_subtasks_waiting_until
 
     assert (await w.board.task(first.id)).stage == READY
 
-    w.order.on_lift(lambda task, kind: w.conductor.family_changed(task.id))
+    w.order.on_lift(lambda task, kind, link: w.conductor.family_changed(task.id))
     await lands(w, api)
 
     assert (await w.board.task(first.id)).stage == IN_PROGRESS
@@ -563,7 +563,7 @@ async def test_after_a_restart_links_to_tasks_that_landed_meanwhile_let_go(w):
     restarted = TaskOrder(
         w.board, w.links, w.status, InMemoryProjectLabels(), follow=False
     )
-    restarted.on_lift(lambda task, kind: w.lifts.append((task.id, kind)))
+    restarted.on_lift(lambda task, kind, link: w.lifts.append((task.id, kind)))
     await restarted.adopt()
 
     assert w.lifts == [(client.id, STARTS)]

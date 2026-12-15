@@ -458,12 +458,24 @@ else `proposal/<repo>/-`): refused before the move with `WorkRefused` (`WORK_REF
 Nexus), never after. `land_task` checks the same. Each landing records whom it acts for (`TaskLanding.acting_for`,
 from `runs.Acting`, bound by `CallActing` to the call's user). After a restart, a landing that waited for the checks of
 its pull request goes on as the engine acting for that person (`on_behalf_of`): their rights decide, and a person who
-is no longer active is refused. One with no person fails, for a Retry. A task moved into Done while a `lands` link holds
-it lands when the link lifts, for the person whose move put it into Done (`TaskSource.moved_in_by`: the newest move
-into its column in its history, made by hand), never for the caller that lifted the link (the refresh, as `work`,
-when a pull request merged by hand; another person who landed the task it waited for). With no such person (an
-agent or the work service moved it in), it fails for a Retry, and the Retry lands it for the person who asks. A move
-into Done of a task that landed already lands nothing, and needs no `LandTask`.
+is no longer active is refused. One with no person fails, for a Retry. A move into Done of a task that landed already
+lands nothing, and needs no `LandTask`.
+
+**Decision: a task that lands once its links lift.** A task moved into Done while a `lands` link holds it lands when
+the link lifts, for the person whose move put it into Done (`TaskSource.moved_in`: the newest move into its column in
+its history, made by hand), never for the caller that lifted the link (the refresh, as `work`, when a pull request
+merged by hand; another person who landed the task it waited for; a person who changed a link, with `LinkTasks`
+only). That person's rights stand for the landing their held move asked for, and for nothing more
+(`LandingService._lift_refusal`):
+- A landing that started since that move (it ran, failed or kept the work) stays as it is: a lift changes nothing,
+  and only a Retry (`LandTask` and `Merge`, as the person who asks) lands it. So a link added and removed on a task
+  whose landing failed lands nothing.
+- A lift by a link made after that move (`TaskLink.created_at`, given to `on_lift` listeners) lends no one's rights:
+  it fails for a Retry.
+- A held task (`hold_reason`: a hold only the owner lifts) fails for a Retry, as `land(allow_held=False)` refuses it.
+- No person (an agent or the work service moved it in): it fails for a Retry.
+Removing the link that held the task at the move lands it for the mover: that move asked for its landing, and the
+link only put it off.
 
 **Decision: the secret keys of a scan.** The scan's keys are the names of the secrets the agent sessions of the
 branch's runs got (`RunSecretKeys`): each run records them at its start (`Run.secret_keys`, from the session's copy of

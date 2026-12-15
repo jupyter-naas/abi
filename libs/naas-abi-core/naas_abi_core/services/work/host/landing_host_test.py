@@ -43,6 +43,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_secret_scan i
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_control import (
     SourceControlWorld,
 )
+from naas_abi_core.services.work.runs.domain.landing import LINKED_AFTER_MOVE
 from naas_abi_core.services.work.runs.domain.models import (
     CheckState,
     PullCheck,
@@ -606,6 +607,120 @@ def test_a_workspace_composed_while_the_host_stops_starts_no_refresh(world):
         composed_while_closing(), host._loop
     ).result(10)
     assert (refreshing, stopping) == (None, True)
+
+
+def merges_tried(world: World, fail_first: bool = False) -> list[str | None]:
+    """Whom each merge acts for, in order; with `fail_first`, the forge fails the first one."""
+    calls: list[str | None] = []
+    merge = world.forge.source_control.merge
+
+    def spied(*args, **kwargs):
+        person = current_call_context().user
+        calls.append(person.id if person is not None else None)
+        if fail_first and len(calls) == 1:
+            raise RuntimeError("the forge is down")
+        return merge(*args, **kwargs)
+
+    world.forge.source_control.merge = spied  # type: ignore[method-assign]
+    return calls
+
+
+def failed(world: World, task_id: int):
+    wait_for(
+        lambda: (world.landing(task_id).landing or _none).status == "failed",
+        seconds=30,
+    )
+    return world.landing(task_id).landing
+
+
+def held_in_done(world: World, repository: str):
+    """Task T in Done, its pull request open, held by a `lands` link to U that the admin made before the move."""
+    project = project_on(world, repository)
+    task = world.built_task(project, repository, stage="security")
+    admin = world.people["admin"]
+    with world.h.as_(admin):
+        world.work.move_task(task.id, "qa")
+        other = world.work.create_task(project, NewTask("Write the spec"))
+        world.work.link_tasks(task.id, other.id, "lands")
+    opened(world, task.id)
+    with world.h.as_(admin):
+        world.work.move_task(task.id, "done")
+    world.settled()
+    assert world.landing(task.id).landing is None  # held: it waits for U
+    return project, task, other
+
+
+def test_a_link_added_and_removed_on_a_failed_landing_lands_nothing_for_the_mover(
+    world,
+):
+    repository = "acme/web"
+    project = project_on(world, repository)
+    task = world.built_task(project, repository, stage="qa")
+    admin, member = world.people["admin"], world.people["member"]
+    calls = merges_tried(world, fail_first=True)
+    with world.h.as_(admin):
+        world.work.move_task(task.id, "done")
+        other = world.work.create_task(project, NewTask("Write the spec"))
+    before = failed(world, task.id)
+    assert calls == [admin.id]
+
+    # A member, with LinkTasks but no LandTask and no Merge, adds a lands link and removes it.
+    with world.h.as_(member):
+        world.work.link_tasks(task.id, other.id, "lands")
+        world.work.unlink_tasks(task.id, other.id)
+    world.settled()
+
+    after = world.landing(task.id).landing
+    assert (after.status, after.error, after.started_at) == (
+        before.status,
+        before.error,
+        before.started_at,
+    )
+    assert calls == [admin.id]  # no forge call acted for the admin again
+    assert [p.state for p in world.forge.proposals(repository)] == ["open"]
+
+
+def test_a_link_made_after_the_move_into_done_lends_the_mover_nothing(world):
+    repository = "acme/web"
+    calls = merges_tried(world)
+    project, task, first = held_in_done(world, repository)
+    admin, member = world.people["admin"], world.people["member"]
+    with world.h.as_(admin):
+        second = world.work.create_task(project, NewTask("Review the spec"))
+    with world.h.as_(member):
+        world.work.link_tasks(task.id, second.id, "lands")
+    with world.h.as_(admin):
+        world.work.delete_task(
+            first.id
+        )  # its link goes: the member's still holds the task
+    world.settled()
+    assert world.landing(task.id).landing is None
+
+    with world.h.as_(member):
+        world.work.unlink_tasks(task.id, second.id)
+    landing = failed(world, task.id)
+    assert landing.error == LINKED_AFTER_MOVE
+    assert calls == []
+    assert [p.state for p in world.forge.proposals(repository)] == ["open"]
+
+
+def test_a_held_task_does_not_land_once_its_link_lifts(world):
+    repository = "acme/web"
+    calls = merges_tried(world)
+    _, task, other = held_in_done(world, repository)
+
+    async def refused(work) -> None:
+        for _ in range(
+            3
+        ):  # git refused as many landings as Done allows: the work service holds the task
+            await work.board.landing_refused(task.id)
+
+    world.work._in(WS, refused)
+    with world.h.as_(world.people["member"]):
+        world.work.unlink_tasks(task.id, other.id)
+    landing = failed(world, task.id)
+    assert landing.error.startswith("It is held, a hold only the owner lifts:")
+    assert calls == []
 
 
 class _None:

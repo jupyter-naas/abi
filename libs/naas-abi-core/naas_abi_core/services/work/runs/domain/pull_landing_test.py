@@ -128,7 +128,7 @@ class Tasks:
             raise LookupError(task_id)
         self.refusals += 1
 
-    async def moved_in_by(self, task_id):
+    async def moved_in(self, task_id):
         if task_id != 12:
             raise LookupError(task_id)
 

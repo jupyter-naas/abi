@@ -64,24 +64,28 @@ async def test_a_task_lands_for_the_person_whose_move_put_it_into_its_column():
     board = new_board()
     tasks = BoardTasks(board, InMemoryRunWorkflows())
     task = await board.create(3, "Fix login", stage="qa")
-    assert await tasks.moved_in_by(task.id) is None  # no move yet
+    assert await tasks.moved_in(task.id) is None  # no move yet
 
     await board.move(task.id, "done", by=ADA)
-    assert await tasks.moved_in_by(task.id) == "user:ada"
+    moved = await tasks.moved_in(task.id)
+    assert moved is not None and moved.by == "user:ada"
+    assert moved.at == (await board.task(task.id)).stage_since
 
     # Bob sends it back, and the work service moves it into Done again: no person did.
     await board.move(task.id, "qa", by=BOB)
-    moved = await board.task(task.id)
+    back = await board.task(task.id)
     await tasks.land_merged(
-        task.id, "done", "qa", moved.stage_since, "Merged on the forge."
+        task.id, "done", "qa", back.stage_since, "Merged on the forge."
     )
-    assert await tasks.moved_in_by(task.id) is None
+    moved = await tasks.moved_in(task.id)
+    assert moved is not None and moved.by is None
 
     await board.move(task.id, "qa", by=BOB)
     await board.move(task.id, "done", by=BOB)
-    assert await tasks.moved_in_by(task.id) == "user:bob"
+    moved = await tasks.moved_in(task.id)
+    assert moved is not None and moved.by == "user:bob"
     with pytest.raises(LookupError):
-        await tasks.moved_in_by(999)
+        await tasks.moved_in(999)
 
 
 async def test_the_work_service_sends_a_task_back_without_counting_it_against_the_task():
