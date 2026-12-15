@@ -25,6 +25,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
     ReadModelQueryError,
     StatsKind,
     TermQuery,
+    storable_terms,
 )
 
 
@@ -168,7 +169,7 @@ class InMemoryGraphTermIndex(IGraphTermIndex):
         self._terms: dict[str, dict[tuple[str, str], GraphTerm]] = {}
 
     async def index(self, graph: str, terms: Iterable[GraphTerm]) -> None:
-        fresh = {(t.iri, t.kind): replace(t, graph=graph) for t in terms}
+        fresh = {(t.iri, t.kind): replace(t, graph=graph) for t in storable_terms(terms)}
         with self._lock:
             self._terms[graph] = fresh
 

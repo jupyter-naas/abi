@@ -12,6 +12,7 @@ from naas_abi.apps.nexus.apps.api.app.core.database import (
     run_migration_statements,
     split_statements,
 )
+from naas_abi.apps.nexus.apps.api.app.models import GraphTermReadModel
 from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.adapters.secondary.memory import (
     InMemoryGraphCatalog,
     InMemoryGraphStats,
@@ -21,10 +22,12 @@ from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.adapters.seconda
     SqlGraphCatalog,
     SqlGraphStats,
     SqlGraphTermIndex,
+    _upsert_many,
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
     CLASS,
     INDIVIDUAL,
+    LABEL_SIZE,
     CatalogQuery,
     GraphRecord,
     GraphStats,
@@ -40,6 +43,7 @@ MIGRATIONS = Path(__file__).parents[5] / "migrations"
 MIGRATION = MIGRATIONS / "0077_graph_read_model.sql"
 T0 = datetime(2026, 12, 2, 9, 0, tzinfo=UTC)
 G = "https://ontology.example.org/graph/"
+KEYS = ["graph", "iri", "kind"]
 
 
 def graph(slug: str, label: str, **fields) -> GraphRecord:
@@ -202,6 +206,52 @@ async def test_terms_search_in_the_given_graphs_only_classes_first(stores) -> No
     assert [t.label for t in await terms.search(TermQuery("", frozenset({G + "a"})))] == ["Human"]
     await terms.remove(G + "b")
     assert await terms.graphs() == {G + "a"}
+
+
+async def test_a_term_too_long_for_its_columns_is_cut_or_left_out(stores) -> None:
+    """A graph's data is anyone's: a label of kilobytes (a literal used as a label) is cut
+    to its column; an IRI longer than its column cannot be keyed, so the term is left out."""
+    _, _, terms = stores
+    long_label = "x" * 5000
+    long_iri = G + "a/" + "y" * 3000
+    await terms.index(
+        G + "a",
+        [
+            GraphTerm(G + "a", G + "a/long", INDIVIDUAL, long_label, "urn:" + "t" * 3000, "T"),
+            GraphTerm(G + "a", long_iri, INDIVIDUAL, "Too long to key"),
+            GraphTerm(G + "a", G + "a/ok", INDIVIDUAL, "Ok"),
+        ],
+    )
+    found = {t.iri: t for t in await terms.search(TermQuery("", frozenset({G + "a"})))}
+    assert set(found) == {G + "a/long", G + "a/ok"}
+    kept = found[G + "a/long"]
+    assert len(kept.label) == LABEL_SIZE and kept.label.endswith("…")
+    assert kept.type == ""
+
+
+async def test_overlapping_counts_of_a_graph_upsert_its_terms(tmp_path) -> None:
+    """Two counts of one graph may overlap (a rebuild and a write): each deletes, then the
+    other's rows are there when it inserts. Its rows replace them, without a key error."""
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'nexus.sqlite'}")
+    await run_migration_statements(split_statements(MIGRATION.read_text()), "sqlite", engine)
+    row = {
+        "graph": G + "a",
+        "iri": G + "a/ada",
+        "kind": INDIVIDUAL,
+        "label": "Ada",
+        "type": "",
+        "type_label": "",
+        "instances": 0,
+        "search": "ada",
+    }
+    async with engine.begin() as conn:
+        await conn.execute(_upsert_many(conn, GraphTermReadModel.__table__, [row], KEYS))
+        await conn.execute(
+            _upsert_many(conn, GraphTermReadModel.__table__, [{**row, "label": "Ada L."}], KEYS)
+        )
+    found = await SqlGraphTermIndex(lambda: engine).search(TermQuery("", frozenset({G + "a"})))
+    assert [t.label for t in found] == ["Ada L."]
+    await engine.dispose()
 
 
 async def test_the_migration_drops_the_legacy_table_and_reruns_without_loss(tmp_path) -> None:

@@ -32,6 +32,8 @@ from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
     ReadModelQueryError,
     StatsKind,
     TermQuery,
+    fit,
+    storable_terms,
 )
 from sqlalchemy import case, delete, func, insert, literal, or_, select
 
@@ -80,6 +82,19 @@ def _upsert(conn: Any, table: Any, values: dict[str, Any], keys: list[str]) -> A
     )
 
 
+def _upsert_many(conn: Any, table: Any, rows: list[dict[str, Any]], keys: list[str]) -> Any:
+    """``_upsert`` for several rows of the same columns."""
+    if conn.dialect.name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert as dialect_insert
+    else:
+        from sqlalchemy.dialects.sqlite import insert as dialect_insert
+    statement = dialect_insert(table).values(rows)
+    return statement.on_conflict_do_update(
+        index_elements=keys,
+        set_={k: statement.excluded[k] for k in rows[0] if k not in keys},
+    )
+
+
 def _chunks(rows: list[dict[str, Any]]) -> Iterable[list[dict[str, Any]]]:
     for start in range(0, len(rows), _CHUNK):
         yield rows[start : start + _CHUNK]
@@ -111,7 +126,7 @@ def _check_page(query: CatalogQuery) -> None:
 def _graph_values(record: GraphRecord) -> dict[str, Any]:
     return {
         "iri": record.iri,
-        "label": record.label,
+        "label": fit(record.label),
         "description": record.description,
         "role": record.role or "unknown",
         "owner_workspace_id": record.owner_workspace_id,
@@ -139,8 +154,8 @@ def _ontology_values(record: OntologyRecord) -> dict[str, Any]:
     return {
         "path": record.path,
         "iri": record.iri,
-        "name": record.name,
-        "label": record.label,
+        "name": fit(record.name),
+        "label": fit(record.label) if record.label is not None else None,
         "description": record.description,
         "source": record.source,
         "module_name": record.module_name,
@@ -148,7 +163,7 @@ def _ontology_values(record: OntologyRecord) -> dict[str, Any]:
         "file_path": record.file_path,
         "workspace_id": record.workspace_id,
         "creator": record.creator,
-        "license": record.license,
+        "license": fit(record.license) if record.license is not None else None,
         "contributors": json.dumps(list(record.contributors)),
         "imports": json.dumps(list(record.imports)),
         "date": record.date,
@@ -357,7 +372,6 @@ class SqlGraphTermIndex(IGraphTermIndex):
         self._engine = engine
 
     async def index(self, graph: str, terms: Iterable[GraphTerm]) -> None:
-        unique = {(t.iri, t.kind): t for t in terms}
         values = [
             {
                 "graph": graph,
@@ -369,12 +383,14 @@ class SqlGraphTermIndex(IGraphTermIndex):
                 "instances": term.instances,
                 "search": f"{term.label}\n{term.iri}".lower(),
             }
-            for term in unique.values()
+            for term in storable_terms(terms)
         ]
         async with self._engine().begin() as conn:
             await conn.execute(delete(_T).where(_T.c.graph == graph))
+            # An upsert, not an insert: two counts of one graph may overlap (a rebuild and
+            # a write), each deleting before the other inserted.
             for chunk in _chunks(values):
-                await conn.execute(insert(_T), chunk)
+                await conn.execute(_upsert_many(conn, _T, chunk, ["graph", "iri", "kind"]))
 
     async def remove(self, graph: str) -> None:
         async with self._engine().begin() as conn:

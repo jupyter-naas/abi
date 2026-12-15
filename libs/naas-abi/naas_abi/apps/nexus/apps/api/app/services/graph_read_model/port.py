@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Literal
 
@@ -117,6 +117,34 @@ class GraphTerm:
     type: str = ""
     type_label: str = ""
     instances: int = 0
+
+
+# The sizes of the read model's text columns (migration 0077): a label, an IRI.
+LABEL_SIZE = 1024
+IRI_SIZE = 2048
+
+
+def fit(text: str, size: int = LABEL_SIZE) -> str:
+    """``text`` as a column of ``size`` characters holds it: cut, an ellipsis last."""
+    return text if len(text) <= size else text[: size - 1] + "…"
+
+
+def storable_terms(terms: Iterable[GraphTerm]) -> list[GraphTerm]:
+    """The terms the index keeps, one per (iri, kind), the last given winning. Labels are
+    cut to their column; a type longer than its column is dropped (the term stays, untyped);
+    a term whose IRI is longer than its column is left out, as nothing could find it by
+    it. A graph's data is anyone's: a literal label of several kilobytes is not an error."""
+    kept: dict[tuple[str, str], GraphTerm] = {}
+    for term in terms:
+        if len(term.iri) > IRI_SIZE:
+            continue
+        kept[(term.iri, term.kind)] = replace(
+            term,
+            label=fit(term.label),
+            type=term.type if len(term.type) <= IRI_SIZE else "",
+            type_label=fit(term.type_label),
+        )
+    return list(kept.values())
 
 
 @dataclass(frozen=True)
