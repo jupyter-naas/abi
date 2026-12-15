@@ -146,6 +146,31 @@ def test_since_timestamp_is_exact_when_timestamps_are_out_of_seq_order(tmp_path)
         adapter.close()
 
 
+def test_a_windows_first_seq_is_looked_up_once_and_an_empty_window_fills(tmp_path):
+    adapter = EventSQLiteAdapter(str(tmp_path / "events.sqlite"))
+    try:
+        assert adapter.query(since_timestamp=_ts(10)) == []
+        adapter.append("urn:a", "urn:Type:A", _ts(20), b"{}")
+        assert [r.id for r in adapter.query(since_timestamp=_ts(10))] == ["urn:a"]
+        looked_up: list[str] = []
+        adapter._reading = _counting(adapter._reading, looked_up)
+        adapter.append("urn:b", "urn:Type:A", _ts(30), b"{}")
+        with adapter.query_stream(since_timestamp=_ts(10)) as rows:
+            assert [r.id for r in rows] == ["urn:a", "urn:b"]
+        # max_seq, then one page: the window's first seq was not looked up again.
+        assert len(looked_up) == 2
+    finally:
+        adapter.close()
+
+
+def _counting(reading, calls: list[str]):
+    def counted():
+        calls.append("read")
+        return reading()
+
+    return counted
+
+
 def test_read_settings_are_checked():
     with pytest.raises(ValueError):
         EventSQLiteAdapter(":memory:", read_timeout_seconds=0)

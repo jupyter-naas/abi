@@ -13,6 +13,7 @@ import queue
 import sqlite3
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 
@@ -32,6 +33,8 @@ DEFAULT_READ_TIMEOUT_SECONDS = 10.0
 DEFAULT_READ_CONNECTIONS = 4
 # The read deadline is checked every this many SQLite VM steps.
 _PROGRESS_STEPS = 10_000
+# How many windows' first seq (``_seq_floor``) are remembered.
+_SEQ_FLOORS = 256
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
@@ -94,6 +97,8 @@ class EventSQLiteAdapter(IEventAdapter):
         self._opened: list[sqlite3.Connection] = []
         self._readers_lock = threading.Lock()
         self._closed = False
+        self._seq_floors: OrderedDict[str, int] = OrderedDict()
+        self._seq_floors_lock = threading.Lock()
 
     def close(self) -> None:
         with self._readers_lock:
@@ -273,17 +278,15 @@ class EventSQLiteAdapter(IEventAdapter):
             clauses.append("seq <= ?")
             params.append(until_seq)
         if since_timestamp is not None:
+            floor = self._seq_floor(since_timestamp)
+            if floor is None:
+                return []  # no event of the window
             clauses.append("timestamp >= ?")
             params.append(since_timestamp)
-            # The same bound on seq, exact even when timestamps are out of seq
-            # order: the first event of the window, found on the timestamp
-            # index. A scan by seq then stops at the window's start instead
-            # of reading the whole log when too few events match.
-            clauses.append(
-                "seq >= COALESCE((SELECT MIN(seq) FROM events WHERE timestamp >= ?), "
-                "9223372036854775807)"
-            )
-            params.append(since_timestamp)
+            # The same bound on seq: a scan by seq stops at the window's start
+            # instead of reading the whole log when too few events match.
+            clauses.append("seq >= ?")
+            params.append(floor)
         if until_timestamp is not None:
             clauses.append("timestamp <= ?")
             params.append(until_timestamp)
@@ -314,6 +317,30 @@ class EventSQLiteAdapter(IEventAdapter):
             StoredEvent(id=r[0], event_type=r[1], seq=r[2], timestamp=r[3], payload=r[4])
             for r in rows
         ]
+
+    def _seq_floor(self, since_timestamp: str) -> int | None:
+        """The seq of the first event at or after ``since_timestamp`` (None:
+        none yet), found on the timestamp index: exact even when timestamps
+        are out of seq order. Once found it never changes (a later append has
+        a higher seq; this log deletes nothing), so it is remembered: a
+        stream's pages look it up once."""
+        with self._seq_floors_lock:
+            floor = self._seq_floors.get(since_timestamp)
+            if floor is not None:
+                self._seq_floors.move_to_end(since_timestamp)
+                return floor
+        with self._reading() as conn:
+            row = conn.execute(
+                "SELECT MIN(seq) FROM events WHERE timestamp >= ?", (since_timestamp,)
+            ).fetchone()
+        if not row or row[0] is None:
+            return None
+        floor = int(row[0])
+        with self._seq_floors_lock:
+            self._seq_floors[since_timestamp] = floor
+            while len(self._seq_floors) > _SEQ_FLOORS:
+                self._seq_floors.popitem(last=False)
+        return floor
 
     def max_seq(self, event_type: str | None = None) -> int:
         if event_type is None:
