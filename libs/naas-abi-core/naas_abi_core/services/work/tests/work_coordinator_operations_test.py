@@ -3,8 +3,9 @@ acts for its caller alone. On the SQLite and the PostgreSQL document adapters; n
 is refused, saying why).
 
 In workspace `ws-1` of organisation `org-1`: `mia` and `max` are Members, `ada` its Admin, `olga` the organisation's
-Admin, `otto` a Member of another workspace. A Member reaches their own organisation coordinator and Master by a
-policy at the organisation (as Nexus's "Organization view" level grants it).
+Admin, `otto` a Member of another workspace, `wes` a Member of `ws-1` with no role at the organisation. A Member
+reaches their own organisation coordinator and Master by a policy at the organisation (as Nexus's "Organization view"
+level grants it): with no role there, a person has project and workspace coordinators only.
 """
 
 from __future__ import annotations
@@ -98,7 +99,9 @@ def world(work_store, object_storage) -> Iterator[World]:
         iam._register_catalog(catalog)
     h = IAMHarness(iam)
     workspace = h.register(WS, ORG)
-    people = {name: h.user(name) for name in ("mia", "max", "ada", "olga", "otto")}
+    people = {
+        name: h.user(name) for name in ("mia", "max", "ada", "olga", "otto", "wes")
+    }
     for name in ("mia", "max"):
         h.attach("builtin.member", people[name].id, workspace)
         # Their own organisation coordinator and Master, as Nexus's "Organization view" grants them.
@@ -128,6 +131,7 @@ def world(work_store, object_storage) -> Iterator[World]:
         iam.add_group_member(admins.id, people["ada"].id)
     h.attach("builtin.admin", people["olga"].id, org(ORG))
     h.attach("builtin.member", people["otto"].id, h.register("ws-2", ORG))
+    h.attach("builtin.member", people["wes"].id, workspace)  # and no role at the organisation
 
     holder: list[WorkService] = []
     host = WorkHost(
@@ -205,6 +209,35 @@ def test_a_member_switches_on_their_own_coordinator_and_sees_only_their_own(
         ):
             with pytest.raises(WorkNotFound):
                 call()
+
+
+def test_a_member_with_no_organisation_role_has_project_and_workspace_coordinators_only(
+    world: World, project: int
+):
+    """Only a person with a role at the organisation has an organisation coordinator and a Master there. A workspace
+    Member with none lists their project and workspace coordinators, with no error, and switches them on; their
+    organisation coordinator and their Master are not found (404)."""
+    mine = f"project:{project}"
+    with world.as_("wes"):
+        assert _keys(world.work.list_coordinators(WS)) == {
+            f"workspace:{WS}": False,
+            mine: False,
+        }
+        assert world.work.configure_coordinator(mine, True).enabled
+        assert world.work.configure_coordinator(f"workspace:{WS}", True).enabled
+        assert _keys(world.work.list_coordinators(WS)) == {
+            f"workspace:{WS}": True,
+            mine: True,
+        }
+        for call in (
+            lambda: world.work.get_coordinator(f"organisation:{ORG}"),
+            lambda: world.work.configure_coordinator(f"organisation:{ORG}", True),
+            lambda: world.work.get_master(WS),
+            lambda: world.work.start_master(WS),
+        ):
+            with pytest.raises(WorkNotFound):
+                call()
+        assert world.work.list_master_requests(WS) == []
 
 
 def test_a_coordinator_key_is_checked(world: World, project: int):

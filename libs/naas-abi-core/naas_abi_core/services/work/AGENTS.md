@@ -10,10 +10,10 @@ Concepts:
 
 | Concept | In the work service |
 |---|---|
-| Organisation | The top scope: its instructions reach every project; each person's organisation coordinator spans its workspaces |
+| Organisation | The top scope: its instructions reach every project; the organisation coordinator of each person with a role there spans its workspaces |
 | Workspace | A group of projects: its workflows, its settings, each person's coordinator of it |
 | Project | A `work:project` in a workspace, and the partition of its documents |
-| Person | A principal who owns tasks (`owner_id`): each person has a chain of coordinators and a Master of their own, which act on that person's tasks alone |
+| Person | A principal who owns tasks (`owner_id`): each person has a chain of coordinators of their own, which act on that person's tasks alone. Only a person with a role at the organisation has its organisation coordinator and a Master there: a workspace Member with none has project and workspace coordinators only (the others are 404) |
 | Actor | Who did something by hand: an ABI principal id and the name it had then (`actor.py`) |
 | Run | One agent session of a stage on a task |
 | Sandbox | One per task, holding its checkout |
