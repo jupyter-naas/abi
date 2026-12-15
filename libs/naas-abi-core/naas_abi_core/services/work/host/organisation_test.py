@@ -63,7 +63,9 @@ from naas_abi_core.services.work.store.documents import NAMESPACE, WorkStore
 from naas_abi_core.services.work.WorkPorts import NewProject, NewTask
 from naas_abi_core.services.work.WorkService import WorkService
 
-LEASE = 1.0
+# Long enough for a loaded test machine (CI): a lease that runs out fences a host in the middle of a test. A host
+# tries for the lease each LEASE / 6 seconds.
+LEASE = 5.0
 WORKSPACE = "ws-1"  # its own organisation here: the host's default `organisation_of`
 MIA = "usr_mia"
 TIMINGS = OrganisationTimings(
@@ -76,7 +78,7 @@ TIMINGS = OrganisationTimings(
 )
 
 
-def wait_for(condition: Callable[[], Any], seconds: float = 20.0) -> None:
+def wait_for(condition: Callable[[], Any], seconds: float = 60.0) -> None:
     end = time.monotonic() + seconds
     while not condition():
         if time.monotonic() > end:
@@ -345,7 +347,7 @@ def test_in_a_handover_two_hosts_never_run_the_coordinators_at_once(hosts, servi
         switch_on(a, project_key(project_id, MIA))
         wait_for(lambda: running(service, "a"))
         b.start()
-        time.sleep(3 * LEASE)  # b waits for the lease
+        time.sleep(LEASE / 2)  # b tries for the lease, held by a, three times
         assert not running(service, "b")
         a.stop()
         assert not running(service, "a")  # stopped before its lease went
@@ -439,6 +441,32 @@ def test_an_organisation_whose_start_fails_neither_stops_the_host_nor_stays_unst
         wait_for(lambda: org.started)
         assert failures == []
         assert org.coordinators._loop is not None
+    finally:
+        a.stop()
+
+
+def test_an_organisation_whose_composition_fails_is_composed_at_a_later_sweep(
+    document_root, object_storage, service, monkeypatch
+):
+    adopt = OrganisationWork.adopt
+    failures = [RuntimeError("the coordinators' store does not answer")]
+
+    async def failing_once(self: OrganisationWork) -> None:
+        if failures:
+            raise failures.pop()
+        await adopt(self)
+
+    monkeypatch.setattr(OrganisationWork, "adopt", failing_once)
+    a = new_host(document_root, object_storage, service, "a", sweep_seconds=0.3)
+    try:
+        a.start()
+        wait_for(lambda: a.serving)
+        mias_run(a, service)  # composes the organisation: its adoption fails once
+        # No call of `organisation()` composes it: a later sweep does, and starts it.
+        wait_for(lambda: WORKSPACE in a.organisations)
+        org = a.organisations[WORKSPACE]
+        wait_for(lambda: org.started)
+        assert failures == []
     finally:
         a.stop()
 

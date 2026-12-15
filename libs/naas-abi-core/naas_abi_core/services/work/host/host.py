@@ -494,6 +494,9 @@ class WorkHost:
                 org.attach(work)
             await org.adopt()
             org.routing.on_reroute(self._waits_poke)
+            # A coordinator's or a Master's session read again changes the waits' facts of it.
+            org.coordinators.on_change(self._waits_poke)
+            org.master_agent.on_change(self._waits_poke)
             self._organisations[organisation] = org
             for work in self._workspaces_of(organisation):
                 org.attach(work)
@@ -886,13 +889,15 @@ class WorkHost:
             return
         for org in list(self._organisations.values()):
             if org.knows(session_id):
+                # Its coordinators or Masters read the session, then tell their change: the waits read again then.
                 org.reported(session_id)
-        self._waits_poke()
         found = self._following.get(session_id)
         if found is None:
             return
         workspace, task_id = found
         await self._see_run(session_id, task_id)
+        # After its state is recorded: a read of the waits before it would read the state before the report.
+        self._waits_poke()
         work = self._workspaces.get(workspace)
         if work is None:
             return
@@ -1112,6 +1117,22 @@ class WorkHost:
             log.exception("work host: the waits did not start")
         await self._start_organisations(term)
 
+    async def _compose_organisations(self, term: int) -> None:
+        """Each organisation of the composed workspaces that is neither composed nor being composed (its composition
+        failed): composed again, logged when it fails again."""
+        for organisation in sorted(set(self._organisation_of_workspace.values())):
+            if not self._holds(term):
+                return
+            if organisation in self._organisations or organisation in self._organising:
+                continue
+            try:
+                await self._organise(organisation)
+            except Exception:
+                log.exception(
+                    "work host: organisation %s was not composed: tried again at the next sweep",
+                    organisation,
+                )
+
     async def _start_organisations(self, term: int) -> None:
         """The loops of each organisation not started yet; one that fails is logged and tried again at the next
         sweep, the others start."""
@@ -1134,11 +1155,12 @@ class WorkHost:
         )
 
     async def _sweep(self, term: int) -> None:
-        """The sweep rules of each workspace, and the start of an organisation whose start failed; it ends early when
-        the lease is lost."""
+        """The sweep rules of each workspace, and the composition or the start of an organisation whose composition or
+        start failed; it ends early when the lease is lost."""
         try:
             await self._sweep_workspaces(term)
             if self._binding is not None and self._ready:
+                await self._compose_organisations(term)
                 await self._start_organisations(term)
         finally:
             self._sweeps += 1

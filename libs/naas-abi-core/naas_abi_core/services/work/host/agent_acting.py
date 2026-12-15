@@ -386,7 +386,8 @@ class ActingCoordinatorLauncher:
         if chat is not None:
             try:
                 context = await self._context(chat)
-            except CANT_MINT:
+            except CANT_MINT as refused:
+                _log_unexpected(refused)
                 context = None
         with use_call_context(context or _system()):
             result: SeenAgent | None = await self._inner.seen(session_id)
@@ -484,14 +485,29 @@ class ActingAgentLauncher:
         if found is not None:
             try:
                 context = await self._acting.master(found[0], found[1], False)
-            except CANT_MINT:
+            except CANT_MINT as refused:
+                _log_unexpected(refused)
                 context = None
         with use_call_context(context or _system()):
             result: MasterSeen | None = await self._inner.seen(session_id)
         return result
 
 
+# The refusals that say why an agent may not act. Another one of `CANT_MINT` (a `ValueError`, a `LookupError`) can
+# also be a fault: it is logged with its trace.
+EXPECTED: tuple[type[Exception], ...] = (PermissionDeniedError, IAMError, WorkError)
+
+
 def _why(refused: Exception) -> str:
+    """The reason an agent may not act, as its state shows it."""
     if isinstance(refused, NotActing):
         return WHY.get(refused.reason, refused.reason)
+    _log_unexpected(refused)
     return str(refused) or type(refused).__name__
+
+
+def _log_unexpected(refused: Exception) -> None:
+    if not isinstance(refused, EXPECTED):
+        log.warning(
+            "work: an agent's delegation was not made: %r", refused, exc_info=refused
+        )

@@ -394,7 +394,8 @@ composed (the host tests that need none).
   `WorkUnavailable` if it failed (what its adoption started is closed: the next use composes it again). Nothing the
   composition calls goes through `organisation()`: each organisation's agents read its home project from their own
   composition. One organisation never stops the host: its composition, the waits' start and each organisation's
-  start fail alone (logged); an organisation whose start failed is started at a later sweep.
+  start fail alone (logged); an organisation whose composition or start failed is composed or started at a later
+  sweep.
 - **The waits are the platform's.** The wait history is platform-wide (`DocumentWaitHistory.open_waits` reads every
   open span), so the host keeps one `Waits`: its facts are every composed workspace's (`HostWaitFacts` over each
   `BoardWaitFacts`), the live agent sessions of the runs it follows (their state read once per report), and each
@@ -1043,14 +1044,16 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   their chain alone; an adoption after a restart that neither wakes it again nor drops the wait it holds; a fence
   that stops the coordinators; a handover where the coordinators' loops of two hosts never run at once; a coordinator
   whose person lost the right stops with the reason, and stays halted after a restart; an organisation whose start
-  fails, started at a later sweep; a run session the waits cannot read, whose report still reaches its run),
+  fails, started at a later sweep; an organisation whose composition fails, composed at a later sweep; a run session
+  the waits cannot read, whose report still reaches its run; the hosts' lease is 5 s, for loaded CI runners),
   `tests/work_coordinators_test.py` (IAM and the `agent_session` service with the fake ACP agent: a switch-on in the
   person's call, a wait on their run routed to their project coordinator, whose session is theirs, started by its
   account, in the project; a person who left the workspace: their coordinator stops with the reason; a person
   suspended: their coordinator and its thread's agent both stop, as the work service's account; an organisation
   coordinator whose start a restart cut starts again at the adoption, in the home project), `host/work_api_test.py`
   (another organisation's task named in a body, the waits on the board), `host/organisation_adapters_test.py` (a
-  workspace whose wait facts fail), `host/coordinator_bindings_test.py`.
+  workspace whose wait facts fail), `host/agent_acting_test.py` (a refusal to delegate says why; a fault says it too
+  and is logged with its trace), `host/coordinator_bindings_test.py`.
 - A run's events: `host/run_events_test.py` (the rules of a run's stay, the replay before a start point) and
   `tests/work_run_events_test.py` (with `work_runs_test.py`'s world: in process, and over a local `nats-server` from a
   client: a reader of the task, a start point, `GetTask` refused, the owner's later use not given, a drain that moves
