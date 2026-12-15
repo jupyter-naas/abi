@@ -367,9 +367,42 @@ adapter test class runs (subclass `GenericSourceControlSecondaryAdapterTest`):
   GitHub runs it live in `GitHubAdapter_live_test.py` (see "GitHub adapter").
   GitLab can run it live in `GitLabAdapter_live_test.py`, but that run has not
   been done yet (see "GitLab adapter"). Forgejo runs it live in
-  `ForgejoAdapter_live_test.py` (with a branch diff, see "Forgejo diff"). On
-  Forgejo 9 and 11 its steps 1 to 6 pass; step 7 fails: `list_comments` reads
-  the issue comments only, not the comment on a line (a review comment).
+  `ForgejoAdapter_live_test.py` (with a branch diff, see "Forgejo diff"). It
+  passes on Forgejo 9.0.3 and 11.0.16 with the token of a user who is not an
+  administrator (the repository token step is skipped). See "Forgejo answers
+  of the landing scenario".
+
+### Forgejo answers of the landing scenario
+
+Forgejo 9 and 11 answer some steps in their own way. The adapter maps them to
+the port's contract (checked live on both versions):
+
+- **Comments on a line.** `add_comment(path=, line=)` makes a review that
+  comments (`POST /pulls/{n}/reviews` with `comments`, `new_position`); the
+  comment is in that review (`GET /pulls/{n}/reviews/{id}/comments`), not in
+  the issue comments. `list_comments` gives the issue comments
+  (`GET /issues/{n}/comments`) and the comments of each review that has some
+  (`comments_count`; a `PENDING` review is a draft and is left out), in time
+  order. A line comment's `line` is its `position` (new side), else its
+  `original_position` (old side). A review's own body is not a comment
+  (`list_reviews` gives it). `add_comment` on a line gives the comment as
+  `list_comments` gives it (its own id, not the review's).
+- **A merge while Forgejo checks the pull request.** Just after a push, a new
+  target or a refused merge, Forgejo answers the merge with 405 `Please try
+  again later`, and nothing merges. `merge` waits and sends the same merge
+  again (pinned to the same head) after 0.5, 1, 2 and 4 seconds
+  (`MERGE_CHECKING_WAITS`), then raises `MergeBlockedError`. Any other 405 is
+  `MergeBlockedError` at once. Live, the merge after a refused merge went
+  through at its third try. Forgejo gives the same 405 for a pull request that
+  conflicts (its API has no field that tells the two apart): such a merge
+  waits 7.5 seconds for nothing, then is `MergeBlockedError`, not
+  `MergeConflictError`.
+- **The delete of a missing branch** is a 500 with an empty message (Forgejo's
+  log: `DeleteBranch: object does not exist`), not a 404. On a 500,
+  `delete_branch` reads the branch (`GET /branches/{name}`): its 404 is
+  `BranchNotFoundError`; a branch that is there raises the 500 again.
+- **The branches of a missing repository.** `list_branches` maps the 404 of
+  `GET /branches` to `RepoNotFoundError` (the list names no branch).
 
 ### Forgejo diff
 

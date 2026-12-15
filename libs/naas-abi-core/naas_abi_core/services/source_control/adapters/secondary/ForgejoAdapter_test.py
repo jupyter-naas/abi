@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import re
+import sys
 from typing import Any
 
 import pytest
 from naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter import (
+    MERGE_CHECKING_WAITS,
     ForgejoAdapter,
 )
 from naas_abi_core.services.source_control.SourceControlPorts import (
@@ -13,6 +15,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     REVIEW_APPROVED,
     AccessDeniedError,
     BranchNameConflictError,
+    BranchNotFoundError,
     FileWrite,
     MergeBlockedError,
     MergeConflictError,
@@ -21,6 +24,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     ProposalNotFoundError,
     RepoExistsError,
     RepoNotFoundError,
+    SourceControlError,
     ValidationError,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
@@ -639,13 +643,17 @@ def test_get_diff_on_a_missing_repository_is_not_found() -> None:
         _adapter(session).get_diff(repo_id="alice/proj", base="a" * 40, head="b" * 40)
 
 
-def test_merge_405_maps_to_merge_blocked() -> None:
+def test_merge_405_maps_to_merge_blocked(monkeypatch) -> None:
+    waits = _no_sleep(monkeypatch)
     session = FakeSession(
         [("POST", "/repos/alice/proj/pulls/7/merge", FakeResponse(405, {}, "blocked"))]
     )
     adapter = _adapter(session)
     with pytest.raises(MergeBlockedError):
         adapter.merge(repo_id="alice/proj", number=7)
+    # Another refusal than "try again later": one request, no wait.
+    assert len([c for c in session.calls if c["method"] == "POST"]) == 1
+    assert waits == []
 
 
 def test_merge_409_maps_to_merge_conflict() -> None:
@@ -680,6 +688,13 @@ def test_get_proposal_counts_approvals() -> None:
     assert proposal.approvals == 1
 
 
+def _forgejo_time() -> Any:
+    """The ``time`` module as the adapter's module holds it. Found from the
+    class, not by a dotted name, which does not resolve when other tests of
+    the folder ran first (``--import-mode=importlib``)."""
+    return sys.modules[ForgejoAdapter.__module__].time
+
+
 class SequencingSession:
     """Return queued FakeResponses for matching (method, url-substring) calls."""
 
@@ -702,10 +717,7 @@ class SequencingSession:
 def test_upsert_file_retries_pushrejected_ref_lock(monkeypatch) -> None:
     import base64 as _b64
 
-    monkeypatch.setattr(
-        "naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter.time.sleep",
-        lambda *_a, **_k: None,
-    )
+    monkeypatch.setattr(_forgejo_time(), "sleep", lambda *_a, **_k: None)
     race = FakeResponse(
         500,
         {},
@@ -1118,3 +1130,258 @@ def test_update_of_a_missing_pull_request_is_not_found() -> None:
         _adapter(session).update_proposal(
             repo_id="alice/proj", number=7, state="closed"
         )
+
+
+# -- the landing scenario's answers of Forgejo 9 and 11 -----------------------
+
+_CHECKING = (
+    '{"message":"Please try again later","url":"https://forge.example.com/api/swagger"}'
+)
+
+
+def _no_sleep(monkeypatch) -> list[float]:
+    waits: list[float] = []
+    monkeypatch.setattr(_forgejo_time(), "sleep", waits.append)
+    return waits
+
+
+def test_merge_waits_while_forgejo_checks_the_pull_request(monkeypatch) -> None:
+    # Just after a push, a new target or a refused merge, Forgejo checks the
+    # pull request and answers 405 "Please try again later": nothing merged.
+    waits = _no_sleep(monkeypatch)
+    checking = FakeResponse(405, {"message": "Please try again later"}, _CHECKING)
+    session = SequencingSession(
+        [
+            (
+                "POST",
+                "/repos/alice/proj/pulls/7/merge",
+                [checking, checking, FakeResponse(200, {"sha": "m"})],
+            )
+        ]
+    )
+    result = _adapter(session).merge(
+        repo_id="alice/proj", number=7, head_sha="deadbeef"
+    )
+    assert (result.merged, result.sha) == (True, "m")
+    assert waits == list(MERGE_CHECKING_WAITS[:2])
+    posts = [c for c in session.calls if c["method"] == "POST"]
+    assert len(posts) == 3
+    # Each try is pinned to the same head.
+    assert {c["json"]["head_commit_id"] for c in posts} == {"deadbeef"}
+
+
+def test_merge_stops_waiting_and_is_blocked(monkeypatch) -> None:
+    waits = _no_sleep(monkeypatch)
+    session = FakeSession(
+        [
+            (
+                "POST",
+                "/repos/alice/proj/pulls/7/merge",
+                FakeResponse(405, {"message": "Please try again later"}, _CHECKING),
+            )
+        ]
+    )
+    with pytest.raises(MergeBlockedError, match="try again later") as caught:
+        _adapter(session).merge(repo_id="alice/proj", number=7)
+    assert caught.value.status == 405
+    assert waits == list(MERGE_CHECKING_WAITS)
+    posts = [c for c in session.calls if c["method"] == "POST"]
+    assert len(posts) == len(MERGE_CHECKING_WAITS) + 1
+
+
+def test_merge_conflict_and_head_changed_are_not_tried_again(monkeypatch) -> None:
+    waits = _no_sleep(monkeypatch)
+    for status, text, error in (
+        (409, "conflict", MergeConflictError),
+        (409, '{"message":"head out of date"}', ProposalHeadChangedError),
+    ):
+        session = FakeSession(
+            [("POST", "/pulls/7/merge", FakeResponse(status, {}, text))]
+        )
+        with pytest.raises(error):
+            _adapter(session).merge(repo_id="alice/proj", number=7, head_sha="0" * 40)
+        assert len(session.calls) == 1
+    assert waits == []
+
+
+def test_delete_of_a_missing_branch_is_branch_not_found() -> None:
+    # Forgejo answers 500 with no message; the branch's route answers 404.
+    empty = '{"message":"","url":"https://forge.example.com/api/swagger"}'
+    session = FakeSession(
+        [
+            (
+                "DELETE",
+                "/repos/alice/proj/branches/feature/x",
+                FakeResponse(500, {}, empty),
+            ),
+            (
+                "GET",
+                "/repos/alice/proj/branches/feature/x",
+                FakeResponse(404, {"message": "branch not found"}, "branch not found"),
+            ),
+        ]
+    )
+    with pytest.raises(BranchNotFoundError):
+        _adapter(session).delete_branch(repo_id="alice/proj", name="feature/x")
+    assert [c["method"] for c in session.calls] == ["DELETE", "GET"]
+
+
+def test_delete_branch_500_with_the_branch_there_stays_an_error() -> None:
+    session = FakeSession(
+        [
+            ("DELETE", "/repos/alice/proj/branches/feature", FakeResponse(500, {}, "")),
+            (
+                "GET",
+                "/repos/alice/proj/branches/feature",
+                FakeResponse(200, {"name": "feature", "commit": {"id": "abc"}}),
+            ),
+        ]
+    )
+    with pytest.raises(SourceControlError) as caught:
+        _adapter(session).delete_branch(repo_id="alice/proj", name="feature")
+    assert type(caught.value) is SourceControlError
+    assert caught.value.status == 500
+
+
+def test_delete_branch_other_errors_read_nothing_more() -> None:
+    session = FakeSession(
+        [
+            (
+                "DELETE",
+                "/repos/alice/proj/branches/main",
+                FakeResponse(403, {}, "protected"),
+            )
+        ]
+    )
+    with pytest.raises(AccessDeniedError):
+        _adapter(session).delete_branch(repo_id="alice/proj", name="main")
+    assert len(session.calls) == 1
+
+
+def test_list_branches_of_a_missing_repository_is_repo_not_found() -> None:
+    session = FakeSession([])
+    with pytest.raises(RepoNotFoundError):
+        _adapter(session).list_branches(repo_id="alice/missing")
+
+
+def _review(review_id: int, state: str, comments_count: int) -> dict:
+    return {
+        "id": review_id,
+        "state": state,
+        "body": "",
+        "comments_count": comments_count,
+        "user": {"login": "bob"},
+    }
+
+
+def test_list_comments_gives_the_comments_on_a_line_in_time_order() -> None:
+    session = FakeSession(
+        [
+            (
+                "GET",
+                "/repos/alice/proj/issues/7/comments",
+                FakeResponse(
+                    200,
+                    [
+                        {
+                            "id": 11,
+                            "body": "general",
+                            "user": {"login": "alice"},
+                            "created_at": "2026-12-15T10:00:02Z",
+                        }
+                    ],
+                ),
+            ),
+            (
+                "GET",
+                "/repos/alice/proj/pulls/7/reviews/3/comments",
+                FakeResponse(
+                    200,
+                    [
+                        {
+                            "id": 12,
+                            "body": "on a new line",
+                            "path": "src/app.py",
+                            "position": 4,
+                            "original_position": 0,
+                            "user": {"login": "bob"},
+                            "created_at": "2026-12-15T10:00:01Z",
+                        },
+                        {
+                            "id": 13,
+                            "body": "on an old line",
+                            "path": "src/app.py",
+                            "position": 0,
+                            "original_position": 2,
+                            "user": {"login": "bob"},
+                            "created_at": "2026-12-15T10:00:03Z",
+                        },
+                    ],
+                ),
+            ),
+            (
+                "GET",
+                "/repos/alice/proj/pulls/7/reviews",
+                FakeResponse(
+                    200,
+                    [
+                        _review(3, "COMMENT", 2),
+                        _review(4, "APPROVED", 0),
+                        _review(5, "PENDING", 1),
+                    ],
+                ),
+            ),
+        ]
+    )
+    comments = _adapter(session).list_comments(repo_id="alice/proj", number=7)
+    assert [(c.id, c.path, c.line, c.body, c.author) for c in comments] == [
+        ("12", "src/app.py", 4, "on a new line", "bob"),
+        ("11", None, None, "general", "alice"),
+        ("13", "src/app.py", 2, "on an old line", "bob"),
+    ]
+    # A review with no comment, and a draft, are not read.
+    assert session.find("GET", "/reviews/4/comments") is None
+    assert session.find("GET", "/reviews/5/comments") is None
+
+
+def test_add_comment_on_a_line_gives_the_comment_of_its_review() -> None:
+    session = FakeSession(
+        [
+            (
+                "POST",
+                "/repos/alice/proj/pulls/7/reviews",
+                FakeResponse(200, _review(3, "COMMENT", 1)),
+            ),
+            (
+                "GET",
+                "/repos/alice/proj/pulls/7/reviews/3/comments",
+                FakeResponse(
+                    200,
+                    [
+                        {
+                            "id": 12,
+                            "body": "look here",
+                            "path": "src/app.py",
+                            "position": 4,
+                            "user": {"login": "bob"},
+                            "created_at": "2026-12-15T10:00:01Z",
+                        }
+                    ],
+                ),
+            ),
+        ]
+    )
+    comment = _adapter(session).add_comment(
+        repo_id="alice/proj", number=7, body="look here", path="src/app.py", line=4
+    )
+    assert (comment.id, comment.path, comment.line, comment.author) == (
+        "12",
+        "src/app.py",
+        4,
+        "bob",
+    )
+    call = session.find("POST", "/pulls/7/reviews")
+    assert call is not None
+    assert call["json"]["comments"] == [
+        {"path": "src/app.py", "body": "look here", "new_position": 4}
+    ]

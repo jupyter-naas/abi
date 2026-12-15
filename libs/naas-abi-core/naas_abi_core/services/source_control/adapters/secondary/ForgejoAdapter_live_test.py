@@ -14,8 +14,9 @@ and ``diff-task/…``), commits on the task branch, then moves the base branch
 on, and checks ``get_diff`` against git's ``base...task``. It deletes both
 branches at the end.
 
-On Forgejo 9 and 11 the branch diff passes. The landing scenario passes its
-steps 1 to 6, then fails at step 7: ``list_comments`` gives no comment on a line.
+On Forgejo 9.0.3 and 11.0.16, with a token of a user who is not an
+administrator, both pass: the landing scenario (all its steps) and the branch
+diff. The repository token step is skipped: Forgejo has no repository token.
 """
 
 from __future__ import annotations

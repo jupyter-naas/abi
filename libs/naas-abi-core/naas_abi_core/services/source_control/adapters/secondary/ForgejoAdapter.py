@@ -88,6 +88,14 @@ MAX_PAGES = 100
 MAX_DIFF_FILES = 300
 MAX_DIFF_BLOB = 1024 * 1024
 BINARY_PROBE = 8000
+# While Forgejo checks a pull request (just after a push, a new target or a
+# refused merge), a merge answers 405 "Please try again later". ``merge`` then
+# waits and sends it again, after each of these waits (seconds), before it
+# raises ``MergeBlockedError``. Forgejo 9 and 11 give the same answer for a
+# pull request that conflicts: that merge waits for nothing (7.5 s), then is
+# ``MergeBlockedError``, not ``MergeConflictError``.
+MERGE_CHECKING_WAITS = (0.5, 1.0, 2.0, 4.0)
+_MERGE_CHECKING = "try again later"
 _UPSERT_RETRY_MARKERS = (
     "pushrejected",
     "cannot lock ref",
@@ -746,9 +754,12 @@ class ForgejoAdapter(ISourceControlAdapter):
         return [self._to_commit(c) for c in items]
 
     def list_branches(self, *, repo_id: str) -> list[Branch]:
-        return [
-            self._to_branch(b) for b in self._pages(self._repo(repo_id, "/branches"))
-        ]
+        try:
+            found = self._pages(self._repo(repo_id, "/branches"))
+        except BranchNotFoundError as exc:
+            # The list names no branch: its 404 is the repository's.
+            raise RepoNotFoundError(str(exc), status=exc.status) from None
+        return [self._to_branch(b) for b in found]
 
     def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
         branch = self._request(
@@ -765,7 +776,18 @@ class ForgejoAdapter(ISourceControlAdapter):
     def delete_branch(self, *, repo_id: str, name: str) -> None:
         # The branch name may contain slashes (feature/x): Forgejo's route is a
         # wildcard, so each segment is encoded and the slashes kept.
-        self._request("DELETE", self._repo(repo_id, f"/branches/{_segs(name)}"))
+        path = self._repo(repo_id, f"/branches/{_segs(name)}")
+        try:
+            self._request("DELETE", path)
+        except SourceControlError as exc:
+            # Forgejo 9 and 11 answer the delete of a branch that is not there
+            # with 500 and no message ("object does not exist" in its log),
+            # not 404. The branch's own route says whether it is that: its 404
+            # is BranchNotFoundError.
+            if exc.status != 500:
+                raise
+            self._request("GET", path)
+            raise
 
     def get_diff(self, *, repo_id: str, base: str, head: str) -> Diff:
         """The files that ``head`` changes since its merge base with ``base``
@@ -1130,11 +1152,38 @@ class ForgejoAdapter(ISourceControlAdapter):
         return [self._to_commit(c) for c in items]
 
     def list_comments(self, *, repo_id: str, number: int) -> list[Comment]:
-        comments = self._request(
+        """The comments of the pull request (``/issues/{n}/comments``) and the
+        comments on a line, which are in its reviews
+        (``/pulls/{n}/reviews/{id}/comments``), in time order. A review's own
+        body is not a comment: ``list_reviews`` gives it. A pending review is
+        a draft, and is left out."""
+        found = self._request(
             "GET", self._repo(repo_id, f"/issues/{int(number)}/comments")
         )
-        items = comments if isinstance(comments, list) else []
-        return [self._to_comment(c) for c in items]
+        comments = [
+            self._to_comment(c) for c in (found if isinstance(found, list) else [])
+        ]
+        reviews = self._pages(self._repo(repo_id, f"/pulls/{int(number)}/reviews"))
+        for review in reviews:
+            if review.get("state") == "PENDING" or not review.get("comments_count"):
+                continue
+            comments += self._review_comments(repo_id, number, review.get("id"))
+        return sorted(comments, key=lambda c: c.created_at or "")
+
+    def _review_comments(
+        self, repo_id: str, number: int, review_id: object
+    ) -> list[Comment]:
+        found = self._request(
+            "GET",
+            self._repo(
+                repo_id, f"/pulls/{int(number)}/reviews/{_seg(review_id)}/comments"
+            ),
+        )
+        return [
+            self._to_line_comment(c)
+            for c in (found if isinstance(found, list) else [])
+            if isinstance(c, dict)
+        ]
 
     def list_workflow_runs(self, *, repo_id: str, limit: int = 20) -> list[WorkflowRun]:
         result = self._request(
@@ -1175,6 +1224,11 @@ class ForgejoAdapter(ISourceControlAdapter):
                     "comments": [{"path": path, "body": body, "new_position": line}],
                 },
             )
+            # The review holds the comment on the line: give that comment, as
+            # list_comments gives it (its own id).
+            for comment in self._review_comments(repo_id, number, review.get("id")):
+                if comment.body == body:
+                    return comment
             return Comment(
                 id=str(review.get("id", "")),
                 path=path,
@@ -1245,11 +1299,18 @@ class ForgejoAdapter(ISourceControlAdapter):
             # MergePullRequestOption.head_commit_id: Forgejo merges only while
             # the pull request's head is that commit (else 409).
             payload["head_commit_id"] = head_sha
-        result = self._request(
-            "POST",
-            self._repo(repo_id, f"/pulls/{int(number)}/merge"),
-            json=payload,
-        )
+        path = self._repo(repo_id, f"/pulls/{int(number)}/merge")
+        for wait in (*MERGE_CHECKING_WAITS, None):
+            try:
+                result = self._request("POST", path, json=payload)
+                break
+            except MergeBlockedError as exc:
+                # Only the answer of a pull request that Forgejo still checks
+                # (or that conflicts): nothing merged, and the same merge can go
+                # through in a moment.
+                if wait is None or _MERGE_CHECKING not in str(exc).lower():
+                    raise
+                time.sleep(wait)
         if isinstance(result, dict) and result.get("sha"):
             return MergeResult(
                 merged=True, sha=result.get("sha"), message=result.get("message")
@@ -1433,6 +1494,20 @@ class ForgejoAdapter(ISourceControlAdapter):
             path=comment.get("path"),
             line=comment.get("line"),
             body=comment.get("body", ""),
+            author=cls._actor(comment),
+            created_at=comment.get("created_at"),
+        )
+
+    @classmethod
+    def _to_line_comment(cls, comment: dict) -> Comment:
+        # A review comment's line: ``position`` on the new side, else
+        # ``original_position`` on the old side (0: none).
+        line = comment.get("position") or comment.get("original_position") or None
+        return Comment(
+            id=str(comment.get("id", "")),
+            path=comment.get("path") or None,
+            line=int(line) if line else None,
+            body=comment.get("body", "") or "",
             author=cls._actor(comment),
             created_at=comment.get("created_at"),
         )
