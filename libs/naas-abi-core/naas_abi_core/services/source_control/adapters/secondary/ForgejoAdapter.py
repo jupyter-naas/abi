@@ -77,6 +77,9 @@ _REVIEW_EVENTS = {
 # between GET(blob sha) and PUT/POST. Forgejo surfaces that as PushRejected /
 # "cannot lock ref … expected …". Retry after refetching the blob SHA.
 _UPSERT_MAX_ATTEMPTS = 3
+# A list endpoint's page: Forgejo's default MAX_RESPONSE_ITEMS. A list stops after MAX_PAGES pages.
+PAGE_SIZE = 50
+MAX_PAGES = 100
 _UPSERT_RETRY_MARKERS = (
     "pushrejected",
     "cannot lock ref",
@@ -209,7 +212,9 @@ class ForgejoAdapter(ISourceControlAdapter):
             raise AccessDeniedError(detail or "access denied", status=status)
         if status == 404:
             if "/pulls/" in path or path.endswith("/pulls"):
-                raise ProposalNotFoundError(detail or "proposal not found", status=status)
+                raise ProposalNotFoundError(
+                    detail or "proposal not found", status=status
+                )
             if "/branches" in path:
                 raise BranchNotFoundError(detail or "branch not found", status=status)
             raise RepoNotFoundError(detail or "repo not found", status=status)
@@ -393,11 +398,28 @@ class ForgejoAdapter(ISourceControlAdapter):
         page = 1
         while True:
             result = self._request("GET", f"/repos/search?limit=50&page={page}")
-            items = (result.get("data", []) if isinstance(result, dict) else result) or []
+            items = (
+                result.get("data", []) if isinstance(result, dict) else result
+            ) or []
             repos += [self._to_repo(r) for r in items]
             if len(items) < 50:
                 return repos
             page += 1
+
+    def _pages(self, path: str) -> list[dict]:
+        """Every item of a list endpoint, page by page: the server caps a page (MAX_RESPONSE_ITEMS, 50 by default),
+        so one request misses what is past it (the branches of a busy repository). At most `MAX_PAGES` pages."""
+        found: list[dict] = []
+        joiner = "&" if "?" in path else "?"
+        for page in range(1, MAX_PAGES + 1):
+            result = self._request(
+                "GET", f"{path}{joiner}limit={PAGE_SIZE}&page={page}"
+            )
+            items = result if isinstance(result, list) else []
+            found += items
+            if len(items) < PAGE_SIZE:
+                break
+        return found
 
     def add_collaborator(
         self, *, repo_id: str, username: str, permission: str = "write"
@@ -716,9 +738,9 @@ class ForgejoAdapter(ISourceControlAdapter):
         return [self._to_commit(c) for c in items]
 
     def list_branches(self, *, repo_id: str) -> list[Branch]:
-        branches = self._request("GET", self._repo(repo_id, "/branches"))
-        items = branches if isinstance(branches, list) else []
-        return [self._to_branch(b) for b in items]
+        return [
+            self._to_branch(b) for b in self._pages(self._repo(repo_id, "/branches"))
+        ]
 
     def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
         branch = self._request(
@@ -774,10 +796,9 @@ class ForgejoAdapter(ISourceControlAdapter):
         return self._to_proposal(repo_id, pull)
 
     def list_proposals(self, *, repo_id: str, state: str = "open") -> list[Proposal]:
-        pulls = self._request(
-            "GET", self._repo(repo_id, f"/pulls?state={quote(state, safe='')}")
+        items = self._pages(
+            self._repo(repo_id, f"/pulls?state={quote(state, safe='')}")
         )
-        items = pulls if isinstance(pulls, list) else []
         return [self._to_proposal(repo_id, p) for p in items]
 
     def get_proposal(self, *, repo_id: str, number: int) -> Proposal:
@@ -832,7 +853,9 @@ class ForgejoAdapter(ISourceControlAdapter):
         return self._to_proposal(repo_id, pull, self._count_approvals(repo_id, number))
 
     def _count_approvals(self, repo_id: str, number: int) -> int:
-        reviews = self._request("GET", self._repo(repo_id, f"/pulls/{int(number)}/reviews"))
+        reviews = self._request(
+            "GET", self._repo(repo_id, f"/pulls/{int(number)}/reviews")
+        )
         items = reviews if isinstance(reviews, list) else []
         return sum(
             1 for r in items if r.get("state") == "APPROVED" and not r.get("dismissed")
@@ -844,14 +867,18 @@ class ForgejoAdapter(ISourceControlAdapter):
         # The files endpoint returns metadata only (no `patch` hunks), so fetch
         # the raw unified diff and attach each file's hunks by path.
         try:
-            raw = self._request("GET", self._repo(repo_id, f"/pulls/{int(number)}.diff"), raw=True)
+            raw = self._request(
+                "GET", self._repo(repo_id, f"/pulls/{int(number)}.diff"), raw=True
+            )
         except SourceControlError:
             raw = ""
         patches = _split_unified_diff(raw if isinstance(raw, str) else "")
         return Diff(files=tuple(self._to_diff_file(f, patches) for f in items))
 
     def list_proposal_commits(self, *, repo_id: str, number: int) -> list[Commit]:
-        result = self._request("GET", self._repo(repo_id, f"/pulls/{int(number)}/commits"))
+        result = self._request(
+            "GET", self._repo(repo_id, f"/pulls/{int(number)}/commits")
+        )
         items = result if isinstance(result, list) else []
         return [self._to_commit(c) for c in items]
 
@@ -870,7 +897,9 @@ class ForgejoAdapter(ISourceControlAdapter):
         return [self._to_workflow_run(r) for r in runs]
 
     def list_reviews(self, *, repo_id: str, number: int) -> list[Review]:
-        reviews = self._request("GET", self._repo(repo_id, f"/pulls/{int(number)}/reviews"))
+        reviews = self._request(
+            "GET", self._repo(repo_id, f"/pulls/{int(number)}/reviews")
+        )
         items = reviews if isinstance(reviews, list) else []
         # Keep only meaningful, current review events: drop dismissed/stale ones
         # and the "review requested" placeholders that carry no submitted state.
@@ -896,9 +925,7 @@ class ForgejoAdapter(ISourceControlAdapter):
                 json={
                     "event": "COMMENT",
                     "body": body,
-                    "comments": [
-                        {"path": path, "body": body, "new_position": line}
-                    ],
+                    "comments": [{"path": path, "body": body, "new_position": line}],
                 },
             )
             return Comment(
@@ -932,7 +959,9 @@ class ForgejoAdapter(ISourceControlAdapter):
         sha = (pull.get("head", {}) or {}).get("sha")
         if not sha:
             return []
-        statuses = self._request("GET", self._repo(repo_id, f"/commits/{_seg(sha)}/statuses"))
+        statuses = self._request(
+            "GET", self._repo(repo_id, f"/commits/{_seg(sha)}/statuses")
+        )
         items = statuses if isinstance(statuses, list) else []
         return [self._to_check(s) for s in items]
 
@@ -1082,7 +1111,11 @@ class ForgejoAdapter(ISourceControlAdapter):
         patches = patches or {}
         path = file.get("filename", file.get("path", ""))
         old = file.get("previous_filename")
-        patch = file.get("patch") or patches.get(path) or (patches.get(old) if old else None)
+        patch = (
+            file.get("patch")
+            or patches.get(path)
+            or (patches.get(old) if old else None)
+        )
         return DiffFile(
             path=path,
             status=file.get("status", ""),

@@ -414,6 +414,32 @@ def test_list_repos_reads_every_page() -> None:
     assert len(names) == 51 and names[-1] == "last"
 
 
+def test_list_branches_and_proposals_read_every_page() -> None:
+    """A busy repository has more branches (one for each task) than one page holds."""
+    branches = [
+        {"name": f"work/{i}", "commit": {"id": f"{i:040x}"}} for i in range(120)
+    ]
+    pulls = [dict(_PULL, number=i) for i in range(1, 61)]
+
+    class Paged(FakeSession):
+        def request(self, method, url, headers=None, json=None, timeout=None):
+            self.calls.append({"method": method, "url": url, "json": json})
+            page = int(url.rsplit("page=", 1)[1])
+            assert "limit=50" in url
+            items = branches if "/branches" in url else pulls
+            return FakeResponse(200, items[(page - 1) * 50 : page * 50])
+
+    session = Paged([])
+    adapter = _adapter(session)
+    found = adapter.list_branches(repo_id="alice/proj")
+    assert [b.name for b in found] == [b["name"] for b in branches]
+    assert found[-1].commit_sha == f"{119:040x}"
+    assert len([c for c in session.calls if "/branches" in c["url"]]) == 3
+    numbers = [p.number for p in adapter.list_proposals(repo_id="alice/proj")]
+    assert numbers == list(range(1, 61))
+    assert any("/pulls?state=open&limit=50&page=2" in c["url"] for c in session.calls)
+
+
 def test_find_user_reads_the_newest_binding_back() -> None:
     session = FakeSession(
         [
