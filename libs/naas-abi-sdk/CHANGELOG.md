@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.15.0 (2026-12-15)
+
+### Features
+
+- **core**: Event log append_many, and IAM's action event types
+  ([#1865](https://github.com/jupyter-naas/abi/pull/1865),
+  [`133d097`](https://github.com/jupyter-naas/abi/commit/133d0971abb8190ae193ec14cc0a11470d563dfb))
+
+
 ## v0.14.1 (2026-12-14)
 
 ### Bug Fixes
