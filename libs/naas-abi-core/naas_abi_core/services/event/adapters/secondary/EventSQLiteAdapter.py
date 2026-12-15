@@ -9,17 +9,29 @@ from __future__ import annotations
 
 import datetime
 import os
+import queue
 import sqlite3
 import threading
-from collections.abc import Sequence
+import time
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 
 from naas_abi_core.services.event.EventFilter import build_where
 from naas_abi_core.services.event.EventPort import (
+    EventQueryTimeoutError,
     EventTypeSummary,
     IEventAdapter,
     NewEvent,
     StoredEvent,
 )
+
+# A read gives up past this many seconds (``EventQueryTimeoutError``): a search
+# over the whole log must not run for a minute while its caller has gone.
+DEFAULT_READ_TIMEOUT_SECONDS = 10.0
+# Reads run on their own connections, at most this many at once.
+DEFAULT_READ_CONNECTIONS = 4
+# The read deadline is checked every this many SQLite VM steps.
+_PROGRESS_STEPS = 10_000
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
@@ -42,8 +54,27 @@ CREATE TABLE IF NOT EXISTS consumer_cursors (
 """
 
 
+def _in_memory(db_path: str) -> bool:
+    return db_path == ":memory:" or db_path == "" or "mode=memory" in db_path
+
+
 class EventSQLiteAdapter(IEventAdapter):
-    def __init__(self, db_path: str):
+    """Writes go through one connection, one at a time (``_lock``). Reads run on
+    read-only connections of their own (WAL lets them read while a write
+    commits), so a slow read never holds an append back; each read gives up
+    after ``read_timeout_seconds`` (None: never) with ``EventQueryTimeoutError``.
+    An in-memory database has one connection: its reads take the write lock."""
+
+    def __init__(
+        self,
+        db_path: str,
+        read_timeout_seconds: float | None = DEFAULT_READ_TIMEOUT_SECONDS,
+        read_connections: int = DEFAULT_READ_CONNECTIONS,
+    ):
+        if read_timeout_seconds is not None and not read_timeout_seconds > 0:
+            raise ValueError("read_timeout_seconds must be positive, or None")
+        if read_connections < 1:
+            raise ValueError("read_connections must be at least 1")
         parent = os.path.dirname(db_path)
         if parent:
             os.makedirs(parent, exist_ok=True)
@@ -56,10 +87,90 @@ class EventSQLiteAdapter(IEventAdapter):
         self._conn.execute("PRAGMA synchronous=NORMAL;")
         self._conn.execute("PRAGMA foreign_keys=ON;")
         self._conn.executescript(_SCHEMA)
+        self._read_timeout = read_timeout_seconds
+        self._shared_reads = _in_memory(db_path)
+        self._max_readers = read_connections
+        self._readers: queue.LifoQueue[sqlite3.Connection] = queue.LifoQueue()
+        self._opened: list[sqlite3.Connection] = []
+        self._readers_lock = threading.Lock()
+        self._closed = False
 
     def close(self) -> None:
+        with self._readers_lock:
+            self._closed = True
+            readers, self._opened = self._opened, []
+        for reader in readers:
+            reader.close()
         with self._lock:
             self._conn.close()
+
+    # ------------------------------------------------------------------
+    # reads: their own connections, under a deadline
+    # ------------------------------------------------------------------
+
+    def _open_reader(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(
+            self._db_path, check_same_thread=False, isolation_level=None
+        )
+        conn.execute("PRAGMA query_only=ON;")
+        return conn
+
+    def _take_reader(self) -> sqlite3.Connection:
+        try:
+            return self._readers.get_nowait()
+        except queue.Empty:
+            pass
+        with self._readers_lock:
+            if self._closed:
+                raise sqlite3.ProgrammingError("the event log is closed")
+            if len(self._opened) < self._max_readers:
+                reader = self._open_reader()
+                self._opened.append(reader)
+                return reader
+        try:
+            return self._readers.get(timeout=self._read_timeout)
+        except queue.Empty:
+            raise EventQueryTimeoutError(
+                f"the event log is busy: {self._max_readers} reads already run"
+            ) from None
+
+    @contextmanager
+    def _reading(self) -> Iterator[sqlite3.Connection]:
+        """A connection to read with, under the read deadline: the statements
+        run in the block (fetch included) stop past it."""
+        if self._shared_reads:
+            with self._lock, self._deadline(self._conn):
+                yield self._conn
+            return
+        conn = self._take_reader()
+        try:
+            with self._deadline(conn):
+                yield conn
+        finally:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            self._readers.put(conn)
+
+    @contextmanager
+    def _deadline(self, conn: sqlite3.Connection) -> Iterator[None]:
+        if self._read_timeout is None:
+            yield
+            return
+        give_up_at = time.monotonic() + self._read_timeout
+        conn.set_progress_handler(
+            lambda: 1 if time.monotonic() > give_up_at else 0, _PROGRESS_STEPS
+        )
+        try:
+            yield
+        except sqlite3.OperationalError as exc:
+            if "interrupted" in str(exc) and time.monotonic() > give_up_at:
+                raise EventQueryTimeoutError(
+                    f"the read took more than {self._read_timeout:g} s: "
+                    "narrow its period or its filters"
+                ) from exc
+            raise
+        finally:
+            conn.set_progress_handler(None, 0)
 
     # ------------------------------------------------------------------
     # append
@@ -164,6 +275,15 @@ class EventSQLiteAdapter(IEventAdapter):
         if since_timestamp is not None:
             clauses.append("timestamp >= ?")
             params.append(since_timestamp)
+            # The same bound on seq, exact even when timestamps are out of seq
+            # order: the first event of the window, found on the timestamp
+            # index. A scan by seq then stops at the window's start instead
+            # of reading the whole log when too few events match.
+            clauses.append(
+                "seq >= COALESCE((SELECT MIN(seq) FROM events WHERE timestamp >= ?), "
+                "9223372036854775807)"
+            )
+            params.append(since_timestamp)
         if until_timestamp is not None:
             clauses.append("timestamp <= ?")
             params.append(until_timestamp)
@@ -188,8 +308,8 @@ class EventSQLiteAdapter(IEventAdapter):
             sql += " LIMIT ?"
             params.append(limit)
 
-        with self._lock:
-            rows = self._conn.execute(sql, params).fetchall()
+        with self._reading() as conn:
+            rows = conn.execute(sql, params).fetchall()
         return [
             StoredEvent(id=r[0], event_type=r[1], seq=r[2], timestamp=r[3], payload=r[4])
             for r in rows
@@ -202,20 +322,20 @@ class EventSQLiteAdapter(IEventAdapter):
         else:
             sql = "SELECT COALESCE(MAX(seq), 0) FROM events WHERE event_type = ?"
             params = (event_type,)
-        with self._lock:
-            row = self._conn.execute(sql, params).fetchone()
+        with self._reading() as conn:
+            row = conn.execute(sql, params).fetchone()
         return int(row[0]) if row else 0
 
     def list_event_types(self) -> list[EventTypeSummary]:
         # Served by idx_events_type_seq: one index range per type.
-        with self._lock:
-            rows = self._conn.execute(
+        with self._reading() as conn:
+            rows = conn.execute(
                 "SELECT event_type, COUNT(*), MAX(seq) FROM events "
                 "GROUP BY event_type ORDER BY event_type"
             ).fetchall()
             last = {
                 r[0]: r[1]
-                for r in self._conn.execute(
+                for r in conn.execute(
                     "SELECT seq, timestamp FROM events WHERE seq IN "
                     "(SELECT MAX(seq) FROM events GROUP BY event_type)"
                 ).fetchall()
@@ -235,8 +355,8 @@ class EventSQLiteAdapter(IEventAdapter):
     # ------------------------------------------------------------------
 
     def get_cursor(self, consumer_id: str, event_type: str) -> int:
-        with self._lock:
-            row = self._conn.execute(
+        with self._reading() as conn:
+            row = conn.execute(
                 "SELECT last_seq FROM consumer_cursors "
                 "WHERE consumer_id = ? AND event_type = ?",
                 (consumer_id, event_type),

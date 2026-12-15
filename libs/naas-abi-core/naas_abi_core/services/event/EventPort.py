@@ -16,6 +16,12 @@ class InvalidEventError(Exception):
     """Raised when a published object is not a LogProcess subclass instance."""
 
 
+class EventQueryTimeoutError(Exception):
+    """A read of the log gave up past its deadline (or found no free
+    connection in time): narrower bounds (period, type, filters) read less.
+    Over NATS: ``QUERY_TIMEOUT``."""
+
+
 @dataclass(frozen=True)
 class StoredEvent:
     """Adapter-level representation of a persisted event.

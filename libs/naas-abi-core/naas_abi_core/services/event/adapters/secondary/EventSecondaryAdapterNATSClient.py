@@ -51,6 +51,7 @@ from naas_abi_core.services.event.adapters.event_stream_codec import (
 from naas_abi_core.services.event.EventFilter import FilterError
 from naas_abi_core.services.event.EventPort import (
     EventNotFoundError,
+    EventQueryTimeoutError,
     EventTypeSummary,
     IEventAdapter,
     InvalidEventError,
@@ -127,6 +128,8 @@ def _raise_for_error(error: common_pb2.CallError) -> None:
         raise InvalidEventError(error.message)
     if error.code == "INVALID_FILTER":
         raise FilterError(error.message)
+    if error.code == "QUERY_TIMEOUT":
+        raise EventQueryTimeoutError(error.message)
     raise RuntimeError(f"event NATS RPC failed ({error.code}): {error.message}")
 
 
