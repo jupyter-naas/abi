@@ -424,18 +424,44 @@ def _switch_on(world: World, key: CoordinatorKey, who: str) -> None:
 
 
 def _coordinator_session(world: World, key: CoordinatorKey) -> str:
+    """The coordinator's live session. On a time-out, the failure says what was seen: the coordinator's state (live,
+    starting, its session, the reason of a refused or failed start), whether it is halted, and its agent session's
+    state, so that a failure in CI explains itself."""
     org = world.organisation()
-    return wait_for(
-        lambda: next(
-            (
-                sid
-                for sid, s in org.coordinators.live_sessions().items()
-                if s.key == key and s.thread_id is None
+    try:
+        return wait_for(
+            lambda: next(
+                (
+                    sid
+                    for sid, s in org.coordinators.live_sessions().items()
+                    if s.key == key and s.thread_id is None
+                ),
+                None,
             ),
-            None,
-        ),
-        what="the coordinator's live session",
+            what="the coordinator's live session",
+        )
+    except AssertionError as timed_out:
+        raise AssertionError(f"{timed_out}; seen: {_coordinator_seen(world, key)}") from None
+
+
+def _coordinator_seen(world: World, key: CoordinatorKey) -> str:
+    org = world.organisation()
+    try:
+        state = world.on_loop(lambda: org.coordinators.state(key))
+    except Exception as failed:  # noqa: BLE001 - what was seen, whatever it is
+        return f"no state ({failed!r})"
+    seen = (
+        f"live={state.live} starting={state.starting} session={state.session_id} "
+        f"queued={state.queued} error={state.error!r} halted={org.coordinators.halted(key)!r}"
     )
+    if state.session_id:
+        try:
+            with as_service_account("engine"):
+                session = world.agent.store.get_session(state.session_id)
+            seen += f" session_state={session.state.value}"
+        except Exception as failed:  # noqa: BLE001
+            seen += f" session_state=unread ({failed!r})"
+    return seen
 
 
 def _coordinator(world: World, who: str = "mia", project: Any = None) -> tuple[Any, Any, str]:
