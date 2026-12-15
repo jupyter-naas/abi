@@ -2489,6 +2489,33 @@ async def test_a_helper_asking_you_to_allow_its_teardown_waits_for_you():
     assert "it is in In progress now" in w.sessions.prompted[0][1]
 
 
+async def test_a_helper_that_keeps_its_turn_is_stopped_one_stop_wait_after_the_move():
+    """The wind-down and the stop share one deadline: a helper that never ends its turn is cancelled `stop_wait` after
+    the task left QA, not twice that. The landing waits that long, and a little more, for the task's agents."""
+    w = await setup(task(stage="ready"), stop_wait=0.5)
+    await in_qa(w)
+    helper = await started(w, "qa")
+    assert (await w.sessions.state(helper.session_id)) is SessionState.RUNNING
+    loop = asyncio.get_running_loop()
+    moved_at = loop.time()
+
+    w.service.task_moved(12, "done", w.tasks.put_in("done"))  # its turn goes on
+    await w.service.settled()
+    took = loop.time() - moved_at
+
+    [(sid, _)] = w.sessions.prompted  # it was asked to wind down first
+    assert sid == helper.session_id
+    stopped = await session(w, helper.id)
+    assert (stopped.status, stopped.end_reason) == (
+        RunStatus.STOPPED,
+        "the task left QA",
+    )
+    assert w.sessions.stopped[-1] == helper.session_id  # in its turn
+    assert 0.5 <= took < 0.9, (
+        took
+    )  # the wind-down's wait and then the stop's wait took 1.0
+
+
 async def test_a_helper_that_can_t_be_told_is_stopped_as_it_is_and_says_why():
     w = await setup(task(stage="ready"))
     await in_qa(w)

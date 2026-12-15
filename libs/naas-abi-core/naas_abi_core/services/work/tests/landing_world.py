@@ -505,17 +505,14 @@ def landing_world(
 
 
 def _for_the_fake_agent(work: WorkService) -> None:
-    """Standard, for the fake agent: the build agent's recipe says `hold`, and QA has no helper, as on a project that
-    turned its QA agent off. (The helper's notes end with "wait for me", and on the word `wait` the fake agent holds
-    its turn until it is cancelled: leaving QA would then wind it down and stop it for up to twice `stop_wait`, longer
-    than Done waits for the task's agents to stop.)"""
+    """Standard, for the fake agent: the build agent's recipe says `hold`. QA keeps its helper, which starts on entry:
+    its notes end with "wait for me", and on the word `wait` the fake agent holds its turn until it is cancelled.
+    Leaving QA winds it down and stops it, `stop_wait` after the move at most, and Done waits that long for it."""
     with as_service_account("engine"):
         standard = next(w for w in work.list_workflows(WS) if w.default)
         definition = dict(standard.definition)
         columns = [dict(c) for c in definition["columns"]]
         for column in columns:
-            if column["id"] == "qa":
-                column["agents"] = []
             for agent in column.get("agents", []):
                 if agent["id"] == "build":
                     agent["recipe"] = {**agent["recipe"], "prompt": HOLD}
@@ -709,6 +706,49 @@ def lands_after_a_review_round(world: World, repository: str) -> None:
             "the branch's delete",
         )
         assert world.stage(task_id) == "done"
+    finally:
+        world.forge.clean(repository, branch)
+
+
+def lands_once_the_qa_helper_stopped(world: World, repository: str) -> None:
+    """The QA helper still works when ada moves the task to Done: it brought the app up, and its turn holds ("... then
+    wait for me."). Leaving QA winds it down and stops its session, `stop_wait` after the move at most (a turn that
+    runs can't take the wind-down's note: the helper is stopped as it is, once that time is over). Done waits for
+    that, and lands the task once the helper stopped, with no Retry."""
+    merges = world.merges()
+    project_id = project_on(world, repository)
+    task_id, branch, head = built(world, project_id, repository)
+    try:
+        number = in_qa(world, task_id)
+
+        def helper_session() -> str | None:
+            run = world.run_of(task_id, "qa")
+            return (
+                run.session_id if run is not None and run.status == "running" else None
+            )
+
+        helper = world.wait(helper_session, "the QA helper's session")
+        world.wait(lambda: world.state(helper) == "running", "the QA helper's turn")
+
+        # At each merge, the state of the helper's session: it must have stopped working first.
+        at_merge: list[str] = []
+        merge = world.sc.merge
+
+        def merge_after_the_helper(*args: Any, **kwargs: Any) -> Any:
+            at_merge.append(world.state(helper))
+            return merge(*args, **kwargs)
+
+        world.sc.merge = merge_after_the_helper  # type: ignore[method-assign]
+        world.move(task_id, "done")
+
+        landing = ended(world, task_id, "landed")
+        assert landing.pull_number == number
+        assert merges and set(merges) == {(world.people["ada"].id, head)}
+        assert at_merge and "running" not in at_merge, at_merge
+        stopped = world.run_of(task_id, "qa")
+        assert stopped is not None and stopped.status == "stopped"
+        assert world.forge.proposal(repository, number).state == "merged"
+        assert world.forge.file(repository, MAIN, world.path) == FIRST
     finally:
         world.forge.clean(repository, branch)
 

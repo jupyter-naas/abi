@@ -55,6 +55,7 @@ from naas_abi_core.services.work.tests.landing_world import (
     a_push_after_the_review_merges_nothing,
     landing_world,
     lands_after_a_review_round,
+    lands_once_the_qa_helper_stopped,
 )
 
 
@@ -147,6 +148,12 @@ def test_live_a_task_lands_through_its_pull_request_after_a_review_round(
     world: World, live
 ):
     lands_after_a_review_round(world, live[0])
+
+
+def test_live_a_qa_helper_still_working_at_done_stops_and_the_task_lands(
+    world: World, live
+):
+    lands_once_the_qa_helper_stopped(world, live[0])
 
 
 def test_live_a_push_after_the_head_was_read_merges_nothing_and_the_task_says_why(

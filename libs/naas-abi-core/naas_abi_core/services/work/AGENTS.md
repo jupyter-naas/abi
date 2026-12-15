@@ -254,7 +254,9 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   resume, a lasting refusal of the stop (`RunRefused`, `RunNotFound`), or a follow-up that finds it no longer due
   clears it; a refusal clears only the due that was tried again. A state that cannot be read (`SessionUnavailable`)
   counts as busy: the agent gets its `stop_wait` before the stop. A helper that is asked to wind down and whose state
-  cannot be read is not taken to have its note: its wait goes on.
+  cannot be read is not taken to have its note: its wait goes on. Leaving a column, the helper's wind-down and the
+  stop of each session share one deadline, `stop_wait` after the move (`_stop_on_leaving`): an agent that keeps its
+  turn is cancelled then, not after a wind-down and a stop that each wait `stop_wait`.
 - **Profiles.** `services.work.profiles` (`EngineConfiguration_WorkService.py`) gives the `agent_session` profile of
   each agent provider; a provider it does not name is a profile id itself. The configuration always maps `claude` to
   `claude-code`, Claude Code's built-in profile, unless it names `claude` itself (`DEFAULT_PROFILES`,
@@ -451,6 +453,11 @@ lifted `lands` link: `LandingService.links_lifted`. The landing tells the stage 
 in the move's own call, and what it starts in the background copies that call's `CallContext`: the pull request opens,
 and the task lands, as the person who moved it (for an agent's move, its call's). A pull request with `pull_requests`
 off: Done opens it and merges it at once.
+
+**Times.** `LandingBinding.stop_wait` (120 s) goes to the stage engine and to the landing: the engine stops the agents
+of the column a task leaves (a QA helper's wind-down included) by `stop_wait` after the move, and a landing waits
+`stop_wait + stop_grace` (30 s, for the cancel and its record) for the task's agents to stop before it fails with "An
+agent session still works in its sandbox". With no binding, the engine keeps its own `STOP_WAIT` (120 s).
 
 **Who acts.** A move or an approval into the column that lands, of a task that lands in a repository, needs
 `work:LandTask` on the task, and `source_control:Merge` on the repository's pull request (its own when it has one,
@@ -1068,13 +1075,16 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   with `repository_of`, `SourceControlBranchHeads`, `LandingBinding`), with IAM and the `agent_session` service on the
   fake ACP agent. Its sandboxes run no git: each records what it clones, and the build's push is a
   `source_control.upsert_files` on the task's branch, as the person its session is for, while its turn holds
-  (`hold`). QA has no helper in its workflow: the fake agent holds its turn on the word "wait" of the helper's
-  notes. Three scenarios:
+  (`hold`). QA has its helper, which starts on entry: the fake agent holds its turn on the word "wait" of the
+  helper's notes, until leaving QA stops it. Four scenarios:
   - `lands_after_a_review_round`: Ready → In progress (the build pushes; the agent moves the task to Review) →
     Security → QA (the pull request opens at the pushed head) → a send-back with a line comment (the round records
     the head; the builder is told the note, the comment and the head) → a new push (the changes since round 1 are
     that push) → QA (the same pull request, at the new head) → Done (one merge as the mover, pinned to the new head,
     the head that was reviewed; the branch is deleted; the task has landed).
+  - `lands_once_the_qa_helper_stopped`: the QA helper's turn still runs at the move to Done. Leaving QA stops it
+    `stop_wait` after the move at most; Done waits for that and lands the task, with no Retry, and merges only
+    once the helper stopped.
   - `a_push_after_the_review_merges_nothing`: a push after QA and before Done. Done finds a head that was not
     reviewed, nothing merges, and the landing fails with "PR #N's head moved after the review at …". A Retry refuses
     again. Back to QA (the pull request is updated at the new head), then Done lands the new head.

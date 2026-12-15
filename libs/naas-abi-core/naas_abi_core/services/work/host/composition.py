@@ -129,7 +129,7 @@ from naas_abi_core.services.work.runs.domain.pull_requests import (
     PullRequestService,
 )
 from naas_abi_core.services.work.runs.domain.retarget import RetargetService
-from naas_abi_core.services.work.runs.domain.service import RunService
+from naas_abi_core.services.work.runs.domain.service import STOP_WAIT, RunService
 from naas_abi_core.services.work.runs.ports import (
     Acting,
     BranchHeads,
@@ -229,7 +229,11 @@ class LandingBinding:
     `scan(workspace, runs)`: the secret scan of a workspace's projects (`SecretServiceScan` with the keys of the
     secrets given to its agents); None, or one that gives None: nothing is scanned. `acting`: whom each landing acts
     for (`CallActing`), so that one waiting for checks goes on for that person after a restart. `merge_method`: how
-    the forge merges. The other fields are the domains' times (tests make them short)."""
+    the forge merges. The other fields are the domains' times (tests make them short).
+
+    `stop_wait`: how long the stage engine lets the agents of a column the task leaves end their turn (a QA helper's
+    wind-down included) before it cancels it. `stop_grace`: how long that cancel and its record may take. A landing
+    waits `stop_wait + stop_grace` for the task's agents to stop: as long as the stage engine can take to stop them."""
 
     source_control: Any
     scan: Callable[[str, RunRepository], SecretScan | None] | None = None
@@ -240,7 +244,8 @@ class LandingBinding:
     head_every: float = HEAD_EVERY
     head_tries: int = HEAD_TRIES
     checks_grace: float = CHECKS_GRACE
-    stop_wait: float = 150.0
+    stop_wait: float = STOP_WAIT
+    stop_grace: float = 30.0
     poll: float = 1.0
 
 
@@ -446,6 +451,7 @@ def compose(
         profiles=recipes.names.profiles,
         rounds=BoardRounds(board),
         heads=heads,
+        stop_wait=landing.stop_wait if landing is not None else STOP_WAIT,
     )
     engines.append(engine)
     _follow(board, order, engine)
@@ -478,7 +484,8 @@ def compose(
             run_repository,
             landings,
             clock=clock,
-            stop_wait=landing.stop_wait,
+            # The stage engine stops the task's agents by `stop_wait` after the move (`RunService._stop_on_leaving`).
+            stop_wait=landing.stop_wait + landing.stop_grace,
             poll=landing.poll,
             pull_landing=PullLanding(
                 pull_requests,

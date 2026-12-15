@@ -136,6 +136,8 @@ ARCHIVED = "This task is archived: unarchive it first."
 UPDATE_ATTEMPTS = 10  # CAS attempts of a change to one run
 # How long a round's head is read on the forge before the builder is told without it.
 ROUND_HEAD_SECONDS = 20.0
+# How long an agent leaving its column may end its turn (a helper's wind-down included) before it is cancelled.
+STOP_WAIT = 120.0
 # The states of a session whose agent is working: a turn in progress, or the session coming up.
 BUSY = (SessionState.STARTING, SessionState.RESUMING, SessionState.RUNNING)
 _NOT_READY = {
@@ -197,7 +199,7 @@ class RunService:
         runs: RunRepository,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         new_id: Callable[[], str] = lambda: uuid.uuid4().hex,
-        stop_wait: float = 120.0,
+        stop_wait: float = STOP_WAIT,
         poll: float = 1.0,
         wake_wait: float = 20.0,
         recipes: RecipeSource | None = None,
@@ -1753,8 +1755,11 @@ class RunService:
     async def _stop_on_leaving(self, task_id: int, left: str, to: str) -> None:
         """A task back in the column before its sessions stopped is in a new stay: those sessions can't change it
         anymore, so they stop all the same, and the stay gets sessions of its own, told what entering it says. A helper
-        first stops what it started (see `_wind_down`). `task_moved` counted the leaving."""
+        first stops what it started (see `_wind_down`). The wind-down and the stop share one deadline, `stop_wait`
+        seconds from now: each session that leaves is stopped by then, at most one `poll` and its cancel later, however
+        long its agent keeps its turn (the landing waits that long for them). `task_moved` counted the leaving."""
         key = (task_id, left)
+        deadline = asyncio.get_running_loop().time() + self._stop_wait
         try:
             try:
                 workflow = (await self._tasks.task(task_id)).workflow
@@ -1765,7 +1770,11 @@ class RunService:
             }:
                 try:
                     await self._wind_down(
-                        task_id, helpers, workflow.label(left), workflow.label(to)
+                        task_id,
+                        helpers,
+                        workflow.label(left),
+                        workflow.label(to),
+                        deadline,
                     )
                 except Exception:
                     log.exception(
@@ -1776,6 +1785,7 @@ class RunService:
                 task_id,
                 lambda run: run.column == left,
                 f"the task left {workflow.label(left)}",
+                deadline=deadline,
             )
         finally:
             async with self._task_lock(
@@ -1788,13 +1798,14 @@ class RunService:
         await self._each(task_id, notes or {})
 
     async def _wind_down(
-        self, task_id: int, helpers: set[str], left: str, to: str
+        self, task_id: int, helpers: set[str], left: str, to: str, deadline: float
     ) -> None:
         """The task left a helper's column (QA), for Done maybe, where landing takes its branch: each live helper the
         work service started is asked to stop what it started there (servers, containers), and the engine waits until
-        it has, at most `stop_wait` seconds, before ending its session. It has `wake_wait` seconds to take the note, and
-        may stop at a request meanwhile: that waits for you too. One that can't take the note (waiting, gone) is stopped
-        as it is, and how it ended says so."""
+        it has, until `deadline` at most (the loop's time), before ending its session: the stop that follows has the
+        same deadline, and cancels a turn still running then. It has `wake_wait` seconds to take the note, and may stop
+        at a request meanwhile: that waits for you too. One that can't take the note (waiting, gone, its turn still
+        running) is stopped as it is, by the same deadline, and how it ended says so."""
         running = [
             r
             for r in await self._task_runs(task_id)
@@ -1804,9 +1815,13 @@ class RunService:
             and r.session_id
             and r.status is not RunStatus.STARTING
         ]
-        await asyncio.gather(*(self._wind_down_one(run, left, to) for run in running))
+        await asyncio.gather(
+            *(self._wind_down_one(run, left, to, deadline) for run in running)
+        )
 
-    async def _wind_down_one(self, run: Run, left: str, to: str) -> None:
+    async def _wind_down_one(
+        self, run: Run, left: str, to: str, deadline: float
+    ) -> None:
         assert run.session_id is not None
         try:
             await self._sessions.prompt(
@@ -1814,11 +1829,10 @@ class RunService:
             )
         except SessionFailed as error:
             reason = f"the task left {left}, and it couldn't be asked to stop what it started ({str(error).rstrip('.')})"
-            await self._stop_once_done(run.id, run.task_id, reason)
+            await self._stop_once_done(run.id, run.task_id, reason, deadline=deadline)
             return
         loop = asyncio.get_running_loop()
         asked = loop.time()
-        deadline = asked + self._stop_wait
         took_it = False
         while loop.time() < deadline:
             current = await self._runs.get(run.id)
@@ -1842,16 +1856,20 @@ class RunService:
         which: Callable[[Run], bool],
         reason: str,
         keep: Callable[[TaskInfo], bool] = lambda task: False,
+        deadline: float | None = None,
     ) -> None:
         """Stops the task's live sessions the work service started that `which` picks, each once its agent's turn ends
-        (see `_stop_once_done`). Agents you linked go on."""
+        (see `_stop_once_done`), by `deadline` if given. Agents you linked go on."""
         sessions = [
             r
             for r in await self._task_runs(task_id)
             if r.live and r.origin is Origin.STARTED and which(r)
         ]
         await asyncio.gather(
-            *(self._stop_once_done(r.id, task_id, reason, keep) for r in sessions)
+            *(
+                self._stop_once_done(r.id, task_id, reason, keep, deadline=deadline)
+                for r in sessions
+            )
         )
 
     async def _stop_once_done(
@@ -1861,16 +1879,19 @@ class RunService:
         reason: str,
         keep: Callable[[TaskInfo], bool] = lambda task: False,
         retried: StopDue | None = None,
+        deadline: float | None = None,
     ) -> bool:
-        """An agent that moved or approved its own task is still writing its reply: let it finish, up to `stop_wait`.
-        It stays if `keep` says so of its task by then: whether it did. A stop that cannot be done then is due with the
-        task as it was when the stop was decided (now). `retried`: the follow-up's try of a due stop."""
+        """An agent that moved or approved its own task is still writing its reply: let it finish, up to `stop_wait`,
+        or until `deadline` (the loop's time) when the caller gives one. It stays if `keep` says so of its task by
+        then: whether it did. A stop that cannot be done then is due with the task as it was when the stop was decided
+        (now). `retried`: the follow-up's try of a due stop."""
         try:
             stamp = task_stamp(await self._tasks.task(task_id))
         except LookupError:
             stamp = ""
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + self._stop_wait
+        if deadline is None:
+            deadline = loop.time() + self._stop_wait
         while loop.time() < deadline:
             run = await self._runs.get(run_id)
             if run is None or not run.live:

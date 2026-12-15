@@ -6,6 +6,8 @@ and the PostgreSQL document adapters.
 - Ready → In progress (the build pushes) → Review → Security → QA (the pull request opens) → a round with a line
   comment (the task goes back; the builder is told the note and the round's head) → a new push → QA (the pull request
   shows it) → Done: merged, pinned to the head that was reviewed; the branch is deleted; the task has landed.
+- The QA helper still works at the move to Done (its turn holds): leaving QA winds it down and stops it, and Done
+  lands the task once it stopped.
 - A push after QA (the review) and before Done: Done finds a head that was not reviewed, nothing merges, and the task
   says why. A Retry refuses again; once the task went through QA again, Done lands the new head.
 - A push while Done lands the task, after the head was read: the forge refuses the merge pinned to the old head,
@@ -29,6 +31,7 @@ from naas_abi_core.services.work.tests.landing_world import (
     a_push_after_the_review_merges_nothing,
     landing_world,
     lands_after_a_review_round,
+    lands_once_the_qa_helper_stopped,
 )
 
 
@@ -54,6 +57,12 @@ def test_a_task_lands_through_its_pull_request_after_a_review_round(
     world: World, repository: str
 ):
     lands_after_a_review_round(world, repository)
+
+
+def test_a_qa_helper_still_working_at_done_stops_and_the_task_lands(
+    world: World, repository: str
+):
+    lands_once_the_qa_helper_stopped(world, repository)
 
 
 def test_a_push_after_the_head_was_read_merges_nothing_and_the_task_says_why(
