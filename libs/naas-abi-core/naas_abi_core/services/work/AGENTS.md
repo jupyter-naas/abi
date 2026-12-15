@@ -736,7 +736,10 @@ Runs are read by task or by project: no read takes every run of the platform.
 - **The stage engine** (`RunService`) starts, prompts, resumes, cancels and stops agent sessions through the `Runs`
   port, and follows the board (its listeners) and the agent sessions (`session_changed`, the `RunEvents` port). A
   run's agent session id is its only link to the agent: the sandbox, its checkout and the agent's events are the
-  `agent_session` service's.
+  `agent_session` service's. Only a link made by hand (`AgentStay.by_hand`) becomes a run of origin `linked`
+  (`agent_linked`): a session the engine started has its run already. That run may have stopped before the link is
+  heard (the task left the column while its agent started), and a `linked` run made from it would keep the next
+  column's agents from starting.
 - **A start from Ready.** You start an agent of the next column while the task waits for you: the board moves the task
   and calls back between the move's events and its card (`TaskBoard.begin`'s `in_flight`), where the engine writes the
   run create-only with the move's op. Each attempt of the move writes its own run; the engine marks real the one the

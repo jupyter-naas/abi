@@ -166,7 +166,7 @@ class Tasks:
             )
             self.stays[session_id] = (stage, since)
             self.acting[session_id] = agent
-            self.on_link(task_id, session_id)
+            self.on_link(task_id, session_id, by_hand=stage is None)
 
     async def unlink_agent(self, task_id, session_id):
         task = await self.task(task_id)
@@ -2935,6 +2935,34 @@ async def test_a_session_that_comes_live_after_its_task_left_its_column_ends_at_
         RunStatus.STOPPED,
         "the task left In progress while its agent was starting",
     )
+
+
+async def test_a_session_linked_after_its_task_left_its_column_is_not_taken_for_one_linked_by_hand():
+    """The work service links the session it started before it sees that the task left: the link is its own, and
+    stopping the session ends it. The next column's agents start: no session linked by hand keeps the task."""
+    w = await setup(task(stage="ready"))
+    start, save = w.sessions.start, w.runs.save
+
+    async def slow_start(spec):
+        started_session = await start(spec)
+        w.tasks.put_in("review")  # the task moves on while its agent starts
+        return started_session
+
+    async def slow_save(run):
+        if run.origin is Origin.LINKED:
+            # A slow write, as on a database: the unlink that stopping the session made is heard before it ends.
+            for _ in range(20):
+                await asyncio.sleep(0)
+        return await save(run)
+
+    w.sessions.start, w.runs.save = slow_start, slow_save
+    await moved(w, "in_progress")
+    w.sessions.start = start
+    w.service.task_moved(12, "review", "in_progress")
+    await w.service.settled()
+
+    assert [spec.agent for spec in w.sessions.started] == ["build", "review"]
+    assert [r.origin for r in await all_sessions(w)] == [Origin.STARTED] * 2
 
 
 # Subtasks

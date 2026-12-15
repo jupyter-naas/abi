@@ -77,7 +77,12 @@ from naas_abi_core.services.work.board.adapters.secondary.runs_target_rules impo
     RunsTargetRules,
 )
 from naas_abi_core.services.work.board.domain.board import TaskBoard
-from naas_abi_core.services.work.board.domain.models import AfterKind, Task, TaskLink
+from naas_abi_core.services.work.board.domain.models import (
+    AfterKind,
+    AgentLink,
+    Task,
+    TaskLink,
+)
 from naas_abi_core.services.work.board.domain.task_order import TaskOrder
 from naas_abi_core.services.work.board.domain.uploads import IDLE
 from naas_abi_core.services.work.board.ports import ProjectLabels
@@ -541,7 +546,14 @@ def _follow(board: TaskBoard, order: TaskOrder, engine: RunService) -> None:
     board.on_create(lambda task: engine.task_created(task.id))
     board.on_move(moved)
     board.on_workflow(workflow_changed)
-    board.on_link(lambda task, agent: engine.agent_linked(task.id, agent.session_id))
+
+    def linked(task: Task, agent: AgentLink) -> None:
+        stay = task.stays.get(agent)
+        engine.agent_linked(
+            task.id, agent.session_id, by_hand=stay is None or stay.by_hand
+        )
+
+    board.on_link(linked)
     board.on_unlink(
         lambda task, agent: engine.agent_unlinked(task.id, agent.session_id)
     )

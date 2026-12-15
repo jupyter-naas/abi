@@ -1746,8 +1746,12 @@ class RunService:
             )
         )
 
-    def agent_linked(self, task_id: int, session_id: str) -> None:
-        self._spawn(self._record_link(task_id, session_id))
+    def agent_linked(self, task_id: int, session_id: str, by_hand: bool = True) -> None:
+        """An agent linked to the task. One the work service linked (not `by_hand`) is a session it started, and its run
+        records it already: that run may even have ended by now (the task left its column as the agent started), and
+        a run of a session linked by hand made from it would keep the next column's agents from starting."""
+        if by_hand:
+            self._spawn(self._record_link(task_id, session_id))
 
     def agent_unlinked(self, task_id: int, session_id: str) -> None:
         self._spawn(self._forget_link(task_id, session_id))
