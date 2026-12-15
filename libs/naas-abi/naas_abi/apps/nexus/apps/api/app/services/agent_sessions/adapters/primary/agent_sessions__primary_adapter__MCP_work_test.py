@@ -2,8 +2,9 @@
 middleware and credentials, the engine's IAM, the core ``agent_session`` service
 with the fake ACP agent and session keys, the core ``work`` service serving
 (coordinators, threads and Masters composed for ``org-1``), a bus in this process
-between them, and the route served by ``uvicorn``. On SQLite, and PostgreSQL with
-``DOCUMENT_TEST_POSTGRES_DSN``.
+between them, a notification service as the people's inbox (the agent sessions'
+items and the work service's), and the route served by ``uvicorn``. On SQLite, and
+PostgreSQL with ``DOCUMENT_TEST_POSTGRES_DSN``.
 
 The coordinators start the profile ``coordinator`` (tools ``coordinator`` and
 ``ask``), the Masters ``master``, and the runs ``run`` (which names the group
@@ -81,14 +82,25 @@ from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreDocumen
 from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
     FakeClock,
     OfferCheckStaticAdapter,
-    WaitNotifierNoopAdapter,
 )
-from naas_abi_core.services.agent_session.AgentSessionPorts import EventKind, TurnRunningError
+from naas_abi_core.services.agent_session.adapters.secondary.WaitNotifierNotificationAdapter import (  # noqa: E501
+    WaitNotifierNotificationAdapter,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    Answer,
+    EventKind,
+    TurnRunningError,
+)
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.AgentSessionService import AgentSessionService
 from naas_abi_core.services.agent_session.McpKeyPorts import ASK, COORDINATOR, MASTER
 from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
 from naas_abi_core.services.document.DocumentService import DocumentService
+from naas_abi_core.services.notification.adapters.secondary.NotificationMemoryStore import (  # noqa: E501
+    NotificationMemoryStore,
+)
+from naas_abi_core.services.notification.NotificationPorts import NEEDS_YOU, Notification, OpenGate
+from naas_abi_core.services.notification.NotificationService import NotificationService
 from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecondaryAdapterFS import (  # noqa: E501
     ObjectStorageSecondaryAdapterFS,
 )
@@ -140,20 +152,27 @@ class LocalBus:
 
 
 def _profiles() -> ProfileCatalog:
-    """``run`` on the fake agent; ``coordinator`` and ``master`` on the same agent,
-    which acts only on ``meta`` (it echoes the briefs and the wakes, so a test's
-    calls are the only ones) and gives ABI's tools no permission request."""
+    """``run`` on the fake agent, which acts only on ``permission`` (its brief also
+    says "ask": one request per turn); ``coordinator`` and ``master`` on the same
+    agent, which acts only on ``meta`` (it echoes the briefs and the wakes, so a
+    test's calls are the only ones) and gives ABI's tools no permission request."""
     program = replace(FAKE_PROGRAM, tools_meta=ALLOW_ABI)
     work_agent = replace(
         program, id="fake-work", name="Fake work agent", env={"FAKE_ACP_WORDS": "meta"}
     )
+    run_agent = replace(
+        program, id="fake-run", name="Fake run agent", env={"FAKE_ACP_WORDS": "permission"}
+    )
     on_work_agent = replace(FAKE_SPEC, program="fake-work")
     return ProfileCatalog(
-        programs=[program, work_agent],
+        programs=[program, work_agent, run_agent],
         builtins=[
             ("coordinator", replace(on_work_agent, name="Coordinator", tools=(COORDINATOR, ASK))),
             ("master", replace(on_work_agent, name="Master", tools=(MASTER, ASK))),
-            ("run", replace(FAKE_SPEC, name="Run", tools=(COORDINATOR, ASK))),
+            (
+                "run",
+                replace(FAKE_SPEC, program="fake-run", name="Run", tools=(COORDINATOR, ASK)),
+            ),
         ],
         store=ProfileStoreDocumentAdapter(),
     )
@@ -167,6 +186,7 @@ class World:
     served: Served
     delivery: CredentialDeliveryInMemoryAdapter
     history: InMemoryHistory
+    notifications: NotificationService
 
     @property
     def mcp_url(self) -> str:
@@ -244,6 +264,12 @@ class World:
     def state(self, session_id: str) -> str:
         return self.agent.store.get_session(session_id).state.value
 
+    def items(self, name: str, bucket: str = "needs_you") -> list[Notification]:
+        """``name``'s open items (``needs_you``), or every item they had (``recent``)."""
+        return self.notifications._store.list_items(
+            self.user_id(name), bucket, newest_first=False, limit=100, cursor=None
+        ).items
+
 
 async def _call(url: str, value: str, tool: str, arguments: dict[str, Any]) -> Any:
     transport = StreamableHttpTransport(url, headers={"Authorization": f"Bearer {value}"})
@@ -304,14 +330,16 @@ def world(request: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iter
         previous = credentials.configure_iam(lambda: nexus.iam)
         bus = LocalBus()
         delivery = CredentialDeliveryInMemoryAdapter()
+        notifications = NotificationService(NotificationMemoryStore(), gate=OpenGate())
+        profiles = _profiles()
         agent = AgentSessionService(
             store=SessionStoreDocumentAdapter(),
             transport=AgentTransportInMemoryAdapter(
                 state_root=str(tmp_path / "agents"), files_root=str(tmp_path / "files")
             ),
             publisher=LivePublisherBusAdapter(bus),
-            waits=WaitNotifierNoopAdapter(),
-            profiles=_profiles(),
+            waits=WaitNotifierNotificationAdapter(profiles),
+            profiles=profiles,
             settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=600),
             stream_poll_seconds=0.5,
             offers=OfferCheckStaticAdapter(),
@@ -319,8 +347,10 @@ def world(request: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iter
             mcp_keys=McpSessionKeyIAMAdapter(nexus.iam),
             clock=FakeClock(datetime.now(UTC)),
         )
-        agent.set_services(IEngine.Services(iam=nexus.iam, document=root))
-        work, history = _served_work(nexus, root, tmp_path, agent, bus)
+        agent.set_services(
+            IEngine.Services(iam=nexus.iam, document=root, notification=notifications)
+        )
+        work, history = _served_work(nexus, root, tmp_path, agent, bus, notifications)
         served = Served(_app(agent, work))
         agent.mcp_url = agent.runner.mcp_url = served.url + MCP_PATH
         try:
@@ -329,7 +359,7 @@ def world(request: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iter
                 work.host.start()
                 wait_for(lambda: work.host.serving, what="the work lease")
                 try:
-                    yield World(nexus, agent, work, served, delivery, history)
+                    yield World(nexus, agent, work, served, delivery, history, notifications)
                 finally:
                     work.host.stop()
                     agent.stop_runner()
@@ -343,6 +373,7 @@ def _served_work(
     tmp_path: Path,
     agent: AgentSessionService,
     bus: LocalBus,
+    notifications: NotificationService,
 ) -> tuple[WorkService, InMemoryHistory]:
     """The core work service (not started): its runs, coordinators, threads and
     Masters on ``agent``'s sessions."""
@@ -367,7 +398,7 @@ def _served_work(
         master_profile="master",
     )
     holder.append(work)
-    work.set_services(IEngine.Services(iam=nexus.iam))
+    work.set_services(IEngine.Services(iam=nexus.iam, notification=notifications))
     host.bind_organisations(work.organisation_binding(agent, runs))
     AgentSessionRunEvents(bus).follow(host.session_reported)
     return work, history
@@ -505,6 +536,82 @@ def test_a_coordinator_escalates_the_wait_it_holds_over_the_route(world: World):
         a == "agent_tool_called" and attrs.get("tool") == "coordinator_escalate"
         for _, a, attrs in world.history.records
     )
+
+
+@pytest.mark.parametrize("world", ["sqlite", "postgresql"], indirect=True)
+def test_a_wait_its_coordinator_escalates_is_its_persons_one_item(world: World):
+    """Mia's coordinator of the project is on. Her run asks her a permission: the
+    wait goes to her coordinator, which reads it and escalates it over the route.
+    One "Needs you" item opens for her, her answer closes it, and she had no item
+    while her coordinator held the wait."""
+    project = _project(world)
+    _asking(world.work)
+    key = project_key(project.id, world.user_id("mia"))
+    _switch_on(world, key, "mia")
+    with world.as_("mia"):
+        task = world.work.create_task(project.id, NewTask("Fix the login", stage="ready"))
+        world.work.move_task(task.id, "in_progress")
+        run = wait_for(
+            lambda: next((r.session_id for r in world.work.get_task(task.id).runs), None),
+            what="the build's session",
+        )
+    org = world.organisation()
+    session = _coordinator_session(world, key)
+    wait_for(
+        lambda: (
+            org.routing.held().get(key) == 1
+            and any(
+                w.get("task_id") == task.id and w.get("kind") == "blocked"
+                for w in _data(world.call(session, "coordinator_status"))["waits"]
+            )
+        ),
+        what="the open request's wait at the coordinator",
+    )
+    [request] = world.events(run, EventKind.PERMISSION)
+    # The agent sessions asked the work service as the request opened: no item of theirs.
+    wait_for(lambda: world.host._taken.get(run) is True, what="the wait taken")
+    assert world.items("mia") == []
+
+    read = _data(world.call(session, "coordinator_session", task=task.id))
+    assert read["session_id"] == run
+    escalated = _data(
+        world.call(session, "coordinator_escalate", task=task.id, why="It needs Mia.")
+    )
+    assert escalated["waits"] == 1
+    [item] = wait_for(lambda: world.items("mia"), what="Mia's item")
+    assert item.category == NEEDS_YOU and item.source == "engine"
+    assert item.key.startswith("work/org-1/wait/")
+    assert item.title == f"Task {task.id} waits on you"
+    assert "It needs Mia." not in item.title + item.body
+    assert item.link == f"/workspace/{WS}/work/tasks/{task.id}"
+    assert world.items("max") == [] and world.items("ada") == []
+
+    with world.as_("mia"):
+        world.agent.answer(run, request.data["request_id"], Answer(option_id="allow"))
+    wait_for(lambda: not world.items("mia"), what="the item to close")
+    [had] = world.items("mia", "recent")
+    assert had.key == item.key and not had.is_open
+
+
+@pytest.mark.parametrize("world", ["sqlite", "postgresql"], indirect=True)
+def test_a_workspace_admins_coordinator_does_not_list_another_persons_task(world: World):
+    """Ada is the workspace's admin: her coordinator of the project still lists
+    only her own tasks, and is refused on Mia's."""
+    project, _key, _session = _coordinator(world)
+    with world.as_("mia"):
+        task = world.work.create_task(project.id, NewTask("Mia's task", stage="ready"))
+    _, _, hers = _coordinator(world, "ada", project)
+    status = _data(world.call(hers, "coordinator_status"))
+    assert task.id not in {t["id"] for t in status["tasks"]}
+    for tool, arguments in (
+        ("coordinator_show", {"task": task.id}),
+        ("coordinator_session", {"task": task.id}),
+        ("coordinator_note", {"task": task.id, "text": "Mine now."}),
+    ):
+        refused = world.call(hers, tool, **arguments)
+        assert refused.is_error, tool
+    with world.as_("mia"):
+        assert all("Mine now." not in n.body for n in world.work.get_task(task.id).notes)
 
 
 def test_another_persons_coordinator_is_refused_on_a_task_it_does_not_own(world: World):
