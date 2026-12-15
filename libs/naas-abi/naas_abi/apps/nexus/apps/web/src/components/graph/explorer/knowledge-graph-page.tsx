@@ -19,7 +19,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowUpRight, Boxes, Building2, GraphStar, Network, PencilLine, Plus, Rows3, SearchX } from 'lucide-react';
+import { ArrowUpRight, GraphStar, Plus, Rows3, SearchX } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { KpiCard } from '@/components/ui/kpi-card';
@@ -31,7 +31,6 @@ import { SettingsBackButton } from '@/components/settings/settings-ui';
 import { ServerTablePager, type PageSize } from '@/components/settings/users-table/table-pager';
 import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { useGraphRequest } from '@/hooks/use-graph-request';
-import { computedNote } from '@/lib/computed-at';
 import { classDefinitionHref } from '@/lib/graph-instance-browser';
 import {
   explorerQuery,
@@ -45,7 +44,7 @@ import {
 } from '@/lib/graph-explorer';
 import type { ApiDiscoveryInstance } from '../individuals-table';
 import { InstanceInspector } from '../instance-inspector';
-import { GraphsDatabase, THIS_WORKSPACE, formatCount, graphRecords, graphsBadge, type GraphRecord } from './graphs-database';
+import { GraphsDatabase, formatCount, graphRecords, graphsBadge, type GraphRecord } from './graphs-database';
 import { InstancesTable, type InstancesExporter } from './instances-table';
 import '../instance-browser.css';
 import './graph-explorer.css';
@@ -59,28 +58,15 @@ const DESCRIPTION: Record<KnowledgeGraphTarget['scope'], string> = {
 
 const sum = (values: Array<number | null>) => values.reduce<number>((total, value) => total + (value ?? 0), 0);
 
-/** The figures over the graphs the page lists (after the sidebar's filters): how many, their
- *  instances and triples, and, in a workspace, how many it may write (on the platform: how
- *  many workspaces own them). */
-export function graphsKpis(records: GraphRecord[], scope: KnowledgeGraphTarget['scope']) {
-  const roles = new Set(records.map((record) => record.role)).size;
+/** The figures over the graphs the page lists (after the sidebar's filters): how many,
+ *  their triples and individuals, and the distinct classes those individuals use as
+ *  rdf:type, other than owl:NamedIndividual. */
+export function graphsKpis(records: GraphRecord[], classes: number | null | undefined) {
   return {
     graphs: records.length,
-    roles,
-    instances: sum(records.map((record) => record.instances)),
     triples: sum(records.map((record) => record.triples)),
-    fourth:
-      scope === 'workspace'
-        ? {
-            label: 'Writable',
-            value: records.filter((record) => record.access === 'Read and write').length,
-            hint: `${records.filter((record) => record.owner === THIS_WORKSPACE).length.toLocaleString()} owned by this workspace`,
-          }
-        : {
-            label: 'Workspaces',
-            value: new Set(records.map((record) => record.owner).filter(Boolean)).size,
-            hint: 'Owning these graphs',
-          },
+    instances: sum(records.map((record) => record.instances)),
+    classes: classes ?? null,
   };
 }
 
@@ -116,20 +102,7 @@ export function KnowledgeGraphList({
   const records = useMemo(() => graphRecords(overview?.graph_metrics ?? [], target), [overview, target]);
   const labels = new Map((overview?.graphs ?? []).map((g) => [g.uri, g.label]));
   const canCreate = !!onNewGraph && overview?.permissions?.can_create_graph === true;
-  const pending = overview?.pending?.length ?? 0;
-  const computed = pending === 0 && records.length > 0 ? computedNote(overview?.computed_at) : null;
-  const kpis = graphsKpis(records, target.scope);
-  // Under the figures: still counting, else how old the counts are.
-  const countsHint =
-    pending > 0 ? (
-      <span role="status">Counting {pending} of {records.length} graphs…</span>
-    ) : computed ? (
-      <span data-testid="graphs-computed-at" title={overview?.computed_at ?? undefined}>
-        {computed}
-      </span>
-    ) : (
-      'Across the graphs listed'
-    );
+  const kpis = graphsKpis(records, overview?.kpis.classes);
 
   let body: ReactNode;
   if (error)
@@ -203,16 +176,22 @@ export function KnowledgeGraphList({
           <KpiCard
             label="Graphs"
             value={formatCount(kpis.graphs)}
-            icon={GraphStar}
-            hint={`${kpis.roles.toLocaleString()} ${kpis.roles === 1 ? 'role' : 'roles'}`}
+            hint={<span title="How many named graphs this view lists, after the sidebar filters.">Named graphs in this view</span>}
           />
-          <KpiCard label="Instances" value={formatCount(kpis.instances)} icon={Boxes} hint={countsHint} />
-          <KpiCard label="Triples" value={formatCount(kpis.triples)} icon={Network} hint="Statements stored" />
           <KpiCard
-            label={kpis.fourth.label}
-            value={formatCount(kpis.fourth.value)}
-            icon={target.scope === 'workspace' ? PencilLine : Building2}
-            hint={kpis.fourth.hint}
+            label="Triples"
+            value={formatCount(kpis.triples)}
+            hint={<span title="Triples stored in the listed graphs, added together.">Statements stored in them</span>}
+          />
+          <KpiCard
+            label="Individuals"
+            value={formatCount(kpis.instances)}
+            hint={<span title="Resources that have an rdf:type, added across the listed graphs. One resource in two graphs counts twice.">Resources with an rdf:type</span>}
+          />
+          <KpiCard
+            label="Classes"
+            value={formatCount(kpis.classes)}
+            hint={<span title="Distinct classes used as rdf:type, excluding owl:NamedIndividual. A class shared by several graphs counts once.">Types other than NamedIndividual</span>}
           />
         </div>
       ) : null}

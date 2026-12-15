@@ -48,7 +48,7 @@ const METRICS = [
 ];
 
 const WORKSPACE = graphViews('workspace');
-const view = (type: 'gallery' | 'table' | 'list', patch: Partial<ReturnType<typeof WORKSPACE.createView>> = {}) => ({
+const view = (type: 'gallery' | 'table', patch: Partial<ReturnType<typeof WORKSPACE.createView>> = {}) => ({
   id: 'v',
   ...WORKSPACE.createView(type, type),
   ...patch,
@@ -80,13 +80,14 @@ describe('the graphs database', () => {
     expect(leads.owner).toBe('Demo');
   });
 
-  it('opens on a gallery, then a table with every property, then a board by role', () => {
-    const [gallery, table, board] = WORKSPACE.defaultViews();
-    expect(gallery).toMatchObject({ type: 'gallery', groupBy: null, visible: ['role', 'access', 'instances', 'triples'] });
+  it('opens on a gallery of triples, individuals and classes, then a table', () => {
+    const [gallery, table] = WORKSPACE.defaultViews();
+    expect(WORKSPACE.defaultViews()).toHaveLength(2);
+    expect(gallery).toMatchObject({ type: 'gallery', groupBy: null, visible: ['role', 'access', 'triples', 'instances', 'classes'] });
     expect(table).toMatchObject({ type: 'table', groupBy: null });
-    expect(board).toMatchObject({ type: 'board', groupBy: 'role' });
-    expect(table.visible).toEqual(['role', 'triples', 'instances', 'owner', 'access', 'updated']);
+    expect(table.visible).toEqual(['role', 'triples', 'instances', 'classes', 'owner', 'access', 'updated']);
     expect(graphViews('platform').createView('table', 'Table').visible).not.toContain('access');
+    expect(graphViews('platform').createView('gallery', 'Gallery').visible).not.toContain('access');
   });
 
   it('saves the views per workspace, apart from other databases', () => {

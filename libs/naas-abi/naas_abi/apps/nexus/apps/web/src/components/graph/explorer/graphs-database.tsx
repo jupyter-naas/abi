@@ -2,12 +2,12 @@
 
 /**
  * The named graphs as a database (the Datasets pattern, `components/database-view`):
- * Gallery, Table and Board views, a search, filters, a sort, a grouping and the properties
- * shown, saved per workspace. Gallery and Board show the platform's data cards (`DataCard`,
- * as Vectors and Datasets); the Board's columns are the graphs' roles.
+ * Gallery and Table views, a search, filters, a sort, a grouping and the properties
+ * shown, saved per workspace. Gallery shows the platform's data cards (`DataCard`,
+ * as Vectors and Datasets).
  */
 import { useMemo, useState } from 'react';
-import { Columns3, GraphStar, LayoutGrid, Table2 } from 'lucide-react';
+import { GraphStar, LayoutGrid, Table2 } from 'lucide-react';
 import { DataCard } from '@/components/data-card';
 import { Badge } from '@/components/ui/badge';
 import { createSchema, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
@@ -24,6 +24,8 @@ export interface GraphRecord {
   /** Null while the graph is counted, or when the store could not count it. */
   triples: number | null;
   instances: number | null;
+  /** Distinct rdf:type classes, excluding owl:NamedIndividual. */
+  classes: number | null;
   /** The owner workspace's name ("This workspace" for the caller's), null when placed nowhere. */
   owner: string | null;
   /** What the caller may do with the graph; null on the platform (its administrators read). */
@@ -35,8 +37,8 @@ export interface GraphRecord {
   unavailable: string[];
 }
 
-export type GraphKey = 'name' | 'role' | 'iri' | 'triples' | 'instances' | 'owner' | 'access' | 'updated';
-export type GraphViewType = 'gallery' | 'table' | 'board';
+export type GraphKey = 'name' | 'role' | 'iri' | 'triples' | 'instances' | 'classes' | 'owner' | 'access' | 'updated';
+export type GraphViewType = 'gallery' | 'table';
 
 export const THIS_WORKSPACE = 'This workspace';
 
@@ -55,6 +57,7 @@ export function graphRecords(metrics: ExplorerGraphMetrics[], target: KnowledgeG
       role: graph.role_label || 'unknown',
       triples: graph.pending ? null : graph.triples ?? null,
       instances: graph.pending ? null : graph.instances ?? null,
+      classes: graph.pending ? null : graph.classes ?? null,
       owner,
       access: target.scope === 'platform' ? null : graph.can_write ? 'Read and write' : 'Read only',
       updatedAt: graph.updated_at ?? null,
@@ -84,10 +87,17 @@ const PROPERTIES: PropertyDef<GraphRecord, GraphKey>[] = [
   },
   {
     key: 'instances',
-    label: 'Instances',
+    label: 'Individuals',
     type: 'text',
     values: (r) => (r.instances === null ? [] : [r.instances.toLocaleString()]),
     sortValue: (r) => numberKey(r.instances),
+  },
+  {
+    key: 'classes',
+    label: 'Classes',
+    type: 'text',
+    values: (r) => (r.classes === null ? [] : [r.classes.toLocaleString()]),
+    sortValue: (r) => numberKey(r.classes),
   },
   { key: 'owner', label: 'Owner workspace', type: 'select', values: (r) => one(r.owner) },
   { key: 'access', label: 'Access', type: 'select', values: (r) => one(r.access) },
@@ -102,14 +112,12 @@ const PROPERTIES: PropertyDef<GraphRecord, GraphKey>[] = [
 
 export const GRAPHS_SCHEMA = createSchema<GraphRecord, GraphKey>(PROPERTIES);
 
-const VIEW_TYPE_LABELS: Record<GraphViewType, string> = { gallery: 'Gallery', table: 'Table', board: 'Board' };
+const VIEW_TYPE_LABELS: Record<GraphViewType, string> = { gallery: 'Gallery', table: 'Table' };
 
 const DEFAULT_VISIBLE: Record<GraphViewType, GraphKey[]> = {
-  // A card: the role and access as badges, then the figures (the date stays in the table).
-  gallery: ['role', 'access', 'instances', 'triples'],
-  table: ['role', 'triples', 'instances', 'owner', 'access', 'updated'],
-  // The role is the column.
-  board: ['access', 'instances', 'triples'],
+  // A card: the role and access as badges, then triples, individuals and classes.
+  gallery: ['role', 'access', 'triples', 'instances', 'classes'],
+  table: ['role', 'triples', 'instances', 'classes', 'owner', 'access', 'updated'],
 };
 
 /** The properties a card shows as badges; the others are its facts. */
@@ -120,8 +128,8 @@ export function graphViews(scope: KnowledgeGraphTarget['scope']): DatabaseViewsO
   const visible = (type: GraphViewType) =>
     DEFAULT_VISIBLE[type].filter((key) => scope === 'workspace' || key !== 'access');
   const options: DatabaseViewsOptions<GraphKey, GraphViewType> = {
-    // v2: Board replaced List (#1714): views saved before are not read back.
-    storagePrefix: 'nexus.graph.graphs.views.v2',
+    // v3 drops Board. Views saved before, including a Board, are not read back.
+    storagePrefix: 'nexus.graph.graphs.views.v3',
     viewTypeLabels: VIEW_TYPE_LABELS,
     propertyKeys: PROPERTIES.map((p) => p.key),
     titleKey: 'name',
@@ -131,9 +139,9 @@ export function graphViews(scope: KnowledgeGraphTarget['scope']): DatabaseViewsO
       visible: visible(type),
       filters: [],
       sort: null,
-      groupBy: type === 'board' ? 'role' : null,
+      groupBy: null,
     }),
-    defaultViews: () => (['gallery', 'table', 'board'] as const).map((type) => options.createView(type, VIEW_TYPE_LABELS[type])),
+    defaultViews: () => (['gallery', 'table'] as const).map((type) => options.createView(type, VIEW_TYPE_LABELS[type])),
   };
   return options;
 }
@@ -141,7 +149,6 @@ export function graphViews(scope: KnowledgeGraphTarget['scope']): DatabaseViewsO
 const VIEW_TYPES: ViewTypeDef<GraphViewType>[] = [
   { type: 'gallery', label: VIEW_TYPE_LABELS.gallery, icon: LayoutGrid },
   { type: 'table', label: VIEW_TYPE_LABELS.table, icon: Table2 },
-  { type: 'board', label: VIEW_TYPE_LABELS.board, icon: Columns3 },
 ];
 
 /** The rows a view shows: its filters, the search, its sort, then its grouping. */
@@ -157,7 +164,7 @@ function PropertyText({ record, propertyKey }: { record: GraphRecord; propertyKe
 
 /** A card's figure: "Counting…" while the graph is counted. */
 function figure(record: GraphRecord, key: GraphKey) {
-  if (record.pending && (key === 'instances' || key === 'triples')) return <span className="text-muted-foreground">Counting…</span>;
+  if (record.pending && (key === 'instances' || key === 'triples' || key === 'classes')) return <span className="text-muted-foreground">Counting…</span>;
   return <PropertyText record={record} propertyKey={key} />;
 }
 
@@ -250,8 +257,6 @@ export function GraphsDatabase({
         count={count}
         countLabel={graphsBadge}
         defaultFilterProperty="role"
-        groupedTypes={['board']}
-        defaultGroupBy="role"
         iconOnly
         singleRow
         flush

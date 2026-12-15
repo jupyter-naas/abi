@@ -198,6 +198,26 @@
 .knowledge-graph-kpis > * {
   min-width: 0;
 }
+.knowledge-graph-page .data-card-icon {
+  color: var(--workspace-accent, var(--color-primary));
+  background-color: color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 10%, transparent);
+}
+.knowledge-graph-page .data-card:hover {
+  border-color: color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 55%, transparent);
+}
+.knowledge-graph-page .data-card:focus-visible {
+  outline: 2px solid var(--workspace-accent, var(--color-primary));
+  outline-offset: 1px;
+}
+.knowledge-graph-page .data-card-selected {
+  border-color: var(--workspace-accent, var(--color-primary));
+  box-shadow: 0 0 0 1px var(--workspace-accent, var(--color-primary));
+}
+.knowledge-graph-kpis .kpi-card-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .knowledge-graph-filtered strong {
   font-weight: 600;
   color: var(--foreground-hex);
