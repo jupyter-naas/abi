@@ -248,7 +248,7 @@ export function TaskChanges({ panel }: { panel: PanelState }) {
             ) : (
               <ol className="work-changes-files" aria-label="Changed files">
                 {shown.files.map((file, index) => (
-                  <li key={file.path} data-testid="work-changes-file">
+                  <li key={`${index}:${file.path}`} data-testid="work-changes-file">
                     <button
                       type="button"
                       className="work-changes-file-link"
@@ -275,7 +275,7 @@ export function TaskChanges({ panel }: { panel: PanelState }) {
             )}
             {parsed.map(({ file, hunks }, index) => (
               <DiffFile
-                key={file.path}
+                key={`${index}:${file.path}`}
                 file={file}
                 index={index}
                 hunks={hunks}

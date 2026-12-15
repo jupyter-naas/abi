@@ -679,6 +679,11 @@
 
 .work-diff {
   overflow-x: auto;
+}
+
+/* Code in the code font; the comments under it in the panel's own. */
+.work-diff-row,
+.work-diff-hunk {
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 12px;
   line-height: 1.5;
@@ -754,7 +759,6 @@
 
 .work-diff-inline {
   padding: var(--space-2) var(--space-3);
-  font-family: var(--font-sans, inherit);
   font-size: var(--font-size-sm);
   border-top: 1px solid var(--border-hex);
   border-bottom: 1px solid var(--border-hex);
