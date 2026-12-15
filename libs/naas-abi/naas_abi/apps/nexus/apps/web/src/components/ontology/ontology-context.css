@@ -1,7 +1,16 @@
 .ontology-context-note { color:var(--muted-foreground-hex); font-size:12px; line-height:1.6; }
-.ontology-context-network { margin-top:16px; }
-.ontology-context-network h2 { margin:0 0 12px; font-size:14px; font-weight:500; }
-.ontology-context-network .graph-detail-network { margin-top:0; }
+.ontology-context-network { margin-top:16px; border:1px solid var(--border-hex); border-radius:var(--org-border-radius,6px); overflow:hidden; background:var(--background-hex); }
+.ontology-context-network-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 16px; border-bottom:1px solid var(--border-hex); }
+.ontology-context-network-head h2 { margin:0; font-size:14px; font-weight:500; }
+.ontology-context-network-head h2 span { margin-left:8px; color:var(--muted-foreground-hex); font-size:12px; font-weight:400; }
+.ontology-context-network-stage { display:flex; height:420px; min-width:0; }
+.ontology-context-network-canvas { position:relative; display:flex; flex:1; min-width:0; min-height:0; background:#fff; }
+.ontology-context-network-canvas .ontology-file-flow { min-height:0; height:100%; }
+.ontology-context-network > .ontology-context-note { margin:10px 16px; }
+@media(max-width:900px) {
+  .ontology-context-network-stage { flex-direction:column; height:auto; }
+  .ontology-context-network-canvas { height:320px; }
+}
 .ontology-context-link, .ontology-context-usage-group button { color:var(--workspace-accent, var(--color-primary)); font-size:12px; }
 .ontology-context-link:hover, .ontology-context-usage-group button:hover { text-decoration:underline; }
 .ontology-context-used { margin-top:16px; border:1px solid var(--border-hex); border-radius:var(--org-border-radius,6px); overflow:hidden; }

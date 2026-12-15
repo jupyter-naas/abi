@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useMemo } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   Controls,
@@ -11,6 +11,7 @@ import {
   type Edge,
   type Node,
   type NodeProps,
+  type ReactFlowInstance,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { BFO_BUCKET_BY_TYPE } from '@/lib/bfo-buckets';
@@ -21,7 +22,7 @@ import { bucketKey, edgeSides } from '@/components/graph/bfo-edge-rules';
 const NODE_W = 168;
 const NODE_H = 40;
 
-type ClassData = { label: string; color: string; border: string; selected: boolean };
+type ClassData = { label: string; color: string; border: string; selected: boolean; dimmed: boolean };
 type ZoneData = { title: string; border: string; fill: string };
 
 const HANDLES: Array<[string, Position]> = [
@@ -34,7 +35,7 @@ const HANDLES: Array<[string, Position]> = [
 const ClassNode = memo(function ClassNode({ data }: NodeProps<Node<ClassData>>) {
   return (
     <div
-      className={['ontology-file-flow-node', data.selected && 'is-selected'].filter(Boolean).join(' ')}
+      className={['ontology-file-flow-node', data.selected && 'is-selected', data.dimmed && 'is-dimmed'].filter(Boolean).join(' ')}
       style={{ borderColor: data.selected ? undefined : data.border }}
       title={data.label}
     >
@@ -77,18 +78,31 @@ function linkHandles(from: { x: number; y: number }, to: { x: number; y: number 
   return dy >= 0 ? ['s', 'n'] : ['n', 's'];
 }
 
+/** The selected class and every class a drawn restriction joins to it. */
+export function relatedNodeIds(id: string, edges: GraphEdge[]): string[] {
+  const ids = new Set<string>([id]);
+  for (const edge of edges) {
+    if (edge.source === id) ids.add(edge.target);
+    if (edge.target === id) ids.add(edge.source);
+  }
+  return [...ids];
+}
+
 /** One ontology's classes and restrictions, laid out in the BFO buckets, on React Flow. */
 export function OntologyFileNetworkFlow({
   nodes: graphNodes,
   edges: graphEdges,
   zones,
   selectedNodeId,
+  focusRequestKey = 0,
   onSelect,
 }: {
   nodes: GraphNode[];
   edges: GraphEdge[];
   zones: boolean;
   selectedNodeId: string | null;
+  /** Bumped to center the selection again without changing it. */
+  focusRequestKey?: number;
   onSelect: (nodeId: string | null) => void;
 }) {
   const placed = useMemo(() => {
@@ -115,6 +129,11 @@ export function OntologyFileNetworkFlow({
     return layout;
   }, [graphNodes, graphEdges]);
 
+  const focused = useMemo(
+    () => (selectedNodeId ? new Set(relatedNodeIds(selectedNodeId, graphEdges)) : null),
+    [selectedNodeId, graphEdges],
+  );
+
   const { nodes, edges } = useMemo(() => {
     const flowNodes: Node[] = [];
     if (zones) {
@@ -127,6 +146,8 @@ export function OntologyFileNetworkFlow({
       const at = placed.positions.get(graphNode.id);
       if (!at) continue;
       const bucket = BFO_BUCKET_BY_TYPE[graphNode.type];
+      const selected = graphNode.id === selectedNodeId;
+      const linked = focused?.has(graphNode.id) ?? false;
       flowNodes.push({
         id: graphNode.id,
         type: 'ontologyClass',
@@ -135,11 +156,13 @@ export function OntologyFileNetworkFlow({
         height: NODE_H,
         draggable: false,
         selectable: false,
+        zIndex: selected ? 3 : linked ? 2 : 0,
         data: {
           label: graphNode.label,
           color: bucket?.color || '#9ca3af',
           border: bucket?.border || '#6b7280',
-          selected: graphNode.id === selectedNodeId,
+          selected,
+          dimmed: focused != null && !linked,
         } satisfies ClassData,
       });
     }
@@ -148,6 +171,8 @@ export function OntologyFileNetworkFlow({
       const to = placed.positions.get(edge.target);
       if (!from || !to || edge.source === edge.target) return [];
       const [sourceSide, targetSide] = linkHandles(from, to);
+      const related = selectedNodeId != null && (edge.source === selectedNodeId || edge.target === selectedNodeId);
+      const dimmed = selectedNodeId != null && !related;
       return [{
         id: edge.id,
         source: edge.source,
@@ -155,11 +180,36 @@ export function OntologyFileNetworkFlow({
         sourceHandle: `${sourceSide}-out`,
         targetHandle: `${targetSide}-in`,
         type: 'smoothstep',
-        label: edge.label,
+        label: dimmed ? undefined : edge.label,
+        zIndex: related ? 2 : 0,
+        style: {
+          stroke: related ? 'var(--workspace-accent, var(--color-primary))' : undefined,
+          strokeWidth: related ? 1.75 : 1,
+          opacity: dimmed ? 0.12 : 1,
+        },
+        labelStyle: { fill: 'var(--foreground-hex)', fontSize: 11 },
+        labelBgStyle: { fill: '#fff', fillOpacity: 0.92 },
+        labelBgPadding: [4, 2] as [number, number],
       }];
     });
     return { nodes: flowNodes, edges: flowEdges };
-  }, [graphNodes, graphEdges, placed, selectedNodeId, zones]);
+  }, [graphNodes, graphEdges, placed, selectedNodeId, focused, zones]);
+
+  const instance = useRef<ReactFlowInstance | null>(null);
+  const edgesRef = useRef(graphEdges);
+  edgesRef.current = graphEdges;
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const flow = instance.current;
+    if (!ready || !flow || !selectedNodeId) return;
+    const ids = relatedNodeIds(selectedNodeId, edgesRef.current);
+    void flow.fitView({
+      nodes: ids.map((id) => ({ id })),
+      padding: 0.28,
+      duration: 280,
+      maxZoom: 1.2,
+    });
+  }, [ready, selectedNodeId, focusRequestKey]);
 
   return (
     <div className="ontology-file-flow" aria-label="Ontology network">
@@ -172,7 +222,11 @@ export function OntologyFileNetworkFlow({
         nodesDraggable={false}
         nodesConnectable={false}
         elementsSelectable={false}
-        onInit={(instance) => { void instance.fitView({ padding: 0.12 }); }}
+        onInit={(flow) => {
+          instance.current = flow;
+          setReady(true);
+          if (!selectedNodeId) void flow.fitView({ padding: 0.12 });
+        }}
         panOnScroll
         zoomOnScroll
         minZoom={0.08}

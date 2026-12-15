@@ -10,9 +10,30 @@
   margin-bottom: 0;
 }
 
+.ontology-term-avatar .ontology-icon-control {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+}
+
+.ontology-term-avatar .ontology-icon-trigger-hint {
+  display: none;
+}
+
+.ontology-term-avatar .ontology-topic-icon {
+  --ontology-topic-size: 36px;
+}
+
 .ontology-term-field-value {
   overflow-wrap: anywhere;
   color: var(--foreground-hex);
+}
+
+.ontology-term-field-area {
+  resize: none;
+  min-height: 4.5rem;
 }
 
 .ontology-term-table th {

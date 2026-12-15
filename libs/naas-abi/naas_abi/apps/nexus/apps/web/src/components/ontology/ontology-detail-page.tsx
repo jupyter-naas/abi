@@ -11,7 +11,6 @@ import { KpiCard } from '@/components/ui/kpi-card';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
 import {
   dashboardKindRoute,
-  dashboardOntologies,
   dashboardRoute,
   isPseudoKind,
   type DashboardTile,
@@ -19,8 +18,6 @@ import {
 } from '@/lib/ontology-dashboard';
 import { dictionaryFilters, termRoute } from '@/lib/ontology-navigation';
 import { termKey } from '@/lib/ontology-context';
-import { buildTermGraph } from '@/lib/ontology-term-graph';
-import { inspectorTerm } from '@/lib/ontology-node-inspector';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
 import {
   ontologyDetailTab,
@@ -35,10 +32,10 @@ import {
 } from '@/lib/ontology-page';
 import { isCreatedOntology } from '@/lib/ontology-create';
 import { CreatedOntologyActions } from './created-ontology-actions';
+import { OntologyDetails } from './ontology-details';
 import { OntologyHierarchyQuality } from './ontology-hierarchy-quality';
 import { OntologyIconPicker } from './ontology-icon-picker';
 import { OntologyMetadataCoverage } from './ontology-metadata-coverage';
-import { OntologyNodeInspector } from './ontology-node-inspector';
 import { OntologyTermsDatabase } from './ontology-terms-database';
 import '@/components/access/policies/policies.css';
 import './ontology-dashboard.css';
@@ -138,10 +135,10 @@ export function OntologyDetailPage({
     : openKey && openKey !== dismissed && tile && terms.some((term) => termKey(term) === openKey)
       ? { path: tile.path, root: openKey, node: openKey }
       : null;
-  const root = current ? terms.find((term) => termKey(term) === current.root) : undefined;
-  const graph = useMemo(() => (root ? buildTermGraph(root, terms) : null), [root, terms]);
-  const node = graph?.nodes.find((item) => item.id === current?.node);
-  const inspected = node ? inspectorTerm(node, terms) : undefined;
+  const selectNode = (id: string | null) => {
+    if (!id) { setSelection(null); setDismissed(openKey); return; }
+    setSelection(terms.some((term) => termKey(term) === id) ? { path: tile?.path || '', root: id, node: id } : null);
+  };
 
   if (!tile || !kpis) {
     return (
@@ -225,7 +222,9 @@ export function OntologyDetailPage({
           restrictions: kpis.restrictions,
           terms,
           selectedNodeId: current?.node ?? null,
-          onSelect: (id) => setSelection(id && terms.some((term) => termKey(term) === id) ? { path: tile.path, root: id, node: id } : null),
+          onSelect: selectNode,
+          onOpenTerm: (term) => openTerm(term),
+          onExploreTerm: (term) => openTerm(term, true),
         } : undefined}
         emptyLabel={
           typed.kind === 'restriction'
@@ -238,33 +237,7 @@ export function OntologyDetailPage({
       />
     );
   } else {
-    const declaration = dashboardOntologies(ontologies, [tile.path])[0];
-    const facts: Array<[string, string]> = [
-      ['IRI', declaration?.id || meta?.iri || ''],
-      isCreatedOntology(meta)
-        ? ['File', `None: a named graph (${tile.path.split('/').pop()}.ttl to download)`]
-        : ['File', tile.path.split('/').pop() || tile.path],
-      ['Module', tile.moduleName],
-      ['Source', record?.source || 'Module'],
-      ['Description', tile.description || ''],
-      ['Imports', (meta?.imports || []).join('\n')],
-      ['License', meta?.license || ''],
-      ['Contributors', (meta?.contributors || []).join(', ')],
-      ['Date', meta?.date || ''],
-    ];
-    panel = (
-      <div className="ontology-page-panel">
-        <dl className="ontology-page-facts" aria-label="Ontology details">
-          {facts.map(([label, value]) => (
-            <div key={label} className="contents">
-              <dt>{label}</dt>
-              <dd className={value ? 'whitespace-pre-line' : 'text-muted-foreground'}>{value || '—'}</dd>
-            </div>
-          ))}
-        </dl>
-        <p className="ontology-page-section-note">Open a term in Terms to read its dictionary entry here.</p>
-      </div>
-    );
+    panel = <OntologyDetails tile={tile} record={record} meta={meta} ontologies={ontologies} />;
   }
 
   return (
@@ -273,19 +246,6 @@ export function OntologyDetailPage({
       <main className="ontology-page-body ontology-page-body--detail" aria-label={`Ontology ${tile.name}`}>
         {panel}
       </main>
-      {tab === 'types' && node && graph && (
-        <OntologyNodeInspector
-          node={node}
-          nodes={graph.nodes}
-          edges={graph.edges}
-          terms={terms}
-          onClose={() => { setSelection(null); setDismissed(openKey); }}
-          onSelect={(id) => setSelection((prev) => (prev ? { ...prev, node: id } : current ? { ...current, node: id } : null))}
-          onOpenFullPage={(term) => openTerm(term)}
-          onExplore={inspected ? () => openTerm(inspected, true) : undefined}
-          exploreLabel="Explore network"
-        />
-      )}
     </div>
   );
 }

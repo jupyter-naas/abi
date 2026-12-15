@@ -11,6 +11,7 @@ import { isMaterialIconValue, uploadObjectImage } from '@/lib/image-square';
 import { instanceImageValue } from '@/lib/instance-image';
 import { iconTarget, iconTargetKey } from '@/lib/ontology-icon-library';
 import '@/components/ontology/ontology-detail.css';
+import { OntologyTermNetworkBlock } from '@/components/ontology/ontology-term-network-block';
 import { OntologyUsedIn } from '@/components/ontology/ontology-used-in';
 import { classProperties, classRestrictions } from '@/lib/ontology-class-properties';
 import { referencedClasses } from '@/lib/ontology-bfo-groups';
@@ -36,6 +37,26 @@ function profileField(id: string, label: string, children: ReactNode, fullWidth 
     <div className={cn('account-profile-field', fullWidth && 'access-policy-description-field')}>
       <span className="account-profile-field-label" id={`${id}-label`}>{label}</span>
       <div className="ontology-term-field-value text-sm leading-6" id={id} aria-labelledby={`${id}-label`}>{children}</div>
+    </div>
+  );
+}
+
+/** A text field shown as on the profile form, not editable yet. */
+function readOnlyText(id: string, label: string, value: string, multiline = false) {
+  const shared = {
+    id,
+    value,
+    readOnly: true,
+    'aria-readonly': true as const,
+    placeholder: 'Not specified',
+    className: 'account-profile-field-input account-profile-field-input-readonly',
+  };
+  return (
+    <div className={cn('account-profile-field', multiline && 'access-policy-description-field')}>
+      <label className="account-profile-field-label" htmlFor={id}>{label}</label>
+      {multiline
+        ? <textarea {...shared} rows={3} className={cn(shared.className, 'ontology-term-field-area')} />
+        : <input type="text" {...shared} />}
     </div>
   );
 }
@@ -121,7 +142,6 @@ export function OntologyDictionaryEntry({
   const parentLabel = term.type === 'entity' ? 'Subclass of' : term.type === 'individual' ? 'Instance of' : 'Subproperty of';
   const renderLinks = (links: Array<{id: string; name: string}> | undefined, kind?: DictionaryTerm['type']) => links?.length
     ? <div className="flex flex-wrap gap-x-3 gap-y-1">{links.map(link => <span key={link.id}>{linkedTerm(link.id, link.name, kind)}</span>)}</div> : missing;
-  const renderValues = (values?: string[]) => values?.length ? values.map(value => <p key={value}>{value}</p>) : missing;
   const kindLabel = termType === 'ontology' ? dictionaryKindLabel('ontology') : dictionaryKindLabel(term.type);
   const viewKey = params?.get('view') || 'classes';
   const backLabel = termTabs.find(([id]) => id === viewKey)?.[1] ?? 'Dictionary';
@@ -191,26 +211,23 @@ export function OntologyDictionaryEntry({
             <div className="account-profile-form-grid">
               {bfoField}
               {termType !== 'ontology' && profileField('term-parent', parentLabel, renderLinks(term.parents, term.type === 'individual' ? 'entity' : term.type))}
-              {profileField('term-definition', 'Definition', (
-                <>
-                  {term.description || missing}
-                  {new Set(term.definitions?.map(def => def.value)).size > 1 && (
-                    <details className="mt-2">
-                      <summary className="cursor-pointer text-xs text-muted-foreground">Definitions across source files</summary>
-                      <ul className="mt-2 space-y-3">{term.definitions?.map((def, i) => <li key={i}><p>{def.value}</p><p className="text-xs text-muted-foreground">{def.source_path.split('/').pop()}</p></li>)}</ul>
-                    </details>
-                  )}
-                </>
-              ), true)}
-              {profileField('term-examples', 'Examples', <div className="space-y-2">{renderValues(term.examples)}</div>)}
-              {profileField('term-aliases', 'Aliases', renderValues(term.aliases))}
-              {profileField('term-contact', 'Point of contact', renderValues(term.contacts))}
-              {profileField('term-contributors', 'Contributors', renderValues(term.contributors))}
+              {readOnlyText('term-definition', 'Definition', term.description || '', true)}
+              {new Set(term.definitions?.map(def => def.value)).size > 1 && (
+                <details className="access-policy-description-field">
+                  <summary className="cursor-pointer text-xs text-muted-foreground">Definitions across source files</summary>
+                  <ul className="mt-2 space-y-3">{term.definitions?.map((def, i) => <li key={i}><p>{def.value}</p><p className="text-xs text-muted-foreground">{def.source_path.split('/').pop()}</p></li>)}</ul>
+                </details>
+              )}
+              {readOnlyText('term-examples', 'Examples', (term.examples || []).join(', '))}
+              {readOnlyText('term-aliases', 'Aliases', (term.aliases || []).join(', '))}
+              {readOnlyText('term-modified-by', 'Last Modified by', '')}
+              {readOnlyText('term-modified-at', 'Last Modified At', '')}
               {([['Domain', term.domain], ['Range', term.range], ['Inverse', term.inverse]] as const).map(([label, links]) => links?.length
                 ? profileField(`term-${label.toLowerCase()}`, label, renderLinks(links, label === 'Inverse' ? 'relationship' : undefined))
                 : null)}
             </div>
           </Card>
+          <OntologyTermNetworkBlock key={`${term.type}:${term.id}`} term={term} terms={terms} basePath={context?.basePath} />
           {term.type === 'entity' && ([['relationship', 'Object Properties'], ['attribute', 'Data Properties']] as const).map(([kind, title]) => {
             const rows = properties.filter(({ property }) => property.type === kind);
             return (

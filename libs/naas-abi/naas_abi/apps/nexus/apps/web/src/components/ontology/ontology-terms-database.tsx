@@ -85,6 +85,8 @@ export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, 
     terms: DictionaryTerm[];
     selectedNodeId: string | null;
     onSelect: (nodeId: string | null) => void;
+    onOpenTerm: (term: DictionaryTerm) => void;
+    onExploreTerm: (term: DictionaryTerm) => void;
   };
 }) {
   const api = useDatabaseViews(workspaceId, termViewsFor(kind));
@@ -147,6 +149,8 @@ export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, 
         zones={zones}
         selectedNodeId={graph.selectedNodeId}
         onSelect={graph.onSelect}
+        onOpenTerm={graph.onOpenTerm}
+        onExploreTerm={graph.onExploreTerm}
       />
     ) : view.type === 'network' ? <p className="ontology-dashboard-empty">No classes to draw.</p> : null}
     {view.type !== 'network' && (api.hydrated || !workspaceId ? count === 0
