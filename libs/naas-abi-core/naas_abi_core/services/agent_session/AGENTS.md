@@ -2411,7 +2411,8 @@ an `error` event with the rule's code):
   or over NATS (`api`'s delegation, `abi:delegated:agent`). A coordinator, a
   schedule, Master, the work service, the engine, a module's delegation, a
   personal API key, a coding agent's key and a token narrowed to a scope (an
-  agent's session key) are not (`login_not_in_person`). Limit: Nexus puts a
+  agent's session key) are not (`login_not_in_person`); a work agent for its
+  person has a rule of its own (below). Limit: Nexus puts a
   key's audience on the request's `CallContext`, but `api`'s delegation over
   NATS does not carry it. On an engine that Nexus calls over NATS, a request
   made with a personal API key or a coding key thus counts as in person. With
@@ -2426,6 +2427,20 @@ an `error` event with the rule's code):
   organisation that turns the feature off stops its members' logins in each
   of its workspaces, even one whose own offer still names it;
 * the login is `ok` and has room (`usage_limit`, `login_not_usable`).
+
+**A work agent: its person's own login.** A coordinator, a thread's agent or
+a Master starts for its person through its own account, which acts on behalf
+of that person (`iam.agent_accounts`, `on_behalf_of`; `SessionCredentials`
+gets `agent_account`). It is not in person, but it runs on that person's own
+login all the same, and **never on the organisation's key**: so each person's
+use of the model shows on their own key. The session's own login while it has
+room, else the first login of the person's order with room (`organisation` in
+the order is passed over); a session recorded on the organisation's key moves
+to a login at its next start. With none that can run it (no login, none with
+room, logins not offered in the workspace, a delivery that gives no login), the
+start is refused with the reason (`AGENTS_LOGIN`; `no_credential`,
+`usage_limit` or `login_not_offered`). The runner's own moves (`moving`) keep
+to the person's logins as for any session.
 
 **In the sandbox.** The OpenShell delivery (`takes_logins`) grants the
 login with `coding_environment.grant_login` as the provider type of the

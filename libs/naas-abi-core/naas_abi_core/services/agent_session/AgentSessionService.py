@@ -606,6 +606,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 and getattr(self.credentials, "takes_logins", False)
             ),
             clock=self.clock,
+            agent_account=self._is_agent_account,
         )
         self.runner.session_credentials = self.session_credentials
         self.logins.on_token_end = self.runner.stop_on_login

@@ -21,6 +21,14 @@ own, in person (``in_person``); the session's workspace offers
 that kind of login; the engine's ``CredentialDelivery`` gives logins
 (``takes_logins``). Any other session runs on the organisation's key.
 
+**A work agent's session.** A coordinator, a thread's agent or a Master
+starts for its person, through its own account acting on behalf of that
+person (``agent_account``, ``on_behalf_of``): it runs on that person's own
+login, never on the organisation's key, so each person's use of the model
+shows on their own key. With no login of the person that can run it (none,
+none with room, logins not offered, an engine that gives no login), its start
+is refused, saying why (``AGENTS_LOGIN``).
+
 This module imports no adapter.
 """
 
@@ -29,6 +37,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from naas_abi_core.engine.call_context import CallContext
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
@@ -64,6 +73,11 @@ NEXUS_DELEGATION = "abi:delegated:agent"
 MAX_CREDENTIAL = 128
 
 NOT_OFFERED = "Your own logins are not offered in this workspace"
+# Why a work agent (a coordinator, a thread's agent, a Master) did not start.
+AGENTS_LOGIN = (
+    "A coordinator or a Master runs on its person's own login, never on the "
+    "organisation's key, and no login of yours can run it."
+)
 NO_ORGANISATION_KEY = (
     "This profile has no organisation key: choose one of your own logins"
 )
@@ -140,14 +154,32 @@ class SessionCredentials:
         logins_offered: Callable[[str | None], bool],
         takes_logins: Callable[[], bool],
         clock: Clock,
+        agent_account: Callable[[Any], bool] = lambda principal: False,
     ) -> None:
         """``logins_offered(container)``: whether the workspace of the
         container offers ``agent_session_logins``; ``takes_logins()``: whether
-        the engine's credential delivery gives an agent a login."""
+        the engine's credential delivery gives an agent a login;
+        ``agent_account(principal)``: whether the call's principal is a work
+        agent's account (``iam.agent_accounts``)."""
         self.logins = logins
         self._offered = logins_offered
         self._takes_logins = takes_logins
+        self._agent_account = agent_account
         self.clock = clock
+
+    def _agents_owner(self, context: CallContext, owner: str) -> bool:
+        """Whether the call is a work agent's (a coordinator, a thread's agent,
+        a Master) for the session's owner: its account, acting on behalf of
+        that person, from their consent. Such an agent runs on its person's own
+        login, never on the organisation's key, so each person's use shows on
+        their own key."""
+        person = context.on_behalf_of
+        return (
+            person is not None
+            and bool(owner)
+            and person.id == owner
+            and self._agent_account(context.principal)
+        )
 
     def offered(self, container: str | None) -> bool:
         """Whether the workspace of ``container`` offers own logins."""
@@ -230,14 +262,18 @@ class SessionCredentials:
         the owner's own logins, in their order, never the organisation's key;
         the offer and the engine's delivery are checked again. The call is
         not asked to be in person: the runner moves only a session that ran
-        on its owner's login, which its owner started or resumed in person,
-        and nothing outside the runner sets ``moving``."""
+        on its owner's login, which its owner started or resumed in person (or
+        a work agent of theirs, for them), and nothing outside the runner sets
+        ``moving``. A work agent's start for its person: that person's own
+        login, never the organisation's key (``_agents_login``)."""
         if session.machine_id:
             return None
         kinds = login_kinds(profile)
         if not kinds:
             return ORGANISATION_KEY  # its program takes no login
         org = organisation_key(profile)
+        if not moving and self._agents_owner(context, session.owner):
+            return self._agents_login(session, kinds, choice)
         refusal = self._login_refusal(session, context, moving=moving)
         if moving:
             if refusal is not None:
@@ -292,6 +328,60 @@ class SessionCredentials:
                 "no_credential", "This engine runs no session on a person's own login"
             )
         return None
+
+    def _agents_login(
+        self, session: Session, kinds: tuple[str, ...], choice: str | None
+    ) -> Credential:
+        """A work agent's start for its person: the session's own login while
+        it has room, else the first of the person's order with room. Never the
+        organisation's key: with no login that can run it, it is refused,
+        saying why (``AGENTS_LOGIN``)."""
+        if choice == ORGANISATION:
+            raise CredentialRefused("no_credential", AGENTS_LOGIN)
+        if not self._offered(session.container):
+            raise CredentialRefused(
+                "login_not_offered", f"{AGENTS_LOGIN} {NOT_OFFERED}"
+            )
+        if not self._takes_logins():
+            raise CredentialRefused(
+                "no_credential",
+                f"{AGENTS_LOGIN} This engine runs no session on a person's own login.",
+            )
+        if choice is not None:
+            return self._named(session, choice, kinds, None)
+        recorded = session.credential
+        if recorded is not None and recorded != ORGANISATION:
+            try:
+                login = self.logins.login_for_session(
+                    recorded, session_owner=session.owner
+                )
+            except LoginNotFoundError:
+                login = None
+            if (
+                login is not None
+                and login.kind in kinds
+                and has_room(login, self.clock.now())
+            ):
+                return Credential(login.id, login)
+        now = self.clock.now()
+        out: list[Login] = []
+        for kind in kinds:
+            for entry in self.logins.order_for_session(
+                kind, session_owner=session.owner
+            ):
+                if entry == ORGANISATION:
+                    continue
+                assert isinstance(entry, Login)
+                if has_room(entry, now):
+                    return Credential(entry.id, entry)
+                if entry.state == LoginState.OUT:
+                    out.append(entry)
+        if out:
+            raise self._usage_limit(out)
+        raise CredentialRefused(
+            "no_credential",
+            f"{AGENTS_LOGIN} Add one in Account › Logins, or paste its token again.",
+        )
 
     @staticmethod
     def _organisation(org: bool) -> Credential:

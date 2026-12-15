@@ -50,7 +50,10 @@ from naas_abi_core.services.agent_session.ProfilePorts import (
     SecretSlot,
 )
 from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
-from naas_abi_core.services.agent_session.SessionCredentials import in_person
+from naas_abi_core.services.agent_session.SessionCredentials import (
+    AGENTS_LOGIN,
+    in_person,
+)
 from naas_abi_core.services.agent_session.tests.login_support import (
     LoginWorld,
     captured_logs,
@@ -66,6 +69,10 @@ from naas_abi_core.services.agent_session.tests.support import (
     program_of,
     spec_of,
     wait_for,
+)
+from naas_abi_core.services.iam.agent_accounts import (
+    coordinator_account_name,
+    master_account_name,
 )
 from naas_abi_core.services.iam.IAMPorts import PrincipalRecord
 from naas_abi_core.services.iam.names import anywhere
@@ -566,6 +573,68 @@ def test_a_resume_by_a_service_runs_a_login_session_on_the_key(rig):
     assert [x[0] for x in rig.delivery.launched_logins] == [
         session.id
     ]  # the first only
+
+
+# -- a work agent for its person: their own login ----------------------------------
+
+
+def _agent(rig: Rig, user: PrincipalRecord, form: str = "coordinator") -> CallContext:
+    """A work agent's account acting for ``user``: their project coordinator,
+    or their Master. Only the work service makes such an account (with its own
+    policy, tested with the work service): here the call carries its name on
+    an account that may run sessions, which is what the choice reads."""
+    name = (
+        coordinator_account_name("org-1", user.id, "project:3")
+        if form == "coordinator"
+        else master_account_name("org-1", user.id)
+    )
+    context = rig.for_service("work", user)
+    return replace(context, principal=replace(context.principal, name=name))
+
+
+@pytest.mark.parametrize("form", ["coordinator", "master"])
+def test_a_work_agent_runs_on_its_persons_own_login(rig, form):
+    """Each person's agents use that person's own login, so each person's use of
+    the model shows on their own key: never the organisation's, even first in
+    their order."""
+    login = rig.world.add(rig.world.alice)
+    with rig.as_(rig.world.alice):
+        rig.service.logins.set_order(CLAUDE_CODE_TOKEN, [ORGANISATION, login.id])
+    session = rig.start(context=_agent(rig, rig.world.alice, form))
+    session = rig.wait(session.id, SessionState.IDLE)
+    assert session.credential == login.id
+    assert rig.held(session.id) == {LOGIN_ENV: f"login:{login.id}"}
+
+
+def test_a_work_agent_whose_person_has_no_login_is_refused_saying_why(rig):
+    session = rig.start(context=_agent(rig, rig.world.alice))
+    rig.wait(session.id, SessionState.FAILED, SessionState.STOPPED)
+    [error] = rig.errors(session.id)
+    assert error["code"] == "no_credential"
+    assert AGENTS_LOGIN in error["message"]
+    _nothing_reached_a_sandbox(rig)
+    assert KEY_ENV not in rig.held(session.id)
+
+
+def test_a_work_agent_where_logins_are_not_offered_is_refused(rig):
+    rig.world.add(rig.world.alice)
+    rig.world.offers.logins = False
+    session = rig.start(context=_agent(rig, rig.world.alice))
+    rig.wait(session.id, SessionState.FAILED, SessionState.STOPPED)
+    assert [e["code"] for e in rig.errors(session.id)] == ["login_not_offered"]
+    _nothing_reached_a_sandbox(rig)
+
+
+def test_a_work_agents_session_on_the_key_moves_to_its_persons_login(rig):
+    """A session recorded on the organisation's key (started before this rule)
+    resumes on its person's own login."""
+    session = rig.started(credential=ORGANISATION)
+    _stop(rig, session.id)
+    login = rig.world.add(rig.world.alice)
+    with rig.as_(rig.world.alice, _agent(rig, rig.world.alice)):
+        rig.service.resume(session.id)
+    resumed = rig.wait(session.id, SessionState.IDLE)
+    assert resumed.credential == login.id
 
 
 # -- a removed or replaced token stops its agents ----------------------------------
