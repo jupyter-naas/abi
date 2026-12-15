@@ -1,10 +1,10 @@
 """A coordinator's Master.
 
-A coordinator asks its person for a Master of its own with `coordinator.master-ask` (`Requests.ask_master`); once
+A coordinator asks its person for a Master of its own with `coordinator_master_ask` (`Requests.ask_master`); once
 it is approved (by its person, or an approver when its person lacks the right), a fresh Master starts for it (`CoordinatorMasters.start`), in an agent session through the `Runs`
 port. While it is live, `send` sends the coordinator's words to it as a prompt, marked as the coordinator's ("From the
 acme/web coordinator:"), and its chat logs them as a `message` to its Master. The Master answers with
-`master.coordinator-send`, which reaches the coordinator marked "From your Master (request N):"
+`master_coordinator_send`, which reaches the coordinator marked "From your Master (request N):"
 (`Conversations.from_master`). `status` shows its Master and its open Master request.
 
 Its Master's life reaches its chat as `master` entries with fields (`MasterNews`): started, didn't start (why), finished
@@ -48,7 +48,7 @@ from naas_abi_core.services.work.coordinators.request_ports import CoordinatorMa
 
 log = logging.getLogger(__name__)
 
-STATUS = "coordinator.master-status"
+STATUS = "coordinator_master_status"
 # How each life reads in its coordinator's chat, which its person reads, and in what wakes the coordinator (`None`: it
 # isn't woken). `{its}`/`{your}` name its Master, `{detail}` is its outcome or why.
 STARTED, FAILED, FINISHED, IDLE, STOPPED, GONE = (
@@ -228,4 +228,4 @@ def _no_master(master: MasterView | None, request: CoordinatorRequest | None) ->
         if master is not None and master.ended
         else ""
     )
-    return f"You have no Master running.{ended} Ask your person for one with `{MASTER_ASK}`, your diagnosis on stdin."
+    return f"You have no Master running.{ended} Ask your person for one with `{MASTER_ASK}`, your diagnosis as `reason`."

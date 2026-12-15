@@ -474,7 +474,7 @@ class CoordinatorState:
 class EntryKind(StrEnum):
     """What an entry of a coordinator's conversation log is:
     - `you`: a message from its person, with their name;
-    - `reply`: what the coordinator answered, through `coordinator.reply`, the only way its words reach the chat;
+    - `reply`: what the coordinator answered, through `coordinator_reply`, the only way its words reach the chat;
     - `woke`: what woke it, when no message did (a wait, its person's Wake);
     - `action`: something it did through one of its operations;
     - `escalation`: a wait it handed up;
@@ -722,7 +722,7 @@ class BoardView:
 
 # Waits and the operations on task agents.
 
-SESSION_EVENTS = 20  # the latest events of an agent session `coordinator.session` shows, unless asked for others
+SESSION_EVENTS = 20  # the latest events of an agent session `coordinator_session` shows, unless asked for others
 MAX_SESSION_EVENTS = 200
 MAX_ANSWER = 2_000  # an answer to an agent session's open request
 

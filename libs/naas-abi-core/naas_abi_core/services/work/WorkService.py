@@ -46,7 +46,9 @@ import asyncio
 import contextlib
 import contextvars
 import dataclasses
+import json
 import logging
+import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -64,6 +66,7 @@ from naas_abi_core.services.iam.names import (
 from naas_abi_core.services.ServiceBase import ServiceBase
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.board.domain import models as board_models
+from naas_abi_core.services.work.host import agent_tools as host_agent_tools
 from naas_abi_core.services.work.host.composition import (
     RecipeBinding,
     WorkspaceWork,
@@ -90,6 +93,7 @@ from naas_abi_core.services.work.iam_catalog import (
 )
 from naas_abi_core.services.work.projects.domain import models as project_models
 from naas_abi_core.services.work.runs.domain import models as run_models
+from naas_abi_core.services.work.runs.domain.agent_tools import NAME as TOOL_NAME
 from naas_abi_core.services.work.schedules.adapters.secondary.iam_owner_access import (
     IAMOwnerAccess,
 )
@@ -193,16 +197,22 @@ class WorkService(CoordinatorOperations, ServiceBase):
         lease_seconds: float = LEASE_SECONDS,
         sweep_seconds: float = SWEEP_SECONDS,
         profiles: Mapping[str, str] | None = None,
+        coordinator_profile: str | None = None,
+        master_profile: str | None = None,
     ) -> None:
         """`host`: the host it serves on; without one, `start` builds it on the engine's document service, object
         storage, `agent_session` service and bus. `history`: who did what; the engine's activity log once wired, when
-        not given. `profiles`: the `agent_session` profile of each agent provider (the provider's id when absent)."""
+        not given. `profiles`: the `agent_session` profile of each agent provider (the provider's id when absent).
+        `coordinator_profile` and `master_profile`: the profile of every coordinator's and Master's session (its
+        provider's when None)."""
         super().__init__()
         self._host = host
         self._history = history
         self._lease_seconds = lease_seconds
         self._sweep_seconds = sweep_seconds
         self._profiles = dict(profiles or {})
+        self._coordinator_profile = coordinator_profile
+        self._master_profile = master_profile
         self._guard = ServiceGuard.of(CATALOG, self)
 
     def set_services(self, services: IEngine.Services) -> None:
@@ -368,6 +378,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 self._workspace_name,
                 home,
                 self._profiles,
+                coordinator_profile=self._coordinator_profile,
+                master_profile=self._master_profile,
             )
 
         if agent_sessions is not None:
@@ -1390,6 +1402,42 @@ class WorkService(CoordinatorOperations, ServiceBase):
         self._record("set_default_workflow", workspace_id, workflow=workflow_id)
         return _workflow(chosen, workspace_id)
 
+    # The work agents' tools over MCP (`host/agent_tools.py`)
+
+    def agent_tools(self, session_id: str) -> list[str]:
+        """The tools the session gets: those of a live coordinator, thread or Master of the caller's, else none. No
+        IAM action is checked as the caller: the caller is only the agent's person, and each call of a tool runs as the
+        agent's account (`agent_operation`)."""
+        _session_id(session_id)
+        caller = call_subject()
+
+        async def listed() -> list[str]:
+            return host_agent_tools.tools_of(
+                self.host.organisations.values(), session_id, caller
+            )
+
+        return self._run(listed)
+
+    def agent_operation(
+        self, session_id: str, tool: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        """One call of a tool by the session, as the agent's account on behalf of its person (`call_tool`)."""
+        _session_id(session_id)
+        if not isinstance(tool, str) or not TOOL_NAME.fullmatch(tool):
+            raise WorkInvalid("A tool's name is 1 to 64 letters, digits, _ and -.")
+        if not isinstance(arguments, dict) or not all(
+            isinstance(key, str) for key in arguments
+        ):
+            raise WorkInvalid("A tool's arguments are a JSON object.")
+        caller = call_subject()
+
+        async def called() -> dict[str, Any]:
+            return await host_agent_tools.call_tool(
+                self.host.organisations.values(), session_id, tool, arguments, caller
+            )
+
+        return _plain_json(self._run(called))
+
     # Schedules
 
     def list_schedules(
@@ -1993,6 +2041,22 @@ class WorkService(CoordinatorOperations, ServiceBase):
     def _record(self, action: str, workspace: str, **attributes: Any) -> None:
         if self._history is not None:
             self._history.record(action, {"workspace": workspace, **attributes})
+
+
+# An agent session's id, as the `agent_session` service makes them.
+_SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+
+
+def _session_id(session_id: str) -> None:
+    if not isinstance(session_id, str) or not _SESSION_ID.fullmatch(session_id):
+        raise WorkInvalid("An agent session's id is 1 to 128 letters, digits, _ and -.")
+
+
+def _plain_json(value: dict[str, Any]) -> dict[str, Any]:
+    """A tool's answer as JSON values only (what the NATS adapter and the MCP route send): a value of another type,
+    such as a time, as its text."""
+    plain: dict[str, Any] = json.loads(json.dumps(value, default=str))
+    return plain
 
 
 class _NeedsApproval(Exception):

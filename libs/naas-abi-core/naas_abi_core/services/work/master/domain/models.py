@@ -14,7 +14,7 @@ from typing import Any
 from naas_abi_core.services.work.actor import Actor
 
 # How long a write waits for its person's answer before `master.*` hands back, so no agent's tool timeout cuts it:
-# `master.wait <id>` waits as long again.
+# `master_wait(id)` waits as long again.
 WAIT = 90.0
 # A request nobody answered goes: it never runs once expired.
 EXPIRE_AFTER = timedelta(minutes=30)
@@ -134,7 +134,7 @@ def valid_person(person: object) -> bool:
 
 # A coordinator's Master that has had nothing to do this long stops, as a coordinator does.
 IDLE_STOP_MINUTES = 15
-MAX_OUTCOME = 4_000  # what `master.finish` hands its coordinator
+MAX_OUTCOME = 4_000  # what `master_finish` hands its coordinator
 MAX_REASON = 8_000  # the coordinator's reason, quoted in its Master's brief: as a reason that wakes a coordinator
 
 
@@ -156,7 +156,7 @@ class MasterFor:
 
     @property
     def target(self) -> str:
-        """How `master.coordinator-send` names it, whatever its name: `organisation`, `workspace:w1`, `project:3`."""
+        """How `master_coordinator_send` names it, whatever its name: `organisation`, `workspace:w1`, `project:3`."""
         return (
             "organisation"
             if self.kind is MasterKind.ORGANISATION
@@ -167,7 +167,7 @@ class MasterFor:
 class MasterEnd(StrEnum):
     """How a coordinator's Master ended."""
 
-    FINISHED = "finished"  # it ran `master.finish`, with its outcome
+    FINISHED = "finished"  # it ran `master_finish`, with its outcome
     IDLE = "idle"  # nothing to do for the idle stop, with none of its write requests waiting
     STOPPED = "stopped"  # its person stopped it
     GONE = "gone"  # its agent session ended

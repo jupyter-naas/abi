@@ -516,6 +516,21 @@ class Work(Protocol):
     def delete_workflow(self, workspace_id: str, workflow_id: int) -> None: ...
     def set_default_workflow(self, workspace_id: str, workflow_id: int) -> Workflow: ...
 
+    # The work agents' tools over MCP (`runs.domain.agent_tools`): ABI's MCP route calls them for the session its
+    # session key is bound to, as that session's owner. The agent's own person only: another caller gets no tool.
+    def agent_tools(self, session_id: str) -> list[str]:
+        """The names of the tools the agent session gets now: those of a live coordinator, thread or Master of the
+        caller's; none for any other session."""
+        ...
+
+    def agent_operation(
+        self, session_id: str, tool: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        """One call of a tool by the agent session, as the agent's account on behalf of its person: its answer, as
+        JSON values. `WorkNotFound` for a session that is no live agent of the caller's (or a tool of another group);
+        `WorkInvalid` for a refusal of the work rules (the message says why)."""
+        ...
+
 
 class WorkSchedules(Protocol):
     """The schedules' operations of `Work`, for the caller of the call's `CallContext`. A schedule is named by its id

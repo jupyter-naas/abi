@@ -452,6 +452,15 @@ composed (the host tests that need none).
   `work:project`). A stop of an agent cancels its turn; the `agent_session` service stops its idle agent later. A person's switch is
   `OrganisationWork.switch` (in their own call: the account made with its reach, the consent stored); the operations
   of `Work` that call it come with the routes.
+- **Their tools.** A coordinator, a thread's agent and a Master call their operations as MCP tools on ABI's MCP route
+  (`runs/domain/agent_tools.py`: the names and texts of `runs/domain/operations.py`, `coordinator_status`,
+  `master_api`...; the briefs name them so). Their profiles name the tool groups `coordinator` and `master`
+  (`services.work.coordinator_profile` and `master_profile` choose those profiles). The route asks
+  `Work.agent_tools(session_id)` for the tools of a session (none unless it is a live coordinator, thread or Master of
+  the caller, the session's owner) and calls `Work.agent_operation(session_id, tool, arguments)`: the host finds the
+  agent (`host/agent_tools.py`), checks the tool's group and its arguments, and runs the operation as the agent's
+  account on behalf of its person, as above; a write is recorded (`agent_tool_called`). Over NATS: `agent_tools` and
+  `agent_operation` (`TalkToCoordinator`). The route and the key: `agent_session`'s `AGENTS.md` (Work tools).
 - **Reports.** The host gives each report of the `agent_session` bus topic (`session_reported`) for a coordinator's or
   a Master's session to its organisation (`Coordinators.sessions_changed`, `MasterAgent.sessions_changed`).
 - **History.** Each start, stop and prompt of a coordinator, a thread's agent or a Master is recorded

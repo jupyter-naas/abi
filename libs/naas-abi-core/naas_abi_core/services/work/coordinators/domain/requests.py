@@ -1,7 +1,7 @@
 """Requests a coordinator's person approves.
 
 A coordinator may ask its person for what it may never do alone, from its main session or one of its threads:
-`coordinator.ask <task> --step …` holds 1 to `MAX_STEPS` steps on one task of its scope (its person's), run in order
+`coordinator_ask(task, steps, reason)` holds 1 to `MAX_STEPS` steps on one task of its scope (its person's), run in order
 once approved: `land`, `move:<column>`, `lift-hold`, `landing:on`, `landing:off`. Its reason holds its diagnosis and
 what each step will do. Its chat logs the request as a `request` entry, which its person hasn't read until they open
 the chat.
@@ -20,7 +20,7 @@ One open request per task: asking again replaces the coordinator's own open one 
 `MAX_OPEN_REQUESTS` open per coordinator. An open request is its approvers' to settle, not the coordinator's: it is no
 open item, so a coordinator doesn't stay up waiting for its person.
 
-A coordinator of any kind may ask for a Master of its own: `coordinator.master-ask [--task N]`, its
+A coordinator of any kind may ask for a Master of its own: `coordinator_master_ask(reason, task?)`, its
 diagnosis and what it needs the Master for as its reason. Such a request (kind `master`) has no steps and names a task
 only when given one; it counts toward `MAX_OPEN_REQUESTS`, and takes no part in the one-per-task rule. Each coordinator
 has one open Master request or one Master, live or starting: asking again replaces its open one, and asking while its
@@ -100,11 +100,13 @@ log = logging.getLogger(__name__)
 TICK_SECONDS = 30.0
 FOLLOW_UP_LEASE = 60.0  # seconds after a settle before the sweep runs what it still owes: an approval in flight runs its own
 PREFIX = "Coordinator · "  # how a project's or workspace's label starts
-USAGE = "ask takes a task number and 1 to {n} steps, like `coordinator.ask 44 --step landing:off --step move:done`."
-MASTER_USAGE = "--task takes a task number, like `coordinator.master-ask --task 44`."
-SEND = "coordinator.master-send"
-MASTER_ASK = "coordinator.master-ask"
-STATUS = "coordinator.master-status"
+USAGE = '`coordinator_ask` takes a task number and 1 to {n} steps, like `coordinator_ask(task=44, steps=["landing:off", "move:done"], reason=...)`.'
+MASTER_USAGE = (
+    "`task` takes a task number, like `coordinator_master_ask(task=44, reason=...)`."
+)
+SEND = "coordinator_master_send"
+MASTER_ASK = "coordinator_master_ask"
+STATUS = "coordinator_master_status"
 NO_MASTERS = "This work service starts no Master for a coordinator."
 # How a settled request reads, in the chat (`entry`) and in what wakes its coordinator (`wake`).
 ENDED = {
@@ -310,7 +312,7 @@ class Requests:
             if master is not None and master.running:
                 raise RequestRefused(
                     f"Y{your_master(master.request_id)[1:]} is {'live' if master.live else 'starting'}: one Master "
-                    f"at a time. Talk to it with `{SEND}`, your message as its text."
+                    f"at a time. Talk to it with `{SEND}`."
                 )
             async with self._asking:
                 mine = await self._store.open(place.key)
@@ -1143,7 +1145,7 @@ def _talking(request: CoordinatorRequest) -> str:
     """How a coordinator talks to the Master its approved request started."""
     return (
         f'It is briefed with your reason and writes to you, marked "From {your_master(request.id)}:". Talk to it with '
-        f"`{SEND}`, your message as its text, once `{STATUS}` says it is live. Every write it "
+        f"`{SEND}` once `{STATUS}` says it is live. Every write it "
         f"makes waits for your person's approval too. It ends with its outcome, which reaches you, after "
         f"{MASTER_IDLE_MINUTES} minutes idle, or when your person stops it: you're told which."
     )

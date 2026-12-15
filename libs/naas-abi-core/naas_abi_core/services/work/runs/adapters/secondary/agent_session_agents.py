@@ -64,7 +64,9 @@ class AgentSessionAgents(AgentSessionRuns):
     """`Runs` for the work agents' own sessions. `project_container(workspace_id, project_id)` and
     `workspace_container(workspace_id)`: the IAM containers where sessions are placed (sync, read in a worker thread).
     `home(organisation_id)`: the workspace and the project of the organisation's home project, None while none is
-    chosen. `profiles`: the profile of each agent provider."""
+    chosen. `profiles`: the profile of each agent provider. `coordinator_profile` and `master_profile`: the profile every
+    coordinator's (a thread's too) or Master's session starts, whatever its provider; when None, its provider's. Such a
+    profile names the tool group `coordinator` or `master`: its agent then calls its operations as MCP tools."""
 
     def __init__(
         self,
@@ -73,10 +75,17 @@ class AgentSessionAgents(AgentSessionRuns):
         workspace_container: Callable[[str], str],
         home: Callable[[str], Awaitable[tuple[str, int] | None]],
         profiles: Mapping[str, str] | None = None,
+        *,
+        coordinator_profile: str | None = None,
+        master_profile: str | None = None,
     ) -> None:
         super().__init__(sessions, project_container, profiles)
         self._workspace_container = workspace_container
         self._home = home
+        self._phase_profiles = {
+            Phase.COORDINATOR: coordinator_profile,
+            Phase.MASTER: master_profile,
+        }
 
     async def start(self, spec: SessionStart) -> SessionStarted:
         if (known := self._by_run.get(spec.run_id)) is not None:
@@ -87,7 +96,9 @@ class AgentSessionAgents(AgentSessionRuns):
         ):
             raise SessionFailed(NOT_AN_AGENT)
         workspace_id, container_of = await self._place(spec)
-        profile = self.profile_of(spec.preset.provider)
+        profile = self._phase_profiles[spec.phase] or self.profile_of(
+            spec.preset.provider
+        )
 
         def start() -> Any:
             with inside(container_of()):

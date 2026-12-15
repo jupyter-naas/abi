@@ -205,7 +205,7 @@ class MasterGit(Protocol):
 class MasterCoordinators(Protocol):
     """Coordinators as a Master reaches them: one person's coordinators alone, the Master's person's. Each one's state
     and chat, and its instructions, which need no approval: a coordinator only acts within its own limits. A coordinator
-    is named as `master.coordinator-send` takes it: a workspace's or project's name, `workspace/project`,
+    is named as `master_coordinator_send` takes it: a workspace's or project's name, `workspace/project`,
     `workspace:<id|name>`, `project:<id|name>` or `organisation`. Adapters in `adapters/secondary/`, shared tests in
     `adapters/contracts/master_coordinators_contract.py`."""
 

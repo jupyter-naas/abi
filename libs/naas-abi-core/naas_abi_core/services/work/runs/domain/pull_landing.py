@@ -52,7 +52,7 @@ CHECKS_GRACE = 20.0
 
 CLOSED_BY_HAND = (
     "PR #{number} was closed on the forge without being merged. If that wasn't on purpose, reopen it and land the "
-    "task: Reopen and retry, or `coordinator.reopen-pr` then `coordinator.retry-landing`."
+    "task: Reopen and retry, or `coordinator_reopen_pr` then `coordinator_retry_landing`."
 )
 GONE = "PR #{number} isn't on the forge any more. Move the task back to {opening} to open a new one, then land it."
 LEFT_OPEN = "Left open on the forge for others to merge."

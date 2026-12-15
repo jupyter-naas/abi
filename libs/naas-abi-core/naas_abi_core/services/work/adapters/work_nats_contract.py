@@ -103,6 +103,8 @@ OPERATIONS = (
     "update_workflow",
     "delete_workflow",
     "set_default_workflow",
+    "agent_tools",
+    "agent_operation",
     "list_schedules",
     "get_schedule",
     "create_schedule",

@@ -188,7 +188,7 @@ async def test_a_wait_in_a_project_with_its_coordinator_on_goes_to_it_and_wakes_
     assert "The inbox says: Builder (session-7) waits at an open request." in woke
     assert (
         "it reaches your person at 09:10 UTC" in woke
-        and "coordinator.session 44" in woke
+        and "coordinator_session(task=44)" in woke
     )
     assert [(r.task_id, r.message) for r in await desk.parts.reasons.pending(WEB)] == [
         (44, False)
@@ -224,11 +224,12 @@ async def test_a_landing_that_failed_wakes_its_coordinator_with_the_commands_tha
     [woke] = await desk.woke()
     assert "The inbox says: Landing failed: PR #41 was closed on the forge" in woke
     assert woke.endswith(
-        "Read why it failed with `coordinator.show 44`. When a retry can clear it, run "
-        "`coordinator.retry-landing 44` (its pull request closed on the forge: `coordinator.reopen-pr 44` first); "
-        "else hand it up with `coordinator.escalate 44`, saying why on stdin."
+        "Read why it failed with `coordinator_show(task=44)`. When a retry can clear it, run "
+        "`coordinator_retry_landing(task=44)` (its pull request closed on the forge: "
+        "`coordinator_reopen_pr(task=44)` first); else hand it up with "
+        "`coordinator_escalate(task=44, why=...)`, saying why."
     )
-    assert "coordinator.session 44" not in woke
+    assert "coordinator_session(task=44)" not in woke
 
 
 async def test_a_landing_held_at_its_refusal_limit_wakes_its_coordinator_saying_only_its_person_goes_on(
@@ -244,8 +245,9 @@ async def test_a_landing_held_at_its_refusal_limit_wakes_its_coordinator_saying_
 
     [woke] = await desk.woke()
     assert woke.endswith(
-        "#44 is held, a hold only your person lifts: only they go on. Read why with `coordinator.show 44`, "
-        "then hand it up with `coordinator.escalate 44`, saying why on stdin, or leave it to your person."
+        "#44 is held, a hold only your person lifts: only they go on. Read why with "
+        "`coordinator_show(task=44)`, then hand it up with `coordinator_escalate(task=44, why=...)`: `why` "
+        "says what you saw. Or leave it to your person."
     )
     assert "retry-landing" not in woke and "reopen-pr" not in woke
 
@@ -778,10 +780,10 @@ async def test_a_wake_with_a_long_error_is_cut_short_and_still_reaches_the_coord
     [woke] = await desk.woke()
     assert (
         len(woke) <= MAX_REASON
-        and "cut short: `coordinator.show 44` has it whole" in woke
+        and "cut short: `coordinator_show(task=44)` has it whole" in woke
     )
     assert woke.startswith('#44 "Talking" (web) waits on someone: its landing failed.')
-    assert woke.endswith("saying why on stdin."), "the commands stay whole"
+    assert woke.endswith("saying why."), "the commands stay whole"
 
 
 async def test_a_long_escalation_reason_still_reaches_the_workspace_s_coordinator(desk):
@@ -805,7 +807,7 @@ async def test_a_long_escalation_reason_still_reaches_the_workspace_s_coordinato
     assert len(woke) <= MAX_REASON and woke.startswith(
         "Coordinator · acme/web escalated #44 to you: Because"
     )
-    assert woke.count("coordinator.escalate 44") == 3, (
+    assert woke.count("coordinator_escalate(task=44, why=...)") == 3, (
         "each wait whole, its commands included"
     )
 
@@ -817,7 +819,7 @@ def test_an_escalation_too_long_for_one_wake_names_the_waits_left_out():
 
     assert len(text) <= MAX_REASON
     assert "wait 0" in text and "wait 3" not in text
-    assert text.endswith("(and more waits of #44: `coordinator.status` lists them)")
+    assert text.endswith("(and more waits of #44: `coordinator_status` lists them)")
 
 
 async def test_a_wait_that_closed_and_opened_again_under_its_id_is_a_new_one(desk):
@@ -1161,7 +1163,7 @@ async def test_with_workspace_and_organisation_on_a_wait_goes_project_workspace_
     assert woke.startswith(f"Coordinator · acme escalated #44 to you: {WHY}")
     assert (
         "an agent waits at an open request" in woke
-        and "coordinator.escalate 44" in woke
+        and "coordinator_escalate(task=44, why=...)" in woke
     )
     assert desk.routing.held() == {ORG: 1}, (
         "what the organisation's holds is its open item: it doesn't sleep on it"
@@ -1543,7 +1545,10 @@ async def test_a_new_wait_on_a_task_a_thread_follows_wakes_the_thread_not_its_co
     assert woke.task_id == 44 and woke.text.startswith(
         '#44 "A task" (web) waits on someone: an agent waits at an open request'
     )
-    assert "or hand it to your person with `coordinator.escalate 44`" in woke.text
+    assert (
+        "or hand it to your person with `coordinator_escalate(task=44, why=...)`"
+        in woke.text
+    )
     assert threaded.logged() == []  # the main chat isn't woken
     assert (
         await threaded.setup.sessions.get(WEB) is None
@@ -1881,7 +1886,7 @@ async def test_a_thread_can_t_unfollow_a_task_while_it_holds_a_wait_on_it(thread
         ThreadRefused,
         match=(
             r"This thread holds 1 wait on #44 \(an agent waits at an open request\)\. Settle it, or hand it to your person with "
-            r"`coordinator.escalate 44`, saying why on stdin, then unfollow\."
+            r"`coordinator_escalate\(task=44, why=\.\.\.\)`, saying why, then unfollow\."
         ),
     ):
         await threaded.threads.unfollow(thread, 44)
@@ -2015,11 +2020,12 @@ async def test_an_exited_agent_wakes_its_project_s_coordinator_saying_when_it_ex
     assert "The inbox says: Builder exited at 09:00 UTC: its agent exited." in woke
     assert "It began at 09:00 UTC; it reaches your person at 09:10 UTC" in woke
     assert (
-        "`coordinator.show 44`" in woke
-        and "`coordinator.resume 44 --agent build`" in woke
+        "`coordinator_show(task=44)`" in woke
+        and '`coordinator_resume(task=44, agent="build")`' in woke
     )
     assert (
-        "`coordinator.escalate 44`" in woke and "Read the agent's session" not in woke
+        "`coordinator_escalate(task=44, why=...)`" in woke
+        and "Read the agent's session" not in woke
     )
 
 
@@ -2048,7 +2054,8 @@ async def test_an_exited_agent_s_wake_names_the_worker_not_a_newer_helper_that_e
     [woke] = await desk.woke()
     assert "The inbox says: Builder exited at 09:00 UTC: its agent exited." in woke
     assert (
-        "`coordinator.resume 44 --agent build`" in woke and "--agent pair" not in woke
+        '`coordinator_resume(task=44, agent="build")`' in woke
+        and 'agent="pair"' not in woke
     )
 
 
@@ -2102,4 +2109,7 @@ async def test_an_exited_agent_on_a_task_a_thread_follows_wakes_the_thread(threa
     assert route == Route(On.COORDINATOR, FIX_THE_CI)
     [woke] = threaded.logged(thread=thread.id)
     assert "an agent session ended, with nothing in its place" in woke.text
-    assert "hand it to your person with `coordinator.escalate 44`" in woke.text
+    assert (
+        "hand it to your person with `coordinator_escalate(task=44, why=...)`"
+        in woke.text
+    )

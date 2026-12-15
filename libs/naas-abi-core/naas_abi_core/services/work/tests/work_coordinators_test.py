@@ -140,8 +140,16 @@ def _asking(work: WorkService) -> None:
         work.update_workflow(WS, standard.id, definition, standard.version)
 
 
+# A fake agent that acts on no word of a prompt (it echoes it), but for ``call`` lines: a work agent's brief and its wakes
+# are full of the fake agent's words. A test module that sets `QUIET_WORK_AGENTS = True` starts its coordinators and
+# Masters on it, so that only the test's own calls act.
+QUIET = dataclasses.replace(
+    FAKE, id="fake-quiet", env={**FAKE.env, "FAKE_ACP_WORDS": "meta"}
+)
+
+
 @pytest.fixture
-def world(work_store, object_storage, tmp_path) -> Iterator[World]:
+def world(request, work_store, object_storage, tmp_path) -> Iterator[World]:
     iam = IAMService(IAMStoreMemory())
     iam.bootstrap()
     for catalog in (NEXUS, CATALOG, AGENT_SESSION_CATALOG):
@@ -158,7 +166,7 @@ def world(work_store, object_storage, tmp_path) -> Iterator[World]:
         tmp_path,
         offers=OfferCheckStaticAdapter(),
         publisher=LivePublisherBusAdapter(bus),
-        profiles=(FAKE,),
+        profiles=(FAKE, QUIET),
         clock=FakeClock(datetime.now(UTC)),
         settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=600),
     )
@@ -179,7 +187,14 @@ def world(work_store, object_storage, tmp_path) -> Iterator[World]:
         organisation_of=lambda w: holder[0].organisation_of(w),
     )
     history = InMemoryHistory()
-    work = WorkService(host, history, profiles=profiles)
+    quiet = QUIET.id if getattr(request.module, "QUIET_WORK_AGENTS", False) else None
+    work = WorkService(
+        host,
+        history,
+        profiles=profiles,
+        coordinator_profile=quiet,
+        master_profile=quiet,
+    )
     holder.append(work)
     work.set_services(IEngine.Services(iam=iam))
     host.bind_organisations(work.organisation_binding(agent, runs))

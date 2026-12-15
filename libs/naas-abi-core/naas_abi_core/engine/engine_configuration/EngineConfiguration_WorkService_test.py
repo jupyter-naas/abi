@@ -76,7 +76,7 @@ def _bare_engine(nats: object) -> Engine:
 def test_without_nats_the_serving_process_serves_it():
     engine = _bare_engine(nats=None)
     engine.serve_work()
-    engine.services.work.start.assert_called_once_with("engine-1")
+    engine.services.work.start.assert_called_once_with("engine-1", job_ticks=False)
 
 
 def test_with_nats_the_engine_lease_decides():
@@ -106,3 +106,17 @@ def test_shutdown_releases_the_work_lease_before_the_engine_lease():
     engine.shutdown()
 
     assert calls == ["work.stop", "release"]
+
+
+def test_the_coordinators_and_the_masters_profiles_reach_the_service():
+    assert WorkServiceConfiguration().coordinator_profile is None
+    configured = WorkServiceConfiguration(
+        coordinator_profile="coordinator", master_profile="master"
+    )
+    service = configured.load()
+    assert (service._coordinator_profile, service._master_profile) == (
+        "coordinator",
+        "master",
+    )
+    with pytest.raises(ValueError):
+        WorkServiceConfiguration(coordinator_profile="")

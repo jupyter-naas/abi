@@ -131,7 +131,7 @@ async def test_a_task_it_names_must_be_in_scope_on_the_board_and_a_number(desk):
         await ask(desk, desk.archived)
     with pytest.raises(InvalidRequest, match="No task #99"):
         await ask(desk, 99)
-    with pytest.raises(InvalidRequest, match="--task takes a task number"):
+    with pytest.raises(InvalidRequest, match="`task` takes a task number"):
         await ask(desk, "44")
     assert await desk.requests.open() == []
 
@@ -169,7 +169,7 @@ async def test_asking_while_its_master_runs_is_refused_saying_to_send(desk, live
 
     with pytest.raises(
         RequestRefused,
-        match=f"Your Master \\(request {request.id}\\) is {'live' if live else 'starting'}.*master-send",
+        match=f"Your Master \\(request {request.id}\\) is {'live' if live else 'starting'}.*coordinator_master_send",
     ):
         await ask(desk)
     assert await desk.requests.open() == []
@@ -285,7 +285,7 @@ async def test_approve_starts_a_fresh_master_and_wakes_the_coordinator_saying_ho
     )
     for said in (
         f'"From your Master (request {request.id}):"',
-        "`coordinator.master-send`",
+        "`coordinator_master_send`",
         "waits for your person's approval too",
     ):
         assert said in woke
@@ -486,17 +486,17 @@ async def test_send_marks_a_workspace_s_and_the_organisation_s_as_their_messages
 
 
 async def test_send_with_no_live_master_is_refused_saying_what_to_do(desk):
-    with pytest.raises(NoMaster, match="no Master running.*master-ask"):
+    with pytest.raises(NoMaster, match="no Master running.*coordinator_master_ask"):
         await desk.talk.send(WEB_PLACE, "Hello")
     request = await ask(desk)
     with pytest.raises(NoMaster, match=f"request {request.id} waits for your person"):
         await desk.talk.send(WEB_PLACE, "Hello")
     await desk.requests.approve(request.id, by=ANN)
-    with pytest.raises(NoMaster, match="is starting.*master-status"):
+    with pytest.raises(NoMaster, match="is starting.*coordinator_master_status"):
         await desk.talk.send(WEB_PLACE, "Hello")
     desk.masters.run(WEB)
     desk.masters.end(WEB, "idle")
-    with pytest.raises(NoMaster, match=r"ended \(idle\).*master-ask"):
+    with pytest.raises(NoMaster, match=r"ended \(idle\).*coordinator_master_ask"):
         await desk.talk.send(WEB_PLACE, "Hello")
     assert desk.masters.told == []
 
@@ -570,7 +570,7 @@ async def test_status_shows_its_master_or_its_open_request(desk):
             "Its Master (request 7) didn't start: The sandbox refused the session.",
             (
                 "Your Master (request 7) didn't start: The sandbox refused the session. Ask again with "
-                "`coordinator.master-ask` if you still need one."
+                "`coordinator_master_ask` if you still need one."
             ),
         ),
         (
@@ -585,14 +585,14 @@ async def test_status_shows_its_master_or_its_open_request(desk):
             "Its Master (request 7) stopped after 15 minutes idle, with none of its writes waiting for your person.",
             (
                 "Your Master (request 7) stopped after 15 minutes with nothing to do and none of its writes waiting for your person. "
-                "Ask again with `coordinator.master-ask` if you still need one."
+                "Ask again with `coordinator_master_ask` if you still need one."
             ),
         ),
         (
             "stopped",
             None,
             "Its person stopped its Master (request 7).",
-            "Your person stopped your Master (request 7). Ask again with `coordinator.master-ask` if you still need one.",
+            "Your person stopped your Master (request 7). Ask again with `coordinator_master_ask` if you still need one.",
         ),
         (
             "gone",
@@ -600,7 +600,7 @@ async def test_status_shows_its_master_or_its_open_request(desk):
             "Its Master (request 7) is gone: its agent session closed outside the work service.",
             (
                 "Your Master (request 7) is gone: its agent session closed outside the work service. It no longer runs. Ask again with "
-                "`coordinator.master-ask` if you still need one."
+                "`coordinator_master_ask` if you still need one."
             ),
         ),
     ],

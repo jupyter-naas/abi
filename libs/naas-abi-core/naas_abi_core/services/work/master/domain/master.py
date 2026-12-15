@@ -10,7 +10,7 @@ the project's request approvers, when a step needs a right its person doesn't ho
 once approved, as its approver. The Master's side waits about 90 s for the answer, then hands back the
 request's id to wait again; a request nobody answered expires after 30 min.
 
-One write needs no approval: the Master's instructions to a coordinator (`master.coordinator-send`), since a coordinator
+One write needs no approval: the Master's instructions to a coordinator (`master_coordinator_send`), since a coordinator
 only ever acts within its own limits. They go in its chat as the Master's.
 
 More than one process may answer: a decision is saved only on the version it was read at (`RequestLog.save`), so a
@@ -108,7 +108,7 @@ BOARD_PATH = re.compile(r"^/api/(?:work/)?(?:workspaces/[^/]+/)?board$")
 # `tasks` (and `show`) read its person's.
 OTHER_TASKS = re.compile(r"(?:^|/)(?:tasks|changes)(?:/|$)")
 NOT_A_TASK_READ = (
-    "{route} reads tasks of everyone: read your person's with `master.tasks`, `master.show <id>`, "
+    "{route} reads tasks of everyone: read your person's with `master_tasks`, `master_show(id)`, "
     "`GET /api/work/board` or `GET /api/work/tasks/<id>`."
 )
 
@@ -179,7 +179,7 @@ class Master:
         approvers: RequestApprovers | None = None,
     ) -> None:
         """`wait` is how long a write waits for an admin's answer before handing back its id. `coordinators`: what
-        `master.coordinator-*` reaches (none: it is refused). `agents`: the Masters' lives, which `finish` ends (none: it
+        `master_coordinator_*` reaches (none: it is refused). `agents`: the Masters' lives, which `finish` ends (none: it
         is refused). `poll`: how often a wait reads its request again, for an answer another process gave. `lease`: how long this
         process holds a request it runs; it renews the hold every quarter of it. `approvers`: the rights a request needs;
         without them, its Master's person alone answers a request."""
@@ -277,7 +277,9 @@ class Master:
         if action == "send":
             text = args.get("text")
             if not isinstance(text, str):
-                raise InvalidRequest("send takes the instructions as its text.")
+                raise InvalidRequest(
+                    "`master_coordinator_send` takes the instructions as `text`."
+                )
             sent = await self._coordinators.send(target, text, asker)  # its person's
             log.info("the Master wrote to %s", sent["coordinator"])
             return {"sent": sent}
@@ -319,7 +321,7 @@ class Master:
         method, path = args.get("method"), args.get("path")
         if not isinstance(method, str) or not isinstance(path, str):
             raise InvalidRequest(
-                "api takes a method and a path, like `master.api GET /api/work/board`."
+                '`master_api` takes a method and a path, like `master_api(method="GET", path="/api/work/board")`.'
             )
         method, path = check_route(method, path)
         route = route_of(path)

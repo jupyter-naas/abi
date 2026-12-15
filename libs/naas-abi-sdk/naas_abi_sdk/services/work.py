@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import builtins
+import json
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any, TypeVar
@@ -612,6 +613,33 @@ class WorkService:
             {"workspace_id": workspace_id, "workflow_id": workflow_id},
         )
         return decode(response.workflow)
+
+    # The work agents' tools over MCP: ABI's MCP route calls them for the agent
+    # session its session key is bound to, as that session's owner.
+
+    async def agent_tools(self, session_id: str) -> builtins.list[str]:
+        """The names of the tools the agent session gets now: those of a live
+        coordinator, thread or Master of the caller's; none for any other."""
+        response = await self._call("agent_tools", {"session_id": session_id})
+        return list(response.tools)
+
+    async def agent_operation(
+        self, session_id: str, tool: str, arguments: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """One call of a tool by the agent session, as the agent's account on
+        behalf of its person: its answer, as JSON values. ``NotFound`` for a
+        session that is no live agent of the caller's; ``WorkInvalid`` for a
+        refusal (the message says why)."""
+        response = await self._call(
+            "agent_operation",
+            {
+                "session_id": session_id,
+                "tool": tool,
+                "arguments_json": json.dumps(arguments or {}),
+            },
+        )
+        answer: dict[str, Any] = json.loads(response.result_json or "{}")
+        return answer
 
     # Schedules.
 

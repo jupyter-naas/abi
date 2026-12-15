@@ -137,6 +137,17 @@ class Refusing:
     def update_coordinator_settings(self, *_: Any) -> Any:
         return self._answer("update_coordinator_settings", None)
 
+    def agent_tools(self, session_id: str) -> list[str]:
+        return self._answer("agent_tools", [f"tool_of_{session_id}"])
+
+    def agent_operation(
+        self, session_id: str, tool: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        time.sleep(float(arguments.get("sleep", 0)))
+        return self._answer(
+            "agent_operation", {"session": session_id, "tool": tool, "got": arguments}
+        )
+
 
 REFUSALS: dict[str, tuple[BaseException, str, bool]] = {
     "get_project": (WorkNotFound("No project 1"), "NOT_FOUND", False),
@@ -356,6 +367,60 @@ def test_the_caller_comes_from_the_call_never_from_the_message(nats_url):
             "some-module",
             None,
         )
+    finally:
+        remote.stop()
+
+
+def test_an_agents_tool_call_goes_as_its_caller_with_its_json_and_waits_long(nats_url):
+    """The tools of a work agent's session: the arguments and the answer travel as JSON, the caller is the call's, a
+    refusal keeps its class, and a call may take longer than the client's default (a Master's write waits for its
+    person)."""
+    stub = Refusing(
+        {
+            "agent_operation": [
+                None,
+                None,
+                WorkNotFound("not one"),
+                WorkInvalid("No task #9."),
+            ]
+        }
+    )
+    remote = Served(stub, nats_url)
+    alice = Principal(id="usr_alice", kind="user")
+    try:
+        client = remote.client("api", timeout_seconds=1, unavailable_seconds=0.2)
+        acting = CallContext(principal=Principal(id="api", kind="service_account"))
+        with use_call_context(replace(acting, on_behalf_of=alice)):
+            assert client.agent_tools("sess-1") == ["tool_of_sess-1"]
+            answer = client.agent_operation(
+                "sess-1",
+                "coordinator_show",
+                {"task": 44, "steps": ["land"], "body": {"a": [1, None]}},
+            )
+            assert answer == {
+                "session": "sess-1",
+                "tool": "coordinator_show",
+                "got": {"task": 44, "steps": ["land"], "body": {"a": [1, None]}},
+            }
+            # Past the client's default of 1 s.
+            slow = client.agent_operation("sess-1", "master_api", {"sleep": 1.5})
+            assert slow["tool"] == "master_api"
+            with pytest.raises(WorkNotFound, match="not one"):
+                client.agent_operation("sess-1", "coordinator_status", {})
+            with pytest.raises(WorkInvalid, match="No task #9"):
+                client.agent_operation("sess-1", "coordinator_show", {"task": 9})
+        assert {(c.principal.id, c.on_behalf_of) for c in stub.seen} == {("api", alice)}
+        # A request whose arguments are not JSON is refused before the service.
+        with use_call_context(replace(acting, on_behalf_of=alice)):
+            request = pb.AgentOperationRequest(
+                session_id="sess-1", tool="x", arguments_json="{"
+            )
+            request.context.CopyFrom(client._rpc._context())
+            refused = client._rpc._call(
+                "abi.svc.work.v1.agent_operation", request, pb.AgentOperationResponse
+            )
+        assert refused.error.code == "INVALID_ARGUMENT"
+        assert stub.calls["agent_operation"] == 4
     finally:
         remote.stop()
 

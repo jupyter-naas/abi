@@ -168,6 +168,18 @@ class WorkClient:
             pb.SetDefaultWorkflowResponse,
         )
 
+    async def agent_tools(self, request: pb.AgentToolsRequest) -> pb.AgentToolsResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.agent_tools", request, pb.AgentToolsResponse
+        )
+
+    async def agent_operation(
+        self, request: pb.AgentOperationRequest
+    ) -> pb.AgentOperationResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.agent_operation", request, pb.AgentOperationResponse
+        )
+
     async def list_schedules(
         self, request: pb.ListSchedulesRequest
     ) -> pb.ListSchedulesResponse:

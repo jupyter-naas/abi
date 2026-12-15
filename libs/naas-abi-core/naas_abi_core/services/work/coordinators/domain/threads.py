@@ -175,7 +175,7 @@ def summary_text(value: object) -> str:
     """A wrap-up's summary: not empty, within MAX_SUMMARY. Raises InvalidRequest."""
     if not isinstance(value, str) or not value.strip():
         raise InvalidRequest(
-            "Wrap up with a short summary, on stdin: what was done, and what is left."
+            "Wrap up with a short summary: what was done, and what is left."
         )
     text = value.strip()
     if len(text) > MAX_SUMMARY:
@@ -620,7 +620,7 @@ class Threads:
         task, or the thread ended meanwhile), OutOfScope (outside its coordinator's scope), ThreadRefused (another open
         thread follows it)."""
         number = whole_number(
-            task_id, "follow takes a task number, like `coordinator.follow 44`"
+            task_id, "follow takes a task number, like `coordinator_follow(task=44)`"
         )
         task = await self._task(number)
         place = await self._place(thread.key)
@@ -675,7 +675,8 @@ class Threads:
         """The thread no longer follows the task; its projects stay. Raises InvalidRequest when it didn't follow it or the
         thread ended meanwhile, or ThreadRefused while it holds a wait on it."""
         number = whole_number(
-            task_id, "unfollow takes a task number, like `coordinator.unfollow 44`"
+            task_id,
+            "unfollow takes a task number, like `coordinator_unfollow(task=44)`",
         )
         async with self._lock:
             thread = _still_open(await self.get(thread.id))

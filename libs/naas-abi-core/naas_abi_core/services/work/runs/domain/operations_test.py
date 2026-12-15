@@ -1,5 +1,6 @@
 """Every operation a brief names is in the one table, the table holds no name that no brief uses, and no brief speaks of
-a terminal: its panes, its screens, or the programs that ran agents in them."""
+a terminal: its panes, its screens, or the programs that ran agents in them. A brief names a coordinator's or a
+Master's operation by its MCP tool's name (`coordinator_show`), a run's agents' as `group.verb` (`task.move`)."""
 
 import dataclasses
 import re
@@ -7,6 +8,7 @@ from datetime import UTC, datetime
 
 from naas_abi_core.services.work.runs.adapters.secondary.workflow_view import seeded
 from naas_abi_core.services.work.runs.domain import briefs, moves
+from naas_abi_core.services.work.runs.domain.agent_tools import TOOLS, tool_names
 from naas_abi_core.services.work.runs.domain.briefs import (
     Changes,
     FailedLanding,
@@ -287,18 +289,39 @@ def every_text() -> list[str]:
     return texts
 
 
+def _named(text: str) -> set[str]:
+    """The operations a text names: by their tool's name, or as `group.verb`."""
+    return operation_names(text) | {
+        TOOLS[name].operation for name in tool_names(text) if name in TOOLS
+    }
+
+
 def test_every_operation_a_brief_names_is_in_the_table():
     unknown = {name for text in every_text() for name in operation_names(text)} - set(
         OPERATIONS
     )
+    unknown_tools = {name for text in every_text() for name in tool_names(text)} - set(
+        TOOLS
+    )
 
-    assert unknown == set()
+    assert unknown == set() and unknown_tools == set()
 
 
 def test_every_operation_in_the_table_is_named_by_a_brief():
-    used = {name for text in every_text() for name in operation_names(text)}
+    used = {name for text in every_text() for name in _named(text)}
 
     assert set(OPERATIONS) - used == set()
+
+
+def test_briefs_name_the_coordinators_and_the_masters_operations_by_their_tools():
+    dotted = {
+        name
+        for text in every_text()
+        for name in operation_names(text)
+        if name.split(".")[0] in ("coordinator", "master")
+    }
+
+    assert dotted == set()
 
 
 def test_no_brief_speaks_of_a_terminal_its_panes_or_its_screens():

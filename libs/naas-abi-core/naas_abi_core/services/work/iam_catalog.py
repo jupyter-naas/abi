@@ -255,8 +255,11 @@ CATALOG = ActionCatalog(
             "start_master",
             "new_master",
             "stop_master",
+            "agent_tools",
+            "agent_operation",
             description="Talk to one's own coordinator or Master: a message, the read mark, a wake, a thread; start, "
-            "renew or stop one's Master.",
+            "renew or stop one's Master. Its agent session's tools over MCP (agent_tools, agent_operation) are its "
+            "person's call too: each runs as the agent's account.",
         ),
         _action(
             "ConfigureCoordinator",

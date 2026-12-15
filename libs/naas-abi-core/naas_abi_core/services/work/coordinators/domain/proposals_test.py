@@ -150,8 +150,14 @@ async def test_with_its_coordinator_on_a_proposal_is_kept_shown_in_its_chat_and_
     assert reason.text.startswith(
         f'Proposal 1, from #{desk.origin}\'s Builder agent: "Flaky upload test"\n\nIt fails 1 in 8 on main.\n\n'
     )
-    assert "`coordinator.file 1`" in reason.text and "`fold 1 <task>`" in reason.text
-    assert "`subtask 1 <parent>`" in reason.text and "`drop 1`" in reason.text
+    assert (
+        "`coordinator_file(proposal=1, reason=...)`" in reason.text
+        and "`coordinator_fold(proposal=1, task=..., reason=...)`" in reason.text
+    )
+    assert (
+        "`coordinator_subtask(proposal=1, parent=..., reason=...)`" in reason.text
+        and "`coordinator_drop(proposal=1, reason=...)`" in reason.text
+    )
     assert "Left open 10 minutes, it is filed in Incoming." in reason.text
 
 
@@ -298,7 +304,7 @@ async def test_a_long_description_is_cut_short_in_what_wakes_it_but_kept_whole(d
 
     [reason] = await desk.parts.reasons.pending(WEB)
     assert len(reason.text) <= MAX_REASON
-    assert "(cut short: `coordinator.proposals` has it whole)" in reason.text
+    assert "(cut short: `coordinator_proposals` has it whole)" in reason.text
     assert (await desk.store.get(proposal.id)).description == "x" * 20_000
 
 

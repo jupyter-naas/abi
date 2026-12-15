@@ -383,7 +383,7 @@ class MasterAgent:
             raise InvalidRequest(OWNERS_FINISH)
         if not isinstance(outcome, str) or not outcome.strip():
             raise InvalidRequest(
-                "finish takes your outcome as its text: what you found and did, for your coordinator."
+                "`master_finish` takes your `outcome`: what you found and did, for your coordinator."
             )
         if len(outcome := outcome.strip()) > MAX_OUTCOME:
             raise InvalidRequest(
@@ -404,7 +404,7 @@ class MasterAgent:
         return finished
 
     async def _close_later(self, session: MasterSession) -> None:
-        """Its session stops once `master.finish` had time to hear its answer."""
+        """Its session stops once `master_finish` had time to hear its answer."""
         await asyncio.sleep(self._finish_grace)
         if not session.session_id:
             return

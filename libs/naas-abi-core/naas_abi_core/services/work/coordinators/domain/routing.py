@@ -54,8 +54,8 @@ hands them (`_hand_unhanded`)."""
 
 import asyncio
 import dataclasses
+import json
 import logging
-import shlex
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
@@ -554,7 +554,7 @@ class WaitRouting:
         listed = ", ".join(f"#{r.task_id} ({KINDS.get(r.kind, r.kind)})" for r in held)
         raise ThreadRefused(
             f"This thread holds {len(held)} wait{'s' if len(held) != 1 else ''}: {listed}. Settle each, or hand it to "
-            "your person with `coordinator.escalate <task>`, saying why on stdin, then wrap up."
+            "your person with `coordinator_escalate(task, why)`, saying why, then wrap up."
         )
 
     async def check_unfollow(self, thread: CoordinatorThread, task_id: int) -> None:
@@ -569,8 +569,8 @@ class WaitRouting:
         kinds = ", ".join(KINDS.get(r.kind, r.kind) for r in held)
         raise ThreadRefused(
             f"This thread holds {len(held)} wait{'s' if len(held) != 1 else ''} on #{task_id} ({kinds}). Settle "
-            f"{'it' if len(held) == 1 else 'each'}, or hand it to your person with `coordinator.escalate "
-            f"{task_id}`, saying why on stdin, then unfollow."
+            f"{'it' if len(held) == 1 else 'each'}, or hand it to your person with "
+            f"`coordinator_escalate(task={task_id}, why=...)`, saying why, then unfollow."
         )
 
     def holds(self, thread_id: int, task_id: int, kinds: frozenset[str]) -> bool:
@@ -763,7 +763,7 @@ class WaitRouting:
                     f"{label} holds #{task_id}'s wait: leave it to that thread, or Close it to have it handed to you."
                 )
             raise InvalidRequest(
-                f"No wait of #{task_id} is on you: `coordinator.status` lists what waits. To raise something "
+                f"No wait of #{task_id} is on you: `coordinator_status` lists what waits. To raise something "
                 "else, say it in a reply."
             )
         now = self._now()
@@ -849,7 +849,7 @@ class WaitRouting:
         ]
         if not held:
             raise InvalidRequest(
-                f"No wait of #{task_id} is on this thread: `coordinator.status` lists what waits, and on whom. "
+                f"No wait of #{task_id} is on this thread: `coordinator_status` lists what waits, and on whom. "
                 "To raise something else, say it in a reply."
             )
         now = self._now()
@@ -916,7 +916,7 @@ class WaitRouting:
         ]
         if task is not None and (said := _inbox_line(record, task)):
             lines.append(
-                f"The inbox says: {cut_short(said, SAID, f'`coordinator.show {record.task_id}` has it whole')}"
+                f"The inbox says: {cut_short(said, SAID, f'`coordinator_show(task={record.task_id})` has it whole')}"
             )
         due = record.began + self._timeout
         lines.append(
@@ -929,17 +929,17 @@ class WaitRouting:
             # Held at its landing refusal limit (a final column adds no wait of its own for the hold): a retry is refused.
             lines.append(
                 f"#{n} is held, a hold only your person lifts: only they go on. Read why with "
-                f"`coordinator.show {n}`, then {up} with `coordinator.escalate {n}`, saying why on "
-                "stdin, or leave it to your person."
+                f"`coordinator_show(task={n})`, then {up} with `coordinator_escalate(task={n}, why=...)`: `why` says what "
+                "you saw. Or leave it to your person."
             )
         elif (
             record.kind == WaitKind.LANDING.value
         ):  # what a landing that failed takes, not an agent's request
             lines.append(
-                f"Read why it failed with `coordinator.show {n}`. When a retry can clear it, run "
-                f"`coordinator.retry-landing {n}` (its pull request closed on the forge: `coordinator.reopen-pr {n}` "
+                f"Read why it failed with `coordinator_show(task={n})`. When a retry can clear it, run "
+                f"`coordinator_retry_landing(task={n})` (its pull request closed on the forge: `coordinator_reopen_pr(task={n})` "
                 "first); "
-                f"else {up} with `coordinator.escalate {n}`, saying why on stdin."
+                f"else {up} with `coordinator_escalate(task={n}, why=...)`, saying why."
             )
         elif (
             record.kind == WaitKind.ENDED.value
@@ -947,20 +947,21 @@ class WaitRouting:
             # Named, since `resume` alone refuses a column with several agents' sessions.
             exited = _exited_session(task) if task is not None else None
             agent = (
-                f" --agent {shlex.quote(exited.agent)}"
+                f", agent={json.dumps(exited.agent)}"
                 if exited is not None and exited.agent
                 else ""
             )
             lines.append(
-                f"Its agent session ended. Read how it ended with `coordinator.show {n}` (its end reason, and "
-                f"the notes and summary it left). When nothing says it would exit again, run `coordinator.resume "
-                f"{n}{agent}`; else {up} with `coordinator.escalate {n}`, saying what you saw on stdin."
+                f"Its agent session ended. Read how it ended with `coordinator_show(task={n})` (its end reason, and "
+                f"the notes and summary it left). When nothing says it would exit again, run "
+                f"`coordinator_resume(task={n}{agent})`; else {up} with `coordinator_escalate(task={n}, why=...)`, "
+                "saying what you saw."
             )
         else:
             lines.append(
-                f"Read the agent's session with `coordinator.session {n}`, answer it with `coordinator.answer {n} …` or "
-                f"`coordinator.tell {n}`, "
-                f"or {up} with `coordinator.escalate {n}`, saying why on stdin."
+                f"Read the agent's session with `coordinator_session(task={n})`, answer it with `coordinator_answer(task={n}, answer=...)` or "
+                f"`coordinator_tell(task={n}, text=...)`, "
+                f"or {up} with `coordinator_escalate(task={n}, why=...)`, saying why."
             )
         return "\n".join(lines)
 
@@ -1055,13 +1056,13 @@ def _escalation(label: str, task_id: int, why: str, texts: list[str]) -> str:
     MAX_REASON. The reason is cut first, keeping at least a few lines of it; past that, the waits that don't fit are
     left out, named by their count."""
     head = f"{label} escalated #{task_id} to you: "
-    whole = f"`coordinator.log` of {label} has it whole"
+    whole = f"`coordinator_log` of {label} has it whole"
     room = MAX_REASON - len(head) - 2 - len("\n\n".join(texts))
     if room >= 1_000 or len(why) <= room:
         return head + cut_short(why, max(room, 0), whole) + "\n\n" + "\n\n".join(texts)
     why = cut_short(why, 1_000, whole)
     kept: list[str] = []
-    more = f"\n\n(and more waits of #{task_id}: `coordinator.status` lists them)"
+    more = f"\n\n(and more waits of #{task_id}: `coordinator_status` lists them)"
     for text in texts:
         if (
             len(head) + len(why) + 2 + len("\n\n".join([*kept, text])) + len(more)

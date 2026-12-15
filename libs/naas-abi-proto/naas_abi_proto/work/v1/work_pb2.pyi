@@ -856,6 +856,46 @@ class SetDefaultWorkflowResponse(_message.Message):
     conflict_detail: ConflictDetail
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., workflow: _Optional[_Union[BoardWorkflow, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
 
+class AgentToolsRequest(_message.Message):
+    __slots__ = ("context", "session_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    session_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., session_id: _Optional[str] = ...) -> None: ...
+
+class AgentToolsResponse(_message.Message):
+    __slots__ = ("error", "tools", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    TOOLS_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    tools: _containers.RepeatedScalarFieldContainer[str]
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., tools: _Optional[_Iterable[str]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class AgentOperationRequest(_message.Message):
+    __slots__ = ("context", "session_id", "tool", "arguments_json")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    TOOL_FIELD_NUMBER: _ClassVar[int]
+    ARGUMENTS_JSON_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    session_id: str
+    tool: str
+    arguments_json: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., session_id: _Optional[str] = ..., tool: _Optional[str] = ..., arguments_json: _Optional[str] = ...) -> None: ...
+
+class AgentOperationResponse(_message.Message):
+    __slots__ = ("error", "result_json", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    RESULT_JSON_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    result_json: str
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., result_json: _Optional[str] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
 class ScheduleChoice(_message.Message):
     __slots__ = ("provider", "model", "effort")
     PROVIDER_FIELD_NUMBER: _ClassVar[int]

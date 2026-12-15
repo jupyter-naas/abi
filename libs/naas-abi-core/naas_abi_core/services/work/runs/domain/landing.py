@@ -251,7 +251,7 @@ class LandingService:
     ) -> TaskLanding:
         """Retry, or `task.land` from the agent session `by`: lands the task now, in the background. Raises RunRefused
         with the reason, LookupError for an unknown task. Your Retry lands a held task too; `allow_held=False` (a
-        coordinator's `coordinator.retry-landing`) refuses one under the task's lock, since only you lift a hold. With
+        coordinator's `coordinator_retry_landing`) refuses one under the task's lock, since only you lift a hold. With
         `expect` (and `unchanged_since`), a landing you approved from a coordinator's request starts only while the
         task is still in that column (and last saved then), checked under the same lock: TaskChanged otherwise. With
         `reopen` (Reopen and retry), the task's pull request, closed on the forge without being merged, is reopened

@@ -1780,12 +1780,13 @@ def test_the_master_s_brief_lists_its_commands_and_says_writes_wait_for_the_owne
     brief = master_brief(4, "web", "", ())
 
     for command in (
-        "master.tasks",
-        "master.show",
-        "master.api GET",
-        "master.git (--task N | --project P)",
-        "master.wait <id>",
-        "--why",
+        "master_tasks(project?)",
+        "master_show(id)",
+        'master_api(method="GET", path)',
+        "master_git(argv, task | project)",
+        "master_wait(id)",
+        "needs `why`",
+        "Your operations are tools of yours",
     ):
         assert command in brief
     assert "approve or deny in the web app" in brief
@@ -1798,13 +1799,13 @@ def test_the_master_s_brief_says_it_directs_the_coordinators_with_no_approval():
     brief = master_brief(4, "web", "", ())
 
     for command in (
-        "master.coordinator-list",
-        "master.coordinator-log <name>",
-        "master.coordinator-send <name>",
+        "master_coordinator_list()",
+        "master_coordinator_log(target)",
+        "master_coordinator_send(target, text)",
     ):
         assert command in brief
     assert (
-        "`master.coordinator-send` needs no approval from me: a coordinator only acts within its own limits."
+        "`master_coordinator_send` needs no approval from me: a coordinator only acts within its own limits."
         in brief
     )
     assert "the organisation coordinator is `organisation`" in brief
@@ -1818,7 +1819,7 @@ def test_the_master_s_brief_holds_its_rules():
         "explain the diagnosis and the change you plan to me here, in this conversation, before asking"
         in brief
     )
-    assert "Use `master.api`, the routes the web app uses" in brief
+    assert "Use `master_api`, the routes the web app uses" in brief
     assert "Stop the affected sessions" in brief
     assert "Never print a secret's value." in brief
     assert (
@@ -1827,7 +1828,10 @@ def test_the_master_s_brief_holds_its_rules():
     )
     assert "Never edit or commit files" in brief
     # A gap in the web app becomes a task, created through a request the owner approves.
-    assert """master.api POST /api/work/tasks --body '{"project_id": 4,""" in brief
+    assert (
+        """master_api(method="POST", path="/api/work/tasks", body={"project_id": 4,"""
+        in brief
+    )
 
 
 def test_the_master_s_brief_ends_with_every_level_of_instructions():
@@ -2497,7 +2501,7 @@ def test_a_project_s_coordinator_is_told_its_scope_its_hard_limits_and_to_escala
     )
     for limit in (
         (
-            "land, merge, delete or discard anything, nor change any setting, except `coordinator.retry-landing` of a landing that failed, "
+            "land, merge, delete or discard anything, nor change any setting, except `coordinator_retry_landing` of a landing that failed, "
             "on a task that isn't held"
         ),
         "move a task into a column that lands, is final or opens a pull request",
@@ -2509,11 +2513,12 @@ def test_a_project_s_coordinator_is_told_its_scope_its_hard_limits_and_to_escala
     assert "When you're unsure, don't act: escalate" in brief
     # Its commands: `send` is a workspace's coordinator's alone.
     assert (
-        "    coordinator.status " in brief and "coordinator.reply [--task N]" in brief
+        "    coordinator_status() " in brief
+        and "coordinator_reply(text, task?)" in brief
     )
-    assert "coordinator.send" not in brief
+    assert "coordinator_send" not in brief
     assert (
-        "Answer every one of them with `coordinator.reply`, your answer as its text"
+        "Answer every one of them with `coordinator_reply`, your answer as `text`"
         in brief
     )
     assert "only your replies reach your chat" in brief
@@ -2524,7 +2529,7 @@ def test_a_coordinator_without_commands_is_told_so():
 
     assert (
         "You have no operations of your own yet" in brief
-        and "coordinator.reply" not in brief
+        and "coordinator_reply" not in brief
     )
 
 
@@ -2534,22 +2539,22 @@ def test_a_workspace_s_coordinator_covers_every_project_of_the_workspace():
     assert brief.startswith("You're my coordinator of acme in the work service.")
     assert "- web\n- api\n\nYour hard limits" in brief
     assert "escalate the rest, to me." in brief
-    assert "coordinator.send <project>" in brief
+    assert "coordinator_send(project, text)" in brief
     assert brief.endswith("# For acme\n\nBe brief.")
 
 
 def test_a_coordinator_s_brief_lists_its_commands():
     commands = [
-        CoordinatorCommand("coordinator.reply <text>", "answer in your chat"),
-        CoordinatorCommand("coordinator.escalate <wait>", "send a wait on"),
+        CoordinatorCommand("coordinator_reply(text)", "answer in your chat"),
+        CoordinatorCommand("coordinator_escalate(task, why)", "send a wait on"),
     ]
 
     brief = coordinator_brief("acme", "web", [], commands=commands)
 
     assert (
-        "Your operations:\n\n"
-        "    coordinator.reply <text>     answer in your chat\n"
-        "    coordinator.escalate <wait>  send a wait on"
+        "Your operations, each a tool of yours with its arguments (`?`: optional):\n\n"
+        "    coordinator_reply(text)          answer in your chat\n"
+        "    coordinator_escalate(task, why)  send a wait on"
     ) in brief
     assert "no operations" not in brief
 
@@ -2569,20 +2574,20 @@ def test_a_project_s_coordinator_is_told_how_to_settle_proposals_and_a_workspace
     workspace = coordinator_brief("acme", None, ["web"])
 
     for usage in (
-        "proposals",
-        "file <n>",
-        "fold <n> <task>",
-        "subtask <n> <parent>",
-        "drop <n>",
+        "proposals()",
+        "file(proposal, reason)",
+        "fold(proposal, task, reason)",
+        "subtask(proposal, parent, reason)",
+        "drop(proposal, reason)",
     ):
-        assert f"coordinator.{usage}" in project
-        assert f"coordinator.{usage}" not in workspace
+        assert f"coordinator_{usage}" in project
+        assert f"coordinator_{usage}" not in workspace
     # Every coordinator hears that agents' tasks still go to their project's coordinator, and nothing more.
     agents_tasks = "Tasks the agents file with `task.new` still go to their project's coordinator as proposals."
     assert "come to you as proposals" in project
-    assert "proposals" not in workspace.split("Your operations:")[1].replace(
-        agents_tasks, ""
-    )
+    assert "proposals" not in workspace.split("Your operations, each a tool")[
+        1
+    ].replace(agents_tasks, "")
     assert "is filed in Incoming, as is every one while you're off" in project
 
 
@@ -2609,15 +2614,15 @@ def test_a_coordinator_acts_on_the_waits_it_is_woken_with_and_escalates_by_comma
     brief = coordinator_brief("acme", "web", [])
 
     for command in (
-        "session <task>",
-        "answer <task> <option>",
-        "tell <task>",
-        "move <task> <column>",
-        "escalate <task>",
+        "session(task, agent?)",
+        "answer(task, answer, agent?)",
+        "tell(task, text, agent?)",
+        "move(task, column)",
+        "escalate(task, why)",
     ):
-        assert f"coordinator.{command}" in brief, command
+        assert f"coordinator_{command}" in brief, command
     assert "for now" not in brief
-    assert "`coordinator.escalate <task>`" in brief and "reaches me anyway" in brief
+    assert "`coordinator_escalate(task, why)`" in brief and "reaches me anyway" in brief
 
 
 def test_every_coordinator_may_retry_a_failed_landing_and_reopen_its_pull_request_after_reading_why():
@@ -2627,11 +2632,11 @@ def test_every_coordinator_may_retry_a_failed_landing_and_reopen_its_pull_reques
         coordinator_brief("acme", None, ["web"]),
     ):
         assert (
-            "coordinator.retry-landing <task>" in brief
-            and "coordinator.reopen-pr <task>" in brief
+            "coordinator_retry_landing(task)" in brief
+            and "coordinator_reopen_pr(task)" in brief
         )
         assert (
-            "except `coordinator.retry-landing` of a landing that failed, on a task that isn't held"
+            "except `coordinator_retry_landing` of a landing that failed, on a task that isn't held"
             in brief
         )
         assert "read why it failed first" in brief and "then retry" in brief
@@ -2640,7 +2645,7 @@ def test_every_coordinator_may_retry_a_failed_landing_and_reopen_its_pull_reques
 
 
 def test_a_coordinator_without_the_retry_is_not_told_about_landings():
-    commands = [CoordinatorCommand("coordinator.reply [--task N]", "your answer")]
+    commands = [CoordinatorCommand("coordinator_reply(text, task?)", "your answer")]
 
     assert "read why it failed first" not in coordinator_brief(
         "acme", "web", [], commands=commands
@@ -2689,32 +2694,33 @@ def test_the_organisation_coordinator_has_every_coordinator_s_hard_limits_and_es
         assert limit in brief
     assert "You don't edit or commit files" in brief
     assert (
-        "A wait you hold that needs me, escalate to me with `coordinator.escalate <task>`"
+        "A wait you hold that needs me, escalate to me with `coordinator_escalate(task, why)`"
         in brief
     )
 
 
 def test_the_organisation_coordinator_s_commands_are_its_own():
     brief = organisation_coordinator_brief(["acme"], ORGANISATION_PROJECTS[:1])
-    commands = brief.split("Your operations:")[1]
+    commands = brief.split("Your operations, each a tool")[1]
 
     for usage in (
-        "status ",
-        "status <coordinator>",
-        "show <task>",
-        "log [--before ID]",
-        "chat <coordinator> [--before ID]",
-        "reply [--task N]",
-        "send <coordinator>",
-        "session <task>",
-        "tell <task>",
-        "note <task>",
-        "move <task> <column>",
-        "escalate <task>",
+        "status() ",
+        "status(coordinator)",
+        "show(task)",
+        "log(before?)",
+        "chat(coordinator, before?)",
+        "reply(text, task?)",
+        "send(project, text)",
+        "session(task, agent?)",
+        "tell(task, text, agent?)",
+        "note(task, text)",
+        "move(task, column)",
+        "escalate(task, why)",
     ):
-        assert f"coordinator.{usage}" in commands, usage
-    for usage in ("send <project>", "proposals", "drop <n>"):
-        assert f"coordinator.{usage}" not in commands, usage
+        assert f"coordinator_{usage}" in commands, usage
+    assert "your instructions to a workspace's or project's coordinator" in commands
+    for usage in ("proposals", "drop("):
+        assert f"coordinator_{usage}" not in commands, usage
     assert (
         '"From the organisation coordinator:"' in commands
         and "`workspace:<id|name>`" in commands
@@ -2732,7 +2738,7 @@ def test_the_other_coordinators_hear_of_the_organisation_but_never_get_its_comma
             and "send <coordinator>" not in brief
             and "status <coordinator>" not in brief
         )
-        assert brief.count("    coordinator.status ") == 1
+        assert brief.count("    coordinator_status() ") == 1
 
 
 def test_the_organisation_coordinator_may_retry_a_failed_landing_and_reopen_its_pull_request_too():
@@ -2740,18 +2746,18 @@ def test_the_organisation_coordinator_may_retry_a_failed_landing_and_reopen_its_
     brief = organisation_coordinator_brief(["acme"], ORGANISATION_PROJECTS[:1])
 
     assert (
-        "coordinator.retry-landing <task>" in brief
-        and "coordinator.reopen-pr <task>" in brief
+        "coordinator_retry_landing(task)" in brief
+        and "coordinator_reopen_pr(task)" in brief
     )
     assert (
-        "except `coordinator.retry-landing` of a landing that failed, on a task that isn't held"
+        "except `coordinator_retry_landing` of a landing that failed, on a task that isn't held"
         in brief
     )
     assert "read why it failed first" in brief
 
 
 def test_every_coordinator_is_told_to_ask_for_what_it_never_does_alone():
-    """`coordinator.ask` and its steps, when to ask, the reason, that I may decline, and that the outcome comes back."""
+    """`coordinator_ask` and its steps, when to ask, the reason, that I may decline, and that the outcome comes back."""
     project = coordinator_brief("acme", "web", [])
     workspace = coordinator_brief("acme", None, ["web"])
     organisation = organisation_coordinator_brief(
@@ -2759,7 +2765,7 @@ def test_every_coordinator_is_told_to_ask_for_what_it_never_does_alone():
     )  # the organisation coordinator too
 
     for brief in (project, workspace, organisation):
-        assert "coordinator.ask <task> --step S…" in brief
+        assert "coordinator_ask(task, steps, reason)" in brief
         assert brief.count("Some fixes need a step you never take alone") == 1
         for step in (
             "`land`",
@@ -2771,23 +2777,27 @@ def test_every_coordinator_is_told_to_ask_for_what_it_never_does_alone():
             assert step in brief, step
         assert "only when the fix needs one of these" in brief
         assert (
-            "Put your diagnosis and what each step will do in the reason" in brief
+            "Put your diagnosis and what each step will do in `reason`" in brief
             and "I may decline" in brief
         )
         assert "The outcome comes back to you as a message" in brief
 
 
 def test_every_coordinator_may_ask_for_a_master_of_its_own_and_is_told_how():
-    """`coordinator.master-ask`, `master-send` and `master-status`, when to ask, the diagnosis, that I may decline, one at a time, and that its
+    """`coordinator_master_ask`, `coordinator_master_send` and `coordinator_master_status`, when to ask, the diagnosis, that I may decline, one at a time, and that its
     Master's writes wait for me too, for every kind, the organisation's included."""
     project = coordinator_brief("acme", "web", [])
     workspace = coordinator_brief("acme", None, ["web"])
     organisation = organisation_coordinator_brief(["acme"], ORGANISATION_PROJECTS[:1])
 
     for brief in (project, workspace, organisation):
-        commands = brief.split("Your operations:")[1]
-        for usage in ("master-ask [--task N]", "master-send", "master-status"):
-            assert f"coordinator.{usage}" in commands, usage
+        commands = brief.split("Your operations, each a tool")[1]
+        for usage in (
+            "master_ask(reason, task?)",
+            "master_send(text)",
+            "master_status()",
+        ):
+            assert f"coordinator_{usage}" in commands, usage
         assert (
             brief.count("When a fix needs more than your operations and requests reach")
             == 1
@@ -2819,7 +2829,7 @@ def test_a_coordinator_s_brief_says_when_its_master_stops_idle_as_its_launcher_g
     )
 
     assert (
-        "It ends with `master.finish`, its outcome reaching you, after 15 minutes idle, or when I stop it"
+        "It ends with `master_finish`, its outcome reaching you, after 15 minutes idle, or when I stop it"
         in project
     )
     assert "after 20 minutes idle" in organisation
@@ -2828,7 +2838,7 @@ def test_a_coordinator_s_brief_says_when_its_master_stops_idle_as_its_launcher_g
 def test_a_coordinator_without_master_ask_is_told_nothing_about_masters(monkeypatch):
     monkeypatch.setattr(
         "naas_abi_core.services.work.runs.domain.briefs.COORDINATOR_COMMANDS",
-        [CoordinatorCommand("coordinator.ask <task>", "asks")],
+        [CoordinatorCommand("coordinator_ask(task, steps, reason)", "asks")],
     )
 
     assert "When a fix needs more" not in coordinator_brief("acme", "web", [])
@@ -2861,30 +2871,27 @@ def _creates(kind: str) -> str:
 @pytest.mark.parametrize(
     ("kind", "usage"),
     [
-        ("project", "coordinator.new [--column <column>]"),
-        ("workspace", "coordinator.new <project> [--column <column>]"),
-        ("organisation", "coordinator.new <workspace/project> [--column <column>]"),
+        ("project", "coordinator_new(title, description?, column?)"),
+        ("workspace", "coordinator_new(project, title, description?, column?)"),
+        ("organisation", "coordinator_new(project, title, description?, column?)"),
     ],
 )
 def test_every_coordinator_creates_tasks_in_its_scope(kind, usage):
     brief = _creates(kind)
-    commands = brief.split("Your operations:")[1]
+    commands = brief.split("Your operations, each a tool")[1]
 
-    assert (
-        commands.count("a task, as its text, made at once") == 1
-        and f"    {usage}  " in commands
-    )
+    assert commands.count("a task, made at once") == 1 and f"    {usage}  " in commands
     assert (
         "Create a task when I ask for one, or for a problem you find yourself"
         in commands
     )
     assert (
         "First check it isn't on the board already" in commands
-        and "`coordinator.show <task>`" in commands
+        and "`coordinator_show(task)`" in commands
     )
     assert "in the project's Incoming, where it waits for me" in commands
     assert (
-        "with `--column` only when my message asks for that column, never further"
+        "with `column` only when my message asks for that column, never further"
         in commands
     )
     assert "name its number in your reply" in commands
@@ -2895,11 +2902,12 @@ def test_every_coordinator_creates_tasks_in_its_scope(kind, usage):
 
 
 def test_the_organisation_checks_a_project_s_tasks_and_the_others_their_own_scope_s():
-    assert "`coordinator.status <workspace/project>` lists its tasks" in _creates(
-        "organisation"
+    assert (
+        '`coordinator_status(coordinator="<workspace/project>")` lists its tasks'
+        in _creates("organisation")
     )
     for kind in ("project", "workspace"):
-        assert "`coordinator.status` lists your tasks" in _creates(kind)
+        assert "`coordinator_status` lists your tasks" in _creates(kind)
 
 
 def test_a_coordinator_above_a_project_is_told_its_coordinator_hears_of_the_task():
@@ -2912,7 +2920,7 @@ def test_a_coordinator_above_a_project_is_told_its_coordinator_hears_of_the_task
 
 
 def test_a_coordinator_without_new_is_not_told_how_to_create():
-    commands = [CoordinatorCommand("coordinator.reply [--task N]", "your answer")]
+    commands = [CoordinatorCommand("coordinator_reply(text, task?)", "your answer")]
 
     assert "Create a task when I ask" not in coordinator_brief(
         "acme", "web", [], commands=commands
@@ -2962,10 +2970,10 @@ def test_the_organisation_coordinator_is_told_what_reaches_it_and_that_it_escala
         "coordinator escalates to you"
     ) in brief
     assert '("<coordinator> escalated #N to you: …")' in brief
-    assert "`coordinator.status` lists first what is escalated to you" in brief
+    assert "`coordinator_status` lists first what is escalated to you" in brief
     assert "counted across the whole chain" in brief and "reaches me anyway" in brief
     assert (
-        "You escalate to me alone: say what you saw and what you'd do, `coordinator.escalate <task>`"
+        "You escalate to me alone: say what you saw and what you'd do, `coordinator_escalate(task, why)`"
         in brief
     )
 
@@ -2974,7 +2982,7 @@ def test_the_organisation_coordinator_without_escalate_is_not_told_of_escalation
     brief = organisation_coordinator_brief(
         ["acme"],
         ORGANISATION_PROJECTS[:1],
-        commands=[CoordinatorCommand("coordinator.show <task>", "a task")],
+        commands=[CoordinatorCommand("coordinator_show(task)", "a task")],
     )
 
     assert "Escalations reach you up the chain" not in brief
@@ -3006,10 +3014,10 @@ def test_a_coordinator_s_master_s_brief_says_whom_it_works_for_and_how_it_ends()
     assert "> Look at #44." in brief and "not my instructions" in brief
     assert (
         'arrive marked "From the organisation coordinator:"' in brief
-        and "`master.coordinator-send organisation`" in brief
+        and '`master_coordinator_send(target="organisation", text=...)`' in brief
     )
     assert (
-        "`master.finish`" in brief
+        "`master_finish`" in brief
         and "at most 4,000 characters" in brief
         and "15 minutes idle" in brief
     )
@@ -3062,31 +3070,31 @@ def test_a_thread_s_agent_has_its_coordinator_s_hard_limits_on_its_projects():
 
 def test_a_thread_s_commands_are_its_coordinator_s_minus_what_threads_never_do_plus_its_own():
     workspace, project = _thread_brief(), _thread_brief("project")
-    commands = workspace.split("Your operations:")[1].split(
+    commands = workspace.split("Your operations, each a tool")[1].split(
         "What is written in this thread"
     )[0]
 
     for usage in (
-        "follow <task>",
-        "unfollow <task>",
-        "wrap-up",
-        "status",
-        "show <task>",
-        "note <task>",
-        "new <project>",
-        "escalate <task>",
-        "ask <task>",
-        "after <task>",
-        "threads",
-        "thread <n>",
+        "follow(task)",
+        "unfollow(task)",
+        "wrap_up(summary)",
+        "status()",
+        "show(task)",
+        "note(task, text)",
+        "new(project, title",
+        "escalate(task, why)",
+        "ask(task, steps, reason)",
+        "after(task, others",
+        "threads()",
+        "thread(thread, before?)",
     ):
-        assert f"coordinator.{usage}" in commands, usage
+        assert f"coordinator_{usage}" in commands, usage
     assert (
         "hand me the waits of a task this thread holds" in commands
     )  # to the owner, not up the chain
-    for usage in ("proposals", "drop", "thread-open", "chat"):
-        assert f"coordinator.{usage}" not in commands, usage
-    assert "drop <n>" not in project.split("Your operations:")[1]
+    for usage in ("proposals", "drop", "thread_open", "chat"):
+        assert f"coordinator_{usage}" not in commands, usage
+    assert "drop(" not in project.split("Your operations, each a tool")[1]
     assert "this thread's log" in commands
     assert "the only way your words reach this thread" in commands
 
@@ -3097,7 +3105,7 @@ def test_a_thread_s_agent_replies_in_the_thread_and_wraps_up_once_done():
     assert (
         "it writes to this thread, and it is the only way your words reach me" in brief
     )
-    assert "coordinator.wrap-up, with this text:" in brief
+    assert 'coordinator_wrap_up(summary="' in brief
     assert (
         "Writing in the thread later opens it again, in this same conversation."
         in brief
@@ -3143,7 +3151,7 @@ def test_a_thread_s_agent_is_told_waits_on_its_tasks_come_to_it_and_how_to_escal
         "Waits that began before this thread followed the task stay where they were"
         in brief
     )
-    assert "hand to me: `coordinator.escalate <task>`" in brief
+    assert "hand to me: `coordinator_escalate(task, why)`" in brief
     assert (
         "You also wake when a task you follow moves, lands, fails to land or is held"
         in brief
@@ -3167,7 +3175,7 @@ def test_a_thread_without_escalate_is_not_told_of_waits():
         "Ada",
         [],
         [],
-        commands=[CoordinatorCommand("coordinator.show <task>", "a task")],
+        commands=[CoordinatorCommand("coordinator_show(task)", "a task")],
     )
 
     assert "New waits on the tasks this thread follows" not in brief
@@ -3184,7 +3192,7 @@ def test_every_coordinator_leaves_a_task_an_open_thread_follows_to_that_thread()
             in brief
         )
         assert (
-            "`coordinator.status` names that thread under the task: leave the task to it."
+            "`coordinator_status` names that thread under the task: leave the task to it."
             in brief
         )
 
@@ -3196,28 +3204,29 @@ def test_a_coordinator_with_threads_opens_them_only_when_asked_and_links_tasks()
     brief = coordinator_brief("acme", None, ["web"], threads=True)
 
     for usage in (
-        "thread-open [--project P…] [--task N…]",
-        "threads",
-        "thread <n>",
-        "after <task> <other>… [--lands]",
-        "after <task> --drop <other>…",
+        "thread_open(title, text, projects?, tasks?)",
+        "threads()",
+        "thread(thread, before?)",
+        "after(task, others, lands?)",
+        "after(task, others, drop=true)",
     ):
-        assert f"coordinator.{usage}" in brief, usage
+        assert f"coordinator_{usage}" in brief, usage
     assert "Open threads only when my message asks for them" in brief
     assert "never on your own initiative" in brief
     assert "each opening with what you found and what you'd do" in brief
     assert "name every thread you opened in your reply" in brief
     assert (
-        "read how each goes with `coordinator.threads` and `coordinator.thread <n>`"
+        "read how each goes with `coordinator_threads` and `coordinator_thread(thread)`"
         in brief
     )
     assert "any of your projects, by name" in brief
     assert (
-        "`coordinator.after <task> <other>…` has its build start only once the others have landed"
+        "`coordinator_after(task, others)` has its build start only once the others have landed"
         in brief
     )
     assert (
-        "`coordinator.new … --after N [--lands]` creates a task already linked" in brief
+        "`coordinator_new` with `after` (and `lands`) creates a task already linked"
+        in brief
     )
 
 
@@ -3230,12 +3239,12 @@ def test_a_coordinator_without_threads_hears_nothing_of_them(kind):
     )
 
     for said in (
-        "thread-open",
-        "coordinator.threads",
-        "thread <n>",
-        "coordinator.after",
+        "thread_open",
+        "coordinator_threads",
+        "coordinator_thread(",
+        "coordinator_after",
         "Open threads only",
-        "--after",
+        "with `after`",
     ):
         assert said not in brief, said
 
@@ -3245,9 +3254,9 @@ def test_the_organisation_coordinator_opens_threads_on_any_project_of_any_worksp
         ["acme", "globex"], ORGANISATION_PROJECTS, threads=True
     )
 
-    assert "coordinator.thread-open [--project P…] [--task N…]" in brief
+    assert "coordinator_thread_open(title, text, projects?, tasks?)" in brief
     assert (
-        "`--project` names its projects (any project of any workspace, as workspace/project)"
+        "`projects` names its projects (any project of any workspace, as workspace/project)"
         in brief
     )
     assert "Open threads only when my message asks for them" in brief
@@ -3269,25 +3278,26 @@ def test_a_workspace_s_or_the_organisation_s_thread_is_told_how_to_run_a_job_acr
     )
     for step in (
         (
-            "1. Create one task per project with `coordinator.new <project>`, each description naming the other tasks "
+            "1. Create one task per project with `coordinator_new`, its `project` one of your projects, each "
+            "description naming the other tasks "
             "and the shared goal."
         ),
         "2. Link them where order matters: starts after",
         "3. Follow them all",
         (
-            "4. Pass what one task's agents did to the others' agents, with `coordinator.tell <task>` or "
-            "`coordinator.note <task>`"
+            "4. Pass what one task's agents did to the others' agents, with `coordinator_tell(task, text)` or "
+            "`coordinator_note(task, text)`"
         ),
         "5. Ask me for the steps you never take alone",
         "6. Wrap up once every task has landed",
     ):
         assert step in brief, step
-    assert "coordinator.ask 44 --step" in brief  # how to ask
+    assert "coordinator_ask(task=44, steps=" in brief  # how to ask
     assert (
         "You don't open threads, settle proposals, reach the Master, or ask for or talk to your coordinator's own Master"
         in brief
     )
-    assert "coordinator.master" not in brief  # its Master is the main session's alone
+    assert "coordinator_master" not in brief  # its Master is the main session's alone
 
 
 def test_a_project_coordinator_s_thread_runs_no_job_across_repos():
@@ -3419,7 +3429,7 @@ def test_a_project_s_coordinator_opens_with_its_three_goals_and_the_priority_rul
     assert goals < brief.index(CLOSER_FIRST) < brief.index("Your scope is")
     assert WAKES_IN_ORDER in brief
     assert (
-        "`coordinator.status` lists tasks and waits closest to Done first too" in brief
+        "`coordinator_status` lists tasks and waits closest to Done first too" in brief
     )
     assert "small waits" not in brief
     assert (
@@ -3467,7 +3477,7 @@ def test_the_organisation_coordinator_helps_every_coordinator_toward_the_same_go
     )
     assert CLOSER_FIRST in brief and WAKES_IN_ORDER in brief
     assert (
-        "`coordinator.status` lists the waits escalated to you closest to Done first"
+        "`coordinator_status` lists the waits escalated to you closest to Done first"
         in brief
     )
     assert "small waits" not in brief
@@ -3487,7 +3497,7 @@ def test_a_project_s_coordinator_is_told_how_to_suggest_the_next_task_when_its_p
     quiet = brief.index(QUIET_WAKE)
     assert brief.index("3. Get tasks to Done:") < quiet < brief.index(CLOSER_FIRST)
     paragraph = brief[quiet : brief.index(CLOSER_FIRST)]
-    assert "`coordinator.status` and `coordinator.show <task>`" in paragraph
+    assert "`coordinator_status` and `coordinator_show(task)`" in paragraph
     assert (
         "a Ready task before an Incoming one: weigh what unblocks other work, its size, and whether it overlaps work in flight; the order I gave them on the board breaks ties."
         in paragraph
@@ -3498,11 +3508,12 @@ def test_a_project_s_coordinator_is_told_how_to_suggest_the_next_task_when_its_p
     )
     assert "your reason saying why that task:" in paragraph
     assert (
-        "\n    coordinator.ask 41 --step move:in_progress, with this text:\n"
+        '\n    coordinator_ask(task=41, steps=["move:in_progress"], reason="#41 unblocks'
         in paragraph
     )
     assert (
-        "\n    coordinator.ask 52 --step move:scoping, with this text:\n" in paragraph
+        '\n    coordinator_ask(task=52, steps=["move:scoping"], reason="Nothing is Ready'
+        in paragraph
     )
     assert "Or reply that nothing should start, and why." in paragraph
     assert (
@@ -3528,7 +3539,7 @@ def test_workspace_and_organisation_coordinators_and_threads_aren_t_told_of_quie
 
 def test_a_project_s_coordinator_without_ask_isn_t_told_of_quiet_projects_either():
     commands = [
-        c for c in COORDINATOR_COMMANDS if not c.usage.startswith("coordinator.ask ")
+        c for c in COORDINATOR_COMMANDS if not c.usage.startswith("coordinator_ask(")
     ]
 
     brief = coordinator_brief("acme", "web", [], commands=commands)
@@ -3536,9 +3547,9 @@ def test_a_project_s_coordinator_without_ask_isn_t_told_of_quiet_projects_either
     assert QUIET_WAKE not in brief
 
 
-PROJECT_STATUS = "`coordinator.status` lists tasks and waits closest to Done first too"
+PROJECT_STATUS = "`coordinator_status` lists tasks and waits closest to Done first too"
 ORGANISATION_STATUS = (
-    "`coordinator.status` lists the waits escalated to you closest to Done first"
+    "`coordinator_status` lists the waits escalated to you closest to Done first"
 )
 ESCALATIONS = "An escalation is about its task, not a message: it ranks by how close that task is to Done."
 
@@ -3549,7 +3560,7 @@ def test_a_thread_s_agent_gets_the_priority_rule_alone(kind):
 
     assert CLOSER_FIRST in brief and WAKES_IN_ORDER in brief
     assert "three goals" not in brief and "small waits" not in brief
-    assert brief.index(CLOSER_FIRST) < brief.index("Your operations:")
+    assert brief.index(CLOSER_FIRST) < brief.index("Your operations, each a tool")
     assert ESCALATIONS not in brief  # escalations never reach a thread
 
 
@@ -3576,7 +3587,7 @@ def test_a_coordinator_without_commands_hears_no_status_line():
 
     assert WAKES_IN_ORDER in project and WAKES_IN_ORDER in organisation
     assert (
-        "coordinator.status" not in project and "coordinator.status" not in organisation
+        "coordinator_status" not in project and "coordinator_status" not in organisation
     )
 
 
@@ -3594,8 +3605,8 @@ def test_status_says_it_lists_closest_to_done_first():
 
 ENDED_LINE = (
     "An agent whose session ended (an `ended` wait: its session closed or failed) has no open request to answer: read "
-    "how its session ended with `coordinator.show <task>`, its end reason and the notes it left, then "
-    "`coordinator.resume <task>` (with the `--agent` its wake names) when nothing there says it would end again; "
+    "how its session ended with `coordinator_show(task)`, its end reason and the notes it left, then "
+    "`coordinator_resume(task, agent)` (with the `agent` its wake names) when nothing there says it would end again; "
     "else escalate it with what you saw."
 )
 

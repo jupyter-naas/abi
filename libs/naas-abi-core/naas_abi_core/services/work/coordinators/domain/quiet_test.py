@@ -192,7 +192,7 @@ async def test_a_project_quiet_for_the_quiet_time_wakes_its_coordinator_naming_t
         "web is quiet: none of its task agents has worked for 10 minutes. Keep work going:"
     )
     assert woke.endswith(
-        'Candidates, in the board\'s order:\n- #41 "Task 41" (Ready): --step move:in_progress'
+        'Candidates, in the board\'s order:\n- #41 "Task 41" (Ready): step move:in_progress'
     )
     assert [(r.task_id, r.message) for r in await quiet.parts.reasons.pending(WEB)] == [
         (None, False)
@@ -370,7 +370,7 @@ async def test_nothing_without_candidates_and_a_wake_once_one_comes():
     quiet.tasks.put(task(50, "incoming"))
     await quiet.at(T0 + 31 * MIN)
     [woke] = await quiet.woke()
-    assert '- #50 "Task 50" (Incoming): --step move:scoping' in woke
+    assert '- #50 "Task 50" (Incoming): step move:scoping' in woke
     await close(quiet)
 
 
@@ -753,9 +753,9 @@ def test_the_text_fits_max_reason_saying_how_many_more():
     listed = text.count("\n- #")
     assert 0 < listed < len(found)
     assert text.endswith(
-        f"\n- and {len(found) - listed} more: `coordinator.status` lists them."
+        f"\n- and {len(found) - listed} more: `coordinator_status` lists them."
     )
-    assert f'- #1 "{"x" * 99}…" (Ready): --step move:in_progress' in text
+    assert f'- #1 "{"x" * 99}…" (Ready): step move:in_progress' in text
 
 
 def test_the_text_says_how_long_in_minutes_then_hours():
@@ -771,7 +771,7 @@ async def test_a_long_list_of_candidates_wakes_within_max_reason():
     await quiet.at(T0 + 10 * MIN)
 
     [woke] = await quiet.woke()
-    assert len(woke) <= MAX_REASON and "more: `coordinator.status` lists them." in woke
+    assert len(woke) <= MAX_REASON and "more: `coordinator_status` lists them." in woke
     await close(quiet)
 
 

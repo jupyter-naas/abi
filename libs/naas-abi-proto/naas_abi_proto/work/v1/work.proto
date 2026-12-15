@@ -559,6 +559,36 @@ message SetDefaultWorkflowResponse {
   optional ConflictDetail conflict_detail = 15;
 }
 
+// -- The work agents' tools over MCP ------------------------------------------------
+
+// The tools an agent session gets now: those of a live coordinator, thread or
+// Master of the caller's; none for any other session.
+message AgentToolsRequest {
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+}
+
+message AgentToolsResponse {
+  abi.common.v1.CallError error = 1;
+  repeated string tools = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+// One call of a tool by the agent session, as the agent's account on behalf
+// of its person. The arguments and the answer are JSON objects, as text.
+message AgentOperationRequest {
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+  string tool = 3;
+  string arguments_json = 4;
+}
+
+message AgentOperationResponse {
+  abi.common.v1.CallError error = 1;
+  string result_json = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
 // -- Schedules -------------------------------------------------------------------
 
 // The start agent's provider, model and effort for each run's task.

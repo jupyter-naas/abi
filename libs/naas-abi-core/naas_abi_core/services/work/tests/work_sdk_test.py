@@ -201,6 +201,26 @@ async def _drive_schedules(url: str) -> None:
         await client.close()
 
 
+async def _agent_tools(url: str) -> None:
+    client = ABIClient(url, TEST_TOKENS.token(MODULE))
+    work: WorkService = ServicesProxy(
+        client, ModuleDependencies(services=("work",)), MODULE
+    ).work
+    try:
+        # A session that is no live coordinator's, thread's or Master's: no tool, and each call is refused.
+        assert await work.agent_tools("sess-1") == []
+        with pytest.raises(NotFound):
+            await work.agent_operation("sess-1", "coordinator_status")
+        with pytest.raises(WorkInvalid):
+            await work.agent_operation("sess-1", "coordinator status", {})
+    finally:
+        await client.close()
+
+
+def test_a_module_reaches_the_agents_tools_through_the_sdk(remote: Served):
+    asyncio.run(_agent_tools(remote.nats_url))
+
+
 def test_a_module_uses_the_work_service_through_the_sdk(remote: Served):
     asyncio.run(_drive(remote.nats_url))
 

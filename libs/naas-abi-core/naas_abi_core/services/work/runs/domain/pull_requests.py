@@ -433,7 +433,7 @@ class PullRequestService:
 
     async def reopen(self, task_id: int, *, for_landing: bool = False) -> PullStatus:
         """Reopens the task's own pull request, closed on the forge without being merged (a coordinator's
-        `coordinator.reopen-pr`): the one its record names, the same number, with the project's token, as the other
+        `coordinator_reopen_pr`): the one its record names, the same number, with the project's token, as the other
         forge calls. The record keeps what the forge says, so the refresh reads it again and a Retry merges it. Raises
         RunRefused saying why: no pull request recorded, one open or merged, the task's work discarded (discarding is
         the owner's, so undoing one is too), the forge's own refusal. LookupError for an unknown task.

@@ -63,8 +63,10 @@ WORK = "work"  # how the work service signs its notes
 WORK_NAME = "The work service"  # how its notes and entries name it
 TICK_SECONDS = 30.0
 SETTLE = (
-    "Settle it with your reason as its text: `coordinator.file {id}` (a task in Incoming), `fold {id} <task>` (a "
-    "note on a task of the project), `subtask {id} <parent>` (a subtask) or `drop {id}`."
+    "Settle it with your reason: `coordinator_file(proposal={id}, reason=...)` (a task in Incoming), "
+    "`coordinator_fold(proposal={id}, task=..., reason=...)` (a note on a task of the project), "
+    "`coordinator_subtask(proposal={id}, parent=..., reason=...)` (a subtask) or "
+    "`coordinator_drop(proposal={id}, reason=...)`."
 )
 # How a settled proposal's note and entry say it, before its quoted title.
 VERBS = {
@@ -229,7 +231,8 @@ class Proposals:
         """A note on a task of its project, holding the proposal whole and the reason."""
         why = reason_text(reason)
         target = whole_number(
-            task_id, "fold takes the task to add it to, like `coordinator.fold 7 44`."
+            task_id,
+            "fold takes the task to add it to, like `coordinator_fold(proposal=7, task=44, reason=...)`.",
         )
 
         async def act(proposal: Proposal) -> tuple[int | None, str]:
@@ -246,7 +249,8 @@ class Proposals:
         """A subtask of a task of its project, as late subtasks are added, with the reason as a note on it."""
         why = reason_text(reason)
         parent = whole_number(
-            parent_id, "subtask takes its parent task, like `coordinator.subtask 7 44`."
+            parent_id,
+            "subtask takes its parent task, like `coordinator_subtask(proposal=7, parent=44, reason=...)`.",
         )
 
         async def act(proposal: Proposal) -> tuple[int | None, str]:
@@ -399,9 +403,9 @@ class Proposals:
         head = f'Proposal {proposal.id}, from {proposal.by}: "{proposal.title}"'
         tail = (
             f"{SETTLE.format(id=proposal.id)} Left open {_minutes(timeout)}, it is filed in Incoming. "
-            "`coordinator.proposals` lists your open ones whole."
+            "`coordinator_proposals` lists your open ones whole."
         )
-        cut = "\n… (cut short: `coordinator.proposals` has it whole)"
+        cut = "\n… (cut short: `coordinator_proposals` has it whole)"
         room = MAX_REASON - len(f"{head}\n\n\n\n{tail}")
         description = proposal.description.strip() or "(no description)"
         if len(description) > room:

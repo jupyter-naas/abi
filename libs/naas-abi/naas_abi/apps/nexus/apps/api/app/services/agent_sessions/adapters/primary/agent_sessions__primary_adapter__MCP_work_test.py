@@ -1,0 +1,625 @@
+"""The work agents' tools on ABI's MCP route, end to end: Nexus's identity
+middleware and credentials, the engine's IAM, the core ``agent_session`` service
+with the fake ACP agent and session keys, the core ``work`` service serving
+(coordinators, threads and Masters composed for ``org-1``), a bus in this process
+between them, and the route served by ``uvicorn``. On SQLite, and PostgreSQL with
+``DOCUMENT_TEST_POSTGRES_DSN``.
+
+The coordinators start the profile ``coordinator`` (tools ``coordinator`` and
+``ask``), the Masters ``master``, and the runs ``run`` (which names the group
+``coordinator`` too: a run's session must still get none of its tools). Each
+agent calls its tools with its own session key, as the fake agent does.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi import FastAPI
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary import (
+    agent_sessions__primary_adapter__FastAPI as routes,
+)
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary import (
+    agent_sessions__primary_adapter__MCP as mcp_routes,
+)
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import (
+    FAKE_PROGRAM,
+    FAKE_SPEC,
+    Served,
+    document_root,
+)
+from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
+from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
+    get_auth_service,
+)
+from naas_abi.apps.nexus.apps.api.app.services.auth.port import AuthUserRecord
+from naas_abi.apps.nexus.apps.api.app.services.auth.service import AuthService
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import principal_of
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import SERVICE, WORKSPACE
+from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
+from naas_abi.apps.nexus.apps.api.app.services.identity_events.middleware import (
+    RequestIdentityMiddleware,
+)
+from naas_abi.apps.nexus.apps.api.app.services.work.testing import work_iam
+from naas_abi_core.engine.call_context import (
+    CallContext,
+    as_service_account,
+    service_account,
+    use_call_context,
+    user,
+)
+from naas_abi_core.engine.IEngine import IEngine
+from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportInMemoryAdapter import (  # noqa: E501
+    AgentTransportInMemoryAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.CredentialDeliveryAdapters import (  # noqa: E501
+    CredentialDeliveryInMemoryAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapters import (
+    LivePublisherBusAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.McpSessionKeyAdapters import (  # noqa: E501
+    McpSessionKeyIAMAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.ProfileStoreDocumentAdapter import (  # noqa: E501
+    ProfileStoreDocumentAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreDocumentAdapter import (  # noqa: E501
+    SessionStoreDocumentAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
+    FakeClock,
+    OfferCheckStaticAdapter,
+    WaitNotifierNoopAdapter,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import EventKind, TurnRunningError
+from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
+from naas_abi_core.services.agent_session.AgentSessionService import AgentSessionService
+from naas_abi_core.services.agent_session.McpKeyPorts import ASK, COORDINATOR, MASTER
+from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
+from naas_abi_core.services.document.DocumentService import DocumentService
+from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecondaryAdapterFS import (  # noqa: E501
+    ObjectStorageSecondaryAdapterFS,
+)
+from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
+from naas_abi_core.services.work.actor import Actor
+from naas_abi_core.services.work.coordinators.domain.models import CoordinatorKey, project_key
+from naas_abi_core.services.work.host.history import InMemoryHistory
+from naas_abi_core.services.work.host.host import WorkHost
+from naas_abi_core.services.work.master.domain.models import MasterSettings
+from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
+    AgentSessionRunEvents,
+    AgentSessionRuns,
+)
+from naas_abi_core.services.work.runs.domain.agent_tools import group_tools
+from naas_abi_core.services.work.store.change_events import OutboxChangeEvents
+from naas_abi_core.services.work.store.documents import NAMESPACE, WorkStore
+from naas_abi_core.services.work.WorkPorts import NewProject, NewTask
+from naas_abi_core.services.work.WorkService import WorkService
+from sse_starlette.sse import AppStatus
+
+MCP_PATH = "/api/agent-sessions/mcp"
+WS = "ws-1"
+# What the program of the work agents gives in ``session/new``: ABI's tools ask
+# for no permission.
+ALLOW_ABI = {"claudeCode": {"options": {"allowedTools": ["mcp__abi"]}}}
+COORDINATOR_TOOLS = {t.name for t in group_tools(COORDINATOR)}
+THREAD_ONLY = {"coordinator_follow", "coordinator_unfollow", "coordinator_wrap_up"}
+MASTER_TOOLS = {t.name for t in group_tools(MASTER)}
+# The fake agent's word in the build's first prompt: it asks its person a permission.
+ASKS = "permission"
+
+
+class LocalBus:
+    """The bus's publish and subscribe in this process."""
+
+    def __init__(self) -> None:
+        self._subscribers: list[tuple[str, Callable[[bytes], None]]] = []
+        self._lock = threading.Lock()
+
+    def publish(self, topic: str, routing_key: str, payload: bytes) -> None:
+        with self._lock:
+            subscribers = [cb for t, cb in self._subscribers if t == topic]
+        for callback in subscribers:
+            callback(payload)
+
+    def subscribe(self, topic: str, routing_key: str, callback: Callable[[bytes], None]) -> None:
+        with self._lock:
+            self._subscribers.append((topic, callback))
+
+
+def _profiles() -> ProfileCatalog:
+    """``run`` on the fake agent; ``coordinator`` and ``master`` on the same agent,
+    which acts only on ``meta`` (it echoes the briefs and the wakes, so a test's
+    calls are the only ones) and gives ABI's tools no permission request."""
+    program = replace(FAKE_PROGRAM, tools_meta=ALLOW_ABI)
+    work_agent = replace(
+        program, id="fake-work", name="Fake work agent", env={"FAKE_ACP_WORDS": "meta"}
+    )
+    on_work_agent = replace(FAKE_SPEC, program="fake-work")
+    return ProfileCatalog(
+        programs=[program, work_agent],
+        builtins=[
+            ("coordinator", replace(on_work_agent, name="Coordinator", tools=(COORDINATOR, ASK))),
+            ("master", replace(on_work_agent, name="Master", tools=(MASTER, ASK))),
+            ("run", replace(FAKE_SPEC, name="Run", tools=(COORDINATOR, ASK))),
+        ],
+        store=ProfileStoreDocumentAdapter(),
+    )
+
+
+@dataclass
+class World:
+    nexus: NexusIam
+    agent: AgentSessionService
+    work: WorkService
+    served: Served
+    delivery: CredentialDeliveryInMemoryAdapter
+    history: InMemoryHistory
+
+    @property
+    def mcp_url(self) -> str:
+        return self.served.url + MCP_PATH
+
+    @property
+    def host(self) -> WorkHost:
+        return self.work.host
+
+    def user_id(self, name: str) -> str:
+        iam = self.nexus.iam
+        with as_service_account("api"):
+            return iam.user_name(iam.get_principal(principal_of(self.nexus, name)))
+
+    def as_(self, name: str) -> Any:
+        return use_call_context(
+            CallContext(
+                principal=service_account("api"),
+                on_behalf_of=user(self.user_id(name)),
+                container=self.nexus.iam.container(SERVICE, WORKSPACE, WS),
+            )
+        )
+
+    def on_loop(self, operation: Callable[[], Any], who: str | None = None) -> Any:
+        if who is None:
+            with as_service_account("engine"):
+                return self.host.run(operation)
+        with self.as_(who):
+            return self.host.run(operation)
+
+    def organisation(self) -> Any:
+        org = self.work.organisation_of(WS)
+        return self.on_loop(lambda: self.host.organisation(org))
+
+    def key(self, session_id: str) -> str:
+        return wait_for(lambda: self.delivery.current.get(session_id), what="the session key")
+
+    def call(self, session_id: str, tool: str, **arguments: Any) -> Any:
+        return asyncio.run(_call(self.mcp_url, self.key(session_id), tool, arguments))
+
+    def tools(self, session_id: str) -> set[str]:
+        return asyncio.run(_tools(self.mcp_url, self.key(session_id)))
+
+    def turn(self, session_id: str, prompt: str, who: str = "mia") -> str:
+        """A turn of the session's fake agent: what it said. A turn of the work
+        agent's own (its brief, a wake: the fake agent acts on their words, and
+        may wait) is cancelled first."""
+
+        def prompted() -> str | None:
+            with self.as_(who):
+                if self.state(session_id) != "idle":
+                    try:
+                        self.agent.cancel(session_id)
+                    except Exception:  # noqa: BLE001 - it may have ended meanwhile
+                        pass
+                    return None
+                try:
+                    return str(self.agent.prompt(session_id, prompt))
+                except TurnRunningError:
+                    return None
+
+        turn = wait_for(prompted, timeout=60, what="an idle session to prompt")
+        wait_for(
+            lambda: any(
+                e.data.get("turn_id") == turn for e in self.events(session_id, EventKind.TURN_END)
+            ),
+            timeout=60,
+            what=f"the end of turn {turn}",
+        )
+        return self.events(session_id, EventKind.TEXT)[-1].data["text"]
+
+    def events(self, session_id: str, kind: EventKind) -> list[Any]:
+        return [e for e in self.agent.store.read_events(session_id, limit=1000) if e.kind == kind]
+
+    def state(self, session_id: str) -> str:
+        return self.agent.store.get_session(session_id).state.value
+
+
+async def _call(url: str, value: str, tool: str, arguments: dict[str, Any]) -> Any:
+    transport = StreamableHttpTransport(url, headers={"Authorization": f"Bearer {value}"})
+    async with Client(transport) as client:
+        return await client.call_tool(tool, arguments, raise_on_error=False)
+
+
+async def _tools(url: str, value: str) -> set[str]:
+    transport = StreamableHttpTransport(url, headers={"Authorization": f"Bearer {value}"})
+    async with Client(transport) as client:
+        return {tool.name for tool in await client.list_tools()}
+
+
+def _text(result: Any) -> str:
+    return "".join(getattr(block, "text", "") for block in result.content)
+
+
+def _data(result: Any) -> dict[str, Any]:
+    assert not result.is_error, _text(result)
+    data: dict[str, Any] = json.loads(_text(result))
+    return data
+
+
+def wait_for(check: Callable[[], Any], timeout: float = 30.0, what: str = "") -> Any:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while True:
+        value = check()
+        if value:
+            return value
+        if time.monotonic() > deadline:
+            raise AssertionError(f"Timed out waiting for {what or check}")
+        time.sleep(0.05)
+
+
+def _app(agent: AgentSessionService, work: WorkService) -> FastAPI:
+    app = FastAPI()
+    app.add_middleware(RequestIdentityMiddleware)
+    app.include_router(mcp_routes.router, prefix="/api/agent-sessions")
+    app.include_router(routes.router, prefix="/api/agent-sessions")
+    app.state.agent_session = agent
+    app.state.work = work
+    adapter = AsyncMock()
+    adapter.get_user_by_id.side_effect = lambda user_id: AuthUserRecord(
+        id=user_id, email="x@example.com", name="X", created_at=datetime.utcnow()
+    )
+    app.dependency_overrides[get_auth_service] = lambda: AuthService(adapter=adapter)
+    app.dependency_overrides[routes.get_agent_session_service] = lambda: agent
+    return app
+
+
+@pytest.fixture
+def world(request: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
+    kind = getattr(request, "param", "sqlite")
+    monkeypatch.setattr(AppStatus, "should_exit_event", None)
+    with work_iam() as nexus, document_root(tmp_path, kind) as root:
+        previous = credentials.configure_iam(lambda: nexus.iam)
+        bus = LocalBus()
+        delivery = CredentialDeliveryInMemoryAdapter()
+        agent = AgentSessionService(
+            store=SessionStoreDocumentAdapter(),
+            transport=AgentTransportInMemoryAdapter(
+                state_root=str(tmp_path / "agents"), files_root=str(tmp_path / "files")
+            ),
+            publisher=LivePublisherBusAdapter(bus),
+            waits=WaitNotifierNoopAdapter(),
+            profiles=_profiles(),
+            settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=600),
+            stream_poll_seconds=0.5,
+            offers=OfferCheckStaticAdapter(),
+            credentials=delivery,
+            mcp_keys=McpSessionKeyIAMAdapter(nexus.iam),
+            clock=FakeClock(datetime.now(UTC)),
+        )
+        agent.set_services(IEngine.Services(iam=nexus.iam, document=root))
+        work, history = _served_work(nexus, root, tmp_path, agent, bus)
+        served = Served(_app(agent, work))
+        agent.mcp_url = agent.runner.mcp_url = served.url + MCP_PATH
+        try:
+            with served:
+                agent.start_runner("engine-1")
+                work.host.start()
+                wait_for(lambda: work.host.serving, what="the work lease")
+                try:
+                    yield World(nexus, agent, work, served, delivery, history)
+                finally:
+                    work.host.stop()
+                    agent.stop_runner()
+        finally:
+            credentials.configure_iam(previous)
+
+
+def _served_work(
+    nexus: NexusIam,
+    root: DocumentService,
+    tmp_path: Path,
+    agent: AgentSessionService,
+    bus: LocalBus,
+) -> tuple[WorkService, InMemoryHistory]:
+    """The core work service (not started): its runs, coordinators, threads and
+    Masters on ``agent``'s sessions."""
+    store = WorkStore(root.for_namespace(NAMESPACE), OutboxChangeEvents())
+    objects = ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path / "objects")))
+    history = InMemoryHistory()
+    holder: list[WorkService] = []
+    profiles = {"claude": "run"}
+    runs = AgentSessionRuns(agent, lambda w, p: holder[0]._project_container(w, p), profiles)
+    host = WorkHost(
+        store,
+        objects,
+        sessions=runs,
+        lease_seconds=5.0,
+        organisation_of=lambda w: holder[0].organisation_of(w),
+    )
+    work = WorkService(
+        host,
+        history,
+        profiles=profiles,
+        coordinator_profile="coordinator",
+        master_profile="master",
+    )
+    holder.append(work)
+    work.set_services(IEngine.Services(iam=nexus.iam))
+    host.bind_organisations(work.organisation_binding(agent, runs))
+    AgentSessionRunEvents(bus).follow(host.session_reported)
+    return work, history
+
+
+# -- helpers ---------------------------------------------------------------------------
+
+
+def _project(world: World, name: str = "web") -> Any:
+    with world.as_("ada"):
+        return world.work.create_project(WS, NewProject(name))
+
+
+def _switch_on(world: World, key: CoordinatorKey, who: str) -> None:
+    found = world.nexus.iam.container("work", "project", str(key.id))
+    assert found is not None
+    org = world.organisation()
+
+    async def switch() -> Any:
+        return await org.switch(key, True, by=key.person, reach=[found])
+
+    world.on_loop(switch, who)
+
+
+def _coordinator_session(world: World, key: CoordinatorKey) -> str:
+    org = world.organisation()
+    return wait_for(
+        lambda: next(
+            (
+                sid
+                for sid, s in org.coordinators.live_sessions().items()
+                if s.key == key and s.thread_id is None
+            ),
+            None,
+        ),
+        what="the coordinator's live session",
+    )
+
+
+def _coordinator(world: World, who: str = "mia", project: Any = None) -> tuple[Any, Any, str]:
+    """``who``'s coordinator of ``project`` (a new one by default), switched on and
+    woken: the project, its key and its live session, which has its session key."""
+    project = project if project is not None else _project(world, f"web-{who}")
+    key = project_key(project.id, world.user_id(who))
+    _switch_on(world, key, who)
+    org = world.organisation()
+
+    async def wake() -> Any:
+        return await org.coordinators.wake(key, "Look at the board")
+
+    world.on_loop(wake)
+    session = _coordinator_session(world, key)
+    world.key(session)
+    return project, key, session
+
+
+def _asking(work: WorkService) -> None:
+    """The build agent's recipe says ``permission``: its first turn asks its person."""
+    with as_service_account("engine"):
+        standard = next(w for w in work.list_workflows(WS) if w.default)
+        definition = dict(standard.definition)
+        columns = [dict(c) for c in definition["columns"]]
+        for column in columns:
+            for agent in column.get("agents", []):
+                if agent["id"] == "build":
+                    agent["recipe"] = {**agent["recipe"], "prompt": ASKS}
+        definition["columns"] = columns
+        work.update_workflow(WS, standard.id, definition, standard.version)
+
+
+# -- the tests -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("world", ["sqlite", "postgresql"], indirect=True)
+def test_a_coordinator_calls_its_tools_over_the_route_with_its_key(world: World):
+    project, _key, session = _coordinator(world)
+    stored = world.agent.store.get_session(session)
+    # Placed under its project: the route serves it (no 404).
+    assert stored.container is not None and stored.container.endswith(f"/work:project/{project.id}")
+    assert world.tools(session) == (COORDINATOR_TOOLS - THREAD_ONLY) | {ASK}
+
+    with world.as_("mia"):
+        task = world.work.create_task(project.id, NewTask("Fix the login", stage="ready"))
+    status = _data(world.call(session, "coordinator_status"))
+    assert task.id in {t["id"] for t in status["tasks"]}
+    noted = _data(world.call(session, "coordinator_note", task=task.id, text="Seen."))
+    assert noted["done"].startswith(f"Noted on #{task.id}")
+    with world.as_("mia"):
+        assert any("Seen." in n.body for n in world.work.get_task(task.id).notes)
+    # A wrong argument: the tool's error, saying which.
+    wrong = world.call(session, "coordinator_show", task="44")
+    assert wrong.is_error and "task: integer" in _text(wrong)
+
+    # The fake agent itself: its session/new had the program's meta, and it calls
+    # the tool with the key it was given.
+    meta = json.loads(world.turn(session, "meta"))["meta"]
+    assert meta["claudeCode"] == ALLOW_ABI["claudeCode"]
+    said = world.turn(session, "call coordinator_status {}")
+    assert said.startswith("coordinator_status: ")
+    answer = json.loads(said.removeprefix("coordinator_status: "))
+    assert answer["is_error"] is False, answer
+    assert task.id in {t["id"] for t in answer["data"]["tasks"]}
+
+
+def test_a_coordinator_escalates_the_wait_it_holds_over_the_route(world: World):
+    project = _project(world)
+    _asking(world.work)
+    key = project_key(project.id, world.user_id("mia"))
+    _switch_on(world, key, "mia")
+    with world.as_("mia"):
+        task = world.work.create_task(project.id, NewTask("Fix the login", stage="ready"))
+        world.work.move_task(task.id, "in_progress")
+    org = world.organisation()
+    session = _coordinator_session(world, key)
+    # The wait of the open request: under load an earlier report can hold another wait for a moment, which closes.
+    wait_for(
+        lambda: (
+            org.routing.held().get(key) == 1
+            and any(
+                w.get("task_id") == task.id and w.get("kind") == "blocked"
+                for w in _data(world.call(session, "coordinator_status"))["waits"]
+            )
+        ),
+        what="the open request's wait at the coordinator",
+    )
+
+    read = _data(world.call(session, "coordinator_session", task=task.id))
+    assert read["session_id"]
+    escalated = _data(
+        world.call(session, "coordinator_escalate", task=task.id, why="It needs Mia.")
+    )
+    assert escalated["waits"] == 1
+    assert org.routing.held().get(key) is None
+    assert any(
+        a == "agent_tool_called" and attrs.get("tool") == "coordinator_escalate"
+        for _, a, attrs in world.history.records
+    )
+
+
+def test_another_persons_coordinator_is_refused_on_a_task_it_does_not_own(world: World):
+    project, _key, _session = _coordinator(world)
+    with world.as_("mia"):
+        task = world.work.create_task(project.id, NewTask("Mia's task", stage="ready"))
+    _, _, his = _coordinator(world, "max", project)
+    shown = world.call(his, "coordinator_show", task=task.id)
+    assert shown.is_error and "is not your person's task" in _text(shown)
+    noted = world.call(his, "coordinator_note", task=task.id, text="Mine now.")
+    assert noted.is_error
+    with world.as_("mia"):
+        assert all("Mine now." not in n.body for n in world.work.get_task(task.id).notes)
+
+
+def test_a_threads_agent_calls_a_threads_tools(world: World):
+    project, key, session = _coordinator(world)
+    with world.as_("mia"):
+        task = world.work.create_task(project.id, NewTask("Stuck", stage="ready"))
+    opened = _data(
+        world.call(
+            session,
+            "coordinator_thread_open",
+            title="Unstick it",
+            text="Its build waits.",
+            tasks=[task.id],
+        )
+    )
+    thread_id = opened["thread"]["id"]
+    org = world.organisation()
+    thread = wait_for(
+        lambda: next(
+            (
+                sid
+                for sid, s in org.coordinators.live_sessions().items()
+                if s.thread_id == thread_id
+            ),
+            None,
+        ),
+        what="the thread's agent",
+    )
+    tools = world.tools(thread)
+    assert THREAD_ONLY <= tools and "coordinator_thread_open" not in tools
+    assert _data(world.call(thread, "coordinator_status"))["thread"]["id"] == thread_id
+    refused = world.call(thread, "coordinator_thread_open", title="x", text="y")
+    assert refused.is_error and "never opens threads" in _text(refused)
+
+
+def test_a_master_calls_its_tools_over_the_route(world: World):
+    project = _project(world, "work")
+    mia = world.user_id("mia")
+    with world.as_("mia"):
+        task = world.work.create_task(project.id, NewTask("Mine", stage="ready"))
+    org = world.organisation()
+
+    async def start() -> Any:
+        await org.master_agent.configure(MasterSettings(project.id))
+        return await org.master_agent.start(Actor(mia, "Mia"))
+
+    world.on_loop(start, "mia")
+    session = wait_for(
+        lambda: world.on_loop(lambda: org.master_agent.state(mia)).session_id,
+        what="Mia's Master",
+    )
+    assert world.tools(session) == MASTER_TOOLS | {ASK}
+    listed = _data(world.call(session, "master_tasks"))
+    assert task.id in {t["id"] for t in listed["tasks"]}
+    # A coordinator's tool is not in a Master's profile.
+    other = world.call(session, "coordinator_status")
+    assert other.is_error and "Unknown tool" in _text(other)
+
+
+def test_a_run_session_gets_no_coordinator_tool(world: World):
+    """The run's profile names the group: the work service still gives none."""
+    project = _project(world)
+    with world.as_("mia"):
+        task = world.work.create_task(project.id, NewTask("Fix the login", stage="ready"))
+        world.work.move_task(task.id, "in_progress")
+        session = wait_for(
+            lambda: next((r.session_id for r in world.work.get_task(task.id).runs), None),
+            what="the build's session",
+        )
+    assert world.tools(session) == {ASK}
+    refused = world.call(session, "coordinator_status")
+    assert refused.is_error and "isn't a live coordinator" in _text(refused)
+
+
+def test_after_the_stop_the_key_gets_401(world: World):
+    _project_, _key, session = _coordinator(world)
+    value = world.key(session)
+    assert _post(world, value) == 200
+    with world.as_("mia"):
+        world.agent.close(session)
+    wait_for(lambda: world.state(session) == "closed", what="the close")
+    assert _post(world, value) == 401
+
+
+def _post(world: World, value: str) -> int:
+    import httpx
+
+    return httpx.post(
+        world.mcp_url,
+        headers={
+            "Authorization": f"Bearer {value}",
+            "Accept": "application/json, text/event-stream",
+        },
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1"},
+            },
+        },
+        timeout=30,
+    ).status_code

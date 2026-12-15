@@ -227,7 +227,7 @@ async def test_a_task_agent_s_session_is_refused_as_the_wrong_sender(desk):
 
 
 async def test_the_master_s_session_is_refused_as_the_wrong_sender(desk):
-    # The Master's session is no coordinator's: it reaches coordinators through `master.*`.
+    # The Master's session is no coordinator's: it reaches coordinators through `master_*`.
     session = await desk.live(WEB)
 
     with pytest.raises(NotCoordinator, match="master"):
@@ -786,7 +786,7 @@ async def test_session_shows_the_latest_events_asked_for(agents):
 @pytest.mark.parametrize("events", [0, 201, "5", True, 1.5])
 async def test_session_refuses_a_count_of_events_that_isn_t_one(agents, events):
     with pytest.raises(
-        InvalidRequest, match="--events is a number of events, 1 to 200"
+        InvalidRequest, match="`events` is a number of events, 1 to 200"
     ):
         await agents.run("session", {"task": 44, "events": events})
 
@@ -795,7 +795,7 @@ async def test_an_op_on_a_task_with_several_live_agents_and_no_wait_names_one(ag
     agents.tasks.tasks[44] = dataclasses.replace(VIEWS[0], sessions=(REVIEWER, BUILDER))
 
     with pytest.raises(
-        InvalidRequest, match="several live agents: name one with --agent"
+        InvalidRequest, match="several live agents: name one with `agent`"
     ):
         await agents.run("session", {"task": 44})
     result = await agents.run("session", {"task": 44, "agent": "review"})
@@ -1217,7 +1217,7 @@ async def test_a_long_landing_error_keeps_its_start_and_its_end_in_the_chat(agen
 
     [(text, _)] = await agents.actions()
     assert text == (
-        f"Retried the landing of #47, which had failed: {error[:300]} … (cut short: `coordinator.show 47` has it "
+        f"Retried the landing of #47, which had failed: {error[:300]} … (cut short: `coordinator_show(task=47)` has it "
         f"whole) … {error[-1_200:]}"
     )
     assert text.endswith("! [rejected] main -> main (fetch first)")
@@ -1970,7 +1970,7 @@ async def test_a_key_that_made_a_task_in_another_project_is_refused(agents):
 
 @pytest.mark.parametrize("key", ["", "   ", 7, "x" * 201])
 async def test_a_key_that_isn_t_text_is_refused(agents, key):
-    with pytest.raises(InvalidRequest, match="--key is the call's idempotency key"):
+    with pytest.raises(InvalidRequest, match="`key` is the call's idempotency key"):
         await agents.run("new", {"key": key, **TASK})
     assert agents.tasks.done == []
 
@@ -2666,7 +2666,7 @@ async def test_after_is_refused_on_a_task_outside_the_asker_s_scope():
     project_session = await main_session(desk)
     with pytest.raises(OutOfScope):  # web's coordinator reads its own project alone
         await desk.ops.handle(project_session, "after", {"task": 44, "others": [46]})
-    with pytest.raises(InvalidRequest, match="--drop removes links"):
+    with pytest.raises(InvalidRequest, match="`drop` removes links"):
         await desk.ops.handle(
             session, "after", {"task": 46, "others": [44], "drop": True, "lands": True}
         )
@@ -2724,7 +2724,7 @@ async def test_new_after_a_task_it_can_t_link_makes_no_task():
         ([48], "subtask of #44"),
         ([49], "archived"),
         ([999], "No task #999"),
-        ([], "--after takes"),
+        ([], "`after` takes"),
     ):
         with pytest.raises(InvalidRequest, match=said):
             await desk.ops.handle(
@@ -2732,7 +2732,7 @@ async def test_new_after_a_task_it_can_t_link_makes_no_task():
                 "new",
                 {"project": "acme/web", "title": "T", "after": after or "x"},
             )
-    with pytest.raises(InvalidRequest, match="--lands goes with --after"):
+    with pytest.raises(InvalidRequest, match="`lands` goes with `after`"):
         await desk.ops.handle(
             session, "new", {"project": "acme/web", "title": "T", "lands": True}
         )
@@ -2797,7 +2797,7 @@ async def test_a_thread_asks_me_and_its_request_and_outcome_stay_in_the_thread()
     await desk.coordinators.close()
 
 
-# Secrets: coordinators use them through `secret.*`, never `coordinator.*`, and never write a value
+# Secrets: coordinators use them through `secret.*`, never `coordinator_*`, and never write a value
 
 
 @pytest.mark.parametrize("op", ["secret", "secrets"])

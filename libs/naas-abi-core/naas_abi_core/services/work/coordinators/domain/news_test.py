@@ -185,7 +185,7 @@ async def test_a_long_reason_is_cut_short_as_a_wake_s_are(room):
     [heard] = await room.heard(thread)
     line = heard.split("\n- It is held: ")[1]
     assert len(line) <= SAID and line.endswith(
-        "(cut short: `coordinator.show 44` has it whole)"
+        "(cut short: `coordinator_show(task=44)` has it whole)"
     )
 
 

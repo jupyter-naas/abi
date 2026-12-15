@@ -71,7 +71,7 @@ def mark_of(thread_id: int, task: TaskView) -> TaskMark:
 def news(before: TaskMark, task: TaskView) -> list[tuple[str, str]]:
     """What changed for the task since `before`, each as its kind and its line: its move, its landing (landed, or failed
     with why), its hold (with why). Empty when nothing a thread hears of changed."""
-    whole = f"`coordinator.show {task.id}` has it whole"
+    whole = f"`coordinator_show(task={task.id})` has it whole"
     changes = []
     if task.stage != before.stage:
         changes.append(

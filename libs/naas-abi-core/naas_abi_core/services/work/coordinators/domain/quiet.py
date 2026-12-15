@@ -17,7 +17,7 @@ The wake goes to its main session, about no task, so it goes in after messages a
 project, how long it has been quiet, and the candidates, each with the step that starts it: Ready ones first (a column
 left of the first column that builds, with no agents of its own, neither Incoming nor a column that splits, and not
 held by a starts-after link), then Incoming ones, each in the board's order. Only top-level tasks, neither
-archived nor held, are candidates. The coordinator picks one and asks for it with `coordinator.ask`, or replies
+archived nor held, are candidates. The coordinator picks one and asks for it with `coordinator_ask`, or replies
 that nothing should start.
 
 "Woken this stretch" is when it was woken, kept in memory: an agent of the person's tasks of the project seen working
@@ -130,14 +130,16 @@ def quiet_text(project: str, quiet: timedelta, found: Sequence[Candidate]) -> st
             if len(candidate.title) <= TITLE
             else f"{candidate.title[: TITLE - 1].rstrip()}…"
         )
-        line = f'\n- #{candidate.id} "{title}" ({candidate.column}): --step {candidate.step}'
+        line = (
+            f'\n- #{candidate.id} "{title}" ({candidate.column}): step {candidate.step}'
+        )
         if size + len(line) + MORE > MAX_REASON:
             break
         lines.append(line)
         size += len(line)
     text = head + "".join(lines)
     if left := len(found) - len(lines):
-        text += f"\n- and {left} more: `coordinator.status` lists them."
+        text += f"\n- and {left} more: `coordinator_status` lists them."
     return text
 
 

@@ -1,8 +1,8 @@
 """A task and its agents as coordinators act on them, through the work service's own domains in-process: the board
 (notes, subtasks in the owner's place, moves along agents' edges, tasks created at once), the runs (remind, start,
 resume, as the web's buttons do; a landing retried as the owner's Retry does and the task's pull request reopened), and
-the agent sessions (`coordinator.session` reads one's open request and latest events, `coordinator.answer` answers that
-request, `coordinator.tell` prompts it). Each refusal comes back as ActionRefused, saying why."""
+the agent sessions (`coordinator_session` reads one's open request and latest events, `coordinator_answer` answers that
+request, `coordinator_tell` prompts it). Each refusal comes back as ActionRefused, saying why."""
 
 import contextlib
 from collections.abc import Awaitable, Callable, Iterator

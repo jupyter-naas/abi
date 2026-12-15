@@ -31,6 +31,7 @@ longer read it) is raised to the reader. After ``reconnect_seconds`` with no eng
 from __future__ import annotations
 
 import builtins
+import json
 import time
 from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime
@@ -125,6 +126,9 @@ __all__ = ["WorkSecondaryAdapterNATSClient"]
 R = TypeVar("R", bound=Message)
 T = TypeVar("T")
 
+# How long a tool call of a work agent may take: a Master's write waits about 90 s for its person's answer, and the
+# host gives an operation 120 s.
+AGENT_OPERATION_SECONDS = 125.0
 FIRST_DELAY_SECONDS = 0.05
 MAX_DELAY_SECONDS = 1.0
 NO_ENGINE = "No engine serves the work service"
@@ -168,12 +172,22 @@ class _Stream:
 class _WorkRPC(NatsRPCClient):
     """The wire: request and reply, and the file transfers."""
 
-    def call(self, operation: str, request: Message, response_cls: type[R]) -> R:
-        """One call, refusals raised; ``WorkUnavailable`` when no engine serves."""
-        request.context.CopyFrom(self._context())  # type: ignore[attr-defined]
+    def call(
+        self,
+        operation: str,
+        request: Message,
+        response_cls: type[R],
+        timeout_seconds: float | None = None,
+    ) -> R:
+        """One call, refusals raised; ``WorkUnavailable`` when no engine serves. ``timeout_seconds``: the client's
+        default when None."""
+        request.context.CopyFrom(self._context(timeout_seconds))  # type: ignore[attr-defined]
         try:
             response = self._call(
-                f"{SUBJECT_PREFIX}.{operation}", request, response_cls
+                f"{SUBJECT_PREFIX}.{operation}",
+                request,
+                response_cls,
+                timeout_seconds=timeout_seconds,
             )
         except NoRespondersError:
             raise WorkUnavailable(NO_ENGINE) from None
@@ -640,6 +654,31 @@ class WorkSecondaryAdapterNATSClient(Work, WorkSchedules, WorkCoordinators):
             "set_default_workflow", request, pb.SetDefaultWorkflowResponse
         )
         return from_pb(response.workflow)
+
+    # -- the work agents' tools ----------------------------------------------------------
+
+    def agent_tools(self, session_id: str) -> builtins.list[str]:
+        request = pb.AgentToolsRequest(session_id=session_id)
+        response = self._call("agent_tools", request, pb.AgentToolsResponse)
+        return list(response.tools)
+
+    def agent_operation(
+        self, session_id: str, tool: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        """A Master's write waits for its person's answer (about 90 s): the call waits for `AGENT_OPERATION_SECONDS`."""
+        request = pb.AgentOperationRequest(
+            session_id=session_id, tool=tool, arguments_json=json.dumps(arguments)
+        )
+        response = self._again(
+            lambda: self._rpc.call(
+                "agent_operation",
+                request,
+                pb.AgentOperationResponse,
+                timeout_seconds=AGENT_OPERATION_SECONDS,
+            )
+        )
+        answer: dict[str, Any] = json.loads(response.result_json or "{}")
+        return answer
 
     # -- schedules -----------------------------------------------------------------------
 

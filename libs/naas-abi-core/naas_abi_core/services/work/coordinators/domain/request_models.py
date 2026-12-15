@@ -1,4 +1,4 @@
-"""Requests a coordinator's person approves: `coordinator.ask` and `coordinator.master-ask`, whose refusals reach the
+"""Requests a coordinator's person approves: `coordinator_ask` and `coordinator_master_ask`, whose refusals reach the
 coordinator as `CoordinatorError`.
 
 A coordinator asks for what it may never do alone, up to `MAX_STEPS` steps on one task of its person's, run in order
@@ -27,7 +27,7 @@ MAX_REQUEST_REASON = (
     4_000  # the diagnosis and what each step will do: a note, not an essay
 )
 MAX_DECLINE_REASON = 4_000
-MAX_MASTER_MESSAGE = 4_000  # what `coordinator.master-send` sends to its Master
+MAX_MASTER_MESSAGE = 4_000  # what `coordinator_master_send` sends to its Master
 # A coordinator's Master stops after this long with nothing to do: the master domain's `IDLE_STOP_MINUTES`, as its
 # coordinator is told.
 MASTER_IDLE_MINUTES = 15
@@ -53,7 +53,7 @@ class RequestNotFound(RequestRefused, LookupError):
 
 
 class NoMaster(CoordinatorError):
-    """`coordinator.master-send` with no live Master of its own."""
+    """`coordinator_master_send` with no live Master of its own."""
 
 
 class ChangedMeanwhile(ActionRefused):

@@ -1,0 +1,293 @@
+"""The work agents' tools in the work service, on real services (the world of `work_coordinators_test.py`): the work
+service with a real IAM, the `agent_session` service with the fake ACP agent, on the SQLite and the PostgreSQL document
+adapters.
+
+Mia's project coordinator gets the `coordinator_*` tools for its own agent session, called as Mia (its session's
+owner): each call runs as its account on her behalf. Max gets no tool for her session, and his own coordinator refuses
+her task. A thread's agent gets a thread's tools, and Mia's own Master the `master_*` tools. A run's session gets none.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from naas_abi_core.services.iam import agent_accounts
+from naas_abi_core.services.work.actor import Actor
+from naas_abi_core.services.work.coordinators.domain.models import project_key
+from naas_abi_core.services.work.host.agent_tools import NOT_ONE
+from naas_abi_core.services.work.master.domain.models import MasterSettings
+from naas_abi_core.services.work.runs.domain.agent_tools import (
+    COORDINATOR,
+    MASTER,
+    group_tools,
+)
+from naas_abi_core.services.work.tests import work_coordinators_test as coordinators
+from naas_abi_core.services.work.tests.work_coordinators_test import (
+    ORG,
+    WS,
+    World,
+    _asking,
+    _coordinator_sessions,
+    _switch_on,
+    wait_for,
+)
+from naas_abi_core.services.work.WorkPorts import (
+    NewProject,
+    NewTask,
+    WorkInvalid,
+    WorkNotFound,
+)
+
+# The coordinators and the Masters echo their briefs: only the test's calls act.
+QUIET_WORK_AGENTS = True
+world = coordinators.world  # the fixture
+COORDINATOR_TOOLS = {t.name for t in group_tools(COORDINATOR)}
+THREAD_ONLY = {"coordinator_follow", "coordinator_unfollow", "coordinator_wrap_up"}
+
+
+def _coordinator(
+    world: World, who: str = "mia", project: Any = None
+) -> tuple[Any, Any, str]:
+    """`who`'s coordinator of `project` (a new one by default), switched on and woken: the project, its key and its
+    live session."""
+    if project is None:
+        with world.as_("ada"):
+            project = world.work.create_project(WS, NewProject(f"web-{who}"))
+    person = world.people[who].id
+    key = project_key(project.id, person)
+    _switch_on(world, key, who)
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def wake() -> Any:
+        return await org.coordinators.wake(key, "Look at the board")
+
+    world.on_loop(wake)
+    session = wait_for(
+        lambda: next(
+            (
+                sid
+                for sid, s in org.coordinators.live_sessions().items()
+                if s.key == key and s.thread_id is None
+            ),
+            None,
+        ),
+        what="the coordinator's live session",
+    )
+    return project, key, session
+
+
+def _tool(world: World, who: str, session_id: str, tool: str, **arguments: Any) -> Any:
+    with world.as_(who):
+        return world.work.agent_operation(session_id, tool, arguments)
+
+
+def _called(world: World, tool: str) -> list[dict[str, Any]]:
+    return [
+        attrs
+        for _, action, attrs in world.history.records
+        if action == "agent_tool_called" and attrs.get("tool") == tool
+    ]
+
+
+def test_a_coordinator_gets_its_tools_and_calls_them_as_its_account(world):
+    project, _key, session = _coordinator(world)
+    with world.as_("mia"):
+        tools = set(world.work.agent_tools(session))
+    assert tools == COORDINATOR_TOOLS - THREAD_ONLY
+
+    with world.as_("mia"):
+        task = world.work.create_task(
+            project.id, NewTask("Fix the login", stage="ready")
+        )
+    status = _tool(world, "mia", session, "coordinator_status")
+    assert task.id in {t["id"] for t in status["tasks"]}
+    shown = _tool(world, "mia", session, "coordinator_show", task=task.id)
+    assert shown["task"]["task"]["id"] == task.id
+
+    noted = _tool(
+        world,
+        "mia",
+        session,
+        "coordinator_note",
+        task=task.id,
+        text="Checked the logs.",
+    )
+    assert noted["done"].startswith(f"Noted on #{task.id}")
+    with world.as_("mia"):
+        notes = world.work.get_task(task.id).notes
+    assert any("Checked the logs." in n.body for n in notes)
+    # The write is recorded with its account and its person; the reads are not.
+    [recorded] = _called(world, "coordinator_note")
+    account = agent_accounts.coordinator_account_name(
+        ORG, world.people["mia"].id, f"project:{project.id}"
+    )
+    assert recorded["person"] == world.people["mia"].id
+    assert account in (recorded["account"], recorded["account_id"]) or recorded[
+        "account_id"
+    ].startswith("sa_")
+    assert recorded["session_id"] == session
+    assert _called(world, "coordinator_status") == []
+
+
+def test_a_coordinator_escalates_the_wait_it_holds(world):
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("web"))
+    _asking(world.work)
+    mia = world.people["mia"].id
+    key = project_key(project.id, mia)
+    _switch_on(world, key, "mia")
+    with world.as_("mia"):
+        task = world.work.create_task(
+            project.id, NewTask("Fix the login", stage="ready")
+        )
+        world.work.move_task(task.id, "in_progress")
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+    wait_for(
+        lambda: org.routing.held().get(key) == 1, what="the wait at Mia's coordinator"
+    )
+    session = wait_for(
+        lambda: _coordinator_sessions(world, project.id),
+        what="the coordinator's session",
+    )[0].id
+    wait_for(
+        lambda: world.on_loop(lambda: org.coordinators.state(key)).live, what="live"
+    )
+
+    read = _tool(world, "mia", session, "coordinator_session", task=task.id)
+    assert read["session_id"] and "Read the agent session" in read["entry"]["text"]
+    escalated = _tool(
+        world, "mia", session, "coordinator_escalate", task=task.id, why="It needs Mia."
+    )
+    assert escalated["waits"] == 1
+    assert org.routing.held().get(key) is None
+    assert _called(world, "coordinator_escalate")
+
+
+def test_another_person_gets_no_tool_and_their_coordinator_refuses_a_task_not_theirs(
+    world,
+):
+    project, _key, session = _coordinator(world)
+    with world.as_("mia"):
+        task = world.work.create_task(project.id, NewTask("Mia's task", stage="ready"))
+    # Max, on Mia's coordinator's session: nothing.
+    with world.as_("max"):
+        assert world.work.agent_tools(session) == []
+        with pytest.raises(WorkNotFound, match="isn't a live coordinator"):
+            world.work.agent_operation(session, "coordinator_status", {})
+    # Max's own coordinator of the same project: Mia's task is not his, so not in its scope.
+    _, _, his = _coordinator(world, "max", project)
+    with pytest.raises(WorkInvalid, match="is not your person's task"):
+        _tool(world, "max", his, "coordinator_show", task=task.id)
+    with pytest.raises(WorkInvalid):
+        _tool(world, "max", his, "coordinator_note", task=task.id, text="Mine now.")
+    with world.as_("mia"):
+        assert all(
+            "Mine now." not in n.body for n in world.work.get_task(task.id).notes
+        )
+
+
+def test_a_tool_of_another_group_or_none_is_refused(world):
+    _, _, session = _coordinator(world)
+    with pytest.raises(WorkNotFound) as refused:
+        _tool(world, "mia", session, "master_tasks")
+    assert str(refused.value) == NOT_ONE
+    with pytest.raises(WorkInvalid, match="No work tool"):
+        _tool(world, "mia", session, "coordinator_land")
+    with pytest.raises(WorkInvalid):
+        _tool(world, "mia", session, "coordinator status")
+    with world.as_("mia"), pytest.raises(WorkInvalid):
+        world.work.agent_operation(session, "coordinator_status", ["not", "a", "dict"])  # type: ignore[arg-type]
+
+
+def test_a_run_session_gets_no_tool(world):
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("web"))
+    with world.as_("mia"):
+        task = world.work.create_task(
+            project.id, NewTask("Fix the login", stage="ready")
+        )
+        world.work.move_task(task.id, "in_progress")
+        run = wait_for(lambda: world.work.get_task(task.id).runs, what="a run")[0]
+        session = wait_for(
+            lambda: world.work.get_task(task.id).runs[0].session_id, what="its session"
+        )
+        assert run is not None
+        assert world.work.agent_tools(session) == []
+        with pytest.raises(WorkNotFound):
+            world.work.agent_operation(session, "coordinator_status", {})
+
+
+def test_a_threads_agent_gets_a_threads_tools(world):
+    project, _key, session = _coordinator(world)
+    with world.as_("mia"):
+        task = world.work.create_task(project.id, NewTask("Stuck", stage="ready"))
+    opened = _tool(
+        world,
+        "mia",
+        session,
+        "coordinator_thread_open",
+        title="Unstick it",
+        text="Its build waits.",
+        tasks=[task.id],
+    )
+    thread_id = opened["thread"]["id"]
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+    thread_session = wait_for(
+        lambda: next(
+            (
+                sid
+                for sid, s in org.coordinators.live_sessions().items()
+                if s.thread_id == thread_id
+            ),
+            None,
+        ),
+        what="the thread's agent",
+    )
+    with world.as_("mia"):
+        tools = set(world.work.agent_tools(thread_session))
+    assert THREAD_ONLY <= tools
+    assert (
+        "coordinator_thread_open" not in tools and "coordinator_proposals" not in tools
+    )
+    status = _tool(world, "mia", thread_session, "coordinator_status")
+    assert status["thread"]["id"] == thread_id
+    with pytest.raises(WorkInvalid, match="never opens threads"):
+        _tool(
+            world, "mia", thread_session, "coordinator_thread_open", title="x", text="y"
+        )
+
+
+def test_a_persons_own_master_gets_the_master_tools(world):
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("work"))
+    mia = world.people["mia"].id
+    with world.as_("mia"):
+        task = world.work.create_task(project.id, NewTask("Mine", stage="ready"))
+    with world.as_("ada"):
+        other = world.work.create_task(project.id, NewTask("Ada's", stage="ready"))
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def start() -> Any:
+        await org.master_agent.configure(MasterSettings(project.id))
+        return await org.master_agent.start(Actor(mia, "Mia"))
+
+    world.on_loop(start, "mia")
+    session = wait_for(
+        lambda: world.on_loop(lambda: org.master_agent.state(mia)).session_id,
+        what="Mia's Master",
+    )
+    with world.as_("mia"):
+        assert set(world.work.agent_tools(session)) == {
+            t.name for t in group_tools(MASTER)
+        }
+    listed = _tool(world, "mia", session, "master_tasks")
+    ids = {t["id"] for t in listed["tasks"]}
+    assert task.id in ids and other.id not in ids
+    with pytest.raises(WorkInvalid):
+        _tool(world, "mia", session, "master_show", id=other.id)
+    with pytest.raises(WorkNotFound):
+        _tool(world, "mia", session, "coordinator_status")
+    with world.as_("max"):
+        assert world.work.agent_tools(session) == []

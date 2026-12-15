@@ -32,6 +32,7 @@ after the last ``seq`` it got, on the next serving engine.
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 from collections.abc import AsyncIterator, Callable
 from functools import partial
@@ -255,6 +256,16 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
                 pb.SetDefaultWorkflowRequest,
                 pb.SetDefaultWorkflowResponse,
                 self._set_default_workflow,
+            ),
+            "agent_tools": (
+                pb.AgentToolsRequest,
+                pb.AgentToolsResponse,
+                self._agent_tools,
+            ),
+            "agent_operation": (
+                pb.AgentOperationRequest,
+                pb.AgentOperationResponse,
+                self._agent_operation,
             ),
             "list_schedules": (
                 pb.ListSchedulesRequest,
@@ -677,6 +688,21 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
     ) -> pb.SetDefaultWorkflowResponse:
         workflow = self._work.set_default_workflow(req.workspace_id, req.workflow_id)
         return pb.SetDefaultWorkflowResponse(workflow=to_pb(workflow, pb.BoardWorkflow))
+
+    # -- the work agents' tools ----------------------------------------------------------
+
+    def _agent_tools(self, req: pb.AgentToolsRequest) -> pb.AgentToolsResponse:
+        return pb.AgentToolsResponse(tools=self._work.agent_tools(req.session_id))
+
+    def _agent_operation(
+        self, req: pb.AgentOperationRequest
+    ) -> pb.AgentOperationResponse:
+        try:
+            arguments = json.loads(req.arguments_json or "{}")
+        except ValueError:
+            raise WorkInvalid("A tool's arguments are a JSON object.") from None
+        result = self._work.agent_operation(req.session_id, req.tool, arguments)
+        return pb.AgentOperationResponse(result_json=json.dumps(result))
 
     # -- schedules ---------------------------------------------------------------------
 

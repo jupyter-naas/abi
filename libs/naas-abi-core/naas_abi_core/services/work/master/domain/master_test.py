@@ -1327,7 +1327,7 @@ async def test_the_master_s_instructions_to_a_coordinator_that_is_off_are_refuse
         ({}, "list, log or send"),
         ({"action": "delete", "target": "api"}, "list, log or send"),
         ({"action": "send", "text": "x"}, "Name the coordinator"),
-        ({"action": "send", "target": "api"}, "as its text"),
+        ({"action": "send", "target": "api"}, "as `text`"),
         ({"action": "log", "target": "api", "before": "3"}, "before"),
         ({"action": "log", "target": "api", "limit": 0}, "limit"),
     ],
