@@ -1590,9 +1590,17 @@ of the session's owner, audience `abi:delegated:agent-session`:
   too, so that a call in flight ends. The idle check after the grace clears
   `previous` and revokes the old key (reason `renewed`); a stop revokes both.
 - **Narrowed.** Its `abi_scope`: the session itself (`GetSession`,
-  `ReadEvents`, `AskUser`); with `list_agents` or `ask_agent`, also the
-  session's workspace (its container and below it) and the platform's models
-  and discovery. A scope only narrows: the owner's own rights still decide.
+  `ReadEvents`, `AskUser`), named in its own container; with `list_agents`
+  or `ask_agent`, also the session's workspace (its container and below it)
+  and the platform's models and discovery; and always `nexus:UseFeature` on
+  the workspace's `agent_session` feature switch only
+  (`<workspace>/nexus:feature/agent_session`), which the MCP route checks
+  for each request, also for a profile with only `ask`. The session's
+  workspace is the workspace that holds its container: a session that the
+  work service starts in a project (`.../nexus:workspace/W/work:project/P`)
+  reaches the same things as a session started in `W`. A session in no
+  workspace keeps its own container and gets no feature statement. A scope
+  only narrows: the owner's own rights still decide.
 - **Its life.** Minted at each start of the agent (`session/new`, and
   `session/load` at a resume), for `mcp_key_seconds` (8 h; IAM allows one
   day at most). The idle check renews a key past half its life: a delivery
