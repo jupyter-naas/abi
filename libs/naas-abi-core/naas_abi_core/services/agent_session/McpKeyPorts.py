@@ -25,7 +25,9 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import McpKeyRef, Se
 from naas_abi_core.services.iam.names import (
     PLATFORM,
     ancestors,
+    anywhere,
     below,
+    encode_segment,
     parse_container,
     resource_name,
 )
@@ -33,10 +35,12 @@ from naas_abi_core.services.iam.names import (
 # The tools a profile may give its agent (``ProfilePorts.TOOLS``).
 LIST_AGENTS, ASK_AGENT, ASK = "list_agents", "ask_agent", "ask"
 # The tool groups of the work agents: the work service's tools of a
-# coordinator's (a thread's too) or a Master's session. Their key needs no
-# statement of its own: the work service answers a session's owner only, for
-# a live agent session of the group, and runs each call as the agent's account.
+# coordinator's (a thread's too) or a Master's session. The work service
+# answers a session's owner only, for a live agent session of the group, once
+# the owner's call holds ``WORK_ACTIONS`` on that coordinator or Master
+# (``work_resources``), and runs each call as the agent's account.
 COORDINATOR, MASTER = "coordinator", "master"
+WORK_ACTIONS = ("work:GetCoordinator", "work:TalkToCoordinator")
 # The name of ABI's MCP server in ``session/new`` and ``session/load``.
 MCP_SERVER_NAME = "abi"
 # A key's ``resource``: ``agent_session/<session id>/<reference>``. The
@@ -116,6 +120,9 @@ def mcp_scope(session: Session, tools: Sequence[str]) -> tuple[dict[str, Any], .
       its own container;
     * with ``list_agents`` or ``ask_agent``, what an agent of the session's
       workspace may do there, and the platform's models and agents;
+    * with ``coordinator`` or ``master``, ``WORK_ACTIONS`` on the owner's
+      own coordinators and Masters (``work_resources``), which the work
+      service checks before a tool of the group;
     * the check of the ``agent_session`` feature switch of the session's
       workspace (``nexus:UseFeature`` on it only), which the MCP route makes
       for every request, whatever the tools.
@@ -141,6 +148,15 @@ def mcp_scope(session: Session, tools: Sequence[str]) -> tuple[dict[str, Any], .
         if reach and reach != PLATFORM:
             resources[:0] = [reach, below(reach)]
         statements.append({"effect": "Allow", "actions": ["*"], "resources": resources})
+    groups = [group for group in (COORDINATOR, MASTER) if group in tools]
+    if groups:
+        statements.append(
+            {
+                "effect": "Allow",
+                "actions": list(WORK_ACTIONS),
+                "resources": work_resources(session.owner, groups),
+            }
+        )
     if workspace is not None:
         statements.append(
             {
@@ -150,6 +166,18 @@ def mcp_scope(session: Session, tools: Sequence[str]) -> tuple[dict[str, Any], .
             }
         )
     return tuple(statements)
+
+
+def work_resources(owner: str, groups: Sequence[str]) -> list[str]:
+    """The work service's names of ``owner``'s own coordinators (in any
+    place: ``.../work:coordinator/<owner>/<kind>:<id>``) and, for ``master``,
+    of their own Master too (``.../work:master/<owner>``). A coordinator's
+    Master answers for its coordinator, so both groups get the coordinators."""
+    person = encode_segment(owner)
+    resources = anywhere(f"work:coordinator/{person}/*")
+    if MASTER in groups:
+        resources += anywhere(f"work:master/{person}")
+    return resources
 
 
 @dataclass(frozen=True)
@@ -191,8 +219,11 @@ class McpSessionKey(ABC):
 __all__ = [
     "ASK",
     "ASK_AGENT",
+    "COORDINATOR",
     "LIST_AGENTS",
+    "MASTER",
     "MCP_SERVER_NAME",
+    "WORK_ACTIONS",
     "McpKey",
     "McpSessionKey",
     "feature_switch",
@@ -200,5 +231,6 @@ __all__ = [
     "mcp_scope",
     "parse_mcp_resource",
     "session_resource_name",
+    "work_resources",
     "workspace_of",
 ]

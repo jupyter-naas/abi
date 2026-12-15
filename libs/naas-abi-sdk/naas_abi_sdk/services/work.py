@@ -75,6 +75,11 @@ from naas_abi_sdk.services.models import (
 from naas_abi_sdk.transport import RPCError
 
 TRANSFER_PREFIX = "abi.svc.work.v1.transfer"
+SUBJECT_PREFIX = "abi.svc.work.v1"
+# How long a work agent's tool call may take (``agent_operation``): a Master's
+# write waits about 90 s for its person's answer, and the work host gives an
+# operation 120 s. The engine's own work client waits as long.
+AGENT_OPERATION_SECONDS = 125.0
 ADD_FILE = "add_file"
 READ_FILE = "read_file"
 ADD_SCHEDULE_FILE = "add_schedule_file"
@@ -630,14 +635,35 @@ class WorkService:
         behalf of its person: its answer, as JSON values. ``NotFound`` for a
         session that is no live agent of the caller's; ``WorkInvalid`` for a
         refusal (the message says why)."""
-        response = await self._call(
-            "agent_operation",
-            {
-                "session_id": session_id,
-                "tool": tool,
-                "arguments_json": json.dumps(arguments or {}),
-            },
+        request = pb.AgentOperationRequest(
+            session_id=session_id, tool=tool, arguments_json=json.dumps(arguments or {})
         )
+        # A tool may write: sent again only when no engine answered, never after an
+        # engine's own "unavailable", which may come once the write is done.
+        loop = asyncio.get_running_loop()
+        give_up = loop.time() + self._unavailable_seconds
+        delay = _FIRST_DELAY
+        while True:
+            try:
+                response = await self._client._transport.call(
+                    f"{SUBJECT_PREFIX}.agent_operation",
+                    request,
+                    pb.AgentOperationResponse,
+                    timeout=AGENT_OPERATION_SECONDS,
+                )
+                break
+            except NoRespondersError as exc:
+                remaining = give_up - loop.time()
+                if remaining <= 0:
+                    raise _unavailable() from exc
+                await asyncio.sleep(min(delay, remaining))
+                delay = min(delay * 2, _MAX_DELAY)
+            except asyncio.TimeoutError as exc:
+                raise WorkResultUnknown(
+                    "RESULT_UNKNOWN", "No answer to agent_operation in time"
+                ) from exc
+            except RPCError as exc:
+                raise _error(exc) from exc
         answer: dict[str, Any] = json.loads(response.result_json or "{}")
         return answer
 

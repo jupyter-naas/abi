@@ -105,7 +105,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs impo
 from naas_abi_core.services.work.runs.domain.agent_tools import group_tools
 from naas_abi_core.services.work.store.change_events import OutboxChangeEvents
 from naas_abi_core.services.work.store.documents import NAMESPACE, WorkStore
-from naas_abi_core.services.work.WorkPorts import NewProject, NewTask
+from naas_abi_core.services.work.WorkPorts import NewProject, NewTask, WorkBusy
 from naas_abi_core.services.work.WorkService import WorkService
 from sse_starlette.sse import AppStatus
 
@@ -569,12 +569,29 @@ def test_a_master_calls_its_tools_over_the_route(world: World):
         lambda: world.on_loop(lambda: org.master_agent.state(mia)).session_id,
         what="Mia's Master",
     )
+    # A person's Master is in the organisation: without a role there, Mia's key gets none of its tools.
+    assert world.tools(session) == {ASK}
+    world.nexus.grant("mia", "member", world.nexus.org("org-1"))
     assert world.tools(session) == MASTER_TOOLS | {ASK}
     listed = _data(world.call(session, "master_tasks"))
     assert task.id in {t["id"] for t in listed["tasks"]}
     # A coordinator's tool is not in a Master's profile.
     other = world.call(session, "coordinator_status")
     assert other.is_error and "Unknown tool" in _text(other)
+
+
+def test_any_refusal_of_the_work_service_reaches_the_agent_with_its_reason(
+    world: World, monkeypatch: pytest.MonkeyPatch
+):
+    """A refusal with no clause of its own (``WorkBusy``) is the tool's error with its reason, never masked."""
+    _project_, _key, session = _coordinator(world)
+
+    def busy(*_args: Any) -> Any:
+        raise WorkBusy("The last run's task #7 is still open.", task_id=7)
+
+    monkeypatch.setattr(world.work, "agent_operation", busy)
+    refused = world.call(session, "coordinator_status")
+    assert refused.is_error and "task #7 is still open" in _text(refused)
 
 
 def test_a_run_session_gets_no_coordinator_tool(world: World):

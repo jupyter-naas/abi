@@ -49,7 +49,9 @@ from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettin
 from naas_abi_core.services.agent_session.McpKeyPorts import (
     ASK,
     ASK_AGENT,
+    COORDINATOR,
     LIST_AGENTS,
+    MASTER,
     mcp_resource,
     mcp_scope,
     parse_mcp_resource,
@@ -283,6 +285,46 @@ def test_the_scope_of_a_key_of_a_session_in_a_project_is_its_workspace():
         ["nexus:UseFeature"],
     ]
     assert only_ask[1] == _feature(WS)
+
+
+@pytest.mark.parametrize(
+    ("group", "resources"),
+    [
+        (
+            COORDINATOR,
+            [
+                "abi:work:coordinator/usr_alice/*",
+                "abi:*/work:coordinator/usr_alice/*",
+            ],
+        ),
+        (
+            MASTER,
+            [
+                "abi:work:coordinator/usr_alice/*",
+                "abi:*/work:coordinator/usr_alice/*",
+                "abi:work:master/usr_alice",
+                "abi:*/work:master/usr_alice",
+            ],
+        ),
+    ],
+)
+def test_a_work_agent_s_key_may_get_and_talk_to_its_owner_s_coordinators_and_master(
+    group, resources
+):
+    """The work service checks the owner's `GetCoordinator` or
+    `TalkToCoordinator` on the agent before a tool of its group: the key
+    allows them on the owner's own coordinators (a coordinator's Master answers
+    for its coordinator) and, for a Master, on the owner's own Master; no
+    workspace-wide statement."""
+    project = f"{WS}/work:project/7"
+    session = SimpleNamespace(id="ses_1", owner="usr_alice", container=project)
+    scope = mcp_scope(session, (group, ASK))  # type: ignore[arg-type]
+    assert [s["actions"] for s in scope] == [
+        SESSION_STATEMENT_ACTIONS,
+        ["work:GetCoordinator", "work:TalkToCoordinator"],
+        ["nexus:UseFeature"],
+    ]
+    assert scope[1]["resources"] == resources
 
 
 def test_the_workspace_of_a_container():

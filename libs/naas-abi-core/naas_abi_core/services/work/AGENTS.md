@@ -462,9 +462,14 @@ composed (the host tests that need none).
   (`services.work.coordinator_profile` and `master_profile` choose those profiles). The route asks
   `Work.agent_tools(session_id)` for the tools of a session (none unless it is a live coordinator, thread or Master of
   the caller, the session's owner) and calls `Work.agent_operation(session_id, tool, arguments)`: the host finds the
-  agent (`host/agent_tools.py`), checks the tool's group and its arguments, and runs the operation as the agent's
-  account on behalf of its person, as above; a write is recorded (`agent_tool_called`). Over NATS: `agent_tools` and
-  `agent_operation` (`TalkToCoordinator`). The route and the key: `agent_session`'s `AGENTS.md` (Work tools).
+  agent (`host/agent_tools.py`, `found`), the service checks the caller's own right on it with the call's context
+  (`GetCoordinator` for the list, `TalkToCoordinator` for a call, on the coordinator or the person's own Master; a work
+  agent's own account as the actor is refused), then the host checks the tool's group and its arguments and runs the
+  operation as the agent's account on behalf of its person, as above; a write is recorded (`agent_tool_called`). Over
+  NATS: `agent_tools` and `agent_operation` (`TalkToCoordinator`; a call waits `AGENT_OPERATION_SECONDS`, 125 s, and is
+  sent again only while no engine answers). The refusals name the tools as the agents call them (`coordinator_show`
+  takes a task number, like `coordinator_show(task=44)`). The route and the key: `agent_session`'s `AGENTS.md` (Work
+  tools).
 - **Reports.** The host gives each report of the `agent_session` bus topic (`session_reported`) for a coordinator's or
   a Master's session to its organisation (`Coordinators.sessions_changed`, `MasterAgent.sessions_changed`).
 - **History.** Each start, stop and prompt of a coordinator, a thread's agent or a Master is recorded

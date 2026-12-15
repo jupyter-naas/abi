@@ -40,6 +40,7 @@ from typing import Any, NoReturn, Self, TypeVar
 from google.protobuf.message import DecodeError, Message
 from naas_abi_proto.transfer.v1 import transfer_pb2 as transfer_pb
 from naas_abi_proto.work.v1 import work_pb2 as pb
+from naas_abi_sdk.services.work import AGENT_OPERATION_SECONDS
 from naas_abi_sdk.transfer import transfer_subject
 from nats.errors import NoRespondersError
 
@@ -126,9 +127,6 @@ __all__ = ["WorkSecondaryAdapterNATSClient"]
 R = TypeVar("R", bound=Message)
 T = TypeVar("T")
 
-# How long a tool call of a work agent may take: a Master's write waits about 90 s for its person's answer, and the
-# host gives an operation 120 s.
-AGENT_OPERATION_SECONDS = 125.0
 FIRST_DELAY_SECONDS = 0.05
 MAX_DELAY_SECONDS = 1.0
 NO_ENGINE = "No engine serves the work service"
@@ -344,15 +342,18 @@ class WorkSecondaryAdapterNATSClient(Work, WorkSchedules, WorkCoordinators):
     def __exit__(self, *exc: object) -> None:
         self.close_connection()
 
-    def _again(self, call: Callable[[], T]) -> T:
+    def _again(self, call: Callable[[], T], *, answered: bool = True) -> T:
         """``call``, sent again while an engine answers that it does not serve (it did nothing), for
-        ``unavailable_seconds`` at most."""
+        ``unavailable_seconds`` at most. ``answered=False``: only while no engine answered at all (`NO_ENGINE`), for a
+        call that may write before an engine's own "unavailable"."""
         deadline = time.monotonic() + self.unavailable_seconds
         delay = FIRST_DELAY_SECONDS
         while True:
             try:
                 return call()
-            except WorkUnavailable:
+            except WorkUnavailable as unavailable:
+                if not answered and str(unavailable) != NO_ENGINE:
+                    raise
                 if time.monotonic() + delay > deadline:
                     raise
             time.sleep(delay)
@@ -665,7 +666,8 @@ class WorkSecondaryAdapterNATSClient(Work, WorkSchedules, WorkCoordinators):
     def agent_operation(
         self, session_id: str, tool: str, arguments: dict[str, Any]
     ) -> dict[str, Any]:
-        """A Master's write waits for its person's answer (about 90 s): the call waits for `AGENT_OPERATION_SECONDS`."""
+        """A Master's write waits for its person's answer (about 90 s): the call waits for `AGENT_OPERATION_SECONDS`.
+        A tool may write: the call goes again only while no engine answered."""
         request = pb.AgentOperationRequest(
             session_id=session_id, tool=tool, arguments_json=json.dumps(arguments)
         )
@@ -675,7 +677,8 @@ class WorkSecondaryAdapterNATSClient(Work, WorkSchedules, WorkCoordinators):
                 request,
                 pb.AgentOperationResponse,
                 timeout_seconds=AGENT_OPERATION_SECONDS,
-            )
+            ),
+            answered=False,
         )
         answer: dict[str, Any] = json.loads(response.result_json or "{}")
         return answer

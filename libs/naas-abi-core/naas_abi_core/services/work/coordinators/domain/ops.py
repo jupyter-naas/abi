@@ -179,7 +179,7 @@ NOT_IN_THREAD = {
 NOT_IN_THREAD |= {
     op: NOT_IN_THREAD["proposals"] for op in ("file", "fold", "subtask", "drop")
 }
-THREAD_ONLY = "Only a thread's agent runs `coordinator.{op}`: it follows tasks and wraps up its own thread."
+THREAD_ONLY = "Only a thread's agent calls `coordinator_{tool}`: it follows tasks and wraps up its own thread."
 NO_THREADS = "Threads aren't run here: say in your reply which thread I should open, and for what."
 THREAD_USAGE = "thread takes a thread's number to read its log, like `coordinator_thread(thread=3)`."
 # Wrapped-up and closed threads `threads` lists after the open ones, the latest ended first.
@@ -220,8 +220,8 @@ ERROR_HEAD, ERROR_TAIL = 300, 1_200
 # About what one answer carries, encoded.
 BUDGET = 400_000
 NOT_A_COORDINATOR = (
-    "This agent session isn't a live coordinator's: `coordinator.*` answers a coordinator's own session only, while it "
-    "runs. An agent on a task uses `task.*`, and the Master `master.*`."
+    "This agent session isn't a live coordinator's: the `coordinator_*` tools answer a coordinator's own session only, "
+    "while it runs. An agent on a task uses its task's own operations, and a Master the `master_*` tools."
 )
 TASK = (
     "id",
@@ -317,7 +317,7 @@ class CoordinatorOps:
             )
         match op:
             case "follow" | "unfollow" | "wrap-up":
-                raise OutOfScope(THREAD_ONLY.format(op=op))
+                raise OutOfScope(THREAD_ONLY.format(tool=op.replace("-", "_")))
             case "thread-open":
                 return await self._open_thread(place, args)
         return await self._as(place, place, None, op, args)
@@ -372,7 +372,7 @@ class CoordinatorOps:
                 task_id = _number(
                     args,
                     "task",
-                    "escalate takes a task number, like `coordinator_escalate(task=44, why=...)`",
+                    "`coordinator_escalate` takes a task number, like `coordinator_escalate(task=44, why=...)`",
                 )
                 await self._task_in_scope(acting_place(place, thread), task_id)
                 to, count = await self._routing.escalate(
@@ -449,7 +449,7 @@ class CoordinatorOps:
                 task_id = _number(
                     args,
                     "task",
-                    "escalate takes a task number, like `coordinator_escalate(task=44, why=...)`",
+                    "`coordinator_escalate` takes a task number, like `coordinator_escalate(task=44, why=...)`",
                 )
                 await self._task_in_scope(place, task_id)
                 to, count = await self._routing.escalate(
@@ -871,7 +871,12 @@ class CoordinatorOps:
         task = await self._view(
             tasks,
             place,
-            _number(args, "task", f"{op} takes a task number, like `{op} 44`"),
+            _number(
+                args,
+                "task",
+                f"`coordinator_{op.replace('-', '_')}` takes a task number, like "
+                f"`coordinator_{op.replace('-', '_')}(task=44)`",
+            ),
         )
         project = next(p.name for p in place.projects if p.id == task.project_id)
         if op == "session":
@@ -1315,7 +1320,9 @@ class CoordinatorOps:
 
     async def _show(self, place: Place, args: dict[str, Any]) -> dict[str, Any]:
         task_id = _number(
-            args, "task", "show takes a task number, like `coordinator_show(task=44)`"
+            args,
+            "task",
+            "`coordinator_show` takes a task number, like `coordinator_show(task=44)`",
         )
         return _fitted("task", await self._task_in_scope(place, task_id))
 

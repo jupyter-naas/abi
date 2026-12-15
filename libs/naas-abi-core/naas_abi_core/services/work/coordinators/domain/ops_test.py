@@ -399,7 +399,10 @@ async def test_show_gives_a_task_of_its_scope_whole_archived_or_not(desk):
         await desk.ops.handle(session, "show", {"task": 13})
     with pytest.raises(InvalidRequest, match="No task #99"):
         await desk.ops.handle(session, "show", {"task": 99})
-    with pytest.raises(InvalidRequest, match="task number"):
+    with pytest.raises(
+        InvalidRequest,
+        match=r"`coordinator_show` takes a task number, like `coordinator_show\(task=44\)`",
+    ):
         await desk.ops.handle(session, "show", {"task": "44"})
 
 
@@ -475,8 +478,12 @@ async def test_an_unknown_op_names_the_ops(desk):
         await desk.ops.handle(session, "frobnicate", {"task": 44})
 
 
-def test_the_refusal_says_what_others_use():
-    assert "task.*" in NOT_A_COORDINATOR and "master.*" in NOT_A_COORDINATOR
+def test_the_refusal_says_what_others_use_by_the_tools_names():
+    assert (
+        "`master_*` tools" in NOT_A_COORDINATOR
+        and "task's own operations" in NOT_A_COORDINATOR
+    )
+    assert "." not in NOT_A_COORDINATOR.split("`")[1]
 
 
 # Proposals: a project's coordinator settles the tasks agents filed for it
@@ -2333,8 +2340,12 @@ async def test_the_main_session_doesn_t_run_the_thread_ops(thread_desk):
     await woken(thread_desk.coordinators, key=WEB)
     main = await thread_desk.setup.sessions.get(WEB)
 
-    for op in ("follow", "unfollow", "wrap-up"):
-        with pytest.raises(OutOfScope, match="Only a thread's agent"):
+    for op, tool in (
+        ("follow", "coordinator_follow"),
+        ("unfollow", "coordinator_unfollow"),
+        ("wrap-up", "coordinator_wrap_up"),
+    ):
+        with pytest.raises(OutOfScope, match=f"Only a thread's agent calls `{tool}`"):
             await thread_desk.ops.handle(main.session_id, op, {"task": 44})
     with pytest.raises(InvalidRequest, match="A thread needs a title"):
         await thread_desk.ops.handle(main.session_id, "thread-open", {})

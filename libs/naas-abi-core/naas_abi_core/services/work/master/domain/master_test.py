@@ -163,8 +163,12 @@ def write(path="/api/work/tasks/12", why="x", method="DELETE", body=None):
     ids=["a task agent's", "an unknown one", "none"],
 )
 async def test_only_the_master_s_own_agent_session_gets_an_answer(master, session):
-    with pytest.raises(NotMaster, match="isn't a Master's"):
+    with pytest.raises(NotMaster, match="isn't a Master's") as refused:
         await ask(master, "tasks", {}, session=session)
+    # Named as the agents' tools are, never as operations (`master.*`).
+    assert "`master_*` tools" in str(refused.value)
+    assert "`coordinator_*` tools" in str(refused.value)
+    assert ".*" not in str(refused.value)
 
 
 async def test_a_stopped_master_gets_no_answer(parts):

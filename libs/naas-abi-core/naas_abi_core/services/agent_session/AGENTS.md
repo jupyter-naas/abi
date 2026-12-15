@@ -1463,9 +1463,14 @@ session key (see [ABI's tools](#abis-tools-mcp-and-the-session-key)); the
 server gives that agent only those tools. `tools` names tools
 (`list_agents`, `ask_agent`, `ask`) and **tool groups** (`coordinator`,
 `master`: the work service's tools, see [Work tools](#work-tools)). A
-program's `tools_meta` (a JSON object, 4096 bytes at most, no value that
-looks like a secret) goes into `_meta` of `session/new` and `session/load`
-for a profile whose `tools` name a group (`Profile.meta`, merged with
+profile with a group has neither `list_agents` nor `ask_agent`
+(`INVALID_PROFILE`): its agent calls ABI's tools with no permission request,
+so never another agent unasked. A program's `tools_meta` (a JSON object,
+4096 bytes at most, no value that looks like a secret, and at its top level
+no key of `RESERVED_META_KEYS`: the parameters of the ACP client's
+`new_session` and `load_session`, such as `cwd` or `mcp_servers`, and
+`systemPrompt`) goes into `_meta` of `session/new` and `session/load` for a
+profile whose `tools` name a group (`Profile.meta`, merged with
 `_meta.systemPrompt`): how the program allows ABI's tools without a
 permission request. `runs: local`
 (the agent as a process on the engine host) is refused unless
@@ -1606,8 +1611,12 @@ of the session's owner, audience `abi:delegated:agent-session`:
   workspace is the workspace that holds its container: a session that the
   work service starts in a project (`.../nexus:workspace/W/work:project/P`)
   reaches the same things as a session started in `W`. A session in no
-  workspace keeps its own container and gets no feature statement. A scope
-  only narrows: the owner's own rights still decide.
+  workspace keeps its own container and gets no feature statement. With a
+  work tool group (`coordinator`, `master`), also `work:GetCoordinator` and
+  `work:TalkToCoordinator` (`WORK_ACTIONS`) on the owner's own coordinators
+  (`work:coordinator/<owner>/*`, anywhere), and with `master` on the owner's
+  Master (`work:master/<owner>`): the work service checks them before each
+  tool. A scope only narrows: the owner's own rights still decide.
 - **Its life.** Minted at each start of the agent (`session/new`, and
   `session/load` at a resume), for `mcp_key_seconds` (8 h; IAM allows one
   day at most). The idle check renews a key past half its life: a delivery
@@ -1668,6 +1677,16 @@ work service (`additionalProperties: false`).
   that session only; any other session (a run's agent, an ended one, another
   person's) gets none, and a call answers that the session is not one. A
   Master never gets a coordinator's tools, nor the reverse.
+- **IAM, with the caller's context.** Once the host has found the agent, the
+  work service checks the caller's own right on it: `work:GetCoordinator`
+  for the list, `work:TalkToCoordinator` for a call, on the coordinator (a
+  thread's too, and a project's, workspace's or organisation's Master's
+  coordinator) or on the person's own Master (in the organisation: its
+  person needs a role there). A narrowed caller without them (a personal key,
+  a module's delegation) gets no tool and each call is refused; the session
+  key holds them (above). A caller whose actor is a work agent's own account
+  (`coordinator/...`, `thread/...`, `master/...`) is refused: only its agent
+  session's key calls the tools.
 - **Who acts.** The route resolves the session from its key (the key rules
   above: the current key, a live session, its owner). The work service runs
   each call (`WorkService.agent_operation`) in its work host, as the agent's
@@ -1676,7 +1695,13 @@ work service (`additionalProperties: false`).
   reason; a write is logged (`agent_tool_called`).
 - **On a client engine** the call goes over NATS (`agent_tools`,
   `agent_operation`: IAM action `TalkToCoordinator`). A Master's write waits
-  for its person's answer, so `agent_operation` waits 125 s.
+  for its person's answer, so `agent_operation` waits 125 s
+  (`AGENT_OPERATION_SECONDS` in the SDK's `services/work.py`, for the
+  engine's client and the SDK). A tool may write: the call is sent again only
+  while no engine answers, never after an engine's own "unavailable".
+- **Every refusal has its reason.** The route gives any work or IAM refusal
+  (`WorkBusy` too) as the tool's error with its message, never as a masked
+  error.
 - **No permission request for ABI's tools.** In Claude Code's `default`
   mode each MCP tool call asks for permission. The built-in `CLAUDE_CODE`
   program sets `tools_meta: {"claudeCode": {"options": {"allowedTools":
@@ -1686,7 +1711,9 @@ work service (`additionalProperties: false`).
   configuration; the profiles of the work's agents name a program that does.
 - **Which profile.** `services.work.coordinator_profile` and
   `master_profile` name the profile of every coordinator's and Master's
-  session (else the agent provider's).
+  session (else the agent provider's). When the engine configuration holds
+  both services and names a built-in profile, that profile names the group
+  `coordinator` or `master` (else the configuration is refused at load).
 - `secret.*` stays outside MCP: a secret's value never reaches the agent.
 
 ## Agents and their permissions

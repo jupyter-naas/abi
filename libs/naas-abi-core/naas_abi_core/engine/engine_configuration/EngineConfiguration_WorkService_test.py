@@ -120,3 +120,51 @@ def test_the_coordinators_and_the_masters_profiles_reach_the_service():
     )
     with pytest.raises(ValueError):
         WorkServiceConfiguration(coordinator_profile="")
+
+
+def _agent_profiles(coordinator_tools: list[str]) -> dict:
+    from naas_abi_core.engine.engine_configuration.EngineConfiguration_AgentSessionService import (
+        CLAUDE_CODE,
+    )
+
+    def profile(id_: str, tools: list[str]) -> dict:
+        return {
+            "id": id_,
+            "program": "claude-code",
+            "model": "claude-sonnet-5",
+            "tools": tools,
+            "secrets": {"model_key": "ANTHROPIC_API_KEY"},
+        }
+
+    return {
+        "transport": {"adapter": "in_memory"},
+        "programs": [CLAUDE_CODE],
+        "profiles": [
+            profile("coordinator", coordinator_tools),
+            profile("master", ["master", "ask"]),
+            profile("plain", ["ask"]),
+        ],
+    }
+
+
+def test_the_work_agents_profiles_name_their_tool_groups_when_built_in():
+    """A built-in profile the work names for its coordinators or Masters names the matching tool group; one the
+    configuration does not hold (served by another engine) is not checked here."""
+    work = {"coordinator_profile": "coordinator", "master_profile": "master"}
+    configured = ServicesConfiguration(
+        work=work, agent_session=_agent_profiles(["coordinator", "ask"])
+    )
+    assert configured.work is not None
+    with pytest.raises(
+        ValueError, match="coordinator_profile: the profile 'coordinator'"
+    ):
+        ServicesConfiguration(work=work, agent_session=_agent_profiles(["ask"]))
+    with pytest.raises(ValueError, match="master_profile: the profile 'plain'"):
+        ServicesConfiguration(
+            work={**work, "master_profile": "plain"},
+            agent_session=_agent_profiles(["coordinator", "ask"]),
+        )
+    assert (
+        ServicesConfiguration(work={**work, "master_profile": "elsewhere"}).work
+        is not None
+    )

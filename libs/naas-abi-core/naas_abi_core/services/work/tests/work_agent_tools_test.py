@@ -5,6 +5,8 @@ adapters.
 Mia's project coordinator gets the `coordinator_*` tools for its own agent session, called as Mia (its session's
 owner): each call runs as its account on her behalf. Max gets no tool for her session, and his own coordinator refuses
 her task. A thread's agent gets a thread's tools, and Mia's own Master the `master_*` tools. A run's session gets none.
+IAM checks the caller's own right on the agent first, with the call's context, in process and over NATS: a narrowed
+call of Mia's, a module's delegation for her or a work agent's own account gets no tool.
 """
 
 from __future__ import annotations
@@ -13,8 +15,20 @@ from typing import Any
 
 import pytest
 
+from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.engine.nats_auth import AGENT_AUDIENCE, RenewingTokenSource
+from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
+from naas_abi_core.services.agent_session.McpKeyPorts import (
+    WORK_ACTIONS,
+    work_resources,
+)
 from naas_abi_core.services.iam import agent_accounts
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam.tests.authorization_contract import nats_server
 from naas_abi_core.services.work.actor import Actor
+from naas_abi_core.services.work.adapters.secondary.WorkSecondaryAdapterNATSClient import (
+    WorkSecondaryAdapterNATSClient,
+)
 from naas_abi_core.services.work.coordinators.domain.models import project_key
 from naas_abi_core.services.work.host.agent_tools import NOT_ONE
 from naas_abi_core.services.work.master.domain.models import MasterSettings
@@ -24,6 +38,7 @@ from naas_abi_core.services.work.runs.domain.agent_tools import (
     group_tools,
 )
 from naas_abi_core.services.work.tests import work_coordinators_test as coordinators
+from naas_abi_core.services.work.tests.nats_support import Served
 from naas_abi_core.services.work.tests.work_coordinators_test import (
     ORG,
     WS,
@@ -278,6 +293,13 @@ def test_a_persons_own_master_gets_the_master_tools(world):
         lambda: world.on_loop(lambda: org.master_agent.state(mia)).session_id,
         what="Mia's Master",
     )
+    # A person's Master is placed in the organisation: Mia reaches it as a member of it.
+    organisation = world.h.iam.container("nexus", "organization", ORG)
+    assert organisation is not None
+    with world.as_("max"):
+        assert world.work.agent_tools(session) == []
+    with as_service_account("engine"):
+        world.h.attach("builtin.member", mia, organisation)
     with world.as_("mia"):
         assert set(world.work.agent_tools(session)) == {
             t.name for t in group_tools(MASTER)
@@ -291,3 +313,90 @@ def test_a_persons_own_master_gets_the_master_tools(world):
         _tool(world, "mia", session, "coordinator_status")
     with world.as_("max"):
         assert world.work.agent_tools(session) == []
+
+
+# IAM: the caller's own right on the agent
+
+
+def test_a_call_for_its_person_without_the_right_on_the_agent_gets_no_tool(world):
+    """A narrowed call of Mia's (a personal key, a job's delegation) without `GetCoordinator` and `TalkToCoordinator`
+    on her coordinator gets no tool and each call is refused; the session key's own statement is enough. A work
+    agent's own account, which acts for Mia too, is refused: a coordinator's account never drives her Master."""
+    project, _key, session = _coordinator(world)
+    mia = world.people["mia"]
+    # A call's scope, as its token's `abi_scope` gives it.
+    narrow = (
+        {
+            "effect": "Allow",
+            "actions": ["work:GetTask", "work:ListTasks"],
+            "resources": ["*"],
+        },
+    )
+    with world.h.as_(mia, scope=narrow):
+        assert world.work.agent_tools(session) == []
+        with pytest.raises((WorkNotFound, PermissionDeniedError)):
+            world.work.agent_operation(session, "coordinator_status", {})
+    keys = (
+        {
+            "effect": "Allow",
+            "actions": list(WORK_ACTIONS),
+            "resources": work_resources(mia.id, [COORDINATOR]),
+        },
+    )
+    with world.h.as_(mia, scope=keys):
+        assert "coordinator_status" in world.work.agent_tools(session)
+        assert "tasks" in world.work.agent_operation(session, "coordinator_status", {})
+
+    account = agent_accounts.coordinator_account_name(
+        ORG, mia.id, f"project:{project.id}"
+    )
+    with world.h.as_(actor=account, on_behalf_of=mia):
+        assert world.work.agent_tools(session) == []
+        with pytest.raises(PermissionDeniedError, match="work agent's account"):
+            world.work.agent_operation(session, "coordinator_status", {})
+    assert _called(world, "coordinator_status") == []  # a read: none recorded anyway
+
+
+@pytest.fixture
+def nats_url():
+    with nats_server() as url:
+        yield url
+
+
+def test_over_nats_a_delegation_for_its_person_without_the_right_is_refused(
+    world, nats_url
+):
+    """Over NATS, the API's call for Mia reaches her coordinator's tools; a module's delegation for her, narrowed to the
+    tasks, gets none."""
+    _project, _key, session = _coordinator(world)
+    mia = world.people["mia"]
+    served = Served(world.work, nats_url)
+    try:
+        api = served.client("api")
+        with world.as_("mia"):
+            assert "coordinator_status" in api.agent_tools(session)
+            noted = api.agent_operation(session, "coordinator_status", {})
+            assert "tasks" in noted
+
+        def delegation() -> Any:
+            return TEST_TOKENS.issue(
+                mia.id,
+                kind="user",
+                audience=AGENT_AUDIENCE,
+                actor="jobs",
+                actor_name="jobs",
+                scope=[
+                    {"effect": "Allow", "actions": ["work:GetTask"], "resources": ["*"]}
+                ],
+            )
+
+        module = WorkSecondaryAdapterNATSClient(
+            nats_url, RenewingTokenSource("jobs", delegation), timeout_seconds=20.0
+        )
+        served.clients.append(module)
+        with world.as_("mia"):
+            assert module.agent_tools(session) == []
+            with pytest.raises((WorkNotFound, PermissionDeniedError)):
+                module.agent_operation(session, "coordinator_status", {})
+    finally:
+        served.stop()

@@ -55,6 +55,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from naas_abi_core.engine.call_context import call_subject, current_call_context
 from naas_abi_core.services.document.DocumentPort import VersionConflict
+from naas_abi_core.services.iam import agent_accounts as iam_agent_accounts
 from naas_abi_core.services.iam.guard import NEW_ID, ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import IAMError, PermissionDeniedError
 from naas_abi_core.services.iam.names import (
@@ -98,7 +99,12 @@ from naas_abi_core.services.work.schedules.adapters.secondary.iam_owner_access i
     IAMOwnerAccess,
 )
 from naas_abi_core.services.work.schedules.domain import models as schedule_models
-from naas_abi_core.services.work.WorkCoordinatorsService import CoordinatorOperations
+from naas_abi_core.services.work.WorkCoordinatorsService import (
+    CoordinatorOperations,
+)
+from naas_abi_core.services.work.WorkCoordinatorsService import (
+    _coordinator_name as coordinator_name,  # the coordinator's IAM name, as its operations check it
+)
 from naas_abi_core.services.work.workflows.adapters.workflow_codec import (
     decode,
     encode,
@@ -1405,10 +1411,13 @@ class WorkService(CoordinatorOperations, ServiceBase):
     # The work agents' tools over MCP (`host/agent_tools.py`)
 
     def agent_tools(self, session_id: str) -> list[str]:
-        """The tools the session gets: those of a live coordinator, thread or Master of the caller's, else none. No
-        IAM action is checked as the caller: the caller is only the agent's person, and each call of a tool runs as the
-        agent's account (`agent_operation`)."""
+        """The tools the session gets: those of a live coordinator, thread or Master of the caller's that the caller
+        may read (`GetCoordinator` on it, `_agent`), else none."""
         _session_id(session_id)
+        try:
+            self._agent(session_id, "GetCoordinator")
+        except (WorkNotFound, PermissionDeniedError):
+            return []
         caller = call_subject()
 
         async def listed() -> list[str]:
@@ -1429,6 +1438,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             isinstance(key, str) for key in arguments
         ):
             raise WorkInvalid("A tool's arguments are a JSON object.")
+        self._agent(session_id, "TalkToCoordinator")
         caller = call_subject()
 
         async def called() -> dict[str, Any]:
@@ -1437,6 +1447,34 @@ class WorkService(CoordinatorOperations, ServiceBase):
             )
 
         return _plain_json(self._run(called))
+
+    def _agent(self, session_id: str, action: str) -> host_agent_tools.AgentFound:
+        """The live agent of the session, once the caller holds `action` on it with their own call's context: on its
+        coordinator (`work:coordinator/...`; a coordinator's Master's, that coordinator), or on its person's Master
+        (`work:master/<person>`). Its person alone, never another's: `WorkNotFound` (`NOT_ONE`). Never a work agent's
+        own account, which acts for that person too: a coordinator's account would drive its person's Master."""
+        caller = call_subject()
+        principal = current_call_context().principal
+        if iam_agent_accounts.looks_like_agent_account(principal.name):
+            raise PermissionDeniedError(
+                self._guard.action(action),
+                "work:agent_tools",
+                message="A work agent's account does not call the work tools: its agent session's key does.",
+            )
+
+        async def finding() -> host_agent_tools.AgentFound | None:
+            return host_agent_tools.found(self.host.organisations.values(), session_id)
+
+        found = self._run(finding)
+        if found is None or caller is None or found.person != caller:
+            raise WorkNotFound(host_agent_tools.NOT_ONE)
+        if found.coordinator is not None:
+            key = found.coordinator
+            name = lambda: coordinator_name(key, self._place(key, found.organisation))
+        else:
+            name = lambda: self._master_name(found.person, found.organisation)
+        self._require_own(action, name, host_agent_tools.NOT_ONE)
+        return found
 
     # Schedules
 

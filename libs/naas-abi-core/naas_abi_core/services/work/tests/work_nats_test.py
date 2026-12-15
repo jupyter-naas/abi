@@ -425,6 +425,27 @@ def test_an_agents_tool_call_goes_as_its_caller_with_its_json_and_waits_long(nat
         remote.stop()
 
 
+def test_an_agents_tool_call_goes_again_only_while_no_engine_answers(nats_url):
+    """A tool may write: once an engine answered that it is unavailable (which it may say after the write), the call
+    is not sent again, as a read is."""
+    unavailable = WorkUnavailable("The agent session service is not available")
+    stub = Refusing(
+        {"agent_operation": [unavailable, None], "agent_tools": [unavailable, None]}
+    )
+    remote = Served(stub, nats_url)
+    alice = Principal(id="usr_alice", kind="user")
+    try:
+        client = remote.client("api", unavailable_seconds=5)
+        acting = CallContext(principal=Principal(id="api", kind="service_account"))
+        with use_call_context(replace(acting, on_behalf_of=alice)):
+            with pytest.raises(WorkUnavailable, match="agent session service"):
+                client.agent_operation("sess-1", "coordinator_note", {"task": 4})
+            assert client.agent_tools("sess-1") == ["tool_of_sess-1"]
+        assert (stub.calls["agent_operation"], stub.calls["agent_tools"]) == (1, 2)
+    finally:
+        remote.stop()
+
+
 def test_a_call_without_a_valid_token_is_refused(nats_url):
     stub = Refusing({})
     remote = Served(stub, nats_url)

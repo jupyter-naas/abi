@@ -44,6 +44,7 @@ from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOn
     AgentSessionProfileUpdated,
 )
 from naas_abi_core.services.agent_session.ProfilePorts import (
+    RESERVED_META_KEYS,
     ProfileSpec,
     Program,
     SecretSlot,
@@ -389,6 +390,45 @@ def test_a_work_agent_s_profile_gets_its_program_s_tools_meta(tmp_path: Path):
 def test_a_program_s_tools_meta_holds_no_secret(meta: Any):
     with pytest.raises(ValueError, match="tools_meta"):
         check_program(program_of(FAKE, tools_meta=meta))
+
+
+@pytest.mark.parametrize("key", RESERVED_META_KEYS)
+def test_a_program_s_tools_meta_names_no_parameter_of_session_new(key: str):
+    """A key the ACP client takes as a parameter would fail the start (``cwd``)
+    or set that parameter (``system_prompt``): refused at load."""
+    meta = {**ALLOW_ABI, key: "x"}
+    with pytest.raises(ValueError, match=f"tools_meta cannot hold {key}"):
+        check_program(program_of(FAKE, tools_meta=meta))
+
+
+def test_the_reserved_keys_are_every_parameter_of_session_new_and_load():
+    import inspect
+
+    from acp import ClientSideConnection
+
+    named = {
+        name
+        for method in (
+            ClientSideConnection.new_session,
+            ClientSideConnection.load_session,
+        )
+        for name, parameter in inspect.signature(method).parameters.items()
+        if name != "self" and parameter.kind is not inspect.Parameter.VAR_KEYWORD
+    }
+    assert named <= set(RESERVED_META_KEYS)
+
+
+@pytest.mark.parametrize("other", ["list_agents", "ask_agent"])
+@pytest.mark.parametrize("group", ["coordinator", "master"])
+def test_a_work_agent_s_profile_reaches_no_other_agent(group: str, other: str):
+    """A work agent calls ABI's tools with no permission request: its profile
+    never names a tool that reaches another agent."""
+    profile = _with_prompt("Coordinate.", "acp_meta")
+    programs = {profile.id: program_of(profile, tools_meta=ALLOW_ABI)}
+    with pytest.raises(InvalidProfileError, match="calls ABI's tools unasked"):
+        check_spec(spec_of(profile, tools=(group, "ask", other)), programs)
+    assert check_spec(spec_of(profile, tools=(group, "ask")), programs) is not None
+    assert check_spec(spec_of(profile, tools=(other, "ask")), programs) is not None
 
 
 def test_first_prompt_puts_the_prompt_before_the_first_prompt_only(tmp_path: Path):

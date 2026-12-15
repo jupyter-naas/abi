@@ -221,7 +221,11 @@ class Master:
                     ]
                 )
             case "show":
-                task_id = _number(args, "id", "show takes a task number")
+                task_id = _number(
+                    args,
+                    "id",
+                    "`master_show` takes a task number, like `master_show(id=44)`",
+                )
                 return _fitted("task", await self._own_task(task_id, asker))
             case "api":
                 return await self._api_call(args, asker)
@@ -304,15 +308,15 @@ class Master:
         sessions = [session for session in await self._sessions.all() if session.live]
         if not sessions:
             raise NotMaster(
-                "No Master is running: `master.*` answers a Master's own agent session only, while it runs. A person "
+                "No Master is running: the `master_*` tools answer a Master's own agent session only, while it runs. A person "
                 "starts their own Master from the web app."
             )
         for session in sessions:
             if session.session_id is not None and session.session_id == session_id:
                 return session
         raise NotMaster(
-            "This agent session isn't a Master's: `master.*` answers a Master's own agent session only. An agent on a "
-            "task uses `task.*`, a coordinator `coordinator.*`."
+            "This agent session isn't a Master's: the `master_*` tools answer a Master's own agent session only. An "
+            "agent on a task uses its task's own operations, a coordinator the `coordinator_*` tools."
         )
 
     async def _api_call(
@@ -405,7 +409,9 @@ class Master:
                 "Say where git runs: a task (its sandbox) or a project, by its id or name (its checkout)."
             )
         if task is not None:
-            task_id = _number(args, "task", "task takes a task number")
+            task_id = _number(
+                args, "task", "`task` takes a task number, like `task=44`"
+            )
             await self._own_task(task_id, asker)
             return await self._board.task_place(task_id)
         if not isinstance(project, str | int) or isinstance(project, bool):

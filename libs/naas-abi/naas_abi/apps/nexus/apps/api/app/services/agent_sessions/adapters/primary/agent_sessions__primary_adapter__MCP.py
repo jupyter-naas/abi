@@ -103,11 +103,12 @@ from naas_abi_core.services.agent_session.McpKeyPorts import (
     LIST_AGENTS,
     MASTER,
 )
-from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam.IAMPorts import IAMError, PermissionDeniedError
 from naas_abi_core.services.work.runs.domain.agent_tools import TOOLS as WORK_TOOLS
 from naas_abi_core.services.work.runs.domain.agent_tools import AgentTool, group_tools
 from naas_abi_core.services.work.WorkPorts import (
     WorkConflict,
+    WorkError,
     WorkInvalid,
     WorkNotFound,
     WorkUnavailable,
@@ -399,6 +400,9 @@ async def _work_call(bound: Bound, name: str, arguments: dict[str, Any]) -> dict
         raise ToolError("The work service is not available now: try again soon.") from None
     except WorkUnknown as exc:
         raise ToolError(str(exc)) from None
+    # Any other refusal (WorkBusy...): its reason, never a masked error.
+    except (WorkError, IAMError) as exc:
+        raise ToolError(str(exc) or type(exc).__name__) from None
     return result
 
 

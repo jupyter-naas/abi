@@ -5,7 +5,8 @@ a tool, run as the agent's account on behalf of its person.
 it live (`Coordinators.live_sessions`, `MasterAgent.sessions`). Only the call of the agent's own person reaches it:
 `caller` is the call's subject (`call_subject()`), and an agent of another person, like a session that is none of
 them, gets no tool and each call answers `NOT_ONE`. A tool of another group (a `master_*` tool from a coordinator's
-session) answers the same.
+session) answers the same. Before it asks the host, the work service checks the caller's own right on the agent
+(`found`: `WorkService.agent_tools`, `agent_operation`).
 
 **Who acts.** The call runs as the agent's account for its person (`AgentActing`: a coordinator's from its person's
 consent, a thread's from its coordinator's, a Master's from its start), never as the caller: IAM checks the account's
@@ -28,12 +29,18 @@ from typing import Any
 from naas_abi_core.engine.call_context import CallContext, use_call_context
 from naas_abi_core.services.work.coordinators.domain.models import (
     CoordinatorError,
+    CoordinatorKey,
     CoordinatorSession,
+    Kind,
 )
 from naas_abi_core.services.work.coordinators.domain.ops import NOT_IN_THREAD
 from naas_abi_core.services.work.host.agent_acting import CANT_ACT, CANT_MINT, _why
 from naas_abi_core.services.work.host.organisation import OrganisationWork
-from naas_abi_core.services.work.master.domain.models import MasterError, MasterSession
+from naas_abi_core.services.work.master.domain.models import (
+    MasterError,
+    MasterKind,
+    MasterSession,
+)
 from naas_abi_core.services.work.runs.domain.agent_tools import (
     COORDINATOR,
     MASTER,
@@ -89,6 +96,40 @@ def agent_of(
         if master is not None:
             return SessionAgent(org, MASTER, master.key.person, master=master)
     return None
+
+
+@dataclass(frozen=True)
+class AgentFound:
+    """What the work service checks before a session's tools: the agent's organisation, its group and its person, and
+    the coordinator that answers for it (its own; a coordinator's Master's, that coordinator), None for a person's own
+    Master."""
+
+    organisation: str
+    group: str
+    person: str
+    coordinator: CoordinatorKey | None
+
+
+def found(
+    organisations: Iterable[OrganisationWork], session_id: str
+) -> AgentFound | None:
+    """The live agent whose session it is, as the work service checks it; None for any other session."""
+    agent = agent_of(organisations, session_id)
+    if agent is None:
+        return None
+    key: CoordinatorKey | None
+    if agent.coordinator is not None:
+        key = agent.coordinator.key
+    elif agent.master is None:
+        return None
+    else:
+        master = agent.master.key
+        key = (
+            None
+            if master.kind is MasterKind.PERSON
+            else CoordinatorKey(Kind(master.kind.value), master.id, master.person)
+        )
+    return AgentFound(agent.organisation.organisation, agent.group, agent.person, key)
 
 
 def tools_of(

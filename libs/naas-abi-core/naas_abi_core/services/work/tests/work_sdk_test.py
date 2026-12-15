@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from naas_abi_sdk.client import ABIClient
@@ -15,6 +16,7 @@ from naas_abi_sdk.module import ModuleDependencies, ServicesProxy
 from naas_abi_sdk.services.errors import NotFound
 from naas_abi_sdk.services.models import CoordinatorRecipe, ScheduleChoice
 from naas_abi_sdk.services.work import (
+    AGENT_OPERATION_SECONDS,
     WorkBusy,
     WorkConflict,
     WorkInvalid,
@@ -207,12 +209,29 @@ async def _agent_tools(url: str) -> None:
         client, ModuleDependencies(services=("work",)), MODULE
     ).work
     try:
+        # Each call's deadline: a tool call waits as long as a Master's write may (AGENT_OPERATION_SECONDS), a list the
+        # transport's default.
+        transport = work._client._transport
+        call = transport.call
+        deadlines: list[float] = []
+
+        async def timed(*args: Any, **options: Any) -> Any:
+            deadlines.append(options.get("timeout") or transport.timeout)
+            return await call(*args, **options)
+
+        transport.call = timed
         # A session that is no live coordinator's, thread's or Master's: no tool, and each call is refused.
         assert await work.agent_tools("sess-1") == []
         with pytest.raises(NotFound):
             await work.agent_operation("sess-1", "coordinator_status")
         with pytest.raises(WorkInvalid):
             await work.agent_operation("sess-1", "coordinator status", {})
+        assert deadlines == [
+            transport.timeout,
+            AGENT_OPERATION_SECONDS,
+            AGENT_OPERATION_SECONDS,
+        ]
+        assert transport.timeout < AGENT_OPERATION_SECONDS
     finally:
         await client.close()
 

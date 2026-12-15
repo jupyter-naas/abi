@@ -620,7 +620,8 @@ class Threads:
         task, or the thread ended meanwhile), OutOfScope (outside its coordinator's scope), ThreadRefused (another open
         thread follows it)."""
         number = whole_number(
-            task_id, "follow takes a task number, like `coordinator_follow(task=44)`"
+            task_id,
+            "`coordinator_follow` takes a task number, like `coordinator_follow(task=44)`",
         )
         task = await self._task(number)
         place = await self._place(thread.key)
@@ -676,7 +677,7 @@ class Threads:
         thread ended meanwhile, or ThreadRefused while it holds a wait on it."""
         number = whole_number(
             task_id,
-            "unfollow takes a task number, like `coordinator_unfollow(task=44)`",
+            "`coordinator_unfollow` takes a task number, like `coordinator_unfollow(task=44)`",
         )
         async with self._lock:
             thread = _still_open(await self.get(thread.id))

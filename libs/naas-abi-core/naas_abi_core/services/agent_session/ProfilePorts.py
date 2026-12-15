@@ -43,7 +43,9 @@ PROFILE_SCHEMA = 1  # ``_schema`` of a stored workspace profile
 # coordinator's (a thread's too) or a Master's agent session, which the session
 # gets only while the work service finds it a live one of that kind.
 TOOL_GROUPS = ("coordinator", "master")
-TOOLS = ("list_agents", "ask_agent", "ask", *TOOL_GROUPS)
+# What lets an agent reach other agents: never in a work agent's profile.
+AGENT_TOOLS = ("list_agents", "ask_agent")
+TOOLS = (*AGENT_TOOLS, "ask", *TOOL_GROUPS)
 # Where a profile's agent runs: an OpenShell sandbox, or a local process
 # (development only).
 RUNS = ("sandbox", "local")
@@ -266,11 +268,25 @@ def check_program(program: Program) -> None:
 
 
 MAX_TOOLS_META = 4096
+# The names ``session/new`` and ``session/load`` take as parameters (the ACP
+# client's own; every other key goes into ``_meta``), and the profile's
+# ``systemPrompt``: a key of ``tools_meta`` that named one would fail the start,
+# or set that parameter.
+RESERVED_META_KEYS = (
+    "cwd",
+    "session_id",
+    "mcp_servers",
+    "additional_directories",
+    "system_prompt",
+    "config_options",
+    "systemPrompt",
+)
 
 
 def check_tools_meta(meta: Mapping[str, Any], where: str) -> None:
     """A program's ``tools_meta``: a JSON object of at most ``MAX_TOOLS_META``
-    bytes, with no value that looks like a secret."""
+    bytes, with no value that looks like a secret and no key of
+    ``RESERVED_META_KEYS`` at its top level."""
     try:
         text = json.dumps(meta)
     except (TypeError, ValueError):
@@ -293,6 +309,12 @@ def check_tools_meta(meta: Mapping[str, Any], where: str) -> None:
 
     if any(SECRET_VALUE.search(s) for s in strings(meta)):
         raise ValueError(f"{where}: a value of tools_meta looks like a secret")
+    reserved = sorted(k for k in meta if k in RESERVED_META_KEYS)
+    if reserved:
+        raise ValueError(
+            f"{where}: tools_meta cannot hold {', '.join(reserved)}: "
+            "session/new and session/load give these themselves"
+        )
 
 
 def check_login_sources(program: Program, where: str) -> None:
@@ -516,6 +538,15 @@ def check_spec(
     if unknown or len(set(spec.tools)) != len(spec.tools):
         raise InvalidProfileError(
             f"A profile's tools are some of {list(TOOLS)}, once each"
+        )
+    groups = [t for t in spec.tools if t in TOOL_GROUPS]
+    others = [t for t in spec.tools if t in AGENT_TOOLS]
+    if groups and others:
+        # A work agent calls ABI's tools with no permission request (its
+        # program's tools_meta): never another agent, unasked.
+        raise InvalidProfileError(
+            f"A profile with the work tools ({', '.join(groups)}) has none of "
+            f"{', '.join(AGENT_TOOLS)}: its agent calls ABI's tools unasked"
         )
     if len(spec.prompt) > MAX_PROMPT or "\x00" in spec.prompt:
         raise InvalidProfileError(
