@@ -203,9 +203,12 @@ class StageGates(Protocol):
         approves: None when it approves none, or for no such task, column or agent."""
         ...
 
-    async def create_gate(self, project_id: int, stage: str) -> str | None:
+    async def create_gate(
+        self, project_id: int, stage: str, workflow_id: int | None = None
+    ) -> str | None:
         """The column a task made in the project at `stage` approves (made past a gate, as a move there from the
-        workflow's first column): None when it approves none, or for no such project or column."""
+        workflow's first column), in the workflow `workflow_id` names, else the project's (as the create reads it):
+        None when it approves none, or for no such project or column."""
         ...
 
 

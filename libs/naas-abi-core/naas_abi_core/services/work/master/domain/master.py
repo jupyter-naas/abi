@@ -514,7 +514,8 @@ class Master:
     @staticmethod
     async def _stage_gate(gates: StageGates, path: str, body: Any) -> str | None:
         """The column a POST approves, read as the API reads its body (`str(...)`): a move (`stage` or `column`), a run
-        start (`agent`), a create on a project (`stage`). None when it approves none."""
+        start (`agent`), a create on a project (`stage`, in the workflow `workflow_id` names, else the project's). None
+        when it approves none."""
         body = body if isinstance(body, dict) else {}
         stage = body.get("stage") or body.get("column")  # as the API's move reads it
         agent = body.get("agent")
@@ -524,7 +525,12 @@ class Master:
         ending = route.rsplit("/", 1)[-1]
         try:
             if created is not None and stage is not None:
-                return await gates.create_gate(int(created.group(1)), str(stage))
+                workflow = body.get("workflow_id")
+                return await gates.create_gate(
+                    int(created.group(1)),
+                    str(stage),
+                    None if workflow is None else int(workflow),
+                )
             if named and ending == "move" and stage is not None:
                 return await gates.gate(named[0], stage=str(stage))
             if named and ending == "runs" and agent is not None:

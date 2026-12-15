@@ -192,12 +192,30 @@ class AgentSessionRuns:
                 return SessionStarted(session_id)
             state = await _as_caller(lambda: self._sessions.resume(session_id))
         except SessionFailed as failed:
-            # Closed or failed: the service answered, and this session never runs again. Not found is no proof: IAM
-            # says so too to a caller who may not read the session (a right missing, or a check that failed).
+            # Closed or failed: the service answered, and this session never runs again.
             if isinstance(failed.__cause__, SessionClosedError):
+                raise SessionGone(str(failed)) from failed.__cause__
+            # Not found is no proof alone: IAM says so too to a caller who may not read the session (a right missing,
+            # or a check that failed). The account reads every session under a project: when it finds none either,
+            # the session is gone (a store reset, a move to another store).
+            if isinstance(failed.__cause__, SessionNotFoundError) and await self._gone(
+                session_id
+            ):
                 raise SessionGone(str(failed)) from failed.__cause__
             raise
         return SessionStarted(session_id, waiting=state == AgentState.WAITING)
+
+    async def _gone(self, session_id: str) -> bool:
+        """Whether the account finds no such session either. Any other answer (it reads it, a refusal, no service) is
+        not proof: False."""
+        try:
+            await _as_account(lambda: self._sessions.get(session_id))
+        except SessionFailed as failed:
+            return isinstance(failed.__cause__, SessionNotFoundError)
+        except Exception:  # unavailable, or any other failure: no telling
+            log.warning("The session %s was not read again", session_id, exc_info=True)
+            return False
+        return False
 
     async def prompt(self, session_id: str, text: str) -> None:
         try:

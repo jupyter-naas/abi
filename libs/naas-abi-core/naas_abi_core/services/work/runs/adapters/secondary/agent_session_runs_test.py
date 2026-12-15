@@ -234,13 +234,24 @@ def test_a_repeated_start_gives_the_same_report_and_starts_nothing():
 
 
 class Refusing:
-    """An agent session service whose `resume` refuses as it is told."""
+    """An agent session service whose `resume` refuses as it is told; a read (the account's) gives `read`, or raises
+    it when it is an error."""
 
-    def __init__(self, error: Exception) -> None:
+    def __init__(self, error: Exception, read: Any = None) -> None:
         self.error = error
+        self.read = read
+        self.reads: list[str] = []
 
     def resume(self, session_id: str) -> None:
         raise self.error
+
+    def get(self, session_id: str) -> Any:
+        self.reads.append(session_id)
+        if isinstance(self.read, Exception):
+            raise self.read
+        if self.read is None:
+            raise AttributeError("no read")
+        return self.read
 
 
 @pytest.mark.anyio
@@ -265,3 +276,29 @@ async def test_a_resume_of_a_session_that_is_closed_or_failed_says_so(error, gon
     ):
         await adapter.resume("s1", "")
     assert isinstance(refused.value, SessionGone) is gone
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("read", "gone"),
+    [
+        (SessionNotFoundError("s1"), True),  # the account finds none either: gone
+        ("a session", False),  # the account reads it: the caller may not
+        (ServiceNotRunningError("not here"), False),  # no telling
+    ],
+)
+async def test_a_session_not_found_is_gone_only_when_the_account_finds_none_either(
+    read, gone
+):
+    """Not found alone is no proof (IAM says so to a caller who may not read it). The work account reads every
+    session under a project: when it finds none either, the session is gone (a store reset), and a new one starts."""
+    service = Refusing(SessionNotFoundError("s1"), read)
+    adapter = AgentSessionRuns(service, lambda w, p: f"{w}/{p}")
+
+    with (
+        use_call_context(CallContext(principal=user("usr_mia"))),
+        pytest.raises(SessionFailed) as refused,
+    ):
+        await adapter.resume("s1", "")
+    assert isinstance(refused.value, SessionGone) is gone
+    assert service.reads == ["s1"]

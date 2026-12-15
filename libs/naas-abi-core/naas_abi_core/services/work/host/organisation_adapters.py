@@ -288,7 +288,8 @@ class OrganisationTaskAgents:
 
 class CheckedTaskAgents(OrganisationTaskAgents):
     """The task agents of a coordinator's ops: each write its op makes on a task (a move, a create, a subtask, a run
-    start, a resume or a reminder, a note, a link) is first checked as its person's own action would be
+    start, a resume or a reminder, a note, a link, a landing or a pull request opened again) is first checked as its
+    person's own action would be
     (`ActionRights`, in the call's context: the agent's account for its person). A refusal says which right; a task
     that is not found is left to the op, which says so."""
 
@@ -305,7 +306,10 @@ class CheckedTaskAgents(OrganisationTaskAgents):
         *,
         task_id: int | None = None,
         project_id: int | None = None,
+        new: bool = False,
     ) -> None:
+        """`new`: a task made in the task's project (a subtask), checked on that project's new task (`work:task/-`),
+        as a person's own create is."""
         if project_id is None and task_id is not None:
             work = await self._scope.of_task(task_id)
             if work is None:
@@ -316,7 +320,7 @@ class CheckedTaskAgents(OrganisationTaskAgents):
                 return
         if project_id is None:
             return
-        if not await self._rights.may(action, project_id, task_id):
+        if not await self._rights.may(action, project_id, None if new else task_id):
             raise ActionRefused(NOT_THEIR_RIGHT.format(what=what, action=action))
 
     async def _check_session(self, action: str, what: str, session_id: str) -> None:
@@ -349,13 +353,23 @@ class CheckedTaskAgents(OrganisationTaskAgents):
         who: str,
     ) -> int:
         await self._check(
-            "CreateTask", f"make a subtask of #{parent_id}", task_id=parent_id
+            "CreateTask", f"make a subtask of #{parent_id}", task_id=parent_id, new=True
         )
         return await super().subtask(parent_id, title, description, after, who)
 
     async def move(self, task_id: int, column: str, expect: str, who: str) -> None:
         await self._check("MoveTask", f"move #{task_id}", task_id=task_id)
         await super().move(task_id, column, expect, who)
+
+    async def retry_landing(self, task_id: int) -> None:
+        await self._check("LandTask", f"land #{task_id}", task_id=task_id)
+        await super().retry_landing(task_id)
+
+    async def reopen_pull(self, task_id: int) -> int:
+        await self._check(
+            "LandTask", f"open a pull request again for #{task_id}", task_id=task_id
+        )
+        return await super().reopen_pull(task_id)
 
     async def new_task(
         self,
@@ -481,12 +495,15 @@ class OrganisationStageGates:
             return None
         return target
 
-    async def create_gate(self, project_id: int, stage: str) -> str | None:
+    async def create_gate(
+        self, project_id: int, stage: str, workflow_id: int | None = None
+    ) -> str | None:
         work = await self._scope.of_project(project_id)
         if work is None:
             return None
-        # The workflow a new task follows, as the create reads it (`WorkService.create_task`).
-        workflow = await work.board.new_workflow(project_id, None)
+        # The workflow a new task follows, as the create reads it (`WorkService.create_task`): the one named, else the
+        # project's.
+        workflow = await work.board.new_workflow(project_id, workflow_id)
         return stage if crosses_a_gate(workflow, workflow.first, stage) else None
 
 

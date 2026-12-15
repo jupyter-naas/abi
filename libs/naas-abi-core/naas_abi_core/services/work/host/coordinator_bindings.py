@@ -239,7 +239,8 @@ class IamRequestApprovers:
         self, project_id: int | None, task_id: int | None = None
     ) -> str | None:
         """The task's own resource, as the person's action on it is checked (`WorkService._task_name`); the project's
-        tasks (`work:task/-`) for a step that names no task."""
+        tasks (`work:task/-`) for a step that names no task. With no project, the organisation's tasks (`task/-`): no
+        task lives in the organisation's own container, so never a task's id there."""
         container = (
             self._project_container(project_id)
             if project_id is not None
@@ -247,7 +248,7 @@ class IamRequestApprovers:
         )
         if container is None:
             return None
-        name = str(task_id) if task_id is not None else "-"
+        name = str(task_id) if task_id is not None and project_id is not None else "-"
         return resource_name("work", "task", name, container=container)
 
     async def may(

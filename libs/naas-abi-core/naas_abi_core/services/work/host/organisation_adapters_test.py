@@ -117,6 +117,17 @@ class Recording:
     async def remind(self, session_id):
         self.ran.append("remind")
 
+    async def subtask(self, parent_id, title, description, after, who):
+        self.ran.append("subtask")
+        return 45
+
+    async def retry_landing(self, task_id):
+        self.ran.append("retry_landing")
+
+    async def reopen_pull(self, task_id):
+        self.ran.append("reopen_pull")
+        return 3
+
 
 class Rights:
     def __init__(self, *denied: str) -> None:
@@ -149,6 +160,45 @@ async def test_a_coordinator_starts_no_agent_its_person_may_not_start(
     with pytest.raises(organisation_adapters.ActionRefused, match="work:StartRun"):
         await call(agents)
     assert inner.ran == [] and denied.asked == [("StartRun", 7, 44)]
+
+    allowed = organisation_adapters.CheckedTaskAgents(TaskScope(), None, Rights())  # type: ignore[arg-type]
+    await call(allowed)
+    assert inner.ran == [verb]
+
+
+async def test_a_coordinator_s_subtask_is_asked_on_a_new_task_of_the_project(
+    monkeypatch,
+):
+    """A subtask is a create in the parent's project: checked on that project's new task (`task/-`), as a person's own
+    create is, never on the parent's own resource."""
+    inner = Recording()
+    monkeypatch.setattr(organisation_adapters, "task_agents", lambda *a: inner)
+    rights = Rights()
+    agents = organisation_adapters.CheckedTaskAgents(TaskScope(), None, rights)  # type: ignore[arg-type]
+
+    await agents.subtask(44, "A part", "", (), "usr_mia")
+    assert rights.asked == [("CreateTask", 7, None)] and inner.ran == ["subtask"]
+
+
+@pytest.mark.parametrize(
+    ("verb", "call"),
+    [
+        ("retry_landing", lambda agents: agents.retry_landing(44)),
+        ("reopen_pull", lambda agents: agents.reopen_pull(44)),
+    ],
+)
+async def test_a_coordinator_lands_nothing_its_person_may_not_land(
+    monkeypatch, verb, call
+):
+    """A landing tried again, or a pull request opened again, needs its person's `LandTask` on the task."""
+    inner = Recording()
+    monkeypatch.setattr(organisation_adapters, "task_agents", lambda *a: inner)
+    denied = Rights("LandTask")
+    agents = organisation_adapters.CheckedTaskAgents(TaskScope(), None, denied)  # type: ignore[arg-type]
+
+    with pytest.raises(organisation_adapters.ActionRefused, match="work:LandTask"):
+        await call(agents)
+    assert inner.ran == [] and denied.asked == [("LandTask", 7, 44)]
 
     allowed = organisation_adapters.CheckedTaskAgents(TaskScope(), None, Rights())  # type: ignore[arg-type]
     await call(allowed)

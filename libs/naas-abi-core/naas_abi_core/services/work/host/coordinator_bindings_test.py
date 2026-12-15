@@ -116,3 +116,28 @@ async def test_an_action_is_asked_on_the_task_s_own_resource_or_a_new_one_of_the
         ("work:MoveTask", "abi:nexus:workspace/w1/work:project/7/work:task/44"),
         ("work:CreateTask", "abi:nexus:workspace/w1/work:project/7/work:task/-"),
     ]
+
+
+def test_a_step_on_no_project_is_asked_on_the_organisation_s_new_task_never_a_task_id_there():
+    """No task lives in the organisation's own container: a step with no project is checked on its new task
+    (`task/-`), whatever task it names."""
+    from naas_abi_core.services.work.host.coordinator_bindings import (
+        IamRequestApprovers,
+    )
+
+    approvers = IamRequestApprovers(
+        authorizer=None,
+        project_container=lambda project: (
+            f"abi:nexus:workspace/w1/work:project/{project}"
+        ),
+        organisation_container=lambda: "abi:nexus:organization/o1",
+        members=lambda containers: set(),
+        workspace_containers=lambda project: [],
+    )
+
+    assert approvers._task_resource(None, 44) == (
+        "abi:nexus:organization/o1/work:task/-"
+    )
+    assert approvers._task_resource(7, 44) == (
+        "abi:nexus:workspace/w1/work:project/7/work:task/44"
+    )

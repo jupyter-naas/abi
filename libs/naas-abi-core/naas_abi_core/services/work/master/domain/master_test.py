@@ -434,8 +434,8 @@ class Gates:
         self.asked.append((task_id, stage, agent))
         return "done" if stage == "done" or agent == "qa-agent" else None
 
-    async def create_gate(self, project_id, stage):
-        self.asked.append((project_id, stage, None))
+    async def create_gate(self, project_id, stage, workflow_id=None):
+        self.asked.append((project_id, stage, workflow_id))
         return "done" if stage == "done" else None
 
 
@@ -445,7 +445,7 @@ class BrokenGates(Gates):
     async def gate(self, task_id, *, stage=None, agent=None):
         raise RuntimeError("no workflow")
 
-    async def create_gate(self, project_id, stage):
+    async def create_gate(self, project_id, stage, workflow_id=None):
         raise RuntimeError("no workflow")
 
 
@@ -544,6 +544,31 @@ async def test_a_create_is_on_its_project_and_past_a_gate_needs_the_right_to_app
     who = await master.approvers(request)
     assert who.needs == needs
     assert who.others == (frozenset({"usr_bob"}) if needs else frozenset())
+
+
+async def test_a_create_s_gate_is_read_in_the_workflow_its_body_names(parts):
+    """A create may name its workflow (`workflow_id`), as the person's own create does: its gate is that workflow's."""
+    gates = Gates()
+    approvers = InMemoryRequestApprovers(
+        rights={"usr_ada": {"api"}, "usr_bob": {"api", "approve"}},
+        approvers={2: {"usr_bob"}},
+    )
+    master = build(parts, wait=0.0, approvers=approvers, gates=gates)
+    asked = (
+        await ask(
+            master,
+            "api",
+            {
+                "method": "POST",
+                "path": "/api/work/projects/2/tasks",
+                "body": {"title": "Ship it", "stage": "done", "workflow_id": 7},
+                "why": "Record it.",
+            },
+        )
+    )["request"]
+    who = await master.approvers(await master.request(asked["id"]))
+    assert who.needs == ("approve:done",)
+    assert set(gates.asked) == {(2, "done", 7)}
 
 
 async def test_a_gate_that_can_t_be_read_needs_the_approvers_and_fails_nothing_else(
