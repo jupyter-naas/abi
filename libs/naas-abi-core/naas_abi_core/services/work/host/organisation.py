@@ -214,7 +214,9 @@ class OrganisationBinding:
 
     `coordinator_launcher` and `agent_launcher`: the agents' sessions (`ActingCoordinatorLauncher`,
     `ActingAgentLauncher` on `AgentSessionAgents`). `task_sessions`: the run sessions the coordinators read and
-    answer. `accounts`: the agents' accounts (None: no IAM, a call acts as the engine for its person).
+    answer. `accounts`: the agents' accounts (None: see `act_as_engine`). `act_as_engine`, without accounts: True
+    when there is no IAM (a call acts as the engine for its person), False when the IAM is not in this engine (no
+    account can act: each call is refused, `NotActing`, saying why).
     `project_container(project_id)` and `organisation_container(org)`: IAM's containers, for the agents' reach.
     `rights(ctx)`: why a coordinator may no longer act for its person, None while it may (None: never asked).
     `notifications`: the people's "Needs you" inbox (the notification service; None: no item is sent).
@@ -237,6 +239,7 @@ class OrganisationBinding:
     )
     rights: Callable[[OrganisationContext], Rights | None] = lambda ctx: None
     accounts: AgentAccounts | None = None
+    act_as_engine: bool = True
     history: History | None = None
     project_container: Callable[[int], str] | None = None
     organisation_container: Callable[[str], str | None] | None = None
@@ -580,6 +583,7 @@ def compose_organisation(
         organisation,
         binding.accounts,
         consent,
+        act_as_engine=binding.act_as_engine,
         project_container=binding.project_container,
         organisation_container=(
             binding.organisation_container(organisation)

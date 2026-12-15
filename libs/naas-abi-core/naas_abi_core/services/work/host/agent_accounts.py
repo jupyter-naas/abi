@@ -54,6 +54,7 @@ Reason = Literal[
     "person_suspended",
     "person_deleted",
     "refused",
+    "iam_not_here",
 ]
 
 WHY: dict[str, str] = {
@@ -65,6 +66,7 @@ WHY: dict[str, str] = {
     "person_suspended": "its person is suspended",
     "person_deleted": "its person is deleted",
     "refused": "IAM refused its delegation",
+    "iam_not_here": "IAM is not in this engine, and its account's delegation is made only there",
 }
 
 

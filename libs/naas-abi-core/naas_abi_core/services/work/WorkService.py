@@ -608,6 +608,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
             task_sessions=task_sessions,
             rights=rights,
             accounts=AgentAccounts(iam, self._history) if in_process else None,
+            # Only with no IAM at all does a call act as the engine; an IAM elsewhere refuses each call.
+            act_as_engine=iam is None,
             history=self._history,
             project_container=project_container if iam is not None else None,
             organisation_container=organisation_container,

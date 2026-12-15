@@ -286,7 +286,10 @@ Kernel catalog (`kernel_catalogs.py`, the broker's
   delegation for the person, and an account's context without one calls nothing over NATS. IAM checks both the
   account's policy and the person's rights. No consent, a consent of another person, an account switched off or
   deleted, a person suspended or deleted: `NotActing` (a `PermissionDeniedError`), whose `reason` and message say
-  why, for the chat. A thread and a Master act from the consent of the coordinator they serve.
+  why, for the chat. A thread and a Master act from the consent of the coordinator they serve. Only a host with no
+  IAM at all (tests, a single-user engine) acts as the engine for the person; with an IAM that is not in this engine,
+  no delegation can be made, and each call is `NotActing` (`iam_not_here`): never the engine's, whose rights the
+  account's narrow policy and its Deny would not bound.
 
 **Runs on agent sessions** (`runs/adapters/secondary/agent_session_runs.py`). `WorkService._build_host` binds
 `runs.Runs` to the engine's `agent_session` service (`AgentSessionRuns`) when it has one, else `RefusingRuns` (each

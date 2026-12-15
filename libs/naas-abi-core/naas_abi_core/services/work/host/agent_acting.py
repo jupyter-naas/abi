@@ -18,7 +18,9 @@
   `agent_session` service stops it for being idle.
 - **History.** Each start, stop and prompt is recorded (`work.coordinator_started`, `_stopped`, `_prompted`,
   `work.master_started`, ...) with the account and the person it acted for.
-- **Without accounts** (a host without IAM: tests, a single-user engine), a call acts as the engine for its person.
+- **Without accounts.** A host without IAM (tests, a single-user engine): a call acts as the engine for its person.
+  A host whose IAM is not in this engine (a client engine): no call acts, as none could be checked against the
+  account's policy (`NotActing`, `iam_not_here`): a start is refused, saying why.
 """
 
 from __future__ import annotations
@@ -114,8 +116,9 @@ def master_account(organisation: str, person: str) -> str:
 
 
 class AgentActing:
-    """The context of each call of the work agents of one organisation. `accounts`: the agents' accounts (None: no
-    IAM, a call acts as the engine for its person). `consent(key)`: a coordinator's stored consent.
+    """The context of each call of the work agents of one organisation. `accounts`: the agents' accounts (None: with
+    `act_as_engine`, no IAM, and a call acts as the engine for its person; without it, an IAM not in this engine, and
+    every call is refused, `NotActing`). `consent(key)`: a coordinator's stored consent.
     `project_container(project_id)`: a project's IAM container (a thread's reach), read in a worker thread.
     `organisation_container`: the organisation's (a Master's reach). `history` records each action."""
 
@@ -127,9 +130,12 @@ class AgentActing:
         project_container: Callable[[int], str] | None = None,
         organisation_container: str | None = None,
         history: History | None = None,
+        *,
+        act_as_engine: bool = True,
     ) -> None:
         self.organisation = organisation
         self._accounts = accounts
+        self._act_as_engine = act_as_engine
         self._consent = consent
         self._project_container = project_container
         self._organisation_container = organisation_container
@@ -193,6 +199,9 @@ class AgentActing:
         self, name: str, person: str, consent: ConsentLike | None
     ) -> CallContext:
         if self._accounts is None:
+            if not self._act_as_engine:
+                # An IAM not in this engine: the account's policy and its Deny could not apply. Never the engine's.
+                raise NotActing(name, "iam_not_here")
             return replace(
                 current_call_context(),
                 principal=service_account("engine"),
