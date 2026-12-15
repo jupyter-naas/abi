@@ -98,8 +98,10 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
     .filter(term => !kinds.length || kinds.includes(term.type)), [fileTerms, kinds, selectedFiles, classesInScope, terms]);
   const matches = useMemo(() => scopedTerms.filter(term => `${term.name} ${term.description || ''}`.toLowerCase().includes(query.trim().toLowerCase())), [scopedTerms, query]);
   const bfoGroups = useMemo(() => layout === 'bfo' ? groupClassesByBfoBucket(matches, terms) : [], [layout, matches, terms]);
-  const kindGroups = useMemo(
-    () => (layout === 'alphabetical' ? groupDictionaryTermsByKind(matches) : []),
+  const azTerms = useMemo(
+    () => (layout === 'alphabetical'
+      ? [...matches].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+      : []),
     [layout, matches],
   );
   const hierarchyKindGroups = useMemo(
@@ -118,13 +120,13 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
     router.push(getWorkspacePath(workspaceId, `/ontology?${params}`), { scroll: false });
   }
 
-  function renderTerm(term: DictionaryTerm, itemKey = `${term.type}:${term.id}`) {
+  function renderTerm(term: DictionaryTerm, itemKey = `${term.type}:${term.id}`, flat = false) {
     const selected = searchParams?.get('term') === term.id && searchParams?.get('termType') === term.type;
     return <button type="button" data-ontology-tree-item={itemKey} data-ontology-tree-select onClick={() => selectTerm(term)} aria-current={selected ? 'page' : undefined}
       title={`${term.name}\n${term.id}`}
-      className={cn('ontology-dictionary-tree-term rounded-md min-h-7 px-2 py-1 text-xs leading-[18px]', selected && 'bg-workspace-accent-10 text-workspace-accent')}>
+      className={cn('ontology-dictionary-tree-term rounded-md min-h-7 py-1 text-xs leading-[18px]', flat ? 'ontology-dictionary-az-term px-0' : 'px-2', selected && 'bg-workspace-accent-10 text-workspace-accent')}>
       <OntologyTopicIcon subject={term} className="ontology-sidebar-topic-icon" />
-      <span className="min-w-0 truncate">{term.name}</span>
+      <span className="ontology-dictionary-term-name min-w-0 flex-1 truncate text-left">{term.name}</span>
       {term.referenced && <span className="ml-1 shrink-0 text-muted-foreground" title="Declared elsewhere; the selection points at it">(referenced)</span>}
       <span className="sr-only">{dictionaryKindLabel(term.type)}</span>
     </button>;
@@ -165,24 +167,12 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
     })}</ul>;
   }
 
-  /** A–Z view: group by OWL kind, sort names inside each group (no separate Types toggle). */
-  function renderKindGroups() {
-    if (!kindGroups.length) return <p className="text-xs text-muted-foreground">No matching terms.</p>;
-    return <ul>{kindGroups.map((group) => {
-      const id = `kind:${group.kind}`;
-      const open = !closed.has(id);
-      return <li key={id} data-ontology-tree-row>
-        <button type="button" data-ontology-tree-item={id} data-ontology-tree-toggle aria-expanded={open} onClick={() => toggleNode(id)}
-          className="ontology-dictionary-kind-toggle">
-          <ChevronRight size={10} className={cn('shrink-0 transition-transform', open && 'rotate-90')} aria-hidden />
-          <span className="min-w-0 flex-1 truncate">{group.label}</span>
-          <span className="shrink-0 tabular-nums text-muted-foreground">{group.terms.length}</span>
-        </button>
-        {open && <ul className="ontology-dictionary-tree-children">{group.terms.map((term) => (
-          <li className="flex w-full min-w-0" key={`${term.type}:${term.id}`} data-ontology-tree-row>{renderTerm(term)}</li>
-        ))}</ul>}
-      </li>;
-    })}</ul>;
+  /** A–Z view: one flat list sorted by name (types mixed; use the type filter to narrow). */
+  function renderAlphabeticalList() {
+    if (!azTerms.length) return <p className="text-xs text-muted-foreground">No matching terms.</p>;
+    return <ul className="ontology-dictionary-az-list">{azTerms.map((term) => (
+      <li className="flex w-full min-w-0 justify-start" key={`${term.type}:${term.id}`} data-ontology-tree-row>{renderTerm(term, `${term.type}:${term.id}`, true)}</li>
+    ))}</ul>;
   }
 
   function renderBfoGroups() {
@@ -233,7 +223,7 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
       : <>{!bucketsView && <p className="text-xs text-muted-foreground" aria-live="polite">{matches.length} of {fileTerms.length} terms</p>}
         {!bucketsView && matches.length === 0 && <p className="text-xs text-muted-foreground">{selectedFiles.length ? 'No matching terms in the selected files.' : terms.length ? 'No matching terms.' : 'No declared terms in the workspace ontology files.'}</p>}
         {errors.length > 0 && <div role="alert" className="space-y-1 text-xs text-destructive"><p>Incomplete dictionary: {errors.length} files could not be read.</p>{errors.map(source => <p key={source.path}>{source.name}: {source.message}</p>)}<button type="button" className="underline" onClick={() => { if (workspaceId) void load(workspaceId, refresh, true); }}>Retry</button></div>}
-        {bucketsView ? <OntologySystemTree key={workspaceId} query={query} /> : <nav {...keyboard} aria-label="Ontology terms">{layout === 'alphabetical' ? renderKindGroups()
+        {bucketsView ? <OntologySystemTree key={workspaceId} query={query} /> : <nav {...keyboard} aria-label="Ontology terms">{layout === 'alphabetical' ? renderAlphabeticalList()
           : layout === 'bfo' ? renderBfoGroups()
           : renderHierarchyKindGroups()}</nav>}</>}
   </div>;

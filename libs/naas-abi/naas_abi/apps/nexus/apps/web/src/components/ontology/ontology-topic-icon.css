@@ -32,3 +32,7 @@
 .ontology-dictionary-tree-children { margin:0; padding:0; list-style:none; }
 .ontology-dictionary-tree-children .ontology-dictionary-tree-term { padding-left:0; padding-right:0; }
 nav[aria-label="Ontology terms"] > ul { margin:0; padding:0; list-style:none; }
+.ontology-dictionary-az-list { width:100%; }
+.ontology-dictionary-az-list > li { justify-content:flex-start; }
+.ontology-dictionary-az-term { width:100%; justify-content:flex-start; }
+.ontology-dictionary-term-name { text-align:left; }

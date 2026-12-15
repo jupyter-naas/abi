@@ -50,10 +50,14 @@
 .ontology-kpi-def { position:relative; cursor:help; border-bottom:1px dotted var(--muted-foreground-hex); }
 .ontology-kpi-def-long { display:none; position:absolute; z-index:5; left:0; top:calc(100% + 6px); width:260px; padding:8px 10px; border:1px solid var(--border-hex); background:var(--background-hex); color:var(--foreground-hex); font-size:12px; font-weight:400; line-height:1.45; letter-spacing:normal; text-transform:none; white-space:normal; box-shadow:0 8px 24px rgb(0 0 0 / 12%); }
 .ontology-kpi-def:hover .ontology-kpi-def-long, .ontology-kpi-def:focus-visible .ontology-kpi-def-long { display:block; }
-/* Tabs first, then the tab body. */
+/* Open ontology: back row, then the tab strip, then the scrolling tab body. */
+.ontology-page--detail { flex-direction:column; min-height:0; }
+.ontology-detail-chrome { display:flex; flex-shrink:0; flex-direction:column; gap:12px; overflow:hidden; padding:16px 24px 0; background:var(--background-hex); }
+.ontology-page-body--detail { flex:1; min-height:0; overflow:auto; border-top:0; }
 .ontology-detail-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; min-width:0; }
 .ontology-detail-toolbar .ontology-page-close { margin-top:0; }
-.ontology-detail-tabs { min-width:0; }
+.ontology-detail-tabs { min-width:0; overflow-x:auto; overflow-y:hidden; }
+@media(max-width:600px) { .ontology-detail-chrome { padding:16px 16px 12px; } .ontology-page-body--detail { padding:16px; } }
 .ontology-class-heading { margin:0; font-size:11px; font-weight:600; letter-spacing:0.04em; text-transform:uppercase; }
 
 /* Match KpiCard `.kpi-card-label` (text-xs, medium, uppercase, tracking-wide, muted). */

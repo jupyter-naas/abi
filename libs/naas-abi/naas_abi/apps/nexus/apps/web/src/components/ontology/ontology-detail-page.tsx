@@ -63,6 +63,42 @@ const TABS: TabItem<OntologyTab>[] = [
   { id: 'details', label: 'Details' },
 ];
 
+function OntologyDetailChrome({
+  tab,
+  query,
+  navigate,
+  back,
+  showTabs = true,
+}: {
+  tab: OntologyTab;
+  query: string;
+  navigate: (next: URLSearchParams) => void;
+  back: () => void;
+  showTabs?: boolean;
+}) {
+  return (
+    <div className="ontology-detail-chrome">
+      <div className="ontology-detail-toolbar">
+        <button type="button" className="access-policy-back shrink-0" data-action="back" onClick={back}>
+          <ArrowLeft size={14} aria-hidden /> All Ontologies
+        </button>
+        <button type="button" className="ontology-page-close shrink-0" aria-label="Close ontology" onClick={back}>
+          <X size={18} aria-hidden />
+        </button>
+      </div>
+      {showTabs && (
+        <Tabs
+          label="Ontology views"
+          items={TABS}
+          value={tab}
+          onChange={(next) => navigate(ontologyTabRoute(query, next))}
+          className="ontology-detail-tabs w-full min-w-0"
+        />
+      )}
+    </div>
+  );
+}
+
 export function OntologyDetailPage({
   workspaceId,
   tile,
@@ -121,16 +157,9 @@ export function OntologyDetailPage({
 
   if (!tile || !kpis) {
     return (
-      <div className="ontology-page">
-        <main className="ontology-page-body">
-          <div className="ontology-detail-toolbar">
-            <button type="button" className="access-policy-back" data-action="back" onClick={back}>
-              <ArrowLeft size={14} aria-hidden /> All Ontologies
-            </button>
-            <button type="button" className="ontology-page-close" aria-label="Close ontology" onClick={back}>
-              <X size={18} aria-hidden />
-            </button>
-          </div>
+      <div className="ontology-page ontology-page--detail">
+        <OntologyDetailChrome tab={tab} query={query} navigate={navigate} back={back} showTabs={false} />
+        <main className="ontology-page-body ontology-page-body--detail">
           <p className="text-sm text-muted-foreground">This ontology is not in the workspace or in the sidebar&apos;s selection.</p>
         </main>
       </div>
@@ -275,23 +304,9 @@ export function OntologyDetailPage({
   }
 
   return (
-    <div className="ontology-page">
-      <main className="ontology-page-body" aria-label={`Ontology ${tile.name}`}>
-        <div className="ontology-detail-toolbar">
-          <button type="button" className="access-policy-back" data-action="back" onClick={back}>
-            <ArrowLeft size={14} aria-hidden /> All Ontologies
-          </button>
-          <button type="button" className="ontology-page-close" aria-label="Close ontology" onClick={back}>
-            <X size={18} aria-hidden />
-          </button>
-        </div>
-        <Tabs
-          label="Ontology views"
-          items={TABS}
-          value={tab}
-          onChange={(next) => navigate(ontologyTabRoute(query, next))}
-          className="ontology-detail-tabs min-w-0 overflow-x-auto"
-        />
+    <div className="ontology-page ontology-page--detail">
+      <OntologyDetailChrome tab={tab} query={query} navigate={navigate} back={back} />
+      <main className="ontology-page-body ontology-page-body--detail" aria-label={`Ontology ${tile.name}`}>
         {panel}
       </main>
       {tab === 'network' && node && graph && (
