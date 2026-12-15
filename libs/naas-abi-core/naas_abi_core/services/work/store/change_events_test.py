@@ -1,7 +1,8 @@
 """The change events of the work store, on SQLite and PostgreSQL: each committed write of a project's or a
-workspace's documents puts one event in the outbox, in its batch; a refused write puts none; a write sent one document
-at a time puts the event of each partition with its last write there; the relay publishes it on the work namespace's
-outbox topic, with the partition as the routing key."""
+workspace's documents, and of an organisation's documents of one person, puts one event in the outbox, in its batch; a
+refused write puts none; a write sent one document at a time puts the event of each partition with its last write
+there; the relay publishes it on the work namespace's outbox topic, with the partition as the routing key. A document of
+one person names that person."""
 
 import json
 
@@ -38,6 +39,16 @@ BODIES = Collection("bodies", "project")
 WORKFLOWS = Collection("flows", "workspace")
 SETTINGS = Collection("org_settings", "organisation")
 PROJECTS = Collection("projects", "workspace")
+
+
+def _owner(document_id, data):
+    """A document's person: its `owner` field's; else its id's last part (`<thing>:<person>`)."""
+    if data is not None:
+        return data.get("owner")
+    return document_id.rpartition(":")[2] or None
+
+
+CHATS = Collection("chats", None, person=_owner)
 P = Partition.project(7)
 Q = Partition.project(8)
 W = Partition.workspace("w1")
@@ -253,12 +264,82 @@ async def test_a_stop_before_the_last_write_of_a_partition_leaves_no_event(store
 async def test_no_event_for_an_organisation_the_platform_or_a_counter(store):
     org = Partition.organisation("o1")
     await store.put(SETTINGS, "o1", org, {"text": "Hello"})
+    await store.put(CHATS, "c1", Partition.platform(), {"owner": "usr_ann"})
     await store.next_number(P, "notes")
     await store.next_number(Partition.platform(), "tasks")
 
     assert outbox(store, org) == []
     assert outbox(store, P) == []
     assert outbox(store, Partition.platform()) == []
+
+
+async def test_a_document_of_one_person_names_them(store):
+    await store.put(CHATS, "c2:usr_bob", W, {"owner": "usr_bob"})
+    store.documents.adapter.delete_outbox_events(NAMESPACE, W.value, 10**9)
+    await store.put(CHATS, "c1", P, {"owner": "usr_ann"}, if_version=0)
+    await store.delete(CHATS, "c2:usr_bob")
+    await store.put(CHATS, "c3", W, {"text": "no owner"})
+
+    assert outbox(store, P) == [
+        {
+            "workspace": "w1",
+            "project": 7,
+            "documents": [
+                {"collection": "chats", "id": "c1", "version": 1, "person": "usr_ann"}
+            ],
+        }
+    ]
+    assert outbox(store, W) == [
+        {
+            "workspace": "w1",
+            "project": None,
+            "documents": [
+                {
+                    "collection": "chats",
+                    "id": "c2:usr_bob",
+                    "deleted": True,
+                    "person": "usr_bob",
+                }
+            ],
+        },
+        {
+            "workspace": "w1",
+            "project": None,
+            "documents": [{"collection": "chats", "id": "c3"}],
+        },
+    ]
+
+
+async def test_an_organisation_event_names_only_the_documents_of_a_person(store):
+    org = Partition.organisation("o1")
+    await store.write(
+        [
+            Put(SETTINGS, "o1", org, {"text": "Hello"}),
+            Put(CHATS, "c1", org, {"owner": "usr_ann"}),
+        ]
+    )
+    await store.put(SETTINGS, "o1", org, {"text": "Bye"})
+
+    assert outbox(store, org) == [
+        {
+            "workspace": None,
+            "project": None,
+            "organisation": "o1",
+            "documents": [{"collection": "chats", "id": "c1", "person": "usr_ann"}],
+        }
+    ]
+
+
+async def test_a_person_that_cannot_be_read_names_no_one(store):
+    def broken(document_id, data):
+        raise KeyError("owner")
+
+    odd = Collection("odd", None, person=broken)
+    await store.put(odd, "x", P, {"text": "Hi"})
+    await store.put(odd, "y", Partition.organisation("o1"), {"text": "Hi"})
+
+    assert outbox(store, P)[0]["documents"] == [{"collection": "odd", "id": "x"}]
+    assert outbox(store, Partition.organisation("o1")) == []
 
 
 async def test_the_relay_publishes_it_on_the_work_topic_by_partition(store):
@@ -298,6 +379,24 @@ async def test_the_relay_publishes_it_on_the_work_topic_by_partition(store):
     ]
     assert sent[workspace_key]["payload"]["project"] is None
     assert outbox(store, P) == []
+
+
+def test_an_organisation_payload_too_large_names_no_document():
+    changes = [
+        Change("coordinator_log", f"o1:{n}", n, person="usr_ann")
+        for n in range(1, 3000)
+    ]
+
+    event = OutboxChangeEvents().event(Partition.organisation("o1"), None, changes)
+
+    assert event is not None
+    assert event.payload == {
+        "workspace": None,
+        "project": None,
+        "organisation": "o1",
+        "documents": [],
+        "all": True,
+    }
 
 
 def test_a_payload_too_large_names_no_document():

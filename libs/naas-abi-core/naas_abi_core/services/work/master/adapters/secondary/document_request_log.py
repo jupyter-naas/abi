@@ -37,6 +37,7 @@ from naas_abi_core.services.work.master.domain.models import (
     RequestState,
     key_of,
     key_text,
+    valid_person,
 )
 from naas_abi_core.services.work.store.documents import (
     Collection,
@@ -63,8 +64,23 @@ REQUESTS = Collection(
         1: lambda data: {**data, "running_until": None},
         2: lambda data: {**data, "person": key_of(data["master"]).person},
     },
+    # A delete names no person (its id is `<org>:<n>`): no request is deleted.
+    person=lambda _id, data: _person_of(data),
 )
 OUTPUTS = Collection("master_request_outputs", "organisation")
+
+
+def _person_of(data: Any) -> str | None:
+    """The person of a Master's request (`Collection.person`): its `person` field's, else its Master's."""
+    if data is None:
+        return None
+    person = data.get("person")
+    if not isinstance(person, str):
+        master = data.get("master")
+        person = key_of(master).person if isinstance(master, str) else None
+    return person if valid_person(person) else None
+
+
 COUNTER = "master_requests"
 
 

@@ -21,6 +21,7 @@ from naas_abi_core.services.work.coordinators.adapters.secondary.document_keys i
     chat_id,
     chunks,
     partition_of,
+    person_of,
     utc,
 )
 from naas_abi_core.services.work.coordinators.domain.models import (
@@ -51,11 +52,13 @@ ENTRIES = Collection(
         FieldSpec(name="by_you", type="bool", indexed=True),
         FieldSpec(name="addressed", type="bool", indexed=True),
     ),
+    person=person_of,
 )
 READS = Collection(
     "coordinator_log_reads",
     None,
     (ORGANISATION, KEY, THREAD, FieldSpec(name="entry", type="int")),
+    person=person_of,
 )
 COUNTER = "coordinator_log"
 ESCALATIONS = frozenset({EntryKind.ESCALATION})

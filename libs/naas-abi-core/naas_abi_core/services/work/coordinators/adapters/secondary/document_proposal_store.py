@@ -16,6 +16,7 @@ from naas_abi_core.services.work.coordinators.adapters.secondary.document_keys i
     STATE,
     OrganisationDocuments,
     chunks,
+    person_field,
     utc,
 )
 from naas_abi_core.services.work.coordinators.domain.models import (
@@ -43,6 +44,7 @@ PROPOSALS = Collection(
         STATE,
         FieldSpec(name="origin", type="int", indexed=True),
     ),
+    person=person_field,
 )
 COUNTER = "coordinator_proposals"
 

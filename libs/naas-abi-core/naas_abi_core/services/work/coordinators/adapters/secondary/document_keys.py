@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, TypeVar
 
@@ -28,7 +28,9 @@ from naas_abi_core.services.document.DocumentPort import (
 from naas_abi_core.services.work.coordinators.domain.models import (
     CoordinatorKey,
     Kind,
+    key_of,
     key_text,
+    valid_person,
 )
 from naas_abi_core.services.work.store.documents import (
     Collection,
@@ -47,6 +49,7 @@ STATE = FieldSpec(name="state", type="string", indexed=True)
 SAVE_ATTEMPTS = 20  # CAS attempts of one change before it gives up
 PAGE = 1000  # the most documents one `find` reads
 _PLAIN_ID = re.compile(r"[A-Za-z0-9._:-]{1,200}")
+_THREAD = re.compile(r":thread:[0-9]+$")
 
 T = TypeVar("T")
 
@@ -72,6 +75,25 @@ def project_partition(project_id: int | None) -> Partition:
 def chat_id(key: CoordinatorKey, thread: int | None = None) -> str:
     """A coordinator's main chat (`project:3`) or one of its threads (`project:3:thread:7`), as a document id."""
     return key_text(key) + (f":thread:{thread}" if thread is not None else "")
+
+
+def person_of(document_id: str, data: Mapping[str, Any] | None) -> str | None:
+    """The person a coordinator's document is of (`Collection.person`): its `key` field's, else its id's when the id is
+    a key's text or a chat's (`chat_id`); None for neither (a numbered document's delete)."""
+    text = data.get("key") if data is not None else None
+    if not isinstance(text, str):
+        text = _THREAD.sub("", document_id)
+    try:
+        person = key_of(text).person
+    except ValueError:
+        return None
+    return person if valid_person(person) else None
+
+
+def person_field(document_id: str, data: Mapping[str, Any] | None) -> str | None:
+    """The person a document names in its `person` field (`Collection.person`); None for a delete."""
+    person = data.get("person") if data is not None else None
+    return person if valid_person(person) else None
 
 
 def plain_id(text: str) -> str:

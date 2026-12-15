@@ -408,7 +408,7 @@ class NeedsYou:
             _recipients(_answering(approvers)),
             title,
             f"{name}: {said}." if name else f"{said[0].upper()}{said[1:]}.",
-            self._link(place.workspace_id if place else None, request.task_id),
+            self._panel(place.workspace_id if place else None, "request", request.id),
             place.container if place else None,
         )
 
@@ -427,7 +427,9 @@ class NeedsYou:
             _recipients(_answering(approvers)),
             f"Master request {request.id} waits for an answer",
             f"{name}: {said}." if name else f"{said[0].upper()}{said[1:]}.",
-            self._link(place.workspace_id if place else None, None),
+            self._panel(
+                place.workspace_id if place else None, "master-request", request.id
+            ),
             place.container if place else None,
         )
 
@@ -451,6 +453,14 @@ class NeedsYou:
             return "/"
         board = f"/workspace/{quote(workspace_id, safe='')}/work"
         return board if task_id is None else f"{board}/tasks/{task_id}"
+
+    @staticmethod
+    def _panel(workspace_id: str | None, kind: str, number: int) -> str:
+        """A request's place in the web app: the coordinators panel of its workspace, open on it
+        (`?request=<id>`, `?master-request=<id>`), else the home page (a request of no workspace)."""
+        if workspace_id is None:
+            return "/"
+        return f"/workspace/{quote(workspace_id, safe='')}/work/coordinators?{kind}={int(number)}"
 
     def _key(self, kind: str, number: int) -> str:
         return f"work/{self._organisation}/{kind}/{number}"

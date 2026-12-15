@@ -20,8 +20,9 @@ Only the secondary adapters of the work service use this module: domain code nev
   one batch when it can, else it writes one document at a time.
 - **Counters** (`WorkStore.next_number`): one document per partition and name, moved on by CAS.
 - **Change events** (`ChangeEvents`, `store/change_events.py`): with them, each write of a project's or a workspace's
-  documents puts one event in its batch (a write of one document is a batch of one): in the document outbox, in the
-  transaction of the writes.
+  documents, and of an organisation's documents of one person, puts one event in its batch (a write of one document is
+  a batch of one): in the document outbox, in the transaction of the writes. A collection whose documents are each one
+  person's (a coordinator's, a Master's) names that person (`Collection.person`), so that only they hear it.
 """
 
 from __future__ import annotations
@@ -164,6 +165,9 @@ class Collection:
     upcasts: Mapping[int, Callable[[dict[str, Any]], dict[str, Any]]] = field(
         default_factory=dict
     )
+    # The person a document is of, from its id and the data a put writes (None for a delete), or None: a change
+    # event names that person with the document, and only they hear it. None for a collection of no one person.
+    person: Callable[[str, Mapping[str, Any] | None], str | None] | None = None
 
     def __post_init__(self) -> None:
         if self.schema < 1:
@@ -799,11 +803,24 @@ def _operations(writes: Sequence[Write]) -> tuple[BatchOperation, ...]:
 
 
 def _change(write: Write) -> Change:
-    """What a write changes: a delete, or a put and the version it makes when it names the one it replaces."""
+    """What a write changes: a delete, or a put and the version it makes when it names the one it replaces; and the
+    person the document is of, when its collection names one."""
+    person = _person(write)
     if isinstance(write, Delete):
-        return Change(write.collection.name, write.id, deleted=True)
+        return Change(write.collection.name, write.id, deleted=True, person=person)
     version = None if write.if_version is None else write.if_version + 1
-    return Change(write.collection.name, write.id, version)
+    return Change(write.collection.name, write.id, version, person=person)
+
+
+def _person(write: Write) -> str | None:
+    of = write.collection.person
+    if of is None:
+        return None
+    try:
+        found = of(write.id, None if isinstance(write, Delete) else write.data)
+    except Exception:  # noqa: BLE001 - a document of no known person: no one hears it
+        return None
+    return found if isinstance(found, str) and found else None
 
 
 def _fits(operations: Sequence[BatchOperation], events: Sequence[Event] = ()) -> bool:

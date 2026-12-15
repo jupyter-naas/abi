@@ -304,7 +304,8 @@ async def test_a_request_with_steps_its_person_may_do_goes_to_them_alone(world):
     assert (item.key, item.recipients) == ("work/o1/request/7", (ANN,))
     assert item.title == "Request 7 on task 44 waits for an answer"
     assert item.body == "web: a coordinator asks to move it to Done."
-    assert item.link == "/workspace/w1/work/tasks/44"
+    # The coordinators panel, open on the request.
+    assert item.link == "/workspace/w1/work/coordinators?request=7"
     assert SECRET not in item.body
 
 
@@ -350,7 +351,9 @@ async def test_a_coordinators_master_request_and_a_masters_write_request(world):
         items["work/o1/request/8"].body
         == "web: a coordinator asks for a Master of its own."
     )
-    assert items["work/o1/request/8"].link == "/workspace/w1/work"
+    assert (
+        items["work/o1/request/8"].link == "/workspace/w1/work/coordinators?request=8"
+    )
     master = items["work/o1/master-request/3"]
     assert master.title == "Master request 3 waits for an answer"
     assert master.body == "A Master asks to make an API call."

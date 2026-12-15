@@ -48,7 +48,7 @@ Each domain is hexagonal:
 | `iam_catalog.py` | The `work` action catalog: its types, actions, levels and NATS subjects |
 | `adapters/` | `Work` over NATS: the contract and its error codes (`work_nats_contract.py`), the models on the wire (`work_codec.py`), the primary adapter (`primary/`) and the client (`secondary/WorkSecondaryAdapterNATSClient.py`) |
 | `host/` | The host: the composition of a workspace (`composition.py`), the work lease (`lease.py`), the loop, the adoption, the sweeps and the schedules' tick (`host.py`), `History` adapters (`history.py`), the agents' accounts, their consent and delegation (`agent_accounts.py`), the composition of an organisation's coordinators, waits routing and Masters (`organisation.py`, `organisation_adapters.py`), who each agent call runs as (`agent_acting.py`), the work API in process (`work_api.py`), the coordinators' offers, approvers and secrets (`coordinator_bindings.py`) and the places of the "Needs you" items (`needs_you_places.py`) |
-| `store/change_events.py` | The change event of each write of a project's or a workspace's documents |
+| `store/change_events.py` | The change event of each write of a project's or a workspace's documents, and of an organisation's documents of one person |
 | `actor.py`, `branches.py`, `sizes.py` | Shared kernel: the actor, task branch names (`work/<number>-<slug>`), file sizes |
 | `store/documents.py` | `WorkStore`: the work service's documents on the document service |
 | `store/ops.py` | Op ids of the stage-change protocol |
@@ -223,15 +223,21 @@ event (`work.changed`) in the document outbox, in the batch of its writes: the w
 workspace's own documents) and each document written (collection, id, and the version the write makes, or
 `deleted`). Ids and versions only, at most 64 KB: above, `documents` is empty and `all` is true. The event counts in
 the batch's limits (100 entries, 2 MB). A write sent one document at a time puts the event of each partition with its
-last write there; a refused write puts none. Counters, organisations and the platform make none. The relay publishes
-it on `outbox_topic("naas_abi_core.services.work")` with the partition as the routing key.
+last write there; a refused write puts none. Counters and the platform make none. A collection that belongs to one
+person (`Collection.person`: the coordinators' configs, sessions, chats, read marks, threads, proposals and requests,
+the Master sessions and the Master requests) names that person (`person`, an IAM principal id) on each of its
+documents. An organisation's write makes an event only for those documents (`organisation` is its key, `workspace`
+and `project` are None); its other documents (the settings, the counters, the "Needs you" items) are never in one.
+The relay publishes it on `outbox_topic("naas_abi_core.services.work")` with the partition as the routing key.
 - **Who reads them.** Each Nexus API process: one bus subscription (the hub of
   `apps/nexus/apps/api/app/services/work/adapters/primary/work__primary_adapter__changes.py`) gives each event to the
   SSE streams of its workspace (`GET /api/work/workspaces/{id}/changes`). A stream sends only the documents the board
   reads, each when the caller may list it: a task's documents with `ListTasks` on the task's own name (the task is
   the document's id, or its first part `<task>:...`), a project with `ListProjects`, a workflow with
-  `ListWorkflows`. Other collections (coordinators, Master sessions, settings, ...) are never sent: a new collection
-  that a board must hear is added to that list, with its check. So a board in a browser changes when a write is made
+  `ListWorkflows`. A document of a person goes only to that person's streams (`GetCoordinator` on their own
+  coordinator or Master), and a coordinator's or a Master's request also to who may approve it there
+  (`ApproveRequest`); an organisation's event goes to the streams of its workspaces. Other collections (settings,
+  waits, ...) are never sent: a new collection that a page must hear is added to that list, with its check. So a board in a browser changes when a write is made
   through any process. Delivery is best effort (at most once to a stream; the relay may publish an event again) and
   has no replay: a browser reads the board again after each connect, and on `event: reset` (a slow client, a bus
   subscription lost and back, a failed IAM check). Never use a gap in the outbox `seq` to find a lost event: the `publish` and `enqueue` events
@@ -993,10 +999,11 @@ in a worker thread. It never raises: a failure is a warning with the key alone, 
   `Your coordinator could not hold it.`); `Request <id> on task <n> waits for an answer` and the steps as the rules
   say them (`move it to Done`); `Master request <id> waits for an answer`. Never a reason, a title or a path that an
   agent wrote.
-- **Link and container.** The link opens the task's page (`/workspace/<ws>/work/tasks/<n>`), or the board of its
-  own workspace (`/workspace/<ws>/work`) for a request on no task, or the web app's home page (`/`) for an item of no
-  workspace (an organisation coordinator's request, a Master's): never another workspace, which a recipient may not
-  be a member of. It moves to the coordinators panel when that panel has its routes. The container is the project's,
+- **Link and container.** A wait's link opens the task's page (`/workspace/<ws>/work/tasks/<n>`). A request's opens
+  the coordinators panel of its own workspace on that request (`/workspace/<ws>/work/coordinators?request=<id>`), a
+  Master request's on it (`/workspace/<ws>/work/coordinators?master-request=<id>`). An item of no workspace (an
+  organisation coordinator's request, a Master's request with no workspace) opens the web app's home page (`/`):
+  never another workspace, which a recipient may not be a member of. The container is the project's,
   else the workspace's (`CatalogItemPlaces`).
 - **Closed by key** at the answer, at the wait's end, when a request goes stale or expires, and at a switch-off that
   hands the wait to the person (the person's item then opens). Each sync computes what is due now (at each change of
@@ -1186,6 +1193,9 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   a request that names them, the Masters' requests, the settings for an organisation admin and not a Member, the
   `service:work` cap at `read` on each write), `tests/work_nats_test.py` (their refusal codes; a Member who switches on
   their own coordinator alone, the settings of an organisation admin, the cap over NATS) and `tests/work_sdk_test.py`.
+  The person each of their documents names in a change event: `coordinators/adapters/secondary/document_people_test.py`
+  (each collection of a person, and those of no person) and `store/change_events_test.py` (an organisation's event
+  names only the documents of a person; a person that cannot be read names no one).
 - The "Needs you" items: `needs_you/domain/items_test.py` (in memory: who gets which item, their keys and fixed text,
   the closes, a key never used twice, a send or a close that failed and is tried again, a restart, an item that
   fails and stops none of the others, recipients read again, no sync after the close),

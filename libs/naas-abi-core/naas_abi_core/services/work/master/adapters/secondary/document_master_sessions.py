@@ -5,6 +5,7 @@ organisation's `MasterAgent` writes them, under each Master's lock, so a save re
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from naas_abi_core.services.document.DocumentPort import FieldSpec, Value
@@ -16,6 +17,7 @@ from naas_abi_core.services.work.master.domain.models import (
     MasterSession,
     key_of,
     key_text,
+    valid_person,
 )
 from naas_abi_core.services.work.store.documents import (
     Collection,
@@ -33,7 +35,18 @@ SESSIONS = Collection(
     ),
     schema=2,
     upcasts={1: lambda data: {**data, "by": None}},  # shape 2: the admin it runs for
+    person=lambda document_id, data: person_of(document_id, data),
 )
+
+
+def person_of(document_id: str, data: Mapping[str, Any] | None) -> str | None:
+    """The person a Master's document is of (`Collection.person`): its key's (its id, `key_text`)."""
+    text = data.get("key") if data is not None else None
+    try:
+        person = key_of(text if isinstance(text, str) else document_id).person
+    except ValueError:
+        return None
+    return person if valid_person(person) else None
 
 
 def partition_of(key: MasterKey) -> Partition:

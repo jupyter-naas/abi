@@ -16,6 +16,7 @@ from naas_abi_core.services.work.coordinators.adapters.secondary.document_keys i
     ORGANISATION,
     OrganisationDocuments,
     partition_of,
+    person_of,
     utc,
 )
 from naas_abi_core.services.work.coordinators.domain.models import (
@@ -35,7 +36,7 @@ from naas_abi_core.services.work.store.documents import (
 )
 
 SETTINGS = Collection("coordinator_settings", "organisation")
-CONFIGS = Collection("coordinator_configs", None, (ORGANISATION, KEY))
+CONFIGS = Collection("coordinator_configs", None, (ORGANISATION, KEY), person=person_of)
 
 
 def _recipe_data(recipe: Recipe | None) -> Value:
