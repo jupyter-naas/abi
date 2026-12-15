@@ -390,6 +390,8 @@ class CheckedTaskAgents(OrganisationTaskAgents):
 
     async def link(self, task_id: int, other_id: int, lands: bool, who: str) -> bool:
         await self._check("LinkTasks", f"link #{task_id}", task_id=task_id)
+        # As the person's own link (`WorkService.link_tasks`): they read the other task too.
+        await self._check("GetTask", f"read #{other_id}", task_id=other_id)
         return await super().link(task_id, other_id, lands, who)
 
     async def unlink(self, task_id: int, other_id: int, who: str) -> bool:

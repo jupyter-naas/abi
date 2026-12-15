@@ -117,6 +117,10 @@ class Recording:
     async def remind(self, session_id):
         self.ran.append("remind")
 
+    async def link(self, task_id, other_id, lands, who):
+        self.ran.append("link")
+        return True
+
     async def subtask(self, parent_id, title, description, after, who):
         self.ran.append("subtask")
         return 45
@@ -203,3 +207,16 @@ async def test_a_coordinator_lands_nothing_its_person_may_not_land(
     allowed = organisation_adapters.CheckedTaskAgents(TaskScope(), None, Rights())  # type: ignore[arg-type]
     await call(allowed)
     assert inner.ran == [verb]
+
+
+async def test_a_coordinator_links_only_to_a_task_its_person_reads(monkeypatch):
+    """As the person's own link: `LinkTasks` on the task, and `GetTask` on the other one."""
+    inner = Recording()
+    monkeypatch.setattr(organisation_adapters, "task_agents", lambda *a: inner)
+    denied = Rights("GetTask")
+    agents = organisation_adapters.CheckedTaskAgents(TaskScope(), None, denied)  # type: ignore[arg-type]
+
+    with pytest.raises(organisation_adapters.ActionRefused, match="work:GetTask"):
+        await agents.link(44, 44, True, "usr_mia")
+    assert inner.ran == []
+    assert denied.asked == [("LinkTasks", 7, 44), ("GetTask", 7, 44)]

@@ -513,9 +513,11 @@ composed (the host tests that need none).
   threads' stop, its state's error says why, and nothing starts it again (a wake, a look, an adoption's restart of a
   cut start) until its person switches it again; what woke it waits. A halt is in memory: each adoption checks the
   rights again before anything starts. It halts only the config it read (`halt(..., read)`): one its person switched
-  again meanwhile runs on. The same check stops the live Masters (a person's own, and their organisation
-  coordinator's) of a person with no role left in the organisation (`OrganisationBinding.members`, read in that
-  person's own context): the log says why.
+  again meanwhile runs on. The same check stops a live Master that is no longer its person's to run: every Master
+  (a person's own, and each of their coordinators') of a person with no role left in the organisation
+  (`OrganisationBinding.members`, read in that person's own context), or whose role could not be read at
+  `ROLE_UNREAD_CHECKS` checks in a row (a principal deleted), and a coordinator's Master whose coordinator is halted.
+  The log says why.
 
 **Not composed yet**, each with what binds it later:
 
@@ -983,7 +985,9 @@ and each document id that holds its key, holds the person: a principal id as `ca
   service refuses because the session is closed or failed (`SessionClosedError`: `SessionGone`, `ResumeRefused`), it
   forgets that session and starts a fresh one at once. A session "not found" is no proof alone (IAM says so too to a caller
   who may not read it): the `work` account, which reads every session under a project, reads it again, and only when
-  it finds none either is the session gone (a store reset, a move to another store). Otherwise the start fails with
+  it finds none either is the session gone (a store reset, a move to another store). A work agent's session may be
+  in a workspace's container (a workspace coordinator's), which that account does not read: it is gone only when the
+  agent's own account finds none either (`AgentSessionAgents._gone`). Otherwise the start fails with
   the reason and the conversation is kept. A switch-off and on never brings back
   a session that is closed or failed.
 - **Requests.** `RequestApprovers` (`approvers.py`), asked per step, gives who may settle a request: its person, and

@@ -143,7 +143,7 @@ from naas_abi_core.services.work.master.adapters.secondary.runs_master_projects 
 )
 from naas_abi_core.services.work.master.domain.agent import MasterAgent
 from naas_abi_core.services.work.master.domain.master import Master
-from naas_abi_core.services.work.master.domain.models import MasterKind
+from naas_abi_core.services.work.master.domain.models import MasterKey
 from naas_abi_core.services.work.master.ports import (
     AgentLauncher,
     ApiDispatcher,
@@ -173,6 +173,11 @@ log = logging.getLogger(__name__)
 
 NOT_ACTING = "It stopped: {why}."
 NOT_A_MEMBER = "its person no longer has a role in the organisation"
+COORDINATOR_HALTED = "its coordinator stopped: {why}"
+ROLE_UNREAD = "its person's role in the organisation could not be read at {checks} rights checks in a row"
+# The rights checks in a row whose read of a person's role fails before their live Masters stop: a lasting failure (a
+# principal deleted) never keeps a Master live on the person's login.
+ROLE_UNREAD_CHECKS = 3
 
 
 @dataclass(frozen=True)
@@ -297,6 +302,8 @@ class OrganisationWork:
     workspaces: set[str] = field(default_factory=set)
     # `OrganisationBinding.members`: whether a person still has a role in the organisation.
     member: Callable[[str], bool] | None = None
+    # The rights checks in a row that could not read a person's role, by person.
+    _role_unread: dict[str, int] = field(default_factory=dict)
     _open: list[Wait] = field(default_factory=list)
     # The accounts of coordinators switched off whose suspension IAM did not make: suspended again at each check.
     _not_suspended: set[str] = field(default_factory=set)
@@ -552,23 +559,22 @@ class OrganisationWork:
         await self._stop_masters_of_people_gone()
 
     async def _stop_masters_of_people_gone(self) -> None:
-        """A person's own Master, and their organisation coordinator's, are theirs while they have a role in the
-        organisation (`member`): IAM's personal grant alone reaches them anywhere. Those of a person with none left are
-        stopped. Their tool calls are refused already; this ends their sessions too."""
-        member = self.member
-        if member is None:
-            return
+        """A live Master stops when it is no longer its person's to run: every Master (a person's own, and each of
+        their coordinators') of a person with no role left in the organisation (`member`), whose role could not be
+        read at `ROLE_UNREAD_CHECKS` checks in a row, and a coordinator's Master whose coordinator is halted. IAM's
+        personal grant alone reaches a person's Masters anywhere; their tool calls are refused already, and this ends
+        their sessions too. The log says why."""
+        roles: dict[str, str | None] = {}
         for master in sorted(
             self.master_agent.sessions().values(), key=lambda m: m.key
         ):
             key = master.key
-            if key.kind not in (MasterKind.PERSON, MasterKind.ORGANISATION):
-                continue
-            try:
-                if await asyncio.to_thread(member, key.person):
-                    continue
-            except Exception:
-                log.exception("work host: the role of %s was not read", key.person)
+            why = self._coordinator_halted(key)
+            if why is None:
+                if key.person not in roles:
+                    roles[key.person] = await self._role_gone(key.person)
+                why = roles[key.person]
+            if why is None:
                 continue
             try:
                 if key.personal:
@@ -578,7 +584,33 @@ class OrganisationWork:
             except Exception:
                 log.warning("work host: the Master %s did not stop", key, exc_info=True)
                 continue
-            log.info("work host: the Master %s stops: %s", key, NOT_A_MEMBER)
+            log.info("work host: the Master %s stops: %s", key, why)
+
+    def _coordinator_halted(self, key: MasterKey) -> str | None:
+        """Why a coordinator's Master stops with its coordinator: the halt's reason; None for a person's own."""
+        if key.personal:
+            return None
+        why = self.coordinators.halted(
+            CoordinatorKey(Kind(key.kind.value), key.id, key.person)
+        )
+        return None if why is None else COORDINATOR_HALTED.format(why=why)
+
+    async def _role_gone(self, person: str) -> str | None:
+        """Why a person's Masters stop for their role: none left, or not read at `ROLE_UNREAD_CHECKS` checks in a
+        row. None while they have one, or with no `member` to ask."""
+        member = self.member
+        if member is None:
+            return None
+        try:
+            has_role = await asyncio.to_thread(member, person)
+        except Exception:
+            failed = self._role_unread[person] = self._role_unread.get(person, 0) + 1
+            log.exception("work host: the role of %s was not read (%d)", person, failed)
+            if failed >= ROLE_UNREAD_CHECKS:
+                return ROLE_UNREAD.format(checks=failed)
+            return None
+        self._role_unread.pop(person, None)
+        return None if has_role else NOT_A_MEMBER
 
     async def _suspend_again(self) -> None:
         if self.accounts is None:

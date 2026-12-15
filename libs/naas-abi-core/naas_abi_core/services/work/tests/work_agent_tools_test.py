@@ -359,6 +359,99 @@ def test_a_master_stops_once_its_person_has_no_role_left_in_the_organisation(wor
     assert not live()
 
 
+def _live_master(world: World, start: Any, read: Any) -> tuple[Any, Any, Any]:
+    """`start` run as Mia (a Master), waited until live: the organisation, a check of the rights, and whether `read`
+    still gives a live Master."""
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def check() -> None:
+        await org.check_rights()
+
+    def live() -> bool:
+        state = world.on_loop(lambda: read(org))
+        return state is not None and state.live
+
+    world.on_loop(lambda: start(org), "mia")
+    wait_for(live, what="Mia's Master")
+    return org, check, live
+
+
+def test_a_master_stops_once_its_person_s_role_is_not_read_at_several_checks_in_a_row(
+    world, monkeypatch
+):
+    """A lasting failure to read a person's role (a principal deleted) never keeps their Master live on their login:
+    it stops at the `ROLE_UNREAD_CHECKS`-th check in a row that fails, not before. A read that works again resets it."""
+    from naas_abi_core.services.work.host import organisation as host_organisation
+
+    mia = world.people["mia"].id
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("home"))
+
+    async def start(org: Any) -> Any:
+        await org.master_agent.configure(MasterSettings(project.id))
+        return await org.master_agent.start(Actor(mia, "Mia"))
+
+    org, check, live = _live_master(
+        world, start, lambda org: org.master_agent.state(mia)
+    )
+    member = org.member
+    failing = {"on": True}
+
+    def unread(person: str) -> bool:
+        if failing["on"]:
+            raise RuntimeError("no such principal")
+        return member(person)
+
+    monkeypatch.setattr(org, "member", unread)
+    for _ in range(host_organisation.ROLE_UNREAD_CHECKS - 1):
+        world.on_loop(check)
+    failing["on"] = False
+    world.on_loop(check)  # read again: the count starts over
+    failing["on"] = True
+    for _ in range(host_organisation.ROLE_UNREAD_CHECKS - 1):
+        world.on_loop(check)
+    assert live()
+    world.on_loop(check)
+    assert not live()
+
+
+def test_a_coordinator_s_master_stops_with_its_coordinator(world):
+    """A coordinator halted at the check of the rights (its person no longer holds ConfigureCoordinator on it) takes
+    its Master with it, at the same check."""
+    from naas_abi_core.services.work.master.domain.models import (
+        MasterFor,
+        MasterKey,
+        MasterKind,
+    )
+
+    mia = world.people["mia"].id
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("web"))
+    key = project_key(project.id, mia)
+    _switch_on(world, key, "mia")
+    master = MasterKey(MasterKind.PROJECT, project.id, mia)
+
+    async def start(org: Any) -> Any:
+        await org.master_agent.configure(MasterSettings(project.id))
+        return await org.master_agent.start_for(
+            MasterFor(
+                MasterKind.PROJECT, project.id, "Coordinator", "the coordinator", mia
+            ),
+            None,
+            "Help with the board.",
+        )
+
+    org, check, live = _live_master(
+        world, start, lambda org: org.master_agent.coordinator(master)
+    )
+    world.on_loop(check)
+    assert org.coordinators.halted(key) is None and live()
+    world.h.grant(mia, statement("Deny", ["work:ConfigureCoordinator"], ["*"]))
+    world.on_loop(check)
+    assert org.coordinators.halted(key) is not None
+    assert not live()
+
+
 def test_another_person_gets_no_tool_and_their_coordinator_refuses_a_task_not_theirs(
     world,
 ):
