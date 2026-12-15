@@ -23,6 +23,7 @@ import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_BY_URI } from '@/lib/bfo-buckets';
 import { bfoBucketResolver } from '@/lib/detail-network';
 import { cn } from '@/lib/utils';
 import { Card } from '@/components/ui/card';
+import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
 import { InstanceHeader } from '@/components/access/instance-header';
 import '@/app/account/profile/profile.css';
 import '@/app/organizations/[orgId]/settings/general/general.css';
@@ -174,6 +175,17 @@ export function OntologyDictionaryEntry({
               </>
             )}
             avatar={termAvatar}
+            actions={layout === 'page' ? (
+              <button
+                type="button"
+                className="org-settings-primary-button"
+                data-action="save-term"
+                disabled
+                title="Saving this term is not available yet"
+              >
+                Save
+              </button>
+            ) : undefined}
           />
           <Card>
             <div className="account-profile-form-grid">

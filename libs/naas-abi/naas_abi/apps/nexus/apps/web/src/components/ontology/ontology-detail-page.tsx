@@ -9,7 +9,6 @@ import { useCallback, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, X } from 'lucide-react';
 import { KpiCard } from '@/components/ui/kpi-card';
-import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
 import {
   dashboardKindRoute,
@@ -203,18 +202,7 @@ export function OntologyDetailPage({
       <div className="ontology-page-heading-top">
         <OntologyIconPicker subject={tile} className="ontology-page-title-icon" />
         <h2 className="min-w-0 flex-1 truncate text-lg font-semibold text-foreground">{tile.name}</h2>
-        <div className="flex shrink-0 items-center gap-2">
-          {isCreatedOntology(meta) ? <CreatedOntologyActions path={tile.path} name={tile.name} /> : null}
-          <button
-            type="button"
-            className="org-settings-primary-button"
-            data-action="save-ontology"
-            disabled
-            title="Saving this ontology is not available yet"
-          >
-            Save
-          </button>
-        </div>
+        {isCreatedOntology(meta) ? <CreatedOntologyActions path={tile.path} name={tile.name} /> : null}
       </div>
       <p className="ontology-page-heading-description">{tile.description || tile.moduleName}</p>
     </div>
