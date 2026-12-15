@@ -16,7 +16,6 @@ wait to the organisation of its workspace (`route`), and gives each organisation
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -283,6 +282,8 @@ class OrganisationWork:
     timings: OrganisationTimings
     workspaces: set[str] = field(default_factory=set)
     _open: list[Wait] = field(default_factory=list)
+    # The accounts of coordinators switched off whose suspension IAM did not make: suspended again at each check.
+    _not_suspended: set[str] = field(default_factory=set)
     _loops: list[asyncio.Task[None]] = field(default_factory=list)
     _started: bool = False
 
@@ -477,8 +478,9 @@ class OrganisationWork:
         reach: list[str] | None = None,
     ) -> Any:
         """A person's switch of their own coordinator, in their own call: switched on, its account is made (or made
-        active again) with `reach` and their consent is stored on its config; switched off, the account is suspended.
-        The caller checks `work:ConfigureCoordinator` first. Raises what `Coordinators.configure` raises, and
+        active again) with `reach` and their consent is stored on its config; switched off, the consent is revoked and
+        the account is suspended (one IAM did not suspend is logged, and suspended again at each `check_rights` until
+        it is: the revoked consent already stops its delegations). The caller checks `work:ConfigureCoordinator` first. Raises what `Coordinators.configure` raises, and
         `PermissionDeniedError` from the accounts for a call that is not the person's own."""
         from naas_abi_core.services.work.host.agent_acting import (
             coordinator_account,
@@ -495,15 +497,25 @@ class OrganisationWork:
         )
         if self.accounts is not None and not enabled:
             accounts = self.accounts
-            with contextlib.suppress(Exception):
+            try:
                 await asyncio.to_thread(_copied, lambda: accounts.switch_off(name))
+            except Exception:
+                log.warning(
+                    "work host: the account of %s was not suspended at its switch-off: tried again at the next check",
+                    key,
+                    exc_info=True,
+                )
+                self._not_suspended.add(name)
+            else:
+                self._not_suspended.discard(name)
         return state
 
     # Rights
 
     async def check_rights(self) -> None:
         """Each coordinator switched on whose person may no longer have it act for them (`rights`) is halted, with
-        the reason."""
+        the reason. The accounts a switch-off did not suspend are suspended again first."""
+        await self._suspend_again()
         if self.rights is None:
             return
         configs = await self.coordinators.switched_on_configs()
@@ -521,6 +533,22 @@ class OrganisationWork:
                 key, NOT_ACTING.format(why=why), config
             ):
                 log.info("work host: %s stops: %s", key, why)
+
+    async def _suspend_again(self) -> None:
+        if self.accounts is None:
+            return
+        accounts = self.accounts
+        for name in sorted(self._not_suspended):
+            try:
+                await asyncio.to_thread(accounts.switch_off, name)
+            except Exception:
+                log.warning(
+                    "work host: the account %s of a coordinator switched off is still not suspended",
+                    name,
+                    exc_info=True,
+                )
+                continue
+            self._not_suspended.discard(name)
 
     async def _check_rights_every(self) -> None:
         """Checked at the adoption (`adopt`), then each `rights_every`."""

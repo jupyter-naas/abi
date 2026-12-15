@@ -267,6 +267,45 @@ def test_a_coordinator_answers_only_the_request_it_read(world, tmp_path):
     )
 
 
+def test_an_account_a_switch_off_did_not_suspend_is_suspended_at_the_next_check(
+    world, monkeypatch, caplog
+):
+    """IAM fails at Mia's switch-off: the failure is logged, the account stays active (its revoked consent already
+    stops its delegations), and the next check of the rights suspends it."""
+    project, key, _session = _coordinator(world)
+    account = agent_accounts.coordinator_account_name(
+        ORG, world.people["mia"].id, f"project:{project.id}"
+    )
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+    assert org.accounts is not None
+    switch_off = org.accounts.switch_off
+
+    def failing(name: str) -> Any:
+        raise RuntimeError("IAM is away")
+
+    def status() -> str:
+        with as_service_account("engine"):
+            return world.h.iam.find_service_account(account).status
+
+    monkeypatch.setattr(org.accounts, "switch_off", failing)
+
+    async def off() -> Any:
+        return await org.switch(key, False, by=key.person)
+
+    with caplog.at_level("WARNING"):
+        world.on_loop(off)
+    assert any("was not suspended" in r.getMessage() for r in caplog.records)
+    assert status() == "active"
+
+    monkeypatch.setattr(org.accounts, "switch_off", switch_off)
+
+    async def check() -> None:
+        await org.check_rights()
+
+    world.on_loop(check)
+    assert status() == "suspended"
+
+
 def test_another_person_gets_no_tool_and_their_coordinator_refuses_a_task_not_theirs(
     world,
 ):
