@@ -112,11 +112,8 @@ class AgentSessionSandboxes:
         work = await self._scope.of_task(task_id)
         if work is None:
             raise PlaceRefused(NO_TASK.format(task=task_id))
-        try:
-            task = await work.tasks.task(task_id)
-        except LookupError:
-            raise PlaceRefused(NO_TASK.format(task=task_id)) from None
-        if task.project_id != place.project_id:
+        task = await work.tasks.get(task_id)
+        if task is None or task.project_id != place.project_id:
             raise PlaceRefused(NO_TASK.format(task=task_id))
         if task.owner_id is None:
             raise PlaceRefused(NO_ONE_S.format(task=task_id))

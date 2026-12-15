@@ -105,9 +105,10 @@ class Work:
         self._tasks, self._runs, self._repositories = tasks, runs, repositories
         self.tasks, self.runs, self.projects = self, self, self
 
-    async def task(self, task_id: int) -> Any:
+    async def get(self, task_id: int) -> Any:
+        """As `DocumentTaskRepository.get`: None for no such task."""
         if task_id not in self._tasks:
-            raise LookupError(task_id)
+            return None
         project_id, owner = self._tasks[task_id]
         return SimpleNamespace(id=task_id, project_id=project_id, owner_id=owner)
 
