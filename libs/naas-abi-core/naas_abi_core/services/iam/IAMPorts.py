@@ -1537,6 +1537,14 @@ class IIAMService(ABC):
     def get_principal(self, principal_id: str) -> PrincipalRecord: ...
 
     @abstractmethod
+    def resolve_user(self, user_id: str) -> PrincipalRecord | None:
+        """The stored user a call names by ``user_id``: its principal id, or for a
+        user of the old Nexus login not yet linked, the Nexus id; None when there is
+        none. In process it reads the store as it is; over NATS the server answers
+        only a user the caller may ``iam:GetPrincipal`` (None otherwise, the same
+        answer as for one it does not have)."""
+
+    @abstractmethod
     def list_principals(
         self,
         kind: PrincipalKind | None = None,

@@ -40,6 +40,7 @@ from naas_abi_core.services.iam.adapters import iam_nats_codec as codec
 from naas_abi_core.services.iam.IAMPorts import (
     GRANT_TYPE_TOKEN_EXCHANGE,
     TOKEN_TYPE_JWT,
+    IAMNotFoundError,
     TokenExchange,
 )
 from naas_abi_core.services.iam.IAMService import IAMService
@@ -232,6 +233,16 @@ class IAMPrimaryAdapterNATS(ServicePrimary):
     ) -> pb.GetPrincipalResponse:
         record = self._iam.get_principal(req.principal_id)
         return pb.GetPrincipalResponse(principal=codec.principal_to_pb(record))
+
+    def _call_resolve_user(self, req: pb.ResolveUserRequest) -> pb.ResolveUserResponse:
+        # In process the lookup reads the store as it is; a remote caller is
+        # answered only a user it may read (get_principal: iam:GetPrincipal), and
+        # one it may not read is not found, as one that does not exist.
+        found = self._iam.resolve_user(req.user_id)
+        if found is None:
+            raise IAMNotFoundError(f"User {req.user_id} not found")
+        record = self._iam.get_principal(found.id)
+        return pb.ResolveUserResponse(principal=codec.principal_to_pb(record))
 
     def _call_list_principals(
         self, req: pb.ListPrincipalsRequest

@@ -154,6 +154,7 @@ IAM_OPERATIONS = (
     "register_container",
     "reject_manifest",
     "remove_group_member",
+    "resolve_user",
     "resume_principal",
     "revoke_key",
     "revoke_pending_grant",

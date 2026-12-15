@@ -126,7 +126,9 @@ CATALOG = ActionCatalog(
         _action("ListKeys", "list", ("key",), "list_keys"),
         _action("ListManifests", "list", ("manifest",), "list_manifests"),
         _action("ListPlacements", "list", ("placement",), "list_placements"),
-        _action("GetPrincipal", "read", ("principal",), "get_principal"),
+        _action(
+            "GetPrincipal", "read", ("principal",), "get_principal", "resolve_user"
+        ),
         _action(
             "GetGroup",
             "read",

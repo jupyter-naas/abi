@@ -1991,7 +1991,9 @@ Administration (each needs its `iam:*` action): `ensure_user`, `link_user`
 identity, `iam_identity_links`, which `find_user` answers first, so its principal, roles, groups and keys follow it
 to an identity provider; the user a first sign-in made for that identity is merged into it, retired, and one
 holding keys refuses the link; `identity_at(principal, issuer)` names the subject by which a provider knows a
-user, its own or linked), `create_service_account`, `get_principal`, `list_principals`
+user, its own or linked), `create_service_account`, `get_principal`, `resolve_user` (the user a
+call names by its principal id or, not yet linked, its Nexus id; over NATS only one the caller may
+`iam:GetPrincipal`, else none), `list_principals`
 (`text=`: only those whose id, name, email or display name holds it, in any case, the text
 and each column folded by the same function: Python's `str.lower` in memory, SQLite's
 registered `abi_lower` (every letter; its own `lower()` folds ASCII only), PostgreSQL's

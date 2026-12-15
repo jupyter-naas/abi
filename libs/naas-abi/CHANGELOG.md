@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v7.31.2 (2026-12-15)
+
+### Bug Fixes
+
+- **nexus**: The skills list is not asked for when Skills is off for the user
+  ([#2012](https://github.com/jupyter-naas/abi/pull/2012),
+  [`e58ae8a`](https://github.com/jupyter-naas/abi/commit/e58ae8a4582ce35c5dcec58ee6f136bc5b3e1b39))
+
+
 ## v7.31.1 (2026-12-15)
 
 ### Bug Fixes

@@ -32,7 +32,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -474,6 +474,9 @@ class Call:
     json: Any = None  # the body of a read-only POST (templated as the path)
     read_only: bool = False  # a POST that only reads (search, a SPARQL query)
     note: str | None = None
+    feature: str | None = (
+        None  # made only when the user has this feature (Search's scopes)
+    )
 
 
 @dataclass
@@ -774,9 +777,23 @@ def feature_flags(payload: Any, workspace: str | None) -> dict[str, bool]:
 def offered(features: list[Feature], flags: dict[str, bool]) -> list[Feature]:
     """The scenario's features the user is offered, as a browser only opens what its
     sidebar shows: one its flags turn off is never visited, one without a flag
-    (Home) always is. Every feature when none would be left."""
-    kept = [f for f in features if flags.get(f.name, True)]
-    return kept or features
+    (Home) always is. Every feature when none would be left. A call naming another
+    feature (a Search scope) is left out when the flags turn that one off."""
+    kept = [f for f in features if flags.get(f.name, True)] or features
+
+    def calls(items: list[Call]) -> list[Call]:
+        return [c for c in items if c.feature is None or flags.get(c.feature, True)]
+
+    return [
+        replace(
+            f,
+            list=calls(f.list),
+            detail=calls(f.detail),
+            search=calls(f.search),
+            then=calls(f.then),
+        )
+        for f in kept
+    ]
 
 
 async def resolve_workspace(ctx: RunContext, client: httpx.AsyncClient) -> str | None:

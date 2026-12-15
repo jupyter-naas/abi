@@ -580,6 +580,22 @@ class GetPrincipalResponse(_message.Message):
     principal: Principal
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., principal: _Optional[_Union[Principal, _Mapping]] = ...) -> None: ...
 
+class ResolveUserRequest(_message.Message):
+    __slots__ = ("context", "user_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    USER_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    user_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., user_id: _Optional[str] = ...) -> None: ...
+
+class ResolveUserResponse(_message.Message):
+    __slots__ = ("error", "principal")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    PRINCIPAL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    principal: Principal
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., principal: _Optional[_Union[Principal, _Mapping]] = ...) -> None: ...
+
 class ListPrincipalsRequest(_message.Message):
     __slots__ = ("context", "kind", "limit", "after", "text")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
