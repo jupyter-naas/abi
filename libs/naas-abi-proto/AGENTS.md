@@ -25,6 +25,9 @@ The engine's authorization model (principals, policies, evaluation, tokens) is c
   engine can refuse a call that sets it (`INVALID_ARGUMENT`); clients leave it empty.
 - **Other fields that look like identity are not.** `HttpRequest.user_id` and
   `principal_*` (app) are replaced by the app host from verified credentials;
+  `HttpRequest.platform_files` and `org_files` (app) are Nexus's decision for that
+  user in `workspace_id`; the app host clears them unless the verified actor is
+  Nexus's service account (`api`).
   `user_id` in `source_control` and `coding_environment` requests is ignored, and so
   is any `X-User-*` header: the service derives the user from the call's context.
   `discovery.v1` reserves `caller_on_behalf_of` for the same reason.
