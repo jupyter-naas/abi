@@ -23,6 +23,24 @@ MAX_TOKEN_SECONDS = 600
 CLIENT_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 GRANT_TYPES = ("authorization_code", "refresh_token", "client_credentials")
 DEFAULT_SCOPES = ("openid", "email", "profile", "groups", "offline_access")
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def redirect_uri_problem(uri: object) -> str | None:
+    """Why ``uri`` cannot be a redirect URI (sign-in or post-logout), or None.
+
+    https with a host and no fragment; http only on a local host.
+    """
+    if not isinstance(uri, str):
+        return f"Invalid redirect URI {uri!r}"
+    parts = urlsplit(uri)
+    if parts.scheme not in ("https", "http") or not parts.netloc or parts.fragment:
+        return f"Invalid redirect URI {uri!r}"
+    if not parts.hostname:
+        return f"Invalid redirect URI {uri!r}"
+    if parts.scheme == "http" and parts.hostname not in LOCAL_HOSTS:
+        return "A redirect URI is https (http on localhost only)"
+    return None
 
 
 @dataclass
@@ -94,6 +112,10 @@ class ClientConfiguration:
     )
     scopes: list[str] = field(default_factory=lambda: list(DEFAULT_SCOPES))
     name: str = ""
+    # Where /logout may send the browser after sign-out: exact strings, as the
+    # relying party sends them in post_logout_redirect_uri (OIDC RP-Initiated
+    # Logout). Empty: /logout ends on the provider's "Signed out" page.
+    post_logout_redirect_uris: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not CLIENT_ID.match(self.client_id):
@@ -107,6 +129,16 @@ class ClientConfiguration:
             raise ValueError(
                 f"Client {self.client_id}: client_credentials needs a secret"
             )
+        if not isinstance(self.post_logout_redirect_uris, list):
+            raise TypeError(
+                f"Client {self.client_id}: post_logout_redirect_uris is a list"
+            )
+        for uri in self.post_logout_redirect_uris:
+            problem = redirect_uri_problem(uri)
+            if problem:
+                raise ValueError(
+                    f"Client {self.client_id}: post_logout_redirect_uris: {problem}"
+                )
 
 
 @dataclass
@@ -235,8 +267,9 @@ class IdPConfiguration(ModuleConfiguration):
         """Read ``ABI_IDP_*`` (and ``ABI_IDP_CONFIG``, a JSON file of any field).
 
         ``ABI_IDP_ISSUER`` is required; ``ABI_IDP_CLIENT_ID`` with
-        ``ABI_IDP_CLIENT_SECRET`` and ``ABI_IDP_REDIRECT_URIS`` (comma-separated)
-        seed the client ABI signs in with.
+        ``ABI_IDP_CLIENT_SECRET``, ``ABI_IDP_REDIRECT_URIS`` and
+        ``ABI_IDP_POST_LOGOUT_REDIRECT_URIS`` (both comma-separated) seed the
+        client ABI signs in with.
         """
         env = os.environ if env is None else env
         data: dict[str, Any] = {}
@@ -248,12 +281,14 @@ class IdPConfiguration(ModuleConfiguration):
             data["issuer"] = env["ABI_IDP_ISSUER"].strip()
         client_id = env.get("ABI_IDP_CLIENT_ID", "").strip()
         if client_id:
-            uris = [u.strip() for u in env.get("ABI_IDP_REDIRECT_URIS", "").split(",")]
             data.setdefault("clients", []).append(
                 {
                     "client_id": client_id,
                     "secret": env.get("ABI_IDP_CLIENT_SECRET") or None,
-                    "redirect_uris": [u for u in uris if u],
+                    "redirect_uris": _uris(env.get("ABI_IDP_REDIRECT_URIS", "")),
+                    "post_logout_redirect_uris": _uris(
+                        env.get("ABI_IDP_POST_LOGOUT_REDIRECT_URIS", "")
+                    ),
                     "name": env.get("ABI_IDP_CLIENT_NAME", "ABI"),
                 }
             )
@@ -272,6 +307,11 @@ class IdPConfiguration(ModuleConfiguration):
         if not data.get("issuer"):
             raise ValueError("ABI_IDP_ISSUER (the public issuer URL) is required")
         return cls(**data)
+
+
+def _uris(value: str) -> list[str]:
+    """A comma-separated list; blank entries are dropped."""
+    return [u for u in (part.strip() for part in value.split(",")) if u]
 
 
 def _flag(value: str) -> bool:

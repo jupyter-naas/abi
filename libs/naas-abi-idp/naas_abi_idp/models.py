@@ -94,6 +94,10 @@ class Client(ClientMixin):
     disabled: bool = False
     # "config" (seeded at start, follows the configuration) or "admin".
     source: str = "admin"
+    # Where /logout may send the browser after sign-out: exact matches only.
+    # An IdP older than this field cannot read a stored client that has it
+    # (``from_doc`` passes every key): remove it before a downgrade.
+    post_logout_redirect_uris: list[str] = field(default_factory=list)
 
     # -- authlib's ClientMixin ----------------------------------------------
 

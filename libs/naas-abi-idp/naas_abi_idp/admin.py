@@ -194,6 +194,7 @@ class AdminAPI:
                 grant_types=_list(body, "grant_types") or ["client_credentials"],
                 scopes=_list(body, "scopes"),
                 confidential=_flag(body, "confidential", True),
+                post_logout_redirect_uris=_list(body, "post_logout_redirect_uris"),
             )
             # The secret is shown once: only its hash is kept.
             return 201, {**client.public(), "client_secret": secret}

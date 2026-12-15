@@ -193,8 +193,18 @@ def password_page(
     return _page(branding, "Sign in", body)
 
 
-def message_page(branding: Branding, title: str, message: str) -> str:
+def message_page(
+    branding: Branding,
+    title: str,
+    message: str,
+    *,
+    link: tuple[str, str] | None = None,
+) -> str:
+    """A title and a message; ``link`` is an (href, text) pair under them."""
     body = f'<h1>{escape(title)}</h1>\n<p class="sub">{escape(message)}</p>'
+    if link is not None:
+        href, text = link
+        body += f'\n<p class="alt"><a href="{_attr(href)}">{escape(text)}</a></p>'
     return _page(branding, title, body)
 
 

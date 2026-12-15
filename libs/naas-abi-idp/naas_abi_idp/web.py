@@ -486,7 +486,7 @@ class IdPWeb:
 
     def _logout(self, ctx: _Context) -> Response:
         self.service.end_session(ctx.cookies.get(SESSION_COOKIE))
-        target = self._post_logout_target(ctx.query)
+        target = self._post_logout_target(ctx)
         if target is not None:
             response: Response = Response(
                 status_code=302, headers={**self._headers(), "Location": target}
@@ -498,23 +498,39 @@ class IdPWeb:
                     self.config.branding,
                     "Signed out",
                     "You are signed out. You can close this tab.",
+                    link=self._sign_in_again(ctx.query.get("id_token_hint")),
                 ),
             )
         self._clear_cookie(response, SESSION_COOKIE)
         return response
 
-    def _post_logout_target(self, query: Mapping[str, str]) -> str | None:
-        """``post_logout_redirect_uri`` when the client named by ``id_token_hint``
-        has a redirect URI on the same origin; an unverified hint redirects nowhere."""
+    def _post_logout_target(self, ctx: _Context) -> str | None:
+        """``post_logout_redirect_uri``, when OIDC RP-Initiated Logout allows it.
+
+        The ``id_token_hint`` must be an ID token this provider signed (an
+        expired one too); its ``aud`` names an enabled client; a ``client_id``,
+        when sent, is that client; and the URI is one of the client's
+        ``post_logout_redirect_uris``, as an exact string. Else: no redirect.
+        """
+        names = [k for k, _ in ctx.query_items]
+        if any(
+            names.count(k) > 1
+            for k in ("post_logout_redirect_uri", "id_token_hint", "client_id")
+        ):
+            return None
+        query = ctx.query
         uri, hint = query.get("post_logout_redirect_uri"), query.get("id_token_hint")
         if not uri or not hint:
             return None
-        claims = self._unverified_id_token(hint)
-        client = self.service.get_client((claims or {}).get("aud", ""))
-        if client is None:
+        audience = self._hint_audience(hint)
+        if audience is None:
             return None
-        origin = _origin(uri)
-        if origin is None or origin not in {_origin(u) for u in client.redirect_uris}:
+        client = self.service.get_client(audience)
+        if client is None or client.disabled:
+            return None
+        if "client_id" in query and query["client_id"] != client.client_id:
+            return None
+        if uri not in client.post_logout_redirect_uris:
             return None
         if state := query.get("state"):
             from authlib.common.urls import add_params_to_uri
@@ -522,8 +538,23 @@ class IdPWeb:
             uri = add_params_to_uri(uri, [("state", state)])
         return uri
 
-    def _unverified_id_token(self, token: str) -> dict[str, Any] | None:
-        """An ID token this provider signed, even an expired one (a hint)."""
+    def _sign_in_again(self, hint: str | None) -> tuple[str, str] | None:
+        """A link for the "Signed out" page: the first post-logout URI of the
+        client the hint names. Never a value of the request.
+
+        The hint is read without its signature when it fails the check (its key
+        was dropped, say): it only chooses which registered URI to show.
+        """
+        if not hint:
+            return None
+        audience = self._hint_audience(hint) or _unverified_audience(hint)
+        client = self.service.get_client(audience) if audience else None
+        if client is None or not client.post_logout_redirect_uris:
+            return None
+        return client.post_logout_redirect_uris[0], "Sign in again"
+
+    def _hint_audience(self, token: str) -> str | None:
+        """The client of an ID token this provider signed, even an expired one."""
         from authlib.jose import JsonWebToken
 
         from naas_abi_idp.oidc import _KeySet
@@ -534,8 +565,7 @@ class IdPWeb:
             return None
         if claims.get("iss") != self.config.issuer:
             return None
-        aud = claims.get("aud")
-        return {"aud": aud[0] if isinstance(aud, list) and aud else aud}
+        return _single_audience(claims.get("aud"))
 
     # -- responses ---------------------------------------------------------------------------
 
@@ -709,6 +739,37 @@ def _login_hint(params: Mapping[str, str]) -> str | None:
     try:
         return normalize_email(params.get("login_hint", ""))
     except IdPError:
+        return None
+
+
+# An ID token is about 1 KiB; past this a hint is not read without its signature.
+MAX_UNVERIFIED_HINT = 16 * 1024
+
+
+def _single_audience(aud: Any) -> str | None:
+    if isinstance(aud, list) and len(aud) == 1:
+        aud = aud[0]
+    return aud if isinstance(aud, str) and aud else None
+
+
+def _unverified_audience(token: str) -> str | None:
+    """The ``aud`` of a JWT, read without any check. Only to choose a client
+    whose registered URI a page shows: never to decide a redirect."""
+    import base64
+    import json
+
+    if len(token) > MAX_UNVERIFIED_HINT:
+        return None
+    try:
+        parts = token.split(".")
+        if len(parts) != 3:
+            return None
+        payload = parts[1] + "=" * (-len(parts[1]) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(payload.encode("ascii")))
+        if not isinstance(claims, dict):
+            return None
+        return _single_audience(claims.get("aud"))
+    except Exception:  # noqa: BLE001
         return None
 
 
