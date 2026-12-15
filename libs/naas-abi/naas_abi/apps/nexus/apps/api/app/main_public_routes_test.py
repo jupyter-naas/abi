@@ -55,8 +55,8 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
     **{
         (method, path): (
             "capability URL (signed app-html access token, checked by its middleware); "
-            "every method: the user's request is redirected to a grant link, an ABI_API_KEY "
-            "caller's is answered directly"
+            "every method: the user's request is redirected to a grant link, a request "
+            "with no user is refused"
         )
         for method in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
         for path in (

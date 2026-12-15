@@ -313,6 +313,26 @@ def test_nexus_urls_follow_the_environment_unless_yaml_sets_them(
     assert configured.api_url == "https://abi.example"
 
 
+def test_a_nexus_config_without_the_deployment_key_loads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nexus does not read or accept the shared ``ABI_API_KEY``: its config has
+    no field for it, and an ``ABI_API_KEY`` left in the environment changes
+    nothing."""
+    from naas_abi import nexus_settings_kwargs
+    from naas_abi.apps.nexus.apps.api.app.core.config import Settings
+
+    monkeypatch.setenv("ABI_API_KEY", "deployment-key")
+
+    config = NexusConfig.model_validate({"abi_api_url": "http://localhost:9879"})
+    settings = Settings(**nexus_settings_kwargs(config))
+
+    assert "abi_api_key" not in NexusConfig.model_fields
+    assert "abi_api_key" not in Settings.model_fields
+    assert "abi_api_key" not in nexus_settings_kwargs(config)
+    assert "deployment-key" not in settings.model_dump_json()
+
+
 def test_the_shared_pages_sso_secret_loads_and_is_ignored() -> None:
     """``pages_sso_secret`` signed every portal's token; a project that still
     sets it loads (``NexusConfig`` forbids unknown keys), and nothing signs with it."""

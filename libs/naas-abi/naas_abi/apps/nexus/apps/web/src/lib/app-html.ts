@@ -1,7 +1,7 @@
 /**
  * Bundled Nexus apps are served from /app-html/ on the API (proxied
- * same-origin via Caddy). Access requires a real credential — never the
- * shared ABI_API_KEY in the browser:
+ * same-origin via Caddy). Access requires the caller's own credential (there
+ * is no shared deployment key):
  *   - logged-in session: mint a scoped JWT via POST /apps/access-token
  *   - email share links: include ``?token=<scoped-jwt>``
  *   - follow-up requests: HttpOnly ``abi_app_html_token`` cookie

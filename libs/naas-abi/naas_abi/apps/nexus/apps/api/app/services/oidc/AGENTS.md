@@ -223,8 +223,13 @@ belongs (`auth/credentials.py`, `accepted_kinds(path)`):
   policies. Scripts present it as the bearer, or exchange it at `POST /api/iam/token`
   (`client_credentials`, ten-minute token). A key carries no IdP groups (it is not a session), so
   what a user holds only through a group claim does not reach their keys until it is a stored
-  membership. Keys are not accepted on the engine's own HTTP routes (`/agents`, `/pipelines`,
-  `/workflows`, `/tools`), which take `ABI_API_KEY`.
+  membership. A key replaces the shared deployment key, which Nexus neither reads nor
+  accepts: a script calls agents at `/api/v1/chat/completions` and workflows at
+  `/api/workflows` or `/api/workspaces/{id}/workflows` with its key, and opens a remote app
+  (`/app-html/remote/...`) with an `abi_gk_` link that a full-access key makes at
+  `POST /api/apps/access-token`; a request to a remote app with no user is refused (403). Keys
+  are not accepted on the engine's own HTTP routes (`/agents`, `/pipelines`, `/workflows`,
+  `/tools`), which the engine removes.
 - **Revocation.** `revoke_all_user_tokens` calls `revoke_user_credentials` (IAM's
   `revoke_tokens`): every token of the user issued so far is refused, their grants and coding
   keys are revoked, their personal API keys stay (`include_keys` removes them too).

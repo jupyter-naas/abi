@@ -1404,8 +1404,9 @@ def _register_routes(app: FastAPI) -> None:
         serve_remote_app,
     )
 
-    # Every method: a user's request is redirected with a 307, which keeps it,
-    # and an ABI_API_KEY caller's is answered directly.
+    # Every method: a user's request is redirected with a 307, which keeps it.
+    # A request with no user is refused: a script presents an ``abi_gk_`` link
+    # from POST /api/apps/access-token.
     app.add_api_route(
         "/app-html/remote/{module_id}/{app}/{path:path}",
         open_remote_app,

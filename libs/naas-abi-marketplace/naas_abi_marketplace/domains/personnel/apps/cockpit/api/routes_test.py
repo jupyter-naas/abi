@@ -1,6 +1,6 @@
 """The Personnel Cockpit's datasets answer only a member of the workspace the
-cockpit is opened in (or, without Nexus, the engine's API key), and its errors
-name no path on the server."""
+cockpit is opened in. Without Nexus they answer no one: there is no shared
+deployment key. Its errors name no path on the server."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from naas_abi_marketplace.domains.personnel.apps.cockpit.config_loader import (
     public_page_ids,
 )
 
-KEY = "deployment-key"
+OLD_KEY = "deployment-key"
 MEMBERS = {("usr-ada", "ws-1")}
 
 
@@ -32,7 +32,6 @@ def page(tmp_path, monkeypatch: pytest.MonkeyPatch) -> str:
     monkeypatch.setattr(ds, "get_storage_utils", lambda: StorageUtils(store))
     page = min(public_page_ids())
     ds.publish_json(f"entities/acme/{page}/team.json", {"rows": [{"name": "Ada"}]})
-    monkeypatch.setenv("ABI_API_KEY", KEY)
     return page
 
 
@@ -81,21 +80,33 @@ def test_cockpit_keeps_to_workspace_members(page: str, monkeypatch) -> None:
     assert c.get("/api/personnel-cockpit/config").status_code == 401
 
 
-def test_cockpit_without_nexus_keeps_to_the_api_key(page: str, monkeypatch) -> None:
+def test_cockpit_without_nexus_answers_no_one(page: str, monkeypatch) -> None:
+    """The old deployment key opens nothing, even where it is still set."""
+    monkeypatch.setenv("ABI_API_KEY", OLD_KEY)
     c = client(monkeypatch, None)
     url = f"/api/personnel-cockpit/entities/acme/{page}/team.json"
 
     assert c.get(url).status_code == 401
     assert c.get(url, headers={"Authorization": "Bearer other"}).status_code == 401
-    assert c.get(url, headers={"Authorization": f"Bearer {KEY}"}).status_code == 200
+    assert c.get(url, headers={"Authorization": f"Bearer {OLD_KEY}"}).status_code == 401
+    assert (
+        c.get(
+            url,
+            params={"workspace_id": "ws-1"},
+            headers={"Authorization": f"Bearer {OLD_KEY}"},
+        ).status_code
+        == 401
+    )
+    assert c.get("/api/personnel-cockpit/config").status_code == 401
 
 
 def test_cockpit_errors_keep_server_paths_out(page: str, tmp_path, monkeypatch) -> None:
-    c = client(monkeypatch, None)
+    c = client(monkeypatch, nexus())
 
     missing = c.get(
         f"/api/personnel-cockpit/entities/nope/{page}/x.json",
-        headers={"Authorization": f"Bearer {KEY}"},
+        params={"workspace_id": "ws-1"},
+        headers={"Authorization": "Bearer usr-ada"},
     )
 
     assert missing.status_code == 404

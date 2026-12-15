@@ -553,7 +553,6 @@ class NexusConfig(BaseModel):
     content_security_policy: str | None = None
 
     abi_api_url: str = "http://localhost:9879"
-    abi_api_key: str | None = None
     # Origins (``host:port`` or a URL) of model servers on the deployment's own
     # network: a workspace's ABI server, a model gateway. Chat providers reach
     # public addresses only, plus these origins and, for Ollama calls, the

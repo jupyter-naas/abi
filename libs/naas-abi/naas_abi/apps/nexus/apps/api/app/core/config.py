@@ -711,7 +711,6 @@ class Settings(BaseSettings):
 
     # ABI Engine
     abi_api_url: str = "http://localhost:8001"
-    abi_api_key: str | None = None
 
     # Origins (``host:port`` or a URL) of model servers on the deployment's own
     # network: a workspace's ABI server, a model gateway. Chat providers reach

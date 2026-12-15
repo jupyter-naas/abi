@@ -296,26 +296,59 @@ def test_the_request_is_forwarded_for_the_grants_user_narrowed_to_opening_the_ap
     assert context.scope[0]["actions"] == ["discovery:OpenApp"]
 
 
-def test_an_api_key_caller_is_answered_without_a_grant(monkeypatch, forwarded):
-    """A script with ABI_API_KEY has no user and no browser: no grant, the
-    module answers it directly, with no user and no workspace, any method."""
-    monkeypatch.setattr(http, "is_abi_api_token_valid", lambda token: True)
-    _presenting(monkeypatch, "", minutes_left=None)  # ABI_API_KEY
+def test_a_caller_with_no_user_is_refused_even_with_the_old_deployment_key(monkeypatch, forwarded):
+    """The shared ``ABI_API_KEY`` opens no remote app: a request with no user is
+    refused, and the module never sees it."""
+    monkeypatch.setenv("ABI_API_KEY", "deployment-key")
 
     client = _client()
-    response = client.post(
+    for request in (
+        lambda: client.post(
+            "/app-html/remote/acme.research/console/api/save?q=1",
+            content=b'{"a": 1}',
+            headers={"Authorization": "Bearer deployment-key"},
+            follow_redirects=False,
+        ),
+        lambda: client.get(
+            "/app-html/remote/acme.research/console/?token=deployment-key",
+            follow_redirects=False,
+        ),
+    ):
+        response = request()
+        assert response.status_code == 403
+        assert "location" not in response.headers
+    assert forwarded == []
+
+
+def test_a_script_opens_the_app_with_an_app_link(monkeypatch, forwarded, workspaces):
+    """A script makes an ``abi_gk_`` link (``POST /api/apps/access-token``, with a
+    personal key) and opens the catalog URL with it: it gets a grant, as a
+    browser does, and the module answers for the link's user."""
+    from naas_abi.apps.nexus.apps.api.app.services.apps.app_html_access import (
+        mint_app_html_access_token,
+    )
+
+    link, _ = mint_app_html_access_token(user_id="u-script", expires_minutes=30)
+    assert link.startswith("abi_gk_")
+    client = _client()
+
+    opened = client.post(
         "/app-html/remote/acme.research/console/api/save?q=1",
         content=b'{"a": 1}',
+        headers={"Authorization": f"Bearer {link}"},
         follow_redirects=False,
     )
 
-    assert response.status_code == 200
-    assert response.json() == {"ok": True}
-    assert response.headers["content-security-policy"] == http.SANDBOX
+    assert opened.status_code == 307
+    prefix, rest, claims = _grant_of(opened)
+    assert (prefix, rest) == ("app-remote", "acme.research/console/api/save?q=1")
+    granted = read_remote_app_grant(claims["grant"])
+    assert granted is not None and granted.user_id == "u-script"
+    answered = client.post(opened.headers["location"], content=b'{"a": 1}')
+    assert answered.status_code == 200
     (request,) = forwarded
     assert (request.method, request.path, request.query) == ("POST", "/api/save", "q=1")
-    assert (request.user_id, request.workspace_id, request.body) == ("", "", b'{"a": 1}')
-    assert request.root_path == "/app-html/remote/acme.research/console"
+    assert (request.user_id, request.workspace_id) == ("u-script", "ws-first")
 
 
 def test_a_grant_is_minted_and_read_for_a_user_and_an_app_only():
@@ -655,7 +688,8 @@ def test_the_user_and_expiry_come_from_the_engine_session_or_a_link(monkeypatch)
     user_id, expires = asyncio.run(http._presented_user(request))
     assert user_id == ada.id and expires is not None
     assert 0 < (expires - datetime.now(UTC)).total_seconds() <= 600  # ten minutes at most
-    monkeypatch.setattr(http, "extract_abi_api_token", lambda r: "abi-api-key")
+    # A value that is neither a session nor a link (the old deployment key) names no user.
+    monkeypatch.setattr(http, "extract_abi_api_token", lambda r: "deployment-key")
     assert asyncio.run(http._presented_user(request)) == ("", None)
     # A share link (an /app-html/ grant) names its user and ends when it does.
     link, _ = mint_app_html_access_token(user_id="u-8", expires_minutes=30)
