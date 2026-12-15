@@ -33,6 +33,14 @@ stored schedule's project, never on a request's. A move checks `UpdateSchedule` 
 (`work:CreateTask`, `IAMOwnerAccess`). A schedule's runs make tasks that are its owner's, and pause it when its owner
 no longer works on its project (the same check).
 
+The agent of a run calls the operations of its own task (`agent_task`, in process only: ABI's MCP route on the
+serving engine calls it with the session's key). The session's container, from the `agent_session` service and never
+from the agent, gives the project; the task is the one linked to the session (`AgentLink`), in that project. The call
+runs as the session's owner, narrowed by the key's scope: the owner's `nexus:UseFeature` on the workspace's `work`
+feature, and the owner's action on the task (`GetTask` to read, `AddNote`, `UpdateTask`, `MoveTask`, `AddFile`,
+`CreateTask` on `<project>/work:task/-`). Never `ApproveStage`: an agent takes only the edges of agents, and the board
+refuses a gate of `you`.
+
 Each person's coordinators, threads, requests, proposals, Master and an organisation's Settings › Coordinators are
 the operations of `WorkPorts.WorkCoordinators` (`WorkCoordinatorsService.py`), checked the same way.
 
@@ -63,6 +71,8 @@ from naas_abi_core.services.iam import agent_accounts as iam_agent_accounts
 from naas_abi_core.services.iam.guard import NEW_ID, ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import IAMError, PermissionDeniedError
 from naas_abi_core.services.iam.names import (
+    PLATFORM,
+    ancestors,
     container_name,
     parent_of,
     parse_container,
@@ -1619,6 +1629,128 @@ class WorkService(CoordinatorOperations, ServiceBase):
             return context.on_behalf_of is not None
         return iam_agent_accounts.looks_like_agent_account(name)
 
+    # The operations of a run's agent on its own task
+
+    def agent_task(
+        self, session_id: str, container: str, op: str, args: dict[str, Any]
+    ) -> dict[str, Any]:
+        """One operation of `AgentTaskOps` for the agent of the session `session_id`, on the task linked to it, as the
+        session's owner (the call's caller). `container` is the session's container, as the `agent_session` service
+        keeps it: the project it gives must be the task's, else `WorkNotFound` (`NO_LINKED_TASK`). Checked first: the
+        owner's `work` feature in the workspace, then the owner's action on the task (`AGENT_TASK_ACTIONS`); `show` of
+        another task (`id`) and `note_to` are checked on that task, `create_task`, `add_subtask` and `split` on a new
+        task of the project (`split` also `UpdateTask` on its own task). `land` and the secret operations are refused.
+        The board's refusals come back as `WorkInvalid` or `WorkNotFound`, with its words. Each change is recorded
+        (`agent_<op>`)."""
+        _session_id(session_id)
+        if not isinstance(op, str) or op not in AGENT_TASK_ACTIONS:
+            refused = isinstance(op, str) and op in AGENT_TASK_REFUSED
+            raise WorkInvalid(
+                f"{op!r} is not an operation of an agent here."
+                if refused
+                else f"Unknown operation {op!r}: one of {', '.join(AGENT_TASK_ACTIONS)}."
+            )
+        if not isinstance(args, dict) or not all(isinstance(key, str) for key in args):
+            raise WorkInvalid("An operation's arguments are a JSON object.")
+        project_id, workspace = self._session_project(container)
+        card = self._linked_task(session_id, project_id, workspace)
+        self._require_work_feature(workspace)
+        reads = op in AGENT_TASK_READS or (
+            op == "workflow" and args.get("name") is None
+        )
+        action = (
+            "UpdateTask" if op == "workflow" and not reads else AGENT_TASK_ACTIONS[op]
+        )
+        if action == "CreateTask":
+            new_task = self._new_task_name(project_id, workspace)
+            if new_task is None:
+                raise WorkNotFound(NO_LINKED_TASK)
+            self._require("CreateTask", lambda: new_task, f"No project {project_id}")
+            if op == "split":
+                self._require_task("UpdateTask", card, workspace)
+        else:
+            other = args.get("id") if op == "show" else args.get("task")
+            if (
+                op in ("show", "note_to")
+                and isinstance(other, int)
+                and not isinstance(other, bool)
+                and other != card.id
+            ):
+                # The other task is checked on its own, when it exists; the board refuses one outside its project
+                # (`show`) or its family (`note_to`), and one that does not exist, with its own words.
+                try:
+                    found, place = self._task_place(other)
+                except WorkNotFound:
+                    pass
+                else:
+                    self._require_task(action, found, place)
+            else:
+                self._require_task(action, card, workspace)
+
+        async def operate(work: WorkspaceWork) -> dict[str, Any]:
+            if work.agent_ops is None:
+                raise WorkUnavailable("This work service runs no operations of agents.")
+            return await work.agent_ops.handle(session_id, op, dict(args))
+
+        done = self._in(workspace, operate)
+        if not reads and op not in AGENT_TASK_STAGED:
+            self._record(
+                f"agent_{op}",
+                workspace,
+                project=project_id,
+                task=card.id,
+                session=session_id,
+            )
+        return _plain_json(done)
+
+    def _session_project(self, container: str) -> tuple[int, str]:
+        """The project of a session's container (the `work:project` that is it or holds it) and its workspace, once
+        the stored project is that IAM container. `WorkNotFound` (`NO_LINKED_TASK`) for a container in no project."""
+        project = _project_container(container)
+        if project is None:
+            raise WorkNotFound(NO_LINKED_TASK)
+        name, project_id = project
+        workspace = self._run(lambda: self.host.project_workspace(project_id))
+        if workspace is None:
+            raise WorkNotFound(NO_LINKED_TASK)
+        try:
+            stored = self._project_name(project_id, workspace)
+        except WorkNotFound:
+            stored = None
+        if stored != name:
+            raise WorkNotFound(NO_LINKED_TASK)
+        return project_id, workspace
+
+    def _linked_task(
+        self, session_id: str, project_id: int, workspace: str
+    ) -> board_models.Task:
+        """The task linked to the session, in the project of its container."""
+
+        async def linked(work: WorkspaceWork) -> board_models.Task | None:
+            return await work.board.linked_task(board_models.AgentLink(session_id))
+
+        task = self._in(workspace, linked)
+        if task is None or task.project_id != project_id:
+            raise WorkNotFound(NO_LINKED_TASK)
+        return task
+
+    def _require_work_feature(self, workspace: str) -> None:
+        """The caller may use the `work` feature in the workspace (`nexus:UseFeature` on its switch), as the Work
+        routes check it."""
+        iam = self._iam()
+        if iam is None:
+            return
+        switch = resource_name(
+            WORKSPACE_SERVICE,
+            "feature",
+            WORK_FEATURE,
+            container=self._workspace_name(workspace),
+        )
+        if not iam.authorize(USE_FEATURE, switch).allowed:
+            raise PermissionDeniedError(
+                USE_FEATURE, switch, message=WORK_FEATURE_NOT_USABLE
+            )
+
     # Schedules
 
     def list_schedules(
@@ -2226,6 +2358,56 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
 # An agent session's id, as the `agent_session` service makes them.
 _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+# The operations of `AgentTaskOps` that a run's agent calls (`agent_task`), with the owner's action each one needs on
+# the task: `workflow` with a name changes it (`UpdateTask`), `split` also needs `UpdateTask` on its own task.
+AGENT_TASK_ACTIONS: dict[str, str] = {
+    "show": "GetTask",
+    "family": "GetTask",
+    "files": "GetTask",
+    "file": "GetTask",
+    "workflow": "GetTask",
+    "note": "AddNote",
+    "note_to": "AddNote",
+    "note_at": "AddNote",
+    "describe": "UpdateTask",
+    "summary": "UpdateTask",
+    "move": "MoveTask",
+    "approve": "MoveTask",
+    "upload_start": "AddFile",
+    "upload_chunk": "AddFile",
+    "upload_finish": "AddFile",
+    "create_task": "CreateTask",
+    "add_subtask": "CreateTask",
+    "split": "CreateTask",
+}
+# What only reads (no record): `workflow` without a name too.
+AGENT_TASK_READS = frozenset({"show", "family", "files", "file"})
+# What stages an upload, not recorded: its `upload_finish` attaches the files.
+AGENT_TASK_STAGED = frozenset({"upload_start", "upload_chunk"})
+# The operations of `AgentTaskOps` that agents do not get here: landing, and the project's secrets.
+AGENT_TASK_REFUSED = frozenset({"land", "secrets", "secret_values"})
+NO_LINKED_TASK = "No task is linked to this agent."
+USE_FEATURE = "nexus:UseFeature"
+WORK_FEATURE = "work"
+WORK_FEATURE_NOT_USABLE = "You may not use Work in this workspace"
+
+
+def _project_container(container: Any) -> tuple[str, int] | None:
+    """The `work:project` container that is `container` or holds it, the nearest one, with its id; None for a
+    container in no project and for a name that does not parse."""
+    if not isinstance(container, str) or not container or container == PLATFORM:
+        return None
+    try:
+        path = [container, *ancestors(container)]
+        for name in path:
+            if name == PLATFORM:
+                return None
+            last = parse_container(name)[-1]
+            if (last.service, last.type) == (SERVICE, PROJECT):
+                return (name, int(last.value)) if last.value.isdigit() else None
+    except ValueError:
+        return None
+    return None
 
 
 def _session_id(session_id: str) -> None:

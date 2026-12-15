@@ -1593,8 +1593,9 @@ commands with no permission request; its example program sets `default`.
 
 ## ABI's tools (MCP) and the session key
 
-An agent whose profile has `tools` (`list_agents`, `ask_agent`, `ask`) calls
-them on ABI's MCP route (`mcp_url`, Nexus's `/api/agent-sessions/mcp`). The
+An agent whose profile has `tools` (`list_agents`, `ask_agent`, `ask`), or
+whose session is in a `work:project` (the Work tools, below), calls them on
+ABI's MCP route (`mcp_url`, Nexus's `/api/agent-sessions/mcp`). The
 runner gives the route in `session/new` and `session/load` as one HTTP MCP
 server named `abi`, with the headers of `CredentialDelivery.mcp_headers`,
 only when the agent declares `agentCapabilities.mcpCapabilities.http` in its
@@ -1631,7 +1632,15 @@ of the session's owner, audience `abi:delegated:agent-session`:
   `work:TalkToCoordinator` (`WORK_ACTIONS`) on the owner's own coordinators
   (`work:coordinator/<owner>/*`, anywhere), and with `master` on the owner's
   Master (`work:master/<owner>`): the work service checks them before each
-  tool. A scope only narrows: the owner's own rights still decide.
+  tool. With the Work tools of a session in a `work:project` (`WORK_TOOLS`),
+  also the work actions of the operations on a task (`TASK_ACTIONS`:
+  `work:GetTask`, `AddNote`, `UpdateTask`, `MoveTask`, `AddFile`,
+  `CreateTask`) on the project and below it (`[project, below(project)]`),
+  `agent_session:AddFile` and `agent_session:ReadFile` on the session itself
+  (the task's files into its sandbox, a file from it), and the workspace's
+  `work` feature switch (`<workspace>/nexus:feature/work`) in the feature
+  statement: no other feature. A session in a workspace gets none of them.
+  A scope only narrows: the owner's own rights still decide.
 - **Its life.** Minted at each start of the agent (`session/new`, and
   `session/load` at a resume), for `mcp_key_seconds` (8 h; IAM allows one
   day at most). The idle check renews a key past half its life: a delivery
@@ -1662,9 +1671,16 @@ of the session's owner, audience `abi:delegated:agent-session`:
 - **Audit:** `AgentSessionMcpKeyMinted` (key id, expiry) and
   `AgentSessionMcpKeyRevoked` (key id, reason): never the value. A failed
   revocation is logged by error type only.
-- **None** for a profile without tools, a session on an enrolled machine, or
-  an engine with no `mcp_url`, no key adapter or no `CredentialDelivery` (a
-  warning: the agent starts without the server).
+- **The tools of the key** are the session's (`session_tools(session,
+  profile)`): its profile's, and for a session in a `work:project`
+  (`project_of(container)`) the 13 Work tools too, also when its profile has
+  none. A work agent's session (a profile with the group `coordinator` or
+  `master`) has its group's tools only: it has no task of its own. The
+  runner mints and rotates each key with these tools.
+- **None** for a session without tools (a profile without tools, in no
+  project), a session on an enrolled machine, or an engine with no
+  `mcp_url`, no key adapter or no `CredentialDelivery` (a warning: the agent
+  starts without the server).
 
 **The tools** (Nexus's MCP route, in process: see
 `libs/naas-abi/naas_abi/apps/nexus/AGENTS.md`):
@@ -1674,6 +1690,22 @@ of the session's owner, audience `abi:delegated:agent-session`:
 | `list_agents` | The ABI agents the owner may use in the session's workspace |
 | `ask_agent(agent, message, conversation?)` | A turn of an ABI agent as the owner, in the session's workspace, through the OpenAI gateway's in-process path (the workspace's model offer applies); `conversation` continues an earlier one |
 | `ask(question, choices?)` | `AgentSessionService.ask`: a `question` event (form schema with one field, `answer`; `choices` makes it an enum) and its wait; the route follows the session's events until its `question_answer`, with MCP progress notifications as a keepalive. A cancel, the turn's end or a stop of the session ends the call (`action: cancel`) |
+
+### The Work tools of a run's agent
+
+Every session that the work service starts in a `work:project` gets the
+Work tools (`McpKeyPorts.WORK_TOOLS`), in addition to its profile's tools:
+`task_show`, `task_note`, `task_move`, `task_approve`, `task_describe`,
+`task_summary`, `task_family`, `task_files`, `task_attach`, `task_new`,
+`task_subtask`, `task_split`, `task_workflow` (a model API refuses a dot in a
+tool's name: the operation `task.move` of the briefs is the tool `task_move`
+of the server `abi`). Not `task.land` (landing is the work service's), and no
+secret tool. Each one calls `WorkService.agent_task(session_id, container,
+op, args)` in process, with the session's container from this service: the
+work service acts on the task linked to the session only, in the session's
+project, as the session's owner and narrowed by the key's scope (its
+`AGENTS.md`, "The call for agents"). `task_files` puts the task's files into
+the sandbox (`AddFile`) and `task_attach` reads a file from it (`ReadFile`).
 
 ### Work tools
 

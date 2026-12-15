@@ -1,0 +1,388 @@
+"""The operations of a run's agent on its own task (`WorkService.agent_task`), with the built-in roles of a workspace
+and its `work` feature: the session's owner calls them (ABI's MCP route, with the session's key), at most with their own
+rights. The task is the one linked to the session, in the project of the session's container, never one the agent
+names; the board refuses what an agent may not do (a gate of `you`, a task of another project)."""
+
+import base64
+import hashlib
+import time
+from collections.abc import Iterator
+from types import SimpleNamespace
+
+import pytest
+
+from naas_abi_core.engine.IEngine import IEngine
+from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
+from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam.IAMService import IAMService
+from naas_abi_core.services.iam.tests.iam_harness import (
+    NEXUS,
+    IAMHarness,
+    statement,
+)
+from naas_abi_core.services.work.board.domain.models import AgentLink
+from naas_abi_core.services.work.host.history import InMemoryHistory
+from naas_abi_core.services.work.host.host import WorkHost
+from naas_abi_core.services.work.iam_catalog import CATALOG
+from naas_abi_core.services.work.WorkPorts import (
+    NewProject,
+    NewTask,
+    WorkInvalid,
+    WorkNotFound,
+)
+from naas_abi_core.services.work.WorkService import NO_LINKED_TASK, WorkService
+
+WS = "ws-1"
+# Nexus's workspaces and their feature switches, as Nexus declares them.
+NEXUS_FEATURES = ActionCatalog(
+    service="nexus",
+    version=NEXUS.version + 1,
+    resource_types=(
+        *NEXUS.resource_types,
+        ResourceType("feature", id="opaque", policy_only=True),
+    ),
+    actions=(*NEXUS.actions, ActionSpec("UseFeature", "read", ("feature",))),
+)
+
+
+def wait_for(condition, seconds: float = 20.0) -> None:
+    end = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() > end:
+            raise AssertionError("timed out")
+        time.sleep(0.02)
+
+
+@pytest.fixture
+def h() -> IAMHarness:
+    iam = IAMService(IAMStoreMemory())
+    iam.bootstrap()
+    iam._register_catalog(NEXUS_FEATURES)
+    iam._register_catalog(CATALOG)
+    return IAMHarness(iam)
+
+
+@pytest.fixture
+def history() -> InMemoryHistory:
+    return InMemoryHistory()
+
+
+@pytest.fixture
+def work(h, history, work_store, object_storage) -> Iterator[WorkService]:
+    # A long lease: a busy machine never loses it during a call.
+    host = WorkHost(work_store, object_storage, lease_seconds=30.0)
+    service = WorkService(host, history)
+    service.set_services(IEngine.Services(iam=h.iam))
+    host.start()
+    wait_for(lambda: host.serving)
+    try:
+        yield service
+    finally:
+        host.stop()
+
+
+def _uses_work(h: IAMHarness, principal_id: str, workspace: str) -> None:
+    h.grant(
+        principal_id,
+        statement("Allow", ["nexus:UseFeature"], ["${scope}/nexus:feature/work"]),
+        scope=workspace,
+    )
+
+
+@pytest.fixture
+def people(h):
+    workspace = h.register(WS)
+    found = {}
+    for role in ("viewer", "member", "admin"):
+        found[role] = h.user(role)
+        h.attach(f"builtin.{role}", found[role].id, workspace)
+        _uses_work(h, found[role].id, workspace)
+    # A member of the workspace who may not use Work there.
+    found["no_work"] = h.user("no_work")
+    h.attach("builtin.member", found["no_work"].id, workspace)
+    return found
+
+
+def link(work: WorkService, task_id: int, session: str, stage: str, agent: str) -> None:
+    """The run's session of `agent`, linked to the task for `stage`, as the stage engine links it."""
+    work._in(
+        WS,
+        lambda w: w.board.link_agent(
+            task_id, AgentLink(session), stage, as_agent=agent
+        ),
+    )
+
+
+@pytest.fixture
+def board(h, work, people):
+    """A project with a task in Build, its session `ses_build` linked; the session's container."""
+    with h.as_(people["admin"]):
+        project = work.create_project(WS, NewProject("web"))
+        other = work.create_project(WS, NewProject("api"))
+        task = work.create_task(
+            project.id, NewTask("Fix the login", stage="in_progress")
+        )
+        elsewhere = work.create_task(other.id, NewTask("Elsewhere", stage="ready"))
+    link(work, task.id, "ses_build", "in_progress", "build")
+    container = h.iam.container("work", "project", str(project.id))
+    assert container is not None
+    return SimpleNamespace(
+        project=project,
+        other=other,
+        task=task,
+        elsewhere=elsewhere,
+        container=container,
+        other_container=h.iam.container("work", "project", str(other.id)),
+    )
+
+
+def call(work, b, op, session="ses_build", container=None, **args):
+    return work.agent_task(session, container or b.container, op, args)
+
+
+def test_an_agent_reads_notes_describes_and_summarizes_its_own_task(
+    h, work, people, board, history
+):
+    b = board
+    with h.as_(people["member"]):
+        shown = call(work, b, "show")
+        assert shown["id"] == b.task.id and shown["stage"] == "in_progress"
+        assert (
+            call(work, b, "note", body="Started on it.")["notes"][-1]["body"]
+            == "Started on it."
+        )
+        assert (
+            call(work, b, "describe", description="Fix it well.")["description"]
+            == "Fix it well."
+        )
+        assert (
+            call(work, b, "summary", text="Fixed the form.")["summary"]
+            == "Fixed the form."
+        )
+        comment = {
+            "path": "src/login.py",
+            "line": 3,
+            "commit": "a" * 40,
+            "text": "check(password)",
+            "body": "This misses the empty password.",
+        }
+        [pinned] = call(work, b, "note_at", comment=comment)["notes"][-1]["comments"]
+        assert pinned["path"] == "src/login.py" and pinned["body"] == comment["body"]
+        listed = call(work, b, "workflow")
+        assert listed["id"] == b.task.id and listed["workflow"]["name"]
+        kept = call(work, b, "workflow", name=listed["workflow"]["name"])
+        assert kept["changed"] is False
+    recorded = [(who, action) for who, action, _ in history.records]
+    member = people["member"].id
+    for action in (
+        "agent_note",
+        "agent_note_at",
+        "agent_describe",
+        "agent_summary",
+        "agent_workflow",
+    ):
+        assert (member, action) in recorded
+    # Reads are not recorded.
+    assert (member, "agent_show") not in recorded
+    note = next(a for _, action, a in history.records if action == "agent_note")
+    assert note == {
+        "workspace": WS,
+        "project": b.project.id,
+        "task": b.task.id,
+        "session": "ses_build",
+    }
+
+
+def test_an_agent_attaches_files_lists_and_reads_them(h, work, people, board, history):
+    b = board
+    data = b"hello agent"
+    with h.as_(people["member"]):
+        started = call(
+            work,
+            b,
+            "upload_start",
+            files=[
+                {
+                    "name": "notes.txt",
+                    "content_type": "text/plain",
+                    "size": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                }
+            ],
+        )
+        upload = started["upload"]
+        call(
+            work,
+            b,
+            "upload_chunk",
+            upload=upload,
+            file=0,
+            offset=0,
+            data=base64.b64encode(data).decode(),
+        )
+        [attached] = call(work, b, "upload_finish", upload=upload)["files"]
+        [listed] = call(work, b, "files")["files"]
+        assert listed["id"] == attached["id"] and listed["name"] == "notes.txt"
+        chunk = call(work, b, "file", id=listed["id"], offset=0)
+        assert base64.b64decode(chunk["data"]) == data
+    # The attach is recorded, not each staged part of it.
+    assert [a for _, a, _ in history.records if a.startswith("agent_upload")] == [
+        "agent_upload_finish"
+    ]
+
+
+def test_an_agent_adds_a_task_to_its_project(h, work, people, board, history):
+    b = board
+    with h.as_(people["member"]):
+        made = call(work, b, "create_task", title="Clean the CSS")
+        assert made["id"] == b.task.id and made["task"]["title"] == "Clean the CSS"
+    with h.as_(people["admin"]):
+        assert work.get_task(made["task"]["id"]).task.title == "Clean the CSS"
+    assert (people["member"].id, "agent_create_task") in [
+        (w, a) for w, a, _ in history.records
+    ]
+
+
+def test_a_scoping_agent_splits_its_task_and_its_family_notes_each_other(
+    h, work, people, board
+):
+    b = board
+    with h.as_(people["admin"]):
+        scoped = work.create_task(b.project.id, NewTask("Plan it", stage="scoping"))
+    link(work, scoped.id, "ses_scope", "scoping", "scoping")
+    with h.as_(people["member"]):
+        split = call(
+            work,
+            b,
+            "split",
+            session="ses_scope",
+            plan="=== The API\nBuild it.\n=== The page\nShow it.\n",
+        )
+        assert split["id"] == scoped.id and split["kept"] == []
+        family = call(work, b, "family", session="ses_scope")
+        assert family["parent"]["id"] == scoped.id
+        subtasks = [s["id"] for s in family["subtasks"]]
+        assert len(subtasks) == 2
+    with h.as_(people["admin"]):
+        stage = work.get_task(subtasks[0]).task.stage
+    link(work, subtasks[0], "ses_sub", stage, "build")
+    with h.as_(people["member"]):
+        noted = call(
+            work, b, "note_to", session="ses_sub", task=scoped.id, body="Done here."
+        )
+        assert noted == {"id": scoped.id}
+        # A subtask's agent adds a sibling.
+        added = call(work, b, "add_subtask", session="ses_sub", title="The docs")
+        assert added["id"] == scoped.id and added["sibling"] is True
+        family = call(work, b, "family", session="ses_scope")
+        assert added["subtask"]["id"] in [s["id"] for s in family["subtasks"]]
+    # `note_to` is checked on its target: a viewer may not add a note there.
+    with h.as_(people["viewer"]), pytest.raises(PermissionDeniedError):
+        call(work, b, "note_to", session="ses_sub", task=scoped.id, body="Seen.")
+
+
+def test_an_agent_moves_its_task_along_an_edge_of_agents(
+    h, work, people, board, history
+):
+    b = board
+    with h.as_(people["member"]):
+        moved = call(work, b, "move", stage="review")
+        assert moved["stage"] == "review" and moved["moved"] is True
+    assert (people["member"].id, "agent_move") in [
+        (w, a) for w, a, _ in history.records
+    ]
+
+
+def test_a_member_s_agent_approves_its_task_with_no_approve_stage(
+    h, work, people, board
+):
+    """Security approves its task on an edge of agents: a Member holds `MoveTask` and not `ApproveStage`."""
+    b = board
+    with h.as_(people["admin"]):
+        task = work.create_task(b.project.id, NewTask("Check it", stage="security"))
+    link(work, task.id, "ses_sec", "security", "security")
+    with h.as_(people["member"]):
+        with pytest.raises(PermissionDeniedError):
+            work.approve_stage(task.id)
+        approved = call(work, b, "approve", session="ses_sec")
+        assert approved["id"] == task.id
+        assert approved["stage"] == "qa" and approved["moved"] is True
+        assert approved["approval"] is True
+
+
+def test_an_agent_takes_no_gate_of_you(h, work, people, board):
+    b = board
+    with h.as_(people["admin"]):
+        task = work.create_task(b.project.id, NewTask("Try it", stage="qa"))
+    link(work, task.id, "ses_qa", "qa", "qa")
+    with h.as_(people["admin"]):
+        # Even an approver's agent: QA to Done waits for a person.
+        with pytest.raises(WorkInvalid):
+            call(work, b, "move", session="ses_qa", stage="done")
+        assert work.get_task(task.id).task.stage == "qa"
+
+
+def test_an_agent_reads_a_task_of_its_project_and_no_other(h, work, people, board):
+    b = board
+    with h.as_(people["admin"]):
+        sibling = work.create_task(b.project.id, NewTask("Next", stage="ready"))
+    with h.as_(people["member"]):
+        assert call(work, b, "show", id=sibling.id)["id"] == sibling.id
+        with pytest.raises(WorkInvalid, match="isn't a task of this project"):
+            call(work, b, "show", id=b.elsewhere.id)
+        with pytest.raises(WorkInvalid, match="isn't a task of this project"):
+            call(work, b, "show", id=99999)
+
+
+def test_a_session_with_no_linked_task_or_in_another_project_gets_nothing(
+    h, work, people, board
+):
+    b = board
+    with h.as_(people["member"]):
+        with pytest.raises(WorkNotFound, match=NO_LINKED_TASK):
+            call(work, b, "show", session="ses_nobody")
+        # The container of another project: the session's task is not there.
+        with pytest.raises(WorkNotFound, match=NO_LINKED_TASK):
+            call(work, b, "show", container=b.other_container)
+        workspace = h.iam.container("nexus", "workspace", WS)
+        for container in (
+            workspace,
+            "not a container",
+            f"{workspace}/work:project/99999",
+        ):
+            with pytest.raises(WorkNotFound, match=NO_LINKED_TASK):
+                call(work, b, "note", container=container, body="Hi")
+
+
+def test_an_owner_without_the_action_or_the_work_feature_is_refused(
+    h, work, people, board
+):
+    b = board
+    with h.as_(people["viewer"]):
+        assert call(work, b, "show")["id"] == b.task.id
+        for op, args in (
+            ("note", {"body": "Seen."}),
+            ("summary", {"text": "x"}),
+            ("describe", {"description": "x"}),
+            ("move", {"stage": "review"}),
+            ("create_task", {"title": "More"}),
+            ("upload_start", {"files": []}),
+        ):
+            with pytest.raises(PermissionDeniedError):
+                call(work, b, op, **args)
+    with (
+        h.as_(people["no_work"]),
+        pytest.raises(PermissionDeniedError, match="may not use Work"),
+    ):
+        call(work, b, "show")
+    with h.as_(people["admin"]):
+        assert work.get_task(b.task.id).task.stage == "in_progress"
+
+
+@pytest.mark.parametrize("op", ["land", "secrets", "secret_values", "nothing"])
+def test_landing_the_secrets_and_unknown_operations_are_refused(
+    h, work, people, board, op
+):
+    with h.as_(people["admin"]), pytest.raises(WorkInvalid):
+        call(work, board, op)
