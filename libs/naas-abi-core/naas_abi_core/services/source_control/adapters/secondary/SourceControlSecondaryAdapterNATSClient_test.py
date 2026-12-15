@@ -10,13 +10,18 @@ from naas_abi_core import logger
 from naas_abi_core.engine.nats_auth import StaticTokenSource
 from naas_abi_core.engine.nats_test_tokens import OTHER_TOKENS, TEST_TOKENS
 from naas_abi_core.proto.common.v1 import common_pb2
+from naas_abi_core.proto.source_control.v1 import source_control_pb2
 from naas_abi_core.services.source_control.adapters.primary.source_control__primary_adapter__NATS import (
     SourceControlPrimaryAdapterNATS,
+)
+from naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter import (
+    MERGE_CHECKING_WAITS,
 )
 from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
     InMemoryAdapter,
 )
 from naas_abi_core.services.source_control.adapters.secondary.SourceControlSecondaryAdapterNATSClient import (
+    MERGE_TIMEOUT_SECONDS,
     SourceControlSecondaryAdapterNATSClient,
     _raise_for_error,
 )
@@ -95,6 +100,35 @@ def test_raise_for_error_maps_proposal_not_found():
 def test_raise_for_error_maps_branch_name_conflict():
     with pytest.raises(BranchNameConflictError):
         _raise_for_error(common_pb2.CallError(code="BRANCH_NAME_CONFLICT", message="x"))
+
+
+@pytest.mark.parametrize("default", [10.0, 60.0])
+def test_merge_has_a_deadline_for_the_forge_waits(monkeypatch, default):
+    # The Forgejo adapter waits while Forgejo checks the pull request, then
+    # reads its trees: a merge gets MERGE_TIMEOUT_SECONDS, or the client's
+    # own deadline when it is longer. The other calls keep the default.
+    client = SourceControlSecondaryAdapterNATSClient(
+        "nats://127.0.0.1:4222", TEST_TOKENS.source("api"), timeout_seconds=default
+    )
+    seen: list[tuple[str, float | None, int]] = []
+
+    def call(subject, request, response_cls, **kwargs):
+        seen.append(
+            (subject, kwargs.get("timeout_seconds"), request.context.timeout_ms)
+        )
+        if response_cls is source_control_pb2.MergeResponse:
+            return response_cls(
+                merge_result=source_control_pb2.MergeResult(merged=True)
+            )
+        return response_cls(proposal=source_control_pb2.Proposal(number=1))
+
+    monkeypatch.setattr(client, "_call", call)
+    assert client.merge(repo_id="alice/proj", number=1, head_sha="h").merged
+    client.get_proposal(repo_id="alice/proj", number=1)
+    deadline = max(default, MERGE_TIMEOUT_SECONDS)
+    assert MERGE_TIMEOUT_SECONDS > sum(MERGE_CHECKING_WAITS) + 10
+    assert seen[0][1:] == (deadline, int(deadline * 1000))
+    assert seen[1][1:] == (None, int(default * 1000))
 
 
 def test_raise_for_error_maps_merge_conflict():
@@ -261,7 +295,9 @@ def nats_url():
         # pattern in NATSJetStreamAdapter_test.py / ObjectStorageSecondaryAdapterNATSClient_test.py.
         from testcontainers.core.container import DockerContainer
 
-        with DockerContainer("nats:2.14.7-alpine").with_exposed_ports(4222) as container:
+        with DockerContainer("nats:2.14.7-alpine").with_exposed_ports(
+            4222
+        ) as container:
             host = container.get_container_host_ip()
             port = container.get_exposed_port(4222)
             url = f"nats://{host}:{port}"

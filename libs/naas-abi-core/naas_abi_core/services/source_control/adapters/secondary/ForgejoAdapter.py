@@ -90,12 +90,14 @@ MAX_DIFF_BLOB = 1024 * 1024
 BINARY_PROBE = 8000
 # While Forgejo checks a pull request (just after a push, a new target or a
 # refused merge), a merge answers 405 "Please try again later". ``merge`` then
-# waits and sends it again, after each of these waits (seconds), before it
-# raises ``MergeBlockedError``. Forgejo 9 and 11 give the same answer for a
-# pull request that conflicts: that merge waits for nothing (7.5 s), then is
-# ``MergeBlockedError``, not ``MergeConflictError``.
+# waits and sends it again, after each of these waits (seconds). Forgejo 9 and
+# 11 give the same answer for a pull request that conflicts, and no field of
+# the pull request tells the two apart: after the last wait, ``merge`` reads
+# the pull request and its trees to tell a conflict (``_still_refused``).
 MERGE_CHECKING_WAITS = (0.5, 1.0, 2.0, 4.0)
 _MERGE_CHECKING = "try again later"
+# A merge conflict's message names at most this many of its paths.
+_CONFLICT_PATHS_SHOWN = 5
 _UPSERT_RETRY_MARKERS = (
     "pushrejected",
     "cannot lock ref",
@@ -1308,14 +1310,82 @@ class ForgejoAdapter(ISourceControlAdapter):
                 # Only the answer of a pull request that Forgejo still checks
                 # (or that conflicts): nothing merged, and the same merge can go
                 # through in a moment.
-                if wait is None or _MERGE_CHECKING not in str(exc).lower():
+                if _MERGE_CHECKING not in str(exc).lower():
                     raise
+                if wait is None:
+                    raise self._still_refused(repo_id, number, head_sha, exc) from None
                 time.sleep(wait)
         if isinstance(result, dict) and result.get("sha"):
             return MergeResult(
                 merged=True, sha=result.get("sha"), message=result.get("message")
             )
         return MergeResult(merged=True, sha=None, message=None)
+
+    def _still_refused(
+        self,
+        repo_id: str,
+        number: int,
+        head_sha: str | None,
+        refused: MergeBlockedError,
+    ) -> SourceControlError:
+        """The error of a merge that Forgejo still answers "Please try again
+        later" after every wait: a conflict, or a check that takes longer.
+
+        Forgejo 9 and 11 give the same 405 for both, and the pull request
+        tells only ``mergeable: false`` (``conflicted_files`` is null). So it
+        reads the pull request, then compares the trees of its merge base with
+        the base's and with the head's, as ``get_diff`` does. A path that both
+        sides changed, each in its own way, is ``MergeConflictError``. When git
+        merges such a path cleanly, Forgejo's check finds the pull request
+        mergeable, and the merge goes through during the waits (live: in 0.7
+        to 2.5 s). So only a check that takes more than all the waits can make
+        a false conflict. No such path, a pull request that is mergeable, or a
+        read that fails: the refusal stays ``MergeBlockedError``. A head that
+        is not ``head_sha`` any more is ``ProposalHeadChangedError``, as
+        Forgejo says once its check ends.
+        """
+        try:
+            pull = self._request("GET", self._repo(repo_id, f"/pulls/{int(number)}"))
+            if not isinstance(pull, dict):
+                return refused
+            head = str((pull.get("head") or {}).get("sha") or "")
+            if head_sha is not None and head and head != head_sha:
+                return ProposalHeadChangedError("head out of date", status=409)
+            base = str((pull.get("base") or {}).get("sha") or "")
+            start = str(pull.get("merge_base") or "")
+            if pull.get("mergeable") or not (head and base and start):
+                return refused
+            paths = self._changed_on_both_sides(repo_id, start, base, head)
+        except SourceControlError:
+            return refused
+        if not paths:
+            return refused
+        shown = ", ".join(paths[:_CONFLICT_PATHS_SHOWN])
+        more = len(paths) - _CONFLICT_PATHS_SHOWN
+        if more > 0:
+            shown += f" and {more} more"
+        return MergeConflictError(
+            f"merge conflict: changed on both sides: {shown}", status=refused.status
+        )
+
+    def _changed_on_both_sides(
+        self, repo_id: str, start: str, base: str, head: str
+    ) -> list[str]:
+        """The paths that ``base`` and ``head`` both changed since ``start``,
+        each to its own entry (a change made the same way on both sides
+        merges). At most ``MAX_DIFF_FILES`` paths on each side are read."""
+        on_base: list[tuple[str, dict | None, dict | None]] = []
+        on_head: list[tuple[str, dict | None, dict | None]] = []
+        self._tree_changes(repo_id, start, base, "", on_base)
+        self._tree_changes(repo_id, start, head, "", on_head)
+        base_entries = {path: new for path, _old, new in on_base}
+        return sorted(
+            {
+                path
+                for path, _old, new in on_head
+                if path in base_entries and not _same_entry(base_entries[path], new)
+            }
+        )
 
     def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
         return self.mint_revocable_git_token(
@@ -1577,6 +1647,13 @@ def _split_unified_diff(text: str) -> dict[str, str]:
         patches[m.group(1).strip()] = patch
         patches[m.group(2).strip()] = patch
     return patches
+
+
+def _same_entry(a: dict | None, b: dict | None) -> bool:
+    """Two tree entries with the same blob and mode (or both None: removed)."""
+    if a is None or b is None:
+        return a is b
+    return a.get("sha") == b.get("sha") and a.get("mode") == b.get("mode")
 
 
 def _renamable(entry: dict) -> bool:

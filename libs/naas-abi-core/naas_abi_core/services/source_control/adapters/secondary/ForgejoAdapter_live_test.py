@@ -14,9 +14,18 @@ and ``diff-task/…``), commits on the task branch, then moves the base branch
 on, and checks ``get_diff`` against git's ``base...task``. It deletes both
 branches at the end.
 
+The merge conflict makes a target branch (``conflict-base/…``) and two
+branches from it: one changes a file's line that the target branch also
+changes (a conflict), the other a line of the same file far from it (git
+merges it). Each merge is sent at once, while Forgejo checks the new pull
+request: the other one merges after its wait, then the conflict is
+``MergeConflictError``. It closes the conflicting pull request and deletes the
+branches at the end.
+
 On Forgejo 9.0.3 and 11.0.16, with a token of a user who is not an
-administrator, both pass: the landing scenario (all its steps) and the branch
-diff. The repository token step is skipped: Forgejo has no repository token.
+administrator, all pass: the landing scenario (all its steps), the branch
+diff and the merge conflict. The repository token step is skipped: Forgejo
+has no repository token.
 """
 
 from __future__ import annotations
@@ -30,7 +39,10 @@ from naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter imp
     ForgejoAdapter,
 )
 from naas_abi_core.services.source_control.SourceControlPorts import (
+    PROPOSAL_CLOSED,
+    PROPOSAL_MERGED,
     FileWrite,
+    MergeConflictError,
     ValidationError,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
@@ -147,5 +159,100 @@ def test_live_branch_diff() -> None:
             adapter.get_diff(repo_id=repo, base=base, head=f"{task}/gone")
     finally:
         for name in (task, base):
+            with contextlib.suppress(Exception):
+                adapter.delete_branch(repo_id=repo, name=name)
+
+
+def test_live_merge_conflict() -> None:
+    adapter = _adapter()
+    repo = _live()[2]
+    run = uuid.uuid4().hex[:12]
+    base, clash, clean = (
+        f"conflict-base/{run}",
+        f"conflict-task/{run}",
+        f"conflict-clean/{run}",
+    )
+    path = f"conflict-{run}/lines.txt"
+    lines = [f"line {i}\n" for i in range(40)]
+
+    def write(branch: str, line: int, text: str) -> None:
+        now = adapter.get_file(repo_id=repo, path=path, ref=branch).text or ""
+        changed = now.splitlines(keepends=True)
+        changed[line] = text
+        adapter.upsert_files(
+            repo_id=repo,
+            files=[FileWrite(path, "".join(changed))],
+            message=f"line {line}",
+            branch=branch,
+        )
+
+    default = next(
+        b.name
+        for b in adapter.list_branches(repo_id=repo)
+        if b.name in ("main", "master")
+    )
+    numbers: list[int] = []
+    try:
+        adapter.create_branch(repo_id=repo, name=base, from_ref=default)
+        adapter.upsert_files(
+            repo_id=repo,
+            files=[FileWrite(path, "".join(lines))],
+            message="start",
+            branch=base,
+        )
+        adapter.create_branch(repo_id=repo, name=clash, from_ref=base)
+        adapter.create_branch(repo_id=repo, name=clean, from_ref=base)
+        write(clash, 3, "task side\n")
+        write(clean, 35, "far from the base's change\n")
+        write(base, 3, "base side\n")
+
+        # Both sides changed the file, but git merges it: the merge, sent
+        # while Forgejo checks the new pull request, merges after its wait.
+        mergeable = adapter.create_proposal(
+            repo_id=repo,
+            title="clean",
+            body="",
+            source_branch=clean,
+            target_branch=base,
+        )
+        numbers.append(mergeable.number)
+        result = adapter.merge(
+            repo_id=repo, number=mergeable.number, head_sha=mergeable.head_sha
+        )
+        assert result.merged
+        got = adapter.get_proposal(repo_id=repo, number=mergeable.number)
+        assert got.state == PROPOSAL_MERGED
+        merged = adapter.get_file(repo_id=repo, path=path, ref=base).text or ""
+        assert "base side" in merged
+        assert "far from the base's change" in merged
+
+        # The same line changed on both sides: a conflict, after the waits.
+        conflicting = adapter.create_proposal(
+            repo_id=repo,
+            title="conflict",
+            body="",
+            source_branch=clash,
+            target_branch=base,
+        )
+        numbers.append(conflicting.number)
+        with pytest.raises(MergeConflictError, match=path):
+            adapter.merge(
+                repo_id=repo,
+                number=conflicting.number,
+                head_sha=conflicting.head_sha,
+            )
+        still = adapter.get_proposal(repo_id=repo, number=conflicting.number)
+        assert still.state != PROPOSAL_MERGED
+    finally:
+        for number in numbers:
+            with contextlib.suppress(Exception):
+                if (
+                    adapter.get_proposal(repo_id=repo, number=number).state
+                    != PROPOSAL_MERGED
+                ):
+                    adapter.update_proposal(
+                        repo_id=repo, number=number, state=PROPOSAL_CLOSED
+                    )
+        for name in (clash, clean, base):
             with contextlib.suppress(Exception):
                 adapter.delete_branch(repo_id=repo, name=name)

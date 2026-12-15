@@ -367,7 +367,8 @@ adapter test class runs (subclass `GenericSourceControlSecondaryAdapterTest`):
   GitHub runs it live in `GitHubAdapter_live_test.py` (see "GitHub adapter").
   GitLab can run it live in `GitLabAdapter_live_test.py`, but that run has not
   been done yet (see "GitLab adapter"). Forgejo runs it live in
-  `ForgejoAdapter_live_test.py` (with a branch diff, see "Forgejo diff"). It
+  `ForgejoAdapter_live_test.py` (with a branch diff, see "Forgejo diff", and
+  a merge conflict, `test_live_merge_conflict`). It
   passes on Forgejo 9.0.3 and 11.0.16 with the token of a user who is not an
   administrator (the repository token step is skipped). See "Forgejo answers
   of the landing scenario".
@@ -390,13 +391,39 @@ the port's contract (checked live on both versions):
 - **A merge while Forgejo checks the pull request.** Just after a push, a new
   target or a refused merge, Forgejo answers the merge with 405 `Please try
   again later`, and nothing merges. `merge` waits and sends the same merge
-  again (pinned to the same head) after 0.5, 1, 2 and 4 seconds
-  (`MERGE_CHECKING_WAITS`), then raises `MergeBlockedError`. Any other 405 is
-  `MergeBlockedError` at once. Live, the merge after a refused merge went
-  through at its third try. Forgejo gives the same 405 for a pull request that
-  conflicts (its API has no field that tells the two apart): such a merge
-  waits 7.5 seconds for nothing, then is `MergeBlockedError`, not
-  `MergeConflictError`.
+  again (with `head_sha`: pinned to the same head) after 0.5, 1, 2 and 4
+  seconds (`MERGE_CHECKING_WAITS`). Any other 405 is `MergeBlockedError` at
+  once. Live, the merge after a refused merge went through at its third try,
+  and the merge of a new pull request in 0.7 to 2.5 seconds.
+- **A merge conflict.** Forgejo gives the same 405 `Please try again later`
+  for a pull request that conflicts, and `GET /pulls/{n}` tells the two apart
+  with no field: `mergeable` is false in both, `conflicted_files` is null, and
+  an administrator sees the same. So, when the last try is still refused,
+  `merge` reads the pull request (`_still_refused`):
+  - its head is not `head_sha` any more: `ProposalHeadChangedError` (Forgejo
+    gives its 409 once its check ends);
+  - `mergeable` is true, or it has no `merge_base`, base `sha` or head `sha`:
+    `MergeBlockedError`;
+  - else it compares the trees of the merge base with the base's and with the
+    head's (`/git/trees`, as `get_diff`; at most `MAX_DIFF_FILES` paths a
+    side). A path that both sides changed, each to its own blob or mode (a
+    change on one side and a removal on the other included), is
+    `MergeConflictError` ("changed on both sides: …", five paths at most). No
+    such path, or a read that fails: `MergeBlockedError`.
+
+  A path that both sides changed and that git merges cleanly does not stay
+  refused: Forgejo's check finds the pull request mergeable, and it merges
+  during the waits (live on 9 and 11). Only a Forgejo that checks for longer
+  than all the waits can give a false conflict (the work service then sends
+  the task back to its builder, who rebases). A conflict's merge takes about 8 seconds (live:
+  7.5 s of waits, then the reads).
+- **The deadline of a merge over NATS.** `SourceControlSecondaryAdapterNATSClient`
+  gives `merge` a deadline of `MERGE_TIMEOUT_SECONDS` (30 s), or the client's
+  own `timeout_seconds` when it is longer; the other calls keep the client's
+  (10 s by default). With 10 s, a merge that goes through at its last try or a
+  conflict's reads can pass the deadline while the forge merged: the caller
+  then gets no answer, and a retry finds the pull request merged. A Forgejo
+  adapter behind NATS needs a deadline above the waits (7.5 s) plus its reads.
 - **The delete of a missing branch** is a 500 with an empty message (Forgejo's
   log: `DeleteBranch: object does not exist`), not a 404. On a 500,
   `delete_branch` reads the branch (`GET /branches/{name}`): its 404 is
