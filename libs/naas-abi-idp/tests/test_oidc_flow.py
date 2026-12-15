@@ -491,21 +491,23 @@ def test_password_sign_in_is_not_offered_by_default(client, service):
     assert client.get(f"{ROOT}/login/password").status_code == 404
 
 
-def test_logout_ends_the_session_and_redirects_only_to_the_clients_origin(
+def test_logout_ends_the_session_and_redirects_to_a_registered_logout_uri(
     client, service, mailer, alice
 ):
+    from conftest import LOGIN
+
     pkce, query = signed_in(client, mailer)
     body = exchange(client, pkce, query).json()
-    target = "http://localhost:9879/after"
     out = client.get(
         f"{ROOT}/logout",
         params={
             "id_token_hint": body["id_token"],
-            "post_logout_redirect_uri": target,
+            "post_logout_redirect_uri": LOGIN,
             "state": "s",
         },
     )
-    assert out.status_code == 302 and out.headers["location"].startswith(target)
+    # The web login page: another origin than the sign-in callback (REDIRECT).
+    assert out.status_code == 302 and out.headers["location"] == f"{LOGIN}?state=s"
     assert start(client, authorize_params(Pkce())).status_code == 200  # no session left
     away = client.get(
         f"{ROOT}/logout",
@@ -514,9 +516,9 @@ def test_logout_ends_the_session_and_redirects_only_to_the_clients_origin(
             "post_logout_redirect_uri": "https://evil.example/",
         },
     )
-    assert away.status_code == 200
-    no_hint = client.get(f"{ROOT}/logout", params={"post_logout_redirect_uri": target})
-    assert no_hint.status_code == 200
+    assert away.status_code == 200 and "evil.example" not in away.text
+    no_hint = client.get(f"{ROOT}/logout", params={"post_logout_redirect_uri": LOGIN})
+    assert no_hint.status_code == 200 and "Signed out" in no_hint.text
 
 
 def test_the_id_token_header_names_its_key(client, service, mailer, alice):

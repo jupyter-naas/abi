@@ -120,6 +120,23 @@ A sign-in challenge, a refresh token, a counter: one document each, changed with
   admin API; the secret is shown once, kept hashed).
 - Discovery (`/.well-known/openid-configuration`), JWKS (`/jwks.json`, the
   active key and the retired ones kept 24 h). **No introspection.**
+- **`/logout`** (OIDC RP-Initiated Logout 1.0) ends the provider session and
+  clears its cookie. It answers 302 to `post_logout_redirect_uri` (with `state`)
+  only when `id_token_hint` is an ID token this provider signed for its issuer
+  (an expired one too), its `aud` names an enabled client, a `client_id`, when
+  sent, is that client, and the URI is an **exact** entry of the client's
+  `post_logout_redirect_uris`; a repeated parameter redirects nowhere. Else it
+  shows the "Signed out" page. That page links to the first entry of the hinted
+  client's list, when that client is enabled (the `aud` is read without the
+  signature when the key is gone, only to choose the client); never to a value
+  of the request. There is no
+  origin rule: the web app's login page is on another origin than the API's
+  sign-in callback, and a sign-in redirect URI must not become a sign-out
+  target, nor the reverse.
+- A client document stores `post_logout_redirect_uris` only when the list is
+  not empty (`Client.to_doc`). An IdP older than the field fails to read a
+  client that has it (`from_doc` is `cls(**data)`): before a downgrade, remove
+  the field from those clients. Clients without a list need nothing.
 - The provider's own session (`abi_idp_session`, 8 h) signs a user in again
   without a code; `prompt=login` and `max_age` force it. So does a `login_hint`
   that is not the session user's address: the browser is never signed in as
@@ -151,7 +168,8 @@ The admin API (JSON): `GET/POST /users`, `GET /users/{id}`, `GET /users/by-email
 tokens are revoked first; the address is free again), `POST /users/{id}/disable|enable`
 (disabling ends their sessions and refresh tokens too), `GET/POST /groups`,
 `DELETE /groups/{id}`, `PUT/DELETE /groups/{group}/members/{user_id}`,
-`GET/POST /clients`, `POST /clients/{id}/disable|enable`, `POST /keys/rotate`.
+`GET/POST /clients` (`post_logout_redirect_uris` is set on create only),
+`POST /clients/{id}/disable|enable`, `POST /keys/rotate`.
 Errors are `{"error": <code>, "message": ...}` (400, 404, 409). `OpenApp` is a
 read-level action, which a service account holds once it holds a workspace role
 (`builtin.platform.viewer`), so discovery's answer is not enough: the app host hands
@@ -231,6 +249,7 @@ IAM suspension.
 |---|---|
 | `ABI_IDP_ISSUER` | the public issuer URL, `https://<host>/idp` (required; http on localhost only) |
 | `ABI_IDP_CLIENT_ID`, `ABI_IDP_CLIENT_SECRET`, `ABI_IDP_REDIRECT_URIS` | the client ABI signs in as; seeded at start, the secret hashed |
+| `ABI_IDP_POST_LOGOUT_REDIRECT_URIS` | that client's `post_logout_redirect_uris` (comma-separated): where `/logout` may send the browser, exact strings. For Nexus: its `frontend_url` without a trailing slash, plus `/auth/login`. The `abi dev`, `abi deploy local` and `abi deploy dokploy` stacks set it from the scaffold's `frontend_url`: a project that changes `frontend_url` (another host, a path prefix) or sets `nexus_config.frontend_url` in its dev `config.yaml` sets this value itself. Unset: sign-out ends on the "Signed out" page. https (http on localhost only), no fragment; a bad value stops the start. `ABI_IDP_CONFIG` sets the field on any client |
 | `ABI_IDP_SIGNUP`, `ABI_IDP_PASSWORD_LOGIN` | `1` to enable |
 | `ABI_IDP_FROM_EMAIL`, `ABI_IDP_FROM_NAME`, `ABI_IDP_APP_NAME` | the sender and the name on the page. No `ABI_IDP_FROM_EMAIL` (the default): the engine's email adapter sends from its own configured sender (Outlook's `user`, the `from_email` of SMTP / SES / SendGrid), the mailbox the deployment already set up. A refused mail is logged with the provider's answer (`EMAIL_DELIVERY_FAILED`) and its code dropped |
 | `ABI_IDP_MAILBOX_URL` | a local stack's catch-all mailbox (Mailpit: `http://localhost:8025`); the code page links to it. http(s) only. Leave unset in production |
