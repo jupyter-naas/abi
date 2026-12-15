@@ -380,6 +380,22 @@ def test_offered_keeps_the_features_the_flags_do_not_turn_off():
     assert perf.offered(features[1:3], flags) == features[1:3]
 
 
+def test_offered_leaves_out_the_calls_of_a_feature_turned_off():
+    search = perf.Feature(
+        "search",
+        1,
+        list=[perf.Call("search.topics", "/api/search/topics")],
+        search=[
+            perf.Call("search.files", "/api/files/?search={q}", feature="files"),
+            perf.Call("search.slides", "/api/slides/projects", feature="slides"),
+        ],
+    )
+    (kept,) = perf.offered([search], {"slides": False, "files": True})
+    assert [c.name for c in kept.search] == ["search.files"]
+    assert [c.name for c in kept.list] == ["search.topics"]
+    assert [c.name for c in search.search] == ["search.files", "search.slides"]
+
+
 def test_feature_flags_are_the_named_workspaces():
     payload = [
         {"id": "ws-1", "feature_flags": {"skills": False}},
