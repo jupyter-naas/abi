@@ -1,7 +1,7 @@
 /**
  * The Ontology page, Datasets-style (#1719): the workspace's ontologies as a database
  * (Gallery grouped by module, Table, List), and one ontology's detail page with its KPIs
- * and the tabs Types · Network · Details. The Types tab lists the ontology's terms as a
+ * and the tabs Types · Details. The Types tab lists the ontology's terms as a
  * database too; the sidebar's type picker decides which type, and the type decides the
  * columns. Pure helpers: the components read and route through them.
  */
@@ -357,26 +357,23 @@ export function ontologyMetadataCoverage(figures: OntologyKindFigure[]): Ontolog
   }));
 }
 
-export type OntologyTab = 'overview' | 'hierarchy' | 'types' | 'network' | 'details';
+export type OntologyTab = 'overview' | 'types' | 'details';
 
 /**
- * The open ontology's tab: Overview by default; Network; Details (the ontology's own
- * facts); Types when the route asks for the type list. A term is a different page
- * (`view=term`), not a tab of this one.
+ * The open ontology's tab: Overview by default; Details (the ontology's own facts);
+ * Types when the route asks for the type list, including `view=network` (the BFO 7
+ * Buckets view of that list). A term is a different page (`view=term`), not a tab.
  */
 export function ontologyDetailTab(query: string): OntologyTab {
   const params = new URLSearchParams(query);
   const view = params.get('view') || 'overview';
-  if (view === 'network') return 'network';
   if (view === 'details') return 'details';
-  if (view === 'hierarchy') return 'hierarchy';
-  if (view === 'types' || kindForView(view)) return 'types';
+  if (view === 'types' || view === 'network' || kindForView(view)) return 'types';
   return 'overview';
 }
 
 /** A tab of the open ontology: the ontology stays open, and the sidebar's filters too. */
 export function ontologyTabRoute(query: string, tab: OntologyTab): URLSearchParams {
-  if (tab === 'network') return viewRoute(query, 'network');
   const params = new URLSearchParams(query);
   if (tab === 'details') {
     params.delete('term');
@@ -385,21 +382,19 @@ export function ontologyTabRoute(query: string, tab: OntologyTab): URLSearchPara
     params.set('view', 'details');
     return params;
   }
-  const view: Record<'overview' | 'hierarchy' | 'types', string> = { overview: 'overview', hierarchy: 'hierarchy', types: 'types' };
-  params.set('view', view[tab as keyof typeof view] ?? 'overview');
+  params.set('view', tab);
   params.delete('term');
   params.delete('termType');
   return params;
 }
 
-const TERM_RETURN_VIEWS = ['overview', 'hierarchy', 'types', 'network', 'details'] as const;
+const TERM_RETURN_VIEWS = ['overview', 'types', 'network', 'details'] as const;
 export type TermReturnView = (typeof TERM_RETURN_VIEWS)[number];
 
 export const TERM_RETURN_LABELS: Record<TermReturnView, string> = {
   overview: 'Overview',
-  hierarchy: 'Hierarchy',
   types: 'Types',
-  network: 'Network',
+  network: 'BFO 7 Buckets',
   details: 'Details',
 };
 
@@ -436,6 +431,7 @@ export function termPageReturnRoute(current: string): URLSearchParams {
   params.delete('termType');
   params.delete('from');
   if (!params.get('dashboardFile')) return dashboardRoute(params.toString());
+  if (from === 'network') return viewRoute(params.toString(), 'network');
   return ontologyTabRoute(params.toString(), from);
 }
 
@@ -534,7 +530,7 @@ export function termRecords(
 export type TermKey =
   | 'name' | 'type' | 'definition' | 'iri' | 'subClassOf' | 'instanceOf' | 'bucket'
   | 'domain' | 'range' | 'inverse' | 'examples' | 'property' | 'constraint' | 'target';
-export type TermViewType = 'gallery' | 'table' | 'list';
+export type TermViewType = 'gallery' | 'table' | 'list' | 'network';
 
 const TERM_PROPERTIES: PropertyDef<TermRecord, TermKey>[] = [
   { key: 'name', label: 'Name', type: 'title', values: (r) => [r.name] },
@@ -566,7 +562,17 @@ export const TERM_COLUMNS: Record<TermsKind, TermKey[]> = {
   restriction: ['property', 'constraint', 'target'],
 };
 
-const TERM_VIEW_TYPE_LABELS: Record<TermViewType, string> = { gallery: 'Gallery', table: 'Table', list: 'List' };
+const TERM_VIEW_TYPE_LABELS: Record<TermViewType, string> = { gallery: 'Gallery', table: 'Table', list: 'List', network: 'Network' };
+
+/** A set saved before BFO 7 Buckets was a view (version 1) gains one, once. */
+function upgradeTermViews(
+  views: ViewConfig<TermKey, TermViewType>[],
+  from: number,
+  options: DatabaseViewsOptions<TermKey, TermViewType>,
+): (ViewConfig<TermKey, TermViewType> | Omit<ViewConfig<TermKey, TermViewType>, 'id'>)[] {
+  if (from >= 2 || views.some((view) => view.type === 'network')) return views;
+  return [...views, options.createView('network', 'BFO 7 Buckets')];
+}
 
 const TERM_VIEWS = new Map<TermsKind, DatabaseViewsOptions<TermKey, TermViewType>>();
 
@@ -576,12 +582,20 @@ export function termViewsFor(kind: TermsKind): DatabaseViewsOptions<TermKey, Ter
   if (cached) return cached;
   const options: DatabaseViewsOptions<TermKey, TermViewType> = {
     storagePrefix: `nexus.ontology.terms.${kind}.views.v1`,
+    version: 2,
+    upgrade: (views, from) => upgradeTermViews(views, from, options),
     viewTypeLabels: TERM_VIEW_TYPE_LABELS,
     propertyKeys: TERM_PROPERTIES.map((p) => p.key),
     titleKey: 'name',
-    // The Gallery keeps the type tiles: their kind shows on each.
-    createView: (type, name) => ({ name, type, visible: type === 'gallery' ? [] : [...TERM_COLUMNS[kind]], filters: [], sort: null, groupBy: null }),
-    defaultViews: () => [options.createView('gallery', 'Gallery'), options.createView('table', 'Table')],
+    // The Gallery keeps the type tiles: their kind shows on each. Network draws the classes.
+    createView: (type, name) => ({
+      name, type, visible: type === 'gallery' || type === 'network' ? [] : [...TERM_COLUMNS[kind]], filters: [], sort: null, groupBy: null,
+    }),
+    defaultViews: () => [
+      options.createView('gallery', 'Gallery'),
+      options.createView('table', 'Table'),
+      options.createView('network', 'BFO 7 Buckets'),
+    ],
   };
   TERM_VIEWS.set(kind, options);
   return options;

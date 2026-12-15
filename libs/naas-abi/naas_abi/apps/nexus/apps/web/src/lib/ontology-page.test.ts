@@ -219,9 +219,9 @@ describe('the ontology detail', () => {
   it('reads its tab off the route: Overview, Types, Network or Details', () => {
     const base = `browser=dictionary&dashboardFile=${encodeURIComponent(people.path)}`;
     expect(ontologyDetailTab(`${base}&view=overview`)).toBe('overview');
-    expect(ontologyDetailTab(`${base}&view=hierarchy`)).toBe('hierarchy');
+    expect(ontologyDetailTab(`${base}&view=hierarchy`)).toBe('overview');
     expect(ontologyDetailTab(`${base}&view=types`)).toBe('types');
-    expect(ontologyDetailTab(`${base}&view=network`)).toBe('network');
+    expect(ontologyDetailTab(`${base}&view=network`)).toBe('types');
     expect(ontologyDetailTab(`${base}&view=classes&term=x&termType=entity`)).toBe('types');
     expect(ontologyDetailTab(`${base}&view=term&term=x&termType=entity`)).toBe('overview');
     expect(ontologyDetailTab(`${base}&view=details`)).toBe('details');
@@ -231,9 +231,6 @@ describe('the ontology detail', () => {
 
   it('opens a tab and keeps the open ontology', () => {
     const base = `browser=dictionary&dashboardFile=${encodeURIComponent(people.path)}&view=overview&termFilter=entity`;
-    const network = ontologyTabRoute(base, 'network');
-    expect(network.get('view')).toBe('network');
-    expect(network.get('dashboardFile')).toBe(people.path);
     const details = ontologyTabRoute(`${base}&term=${encodeURIComponent(person.id)}&termType=entity&view=term`, 'details');
     expect(details.get('view')).toBe('details');
     expect(details.has('term')).toBe(false);
@@ -249,7 +246,6 @@ describe('the ontology detail', () => {
     expect(types.get('dashboardFile')).toBe(people.path);
     expect(types.getAll('termFilter')).toEqual(['entity']);
     expect(ontologyTabRoute(base, 'overview').get('view')).toBe('overview');
-    expect(ontologyTabRoute(base, 'hierarchy').get('view')).toBe('hierarchy');
   });
 
   it('View › Dashboard opens the Overview of the open ontology, else the ontologies', () => {
@@ -268,16 +264,16 @@ describe('the ontology detail', () => {
   });
 
   it('opens a term on its own URL and returns to the ontology tab it left', () => {
-    const open = `browser=dictionary&dashboardFile=${encodeURIComponent(people.path)}&view=hierarchy`;
+    const open = `browser=dictionary&dashboardFile=${encodeURIComponent(people.path)}&view=network`;
     const page = termPageRoute(open, person);
     expect(page.get('view')).toBe('term');
     expect(page.get('term')).toBe(person.id);
     expect(page.get('termType')).toBe('entity');
-    expect(page.get('from')).toBe('hierarchy');
+    expect(page.get('from')).toBe('network');
     expect(page.get('dashboardFile')).toBe(people.path);
-    expect(termPageReturnLabel(page.toString())).toBe('Hierarchy');
+    expect(termPageReturnLabel(page.toString())).toBe('BFO 7 Buckets');
     const back = termPageReturnRoute(page.toString());
-    expect(back.get('view')).toBe('hierarchy');
+    expect(back.get('view')).toBe('network');
     expect(back.has('term')).toBe(false);
     expect(back.has('from')).toBe(false);
     const direct = termPageRoute('browser=dictionary&view=overview', person);
@@ -325,7 +321,11 @@ describe('the terms by type', () => {
   it('saves each type\'s views apart, and gives the same options for a type every time', () => {
     expect(termViewsFor('entity').storagePrefix).not.toBe(termViewsFor('relationship').storagePrefix);
     expect(termViewsFor('entity')).toBe(termViewsFor('entity'));
-    expect(termViewsFor('entity').defaultViews().map((v) => v.type)).toEqual(['gallery', 'table']);
+    expect(termViewsFor('entity').defaultViews().map((v) => [v.type, v.name])).toEqual([
+      ['gallery', 'Gallery'],
+      ['table', 'Table'],
+      ['network', 'BFO 7 Buckets'],
+    ]);
   });
 
   it('searches and sorts the terms', () => {

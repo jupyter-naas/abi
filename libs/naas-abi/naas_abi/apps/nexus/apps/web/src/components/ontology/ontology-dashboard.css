@@ -52,6 +52,6 @@
 .ontology-dashboard-network-processes button { padding:2px 8px; border:1px solid var(--border-hex); border-radius:999px; color:var(--foreground-hex); cursor:pointer; }
 .ontology-dashboard-network-processes button[aria-pressed="true"] { border-color:var(--workspace-accent,var(--color-primary)); background:color-mix(in srgb,var(--workspace-accent,var(--color-primary)) 10%,transparent); color:var(--workspace-accent,var(--color-primary)); }
 .ontology-dashboard-network-count { margin-left:auto; font-variant-numeric:tabular-nums; }
-.ontology-dashboard-network-canvas { position:relative; display:flex; height:min(620px,70vh); min-height:360px; background:var(--background-hex); }
+.ontology-dashboard-network-canvas { position:relative; display:flex; height:min(720px,72vh); min-height:480px; background:#fff; }
 .ontology-dashboard-network-canvas > .ontology-dashboard-empty { margin:auto; }
 .ontology-dashboard-restriction strong { -webkit-line-clamp:4; }

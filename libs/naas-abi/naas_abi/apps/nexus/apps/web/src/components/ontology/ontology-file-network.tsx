@@ -8,7 +8,10 @@ import type { DashboardRestriction } from '@/lib/ontology-dashboard';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
 import { buildFileNetwork, type ProcessSlice } from '@/lib/ontology-file-network';
 
-const VisNetwork = dynamic(() => import('@/components/graph/vis-network').then(module => module.VisNetwork), { ssr: false });
+const OntologyFileNetworkFlow = dynamic(
+  () => import('./ontology-file-network-flow').then((mod) => mod.OntologyFileNetworkFlow),
+  { ssr: false, loading: () => <p className="ontology-dashboard-empty">Loading network…</p> },
+);
 
 type Slices = { path: string; items: ProcessSlice[]; loading: boolean; error?: string };
 
@@ -17,13 +20,12 @@ type Slices = { path: string; items: ProcessSlice[]; loading: boolean; error?: s
  * the restrictions it states. A consolidated module ontology can be narrowed
  * to the process slices it carries.
  */
-export function OntologyFileNetwork({ workspaceId, path, fileTerms, restrictions, terms, selectedNodeId, onSelect }: {
+export function OntologyFileNetwork({ workspaceId, path, fileTerms, restrictions, terms, zones = false, selectedNodeId, onSelect }: {
   workspaceId: string; path: string; fileTerms: DictionaryTerm[]; restrictions: DashboardRestriction[]; terms: DictionaryTerm[];
-  selectedNodeId: string | null; onSelect: (nodeId: string | null) => void;
+  zones?: boolean; selectedNodeId: string | null; onSelect: (nodeId: string | null) => void;
 }) {
   const [slices, setSlices] = useState<Slices | null>(null);
   const [selected, setSelected] = useState<{ path: string; ids: Set<string> }>({ path, ids: new Set() });
-  const [zoneBuckets, setZoneBuckets] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -50,8 +52,9 @@ export function OntologyFileNetwork({ workspaceId, path, fileTerms, restrictions
     return { path, ids };
   });
 
+  const showToolbar = items.length > 0 || Boolean(slices?.loading) || Boolean(slices?.error);
   return <section className="ontology-dashboard-network" aria-label="Ontology network">
-    <div className="ontology-dashboard-network-toolbar">
+    {showToolbar && <div className="ontology-dashboard-network-toolbar">
       {items.length > 0 && <div className="ontology-dashboard-network-processes" role="group" aria-label="Filter by process file">
         <span>Processes</span>
         <button type="button" aria-pressed={!chosen.size} onClick={() => setSelected({ path, ids: new Set() })}>All</button>
@@ -61,15 +64,11 @@ export function OntologyFileNetwork({ workspaceId, path, fileTerms, restrictions
       </div>}
       {slices?.loading && <span role="status">Loading process files…</span>}
       {slices?.error && <span role="alert">{slices.error}</span>}
-      <label title="Show a zone and its title for each BFO bucket"><input type="checkbox" checked={zoneBuckets} onChange={event => setZoneBuckets(event.target.checked)} />Zone 7 Buckets</label>
       <span className="ontology-dashboard-network-count">{network.nodes.length} classes · {network.edges.length} restrictions</span>
-    </div>
+    </div>}
     <div className="ontology-dashboard-network-canvas">
-      {network.nodes.length ? <VisNetwork key={`${path}:${[...chosen].sort().join('|')}`} nodes={network.nodes} edges={network.edges}
-        selectedNodeId={selectedNodeId} selectedEdgeIds={[]} onNodeSelect={onSelect} onEdgeSelect={() => undefined} onNodeDoubleClick={onSelect}
-        orthogonalEdges bfoZones bfoZonesVisible={{ topLevel: false, buckets: zoneBuckets }} minimumAutoFitScale={0.35}
-        physicsEnabled={false} fillContainer preserveZoomOnSelection preserveZoomOnResize
-        viewStateKey={`ontology:file:${path}:${[...chosen].sort().join('|')}`} />
+      {network.nodes.length ? <OntologyFileNetworkFlow key={`${path}:${[...chosen].sort().join('|')}`} nodes={network.nodes} edges={network.edges}
+        zones={zones} selectedNodeId={selectedNodeId} onSelect={onSelect} />
         : <p className="ontology-dashboard-empty">No classes or restrictions to draw.</p>}
     </div>
   </section>;

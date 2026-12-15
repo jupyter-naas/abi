@@ -2,9 +2,8 @@
 
 /**
  * One ontology opened from the Ontology page (`dashboardFile`): back, then tabs
- * (Overview · Hierarchy · Types · Network · Details). A term is a separate page.
+ * (Overview · Types · Details). A term is a separate page.
  */
-import dynamic from 'next/dynamic';
 import { useCallback, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, X } from 'lucide-react';
@@ -36,7 +35,6 @@ import {
 } from '@/lib/ontology-page';
 import { isCreatedOntology } from '@/lib/ontology-create';
 import { CreatedOntologyActions } from './created-ontology-actions';
-import { OntologyFileNetwork } from './ontology-file-network';
 import { OntologyHierarchyQuality } from './ontology-hierarchy-quality';
 import { OntologyIconPicker } from './ontology-icon-picker';
 import { OntologyMetadataCoverage } from './ontology-metadata-coverage';
@@ -46,18 +44,11 @@ import '@/components/access/policies/policies.css';
 import './ontology-dashboard.css';
 import './ontology-page.css';
 
-const OntologyClassHierarchyFlow = dynamic(
-  () => import('./ontology-class-hierarchy-flow').then((mod) => mod.OntologyClassHierarchyFlow),
-  { ssr: false, loading: () => <p className="text-sm text-muted-foreground">Loading class hierarchy…</p> },
-);
-
 const number = (value: number) => value.toLocaleString();
 
 const TABS: TabItem<OntologyTab>[] = [
   { id: 'overview', label: 'Overview' },
-  { id: 'hierarchy', label: 'Hierarchy' },
   { id: 'types', label: 'Types' },
-  { id: 'network', label: 'Network' },
   { id: 'details', label: 'Details' },
 ];
 
@@ -216,16 +207,6 @@ export function OntologyDetailPage({
         <OntologyHierarchyQuality terms={tile.terms} allTerms={terms} path={tile.path} onOpen={openTerm} />
       </div>
     );
-  } else if (tab === 'hierarchy') {
-    panel = tile.failed ? (
-      <p className="ontology-dashboard-empty">
-        This ontology could not be read. <button type="button" onClick={onReload}>Try again</button>
-      </p>
-    ) : (
-      <div className="ontology-hierarchy-panel">
-        <OntologyClassHierarchyFlow terms={tile.terms} onOpen={(term) => openTerm(term)} />
-      </div>
-    );
   } else if (tab === 'types') {
     panel = tile.failed ? (
       <p className="ontology-dashboard-empty">
@@ -237,6 +218,15 @@ export function OntologyDetailPage({
         workspaceId={workspaceId}
         kind={typed.kind}
         records={records}
+        initialType={params.get('view') === 'network' ? 'network' : undefined}
+        graph={workspaceId ? {
+          path: tile.path,
+          fileTerms: tile.terms,
+          restrictions: kpis.restrictions,
+          terms,
+          selectedNodeId: current?.node ?? null,
+          onSelect: (id) => setSelection(id && terms.some((term) => termKey(term) === id) ? { path: tile.path, root: id, node: id } : null),
+        } : undefined}
         emptyLabel={
           typed.kind === 'restriction'
             ? 'This ontology states no restrictions.'
@@ -246,25 +236,6 @@ export function OntologyDetailPage({
         }
         onOpen={(item) => openTerm(item.term)}
       />
-    );
-  } else if (tab === 'network') {
-    panel = tile.failed || !workspaceId ? (
-      <p className="ontology-dashboard-empty">
-        This ontology could not be read. <button type="button" onClick={onReload}>Try again</button>
-      </p>
-    ) : (
-      <div className="ontology-page-panel">
-        <span className="ontology-page-section-note">BFO 7 buckets · classes and the restrictions this ontology states</span>
-        <OntologyFileNetwork
-          workspaceId={workspaceId}
-          path={tile.path}
-          fileTerms={tile.terms}
-          restrictions={kpis.restrictions}
-          terms={terms}
-          selectedNodeId={current?.node ?? null}
-          onSelect={(id) => setSelection(id && terms.some((term) => termKey(term) === id) ? { path: tile.path, root: id, node: id } : null)}
-        />
-      </div>
     );
   } else {
     const declaration = dashboardOntologies(ontologies, [tile.path])[0];
@@ -302,7 +273,7 @@ export function OntologyDetailPage({
       <main className="ontology-page-body ontology-page-body--detail" aria-label={`Ontology ${tile.name}`}>
         {panel}
       </main>
-      {tab === 'network' && node && graph && (
+      {tab === 'types' && node && graph && (
         <OntologyNodeInspector
           node={node}
           nodes={graph.nodes}
