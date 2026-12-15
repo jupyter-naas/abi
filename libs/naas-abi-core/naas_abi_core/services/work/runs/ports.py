@@ -413,7 +413,7 @@ class Lands(Protocol):
 
     async def land(self, spec: LandSpec) -> LandResult:
         """Raises GitRefused (the landing agent can clear the way: a branch it did not push), LandingFailed,
-        SandboxUnreachable."""
+        SandboxUnreachable, and HeadNotReviewed when the branch is not at `spec.pin`."""
         ...
 
     async def discard(self, spec: DiscardSpec) -> DiscardResult:
@@ -421,7 +421,8 @@ class Lands(Protocol):
         ...
 
     async def push(self, spec: PushSpec) -> PushResult:
-        """Raises GitRefused, LandingFailed, SandboxUnreachable."""
+        """Raises GitRefused, LandingFailed, SandboxUnreachable, and HeadNotReviewed when a branch with work is not at
+        `spec.pin`."""
         ...
 
     async def merged(self, spec: MergedSpec) -> MergedResult:

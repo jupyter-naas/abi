@@ -41,6 +41,7 @@ OPEN = PullRequestRecord(
     opened_base="main",
     review_entered=True,
     reviewed="1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
+    reviewed_from="1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
 )
 NONE = PullRequestRecord(
     12,
@@ -89,7 +90,27 @@ class PullRequestRepositoryContract:
         await repository.save(pending)
 
         read = await repository.get(12)
-        assert (read.review_entered, read.reviewed) == (True, None)
+        assert (read.review_entered, read.reviewed, read.reviewed_from) == (
+            True,
+            None,
+            None,
+        )
+
+    async def test_a_new_branch_s_reviewed_head_is_kept_apart_from_the_head_of_the_task_s_branch(
+        self, repository
+    ):
+        new_branch = dataclasses.replace(
+            OPEN,
+            head="125-fix-login",
+            pushed_head="125-fix-login",
+            # The new branch's head, the task's branch merged into it; then the task's branch's head.
+            reviewed="7" * 40,
+            reviewed_from="8" * 40,
+        )
+
+        await repository.save(new_branch)
+
+        assert await repository.get(233) == new_branch
 
     async def test_the_head_a_conflict_sent_the_task_back_for_is_kept_and_cleared(
         self, repository

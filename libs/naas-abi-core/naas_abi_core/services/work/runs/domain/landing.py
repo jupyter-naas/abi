@@ -20,6 +20,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     DiscardSpec,
     Ending,
     GitRefused,
+    HeadNotReviewed,
     LandingChanged,
     LandingFailed,
     LandingStatus,
@@ -729,7 +730,9 @@ class LandingService:
         self, landing: TaskLanding, build: Run, project: ProjectInfo, task: TaskInfo
     ) -> None:
         """A new branch the task made, and a subtask's family branch, are made on the forge from where they start when
-        they aren't there."""
+        they aren't there. A task that lands on a new branch and started a review in the column that opens its pull
+        request lands only the head of its branch that was reviewed (`LandSpec.pin`): at any other head, or with no head
+        reviewed, nothing merges and the landing fails, saying so; a Retry refuses again."""
         if self._pull_landing is not None and await self._pull_landing.takes(
             task, project, build
         ):
@@ -740,10 +743,19 @@ class LandingService:
                 await self._by_pull(landing, build, outcome)
                 return
         new_branch = lands_on_new_branch(task, build.base)
-        lease = None
+        lease = pin = None
         if new_branch and self._pull_landing is not None:
             # Its pull request was opened at QA from the branch pushed there.
             lease = await self._pull_landing.lease(task, build)
+            try:
+                pin = await self._pull_landing.reviewed(task)
+            except HeadNotReviewed as moved:
+                await self._end(
+                    landing,
+                    LandingStatus.FAILED,
+                    error=self._pull_landing.unreviewed(task, moved),
+                )
+                return
         family = await self._parent_checkout(task)
         spec = LandSpec(
             landing.task_id,
@@ -759,9 +771,19 @@ class LandingService:
             create_from=await self._created_from(task, new_branch),
             title=task.title,
             body=pull_body(task),
+            pin=pin,
         )
         try:
             result = await self._lander.land(spec)
+        except HeadNotReviewed as moved:
+            # The branch moved after the review: nothing merged, and only a review of the new head lands it.
+            error = (
+                self._pull_landing.unreviewed(task, moved)
+                if self._pull_landing is not None
+                else f"{moved}, so nothing merged."
+            )
+            await self._end(landing, LandingStatus.FAILED, error=error)
+            return
         except GitRefused as refusal:
             await self._count_refusal(landing.task_id)
             await self._end(

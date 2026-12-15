@@ -687,7 +687,10 @@ class PullRequestRecord:
     come back once its base is back (a failed read in between changes neither). `review_entered`: the task's last entry
     into the column that opens its pull request gave it one (an entry that gives none clears it), so Done merges only
     `reviewed`, the first head of its branch that this stay in the column read (None until a read finds the branch).
-    Each entry clears `reviewed`; a re-open in the column never moves it. `pushed` stays the lease of the next push. It
+    `reviewed_from` is the head of the task's own branch read with it: the same commit, except for a task that lands on
+    a new branch, whose `reviewed` is the new branch's head once the work service put the task's branch onto it. Done
+    lands such a task's branch on its new branch only at `reviewed_from`. Each entry clears both; a re-open in the
+    column never moves them. `pushed` stays the lease of the next push. It
     lives in its task's project (`project_id`, never changed); `version` is the stored version it was read or saved at
     (0: never saved), and a save of a record saved since is refused (`PullRequestChanged`)."""
 
@@ -715,6 +718,7 @@ class PullRequestRecord:
     held_failed: bool = False
     review_entered: bool = False
     reviewed: str | None = None
+    reviewed_from: str | None = None
     version: int = field(default=0, compare=False)
 
     @property
@@ -792,6 +796,9 @@ class LandSpec:
     # The title and the body of the pull request a landing on the forge opens.
     title: str = ""
     body: str = ""
+    # The head of `branch` that was reviewed (a new-branch task's, read at QA): a branch at another head, or gone, lands
+    # nothing (HeadNotReviewed), and the merge is pinned to it. None: the branch lands at its head now.
+    pin: str | None = None
 
     @property
     def project(self) -> Checkout:
@@ -966,6 +973,9 @@ class PushSpec:
     # Done pushes before it merges: the task's checkout must hold nothing uncommitted, as landing requires, since
     # removing it after the merge loses it.
     clean: bool = False
+    # The head of `branch` that was reviewed (a re-open in the column that opens the pull request of a new-branch task):
+    # a branch with work at another head is put nowhere (HeadNotReviewed), so `head` keeps what was reviewed.
+    pin: str | None = None
 
     @property
     def project(self) -> Checkout:
@@ -980,7 +990,9 @@ class PushSpec:
 class PushResult:
     """What pushing left: where the pull request goes. `head` and `base` are branch names on the remote; `commit` the
     commit pushed (with `nothing` or `unpushed`, the branch's head when the forge has the branch: Done compares it with
-    the head that was reviewed). With `secrets_found`, nothing was pushed; with `unpushed`, nothing was pushed either, and it says why
+    the head that was reviewed). `branch_commit` is the head of the task's branch that it read: `commit` too, unless the
+    work went onto a new branch (`head`), whose head after that is `commit`. With `secrets_found`, nothing was pushed;
+    with `unpushed`, nothing was pushed either, and it says why
     (the project has no such remote, the remote lacks the base, the branch has no commits ahead of it). With `nothing`,
     that is why: the branch has no commit that both the base and the remote's target, as last fetched, lack, so a pull
     request would hold nothing. `nothing` is the commit it was compared against: the remote target's, or else the
@@ -993,6 +1005,7 @@ class PushResult:
     secrets_found: tuple[SecretFound, ...] = ()
     unpushed: str | None = None
     nothing: str | None = None
+    branch_commit: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1452,7 +1465,8 @@ class NothingToLand(RunError):
 class HeadNotReviewed(RunError):
     """A push for a task's landing through its pull request found its branch at a head other than the one that was
     reviewed: the head its pull request was opened or updated at in the column that opens it, which its record keeps
-    (`pushed`). Nothing was published, and nothing is merged. `number` is the pull request's, None when opening it failed
+    (`reviewed`; for a task that lands on a new branch, the head of its own branch, `reviewed_from`). Nothing was
+    published, and nothing is merged. `number` is the pull request's, None when opening it failed
     there; `reviewed` the head that was reviewed, None when the record has a pull request and no such head; `head` the
     branch's head now, None when the forge does not have the branch."""
 

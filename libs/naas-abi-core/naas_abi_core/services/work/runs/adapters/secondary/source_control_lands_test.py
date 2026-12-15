@@ -23,6 +23,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.source_control_landing 
 )
 from naas_abi_core.services.work.runs.domain.models import (
     GitRefused,
+    HeadNotReviewed,
     LandingFailed,
     LandSpec,
     PushSpec,
@@ -319,3 +320,49 @@ async def test_an_empty_file_with_no_content_is_nothing_to_scan_and_lands():
     )
 
     assert landed.commit == world.head("main")
+
+
+class PushedBeforeTheMerge:
+    """`source_control`, where the agent pushes the task's branch again between the landing's read and its merge."""
+
+    def __init__(self, world: OneRepository) -> None:
+        self.world = world
+        self.late: str | None = None
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.world.world.source_control, name)
+
+    def merge(self, **arguments: Any) -> Any:
+        if self.late is None:
+            self.late = self.world.push(BRANCH, files={"late.py": "late = 1\n"})
+        return self.world.world.source_control.merge(**arguments)
+
+
+@pytest.mark.parametrize("pinned", [True, False])
+async def test_a_push_between_the_read_and_the_merge_merges_nothing(pinned):
+    world = OneRepository(SourceControlWorld(), "acme/web")
+    world.make_branch("feat/new")
+    reviewed = world.push(BRANCH)
+    forge = PushedBeforeTheMerge(world)
+    spec = LandSpec(
+        12,
+        WEB,
+        BRANCH,
+        "feat/new",
+        repository=world.repository,
+        new_branch=True,
+        made_from="main",
+        pin=reviewed if pinned else None,
+    )
+
+    if pinned:
+        # What the branch holds now was not reviewed: only a review of it lands it, never a Retry.
+        with pytest.raises(HeadNotReviewed) as refused:
+            await SourceControlLands(forge, _scan()).land(spec)
+        assert (refused.value.reviewed, refused.value.head) == (reviewed, forge.late)
+    else:
+        with pytest.raises(LandingFailed, match="Retry to land its new head"):
+            await SourceControlLands(forge, _scan()).land(spec)
+
+    assert world.file("feat/new", "late.py") is None
+    assert world.head("feat/new") != forge.late

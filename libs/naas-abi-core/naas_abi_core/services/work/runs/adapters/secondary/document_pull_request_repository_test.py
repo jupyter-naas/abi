@@ -27,7 +27,7 @@ async def test_a_record_lives_in_its_task_s_project_and_says_whether_it_is_open(
 
     stored = work_store.documents.get(PULL_REQUESTS.name, "233")
     assert (stored.data["_partition"], stored.data["project"]) == ("project:1", 1)
-    assert (stored.data["open"], stored.data["_schema"]) == (True, 3)
+    assert (stored.data["open"], stored.data["_schema"]) == (True, 4)
     assert stored.data["repository"] == OPEN.forge.repository
 
 
@@ -68,6 +68,7 @@ async def test_a_record_stored_with_a_host_based_forge_reads_as_one_with_no_repo
         pushed_head=None,
         review_entered=False,
         reviewed=None,
+        reviewed_from=None,
         failed=False,
         reason=f"PR #41 ({OPEN.url}) was opened before the project named its repository in source control: the "
         "work service doesn't follow it. The next push opens one in the project's repository.",
@@ -98,11 +99,34 @@ async def test_a_record_stored_before_reviews_reads_its_pushed_head_as_the_one_r
     repository = DocumentPullRequestRepository(work_store)
     await repository.save(dataclasses.replace(OPEN, number=number, pushed=pushed))
     stored = dict(work_store.documents.get(PULL_REQUESTS.name, "233").data)
-    for field in ("review_entered", "reviewed"):
+    for field in ("review_entered", "reviewed", "reviewed_from"):
         stored.pop(field)
     stored["_schema"] = 2
     work_store.documents.put(PULL_REQUESTS.name, "233", stored)
 
     read = await repository.get(OPEN.task_id)
 
-    assert (read.review_entered, read.reviewed) == (entered, pushed)
+    assert (read.review_entered, read.reviewed, read.reviewed_from) == (
+        entered,
+        pushed,
+        pushed,
+    )
+
+
+@pytest.mark.parametrize("reviewed", ["1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", None])
+async def test_a_record_stored_before_new_branch_reviews_reads_its_reviewed_head_as_the_branch_s(
+    work_store, reviewed
+):
+    """A shape 3 record: the head reviewed is the head of the task's own branch too. For a new-branch task whose new
+    branch took the work as a merge commit, the branch is not at it: Done lands nothing until the task goes through QA
+    again, never the branch at a head nobody saw."""
+    repository = DocumentPullRequestRepository(work_store)
+    await repository.save(dataclasses.replace(OPEN, reviewed=reviewed))
+    stored = dict(work_store.documents.get(PULL_REQUESTS.name, "233").data)
+    stored.pop("reviewed_from")
+    stored["_schema"] = 3
+    work_store.documents.put(PULL_REQUESTS.name, "233", stored)
+
+    read = await repository.get(OPEN.task_id)
+
+    assert (read.reviewed, read.reviewed_from) == (reviewed, reviewed)

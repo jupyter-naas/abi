@@ -94,6 +94,8 @@ class Lander:
         self._scan = scan
 
     async def land(self, spec: LandSpec) -> LandResult:
+        """Unlike the `Lands` contract, it does not check `spec.pin`, the head that was reviewed: this git lander is not
+        bound (landing goes through `SourceControlLands`)."""
         checked_out = await self._git.current_branch(spec.project)
         base = spec.base or checked_out
         if base is None:
@@ -475,8 +477,9 @@ class Lander:
         scan and the count read it as it is now. Both compare with the same branch: the remote's target, else the local
         base when it was never fetched here.
 
-        Unlike `PushResult`'s contract, it gives no `commit` with `nothing` or `unpushed`, so the head that was reviewed
-        is not read there: this git lander is not bound (landing pushes through `SourceControlLands`)."""
+        Unlike `PushResult`'s contract, it gives no `commit` with `nothing` or `unpushed` and no `branch_commit`, and it
+        does not check `pin`, so the head that was reviewed is not read there: this git lander is not bound (landing
+        pushes through `SourceControlLands`)."""
         if spec.clean and (uncommitted := await self._uncommitted_in(spec.checkout)):
             raise _uncommitted(uncommitted)
         target = await self._git.push_target(spec.project, spec.base)

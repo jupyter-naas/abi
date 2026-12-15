@@ -32,6 +32,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     DiscardResult,
     ForgeInfo,
     GitRefused,
+    HeadNotReviewed,
     LandingStatus,
     LandResult,
     LandSpec,
@@ -205,6 +206,9 @@ class Sandbox:
         self.target = (
             "main"  # where the remote's branch for main is, as the push names it
         )
+        self.put: str | None = (
+            None  # the new branch's head once the task's branch is put onto it, None: made at the branch's head
+        )
 
     async def push(self, spec):
         self.pushes.append(spec)
@@ -219,10 +223,17 @@ class Sandbox:
                 commit=self.commit,  # the branch's head, as the forge has it
                 unpushed="No commits ahead of main.",
                 nothing=self.nothing,
+                branch_commit=self.commit,
             )
+        if spec.pin is not None and self.commit != spec.pin:
+            raise HeadNotReviewed(None, spec.pin, self.commit)
         head = spec.head or spec.branch
         self.world.push(head, self.commit)
-        return PushResult("origin", head, self.remote_base, self.commit)
+        # A new branch takes the task's branch as a merge commit (`put`), unless it is made at it.
+        commit = (self.put or self.commit) if spec.head else self.commit
+        return PushResult(
+            "origin", head, self.remote_base, commit, branch_commit=self.commit
+        )
 
     async def merged(self, spec):
         self.merges.append(spec)
@@ -232,6 +243,8 @@ class Sandbox:
 
     async def land(self, spec):
         self.lands.append(spec)
+        if spec.pin is not None and self.commit != spec.pin:
+            raise HeadNotReviewed(None, spec.pin, self.commit)
         return LandResult(
             spec.base or "main", "c0ffee", f"origin/{spec.base}", onto="0dd5",
             pull_request="https://forge.test/acme/web/pull/new/x",
@@ -1313,6 +1326,7 @@ async def test_a_new_branch_task_lands_and_pushes_as_today_over_what_qa_pushed_a
 
     [spec] = w.sandbox.lands
     assert (spec.new_branch, spec.base, spec.lease) == (True, "125-fix-login", COMMIT)
+    assert spec.pin == COMMIT  # the head of the task's branch that QA read
     assert w.sandbox.merges == [] and not any(
         call[0] == "merge" for call in w.world.calls
     )
@@ -1320,6 +1334,112 @@ async def test_a_new_branch_task_lands_and_pushes_as_today_over_what_qa_pushed_a
     assert landed.pull_number == 1  # what the page needs to say it stays open
     left = await w.records.get(12)
     assert (left.state, left.reason) == (PullState.OPEN, LEFT_OPEN)
+
+
+NEW = "125-fix-login"
+REVIEW_AGAIN = (
+    "The work service merges only the head that was reviewed. Move the task back to QA (or send it back) for a "
+    "review of the new head, then move it to Done again."
+)
+
+
+async def new_branch_task(put=None, qa=True):
+    """A task that lands on a new branch, made from main; its branch is at COMMIT when it enters QA (`qa`), where
+    the new branch takes it (at `put`, a merge, else at COMMIT itself). Then it is moved to Done."""
+    w = await setup(
+        opened=False, target=NEW, new_branch=True, made_from="main", new_from="main"
+    )
+    await w.runs.save(dataclasses.replace(await w.runs.get("b1"), base=NEW))
+    w.sandbox.put = put
+    if qa:
+        await enters_qa(w)
+    w.tasks.move("done")
+    return w
+
+
+async def test_a_new_branch_task_with_a_push_after_qa_merges_nothing_and_lands_once_through_qa_again():
+    w = await new_branch_task(put=MERGED_COMMIT)
+    record = await w.records.get(12)
+    assert (record.reviewed, record.reviewed_from) == (MERGED_COMMIT, COMMIT)
+    w.sandbox.commit = REBASED  # pushed after the review
+
+    failed = await entered_done(w)
+
+    assert failed.status is LandingStatus.FAILED
+    assert failed.error == (
+        "The task's branch moved after the review at 1a2b3c4d: it is feedface now, so nothing merged. "
+        + REVIEW_AGAIN
+    )
+    # Refused at the forge's read: nothing merged.
+    assert [spec.pin for spec in w.sandbox.lands] == [COMMIT]
+    assert w.tasks.landed == [] and w.heard.landed == []
+    assert (await w.records.get(12)).reason != LEFT_OPEN
+
+    # A Retry refuses again: the record keeps the head that was reviewed.
+    await w.service.land(12)
+    await w.service.settled()
+    again = await w.landings.get(12)
+    assert (again.status, again.error) == (LandingStatus.FAILED, failed.error)
+    assert [spec.pin for spec in w.sandbox.lands] == [COMMIT, COMMIT]
+
+    # Through QA again: the new head is the one reviewed, and Done lands it.
+    await through_qa(w)
+    assert (await w.records.get(12)).reviewed_from == REBASED
+    landed = await entered_done(w)
+    assert landed.status is LandingStatus.LANDED and landed.pull_number == 1
+    assert w.sandbox.lands[-1].pin == REBASED
+    assert w.tasks.landed == [12]
+
+
+async def test_a_new_branch_task_whose_review_read_no_head_merges_nothing():
+    w = await setup(
+        opened=False, target=NEW, new_branch=True, made_from="main", new_from="main"
+    )
+    await w.runs.save(dataclasses.replace(await w.runs.get("b1"), base=NEW))
+    w.sandbox.push_fails = SandboxUnreachable()
+    entered = await enters_qa(w)
+    assert (entered.review_entered, entered.reviewed, entered.reviewed_from) == (
+        True,
+        None,
+        None,
+    )
+    w.sandbox.push_fails = None
+    w.tasks.move("done")
+
+    failed = await entered_done(w)
+
+    assert failed.status is LandingStatus.FAILED
+    assert failed.error == (
+        "The task's pull request has no head that was reviewed, so nothing merged. "
+        + REVIEW_AGAIN
+    )
+    assert w.sandbox.lands == []  # refused before the landing reads the forge
+
+
+async def test_a_new_branch_task_that_never_entered_qa_lands_its_branch_at_its_head():
+    w = await new_branch_task(qa=False)
+
+    landed = await entered_done(w)
+
+    assert landed.status is LandingStatus.LANDED
+    [spec] = w.sandbox.lands
+    assert (spec.new_branch, spec.pin) == (True, None)
+
+
+async def test_pull_requests_turned_off_after_qa_still_land_a_new_branch_task_only_at_the_head_reviewed():
+    w = await new_branch_task()
+    off = Projects(dataclasses.replace(WEB, pull_requests=False))
+    w.service._projects = off
+    w.pulls._projects = off
+    w.sandbox.commit = REBASED
+
+    failed = await entered_done(w)
+
+    assert failed.status is LandingStatus.FAILED
+    assert failed.error.startswith(
+        "The task's branch moved after the review at 1a2b3c4d: it is feedface now, so nothing merged."
+    )
+    assert [spec.pin for spec in w.sandbox.lands] == [COMMIT]
 
 
 async def test_a_project_without_a_forge_lands_with_git_as_always():

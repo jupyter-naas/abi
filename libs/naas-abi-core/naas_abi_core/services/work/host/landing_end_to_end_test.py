@@ -13,6 +13,8 @@ and the PostgreSQL document adapters.
 - A push while Done lands the task, after the head was read: the forge refuses the merge pinned to the old head,
   nothing merges, and the task says why. A Retry refuses too; once the task went through QA again, Done lands the new
   head.
+- A task that lands on a new branch, with a push after QA: Done merges nothing onto the new branch and says why; a
+  Retry refuses again; once the task went through QA again, the new branch holds the new head, and Done lands it.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_contro
 from naas_abi_core.services.work.tests.landing_world import (
     InMemoryForge,
     World,
+    a_new_branch_task_with_a_push_after_the_review_merges_nothing,
     a_push_after_the_read_merges_nothing,
     a_push_after_the_review_merges_nothing,
     landing_world,
@@ -75,3 +78,9 @@ def test_a_push_after_the_review_merges_nothing_until_the_task_goes_through_qa_a
     world: World, repository: str
 ):
     a_push_after_the_review_merges_nothing(world, repository)
+
+
+def test_a_new_branch_task_with_a_push_after_the_review_merges_nothing_until_it_goes_through_qa_again(
+    world: World, repository: str
+):
+    a_new_branch_task_with_a_push_after_the_review_merges_nothing(world, repository)

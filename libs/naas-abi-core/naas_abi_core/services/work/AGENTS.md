@@ -815,8 +815,20 @@ read; None until a read finds the branch). `pushed` stays the lease of the next 
 - Only a task that never started a review (`pull_requests` off at QA, or QA skipped) has no head that was reviewed:
   Done opens the pull request and merges it at once, pinned to the head it reads. A record from before repositories (a
   number, no repository) counts as none. A record of shape 2 reads with `reviewed` = `pushed` (`_reviewed_as_pushed`).
-- Not yet: a task that lands on a new branch lands through `Lands.land` at the task branch's head now, and its re-open
-  in QA is not checked (the record holds the new branch's head, not the task branch's).
+- A task that lands on a new branch: QA puts its branch onto the new branch (`SourceControlLands._put`), so `reviewed`
+  is the new branch's head, a merge commit after the first round. The record also keeps `reviewed_from`, the head of
+  the task's own branch read with it (`PushResult.branch_commit`; the same commit as `reviewed` for any other task).
+  - A re-open in QA pins the push to it (`PushSpec.pin`): a branch with work at another head is put nowhere
+    (`HeadNotReviewed` before `_put`), and the record fails with the reason, as above.
+  - Done lands such a task through `Lands.land`, its pull request left open, as before, but pinned
+    (`PullLanding.reviewed`, `LandSpec.pin`): a task branch at another head, gone, or put back onto the new branch,
+    merges nothing and fails with "The task's branch moved after the review at …" (`HeadNotReviewed`, before "nothing
+    to land"); one that started a review and read no head fails with "… has no head that was reviewed", before
+    `Lands.land` reads anything. The merge onto the new branch is pinned to that head (`head_sha`), and a push between
+    the read and the merge fails the same way. Pull requests turned off after the review change nothing of this.
+    Only a new-branch task that started no review lands its branch as it is now.
+  - A record of shape 3 reads with `reviewed_from` = `reviewed` (`_reviewed_from_as_reviewed`): for a new-branch task
+    whose new branch took the work as a merge, the branch is not at it, and Done lands nothing until QA again.
 
 **The repository.** `Project.repository` is the `source_control` id of the repository the project's tasks land in:
 `acme/app` on the default forge, `github:acme/app` on a named forge. None: it names none, and nothing of it lands.
@@ -834,7 +846,7 @@ source_control_branch_lister.py`, `runs/adapters/secondary/secret_service_scan.p
 | Port | Adapter | What it does |
 |---|---|---|
 | `runs.Forges` | `SourceControlForges` | `detect`: the project's repository, or "no repository" with the reason. `open_or_update`: the open proposal for the same head and target, else `create_proposal`; `update_proposal` when the title or the body changed. `pull_request`: `get_proposal` (its `head_sha`) and `list_checks`, as the forges' adapters map check states (a success whose conclusion is `skipped` or `neutral` is SKIPPED). `mergeable` is True when the forge says it merges, else None, never False: `source_control`'s False is a conflict or much else (a pipeline running, approvals missing, a draft, a forge still checking), so the refresh never sends a task back for a conflict it can't tell; Done's merge does (`MergeConflictError`). `merge`: a failing check is named first, then `merge(head_sha=...)`: `ProposalHeadChangedError` is `PullHeadChanged`, `MergeConflictError` is `PullConflict`, `MergeBlockedError` is the forge's reason. `close` (its comment first, best effort), `reopen`, `set_base`: `update_proposal` |
-| `runs.Lands` | `SourceControlLands` | `push`: the head of the task's branch (`list_branches`); none is `unpushed` ("the agent did not push its branch"); nothing ahead of the target (`get_diff`) is `nothing`; a value of a secret is `secrets_found`. A new-branch task's work goes to its new branch: made at the task's head when the forge lacks it, else, while it is where the work service put it (`lease`), the task's branch merges into it through a proposal pinned to the head; the new branch is never deleted, as it is the head of the task's pull request, which GitHub and Forgejo close when its head branch goes. A conflict there is git's refusal (merge the new branch into the task's branch, push again), and the proposal that tried it is closed. `land` (Done with pull requests off, a subtask onto its family branch, a new-branch task onto its new branch): a base the forge lacks is made from `create_from` (`create_branch`), then a proposal is opened and merged at once with `head_sha`; a conflict is `conflict`; the task's branch is deleted after. `merged`: deletes the task's branch (gone already is fine), unless it holds more than what merged or someone pushed to it since. After a merge (and when there is nothing to land), a branch the forge does not delete (protected, a delete the caller may not make, no answer) is a note on the landing, never a failure: the work landed, and a Retry would fail the same way. `discard`: deletes the task's branch, and a new branch that holds nothing its origin lacks; the landing service closes the pull request |
+| `runs.Lands` | `SourceControlLands` | `push`: the head of the task's branch (`list_branches`); none is `unpushed` ("the agent did not push its branch"); nothing ahead of the target (`get_diff`) is `nothing`; a value of a secret is `secrets_found`. A new-branch task's work goes to its new branch: made at the task's head when the forge lacks it, else, while it is where the work service put it (`lease`), the task's branch merges into it through a proposal pinned to the head (with `pin`, only while the task's branch is at that head: else `HeadNotReviewed`, and nothing is put there); `branch_commit` is the head of the task's branch it read; the new branch is never deleted, as it is the head of the task's pull request, which GitHub and Forgejo close when its head branch goes. A conflict there is git's refusal (merge the new branch into the task's branch, push again), and the proposal that tried it is closed. `land` (Done with pull requests off, a subtask onto its family branch, a new-branch task onto its new branch): a base the forge lacks is made from `create_from` (`create_branch`), then a proposal is opened and merged at once with `head_sha`; with `pin`, a task's branch at another head, or gone, lands nothing (`HeadNotReviewed`, before "nothing to land" and before a branch the agent did not push is git's refusal), and a push between the read and the merge is `HeadNotReviewed` too; a conflict is `conflict`; the task's branch is deleted after. `merged`: deletes the task's branch (gone already is fine), unless it holds more than what merged or someone pushed to it since. After a merge (and when there is nothing to land), a branch the forge does not delete (protected, a delete the caller may not make, no answer) is a note on the landing, never a failure: the work landed, and a Retry would fail the same way. `discard`: deletes the task's branch, and a new branch that holds nothing its origin lacks; the landing service closes the pull request |
 | `runs.Retargeting` | `SourceControlRetargeting` | The new target must be a branch of the repository (`list_branches`), or, for a new branch, is made from the old one. An `origin/` before either name is dropped: the forge has branches, not remotes. The runs and the landings record it; `PullRequestService.rebase` moves an open pull request onto it (`set_base`), and one the forge does not move keeps why on its record until the next push moves it |
 | `runs.SecretScan` | `SecretServiceScan` | The secret service's scan (`Secret.scan`) of the texts, with the keys of the secrets given to the project's agents |
 | `projects.BranchLister` | `SourceControlBranchLister` | The repository's branches (`list_branches`); `fetch` reads nothing more |
@@ -1101,7 +1113,7 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   fake ACP agent. Its sandboxes run no git: each records what it clones, and the build's push is a
   `source_control.upsert_files` on the task's branch, as the person its session is for, while its turn holds
   (`hold`). QA has its helper, which starts on entry: the fake agent holds its turn on the word "wait" of the
-  helper's notes, until leaving QA stops it. Four scenarios:
+  helper's notes, until leaving QA stops it. Five scenarios:
   - `lands_after_a_review_round`: Ready → In progress (the build pushes; the agent moves the task to Review) →
     Security → QA (the pull request opens at the pushed head) → a send-back with a line comment (the round records
     the head; the builder is told the note, the comment and the head) → a new push (the changes since round 1 are
@@ -1116,6 +1128,11 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   - `a_push_after_the_read_merges_nothing`: a push after the landing read the head and before its merge. The forge
     refuses the merge pinned to the old head, nothing merges, and the landing fails with "PR #N's head moved after
     it was read at …". A Retry refuses (the push was not reviewed); back to QA, then Done lands the new head.
+  - `a_new_branch_task_with_a_push_after_the_review_merges_nothing`: a task that lands on a new branch (chosen on
+    the board, `choose_target`, as the service has no operation for it yet). QA makes the new branch at the task's
+    head and opens its pull request into main. A push after QA: Done merges nothing onto the new branch and fails
+    with "The task's branch moved after the review at …"; a Retry refuses again. Back to QA (the new branch takes the
+    new head, pinned to it), then Done lands it, with the pull request left open for others.
 
   `host/landing_end_to_end_test.py` runs them on the in-memory forges (the default one and `github`), on SQLite and
   PostgreSQL, in CI. `host/landing_live_test.py` runs them on live scratch repositories: Forgejo as the default forge,

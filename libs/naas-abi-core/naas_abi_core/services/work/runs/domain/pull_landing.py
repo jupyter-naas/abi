@@ -80,7 +80,8 @@ class PullLanding:
 
     A task that has a pull request keeps it until it lands, whatever the project's switch says now; a task that lands
     on a new branch, a subtask, and a task whose project has pull requests off land through `Lands.land`, which opens a
-    pull request and merges it at once."""
+    pull request and merges it at once. A task that lands on a new branch and started a review there lands only the
+    head of its own branch that was reviewed (`reviewed`): its pull request, from the new branch, stays open."""
 
     def __init__(
         self,
@@ -106,6 +107,24 @@ class PullLanding:
         if record is None or record.number is None or record.pushed_head != task.target:
             return None
         return record.pushed
+
+    async def reviewed(self, task: TaskInfo) -> str | None:
+        """The head of a new-branch task's own branch that was reviewed in the column that opens its pull request:
+        `Lands.land` lands its branch on the new branch only at that head (`LandSpec.pin`). None when no review started
+        there (no entry, or one that gave the task no pull request): the branch lands at its head now, as it always
+        did. Raises HeadNotReviewed when a review started and read no head of the branch."""
+        record = await self._pulls.pull_request(task.id)
+        if record is None or not in_review(record):
+            return None
+        if record.reviewed_from is None:
+            raise HeadNotReviewed(
+                record.number if _followed(record) else None, None, None
+            )
+        return record.reviewed_from
+
+    def unreviewed(self, task: TaskInfo, moved: HeadNotReviewed) -> str:
+        """Why a landing merged nothing: the branch is not at the head that was reviewed. A Retry refuses again."""
+        return f"{moved}, so nothing merged. {_review_again(task)}"
 
     async def left_open(self, task_id: int) -> tuple[str | None, int | None]:
         """A new-branch task landed: its pull request stays open for others, and its record says so. Its link and its
@@ -187,7 +206,7 @@ class PullLanding:
         except NothingToLand as nothing:
             return await self._nothing(task, project, build, nothing)
         except HeadNotReviewed as moved:
-            return _failed(f"{moved}, so nothing merged. {_review_again(task)}", record)
+            return _failed(self.unreviewed(task, moved), record)
         except GitRefused as refusal:
             return PullOutcome(
                 Ending.REFUSED,

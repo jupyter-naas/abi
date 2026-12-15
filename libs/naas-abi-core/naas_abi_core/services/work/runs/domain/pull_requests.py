@@ -512,8 +512,10 @@ class PullRequestService:
     ) -> PullRequestRecord | None:
         """`review`: the task enters the column that opens its pull request. A new review starts: the record says so
         (`review_entered`) and forgets the head reviewed before, before anything is pushed; the first head this stay in
-        the column reads is the one reviewed (`reviewed`). A re-open (`open`, `retry`) keeps it once it is read, and
-        `landing` (Done) merges only it. An entry that gives the task no pull request (no repository, or a reason
+        the column reads is the one reviewed (`reviewed`), with the head of the task's own branch (`reviewed_from`,
+        another commit only for a new-branch task, whose new branch took the work). A re-open (`open`, `retry`) keeps
+        them once they are read (a new-branch task's push is pinned to `reviewed_from`), and `landing` (Done) merges
+        only them. An entry that gives the task no pull request (no repository, or a reason
         `_why_none` gives) starts no review: the record forgets both, unless it has a pull request the work service
         follows, which Done still merges only at the head reviewed for it."""
         project = await self._projects.project(task.project_id)
@@ -556,6 +558,7 @@ class PullRequestService:
                     record or PullRequestRecord(task.id, task.project_id),
                     review_entered=True,
                     reviewed=None,
+                    reviewed_from=None,
                     updated_at=self._clock(),
                 )
             )
@@ -594,6 +597,16 @@ class PullRequestService:
             and record.pushed_head == (head or branch)
             else None
         )
+        # A re-open of a new-branch task keeps the head of its branch that was reviewed: the push puts the branch onto
+        # the new branch only at that head, so the new branch, the pull request's head, never takes what nobody saw.
+        pin = (
+            record.reviewed_from
+            if new_branch
+            and not landing
+            and record is not None
+            and record.reviewed is not None
+            else None
+        )
         spec = PushSpec(
             task.id,
             project.id,
@@ -603,9 +616,12 @@ class PullRequestService:
             lease,
             clean=landing,
             repository=forge.repository,
+            pin=pin,
         )
         try:
             pushed = await self._lander.push(spec)
+        except HeadNotReviewed as refused:
+            return await self._failed(task, record, _reopen_refused(task, refused))
         except GitRefused as refusal:
             if landing:
                 raise  # Done's: the landing counts the refusal and starts its agent
@@ -633,6 +649,7 @@ class PullRequestService:
                 record or PullRequestRecord(task.id, task.project_id),
                 review_entered=True,
                 reviewed=pushed.commit,
+                reviewed_from=pushed.branch_commit,
             )
         # Done merges only the head that was reviewed, and publishes nothing otherwise: the record keeps it, so a Retry
         # refuses again. Before "nothing to land" and "not pushed": a branch put back onto its target, or deleted, after
@@ -667,7 +684,7 @@ class PullRequestService:
             return await self._none(task, record, pushed.unpushed)
         if (
             not landing
-            and not new_branch
+            and not new_branch  # the push checked it, against `pin`, before it put anything on the new branch
             and record is not None
             and record.reviewed is not None
             and pushed.commit != record.reviewed
@@ -675,13 +692,7 @@ class PullRequestService:
             # A re-open in the column (`open`, `retry`) keeps the head that was reviewed: only entering the column
             # again reviews another one.
             moved = HeadNotReviewed(record.number, record.reviewed, pushed.commit)
-            return await self._failed(
-                task,
-                record,
-                f"{moved}, so nothing was opened or updated: a re-open keeps the head that was reviewed. Send the task "
-                f"back (or move it out of {_opening(task)}), then move it to {_opening(task)} again for a review of "
-                "the new head.",
-            )
+            return await self._failed(task, record, _reopen_refused(task, moved))
         assert pushed.head is not None and pushed.base is not None
         return await self._publish(
             task, project, record, forge, pushed.head, pushed.base, pushed.commit
@@ -748,6 +759,7 @@ class PullRequestService:
                 saved,
                 review_entered=record.review_entered,
                 reviewed=record.reviewed,
+                reviewed_from=record.reviewed_from,
             )  # the review this stay in the column started, and the head it read
         if record is not None and record.number == status.number:
             saved = dataclasses.replace(
@@ -1496,7 +1508,16 @@ def _follows(record: PullRequestRecord | None) -> bool:
 
 def _unreviewed(record: PullRequestRecord, now: datetime) -> PullRequestRecord:
     return dataclasses.replace(
-        record, review_entered=False, reviewed=None, updated_at=now
+        record, review_entered=False, reviewed=None, reviewed_from=None, updated_at=now
+    )
+
+
+def _reopen_refused(task: TaskInfo, moved: HeadNotReviewed) -> str:
+    """Why a re-open in the column that opens the pull request opened or updated nothing: the branch moved after the
+    review."""
+    return (
+        f"{moved}, so nothing was opened or updated: a re-open keeps the head that was reviewed. Send the task back (or "
+        f"move it out of {_opening(task)}), then move it to {_opening(task)} again for a review of the new head."
     )
 
 

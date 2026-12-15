@@ -390,6 +390,31 @@ class World:
         with self.as_ada():
             self.host.run(moves)
 
+    def lands_on_a_new_branch(self, task_id: int) -> str:
+        """Ada chooses that the task lands on a new branch, made from `main` and named after the task: its name. (The
+        board's choice: the service has no operation for it yet.)"""
+
+        async def choose() -> Any:
+            work = await self.host.workspace(WS)
+            return await work.board.choose_target(
+                task_id, None, new_branch=True, new_from=MAIN
+            )
+
+        with self.as_ada():
+            task = self.host.run(choose)
+        assert task.new_branch and task.target
+        return task.target
+
+    def target(self, task_id: int) -> str | None:
+        """The branch the task lands on, as its board has it."""
+
+        async def read() -> Any:
+            work = await self.host.workspace(WS)
+            return await work.board.view(task_id)
+
+        with self.as_ada():
+            return self.host.run(read).target
+
     def move(self, task_id: int, *stages: str) -> None:
         with self.as_ada():
             for stage in stages:
@@ -539,17 +564,22 @@ def project_on(world: World, repository: str) -> int:
     return project.id
 
 
-def built(world: World, project_id: int, repository: str) -> tuple[int, str, str]:
+def built(
+    world: World, project_id: int, repository: str, new_branch: bool = False
+) -> tuple[int, str, str]:
     """Ada moves a new task from Ready into In progress: its build starts in a sandbox with the repository cloned,
-    pushes its branch, and moves the task to Review. The task, its branch and the pushed head."""
+    pushes its branch, and moves the task to Review. The task, its branch and the pushed head. `new_branch`: ada chose
+    first that the task lands on a new branch made from `main`, named after the task (`Task.target`)."""
     with world.as_ada():
         task = world.work.create_task(project_id, NewTask(world.title, stage="ready"))
+    if new_branch:
+        world.lands_on_a_new_branch(task.id)
     world.move(task.id, "in_progress")
     session_id = world.working(task.id)
     with world.as_ada():
         changes = world.work.get_changes(task.id)
     branch = changes.branch
-    assert branch and (changes.nothing, changes.base) == ("unpushed", MAIN)
+    assert branch and changes.nothing == "unpushed"
     assert world.sandboxes.clones[session_id] == (repository, branch, (MAIN,))
     world.forge.clean(repository, branch)
     head = world.push(repository, branch, FIRST, "Check the password")
@@ -623,9 +653,7 @@ def refused_as_unreviewed(world: World, task_id: int, reviewed: str) -> None:
     """The task's landing failed: its branch's head is not the head that was reviewed. It says what to do."""
     landing = ended(world, task_id, "failed")
     assert landing.error is not None
-    assert f"head moved after the review at {reviewed[:8]}" in landing.error, (
-        landing.error
-    )
+    assert f"moved after the review at {reviewed[:8]}" in landing.error, landing.error
     assert "Move the task back to QA (or send it back)" in landing.error, landing.error
 
 
@@ -864,3 +892,66 @@ def a_push_after_the_read_merges_nothing(world: World, repository: str) -> None:
         assert world.forge.file(repository, MAIN, world.path) == SECOND
     finally:
         world.forge.clean(repository, branch)
+
+
+def a_new_branch_task_with_a_push_after_the_review_merges_nothing(
+    world: World, repository: str
+) -> None:
+    """A task that lands on a new branch: QA puts its branch onto the new branch and opens the new branch's pull request
+    into main. The builder pushes again after QA (the review): Done finds the task's branch at a head that was not
+    reviewed, nothing merges onto the new branch, and the task says why. A Retry refuses again. Once the task went
+    through QA again, the new branch holds the new head, and Done lands it, with the pull request left open for
+    others."""
+    merges = world.merges()
+    project_id = project_on(world, repository)
+    task_id, branch, first = built(world, project_id, repository, new_branch=True)
+    new = world.target(task_id)
+    assert new is not None
+    try:
+        # QA makes the new branch at the task's work and opens its pull request into main.
+        number = in_qa(world, task_id)
+        proposal = world.forge.proposal(repository, number)
+        assert (proposal.source_branch, proposal.target_branch) == (new, MAIN)
+        assert proposal.head_sha == first
+
+        second = world.push(repository, branch, SECOND, "One more change")
+        world.move(task_id, "done")
+
+        refused_as_unreviewed(world, task_id, first)
+        assert "The task's branch moved after the review" in (
+            world.landing(task_id).landing.error or ""
+        )
+        assert merges == []
+        assert world.forge.file(repository, new, world.path) == FIRST
+        assert branch in world.forge.branches(repository)
+
+        # A Retry does not merge the head that was not reviewed.
+        retried_and_refused(world, task_id, first)
+        assert merges == []
+        assert world.forge.file(repository, new, world.path) == FIRST
+
+        # Through QA again: the new branch takes the new head, which is reviewed, and Done lands it.
+        world.move(task_id, "qa")
+        world.host.run_settled()
+        world.wait(
+            lambda: (
+                not world.landing(task_id).opening
+                and world.forge.file(repository, new, world.path) == SECOND
+            ),
+            "the new branch at the new head",
+        )
+        assert merges and set(merges) == {(world.people["ada"].id, second)}
+        world.move(task_id, "done")
+        landing = ended(world, task_id, "landed")
+        assert landing.pull_number == number  # left open for others to merge into main
+        assert set(merges) == {(world.people["ada"].id, second)}
+        assert world.forge.proposal(repository, number).state == "open"
+        assert world.forge.file(repository, new, world.path) == SECOND
+        assert world.forge.file(repository, MAIN, world.path) is None
+        world.wait(
+            lambda: branch not in world.forge.branches(repository),
+            "the task branch's delete",
+        )
+    finally:
+        world.forge.clean(repository, branch)
+        world.forge.clean(repository, new)
