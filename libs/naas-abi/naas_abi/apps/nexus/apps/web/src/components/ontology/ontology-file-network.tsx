@@ -6,7 +6,7 @@ import { authFetch } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import type { DashboardRestriction } from '@/lib/ontology-dashboard';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
-import { buildFileNetwork, type ProcessSlice } from '@/lib/ontology-file-network';
+import { buildFileNetwork, presentFileNetwork, type ProcessSlice } from '@/lib/ontology-file-network';
 import { inspectorTerm } from '@/lib/ontology-node-inspector';
 import { OntologyNodeInspector } from './ontology-node-inspector';
 
@@ -22,15 +22,26 @@ type Slices = { path: string; items: ProcessSlice[]; loading: boolean; error?: s
  * the restrictions it states. A consolidated module ontology can be narrowed
  * to the process slices it carries.
  */
-export function OntologyFileNetwork({ workspaceId, path, fileTerms, restrictions, terms, zones = false, selectedNodeId, onSelect, onOpenTerm, onExploreTerm }: {
+export function OntologyFileNetwork({ workspaceId, path, fileTerms, restrictions, terms, zones: zonesProp, showRestrictions: restrictionsProp, showObjectProperties: objectPropertiesProp, fields = [], quickFilters = true, selectedNodeId, onSelect, onOpenTerm, onExploreTerm }: {
   workspaceId: string; path: string; fileTerms: DictionaryTerm[]; restrictions: DashboardRestriction[]; terms: DictionaryTerm[];
-  zones?: boolean; selectedNodeId: string | null; onSelect: (nodeId: string | null) => void;
+  /** The view bar owns these when it draws the quick filters. */
+  zones?: boolean; showRestrictions?: boolean; showObjectProperties?: boolean;
+  /** Properties the view asked to write on the classes and the relations. */
+  fields?: readonly string[];
+  quickFilters?: boolean;
+  selectedNodeId: string | null; onSelect: (nodeId: string | null) => void;
   onOpenTerm: (term: DictionaryTerm) => void;
   onExploreTerm: (term: DictionaryTerm) => void;
 }) {
   const [slices, setSlices] = useState<Slices | null>(null);
   const [selected, setSelected] = useState<{ path: string; ids: Set<string> }>({ path, ids: new Set() });
   const [focusRequestKey, setFocusRequestKey] = useState(0);
+  const [zonesOn, setZonesOn] = useState(false);
+  const [restrictionsOn, setRestrictionsOn] = useState(true);
+  const [objectPropertiesOn, setObjectPropertiesOn] = useState(false);
+  const zones = zonesProp ?? zonesOn;
+  const showRestrictions = restrictionsProp ?? restrictionsOn;
+  const showObjectProperties = objectPropertiesProp ?? objectPropertiesOn;
 
   useEffect(() => {
     let cancelled = false;
@@ -50,18 +61,28 @@ export function OntologyFileNetwork({ workspaceId, path, fileTerms, restrictions
 
   const items = useMemo(() => slices?.path === path ? slices.items : [], [slices, path]);
   const chosen = useMemo(() => selected.path === path ? selected.ids : new Set<string>(), [selected, path]);
-  const network = useMemo(() => buildFileNetwork(fileTerms, restrictions, terms, items, chosen), [fileTerms, restrictions, terms, items, chosen]);
+  const network = useMemo(
+    () => presentFileNetwork(
+      buildFileNetwork(fileTerms, restrictions, terms, items, chosen, { restrictions: showRestrictions, properties: showObjectProperties }),
+      fields,
+    ),
+    [fileTerms, restrictions, terms, items, chosen, showRestrictions, showObjectProperties, fields],
+  );
   const toggle = (id: string) => setSelected(current => {
     const ids = new Set(current.path === path ? current.ids : []);
     if (ids.has(id)) ids.delete(id); else ids.add(id);
     return { path, ids };
   });
 
-  const showToolbar = items.length > 0 || Boolean(slices?.loading) || Boolean(slices?.error);
   const selectedNode = network.nodes.find((node) => node.id === selectedNodeId) ?? null;
   const inspected = selectedNode ? inspectorTerm(selectedNode, terms) : undefined;
   return <section className="ontology-dashboard-network" aria-label="Ontology network">
-    {showToolbar && <div className="ontology-dashboard-network-toolbar">
+    {(quickFilters || items.length > 0 || slices?.loading || slices?.error) && <div className="ontology-dashboard-network-toolbar">
+      {quickFilters && <div className="flex items-center gap-1" role="group" aria-label="Graph">
+        <button type="button" className="ontology-quick-filter" aria-pressed={zones} onClick={() => setZonesOn((on) => !on)}>Zone</button>
+        <button type="button" className="ontology-quick-filter" aria-pressed={showRestrictions} onClick={() => setRestrictionsOn((on) => !on)}>Restrictions</button>
+        <button type="button" className="ontology-quick-filter" aria-pressed={showObjectProperties} onClick={() => setObjectPropertiesOn((on) => !on)}>Object properties</button>
+      </div>}
       {items.length > 0 && <div className="ontology-dashboard-network-processes" role="group" aria-label="Filter by process file">
         <span>Processes</span>
         <button type="button" aria-pressed={!chosen.size} onClick={() => setSelected({ path, ids: new Set() })}>All</button>
@@ -71,7 +92,7 @@ export function OntologyFileNetwork({ workspaceId, path, fileTerms, restrictions
       </div>}
       {slices?.loading && <span role="status">Loading process files…</span>}
       {slices?.error && <span role="alert">{slices.error}</span>}
-      <span className="ontology-dashboard-network-count">{network.nodes.length} classes · {network.edges.length} restrictions</span>
+      {quickFilters && <span className="ontology-dashboard-network-count">{network.nodes.length} classes · {network.edges.length} relations</span>}
     </div>}
     <div className="ontology-dashboard-network-stage">
       <div className="ontology-dashboard-network-canvas">

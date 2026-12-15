@@ -13,7 +13,7 @@ import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
 import { DatabaseBody } from '@/components/database-view/views';
 import { DASHBOARD_KINDS, type DashboardRestriction } from '@/lib/ontology-dashboard';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
-import { TERMS_SCHEMA, limitGroups, termGroups, termRecords, termViewsFor, type TermKey, type TermRecord, type TermViewType, type TermsKind } from '@/lib/ontology-page';
+import { TERMS_SCHEMA, limitGroups, termCatalogViewsFor, termGroups, termNetworkViewsFor, termRecords, termViewsFor, type TermKey, type TermRecord, type TermViewType, type TermsKind } from '@/lib/ontology-page';
 import { OntologyFileNetwork } from './ontology-file-network';
 import { OntologyTopicIcon } from './ontology-topic-icon';
 import './ontology-dashboard.css';
@@ -26,6 +26,8 @@ const VIEW_TYPES: ViewTypeDef<TermViewType>[] = [
   { type: 'list', label: 'List', icon: List },
   { type: 'network', label: 'Network', icon: Share2 },
 ];
+const CATALOG_VIEW_TYPES = VIEW_TYPES.filter((item) => item.type === 'gallery' || item.type === 'table');
+const NETWORK_VIEW_TYPES = VIEW_TYPES.filter((item) => item.type === 'network');
 const DRAWN_TYPES: TermViewType[] = ['network'];
 
 function isListed(view: ViewConfig<TermKey, TermViewType>): view is ViewConfig<TermKey, 'table' | 'list'> {
@@ -68,7 +70,7 @@ function TermGallery({ groups, visible, onOpen }: { groups: RecordGroup<TermReco
   })}</>;
 }
 
-export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, onOpen, initialType, graph }: {
+export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, onOpen, initialType, graph, catalog = false, network = false }: {
   workspaceId: string | null;
   /** The type the sidebar picked: its views and columns. */
   kind: TermsKind;
@@ -77,6 +79,10 @@ export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, 
   onOpen: (record: TermRecord) => void;
   /** Open this layout once the saved views are read (`network` from `view=network`). */
   initialType?: TermViewType;
+  /** Gallery and Table only, for the Terms tab. */
+  catalog?: boolean;
+  /** The Network tab: 7 buckets views, with the view bar kept so a new one can be added. */
+  network?: boolean;
   /** The ontology's classes, drawn when the BFO 7 Buckets view is open. */
   graph?: {
     path: string;
@@ -89,10 +95,12 @@ export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, 
     onExploreTerm: (term: DictionaryTerm) => void;
   };
 }) {
-  const api = useDatabaseViews(workspaceId, termViewsFor(kind));
+  const api = useDatabaseViews(workspaceId, network ? termNetworkViewsFor(kind) : catalog ? termCatalogViewsFor(kind) : termViewsFor(kind));
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [zones, setZones] = useState(false);
+  const [restrictionsOn, setRestrictionsOn] = useState(true);
+  const [objectPropertiesOn, setObjectPropertiesOn] = useState(false);
   const opened = useRef(false);
   const view = api.activeView;
   useEffect(() => {
@@ -128,18 +136,20 @@ export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, 
   const count = view.type === 'network' ? networkCount : shown.reduce((n, group) => n + group.records.length, 0);
   const visibleGroups = useMemo(() => limitGroups(shown, limit), [shown, limit]);
   const noun = view.type === 'network' ? ['class', 'classes'] : kind === 'restriction' ? ['restriction', 'restrictions'] : ['type', 'types'];
-  const openBuckets = () => setZones((on) => !on);
 
-  return <div className={view.type === 'network' ? 'ontology-page-database is-network' : 'ontology-page-database'}>
-    <ViewBar api={api} schema={TERMS_SCHEMA} viewTypes={VIEW_TYPES} records={records} search={search}
+  const viewTypes = network ? NETWORK_VIEW_TYPES : catalog ? CATALOG_VIEW_TYPES : VIEW_TYPES;
+  return <div className={view.type === 'network' && !catalog ? 'ontology-page-database is-network' : 'ontology-page-database'}>
+    <ViewBar api={api} schema={TERMS_SCHEMA} viewTypes={viewTypes} records={records} search={search}
       onSearchChange={value => { setSearch(value); setLimit(PAGE_SIZE); }}
       count={count} countLabel={n => `${n} ${n === 1 ? noun[0] : noun[1]}`}
       defaultFilterProperty={kind === 'all' ? 'type' : kind === 'restriction' ? 'property' : 'definition'}
-      groupedTypes={[]} drawnTypes={DRAWN_TYPES} iconOnly singleRow flush
-      afterViews={graph && view.type === 'network' && <div className="ml-2 flex shrink-0 items-center gap-1" role="group" aria-label="Graph">
-        <button type="button" className="ontology-quick-filter" aria-pressed={zones} onClick={openBuckets}>Zone</button>
+      groupedTypes={[]} drawnTypes={network || catalog ? [] : DRAWN_TYPES} annotatedTypes={network ? ['network'] : []} iconOnly singleRow flush
+      afterViews={network && <div className="ml-2 flex shrink-0 items-center gap-1" role="group" aria-label="Graph">
+        <button type="button" className="ontology-quick-filter" aria-pressed={zones} onClick={() => setZones((on) => !on)}>Zone</button>
+        <button type="button" className="ontology-quick-filter" aria-pressed={restrictionsOn} onClick={() => setRestrictionsOn((on) => !on)}>Restrictions</button>
+        <button type="button" className="ontology-quick-filter" aria-pressed={objectPropertiesOn} onClick={() => setObjectPropertiesOn((on) => !on)}>Object properties</button>
       </div>} />
-    {view.type === 'network' && graph && workspaceId ? (
+    {(network || !catalog) && view.type === 'network' && graph && workspaceId ? (
       <OntologyFileNetwork
         workspaceId={workspaceId}
         path={graph.path}
@@ -147,6 +157,10 @@ export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, 
         restrictions={drawnRestrictions}
         terms={graph.terms}
         zones={zones}
+        showRestrictions={restrictionsOn}
+        showObjectProperties={objectPropertiesOn}
+        fields={view.visible}
+        quickFilters={false}
         selectedNodeId={graph.selectedNodeId}
         onSelect={graph.onSelect}
         onOpenTerm={graph.onOpenTerm}

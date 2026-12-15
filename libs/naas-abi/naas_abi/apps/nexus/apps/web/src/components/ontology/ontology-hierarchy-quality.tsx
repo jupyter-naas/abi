@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { ArrowRight } from 'lucide-react';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
 import { Dialog } from '@/components/ui/dialog';
 import {
@@ -102,11 +103,13 @@ export function OntologyHierarchyQuality({
   allTerms = terms,
   path,
   onOpen,
+  onOpenNetwork,
 }: {
   terms: DictionaryTerm[];
   allTerms?: DictionaryTerm[];
   path: string;
   onOpen: (term: DictionaryTerm) => void;
+  onOpenNetwork: () => void;
 }) {
   const gaps = useMemo(() => ontologyGapItems(terms, path), [terms, path]);
   const gapCounts = useMemo(() => ontologyGapReasonCounts(gaps), [gaps]);
@@ -127,11 +130,32 @@ export function OntologyHierarchyQuality({
 
   return (
     <section className="ontology-hierarchy-quality" aria-label="Quality and BFO distribution">
+      <article className="ontology-hierarchy-bfo-card" aria-labelledby="ontology-bfo-heading">
+        <div className="ontology-bfo-buckets-head">
+          <h2 id="ontology-bfo-heading" className="ontology-viz-title">BFO 7 buckets</h2>
+          <button type="button" className="ontology-open-view" aria-label="Open Network" onClick={onOpenNetwork}>
+            <ArrowRight size={14} aria-hidden />
+          </button>
+        </div>
+        <div className="ontology-bfo-bucket-chart">
+          {bfo.unknown.count > 0 && (
+            <>
+              <ul className="ontology-metadata-kind-bars">
+                <BfoBucketBar key={bfo.unknown.key} bar={bfo.unknown} onSelect={setBucketDetail} />
+              </ul>
+              <hr className="ontology-bfo-bucket-divider" aria-hidden />
+            </>
+          )}
+          <ul className="ontology-metadata-kind-bars">
+            {bfo.buckets.map((bar) => <BfoBucketBar key={bar.key} bar={bar} onSelect={setBucketDetail} />)}
+          </ul>
+        </div>
+      </article>
       <article className="ontology-hierarchy-gaps-card" aria-labelledby="ontology-gaps-heading">
         <h2 id="ontology-gaps-heading" className="ontology-viz-title">To complete</h2>
-        <p className="ontology-page-section-note">Sans rdfs:label, skos:definition, skos:example ou bucket BFO (classes).</p>
+        <p className="ontology-page-section-note">Missing an rdfs:label, a skos:definition, a skos:example, or a BFO bucket (classes).</p>
         {gaps.length === 0
-          ? <p className="ontology-dashboard-empty">Tous les types déclarés sont complets pour ce fichier.</p>
+          ? <p className="ontology-dashboard-empty">Every declared type in this file is complete.</p>
           : <>
             <div className="ontology-hierarchy-gap-quick" role="group" aria-label="Quick access">
               {ONTOLOGY_GAP_QUICK_FILTERS.map((reason) => {
@@ -175,27 +199,6 @@ export function OntologyHierarchyQuality({
             ))}
           </ul>}
           </>}
-      </article>
-      <article className="ontology-hierarchy-bfo-card" aria-labelledby="ontology-bfo-heading">
-        <div className="ontology-bfo-buckets-head">
-          <h2 id="ontology-bfo-heading" className="ontology-viz-title">BFO 7 buckets</h2>
-          <span className="ontology-bfo-buckets-total" title="Classes declared in this ontology file">
-            {bfo.total.toLocaleString()} {bfo.total === 1 ? 'class' : 'classes'}
-          </span>
-        </div>
-        <div className="ontology-bfo-bucket-chart">
-          {bfo.unknown.count > 0 && (
-            <>
-              <ul className="ontology-metadata-kind-bars">
-                <BfoBucketBar key={bfo.unknown.key} bar={bfo.unknown} onSelect={setBucketDetail} />
-              </ul>
-              <hr className="ontology-bfo-bucket-divider" aria-hidden />
-            </>
-          )}
-          <ul className="ontology-metadata-kind-bars">
-            {bfo.buckets.map((bar) => <BfoBucketBar key={bar.key} bar={bar} onSelect={setBucketDetail} />)}
-          </ul>
-        </div>
       </article>
       {bucketDetail && <BfoBucketDetailDialog bar={bucketDetail} terms={terms} allTerms={allTerms} onClose={() => setBucketDetail(null)} onOpen={onOpen} />}
     </section>

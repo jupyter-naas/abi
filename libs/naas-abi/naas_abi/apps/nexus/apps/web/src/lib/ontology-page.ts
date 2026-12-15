@@ -357,17 +357,18 @@ export function ontologyMetadataCoverage(figures: OntologyKindFigure[]): Ontolog
   }));
 }
 
-export type OntologyTab = 'overview' | 'types' | 'details';
+export type OntologyTab = 'overview' | 'types' | 'terms' | 'details';
 
 /**
- * The open ontology's tab: Overview by default; Details (the ontology's own facts);
- * Types when the route asks for the type list, including `view=network` (the BFO 7
- * Buckets view of that list). A term is a different page (`view=term`), not a tab.
+ * The open ontology's tab: Overview by default; Network (`view=types` or `view=network`);
+ * Terms (`view=terms`, Gallery and Table); Details (the ontology's own facts).
+ * A term is a different page (`view=term`), not a tab.
  */
 export function ontologyDetailTab(query: string): OntologyTab {
   const params = new URLSearchParams(query);
   const view = params.get('view') || 'overview';
   if (view === 'details') return 'details';
+  if (view === 'terms') return 'terms';
   if (view === 'types' || view === 'network' || kindForView(view)) return 'types';
   return 'overview';
 }
@@ -388,13 +389,14 @@ export function ontologyTabRoute(query: string, tab: OntologyTab): URLSearchPara
   return params;
 }
 
-const TERM_RETURN_VIEWS = ['overview', 'types', 'network', 'details'] as const;
+const TERM_RETURN_VIEWS = ['overview', 'types', 'network', 'terms', 'details'] as const;
 export type TermReturnView = (typeof TERM_RETURN_VIEWS)[number];
 
 export const TERM_RETURN_LABELS: Record<TermReturnView, string> = {
   overview: 'Overview',
-  types: 'Terms',
+  types: 'Network',
   network: 'BFO 7 Buckets',
+  terms: 'Terms',
   details: 'Details',
 };
 
@@ -598,6 +600,51 @@ export function termViewsFor(kind: TermsKind): DatabaseViewsOptions<TermKey, Ter
     ],
   };
   TERM_VIEWS.set(kind, options);
+  return options;
+}
+
+const TERM_NETWORK_VIEWS = new Map<TermsKind, DatabaseViewsOptions<TermKey, TermViewType>>();
+
+/** Named 7 buckets views for the Network tab. Each view keeps the properties it draws. */
+export function termNetworkViewsFor(kind: TermsKind): DatabaseViewsOptions<TermKey, TermViewType> {
+  const cached = TERM_NETWORK_VIEWS.get(kind);
+  if (cached) return cached;
+  const options: DatabaseViewsOptions<TermKey, TermViewType> = {
+    storagePrefix: `nexus.ontology.terms.${kind}.network.views.v1`,
+    version: 1,
+    viewTypeLabels: TERM_VIEW_TYPE_LABELS,
+    propertyKeys: TERM_PROPERTIES.map((p) => p.key),
+    titleKey: 'name',
+    createView: (type, name) => ({
+      name, type, visible: [], filters: [], sort: null, groupBy: null,
+    }),
+    defaultViews: () => [options.createView('network', 'BFO 7 Buckets')],
+  };
+  TERM_NETWORK_VIEWS.set(kind, options);
+  return options;
+}
+
+const TERM_CATALOG_VIEWS = new Map<TermsKind, DatabaseViewsOptions<TermKey, TermViewType>>();
+
+/** Gallery and Table for the ontology Details tab, saved apart from the Network graph. */
+export function termCatalogViewsFor(kind: TermsKind): DatabaseViewsOptions<TermKey, TermViewType> {
+  const cached = TERM_CATALOG_VIEWS.get(kind);
+  if (cached) return cached;
+  const options: DatabaseViewsOptions<TermKey, TermViewType> = {
+    storagePrefix: `nexus.ontology.terms.${kind}.catalog.views.v1`,
+    version: 1,
+    viewTypeLabels: TERM_VIEW_TYPE_LABELS,
+    propertyKeys: TERM_PROPERTIES.map((p) => p.key),
+    titleKey: 'name',
+    createView: (type, name) => ({
+      name, type, visible: type === 'gallery' ? [] : [...TERM_COLUMNS[kind]], filters: [], sort: null, groupBy: null,
+    }),
+    defaultViews: () => [
+      options.createView('gallery', 'Gallery'),
+      options.createView('table', 'Table'),
+    ],
+  };
+  TERM_CATALOG_VIEWS.set(kind, options);
   return options;
 }
 

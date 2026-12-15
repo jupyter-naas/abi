@@ -25,8 +25,9 @@ import { routeLabel, type Box, type Point } from '@/components/graph/orthogonal-
 
 const NODE_W = 168;
 const NODE_H = 40;
+const NODE_H_DETAIL = 56;
 
-type ClassData = { label: string; color: string; border: string; selected: boolean; dimmed: boolean };
+type ClassData = { label: string; color: string; border: string; selected: boolean; dimmed: boolean; detail: string };
 type ZoneData = { title: string; border: string; fill: string };
 
 const HANDLES: Array<[string, Position]> = [
@@ -39,9 +40,9 @@ const HANDLES: Array<[string, Position]> = [
 const ClassNode = memo(function ClassNode({ data }: NodeProps<Node<ClassData>>) {
   return (
     <div
-      className={['ontology-file-flow-node', data.selected && 'is-selected', data.dimmed && 'is-dimmed'].filter(Boolean).join(' ')}
+      className={['ontology-file-flow-node', data.detail && 'has-detail', data.selected && 'is-selected', data.dimmed && 'is-dimmed'].filter(Boolean).join(' ')}
       style={{ borderColor: data.selected ? undefined : data.border }}
-      title={data.label}
+      title={data.detail ? `${data.label}\n${data.detail}` : data.label}
     >
       {HANDLES.map(([id, position]) => (
         <span key={id}>
@@ -49,8 +50,11 @@ const ClassNode = memo(function ClassNode({ data }: NodeProps<Node<ClassData>>) 
           <Handle id={`${id}-out`} type="source" position={position} className="ontology-file-flow-handle" />
         </span>
       ))}
-      <span className="ontology-file-flow-swatch" style={{ background: data.color }} />
-      <span className="ontology-file-flow-label">{data.label}</span>
+      <span className="ontology-file-flow-main">
+        <span className="ontology-file-flow-swatch" style={{ background: data.color }} />
+        <span className="ontology-file-flow-label">{data.label}</span>
+      </span>
+      {data.detail ? <span className="ontology-file-flow-facts">{data.detail}</span> : null}
     </div>
   );
 });
@@ -142,6 +146,7 @@ export function OntologyFileNetworkFlow({
   focusOnSelect?: boolean;
   onSelect: (nodeId: string | null) => void;
 }) {
+  const nodeH = graphNodes.some((node) => typeof node.properties?.detail === 'string' && node.properties.detail) ? NODE_H_DETAIL : NODE_H;
   const placed = useMemo(() => {
     const buckets = new Map(graphNodes.map((node) => [node.id, bucketKey(node.type)]));
     const parents = zoneParents(graphNodes.map((node) => ({
@@ -157,14 +162,14 @@ export function OntologyFileNetworkFlow({
         label: node.label,
         bucket: buckets.get(node.id)!,
         width: NODE_W,
-        height: NODE_H,
+        height: nodeH,
         parent: parents.get(node.id),
       })),
       graphEdges.map((edge) => ({ source: edge.source, target: edge.target, labelWidth: (edge.label || '').length * 5.3 })),
       { sidesFor: edgeSides((id) => buckets.get(id)) },
     );
     return layout;
-  }, [graphNodes, graphEdges]);
+  }, [graphNodes, graphEdges, nodeH]);
 
   const geometry = useMemo(() => {
     const buckets = new Map(graphNodes.map((node) => [node.id, bucketKey(node.type)]));
@@ -173,8 +178,8 @@ export function OntologyFileNetworkFlow({
       boxes.set(id, {
         left: at.x - NODE_W / 2,
         right: at.x + NODE_W / 2,
-        top: at.y - NODE_H / 2,
-        bottom: at.y + NODE_H / 2,
+        top: at.y - nodeH / 2,
+        bottom: at.y + nodeH / 2,
       });
     }
     const routes = routeEdges(
@@ -188,7 +193,7 @@ export function OntologyFileNetworkFlow({
       return [{ id: edge.id, width: Math.ceil(edge.label.length * 6.4) + 8, height: 14, points }];
     }));
     return { routes, labels };
-  }, [graphNodes, graphEdges, placed]);
+  }, [graphNodes, graphEdges, placed, nodeH]);
 
   const focused = useMemo(
     () => (selectedNodeId ? new Set(relatedNodeIds(selectedNodeId, graphEdges)) : null),
@@ -227,9 +232,9 @@ export function OntologyFileNetworkFlow({
       flowNodes.push({
         id: graphNode.id,
         type: 'ontologyClass',
-        position: { x: at.x - NODE_W / 2, y: at.y - NODE_H / 2 },
+        position: { x: at.x - NODE_W / 2, y: at.y - nodeH / 2 },
         width: NODE_W,
-        height: NODE_H,
+        height: nodeH,
         draggable: false,
         selectable: false,
         zIndex: selected ? 3 : linked ? 2 : 0,
@@ -239,6 +244,7 @@ export function OntologyFileNetworkFlow({
           border: bucket?.border || '#6b7280',
           selected,
           dimmed: focused != null && !linked,
+          detail: typeof graphNode.properties?.detail === 'string' ? graphNode.properties.detail : '',
         } satisfies ClassData,
       });
     }

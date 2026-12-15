@@ -216,12 +216,13 @@ describe('the ontology detail', () => {
     ]);
   });
 
-  it('reads its tab off the route: Overview, Terms or Details', () => {
+  it('reads its tab off the route: Overview, Network, Terms or Details', () => {
     const base = `browser=dictionary&dashboardFile=${encodeURIComponent(people.path)}`;
     expect(ontologyDetailTab(`${base}&view=overview`)).toBe('overview');
     expect(ontologyDetailTab(`${base}&view=hierarchy`)).toBe('overview');
     expect(ontologyDetailTab(`${base}&view=types`)).toBe('types');
     expect(ontologyDetailTab(`${base}&view=network`)).toBe('types');
+    expect(ontologyDetailTab(`${base}&view=terms`)).toBe('terms');
     expect(ontologyDetailTab(`${base}&view=classes&term=x&termType=entity`)).toBe('types');
     expect(ontologyDetailTab(`${base}&view=term&term=x&termType=entity`)).toBe('overview');
     expect(ontologyDetailTab(`${base}&view=details`)).toBe('details');

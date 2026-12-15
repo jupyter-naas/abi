@@ -367,6 +367,20 @@ function FilterRow<R, K extends string>({
 }
 
 // ---------------------------------------------------------------------------
+function LockedTool({ name, icon: Icon, iconOnly }: { name: string; icon: LucideIcon; iconOnly: boolean }) {
+  return (
+    <ToolbarButton
+      disabled
+      title={`${name} is not available on this view`}
+      aria-label={name}
+      className="cursor-not-allowed opacity-40 hover:bg-transparent hover:text-muted-foreground"
+    >
+      <Icon size={13} />
+      {!iconOnly && name}
+    </ToolbarButton>
+  );
+}
+
 // View bar
 // ---------------------------------------------------------------------------
 
@@ -382,6 +396,7 @@ export function ViewBar<R, K extends string, T extends string>({
   defaultFilterProperty,
   groupedTypes = [],
   drawnTypes = [],
+  annotatedTypes = [],
   defaultGroupBy,
   actions,
   afterViews,
@@ -408,6 +423,8 @@ export function ViewBar<R, K extends string, T extends string>({
   groupedTypes?: T[];
   /** Layouts that draw the rows rather than list them (a graph): Sort, Group and Properties disabled. */
   drawnTypes?: T[];
+  /** A drawn layout where Properties still adds detail on the drawing. Filter, Sort and Group stay closed. */
+  annotatedTypes?: T[];
   /** Axis a grouped layout falls back to when the view has none. */
   defaultGroupBy?: K;
   /** Extra controls at the end of the bar (e.g. a "New" button). */
@@ -434,6 +451,9 @@ export function ViewBar<R, K extends string, T extends string>({
     view.filters.length + Object.values(view.columnFilters ?? {}).filter((state) => !isBlank(state as ColumnFilterState)).length;
   const alwaysGrouped = groupedTypes.includes(view.type);
   const drawn = drawnTypes.includes(view.type);
+  const annotated = annotatedTypes.includes(view.type);
+  const arrangeLocked = drawn || annotated;
+  const propertiesLocked = drawn && !annotated;
 
   const groupByForType = (type: T, current: K | null): K | null =>
     groupedTypes.includes(type) ? current ?? defaultGroupBy ?? null : current;
@@ -501,8 +521,8 @@ export function ViewBar<R, K extends string, T extends string>({
           />
         </div>
 
-        {/* Filters */}
-        <Popover
+        {/* Filters. A network view keeps the button and refuses it: only Properties adds detail. */}
+        {annotated ? <LockedTool name="Filter" icon={FilterIcon} iconOnly={iconOnly} /> : <Popover
           align="right"
           width="w-80"
           trigger={({ toggle }) => (
@@ -560,30 +580,13 @@ export function ViewBar<R, K extends string, T extends string>({
               )}
             </div>
           </div>
-        </Popover>
+        </Popover>}
 
-        {/* Sort, Group and Properties order and show rows: a layout that draws them shows them
-            disabled, so the bar keeps its shape from one view to the next. */}
-        {drawn ? (
+        {/* Sort and Group stay in place. A drawn view, and the network, refuse them. */}
+        {arrangeLocked ? (
           <>
-            {(
-              [
-                ['Sort', ArrowUpDown],
-                ['Group', Group],
-                ['Properties', Settings2],
-              ] as const
-            ).map(([name, Icon]) => (
-              <ToolbarButton
-                key={name}
-                disabled
-                title={`${name}: not for a view that draws the rows`}
-                aria-label={name}
-                className="cursor-not-allowed opacity-40 hover:bg-transparent hover:text-muted-foreground"
-              >
-                <Icon size={13} />
-                {!iconOnly && name}
-              </ToolbarButton>
-            ))}
+            <LockedTool name="Sort" icon={ArrowUpDown} iconOnly={iconOnly} />
+            <LockedTool name="Group" icon={Group} iconOnly={iconOnly} />
           </>
         ) : (
           <>
@@ -698,9 +701,10 @@ export function ViewBar<R, K extends string, T extends string>({
                 </div>
               )}
             </Popover>
+          </>
+        )}
 
-            {/* Properties */}
-            <Popover
+        {propertiesLocked ? <LockedTool name="Properties" icon={Settings2} iconOnly={iconOnly} /> : <Popover
               align="right"
               width="w-64"
               trigger={({ toggle }) => (
@@ -767,9 +771,7 @@ export function ViewBar<R, K extends string, T extends string>({
                     </div>
                   ))}
               </div>
-            </Popover>
-          </>
-        )}
+            </Popover>}
 
         {actions}
       </div>

@@ -100,7 +100,7 @@ export default function OntologyPage() {
   const fileOpen = Boolean(searchParams?.get('dashboardFile'));
   // A term is its own page (`view=term`, or a term opened on an ontology). Not the ontology's tabs.
   const termPage = Boolean(requestedTermId && legacyKind) && view !== 'network' && view !== 'system' && (view === 'term' || fileOpen);
-  // The ontologies, or the open one (`dashboardFile`, its tabs Types · Network · Details).
+  // The ontologies, or the open one (`dashboardFile`, its tabs Overview · Network · Terms · Details).
   // An ontology's Details tab (`view=details`) whose ontology left the selection: the ontologies.
   const showDashboard = !termPage && view !== 'system' && (fileOpen || view === 'overview' || Boolean((kind || view === 'details') && !requestedTermId));
   const workspaceTerms = dictionary.workspaceId === workspaceId ? dictionary.terms : [];

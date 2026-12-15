@@ -11,6 +11,8 @@ export type ProcessSlice = {
   restrictions: Array<{ subject: string; property: string; target: string }>;
 };
 export type FileNetwork = { nodes: GraphNode[]; edges: GraphEdge[] };
+/** Which declarations the 7 buckets view draws. Restrictions are on unless turned off. */
+export type FileNetworkRelations = { restrictions?: boolean; properties?: boolean };
 
 const sliceKey = (subject: string, property: string, target: string) => JSON.stringify([subject, property, target]);
 
@@ -23,6 +25,7 @@ const sliceKey = (subject: string, property: string, target: string) => JSON.str
 export function buildFileNetwork(
   fileTerms: DictionaryTerm[], restrictions: DashboardRestriction[], allTerms: DictionaryTerm[],
   slices: ProcessSlice[] = [], selected: ReadonlySet<string> = new Set(),
+  relations: FileNetworkRelations = {},
 ): FileNetwork {
   const chosen = slices.filter(slice => selected.has(slice.id));
   const allowed = chosen.length ? new Set(chosen.flatMap(slice => slice.restrictions.map(item => sliceKey(item.subject, item.property, item.target)))) : null;
@@ -52,13 +55,63 @@ export function buildFileNetwork(
     ? chosen.flatMap(slice => slice.classes).map(id => declared.get(id)).filter((term): term is DictionaryTerm => Boolean(term))
     : fileTerms.filter(term => term.type === 'entity');
   for (const term of cards) addNode(term.id, term.name);
-  const edges: GraphEdge[] = kept.map(item => {
+  const showRestrictions = relations.restrictions !== false;
+  const edges: GraphEdge[] = showRestrictions ? kept.map(item => {
     const source = addNode(item.subject.id, item.subject.name);
     const target = addNode(item.target.id, item.target.name, item.target);
     return {
       id: item.key, source, target, type: item.property.name, label: item.property.name,
       properties: { relation_kind: 'restriction', property_iri: item.property.id, declaration: 'restriction', constraint: item.constraint, source_files: item.sources },
     };
-  });
+  }) : [];
+  if (relations.properties) {
+    const drawn = new Set(cards.map(term => term.id));
+    for (const property of fileTerms.filter(term => term.type === 'relationship')) {
+      for (const domain of property.domain || []) {
+        if (chosen.length && !drawn.has(domain.id)) continue;
+        for (const range of property.range || []) {
+          const source = addNode(domain.id, domain.name);
+          const target = addNode(range.id, range.name);
+          edges.push({
+            id: `property:${property.id}:${domain.id}:${range.id}`,
+            source, target, type: property.name, label: property.name,
+            properties: { relation_kind: 'object_property', property_iri: property.id, declaration: 'domain / range', source_files: property.sources || [] },
+          });
+        }
+      }
+    }
+  }
   return { nodes: [...nodes.values()], edges };
+}
+
+/** Extra lines the Properties menu asks the 7 buckets view to draw. */
+export function presentFileNetwork(network: FileNetwork, fields: readonly string[]): FileNetwork {
+  if (!fields.length) return network;
+  const show = new Set(fields);
+  return {
+    nodes: network.nodes.map((node) => {
+      const detail = nodeDetail(node, show);
+      return detail ? { ...node, properties: { ...node.properties, detail } } : node;
+    }),
+    edges: network.edges.map((edge) => {
+      const constraint = show.has('constraint') && typeof edge.properties?.constraint === 'string' ? edge.properties.constraint : '';
+      if (!constraint) return edge;
+      const label = edge.label ? `${edge.label} · ${constraint}` : constraint;
+      return { ...edge, label };
+    }),
+  };
+}
+
+function nodeDetail(node: GraphNode, show: Set<string>): string {
+  const props = node.properties ?? {};
+  const parts: string[] = [];
+  if (show.has('type') && typeof props.kind === 'string' && props.kind) parts.push(props.kind);
+  if (show.has('bucket') && node.type && node.type !== 'Unknown') parts.push(node.type);
+  if (show.has('definition') && typeof props.definition === 'string' && props.definition) parts.push(props.definition);
+  if (show.has('iri') && typeof props.iri === 'string' && props.iri) parts.push(props.iri);
+  if (show.has('subClassOf') && Array.isArray(props.ancestor_iris) && props.ancestor_iris.length) {
+    const count = props.ancestor_iris.length;
+    parts.push(count === 1 ? '1 superclass' : `${count} superclasses`);
+  }
+  return parts.join(' · ');
 }

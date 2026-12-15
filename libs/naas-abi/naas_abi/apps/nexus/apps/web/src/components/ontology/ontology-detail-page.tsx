@@ -2,11 +2,11 @@
 
 /**
  * One ontology opened from the Ontology page (`dashboardFile`): back, then tabs
- * (Overview · Terms · Details). A term is a separate page.
+ * (Overview · Network · Terms · Details). A term is a separate page.
  */
 import { useCallback, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, X } from 'lucide-react';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
 import {
@@ -45,7 +45,8 @@ const number = (value: number) => value.toLocaleString();
 
 const TABS: TabItem<OntologyTab>[] = [
   { id: 'overview', label: 'Overview' },
-  { id: 'types', label: 'Terms' },
+  { id: 'types', label: 'Network' },
+  { id: 'terms', label: 'Terms' },
   { id: 'details', label: 'Details' },
 ];
 
@@ -159,24 +160,27 @@ export function OntologyDetailPage({
             ? dashboardType === figure.type
             : !(dashboardType && isPseudoKind(dashboardType)) && (kinds as string[]).includes(figure.type);
           return (
-            <button
-              type="button"
-              key={figure.type}
-              className="ontology-kind-kpi"
-              aria-pressed={pressed}
-              onClick={() => {
-                const next = dashboardKindRoute(query, figure.type);
-                next.set('view', 'types');
-                navigate(next);
-              }}
-              title={
-                figure.type === 'restriction'
-                  ? 'Distinct owl:Restriction statements made in this ontology.'
-                  : `Filter the sidebar and open Terms for ${figure.label}`
-              }
-            >
-              <KpiCard className="ontology-kpi-card h-full" label={figure.label} value={number(figure.count)} />
-            </button>
+            <div key={figure.type} className="ontology-kind-kpi" aria-pressed={pressed}>
+              <button
+                type="button"
+                className="ontology-kind-kpi-body"
+                onClick={() => {
+                  const next = dashboardKindRoute(query, figure.type);
+                  next.set('view', 'terms');
+                  navigate(next);
+                }}
+                title={
+                  figure.type === 'restriction'
+                    ? 'Distinct owl:Restriction statements made in this ontology. Open them on Terms.'
+                    : `Filter the sidebar and open Terms for ${figure.label}`
+                }
+              >
+                <KpiCard className="ontology-kpi-card h-full" label={figure.label} value={number(figure.count)} />
+              </button>
+              <button type="button" className="ontology-open-view" aria-label={`Open Network for ${figure.label}`} onClick={() => navigate(ontologyTabRoute(query, 'types'))}>
+                <ArrowRight size={14} aria-hidden />
+              </button>
+            </div>
           );
         })}
       </div>
@@ -201,7 +205,7 @@ export function OntologyDetailPage({
       <div className="ontology-page-panel">
         {ontologyTitle}
         {kpisPanel}
-        <OntologyHierarchyQuality terms={tile.terms} allTerms={terms} path={tile.path} onOpen={openTerm} />
+        <OntologyHierarchyQuality terms={tile.terms} allTerms={terms} path={tile.path} onOpen={openTerm} onOpenNetwork={() => navigate(ontologyTabRoute(query, 'types'))} />
       </div>
     );
   } else if (tab === 'types') {
@@ -211,11 +215,11 @@ export function OntologyDetailPage({
       </p>
     ) : (
       <OntologyTermsDatabase
+        network
         key={typed.kind}
         workspaceId={workspaceId}
         kind={typed.kind}
         records={records}
-        initialType={params.get('view') === 'network' ? 'network' : undefined}
         graph={workspaceId ? {
           path: tile.path,
           fileTerms: tile.terms,
@@ -226,6 +230,22 @@ export function OntologyDetailPage({
           onOpenTerm: (term) => openTerm(term),
           onExploreTerm: (term) => openTerm(term, true),
         } : undefined}
+        emptyLabel="No classes to draw."
+        onOpen={(item) => openTerm(item.term)}
+      />
+    );
+  } else if (tab === 'terms') {
+    panel = tile.failed ? (
+      <p className="ontology-dashboard-empty">
+        This ontology could not be read. <button type="button" onClick={onReload}>Try again</button>
+      </p>
+    ) : (
+      <OntologyTermsDatabase
+        catalog
+        key={typed.kind}
+        workspaceId={workspaceId}
+        kind={typed.kind}
+        records={records}
         emptyLabel={
           typed.kind === 'restriction'
             ? 'This ontology states no restrictions.'
