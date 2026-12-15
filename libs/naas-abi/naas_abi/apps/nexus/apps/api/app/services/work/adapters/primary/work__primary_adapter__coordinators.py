@@ -55,7 +55,8 @@ Errors: those of the work routes; 409 ``VERSION_CONFLICT`` for settings read at 
 
 Each write records one change in the workspace's activity: ``work_coordinator``
 (``<person>/<key>``: a switch, a recipe, a message, a wake, a thread opened or closed, a
-request settled, on the request's coordinator), ``work_master`` (``<person>``: a Start,
+request settled, on the request's coordinator, in its workspace, whichever workspace
+named it), ``work_master`` (``<person>``: a Start,
 New, Stop, a request answered) and ``work_coordinator_settings`` (``-``). Each is shown
 to whoever may read it as its own page does (its person; the settings' admins). The read
 mark is the caller's own reading state, as a notification's is: not a change of the
@@ -100,6 +101,8 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     LOG_PAGE,
     MAX_LOG_PAGE,
     MAX_MESSAGE,
+    MAX_MINUTES,
+    MAX_OPEN_THREADS_SETTING,
     MAX_THREAD_PROJECTS,
     MAX_THREAD_TASKS,
     MAX_THREAD_TITLE,
@@ -295,7 +298,9 @@ class CoordinatorRequestResponse(_Response):
     """A coordinator's request to its person (``person``): ``steps`` on a task, in words
     in ``says``, or a Master of its own (``kind`` ``master``). ``needs``: the steps its
     person may not do, which a request approver of the project settles. ``yours``: the
-    caller is its person; ``may_approve``, ``may_decline``: what the caller may do."""
+    caller is its person; ``may_approve``, ``may_decline``: what the caller may do.
+    ``workspace_id``: its coordinator's workspace (null for the organisation's), where a
+    change of it is recorded."""
 
     id: int
     person: str
@@ -315,6 +320,7 @@ class CoordinatorRequestResponse(_Response):
     yours: bool
     may_approve: bool
     may_decline: bool
+    workspace_id: str | None
 
 
 class CoordinatorRequestList(BaseModel):
@@ -384,16 +390,17 @@ class CoordinatorSettingsModel(_Request):
     """Settings › Coordinators of the organisation: the default recipe of each kind of
     coordinator and of the Masters, the times (minutes), the open threads per
     coordinator, and the home project (where the organisation's coordinators and the
-    Masters run). ``version``: the one read (409 when they changed since)."""
+    Masters run). ``version``: the one read (409 when they changed since). The numbers
+    have the coordinators domain's bounds (a 422 outside them)."""
 
     project_recipe: RecipeModel
     workspace_recipe: RecipeModel
     organisation_recipe: RecipeModel
     master_recipe: RecipeModel
-    wait_timeout_minutes: int
-    idle_stop_minutes: int
-    quiet_minutes: int
-    max_open_threads: int
+    wait_timeout_minutes: int = Field(ge=1, le=MAX_MINUTES)
+    idle_stop_minutes: int = Field(ge=1, le=MAX_MINUTES)
+    quiet_minutes: int = Field(ge=0, le=MAX_MINUTES)
+    max_open_threads: int = Field(ge=1, le=MAX_OPEN_THREADS_SETTING)
     home_project: int | None = Field(default=None, ge=1, le=MAX_ID)
     version: int = Field(ge=0, le=MAX_ID)
 
@@ -517,7 +524,7 @@ async def approve_coordinator_request(
     await _require_feature(user, workspace_id)
     settled = await _call(service.approve_coordinator_request, workspace_id, request_id)
     await _coordinator_changed(
-        workspace_id,
+        settled.workspace_id or workspace_id,
         settled.person,
         settled.coordinator,
         f"Approved request {settled.id}: {settled.says}",
@@ -543,7 +550,7 @@ async def decline_coordinator_request(
         service.decline_coordinator_request, workspace_id, request_id, body.reason
     )
     await _coordinator_changed(
-        workspace_id,
+        settled.workspace_id or workspace_id,
         settled.person,
         settled.coordinator,
         f"Declined request {settled.id}: {settled.says}",
@@ -584,15 +591,13 @@ async def configure_coordinator(
 ) -> CoordinatorResponse:
     """Switch the caller's coordinator on (their consent that it acts for them) or off,
     and set its recipe (left out: the default of its kind)."""
-    _, workspace = await _coordinator(service, user, key, workspace_id)
+    before, workspace = await _coordinator(service, user, key, workspace_id)
     done = await _call(service.configure_coordinator, key, body.enabled, _recipe(body.recipe))
-    await _coordinator_changed(
-        workspace,
-        _me(user),
-        done.key,
-        "Switched on" if done.enabled else "Switched off",
-        done.label,
-    )
+    if before.enabled != done.enabled:
+        summary = "Switched on" if done.enabled else "Switched off"
+    else:
+        summary = "Recipe set"
+    await _coordinator_changed(workspace, _me(user), done.key, summary, done.label)
     return CoordinatorResponse.model_validate(done)
 
 

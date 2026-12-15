@@ -55,6 +55,16 @@ class InMemoryRequestLog:
         newest = [r for _, r in sorted(self._requests.items(), reverse=True)][:limit]
         return newest if outputs else [_without_output(r) for r in newest]
 
+    async def latest_of(
+        self, person: str, limit: int, outputs: bool = True
+    ) -> list[MasterRequest]:
+        newest = [
+            r
+            for _, r in sorted(self._requests.items(), reverse=True)
+            if r.master.person == person
+        ][:limit]
+        return newest if outputs else [_without_output(r) for r in newest]
+
 
 def _without_output(request: MasterRequest) -> MasterRequest:
     if request.outcome is None or not request.outcome.output:

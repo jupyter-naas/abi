@@ -147,6 +147,13 @@ class RequestLog(Protocol):
         (`output_omitted` says there was one)."""
         ...
 
+    async def latest_of(
+        self, person: str, limit: int, outputs: bool = True
+    ) -> list[MasterRequest]:
+        """The newest requests of `person`'s Masters (`master.person`: their own and their coordinators'), newest
+        first: the `limit` counts theirs alone. `outputs` as for `latest`."""
+        ...
+
 
 @runtime_checkable
 class ApiDispatcher(Protocol):

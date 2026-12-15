@@ -294,6 +294,26 @@ def test_a_member_reaches_their_own_organisation_coordinator(world: World):
         assert world.work.read_coordinator_log(key).entries == ()
 
 
+def test_an_organisation_coordinator_switched_on_reaches_the_home_project(
+    world: World, project: int
+):
+    """The home project is read on the host's loop and its container named off it: the switch-on answers, and the
+    account's reach holds the organisation and the home project."""
+    with world.as_("olga"):
+        settings = world.work.get_coordinator_settings(WS)
+        world.work.update_coordinator_settings(
+            WS, dataclasses.replace(settings, home_project=project)
+        )
+    started = time.monotonic()
+    with world.as_("mia"):
+        assert world.work.configure_coordinator(f"organisation:{ORG}", True).enabled
+    assert time.monotonic() - started < 5
+    reach = world.recorded("coordinator_consent_given")[-1]["reach"]
+    with as_service_account("engine"):
+        home = world.h.iam.container("work", "project", str(project))
+    assert home is not None and set(reach) == {org(ORG), home}
+
+
 # Requests
 
 
@@ -394,6 +414,27 @@ def test_a_member_reads_and_starts_their_own_master(world: World):
     # A Member of another workspace of the organisation, with no Master of their own there.
     with world.as_("otto"), pytest.raises(WorkNotFound):
         world.work.get_master(WS)
+
+
+def test_a_person_s_own_master_requests_stay_listed_behind_other_people_s(
+    world: World, project: int
+):
+    """The list reads the caller's own latest requests before its limit: 60 requests of another person never push
+    theirs out."""
+    with world.as_("mia"):
+        task = world.work.create_task(project, NewTask("Write docs", stage="ready"))
+    own = _master_request(world, "mia", "POST", f"/api/work/tasks/{task.id}/notes")
+    with world.as_("mia"):
+        world.work.deny_master_request(WS, own)
+    for _ in range(60):
+        _master_request(world, "max", "POST", f"/api/work/tasks/{task.id}/notes")
+    with world.as_("mia"):
+        listed = world.work.list_master_requests(WS)
+        assert [r.id for r in listed] == [own]
+        assert listed[0].state == "denied"
+    with world.as_("max"):
+        # Each pending request is listed, whatever the limit of the latest.
+        assert len(world.work.list_master_requests(WS)) == 60
 
 
 def test_an_approver_answers_only_a_master_request_that_names_them(

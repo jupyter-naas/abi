@@ -531,14 +531,16 @@ class Master:
         return await self._requests.latest(limit)
 
     async def overview(
-        self, limit: int = 50
+        self, limit: int = 50, person: str | None = None
     ) -> tuple[list[MasterRequest], list[MasterRequest]]:
         """The pending requests and the latest ones without their output, with what fell due expired once: what every
-        open page gets on each change."""
+        open page gets on each change. With `person`, the latest are that person's Masters' alone (the limit counts
+        theirs)."""
         await self.expire_due()
-        return await self._requests.pending(), await self._requests.latest(
-            limit, outputs=False
-        )
+        pending = await self._requests.pending()
+        if person is not None:
+            return pending, await self._requests.latest_of(person, limit, outputs=False)
+        return pending, await self._requests.latest(limit, outputs=False)
 
     async def request(self, request_id: int) -> MasterRequest:
         return await self._expire_if_due(await self._get(request_id))

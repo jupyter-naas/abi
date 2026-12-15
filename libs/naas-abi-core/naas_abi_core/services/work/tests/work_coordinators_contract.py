@@ -272,9 +272,16 @@ class WorkCoordinatorsContract:
                 True,
                 True,
             )
-            assert mine.coordinator == f"project:{project.id}"
+            assert (mine.coordinator, mine.workspace_id) == (
+                f"project:{project.id}",
+                WS,
+            )
             done = work.approve_coordinator_request(WS, approved)
-            assert (done.state, done.settled_by) == ("approved", MIA)
+            assert (done.state, done.settled_by, done.workspace_id) == (
+                "approved",
+                MIA,
+                WS,
+            )
             no = work.decline_coordinator_request(WS, declined, "Not yet.")
             assert no.state == "declined"
             assert work.list_coordinator_requests(WS) == []

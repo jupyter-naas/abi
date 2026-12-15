@@ -185,6 +185,29 @@ class RequestLogContract:
 
         assert [r.id for r in await requests.latest(3)] == ids[::-1][:3]
 
+    async def test_latest_of_a_person_counts_their_masters_requests_alone(
+        self, requests
+    ):
+        mine = [
+            (await requests.add(asked(why="ann's"))).id,
+            (await requests.add(asked(why="ann's coordinator", master=ACME))).id,
+        ]
+        for i in range(5):
+            await requests.add(asked(why=str(i), master=person_key("o1", "bob")))
+        decided = await requests.save(
+            (await requests.get(mine[0])).decided(RequestState.APPROVED, None, T0)
+        )
+        await requests.save(decided.finished(Outcome(output="done", status=200), T0))
+
+        newest = await requests.latest_of("ann", 2, outputs=False)
+
+        assert [r.id for r in newest] == mine[::-1]
+        assert newest[1].outcome.output_omitted
+        assert [r.id for r in await requests.latest_of("ann", 1)] == [mine[1]]
+        assert (await requests.latest_of("ann", 2))[1].outcome.output == "done"
+        assert len(await requests.latest_of("bob", 10)) == 5
+        assert await requests.latest_of("cy", 10) == []
+
     async def test_which_master_asked_is_kept_and_never_changes(self, requests):
         added = await requests.add(
             asked(master=ACME, master_label="Coordinator · acme", master_run="r12")

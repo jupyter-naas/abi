@@ -264,6 +264,10 @@ def test_a_member_talks_to_their_coordinator_and_in_a_thread(world: World, monke
     ]
     # Max's own coordinator of the project has none of her threads.
     assert world.as_("max").get(f"/coordinators/{key}/threads").json() == {"items": []}
+    # A PUT on a coordinator already on sets its recipe; it does not switch it on again.
+    assert mia.put(f"/coordinators/{key}", json={"enabled": True}).status_code == 200
+    assert mia.put(f"/coordinators/{key}", json={"enabled": False}).status_code == 200
+    assert [c[4] for c in calls[6:]] == ["Recipe set", "Switched off"]
 
 
 # -- requests ----------------------------------------------------------------------------
@@ -330,6 +334,36 @@ def test_an_approver_who_is_not_the_person_settles_only_a_request_that_names_the
             as_.close()
 
 
+def test_a_request_settled_from_another_workspace_is_recorded_in_its_coordinator_s(
+    world: World,
+):
+    """Mia works in ws-1 and ws-2 of one organisation: the requests list is the
+    organisation's, so she settles her ws-1 coordinator's request from ws-2. The change is
+    recorded in ws-1, where its coordinator is, and she reads it there."""
+    world.nexus.grant("mia", "member", world.nexus.workspace(ORG, "ws-2"))
+    project = _project(world)
+    key = f"project:{project}"
+    mia = world.as_("mia")
+    assert mia.put(f"/coordinators/{key}", json={"enabled": True}).status_code == 200
+    asked = _ask(
+        world.service, world.principal("mia"), project, _task(world, project, "mia"), ["move:done"]
+    )
+    other = {"workspace_id": "ws-2"}
+    listed = mia.get("/coordinators/requests", params=other).json()["items"]
+    assert [(r["id"], r["workspace_id"]) for r in listed] == [(asked, WS)]
+
+    declined = mia.post(f"/coordinators/requests/{asked}/decline", params=other, json={})
+    assert declined.status_code == 200, declined.text
+    assert declined.json()["workspace_id"] == WS
+    seen = world.activity("mia", WORK_COORDINATOR)
+    assert [(e.resource_id, e.summary.split(":")[0]) for e in seen][0] == (
+        f"{world.principal('mia')}/{key}",
+        f"Declined request {asked}",
+    )
+    page = world.changes.page(world.principal("mia"), "ws-2", resource_type=WORK_COORDINATOR)
+    assert asyncio.run(page).entries == []
+
+
 # -- Masters -----------------------------------------------------------------------------
 
 
@@ -379,6 +413,18 @@ def test_an_org_admin_updates_the_settings_and_a_member_is_refused(world: World)
     assert changed.json()["version"] > settings["version"]
     stale = olga.put("/settings/coordinators", params=params, json=settings)
     assert stale.status_code == 409, stale.text
+    # Outside the domain's bounds: a 422 before the service, as a number past int64 would
+    # fail to encode for a NATS client.
+    for field, value in (
+        ("wait_timeout_minutes", 0),
+        ("idle_stop_minutes", 24 * 60 + 1),
+        ("quiet_minutes", -1),
+        ("max_open_threads", 2**63),
+    ):
+        answer = olga.put(
+            "/settings/coordinators", params=params, json={**changed.json(), field: value}
+        )
+        assert answer.status_code == 422, (field, answer.text)
     # A body names no workspace.
     assert (
         olga.put(

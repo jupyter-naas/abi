@@ -826,6 +826,7 @@ class CoordinatorRequestEntry:
     may_approve: bool = False
     may_decline: bool = False
     says: str = ""
+    workspace_id: str | None = None
 
 
 @dataclass

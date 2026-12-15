@@ -181,14 +181,22 @@ class CoordinatorOperations:
             coordinator, "ConfigureCoordinator"
         )
         chosen = _recipe(recipe)
+        reach = [place[0]]
+        if key.kind is Kind.ORGANISATION:
+            # Read on the host's loop, named here: an IAM read never runs on that loop, nor a call that waits for it.
+            async def home_of() -> tuple[int, str | None] | None:
+                org = await self._organisation(organisation, place[1])
+                home = await org.coordinators.home_project()
+                if home is None:
+                    return None
+                return home, await self.host.project_workspace(home)
+
+            found = self._coordinators_run(home_of)
+            if found is not None and found[1] is not None:
+                reach.append(self._project_name(found[0], found[1]))
 
         async def configure() -> tuple[Any, LogCounts]:
             org = await self._organisation(organisation, place[1])
-            reach = [place[0]]
-            if key.kind is Kind.ORGANISATION:
-                home = await org.coordinators.home_project()
-                if home is not None:
-                    reach.append(self._home_container(home))
             state = await org.switch(key, enabled, chosen, by=key.person, reach=reach)
             return state, await org.conversations.counts(key)
 
@@ -370,7 +378,7 @@ class CoordinatorOperations:
         person = _person()
         organisation = self._organisation_of(workspace_id)
 
-        async def listed() -> list[tuple[Any, Approvers, int | None]]:
+        async def listed() -> list[tuple[Any, Approvers, int | None, str | None]]:
             org = await self._organisation(organisation, workspace_id)
             found = []
             for request in await org.requests.open():
@@ -379,22 +387,23 @@ class CoordinatorOperations:
                         request,
                         await org.requests.approvers(request),
                         await org.requests.project_of(request),
+                        await self._workspace_of(request.key),
                     )
                 )
             return found
 
         found = self._coordinators_run(listed)
         shown: list[CoordinatorRequest] = []
-        for request, approvers, project_id in found:
+        for request, approvers, project_id, workspace in found:
             if request.person == person:
-                if not self._allowed_coordinator(request.key, organisation):
+                if not self._allowed_coordinator(request.key, organisation, workspace):
                     continue
             elif not (
                 approvers.may_approve(person)
                 and self._allowed_approver(project_id, organisation)
             ):
                 continue
-            shown.append(_request(request, approvers, person))
+            shown.append(_request(request, approvers, person, workspace))
         return shown
 
     def approve_coordinator_request(
@@ -416,26 +425,27 @@ class CoordinatorOperations:
         why: str | None = None,
     ) -> CoordinatorRequest:
         number = _id(request_id, "request_id")
-        person = _person()
+        person = _person("ApproveRequest")
         organisation = self._organisation_of(workspace_id)
 
-        async def read() -> tuple[Any, Approvers, int | None]:
+        async def read() -> tuple[Any, Approvers, int | None, str | None]:
             org = await self._organisation(organisation, workspace_id)
             request = await org.requests.get(number)
             return (
                 request,
                 await org.requests.approvers(request),
                 await org.requests.project_of(request),
+                await self._workspace_of(request.key),
             )
 
-        request, approvers, project_id = self._coordinators_run(read)
+        request, approvers, project_id, workspace = self._coordinators_run(read)
         self._may_settle(
             approvers,
             number,
             person,
             approve,
             own=lambda: _coordinator_name(
-                request.key, self._place(request.key, organisation)
+                request.key, self._place(request.key, organisation, workspace)
             ),
             others=lambda: self._approver_name(project_id, organisation),
         )
@@ -448,14 +458,15 @@ class CoordinatorOperations:
             return await org.requests.decline(number, why, by=actor)
 
         settled = self._coordinators_run(settle)
+        # Recorded where its coordinator is (the organisation's: the workspace named), whichever workspace named it.
         self._record(
             "approve_coordinator_request" if approve else "decline_coordinator_request",
-            workspace_id,
+            workspace or workspace_id,
             request=number,
             person=settled.person,
             state=settled.state.value,
         )
-        return _request(settled, approvers, person)
+        return _request(settled, approvers, person, workspace)
 
     # Masters
 
@@ -503,7 +514,7 @@ class CoordinatorOperations:
 
         async def listed() -> list[tuple[Any, Approvers | None, int | None]]:
             org = await self._organisation(organisation, workspace_id)
-            pending, latest = await org.master.overview(MASTER_REQUESTS)
+            pending, latest = await org.master.overview(MASTER_REQUESTS, person)
             found: dict[int, tuple[Any, Approvers | None, int | None]] = {}
             for request in pending:
                 found[request.id] = (
@@ -553,7 +564,7 @@ class CoordinatorOperations:
         ):
             raise WorkInvalid(f"A comment is text of {MAX_COMMENT} characters at most.")
         number = _id(request_id, "request_id")
-        person = _person()
+        person = _person("ApproveRequest")
         organisation = self._organisation_of(workspace_id)
         request, approvers = self._master_request(
             organisation, workspace_id, number, person, approve=approve
@@ -730,7 +741,7 @@ class CoordinatorOperations:
         return self.organisation_of(workspace_id)
 
     def _master(self, workspace_id: str, action: str) -> tuple[str, str]:
-        person = _person()
+        person = _person(action)
         organisation = self._organisation_of(workspace_id)
         self._require_own(
             action,
@@ -744,7 +755,7 @@ class CoordinatorOperations:
     ) -> tuple[CoordinatorKey, str, tuple[str, str | None]]:
         """The caller's coordinator that `coordinator` names, once the caller holds `action` on it: its key, its
         organisation, and its place (its IAM container, its workspace)."""
-        key = _key(coordinator, _person())
+        key = _key(coordinator, _person(action))
         if key.kind is Kind.ORGANISATION:
             organisation = str(key.id)
             if (
@@ -795,6 +806,15 @@ class CoordinatorOperations:
             return self._workspace_name(str(key.id)), str(key.id)
         return self._organisation_name(organisation), None
 
+    async def _workspace_of(self, key: CoordinatorKey) -> str | None:
+        """On the host's loop: the workspace of a coordinator's place (None for the organisation's, or a project
+        gone)."""
+        if key.kind is Kind.PROJECT:
+            return await self.host.project_workspace(key.project_id)
+        if key.kind is Kind.WORKSPACE:
+            return str(key.id)
+        return None
+
     def _organisation_container(self, organisation: str) -> str | None:
         iam = self._iam()
         return (
@@ -819,12 +839,11 @@ class CoordinatorOperations:
             SERVICE, PROJECT, NEW_ID, container=self._organisation_name(organisation)
         )
 
-    def _home_container(self, project_id: int) -> str:
-        return self._project_name(project_id, self._project_workspace(project_id))
-
-    def _allowed_coordinator(self, key: CoordinatorKey, organisation: str) -> bool:
+    def _allowed_coordinator(
+        self, key: CoordinatorKey, organisation: str, workspace: str | None = None
+    ) -> bool:
         try:
-            place = self._place(key, organisation)
+            place = self._place(key, organisation, workspace)
         except WorkNotFound:
             return False  # its project or workspace is gone
         return self._allowed("GetCoordinator", lambda: _coordinator_name(key, place))
@@ -862,7 +881,9 @@ class CoordinatorOperations:
             ) as changed:
                 raise WorkConflict(str(changed)) from changed
             except (
-                LookupError,  # CoordinatorNotFound, either RequestNotFound
+                coordinator_models.CoordinatorNotFound,
+                request_models.RequestNotFound,
+                master_models.RequestNotFound,
                 coordinator_models.OutOfScope,
                 master_models.NotMine,
             ) as missing:
@@ -872,6 +893,10 @@ class CoordinatorOperations:
                 master_models.MasterError,
             ) as refused:
                 raise WorkInvalid(str(refused)) from refused
+            except LookupError as fault:
+                # A fault (a key or an index a bug misses), not a missing resource: the service's `_run` would call
+                # any LookupError not found.
+                raise RuntimeError(f"{type(fault).__name__}: {fault}") from fault
 
         return self._run(run)
 
@@ -879,12 +904,12 @@ class CoordinatorOperations:
 # The caller
 
 
-def _person() -> str:
+def _person(action: str = "GetCoordinator") -> str:
+    """The call's person; a call with none (anonymous, or not a person's id) is refused `work:<action>`, the one its
+    operation needs."""
     person = call_subject()
     if person is None or not coordinator_models.valid_person(person):
-        raise PermissionDeniedError(
-            "work:GetCoordinator", "coordinator", message=NO_PERSON
-        )
+        raise PermissionDeniedError(f"work:{action}", "coordinator", message=NO_PERSON)
     return person
 
 
@@ -1065,7 +1090,9 @@ def _proposal(proposal: Proposal) -> CoordinatorProposal:
     )
 
 
-def _request(request: Any, approvers: Approvers, caller: str) -> CoordinatorRequest:
+def _request(
+    request: Any, approvers: Approvers, caller: str, workspace: str | None
+) -> CoordinatorRequest:
     yours = request.person == caller
     open_ = request.state is request_models.RequestState.OPEN
     return CoordinatorRequest(
@@ -1087,6 +1114,7 @@ def _request(request: Any, approvers: Approvers, caller: str) -> CoordinatorRequ
         may_approve=open_ and approvers.may_approve(caller),
         may_decline=open_ and approvers.may_decline(caller),
         says=request.says,
+        workspace_id=workspace,
     )
 
 

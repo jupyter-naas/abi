@@ -723,7 +723,8 @@ class CoordinatorRequest:
     """What a coordinator (`coordinator`, its place: `project:3`) asked its person (`person`) to approve: steps on a
     task (`steps`, as `move:done`, `landing:off`), or a Master of its own (`kind` `master`), and what they do, in words
     (`says`: "move it to Done"). `needs`: the steps its person may not do: a request approver of the project settles it
-    then. `yours`: the caller is its person. `may_approve`, `may_decline`: what the caller may do with it."""
+    then. `yours`: the caller is its person. `may_approve`, `may_decline`: what the caller may do with it.
+    `workspace_id`: its coordinator's workspace (None for the organisation's), where a change of it is recorded."""
 
     id: int
     person: str
@@ -743,6 +744,7 @@ class CoordinatorRequest:
     may_approve: bool = False
     may_decline: bool = False
     says: str = ""
+    workspace_id: str | None = None
 
 
 @dataclass(frozen=True)

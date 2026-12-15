@@ -1477,7 +1477,7 @@ class CoordinatorProposal(_message.Message):
     def __init__(self, id: _Optional[int] = ..., project_id: _Optional[int] = ..., origin_id: _Optional[int] = ..., by: _Optional[str] = ..., title: _Optional[str] = ..., description: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., state: _Optional[str] = ..., task_id: _Optional[int] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class CoordinatorRequestEntry(_message.Message):
-    __slots__ = ("id", "person", "kind", "reason", "state", "at", "task_id", "steps", "needs", "coordinator", "settled_at", "outcome", "ran", "settled_by", "yours", "may_approve", "may_decline", "says")
+    __slots__ = ("id", "person", "kind", "reason", "state", "at", "task_id", "steps", "needs", "coordinator", "settled_at", "outcome", "ran", "settled_by", "yours", "may_approve", "may_decline", "says", "workspace_id")
     ID_FIELD_NUMBER: _ClassVar[int]
     PERSON_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
@@ -1496,6 +1496,7 @@ class CoordinatorRequestEntry(_message.Message):
     MAY_APPROVE_FIELD_NUMBER: _ClassVar[int]
     MAY_DECLINE_FIELD_NUMBER: _ClassVar[int]
     SAYS_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
     id: int
     person: str
     kind: str
@@ -1514,7 +1515,8 @@ class CoordinatorRequestEntry(_message.Message):
     may_approve: bool
     may_decline: bool
     says: str
-    def __init__(self, id: _Optional[int] = ..., person: _Optional[str] = ..., kind: _Optional[str] = ..., reason: _Optional[str] = ..., state: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., task_id: _Optional[int] = ..., steps: _Optional[_Iterable[str]] = ..., needs: _Optional[_Iterable[str]] = ..., coordinator: _Optional[str] = ..., settled_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., outcome: _Optional[str] = ..., ran: _Optional[int] = ..., settled_by: _Optional[str] = ..., yours: bool = ..., may_approve: bool = ..., may_decline: bool = ..., says: _Optional[str] = ...) -> None: ...
+    workspace_id: str
+    def __init__(self, id: _Optional[int] = ..., person: _Optional[str] = ..., kind: _Optional[str] = ..., reason: _Optional[str] = ..., state: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., task_id: _Optional[int] = ..., steps: _Optional[_Iterable[str]] = ..., needs: _Optional[_Iterable[str]] = ..., coordinator: _Optional[str] = ..., settled_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., outcome: _Optional[str] = ..., ran: _Optional[int] = ..., settled_by: _Optional[str] = ..., yours: bool = ..., may_approve: bool = ..., may_decline: bool = ..., says: _Optional[str] = ..., workspace_id: _Optional[str] = ...) -> None: ...
 
 class MasterState(_message.Message):
     __slots__ = ("live", "starting", "session_id", "project_id", "provider", "model", "effort", "resumes", "error")

@@ -106,7 +106,7 @@ def _organisation(workspace: str) -> tuple[str, str] | None:
     steps = parse_container(organisation)
     if not steps or (steps[-1].service, steps[-1].type) != ORGANISATION_STEP:
         return None
-    return organisation, steps[-1].id
+    return organisation, steps[-1].value  # decoded, as the service's keys hold it
 
 
 def _coordinator(iam: Any, workspace: str, resource_id: str) -> str | None:
@@ -121,7 +121,7 @@ def _coordinator(iam: Any, workspace: str, resource_id: str) -> str | None:
         place = _project(iam, workspace, project) if project else None
     elif kind == "workspace":
         steps = parse_container(workspace)
-        place = workspace if steps and steps[-1].id == ident else None
+        place = workspace if steps and steps[-1].value == ident else None
     elif kind == "organisation":
         found = _organisation(workspace)
         place = found[0] if found is not None and found[1] == ident else None

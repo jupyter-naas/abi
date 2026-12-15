@@ -993,6 +993,7 @@ message CoordinatorRequestEntry {
   bool may_approve = 16;
   bool may_decline = 17;
   string says = 18;  // its steps in words: "move it to Done"
+  optional string workspace_id = 19;  // its coordinator's workspace; unset for the organisation's
 }
 
 message MasterState {

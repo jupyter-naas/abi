@@ -96,7 +96,11 @@ call's (`call_subject`), never a request field. A coordinator is named by its ke
   person (`ApproveRequest` on their coordinator or Master) or by a request approver it names (`Approvers`: a person
   who holds each action it needs on its project, `ApproveRequest` there); anyone else gets `WorkNotFound`. A
   person may decline their own request that needs a right they do not hold, never approve it (`PermissionDeniedError`
-  saying why). An update of the settings checks the Masters' part before it saves anything.
+  saying why). An update of the settings checks the Masters' part before it saves anything. A request gives its
+  coordinator's workspace (`workspace_id`; None for the organisation's): a settle is recorded there, whichever
+  workspace of the organisation named it. A Master's request list reads the caller's own latest before its limit
+  (`RequestLog.latest_of`). An organisation coordinator's switch-on reaches the home project: read on the host's loop,
+  its IAM container named off it.
 - **History.** Each change is recorded as `work.<operation>` (`configure_coordinator`, `talk_to_coordinator`,
   `wake_coordinator`, `open_coordinator_thread`, `close_coordinator_thread`, `approve_coordinator_request`,
   `decline_coordinator_request`, `start_master`, `new_master`, `stop_master`, `approve_master_request`,
@@ -945,7 +949,7 @@ coordinator, and its waits stay with "you". The holder of a routed wait names it
 |---|---|---|
 | `master_sessions` | `person:<org>:<person>`, `project:<id>:<person>`, `workspace:<id>:<person>`, `organisation:<id>:<person>` | One Master per key, in the key's partition (a person's own: its organisation's), with an indexed `organisation`; saved before its start with its `run_id`, so a restart asks again with the same id. From shape 2, `by`: whom it runs for; a conversation is picked up again only for them, and a restart asks again for them |
 | `master_settings` | `<org>` | The Masters' project and recipe, per organisation (organisation partition) |
-| `master_requests` | `<org>:<n>` | A Master's write request and its decision, with a copied `has_output`; `n` counts per organisation (counter `master_requests`). From shape 2, `running_until`: the hold of the process that runs an approved request |
+| `master_requests` | `<org>:<n>` | A Master's write request and its decision, with a copied `has_output`; `n` counts per organisation (counter `master_requests`). From shape 2, `running_until`: the hold of the process that runs an approved request. From shape 3, an indexed `person` (of the Master that asked): a person's latest requests are read before the limit (`RequestLog.latest_of`); one stored before it and never saved since has none stored, and `latest_of` reads those apart, by the `person` a read gives them from `master` |
 | `master_request_outputs` | `<org>:<n>` | What an approved request printed: read only when asked for |
 
 - **One Master per person per organisation** (`person_key`), and one per coordinator, keyed as the coordinator is
@@ -1104,7 +1108,8 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
 - A person's coordinators and Masters: `tests/work_coordinators_contract.py` (in the generic contract: in process and
   over NATS: a switch-on, a key named wrong, a message, a log page and its read mark, a thread, the proposals, the
   requests, a Master and its requests, the settings and their version), `tests/work_coordinator_operations_test.py`
-  (IAM: a switch-on by its person alone, the keys, a recipe, the organisation coordinator, a request approver who settles only
+  (IAM: a switch-on by its person alone, the keys, a recipe, the organisation coordinator and its reach of the home
+  project, the Masters' requests behind 60 of another person, a request approver who settles only
   a request that names them, the Masters' requests, the settings for an organisation admin and not a Member, the
   `service:work` cap at `read` on each write), `tests/work_nats_test.py` (their refusal codes; a Member who switches on
   their own coordinator alone, the settings of an organisation admin, the cap over NATS) and `tests/work_sdk_test.py`.
