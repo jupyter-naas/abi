@@ -43,14 +43,19 @@ async def _home(organisation: str) -> tuple[str, int] | None:
     return None
 
 
-def _agents(sessions: Sessions, **profiles: str | None) -> AgentSessionAgents:
+def _agents(
+    sessions: Sessions,
+    coordinator_profile: str | None = None,
+    master_profile: str | None = None,
+) -> AgentSessionAgents:
     return AgentSessionAgents(
         sessions,
         lambda workspace, project: f"{workspace}/work:project/{project}",
         lambda workspace: workspace,
         _home,
         {"claude": "claude-code"},
-        **profiles,
+        coordinator_profile=coordinator_profile,
+        master_profile=master_profile,
     )
 
 
@@ -75,3 +80,48 @@ def test_a_work_agent_starts_its_phase_s_profile_or_its_provider_s(profiles, exp
 
     asyncio.run(both())
     assert sessions.profiles == expected
+
+
+class CloningSessions:
+    """What each start was given."""
+
+    def __init__(self) -> None:
+        self.starts: list[dict[str, Any]] = []
+
+    def start(self, **kwargs: Any) -> Any:
+        self.starts.append(kwargs)
+        return SimpleNamespace(id=f"s{len(self.starts)}")
+
+
+@pytest.mark.parametrize(
+    "repository, cloned",
+    [("acme/work", {"repository": "acme/work"}), (None, {})],
+    ids=["a repository", "no repository"],
+)
+def test_a_master_s_session_starts_with_its_project_s_clone(repository, cloned):
+    """The checkout where a Master's git runs for its project: the project's repository, cloned on its default branch
+    in the Master's own sandbox. A coordinator's session starts with no clone."""
+    sessions = CloningSessions()
+    asked: list[tuple[str, int]] = []
+
+    def repository_of(workspace: str, project: int) -> str | None:
+        asked.append((workspace, project))
+        return repository
+
+    agents = AgentSessionAgents(
+        sessions,
+        lambda workspace, project: f"{workspace}/work:project/{project}",
+        lambda workspace: workspace,
+        _home,
+        repository_of=repository_of,
+    )
+
+    async def both() -> None:
+        await agents.start(_start(Phase.MASTER, "m1"))
+        await agents.start(_start(Phase.COORDINATOR, "c1"))
+
+    asyncio.run(both())
+    master, coordinator = sessions.starts
+    assert {k: master[k] for k in ("repository", "branch") if k in master} == cloned
+    assert not {"repository", "branch", "cut_from"} & set(coordinator)
+    assert asked == [("ws-1", 7)]

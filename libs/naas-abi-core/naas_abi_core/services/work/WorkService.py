@@ -308,8 +308,9 @@ class WorkService(CoordinatorOperations, ServiceBase):
         sessions on `agent_sessions` (`AgentSessions`; None: every start refused, saying why), each call as the
         agent's account for its person; `runs`, the runs' sessions they read and answer; the offers of the
         organisation's workspaces; IAM's approvers and rights; the secrets by name; the engine's notification
-        service, for the "Needs you" items; and this service, in process, as the work API of the Masters and
-        coordinators. It also binds the waits of run sessions on `agent_sessions` (`take_waits_with`): one that a
+        service, for the "Needs you" items; this service, in process, as the work API of the Masters and
+        coordinators; and the Masters' git, in the sandboxes of the agent sessions (`SandboxMasterGit`, its processes
+        on the engine's `coding_environment` service). It also binds the waits of run sessions on `agent_sessions` (`take_waits_with`): one that a
         coordinator of their owner holds is the work service's to put in the owner's inbox."""
         from naas_abi_core.services.iam.roles import SERVICE_ACCOUNTS
         from naas_abi_core.services.work.coordinators.adapters.secondary.allow_every_secret_right import (
@@ -334,6 +335,9 @@ class WorkService(CoordinatorOperations, ServiceBase):
             OfferCoordinatorModels,
             OfferMasterModels,
         )
+        from naas_abi_core.services.work.host.master_sandboxes import (
+            AgentSessionSandboxes,
+        )
         from naas_abi_core.services.work.host.organisation import (
             OrganisationBinding,
             OrganisationContext,
@@ -345,6 +349,10 @@ class WorkService(CoordinatorOperations, ServiceBase):
         from naas_abi_core.services.work.host.work_api import WorkApiDispatcher
         from naas_abi_core.services.work.master.adapters.secondary.runs_agent_launcher import (
             RunsAgentLauncher,
+        )
+        from naas_abi_core.services.work.master.adapters.secondary.sandbox_master_git import (
+            RefusingMasterGit,
+            SandboxMasterGit,
         )
         from naas_abi_core.services.work.master.domain.models import person_key
         from naas_abi_core.services.work.needs_you.adapters.secondary.notification_service_notifications import (
@@ -391,6 +399,27 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 self._profiles,
                 coordinator_profile=self._coordinator_profile,
                 master_profile=self._master_profile,
+                repository_of=self._project_repository,
+            )
+
+        def master_git(ctx: OrganisationContext) -> Any:
+            """git in the sandboxes of the organisation's task sessions and in its Masters' own (the home project's
+            checkout)."""
+            if agent_sessions is None:
+                return RefusingMasterGit()
+
+            def masters() -> Any:
+                agent = ctx.master_agent
+                return agent.sessions() if agent is not None else {}
+
+            return SandboxMasterGit(
+                AgentSessionSandboxes(
+                    ctx.scope,
+                    ctx.home,
+                    masters,
+                    agent_sessions,
+                    self._coding_environment,
+                )
             )
 
         take = getattr(agent_sessions, "take_waits_with", None)
@@ -584,6 +613,19 @@ class WorkService(CoordinatorOperations, ServiceBase):
             organisation_container=organisation_container,
             notifications=NotificationServiceNotifications(self._notification),
             workspace_container=self._workspace_container,
+            master_git=master_git,
+        )
+
+    def _coding_environment(self) -> Any:
+        """The engine's `coding_environment` service, read at each call: None before the services are set, or
+        without it. Its sandbox processes run in process only."""
+        try:
+            services = self.services
+        except Exception:  # noqa: BLE001 - not set yet
+            return None
+        available = getattr(services, "coding_environment_available", None)
+        return (
+            services.coding_environment if callable(available) and available() else None
         )
 
     def _notification(self) -> Any:

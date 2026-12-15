@@ -1137,6 +1137,13 @@ in a worker thread. It never raises: a failure is a warning with the key alone, 
   `status`, `diff`, `log`, `show` or `reflog` a request (`git_policy._outside`). Without this rule, `git diff /dev/null
   <path>` would compare any file that git can read, in no-index mode, which git turns on by itself. The `MasterGit`
   adapter runs a read only in a git work tree, with no filter and no file system monitor (`MasterGit.run`).
+- `SandboxMasterGit` keeps these rules in the sandbox: a read runs only when `git_policy.is_read` takes it, and only
+  where `git rev-parse --show-toplevel` is the clone's folder; `GitRun.config` goes as `-c name=value` before the
+  subcommand; each `filter.<name>` that the repository's configuration names is emptied (`clean`, `smudge`,
+  `process`) and made optional, with `gpg.*program=false`, `diff.ignoreSubmodules=all` and `protocol.allow=never`,
+  through `GIT_CONFIG_COUNT` (a filter's name may hold a `=`, which `-c` would split); `GIT_NO_LAZY_FETCH=1`. A read
+  whose filters cannot all be listed does not run. Every run gets `core.fsmonitor=false`, no prompt, no editor and no
+  pager, and its stdin closed. A write runs only once approved, with its approver (`MasterGit.run(by=)`).
 
 ## The multi-document write
 
@@ -1311,7 +1318,6 @@ by the host: see "The organisations" and the table below):
 | `board.ArchiveRules`, `board.LandingStatus`, `board.Landings`, `board.Retargets` | Already joined to landing (`LandingArchiveRules`, `RunsLandingStatus`, `RunsLandings`, `RunsRetargets`); the host composes `RunsLandingStatus`, the others come with landing |
 | `board.ProjectSecrets`, `board.TaskSecrets` | The secret service and the grants of secrets to sandboxes |
 | `board.AgentTaskServer`, `board.AgentTaskClient` | The agent sessions' tools, with the API |
-| `master.MasterGit` | The `agent_session` service's sandboxes |
 | `board.ProjectLabels`, `board.ProjectDirectory`, `board.WorkflowSource` | Already joined (`CatalogProjectDirectory`, `CatalogWorkflowSource`, and the host's labels over every workspace it composed); composed by the host |
 
 The bindings of the coordinators, waits and Masters (`host/organisation.py`, `WorkService.organisation_binding`):
@@ -1334,4 +1340,4 @@ The bindings of the coordinators, waits and Masters (`host/organisation.py`, `Wo
 | `needs_you.CoordinatorRequestSource`, `needs_you.MasterRequestSource` | The organisation's `Requests` and `Master` |
 | `agent_session`'s `WaitTaker` | `WorkService._takes_session_wait` → `WorkHost.takes_session_wait` (`AgentSessionService.take_waits_with`) |
 | `BoardTaskAgents(session_owners=)`, `BoardTaskProposals(session_owner=)`, `agent_fact(owner=)` | `AgentSessionOwners`; a run's session without one: its task's owner |
-| `master.MasterGit` | In memory (`InMemoryMasterGit`) |
+| `master.MasterGit` | `SandboxMasterGit` on `AgentSessionSandboxes` (`host/master_sandboxes.py`): git as a process of a sandbox (`coding_environment.open_process`), in the folder of its clone. A task's sandbox is the sandbox of its newest run session with a clone, and only when the session's owner is the task's owner; a project's checkout is the clone in the asking Master's own sandbox (`Place.session_id`), for the home project alone, while that Master's session is live (a Master's session starts with its project's repository cloned: `AgentSessionAgents(repository_of=)`). A read reads the session as the Master's account for its person; a write, as the work service's account, after the approvers rule checked its approver. The process runs for the sandbox's owner (the engine on behalf of the owner, in the session's container), as the agent session service runs every process of a sandbox: a sandbox is personal. Without agent sessions, `RefusingMasterGit` (each run unavailable); in memory for tests (`InMemoryMasterGit`) |

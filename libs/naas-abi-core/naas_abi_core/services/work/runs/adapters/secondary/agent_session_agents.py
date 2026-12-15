@@ -66,7 +66,10 @@ class AgentSessionAgents(AgentSessionRuns):
     `home(organisation_id)`: the workspace and the project of the organisation's home project, None while none is
     chosen. `profiles`: the profile of each agent provider. `coordinator_profile` and `master_profile`: the profile every
     coordinator's (a thread's too) or Master's session starts, whatever its provider; when None, its provider's. Such a
-    profile names the tool group `coordinator` or `master`: its agent then calls its operations as MCP tools."""
+    profile names the tool group `coordinator` or `master`: its agent then calls its operations as MCP tools.
+    `repository_of(workspace_id, project_id)`: the project's `source_control` repository (sync, read in the worker
+    thread). A Master's session starts with its project's repository cloned on its default branch: the checkout where
+    `master.git` runs for a project (`SandboxMasterGit`). A coordinator's starts with no clone."""
 
     def __init__(
         self,
@@ -78,8 +81,11 @@ class AgentSessionAgents(AgentSessionRuns):
         *,
         coordinator_profile: str | None = None,
         master_profile: str | None = None,
+        repository_of: Callable[[str, int], str | None] | None = None,
     ) -> None:
-        super().__init__(sessions, project_container, profiles)
+        super().__init__(
+            sessions, project_container, profiles, repository_of=repository_of
+        )
         self._workspace_container = workspace_container
         self._home = home
         self._phase_profiles = {
@@ -101,12 +107,23 @@ class AgentSessionAgents(AgentSessionRuns):
         )
 
         def start() -> Any:
+            clone: dict[str, Any] = {}
+            if (
+                spec.phase is Phase.MASTER
+                and self._repository_of is not None
+                and spec.project_id is not None
+                and spec.workspace_id is not None
+            ):
+                repository = self._repository_of(spec.workspace_id, spec.project_id)
+                if repository:
+                    clone = {"repository": repository}
             with inside(container_of()):
                 return self._sessions.start(
                     workspace_id=workspace_id,
                     profile_id=profile,
                     title=spec.label,
                     prompt=_first_prompt(spec),
+                    **clone,
                 )
 
         session = await _as_caller(start)

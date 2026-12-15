@@ -144,6 +144,7 @@ from naas_abi_core.services.work.master.domain.master import Master
 from naas_abi_core.services.work.master.ports import (
     AgentLauncher,
     ApiDispatcher,
+    MasterGit,
     MasterModels,
 )
 from naas_abi_core.services.work.needs_you.adapters.secondary.document_needs_you_store import (
@@ -217,7 +218,9 @@ class OrganisationBinding:
     `project_container(project_id)` and `organisation_container(org)`: IAM's containers, for the agents' reach.
     `rights(ctx)`: why a coordinator may no longer act for its person, None while it may (None: never asked).
     `notifications`: the people's "Needs you" inbox (the notification service; None: no item is sent).
-    `workspace_container(workspace_id)`: IAM's container of a workspace, for an item that names no project."""
+    `workspace_container(workspace_id)`: IAM's container of a workspace, for an item that names no project.
+    `master_git`: where the Masters run git (`SandboxMasterGit` on the agent sessions' sandboxes; in memory when
+    none is given)."""
 
     coordinator_launcher: Callable[[OrganisationContext], CoordinatorLauncher]
     agent_launcher: Callable[[OrganisationContext], AgentLauncher]
@@ -241,6 +244,9 @@ class OrganisationBinding:
     timings: OrganisationTimings = field(default_factory=OrganisationTimings)
     notifications: Notifications | None = None
     workspace_container: Callable[[str], str | None] | None = None
+    master_git: Callable[[OrganisationContext], MasterGit] = lambda ctx: (
+        InMemoryMasterGit()
+    )
 
 
 @dataclass
@@ -741,7 +747,7 @@ def compose_organisation(
         request_log,
         api,
         RouteMasterBoard(api),
-        InMemoryMasterGit(),
+        binding.master_git(context),
         clock=clock,
         coordinators=ConversationsMasterCoordinators(conversations, master_agent),
         agents=master_agent,
