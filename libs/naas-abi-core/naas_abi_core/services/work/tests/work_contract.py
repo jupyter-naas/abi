@@ -654,7 +654,8 @@ class WorkContract:
         self, work: Work, service: WorkService, project: Project
     ):
         task = work.create_task(project.id, NewTask("Fix the login", stage="ready"))
-        other = work.create_task(project.id, NewTask("Write the spec"))
+        # Both in Ready, where no agent starts: a run the host starts meanwhile would change the board between reads.
+        other = work.create_task(project.id, NewTask("Write the spec", stage="ready"))
         work.link_tasks(task.id, other.id)
         work.add_note(task.id, "Check the redirect.")
         work.add_file(task.id, "spec.md", "text/markdown", b"# Spec")
