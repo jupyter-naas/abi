@@ -398,17 +398,25 @@ diffs from the base's head, not from the merge base. So `get_diff`:
 Each path comes once, sorted. A blob with a NUL byte in its first 8000 bytes
 (git's rule) gets git's `Binary files a/x and b/x differ` line (`/dev/null` for
 a side that is missing), which the work service shows as binary. A blob over
-`MAX_DIFF_BLOB` (1 MiB) on one side is not read: no patch, counts 0. A mode
-change only, and a non-empty blob moved with no change (`renamed`, with
-`old_path`), get an empty patch. A submodule gets git's `Subproject commit`
-lines. Past `MAX_DIFF_FILES` (300) files, or with fewer commits than
+`MAX_DIFF_BLOB` (1 MiB) on one side is not read: no patch, counts 0. So is a
+blob that Forgejo does not give whole: over its `[api] DEFAULT_MAX_BLOB_SIZE`
+(10 MiB by default; an admin can set it lower) `/git/blobs` gives an empty
+`content` with the blob's `size`, and a decoded blob of another length than its
+tree entry's `size` gets no patch either. An empty text there would hide the new
+lines: with no patch, a reader that must see them (the landing's secret scan)
+reads the whole file, and the Changes tab shows the file with +0 −0 and "The
+forge gives no diff for this file". A mode change only, and a non-empty blob
+moved with no change (`renamed`, with `old_path`), get an empty patch. A
+submodule gets git's `Subproject commit` line on its side (the other side, a
+file, its own lines). Past `MAX_DIFF_FILES` (300) files, or with fewer commits than
 `total_commits`, the diff is `truncated`.
 
 A base Forgejo does not have is a 404; a head it does not have is a 500 (git's
 "bad revision", which Forgejo shows to an administrator only). Either one, in
 a repository that exists, is `ValidationError`; for a 500 the adapter first
-reads the head's commit (`GET /git/commits/{head}`), and raises the 500 again
-when the commit is there. `get_proposal_diff` keeps the `Binary files` line of
+reads the head's commit (`GET /git/commits/{head}`, the head as one encoded
+segment: Forgejo 9 and 11 find a branch with slashes there, checked live), and
+raises the 500 again when the commit is there. `get_proposal_diff` keeps the `Binary files` line of
 a binary file too.
 
 Tests: `ForgejoAdapter_diff_test.py` replays the answers of Forgejo 9.0.3 and

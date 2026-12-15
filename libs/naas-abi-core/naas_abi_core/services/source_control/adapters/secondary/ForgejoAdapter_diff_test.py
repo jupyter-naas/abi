@@ -167,6 +167,21 @@ def test_a_branch_that_merged_main_diffs_from_the_newest_merge_base(version) -> 
 
 
 @pytest.mark.parametrize("version", VERSIONS)
+def test_a_blob_the_forge_does_not_give_whole_has_no_patch(version) -> None:
+    # Recorded with ``[api] DEFAULT_MAX_BLOB_SIZE = 16``: Forgejo answers the
+    # blob of ``big.txt`` (29 bytes, then 49) with ``"content": ""`` and its
+    # size. Its new text must not look empty: no patch, so a secret scan reads
+    # the whole file.
+    data = json.loads((RECORDINGS / f"get_diff_blob_limit_{version}.json").read_text())
+    forge = Forge(data["answers"])
+    diff = _adapter(forge).get_diff(repo_id="alice/proj", base="main", head="task")
+    assert _rows(diff.files) == [
+        ("big.txt", "modified", 0, 0, None, None),
+        ("s.txt", "modified", 1, 1, "@@ -1 +1 @@\n-one\n+two\n", None),
+    ]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
 def test_a_head_the_repository_lacks_is_invalid(version) -> None:
     # Forgejo answers 500 (its text, git's "bad revision", only to an
     # administrator); the head's commit is missing.
@@ -279,8 +294,8 @@ def test_a_folder_is_read_only_when_its_tree_changed() -> None:
                 _tree(
                     "c1", [_entry("same", "t1", "tree"), _entry("dir", "t3", "tree")]
                 ),
-                _tree("t2", [_entry("x.txt", "b1")]),
-                _tree("t3", [_entry("x.txt", "b2")]),
+                _tree("t2", [_entry("x.txt", "b1", size=2)]),
+                _tree("t3", [_entry("x.txt", "b2", size=2)]),
                 _blob("b1", b"1\n"),
                 _blob("b2", b"2\n"),
             ]
@@ -346,8 +361,8 @@ def test_a_binary_change_is_git_s_binary_line() -> None:
         dict(
             [
                 _compare([("c1", ["m"])]),
-                _tree("m", [_entry("i.png", "b1")]),
-                _tree("c1", [_entry("i.png", "b2")]),
+                _tree("m", [_entry("i.png", "b1", size=12)]),
+                _tree("c1", [_entry("i.png", "b2", size=2)]),
                 _blob("b1", b"text before\n"),
                 _blob("b2", b"\x00\x01"),
             ]
@@ -386,6 +401,48 @@ def test_a_mode_change_and_a_submodule() -> None:
             None,
         ),
         ("run.sh", "modified", 0, 0, "", None),
+    ]
+
+
+def test_a_blob_shorter_than_its_size_has_no_patch() -> None:
+    blob = _blob("b2", b"new\n")
+    blob[1]["body"]["size"] = 9
+    forge = Forge(
+        dict(
+            [
+                _compare([("c1", ["m"])]),
+                _tree("m", [_entry("a.txt", "b1", size=4)]),
+                _tree("c1", [_entry("a.txt", "b2", size=9)]),
+                _blob("b1", b"old\n"),
+                blob,
+            ]
+        )
+    )
+    diff = _adapter(forge).get_diff(repo_id="alice/proj", base="main", head="task")
+    assert _rows(diff.files) == [("a.txt", "modified", 0, 0, None, None)]
+
+
+def test_a_submodule_that_becomes_a_file_shows_the_file_s_text() -> None:
+    forge = Forge(
+        dict(
+            [
+                _compare([("c1", ["m"])]),
+                _tree("m", [_entry("lib", "s1", "commit")]),
+                _tree("c1", [_entry("lib", "b1", size=5)]),
+                _blob("b1", b"text\n"),
+            ]
+        )
+    )
+    diff = _adapter(forge).get_diff(repo_id="alice/proj", base="main", head="task")
+    assert _rows(diff.files) == [
+        (
+            "lib",
+            "modified",
+            1,
+            1,
+            "@@ -1 +1 @@\n-Subproject commit s1\n+text\n",
+            None,
+        )
     ]
 
 

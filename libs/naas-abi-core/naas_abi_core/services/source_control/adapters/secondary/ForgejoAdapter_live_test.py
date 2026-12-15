@@ -28,7 +28,10 @@ import pytest
 from naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter import (
     ForgejoAdapter,
 )
-from naas_abi_core.services.source_control.SourceControlPorts import FileWrite
+from naas_abi_core.services.source_control.SourceControlPorts import (
+    FileWrite,
+    ValidationError,
+)
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
     GenericSourceControlSecondaryAdapterTest,
 )
@@ -138,6 +141,9 @@ def test_live_branch_diff() -> None:
             f"{folder}/shared.txt",
         ]
         assert adapter.get_diff(repo_id=repo, base=task, head=task).files == ()
+        # A head with a slash that the repository does not have (Forgejo: a 500).
+        with pytest.raises(ValidationError):
+            adapter.get_diff(repo_id=repo, base=base, head=f"{task}/gone")
     finally:
         for name in (task, base):
             with contextlib.suppress(Exception):

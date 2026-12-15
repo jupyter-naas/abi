@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import difflib
 import posixpath
 import re
@@ -963,32 +964,62 @@ class ForgejoAdapter(ISourceControlAdapter):
         blobs: dict[str, bytes],
     ) -> tuple[str | None, int, int]:
         """The patch of one path (from its hunks on, as a forge's ``patch``),
-        its added and its removed lines."""
-        if a is not None and b is not None and a.get("sha") == b.get("sha"):
-            return "", 0, 0  # its mode only
-        if any(e is not None and e.get("type") == "commit" for e in (a, b)):
-            # A submodule: git's "Subproject commit" lines.
-            old = [] if a is None else [f"Subproject commit {a.get('sha')}\n"]
-            new = [] if b is None else [f"Subproject commit {b.get('sha')}\n"]
-            return _unified_patch(old, new)
-        if any(
-            e is not None and int(e.get("size") or 0) > MAX_DIFF_BLOB for e in (a, b)
+        its added and its removed lines. No patch (None, counts 0) when a side
+        is a blob over ``MAX_DIFF_BLOB``, or one the forge did not give whole:
+        a reader that must see the file's text (the secret scan) reads the
+        whole file then."""
+        if (
+            a is not None
+            and b is not None
+            and a.get("sha") == b.get("sha")
+            and a.get("type") == b.get("type")
         ):
-            return None, 0, 0
-        old_data = b"" if a is None else self._blob(repo_id, str(a.get("sha")), blobs)
-        new_data = b"" if b is None else self._blob(repo_id, str(b.get("sha")), blobs)
-        if b"\0" in old_data[:BINARY_PROBE] or b"\0" in new_data[:BINARY_PROBE]:
+            return "", 0, 0  # its mode only
+        if any(
+            entry is not None
+            and entry.get("type") != "commit"
+            and int(entry.get("size") or 0) > MAX_DIFF_BLOB
+            for entry in (a, b)
+        ):
+            return None, 0, 0  # not read
+        sides: list[bytes | list[str]] = []
+        for entry in (a, b):
+            if entry is None:
+                sides.append(b"")
+            elif entry.get("type") == "commit":
+                # A submodule: git's "Subproject commit" line.
+                sides.append([f"Subproject commit {entry.get('sha')}\n"])
+            else:
+                data = self._blob(repo_id, entry, blobs)
+                if data is None:
+                    return None, 0, 0
+                sides.append(data)
+        if any(
+            isinstance(side, bytes) and b"\0" in side[:BINARY_PROBE] for side in sides
+        ):
             left = "/dev/null" if a is None else f"a/{path}"
             right = "/dev/null" if b is None else f"b/{path}"
             return f"Binary files {left} and {right} differ\n", 0, 0
-        return _unified_patch(_text_lines(old_data), _text_lines(new_data))
+        old, new = (
+            side if isinstance(side, list) else _text_lines(side) for side in sides
+        )
+        return _unified_patch(old, new)
 
-    def _blob(self, repo_id: str, sha: str, blobs: dict[str, bytes]) -> bytes:
+    def _blob(self, repo_id: str, entry: dict, blobs: dict[str, bytes]) -> bytes | None:
+        """The bytes of a tree entry's blob, or None when the forge did not give
+        all of them: Forgejo gives an empty ``content`` for a blob over its
+        ``[api] DEFAULT_MAX_BLOB_SIZE``, which an admin can set below
+        ``MAX_DIFF_BLOB``."""
+        sha = str(entry.get("sha"))
         if sha not in blobs:
             blob = self._request("GET", self._repo(repo_id, f"/git/blobs/{_seg(sha)}"))
             content = blob.get("content") if isinstance(blob, dict) else None
-            blobs[sha] = base64.b64decode(content or "")
-        return blobs[sha]
+            try:
+                blobs[sha] = base64.b64decode(content or "")
+            except (binascii.Error, TypeError, ValueError):
+                return None
+        data = blobs[sha]
+        return data if len(data) == int(entry.get("size") or 0) else None
 
     def create_proposal(
         self,
