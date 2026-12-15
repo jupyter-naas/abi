@@ -8,6 +8,7 @@ from naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter imp
     ForgejoAdapter,
 )
 from naas_abi_core.services.source_control.SourceControlPorts import (
+    PROPOSAL_CLOSED,
     PROPOSAL_OPEN,
     REVIEW_APPROVED,
     AccessDeniedError,
@@ -16,6 +17,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeBlockedError,
     MergeConflictError,
     ProposalHeadChangedError,
+    ProposalMergedError,
     ProposalNotFoundError,
     RepoExistsError,
     RepoNotFoundError,
@@ -976,3 +978,117 @@ def test_a_revoke_deletes_the_token_by_name_as_the_user() -> None:
     patches = [c for c in forge.calls if c["method"] == "PATCH"]
     assert all(c["json"]["login_name"] == "p-1" for c in patches)
     assert forge.tokens == {}
+
+
+# -- update_proposal: PATCH /repos/{owner}/{repo}/pulls/{number} --------------------
+
+
+def _update_session(
+    patch: FakeResponse,
+    current: dict | None = None,
+    branch: FakeResponse | None = None,
+) -> FakeSession:
+    return FakeSession(
+        [
+            # Before "/pulls/7": the reviews path holds it too.
+            ("GET", "/repos/alice/proj/pulls/7/reviews", FakeResponse(200, [])),
+            ("GET", "/repos/alice/proj/pulls/7", FakeResponse(200, current or _PULL)),
+            (
+                "GET",
+                "/repos/alice/proj/branches/",
+                branch or FakeResponse(200, {"name": "next", "commit": {"id": "c"}}),
+            ),
+            ("PATCH", "/repos/alice/proj/pulls/7", patch),
+        ]
+    )
+
+
+def _patches(session: FakeSession) -> list[dict]:
+    return [c["json"] for c in session.calls if c["method"] == "PATCH"]
+
+
+def test_update_proposal_retargets_an_open_pull_request_in_one_patch() -> None:
+    patched = {**_PULL, "base": {"ref": "next"}, "title": "T"}
+    session = _update_session(FakeResponse(200, patched))
+    proposal = _adapter(session).update_proposal(
+        repo_id="alice/proj", number=7, target_branch="next", title="T", body=""
+    )
+    assert (proposal.state, proposal.target_branch, proposal.title) == (
+        PROPOSAL_OPEN,
+        "next",
+        "T",
+    )
+    assert _patches(session) == [{"title": "T", "body": "", "base": "next"}]
+    # The target branch is read before anything is sent.
+    methods = [(c["method"], c["url"].split("/api/v1")[1]) for c in session.calls]
+    assert methods.index(("GET", "/repos/alice/proj/branches/next")) < methods.index(
+        ("PATCH", "/repos/alice/proj/pulls/7")
+    )
+
+
+def test_update_proposal_closes_with_the_fields_set() -> None:
+    session = _update_session(FakeResponse(200, {**_PULL, "state": "closed"}))
+    proposal = _adapter(session).update_proposal(
+        repo_id="alice/proj", number=7, state="closed", title="T"
+    )
+    assert proposal.state == PROPOSAL_CLOSED
+    assert _patches(session) == [{"state": "closed", "title": "T"}]
+
+
+def test_a_reopen_with_a_new_target_reopens_then_retargets() -> None:
+    session = _update_session(
+        FakeResponse(200, {**_PULL, "base": {"ref": "next"}}),
+        current={**_PULL, "state": "closed"},
+    )
+    proposal = _adapter(session).update_proposal(
+        repo_id="alice/proj", number=7, state="open", target_branch="next", body="b"
+    )
+    assert proposal.target_branch == "next"
+    assert _patches(session) == [{"state": "open", "body": "b"}, {"base": "next"}]
+
+
+@pytest.mark.parametrize(
+    ("change", "current", "error"),
+    [
+        ({"state": "closed", "target_branch": "next"}, {}, ValidationError),
+        ({"target_branch": "next"}, {"state": "closed"}, ValidationError),
+        ({"target_branch": "feature"}, {}, ValidationError),
+        ({"title": "x"}, {"state": "closed", "merged": True}, ProposalMergedError),
+    ],
+    ids=["close-and-retarget", "retarget-closed", "own-source", "merged"],
+)
+def test_update_proposal_refusals_send_nothing(change, current, error) -> None:
+    session = _update_session(FakeResponse(200, _PULL), current={**_PULL, **current})
+    with pytest.raises(error):
+        _adapter(session).update_proposal(repo_id="alice/proj", number=7, **change)
+    assert _patches(session) == []
+
+
+def test_a_missing_target_branch_is_refused_before_the_patch() -> None:
+    session = _update_session(
+        FakeResponse(200, _PULL),
+        branch=FakeResponse(404, {"message": "branch not found"}, "branch not found"),
+    )
+    with pytest.raises(ValidationError):
+        _adapter(session).update_proposal(
+            repo_id="alice/proj", number=7, target_branch="gone"
+        )
+    assert _patches(session) == []
+
+
+def test_a_second_open_pull_request_is_a_validation_error() -> None:
+    session = _update_session(
+        FakeResponse(409, {"message": "pull request already exists"}, "already exists")
+    )
+    with pytest.raises(ValidationError):
+        _adapter(session).update_proposal(
+            repo_id="alice/proj", number=7, target_branch="next"
+        )
+
+
+def test_update_of_a_missing_pull_request_is_not_found() -> None:
+    session = FakeSession([])
+    with pytest.raises(ProposalNotFoundError):
+        _adapter(session).update_proposal(
+            repo_id="alice/proj", number=7, state="closed"
+        )

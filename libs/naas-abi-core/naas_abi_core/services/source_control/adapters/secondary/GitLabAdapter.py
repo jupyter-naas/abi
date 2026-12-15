@@ -61,6 +61,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     SourceControlError,
     ValidationError,
     WorkflowRun,
+    proposal_update_steps,
 )
 
 PAGE = 100  # GitLab's largest page
@@ -803,7 +804,12 @@ class GitLabAdapter(ISourceControlAdapter):
             ) from None
         diffs = compare.get("diffs", []) if isinstance(compare, dict) else []
         return Diff(
-            files=tuple(self._to_diff_file(d) for d in diffs if isinstance(d, dict))
+            files=tuple(self._to_diff_file(d) for d in diffs if isinstance(d, dict)),
+            # GitLab names its diff overflow `compare_timeout`: the comparison
+            # went past the diff limits or timed out, so files may be missing.
+            truncated=bool(
+                compare.get("compare_timeout") if isinstance(compare, dict) else False
+            ),
         )
 
     # -- Proposals (merge requests) ------------------------------------------
@@ -875,6 +881,72 @@ class GitLabAdapter(ISourceControlAdapter):
             reads += 1
         approvals = len(self._approved_by(repo_id, number))
         return self._to_proposal(mr, approvals)
+
+    def update_proposal(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        state: str | None = None,
+        target_branch: str | None = None,
+        title: str | None = None,
+        body: str | None = None,
+    ) -> Proposal:
+        # PUT …/merge_requests/{iid}: state_event, target_branch, title,
+        # description. The rule of every adapter (proposal_update_steps) and the
+        # target branch are checked before anything is sent.
+        name = f"Merge request !{int(number)}"
+        mr = self._request("GET", self._mr(repo_id, number), kind="proposal")
+        if mr.get("state") == "locked":
+            # GitLab locks a merge request while it merges it.
+            raise ValidationError(f"{name} is locked: it is being merged")
+        opened = mr.get("state") == "opened"
+        steps = proposal_update_steps(
+            name=name,
+            current=_PROPOSAL_STATES.get(str(mr.get("state", "")), PROPOSAL_CLOSED),
+            source_branch=str(mr.get("source_branch", "")),
+            state=state,
+            target_branch=target_branch,
+        )
+        if target_branch is not None:
+            try:
+                self._request(
+                    "GET",
+                    self._project(
+                        repo_id, f"/repository/branches/{_seg(target_branch)}"
+                    ),
+                    kind="branch",
+                )
+            except BranchNotFoundError:
+                raise ValidationError(
+                    f"{repo_id} has no branch {target_branch}", status=404
+                ) from None
+        first: dict[str, Any] = {}
+        if state == PROPOSAL_CLOSED and opened:
+            first["state_event"] = "close"
+        elif state == PROPOSAL_OPEN and not opened:
+            first["state_event"] = "reopen"
+        # Else it has the state asked: GitLab takes no empty update.
+        if title is not None:
+            first["title"] = title
+        if body is not None:
+            first["description"] = body
+        second = {} if target_branch is None else {"target_branch": target_branch}
+        for payload in [first, second] if steps == 2 else [{**first, **second}]:
+            if not payload:
+                continue
+            try:
+                mr = self._request(
+                    "PUT", self._mr(repo_id, number), json=payload, kind="proposal"
+                )
+            except AccessDeniedError:
+                raise
+            except SourceControlError as exc:
+                # 409: another open merge request from this source branch.
+                if exc.status == 409:
+                    raise ValidationError(str(exc), status=409) from None
+                raise
+        return self._to_proposal(mr, len(self._approved_by(repo_id, number)))
 
     def _approved_by(self, repo_id: str, number: int) -> list[dict]:
         result = self._request(

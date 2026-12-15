@@ -268,7 +268,6 @@ def compose(
     projects = ProjectCatalog(
         DocumentProjectRepository(store, workspace, organisation),
         workflows=CatalogWorkflowDefaults(workflows),
-        clock=clock,
         workspace_name=workspace,
     )
     tasks = DocumentTaskRepository(store, clock)

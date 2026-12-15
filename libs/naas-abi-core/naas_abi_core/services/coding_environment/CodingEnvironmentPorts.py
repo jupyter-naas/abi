@@ -133,18 +133,58 @@ def environment_name_ok(name: object) -> bool:
     return isinstance(name, str) and bool(_ENVIRONMENT_NAME.fullmatch(name))
 
 
-def repository_ok(repository: object) -> bool:
-    """``<owner>/<name>``: two segments of letters, digits, ``.``, ``_``, ``-``,
-    none starting with ``.`` or ``-`` (git and a shell read none as an option)."""
-    if not isinstance(repository, str) or repository.count("/") != 1:
-        return False
-    return all(
+# Where a new branch is cut from: at most this many branches, tried in order.
+MAX_CUT_FROM = 4
+# The most segments a repository's owner has on a named forge (GitLab's
+# subgroups); the default forge's owner is one segment.
+MAX_OWNER_SEGMENTS = 20
+# A named forge: the part of a full repository id before ``:``
+# (``source_control``'s rule).
+_FORGE = re.compile(r"[a-z][a-z0-9-]{0,31}")
+
+
+def _repository_segment_ok(part: str) -> bool:
+    return bool(
         part
         and len(part) <= 100
         and part[0] not in ".-"
         and all(c.isascii() and (c.isalnum() or c in "._-") for c in part)
-        for part in repository.split("/")
     )
+
+
+def split_repository(repository: object) -> tuple[str, str] | None:
+    """A repository id as ``(forge, <owner>/<name>)``: ``github:acme/app`` is
+    ``("github", "acme/app")``, ``acme/app`` (the default forge) is
+    ``("", "acme/app")``. None when it is not a repository id
+    (``repository_ok``)."""
+    if not isinstance(repository, str):
+        return None
+    forge, sep, local = repository.rpartition(":")
+    if sep and not _FORGE.fullmatch(forge):
+        return None
+    parts = local.split("/")
+    most = MAX_OWNER_SEGMENTS + 1 if forge else 2
+    if not 2 <= len(parts) <= most:
+        return None
+    if not all(_repository_segment_ok(part) for part in parts):
+        return None
+    return forge, local
+
+
+def repository_ok(repository: object) -> bool:
+    """A ``source_control`` repository id: ``<owner>/<name>`` on the default
+    forge, ``<forge>:<owner>/<name>`` on a named forge, where the owner can
+    have up to ``MAX_OWNER_SEGMENTS`` segments (GitLab's subgroups: the forge
+    says if it has them). Each segment is letters, digits, ``.``, ``_``,
+    ``-``, and does not start with ``.`` or ``-`` (git and a shell read none
+    as an option)."""
+    return split_repository(repository) is not None
+
+
+def repository_folder(repository: str) -> str:
+    """The folder of a repository's clone in a sandbox: its name, the last
+    segment of its id (``/sandbox/<name>``)."""
+    return repository.rsplit("/", 1)[-1]
 
 
 # A branch: segments of letters, digits, ``.``, ``_``, ``-`` split by ``/``.
@@ -352,14 +392,46 @@ class ISandboxProcessAdapter(ABC):
         no secret value in ``env``: grant it (``grant_credential``)."""
 
 
+# The kinds of a sandbox's git credential (``GitCredential.kind``):
+# - a token of the owner's forge user on the default forge
+#   (``source_control.mint_revocable_git_token``), revoked by its name;
+GIT_USER_TOKEN = "user"
+# - a token for the one repository on a named forge
+#   (``source_control.mint_repo_token``), renewed before its end and revoked
+#   by its value;
+GIT_REPO_TOKEN = "repo"
+# - the bot token of a named forge that mints no repository token, from the
+#   secret service by its key: never revoked (it is the forge's bot).
+GIT_BOT_TOKEN = "bot"
+GIT_CREDENTIAL_KINDS = (GIT_USER_TOKEN, GIT_REPO_TOKEN, GIT_BOT_TOKEN)
+
+
 @dataclass(frozen=True)
 class GitCredential:
     """A git token for the clone of one sandbox. The sandbox gets only a
-    placeholder of it; ``repr`` never shows the token."""
+    placeholder of it; ``repr`` never shows the token.
 
-    name: str  # the token's name at the forge, which revokes it
-    username: str  # the forge user it belongs to
+    ``name`` is what names the token without its value: the token's name at
+    the forge for a ``user`` token (which revokes it), the secret's key for a
+    ``bot`` token, empty for a ``repo`` token (revoked by its value).
+    ``expires_at`` (ISO 8601, UTC) is the end of a ``repo`` token."""
+
+    name: str
+    username: str  # the git user name sent with the token
     token: str = field(repr=False)
+    kind: str = GIT_USER_TOKEN
+    expires_at: str | None = None
+
+
+@dataclass(frozen=True)
+class GitGrant:
+    """The git credential of a sandbox, as the backend holds it (never its
+    value): the repository it was cloned from, the credential's kind, and the
+    provider (``update_credential``) that holds it."""
+
+    repository: str
+    kind: str
+    provider: str
 
 
 @dataclass(frozen=True)
@@ -367,9 +439,10 @@ class SandboxRequest:
     """What ``provision_sandbox`` makes: one sandbox of ``owner`` in the ABI
     ``organization`` and ``workspace`` (ids; empty for none), and in the work
     ``project`` when the call names one, from a template, with an optional
-    clone of ``repository`` (``<owner>/<name>``) into ``/sandbox/<name>``, on
-    ``branch`` when given (checked out, or made from the default branch when
-    the repository has no such branch)."""
+    clone of ``repository`` (a ``source_control`` id: ``<owner>/<name>``, or
+    ``<forge>:<owner>/<name>`` on a named forge) into ``/sandbox/<name>``, on
+    ``branch`` when given (checked out, or made from ``cut_from`` when the
+    repository has no such branch)."""
 
     owner: str
     organization: str
@@ -379,6 +452,9 @@ class SandboxRequest:
     repository: str | None = None
     git: GitCredential | None = None
     branch: str | None = None
+    # Where a new ``branch`` is cut from: the first of these branches that the
+    # remote has; none of them is a failure. Empty: the default branch.
+    cut_from: tuple[str, ...] = ()
     # The engine's mark of what made it (``WorkspaceStatus.purpose``).
     purpose: str | None = None
     # The work project of the call's container (its sandbox policy applies).
@@ -466,8 +542,35 @@ class ISandboxAdapter(ICodingEnvironmentAdapter, ISandboxProcessAdapter):
 
     @abstractmethod
     def git_token_names(self, *, workspace_id: str) -> list[str]:
-        """The names of the git tokens that the sandbox holds, which its
-        deletion revokes. An unknown sandbox has none."""
+        """The names of the ``user`` git tokens that the sandbox holds, which
+        its deletion revokes. An unknown sandbox has none."""
+
+    # -- named forges (not abstract: a backend that knows no named forge
+    # clones from the default forge only) --
+
+    def git_forges(self) -> tuple[str, ...]:
+        """The named forges (``source_control``'s ``forges:``) whose
+        repositories this backend clones: it knows their git host."""
+        return ()
+
+    def forge_token_secret(self, forge: str) -> str | None:
+        """The key of the secret that holds the bot token of the named forge
+        ``forge``, for a forge that mints no repository token; None when the
+        backend has none."""
+        return None
+
+    def git_grant(self, *, workspace_id: str) -> GitGrant | None:
+        """The sandbox's git credential (never its value), or None: no clone,
+        or an unknown sandbox."""
+        return None
+
+    def update_git_credential(self, *, workspace_id: str, token: str) -> None:
+        """A new value of the sandbox's git credential (a renewed ``repo``
+        token), under the placeholder its processes hold already. No error
+        or log holds the value."""
+        raise NotImplementedError(
+            f"{type(self).__name__} does not renew a git credential"
+        )
 
     # -- the sandbox policy (not abstract: a backend with no policy has none) --
 

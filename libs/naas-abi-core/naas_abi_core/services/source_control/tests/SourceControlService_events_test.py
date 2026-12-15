@@ -140,6 +140,9 @@ class _BlockedMergeAdapter(ISourceControlAdapter):
     def get_proposal(self, **kwargs) -> Proposal:
         return self.create_proposal()
 
+    def update_proposal(self, **kwargs) -> Proposal:
+        return self.create_proposal()
+
     def get_proposal_diff(self, **kwargs) -> Diff:
         return Diff()
 

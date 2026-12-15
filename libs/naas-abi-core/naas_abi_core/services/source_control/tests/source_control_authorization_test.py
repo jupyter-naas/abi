@@ -3,6 +3,8 @@ the forge user is always the call's, never a request field."""
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import pytest
 from naas_abi_core.engine.call_context import (
     CallContext,
@@ -35,8 +37,10 @@ from naas_abi_core.services.source_control.adapters.secondary.SourceControlSecon
     SourceControlSecondaryAdapterNATSClient,
 )
 from naas_abi_core.services.source_control.SourceControlPorts import (
+    PROPOSAL_CLOSED,
     AccessDeniedError,
     BranchNotFoundError,
+    ProposalNotFoundError,
     RepoExistsError,
     RepoNotFoundError,
     ValidationError,
@@ -56,7 +60,7 @@ def _facade(nats_url: str, identity: str) -> SourceControlService:
 
 
 class SourceControlContract(AuthorizationContract):
-    NOT_FOUND = (RepoNotFoundError,)
+    NOT_FOUND: ClassVar[tuple[type[BaseException], ...]] = (RepoNotFoundError,)
 
     @pytest.fixture
     def owner(self, contract_iam, tmp_path):
@@ -105,6 +109,71 @@ class TestRevokeRepoToken(SourceControlContract):
 
     def call(self, service):
         return service.revoke_repo_token(repo_id=REPO, token="fake-token")
+
+
+class TestUpdateProposal(SourceControlContract):
+    """Close, reopen or retarget a proposal: write on the proposal."""
+
+    ACTION = "source_control:UpdateProposal"
+    NOT_FOUND = (ProposalNotFoundError,)
+
+    def prepare(self, owner):
+        owner.ensure_repo(owner="acme", name="proj")
+        owner.create_branch(repo_id=REPO, name="feature", from_ref="main")
+        owner.create_proposal(
+            repo_id=REPO,
+            title="t",
+            body="b",
+            source_branch="feature",
+            target_branch="main",
+        )
+
+    def resource(self, owner):
+        return "abi:source_control:proposal/acme%2Fproj/1"
+
+    def call(self, service):
+        proposal = service.update_proposal(
+            repo_id=REPO, number=1, state=PROPOSAL_CLOSED
+        )
+        assert proposal.state == PROPOSAL_CLOSED
+        return proposal
+
+
+def test_update_proposal_is_a_write_action_on_the_proposal():
+    from naas_abi_core.services.source_control.iam_catalog import CATALOG
+
+    action = next(a for a in CATALOG.actions if a.name == "UpdateProposal")
+    assert (action.level, action.resource_types) == ("write", ("proposal",))
+    assert action.subjects == ("abi.svc.source_control.v1.update_proposal",)
+
+
+def test_a_reader_of_a_proposal_cannot_update_it():
+    sc, h, _ = _service()
+    alice = h.user("alice")
+    with as_service_account("engine"):
+        sc.ensure_repo(owner="acme", name="proj")
+        sc.create_branch(repo_id=REPO, name="feature", from_ref="main")
+        sc.create_proposal(
+            repo_id=REPO,
+            title="t",
+            body="b",
+            source_branch="feature",
+            target_branch="main",
+        )
+    h.grant(
+        alice.id,
+        statement(
+            "Allow",
+            ["source_control:GetProposal"],
+            ["abi:source_control:proposal/acme%2Fproj/1"],
+        ),
+    )
+    with h.as_(actor="api", on_behalf_of=alice):
+        assert sc.get_proposal(repo_id=REPO, number=1).state == "open"
+        with pytest.raises(PermissionDeniedError):
+            sc.update_proposal(repo_id=REPO, number=1, state=PROPOSAL_CLOSED)
+    with as_service_account("engine"):
+        assert sc.get_proposal(repo_id=REPO, number=1).state == "open"
 
 
 def _service() -> tuple[SourceControlService, IAMHarness, InMemoryAdapter]:

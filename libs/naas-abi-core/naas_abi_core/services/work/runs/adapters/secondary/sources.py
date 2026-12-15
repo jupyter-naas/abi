@@ -335,7 +335,6 @@ class CatalogProjects:
         """Read afresh on every start, resume and brief: edited instructions reach the next agent."""
         project = await self._catalog.project(project_id)
         layers = await self._catalog.instructions_for(project_id)
-        forge = project.forge
         return ProjectInfo(
             project.id,
             project.name,
@@ -349,12 +348,7 @@ class CatalogProjects:
             project.setup,
             project.workflow_id,
             workspace_id=project.workspace,
-            forge=ForgeInfo(
-                forge.kind, forge.host, forge.owner, forge.repo, forge.scheme
-            )
-            if forge
-            else None,
+            forge=ForgeInfo(project.repository) if project.repository else None,
             pull_requests=project.pull_requests,
-            forge_trusted=project.forge_trusted,
             default_branch=project.default_branch,
         )

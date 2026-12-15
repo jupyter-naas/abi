@@ -32,20 +32,17 @@ from naas_abi_core.services.work.runs.domain.models import (
     RunStatus,
     SandboxUnreachable,
     SecretFound,
-    SecretMasks,
-    SecretsUnopened,
     TaskChanged,
     TaskInfo,
     TaskLanding,
     Workflow,
     is_real_run,
 )
-from naas_abi_core.services.work.runs.domain.moves import listed, lower_first
+from naas_abi_core.services.work.runs.domain.moves import lower_first
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 from naas_abi_core.services.work.runs.ports import (
     LandingRepository,
     Lands,
-    ProjectSecrets,
     ProjectSource,
     RunRepository,
     TaskSource,
@@ -67,15 +64,15 @@ class LandingService:
     """Lands a task's branch once it enters the column of its workflow that lands (Done, on Standard), and again when
     you retry. Only a build on a branch of its own lands.
 
-    Landing (`Lands`, the `Lander` over the git ports) rebases the branch onto the base it was cut from, fast-forwards
-    the base, pushes it if it tracks a remote, then removes the task's checkout and the branch. A rebase conflict sends
-    the task back to its builder's column (In progress) with a note naming the files. Any other failure keeps the task
-    where it lands with the reason, and says whether git refused it: those are counted on the task, and its landing
-    agent can clear the way.
+    Landing (`Lands`: on `source_control`, forge only) lands the branch the agent pushed from its sandbox onto the base
+    it was cut from: through a pull request merged at once, pinned to its head, then the branch is deleted. A conflict
+    sends the task back to its builder's column (In progress) with a note, to rebase the branch in its sandbox. Any other
+    failure keeps the task where it lands with the reason, and says whether it was refused in a way its landing agent
+    can clear (a branch it did not push): those are counted on the task.
 
-    A task of a project with secrets has every commit that would land scanned for their values: a commit holding one
-    sends the task back to its builder as a conflict does, with a note naming the secret, the commit and the file,
-    never the value.
+    What would land is scanned for the values of the secrets given to the project's agents (`SecretScan`, by the
+    secret service: no value enters the work service): a value found sends the task back to its builder as a conflict
+    does, with a note naming the secret and the file, never the value.
 
     A parent with a family branch lands it, with every subtask on it, like any task's branch: from its checkout, which
     is opened on the branch first when no agent did.
@@ -84,10 +81,10 @@ class LandingService:
     keeps where it went and the link the remote printed, or why it stays in the project's checkout. Discarding its work
     deletes that branch too, when it holds none, else says why it stays.
 
-    A task on a project with pull requests lands through its pull request (`PullLanding`): the forge merges it with
-    rebase instead of fast-forwarding and pushing with git, and the project's checkout then comes up to date. While
-    checks run the landing waits, recorded on it ("Waiting for checks on PR #N"), and leaving the column ends the wait;
-    a restart resumes it. A new-branch task lands and pushes as before, its pull request left open for others.
+    A task on a project with pull requests lands through the pull request opened at QA (`PullLanding`): the forge merges
+    it, pinned to the head that was read, then its branch goes. While checks run the landing waits, recorded on it
+    ("Waiting for checks on PR #N"), and leaving the column ends the wait; a restart resumes it. A new-branch task lands
+    on its new branch (made on the forge when it isn't there), its pull request left open for others.
 
     A task whose landing is off enters that column without landing: its checkout and branch stay, for you to take what
     you need, then discard them. Turned back on, it lands when you say so, as a Retry does.
@@ -109,12 +106,10 @@ class LandingService:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         stop_wait: float = 150.0,
         poll: float = 1.0,
-        secrets: ProjectSecrets | None = None,
         pull_landing: "PullLanding | None" = None,
     ) -> None:
         """The task's agents leave its stages first: landing waits `stop_wait` seconds at most for the ones in its
-        sandbox to stop. Without `secrets`, no project has any, and nothing is scanned. Without `pull_landing`, every
-        task lands with git."""
+        sandbox to stop. Without `pull_landing`, every task lands through `Lands.land`."""
         self._tasks = tasks
         self._projects = projects
         self._lander = lander
@@ -123,7 +118,6 @@ class LandingService:
         self._clock = clock
         self._stop_wait = stop_wait
         self._poll = poll
-        self._secrets = secrets
         self._pull_landing = pull_landing
         self._listeners: list[Callable[[], None]] = []
         self._start_listeners: list[Callable[[int], None]] = []
@@ -642,44 +636,11 @@ class LandingService:
         finally:
             self._at_work.discard(landing.task_id)
 
-    async def _masks(self, project: ProjectInfo) -> tuple[SecretMasks, ...]:
-        return (
-            await self._secrets.masks(project.id) if self._secrets is not None else ()
-        )
-
     async def _land_at(
         self, landing: TaskLanding, build: Run, project: ProjectInfo, task: TaskInfo
     ) -> None:
-        """A parent's family branch has its checkout opened first when no agent did; landing opens it before it scans
-        the whole job for the project's secrets. A new branch the task made is pushed with an upstream."""
-        try:
-            secrets = await self._masks(project)
-        except SecretsUnopened as unopened:
-            # Nobody can get them now, but an agent may have got one before: nothing lands unchecked.
-            log.warning(
-                "not landing #%s: %s of %s can't be opened to check its branch for %s",
-                landing.task_id,
-                ", ".join(unopened.names),
-                project.name,
-                _them(unopened.names),
-            )
-            await self._end(
-                landing, LandingStatus.FAILED, error=_unopened(unopened, project.name)
-            )
-            return
-        except Exception:
-            # The store failing must not leave the landing running: a Retry tries again.
-            log.exception(
-                "could not read the secrets of %s to land #%s",
-                project.name,
-                landing.task_id,
-            )
-            await self._end(
-                landing,
-                LandingStatus.FAILED,
-                error=_SECRETS_UNREAD.format(project=project.name),
-            )
-            return
+        """A new branch the task made, and a subtask's family branch, are made on the forge from where they start when
+        they aren't there."""
         if self._pull_landing is not None and await self._pull_landing.takes(
             task, project, build
         ):
@@ -700,12 +661,15 @@ class LandingService:
             project.id,
             _branch(build),
             build.base,
-            secrets=secrets,
+            repository=project.forge.repository if project.forge else None,
             opens=_family_parent(task),
             new_branch=new_branch,
             made_from=task.made_from if new_branch else None,
             family_task=family,
             lease=lease,
+            create_from=await self._created_from(task, new_branch),
+            title=task.title,
+            body=pull_body(task),
         )
         try:
             result = await self._lander.land(spec)
@@ -731,6 +695,11 @@ class LandingService:
                 landing, result.base, result.secrets_found, result.against
             )
             return
+        if result.conflict:
+            # On the forge: it names no file. The builder rebases in its sandbox and pushes the branch again.
+            await self._end(landing, LandingStatus.CONFLICT, base=result.base)
+            await self._conflict_back(landing, result.base)
+            return
         if result.conflicts:
             await self._end(
                 landing,
@@ -746,7 +715,7 @@ class LandingService:
             fix = f"Rebase the branch onto {onto} ({fetch}`git rebase {onto}`), resolve the conflict, commit"
             await self._send_back(landing, stopped, fix)
             return
-        link, number = result.pull_request, None
+        link, number = result.pull_request, result.pull_number
         if new_branch and self._pull_landing is not None:
             # The one opened at QA, left for others. The branch landed: reading it can't fail the landing.
             try:
@@ -777,6 +746,29 @@ class LandingService:
         ):  # nothing to land says it all, its branch note included
             await self._note_local_base(landing.task_id, result.note)
         await self._landed_and_told(landing.task_id)
+
+    async def _created_from(self, task: TaskInfo, new_branch: bool) -> str | None:
+        """Where the task's base is made from on the forge when it isn't there: a new branch from the branch it was made
+        from, a subtask's family branch from its family's base (its parent's). None for any other base."""
+        if new_branch:
+            return task.made_from or task.new_from
+        if task.parent_id is None or task.family_branch is None:
+            return None
+        try:
+            parent = await self._tasks.task(task.parent_id)
+        except LookupError:
+            return None
+        return parent.base or parent.target
+
+    async def _conflict_back(self, landing: TaskLanding, base: str) -> None:
+        """The forge can't merge the branch into `base`: it goes back to its builder, who rebases it in its sandbox and
+        pushes it again."""
+        stopped = f"Landing {landing.branch} onto {base} stopped: it conflicts with {base} on the forge, so nothing landed."
+        fix = (
+            f"In your sandbox, rebase the branch onto the forge's {base} (`git fetch`, then `git rebase origin/{base}`), "
+            "resolve the conflict, commit, and push the branch (`git push --force-with-lease`)"
+        )
+        await self._send_back(landing, stopped, fix)
 
     async def _note_local_base(self, task_id: int, note: str) -> None:
         """It landed on the remote branch, and the project's base couldn't follow or the task's checkout couldn't go:
@@ -832,8 +824,12 @@ class LandingService:
             await self._stopped_by_secrets(
                 landing, build.base or "its target", outcome.found
             )
+        elif outcome.ending is Ending.CONFLICT:
+            base = build.base or "its target"
+            await self._end(landing, LandingStatus.CONFLICT, base=base, **pull)
+            await self._conflict_back(landing, base)
         elif outcome.ending is Ending.REFUSED:
-            # A conflict, or git refusing the push: the landing agent clears the way, as for git's refusals.
+            # git refusing the push: the landing agent clears the way, as for git's other refusals.
             await self._count_refusal(landing.task_id)
             await self._end(
                 landing,
@@ -945,11 +941,21 @@ class LandingService:
     ) -> None:
         """A new branch the task made, its build's base, goes too, unless it holds work, which the discard says, or
         another task still lands on it."""
-        spec = DiscardSpec(discarding.task_id, project.id, _branch(build))
+        spec = DiscardSpec(
+            discarding.task_id,
+            project.id,
+            _branch(build),
+            repository=project.forge.repository if project.forge else None,
+        )
         shared = None
         if lands_on_new_branch(task, build.base):
             if (shared := await self._landing_on(build.base or "", task)) is None:
-                spec = dataclasses.replace(spec, base=build.base, new_branch=True)
+                spec = dataclasses.replace(
+                    spec,
+                    base=build.base,
+                    new_branch=True,
+                    made_from=task.made_from or task.new_from,
+                )
         try:
             result = await self._lander.discard(spec)
         except LandingFailed as failure:
@@ -1228,19 +1234,6 @@ _LEFT_DONE = {
 }
 
 
-_SECRETS_UNREAD = "Couldn't read the secrets of {project}: Retry."
-
-
-def _unopened(unopened: SecretsUnopened, project: str) -> str:
-    """Why a branch can't be checked for the project's secrets, and what to do."""
-    names, them = listed(list(unopened.names)), _them(unopened.names)
-    return f"Couldn't open {names} of {project} to check the branch for {them}: set {them} again, then Retry."
-
-
-def _them(names: tuple[str, ...]) -> str:
-    return "them" if len(names) > 1 else "it"
-
-
 NAMED_SECRETS = 5  # places named in a note; the rest are counted
 
 
@@ -1257,6 +1250,15 @@ def _found(found: tuple[SecretFound, ...]) -> str:
         if len(places) > NAMED_SECRETS
         else named
     )
+
+
+def pull_body(task: TaskInfo, closes: int | None = None) -> str:
+    """The task's summary, or else its description, then a line naming the task, and for a task made from an issue of
+    the pull request's repository a line `Closes #N`: the forge closes the issue when the pull request merges. Nothing
+    else."""
+    text = (task.summary.text if task.summary is not None else task.description).strip()
+    line = f"Task #{task.id}" + (f"\nCloses #{closes}" if closes is not None else "")
+    return f"{text}\n\n{line}" if text else line
 
 
 def _uncount(counts: dict[int, int], task_id: int) -> None:

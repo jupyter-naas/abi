@@ -247,6 +247,7 @@ OPERATIONS = {
         "create_proposal",
         "list_proposals",
         "get_proposal",
+        "update_proposal",
         "get_proposal_diff",
         "list_proposal_commits",
         "list_comments",

@@ -62,6 +62,7 @@ class InMemoryProjectRepository:
         workflow_id: int | None = None,
         pull_requests: bool = True,
         default_branch: str | None = None,
+        repository: str | None = None,
     ) -> Project:
         self._check_name(name, None)
         project = Project(
@@ -75,6 +76,7 @@ class InMemoryProjectRepository:
             workflow_id,
             pull_requests,
             default_branch=default_branch,
+            repository=repository,
             version=1,
         )
         self._storage.projects[project.id] = project

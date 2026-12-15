@@ -644,31 +644,25 @@ class PullStatus:
 
 @dataclass(frozen=True)
 class ForgeInfo:
-    """The repository a project is on. `host` has its port; `scheme` is http only for a self-hosted forge that answered
-    over nothing else."""
+    """The repository a project's tasks land in: its `source_control` id, `acme/app` on the default forge, or
+    `github:acme/app` on a named forge (the forge is part of the id)."""
 
-    kind: str  # github, gitlab or gitea
-    host: str
-    owner: str
-    repo: str
-    scheme: str = "https"
+    repository: str
 
     @property
-    def origin(self) -> str:
-        return f"{self.scheme}://{self.host}"
-
-    @property
-    def web_url(self) -> str:
-        return f"{self.origin}/{self.owner}/{self.repo}"
+    def forge_name(self) -> str | None:
+        """The named forge the repository is on (`github`); None on the default forge."""
+        name, colon, _ = self.repository.partition(":")
+        return name if colon else None
 
 
 @dataclass(frozen=True)
 class PullRequestRecord:
     """A task's pull request, or why it has none: a task has at most one record. `number` is None while there is no pull
     request, with the `reason` (subtasks, landing off, a target the remote lacks, the project's switch) or when opening
-    it failed (`failed`: the task stays in the column, and a retry opens it). `pushed` is the commit last pushed for it,
-    which the next push leases against, `pushed_head` the branch it went to on the remote; `forge` is where the refresh
-    reads it. `read_at` is when the forge last answered. `conflict_head` is the head commit the task was last sent back to
+    it failed (`failed`: the task stays in the column, and a retry opens it). `pushed` is the head commit of its branch as
+    the work service last read it on the forge (the agent pushes it), `pushed_head` that branch; `forge` is the
+    repository the refresh reads it in. `read_at` is when the forge last answered. `conflict_head` is the head commit the task was last sent back to
     its builder for, its pull request conflicting with its base: the same head conflicting again isn't sent back again.
     `opened_base` is the branch its pull request was last opened into, or had its base set to: `base` is what the forge
     says now, which a hand on the forge may have changed. `moved_on_forge`: its base was changed on the forge, which the
@@ -706,7 +700,7 @@ class PullRequestRecord:
         return checks_summary(self.checks)
 
 
-# Landing: what the git ports and the forge ports are asked, and what they answer.
+# Landing: what the landing ports (`Lands`, `Retargeting`, `Forges`) and the git ports are asked, and what they answer.
 
 
 @dataclass(frozen=True)
@@ -720,18 +714,9 @@ class Checkout:
 
 
 @dataclass(frozen=True)
-class SecretMasks:
-    """A secret a task's project gives its agents, by name, with the strings that count as its value: landing refuses a
-    branch when a commit that would land holds one. `repr` leaves the strings out, so no log prints them."""
-
-    name: str
-    masks: tuple[str, ...] = field(repr=False)
-
-
-@dataclass(frozen=True)
 class SecretFound:
-    """A commit that would land holds a secret's value: which secret, the commit's short id, and the file, never the
-    value."""
+    """A commit that would land holds a secret's value: which secret, the commit's short id (the branch's head, when the
+    forge's diff of the whole branch found it), and the file, never the value."""
 
     name: str
     commit: str
@@ -756,13 +741,17 @@ class LandSpec:
     """What landing a task's branch needs: rebase it onto its base in the task's checkout, fast-forward the base, push
     the base if it tracks a remote, then remove the task's checkout and its branch. A base that tracks a remote branch
     is landed on there first, from the task's checkout, and the base of the project's checkout follows when it can.
-    First, no commit that would land may hold a value of `secrets`."""
+    First, no commit that would land may hold the value of a secret of the project's agents (`SecretScan`).
+
+    On the forge (`source_control`), with no git: the branch the agent pushed is opened as a pull request into `base`
+    in `repository` and merged at once, pinned to its head, then deleted. A `base` the forge lacks is made from
+    `create_from` first (a family branch, a new branch)."""
 
     task_id: int
     project_id: int
     branch: str
     base: str | None = None  # None: what the project's checkout has checked out
-    secrets: tuple[SecretMasks, ...] = field(default=(), repr=False)
+    repository: str | None = None  # the task's repository, by its `source_control` id
     # A parent's family branch: its checkout is opened on the branch first when no agent opened it.
     opens: bool = False
     # `base` is a new branch the task made, from `made_from` (None: git says where from): once landed, it is pushed with
@@ -775,6 +764,12 @@ class LandSpec:
     # A new branch whose pull request was opened at QA: `lease` is the commit pushed for it last. Landing pushes over it
     # with `--force-with-lease` against that commit, so a branch rebuilt since still goes through.
     lease: str | None = None
+    # Where `base` is made from on the forge when it isn't there: the family's base for a family branch, the branch a
+    # new branch was made from. None: a base the forge lacks fails the landing.
+    create_from: str | None = None
+    # The title and the body of the pull request a landing on the forge opens.
+    title: str = ""
+    body: str = ""
 
     @property
     def project(self) -> Checkout:
@@ -817,6 +812,11 @@ class LandResult:
     # The remote branch a conflict or a secret was found against (`origin/main`): what the builder rebases onto. None
     # for a base that tracks none.
     against: str | None = None
+    # The forge can't merge the branch into its base (a conflict): nothing landed. The forge names no files, so
+    # `conflicts` is empty.
+    conflict: bool = False
+    # The pull request a landing on the forge opened and merged: its number.
+    pull_number: int | None = None
 
 
 @dataclass(frozen=True)
@@ -830,6 +830,9 @@ class DiscardSpec:
     branch: str
     base: str | None = None
     new_branch: bool = False
+    repository: str | None = None  # the task's repository, by its `source_control` id
+    # The branch a new branch was made from: the new branch goes only while it holds nothing that one lacks.
+    made_from: str | None = None
 
     @property
     def project(self) -> Checkout:
@@ -925,7 +928,11 @@ class PushSpec:
     """What pushing a task's branch for its pull request needs: first, no commit in `base..branch` may hold a value of
     `secrets`. It pushes `branch` to the remote `base` tracks (else `origin`) as `head` (the branch itself when None; a
     new branch the task makes, for a new-branch task), the first time with an upstream, after a send-back (`lease`: the
-    commit it pushed last) with `--force-with-lease` against that commit."""
+    commit it pushed last) with `--force-with-lease` against that commit.
+
+    On the forge (`source_control`), with no git: the agent pushed `branch` from its sandbox; the push reads its head in
+    `repository`, scans what it adds to `base` for the values of the project's agents' secrets (`SecretScan`), and
+    pushes nothing."""
 
     task_id: int
     project_id: int
@@ -933,7 +940,7 @@ class PushSpec:
     base: str
     head: str | None = None
     lease: str | None = None
-    secrets: tuple[SecretMasks, ...] = field(default=(), repr=False)
+    repository: str | None = None  # the task's repository, by its `source_control` id
     # Done pushes before it merges: the task's checkout must hold nothing uncommitted, as landing requires, since
     # removing it after the merge loses it.
     clean: bool = False
@@ -985,6 +992,7 @@ class MergedSpec:
     # Nothing merged: the commit the work service pushed to `head` last. The remote branch is deleted only while it
     # still points there, so commits someone else pushed on it stay.
     lease: str | None = None
+    repository: str | None = None  # the task's repository, by its `source_control` id
 
     @property
     def project(self) -> Checkout:
@@ -1041,6 +1049,9 @@ class RetargetSpec:
     old_remote: str | None = None
     # With `undo`: the work branches and the remote branch each remembered, which the change removed (`RetargetResult`).
     remotes: tuple[tuple[str, str], ...] = ()
+    repository: str | None = (
+        None  # the project's repository, by its `source_control` id
+    )
 
     @property
     def project(self) -> Checkout:
@@ -1073,7 +1084,8 @@ class Ending(StrEnum):
         "merged"  # the pull request is merged and the project's checkout is up to date
     )
     FAILED = "failed"  # a Retry fixes it, once the cause is gone: no agent can help
-    REFUSED = "refused"  # a conflict, or git refusing: the Done agent can clear the way
+    REFUSED = "refused"  # git refusing, a branch the agent did not push: the Done agent can clear the way
+    CONFLICT = "conflict"  # the forge can't merge it into its base: the task goes back to its builder, who rebases
     SECRETS = (
         "secrets"  # a commit holds a secret's value: the task goes back to its builder
     )
@@ -1245,11 +1257,10 @@ class ProjectInfo:
     # The workflow its new tasks follow: what its tasks' agents run, until a task chooses otherwise.
     workflow_id: int | None = None
     workspace_id: str | None = None
-    # The forge its repository is on (None: none was detected), whether its tasks get pull requests, and the origin the
-    # owner confirmed its token may go to.
+    # The repository its tasks land in (None: it names none, so nothing lands), and whether its tasks get a pull request
+    # at QA (else Done opens one and merges it at once).
     forge: ForgeInfo | None = None
     pull_requests: bool = True
-    forge_trusted: str | None = None
     # Where its tasks with no branch chosen are built and land; None, the remote's default branch.
     default_branch: str | None = None
 
@@ -1343,6 +1354,10 @@ class PullUnreachable(PullFailed):
     """The forge, or what reaches it, did not answer."""
 
 
+class PullHeadChanged(PullFailed):
+    """The pull request's head is not the commit the merge was pinned to: nothing merged."""
+
+
 class LandingChanged(RunError):
     """A task's landing was saved since it was read (CAS): read it again."""
 
@@ -1383,7 +1398,7 @@ class RetargetRefused(RunError):
 
 
 class SecretsUnopened(Exception):
-    """Some of a project's secrets can't be opened, so landing can't check a branch for them. By name, never a
+    """Some of a project's secrets can't be scanned, so landing can't check a branch for them. By name, never a
     value."""
 
     def __init__(self, names: tuple[str, ...]) -> None:
@@ -1409,11 +1424,6 @@ class NothingToLand(RunError):
     def __init__(self, commit: str, base: str, target: str) -> None:
         super().__init__(f"no commits ahead of {target} ({commit[:8]})")
         self.commit, self.base, self.target = commit, base, target
-
-
-class TokenUnreadable(RunError):
-    """The forge's token is a secret that can't be opened. The message says which and what to do, and holds no
-    value."""
 
 
 class InvalidRecipe(RunError, ValueError):

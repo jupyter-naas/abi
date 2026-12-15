@@ -112,10 +112,12 @@ class DiffFile(_message.Message):
     def __init__(self, path: _Optional[str] = ..., status: _Optional[str] = ..., additions: _Optional[int] = ..., deletions: _Optional[int] = ..., patch: _Optional[str] = ..., old_path: _Optional[str] = ...) -> None: ...
 
 class Diff(_message.Message):
-    __slots__ = ("files",)
+    __slots__ = ("files", "truncated")
     FILES_FIELD_NUMBER: _ClassVar[int]
+    TRUNCATED_FIELD_NUMBER: _ClassVar[int]
     files: _containers.RepeatedCompositeFieldContainer[DiffFile]
-    def __init__(self, files: _Optional[_Iterable[_Union[DiffFile, _Mapping]]] = ...) -> None: ...
+    truncated: bool
+    def __init__(self, files: _Optional[_Iterable[_Union[DiffFile, _Mapping]]] = ..., truncated: bool = ...) -> None: ...
 
 class Comment(_message.Message):
     __slots__ = ("id", "path", "line", "body", "author", "created_at")
@@ -650,6 +652,32 @@ class GetProposalRequest(_message.Message):
     def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., repo_id: _Optional[str] = ..., number: _Optional[int] = ...) -> None: ...
 
 class GetProposalResponse(_message.Message):
+    __slots__ = ("proposal", "error")
+    PROPOSAL_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    proposal: Proposal
+    error: _common_pb2.CallError
+    def __init__(self, proposal: _Optional[_Union[Proposal, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
+class UpdateProposalRequest(_message.Message):
+    __slots__ = ("context", "repo_id", "number", "state", "target_branch", "title", "body")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    REPO_ID_FIELD_NUMBER: _ClassVar[int]
+    NUMBER_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    TARGET_BRANCH_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    BODY_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    repo_id: str
+    number: int
+    state: str
+    target_branch: str
+    title: str
+    body: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., repo_id: _Optional[str] = ..., number: _Optional[int] = ..., state: _Optional[str] = ..., target_branch: _Optional[str] = ..., title: _Optional[str] = ..., body: _Optional[str] = ...) -> None: ...
+
+class UpdateProposalResponse(_message.Message):
     __slots__ = ("proposal", "error")
     PROPOSAL_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]

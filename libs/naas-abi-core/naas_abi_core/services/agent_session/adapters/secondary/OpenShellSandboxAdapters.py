@@ -60,6 +60,9 @@ from naas_abi_core.services.agent_session.ProfilePorts import (
     LoginLaunch,
     refuse_on_machine,
 )
+from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    repository_folder,
+)
 
 # Where a sandbox's files are, and where a repository is cloned
 # (``/sandbox/<name>``): coding_environment's OpenShell adapter.
@@ -158,7 +161,7 @@ class SessionSandboxesOpenShellAdapter(_CodingEnvironment, SessionSandboxes):
     @staticmethod
     def workdir(session: Session) -> str:
         if session.repository:
-            return f"{SANDBOX_HOME}/{session.repository.split('/')[1]}"
+            return f"{SANDBOX_HOME}/{repository_folder(session.repository)}"
         return SANDBOX_HOME
 
     def ensure(self, session: Session) -> SessionSandbox:
@@ -170,6 +173,7 @@ class SessionSandboxesOpenShellAdapter(_CodingEnvironment, SessionSandboxes):
                 repository=session.repository,
                 branch=session.branch,
                 purpose=SANDBOX_PURPOSE,
+                cut_from=session.cut_from,
             )
             if not getattr(status, "agent_ready", True) or status.phase != "running":
                 status = service.wait_until_ready(
@@ -198,6 +202,19 @@ class SessionSandboxesOpenShellAdapter(_CodingEnvironment, SessionSandboxes):
                 )
             if environment_id:
                 service.delete(workspace_id=environment_id)
+
+    def renew_credentials(self) -> list[str]:
+        """Renew the repository tokens of named forges that end soon
+        (``coding_environment.renew_git_credentials``: each as the owner who
+        minted it). Never raises: a failure is tried again at the next check."""
+        try:
+            renew = getattr(self.service, "renew_git_credentials", None)
+            return list(renew()) if callable(renew) else []
+        except Exception as exc:  # noqa: BLE001 - tried again at the next check
+            logger.warning(
+                f"agent_session: git credentials not renewed ({type(exc).__name__})"
+            )
+            return []
 
     def sweep(self, keep: Callable[[str], bool]) -> list[str]:
         """Lists every sandbox as the caller (the engine: ``ListAllEnvironments``),

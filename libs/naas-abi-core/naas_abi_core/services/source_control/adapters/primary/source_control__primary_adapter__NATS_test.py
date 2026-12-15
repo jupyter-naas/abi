@@ -9,6 +9,7 @@ out for this adapter (see object_storage's identical pattern).
 import asyncio
 from collections.abc import Sequence
 
+import pytest
 from google.protobuf.message import Message
 from naas_abi_core.engine.nats_test_tokens import OTHER_TOKENS, TEST_TOKENS
 from naas_abi_core.proto.source_control.v1 import source_control_pb2
@@ -39,6 +40,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
+    ProposalMergedError,
     ProposalNotFoundError,
     Repo,
     RepoExistsError,
@@ -329,6 +331,29 @@ class _StubAdapter(ISourceControlAdapter):
 
     def get_proposal(self, *, repo_id: str, number: int) -> Proposal:
         return self._to_proposal(self._proposal(repo_id, number))
+
+    def update_proposal(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        state: str | None = None,
+        target_branch: str | None = None,
+        title: str | None = None,
+        body: str | None = None,
+    ) -> Proposal:
+        record = self._proposal(repo_id, number)
+        if record["state"] == "merged":
+            raise ProposalMergedError(f"{repo_id}#{number} is merged")
+        for key, value in (
+            ("state", state),
+            ("target_branch", target_branch),
+            ("title", title),
+            ("body", body),
+        ):
+            if value is not None:
+                record[key] = value
+        return self._to_proposal(record)
 
     def get_proposal_diff(self, *, repo_id: str, number: int) -> Diff:
         self._proposal(repo_id, number)
@@ -868,6 +893,32 @@ def test_get_diff_returns_files():
     assert len(response.diff.files) == 1
 
 
+@pytest.mark.parametrize("truncated", [True, False])
+def test_get_diff_says_whether_the_forge_cut_the_file_list(truncated):
+    from naas_abi_core.services.source_control.adapters.secondary.SourceControlSecondaryAdapterNATSClient import (
+        _pb_to_diff,
+    )
+
+    stub = _StubAdapter()
+    stub.ensure_repo(owner="alice", name="proj")
+    cut = Diff(
+        files=(DiffFile(path="a.py", status="added", additions=1, deletions=0),),
+        truncated=truncated,
+    )
+    stub.get_diff = lambda **_: cut  # type: ignore[method-assign]
+    adapter = SourceControlPrimaryAdapterNATS(stub, SECRET)
+    response = _call(
+        adapter,
+        "get_diff",
+        source_control_pb2.GetDiffRequest(
+            repo_id="alice/proj", base="main", head="feature"
+        ),
+        source_control_pb2.GetDiffResponse,
+    )
+    assert response.diff.truncated is truncated
+    assert _pb_to_diff(response.diff) == cut
+
+
 def test_proposal_lifecycle_round_trip():
     stub = _StubAdapter()
     stub.ensure_repo(owner="alice", name="proj")
@@ -1219,6 +1270,92 @@ def test_merge_without_head_sha_passes_none():
         response = _call(adapter, "merge", request, source_control_pb2.MergeResponse)
         assert response.merge_result.merged is True
     assert seen == [None, "b" * 40]
+
+
+def test_update_proposal_passes_unset_fields_as_none_and_returns_the_proposal():
+    seen: list[dict] = []
+
+    class _Adapter(_StubAdapter):
+        def update_proposal(self, **kwargs) -> Proposal:
+            seen.append(kwargs)
+            return super().update_proposal(**kwargs)
+
+    stub = _Adapter()
+    stub.ensure_repo(owner="alice", name="proj")
+    stub.create_proposal(
+        repo_id="alice/proj",
+        title="t",
+        body="b",
+        source_branch="feature",
+        target_branch="main",
+    )
+    adapter = SourceControlPrimaryAdapterNATS(stub, SECRET)
+    response = _call(
+        adapter,
+        "update_proposal",
+        source_control_pb2.UpdateProposalRequest(
+            repo_id="alice/proj", number=1, state="closed", target_branch="next"
+        ),
+        source_control_pb2.UpdateProposalResponse,
+    )
+    assert not response.HasField("error")
+    assert (response.proposal.state, response.proposal.target_branch) == (
+        "closed",
+        "next",
+    )
+    # An empty body is a change (it clears the body), not "unset".
+    response = _call(
+        adapter,
+        "update_proposal",
+        source_control_pb2.UpdateProposalRequest(
+            repo_id="alice/proj", number=1, body=""
+        ),
+        source_control_pb2.UpdateProposalResponse,
+    )
+    assert response.proposal.body == ""
+    assert response.proposal.title == "t"
+    assert seen == [
+        {
+            "repo_id": "alice/proj",
+            "number": 1,
+            "state": "closed",
+            "target_branch": "next",
+            "title": None,
+            "body": None,
+        },
+        {
+            "repo_id": "alice/proj",
+            "number": 1,
+            "state": None,
+            "target_branch": None,
+            "title": None,
+            "body": "",
+        },
+    ]
+
+
+def test_update_of_a_merged_proposal_maps_to_proposal_merged():
+    stub = _StubAdapter()
+    stub.ensure_repo(owner="alice", name="proj")
+    stub.create_proposal(
+        repo_id="alice/proj",
+        title="t",
+        body="b",
+        source_branch="feature",
+        target_branch="main",
+    )
+    stub.merge(repo_id="alice/proj", number=1)
+    adapter = SourceControlPrimaryAdapterNATS(stub, SECRET)
+    response = _call(
+        adapter,
+        "update_proposal",
+        source_control_pb2.UpdateProposalRequest(
+            repo_id="alice/proj", number=1, state="closed"
+        ),
+        source_control_pb2.UpdateProposalResponse,
+    )
+    assert response.error.code == "PROPOSAL_MERGED"
+    assert response.error.retryable is False
 
 
 def test_mint_repo_token_round_trips_and_defaults():

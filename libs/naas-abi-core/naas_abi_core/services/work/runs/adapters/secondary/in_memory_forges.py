@@ -1,24 +1,25 @@
-from collections.abc import Mapping
+import itertools
 from dataclasses import dataclass, field
 from typing import Any
 
 from naas_abi_core.services.work.runs.domain.models import (
-    Checkout,
     CheckState,
     ForgeFound,
     ForgeInfo,
+    ProjectInfo,
     PullCheck,
     PullChecksFailed,
     PullConflict,
     PullFailed,
     PullGone,
+    PullHeadChanged,
     PullState,
     PullStatus,
     PullUnreachable,
 )
 
-HERE = Checkout(1)  # the project's checkout whose remote `remote()` sets
 REPO = "acme/web"
+NO_REPOSITORY = "The project names no repository: name one to land its tasks."
 
 
 @dataclass
@@ -36,34 +37,26 @@ class _Pull:
 
 @dataclass
 class InMemoryForges:
-    """Forges within a process, for tests: the checkouts' remotes, the branches pushed and the pull requests, one world
-    for every repository. It is also the world the shared contract drives. `reachable` False: nothing answers."""
+    """The pull requests of repositories, by `source_control` id, within a process, for tests: the branches pushed and
+    the pull requests, one world for every repository. It is also the world the shared contract drives. `reachable`
+    False: nothing answers."""
 
     reachable: bool = True
-    found: dict[Checkout, ForgeFound] = field(
-        default_factory=dict
-    )  # each checkout's forge
-    detections: list[tuple[Checkout, str | None]] = field(default_factory=list)
-    tokens: list[str | None] = field(
-        default_factory=list
-    )  # the token of each forge call, in order
     calls: list[tuple[Any, ...]] = field(default_factory=list)
     refusal: str | None = None  # the forge refuses every call with this
-    logged_in: bool = True
     merge_refusal: str | None = None  # the forge refuses every merge with this
 
     def __post_init__(self) -> None:
         self._pushed: dict[tuple[str, str], str] = {}
         self._pulls: dict[tuple[str, int], _Pull] = {}
-        self._known: Mapping[str, ForgeFound] = {
-            "git@github.com:acme/web.git": ForgeFound(
-                ForgeInfo("github", "github.com", "acme", "web")
-            )
-        }
+        self._commits = itertools.count(1)
 
     # The world
-    def push(self, branch: str, commit: str, repo: str = REPO) -> None:
+    def push(self, branch: str, commit: str | None = None, repo: str = REPO) -> str:
+        """The agent pushed `branch`: its head is `commit` (a new one when None)."""
+        commit = commit or f"{next(self._commits):040x}"
         self._pushed[(repo, branch)] = commit
+        return commit
 
     def set_checks(
         self, number: int, checks: list[PullCheck], repo: str = REPO
@@ -92,43 +85,27 @@ class InMemoryForges:
     def forget(self, number: int, repo: str = REPO) -> None:
         del self._pulls[(repo, number)]
 
-    def log_out(self) -> None:
-        self.logged_in = False
-
     def unreachable(self) -> None:
         self.reachable = False
-
-    def remote(self, url: str | None, checkout: Checkout = HERE) -> None:
-        self.found[checkout] = self._known.get(
-            url or "", ForgeFound(reason="The project's checkout has no git remote.")
-        )
 
     def pull(self, number: int, repo: str = REPO) -> _Pull:
         return self._pulls[(repo, number)]
 
     # The Forges
-    def _answer(self) -> None:
+    def _enter(self) -> None:
         if not self.reachable:
             raise PullUnreachable("The forge did not answer.")
-
-    def _enter(self, token: str | None) -> None:
-        self._answer()
         if self.refusal:
             raise PullFailed(self.refusal)
-        if not self.logged_in and not token:
-            raise PullFailed("No login here, and no token was given.")
-        self.tokens.append(token)
 
     def _status(self, forge: ForgeInfo, number: int) -> PullStatus:
-        pull = self._pulls.get((f"{forge.owner}/{forge.repo}", number))
+        pull = self._pulls.get((forge.repository, number))
         if pull is None:
-            raise PullGone(
-                f"Pull request #{number} isn't on {forge.owner}/{forge.repo}."
-            )
-        commit = self._pushed.get((f"{forge.owner}/{forge.repo}", pull.head), "")
+            raise PullGone(f"Pull request #{number} isn't in {forge.repository}.")
+        commit = self._pushed.get((forge.repository, pull.head), "")
         return PullStatus(
             number,
-            f"{forge.web_url}/pull/{number}",
+            f"https://forge.test/{forge.repository}/pull/{number}",
             pull.state,
             pull.head,
             pull.base,
@@ -137,25 +114,17 @@ class InMemoryForges:
             pull.checks,
         )
 
-    async def detect(self, repo: Checkout, branch: str | None) -> ForgeFound:
-        self._answer()
-        self.detections.append((repo, branch))
-        return self.found.get(
-            repo, ForgeFound(reason="The project's checkout has no git remote.")
-        )
+    async def detect(self, project: ProjectInfo) -> ForgeFound:
+        if project.forge is None:
+            return ForgeFound(reason=NO_REPOSITORY)
+        return ForgeFound(project.forge)
 
     async def open_or_update(
-        self,
-        forge: ForgeInfo,
-        head: str,
-        base: str,
-        title: str,
-        body: str,
-        token: str | None,
+        self, forge: ForgeInfo, head: str, base: str, title: str, body: str
     ) -> PullStatus:
-        self._enter(token)
+        self._enter()
         self.calls.append(("open_or_update", forge, head, base, title, body))
-        repo = f"{forge.owner}/{forge.repo}"
+        repo = forge.repository
         for (path, number), pull in self._pulls.items():
             if path == repo and (pull.head, pull.base, pull.state) == (
                 head,
@@ -165,22 +134,18 @@ class InMemoryForges:
                 pull.title, pull.body = title, body
                 return self._status(forge, number)
         if (repo, head) not in self._pushed:
-            raise PullFailed(f"{head} isn't on {repo}: push it first.")
+            raise PullFailed(f"{head} isn't in {repo}: push it first.")
         number = 1 + max((n for (path, n) in self._pulls if path == repo), default=0)
         self._pulls[(repo, number)] = _Pull(head, base, title, body)
         return self._status(forge, number)
 
-    async def pull_request(
-        self, forge: ForgeInfo, number: int, token: str | None
-    ) -> PullStatus:
-        self._enter(token)
+    async def pull_request(self, forge: ForgeInfo, number: int) -> PullStatus:
+        self._enter()
         self.calls.append(("pull_request", forge, number))
         return self._status(forge, number)
 
-    async def merge(
-        self, forge: ForgeInfo, number: int, head_commit: str, token: str | None
-    ) -> None:
-        self._enter(token)
+    async def merge(self, forge: ForgeInfo, number: int, head_commit: str) -> None:
+        self._enter()
         self.calls.append(("merge", forge, number, head_commit))
         status = self._status(forge, number)
         if status.state is PullState.CLOSED:
@@ -188,7 +153,7 @@ class InMemoryForges:
         if status.state is PullState.MERGED:
             raise PullFailed(f"Pull request #{number} is merged already.")
         if status.head_commit != head_commit:
-            raise PullFailed(
+            raise PullHeadChanged(
                 f"Pull request #{number}'s head is {status.head_commit[:8]}, not {head_commit[:8]}."
             )
         if status.mergeable is False:
@@ -201,38 +166,34 @@ class InMemoryForges:
             )
         if self.merge_refusal:
             raise PullFailed(self.merge_refusal)
-        pull = self._pulls[(f"{forge.owner}/{forge.repo}", number)]
+        pull = self._pulls[(forge.repository, number)]
         pull.state, pull.pinned = PullState.MERGED, head_commit
 
-    async def close(
-        self, forge: ForgeInfo, number: int, comment: str | None, token: str | None
-    ) -> None:
-        self._enter(token)
+    async def close(self, forge: ForgeInfo, number: int, comment: str | None) -> None:
+        self._enter()
         self.calls.append(("close", forge, number, comment))
         self._status(forge, number)
-        pull = self._pulls[(f"{forge.owner}/{forge.repo}", number)]
-        if comment:
-            pull.comments.append(comment)
+        pull = self._pulls[(forge.repository, number)]
         if pull.state is PullState.OPEN:
+            if comment:
+                pull.comments.append(comment)
             pull.state = PullState.CLOSED
 
-    async def reopen(self, forge: ForgeInfo, number: int, token: str | None) -> None:
-        self._enter(token)
+    async def reopen(self, forge: ForgeInfo, number: int) -> None:
+        self._enter()
         self.calls.append(("reopen", forge, number))
         if self._status(forge, number).state is PullState.MERGED:
             raise PullFailed(
                 f"Pull request #{number} was merged: it can't be reopened."
             )
-        self._pulls[(f"{forge.owner}/{forge.repo}", number)].state = PullState.OPEN
+        self._pulls[(forge.repository, number)].state = PullState.OPEN
 
-    async def set_base(
-        self, forge: ForgeInfo, number: int, base: str, token: str | None
-    ) -> None:
-        self._enter(token)
+    async def set_base(self, forge: ForgeInfo, number: int, base: str) -> None:
+        self._enter()
         self.calls.append(("set_base", forge, number, base))
         status = self._status(forge, number)
         if status.state is not PullState.OPEN:
             raise PullFailed(
                 f"Pull request #{number} is {status.state.value}: its base can't be changed."
             )
-        self._pulls[(f"{forge.owner}/{forge.repo}", number)].base = base
+        self._pulls[(forge.repository, number)].base = base

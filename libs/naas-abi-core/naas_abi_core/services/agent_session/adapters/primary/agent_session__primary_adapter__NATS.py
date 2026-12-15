@@ -739,6 +739,7 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             repository=req.repository if req.HasField("repository") else None,
             branch=req.branch if req.HasField("branch") else None,
             credential=req.credential if req.HasField("credential") else None,
+            cut_from=tuple(req.cut_from),
         )
         return pb.StartResponse(session=session_to_pb(session))
 

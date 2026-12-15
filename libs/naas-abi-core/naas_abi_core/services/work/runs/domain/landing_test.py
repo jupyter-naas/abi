@@ -9,9 +9,6 @@ import pytest
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_landing_repository import (
     InMemoryLandingRepository,
 )
-from naas_abi_core.services.work.runs.adapters.secondary.in_memory_project_secrets import (
-    InMemoryProjectSecrets,
-)
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_run_repository import (
     InMemoryRunRepository,
 )
@@ -44,7 +41,6 @@ from naas_abi_core.services.work.runs.domain.models import (
     RunStatus,
     SandboxUnreachable,
     SecretFound,
-    SecretMasks,
     TaskChanged,
     TaskInfo,
     TaskLanding,
@@ -235,6 +231,10 @@ class Lander:
         return self.discarded or DiscardResult()
 
 
+# The pull request a landing on the forge opens: the task's title, and its body.
+PULL = {"title": "Fix login", "body": "Task #12"}
+
+
 async def setup(
     *runs,
     stage="done",
@@ -243,7 +243,6 @@ async def setup(
     projects=None,
     target=None,
     lands=True,
-    secrets=None,
 ):
     lander = lander or Lander()
     repository = InMemoryRunRepository()
@@ -254,7 +253,6 @@ async def setup(
     landings = InMemoryLandingRepository()
     service = LandingService(
         tasks, projects or Projects(), lander, repository, landings, clock=lambda: T0, stop_wait=stop_wait, poll=0.001,
-        secrets=secrets,
     )  # fmt: skip
     heard = SimpleNamespace(starts=[], failures=[], landed=[])
     service.on_start(heard.starts.append)
@@ -276,7 +274,7 @@ async def test_moving_a_task_to_done_lands_its_branch_onto_its_base():
 
     landed = await entered_done(w)
 
-    assert w.lander.lands == [LandSpec(12, 10, "work/12-fix-login", "main")]
+    assert w.lander.lands == [LandSpec(12, 10, "work/12-fix-login", "main", **PULL)]
     assert landed == TaskLanding(
         12,
         10,
@@ -1556,34 +1554,20 @@ STRIPE_VALUE = "fake-stripe-value-landing"
 FOUND = SecretFound("STRIPE_KEY", "c0ffee000001", "config.py")
 
 
-def web_secrets():
-    secrets = InMemoryProjectSecrets()
-    secrets.set(10, "STRIPE_KEY", STRIPE_VALUE)
-    return secrets
-
-
-async def test_a_task_of_a_project_with_secrets_sends_their_values_with_the_landing():
-    w = await setup(secrets=web_secrets())
+async def test_a_landing_carries_no_secret_the_lander_s_scan_reads_them():
+    w = await setup()
 
     landed = await entered_done(w)
 
-    assert w.lander.lands[0].secrets == (SecretMasks("STRIPE_KEY", (STRIPE_VALUE,)),)
-    assert landed.status is LandingStatus.LANDED
-
-
-async def test_a_project_without_secrets_lands_with_none():
-    w = await setup(secrets=InMemoryProjectSecrets())
-
-    landed = await entered_done(w)
-
-    assert w.lander.lands == [LandSpec(12, 10, "work/12-fix-login", "main")]
+    assert "secrets" not in {
+        field.name for field in dataclasses.fields(w.lander.lands[0])
+    }
     assert landed.status is LandingStatus.LANDED
 
 
 async def test_a_secret_in_a_commit_sends_the_task_back_to_its_builder_with_a_note_that_never_holds_the_value():
     w = await setup(
         lander=Lander(found=[FOUND, SecretFound("STRIPE_KEY", "be4e00000002")]),
-        secrets=web_secrets(),
     )
 
     landing = await entered_done(w)
@@ -1618,7 +1602,7 @@ async def test_a_secret_in_a_commit_sends_the_task_back_to_its_builder_with_a_no
 
 
 async def test_once_its_history_is_rewritten_the_task_lands():
-    w = await setup(lander=Lander(found=[FOUND]), secrets=web_secrets())
+    w = await setup(lander=Lander(found=[FOUND]))
     await entered_done(w)
     w.lander.found = ()
     w.tasks.move("done")
@@ -1626,89 +1610,6 @@ async def test_once_its_history_is_rewritten_the_task_lands():
     landed = await entered_done(w)
 
     assert landed.status is LandingStatus.LANDED and len(w.lander.lands) == 2
-
-
-class BrokenSecrets:
-    """A secrets store whose database fails, until it is mended."""
-
-    def __init__(self):
-        self.broken = True
-
-    async def masks(self, project_id):
-        if self.broken:
-            raise RuntimeError("database is locked")
-        return (SecretMasks("STRIPE_KEY", (STRIPE_VALUE,)),)
-
-    async def has_secrets(self, project_id):
-        if self.broken:
-            raise RuntimeError("database is locked")
-        return True
-
-
-async def test_secrets_that_can_t_be_read_fail_the_landing_for_a_retry_instead_of_leaving_it_landing(
-    caplog,
-):
-    secrets = BrokenSecrets()
-    w = await setup(secrets=secrets)
-
-    failed = await entered_done(w)
-
-    assert (failed.status, failed.error, failed.git_refused) == (
-        LandingStatus.FAILED,
-        "Couldn't read the secrets of web: Retry.",
-        False,
-    )
-    assert w.lander.lands == [] and "could not read the secrets of web" in caplog.text
-    secrets.broken = False
-    await w.service.land(12)
-    await w.service.settled()
-    assert (await w.landings.get(12)).status is LandingStatus.LANDED
-
-
-@pytest.mark.parametrize(
-    ("names", "error"),
-    [
-        (
-            ("STRIPE_KEY",),
-            "Couldn't open STRIPE_KEY of web to check the branch for it: set it again, then Retry.",
-        ),
-        (
-            ("SENTRY_DSN", "STRIPE_KEY"),
-            (
-                "Couldn't open SENTRY_DSN and STRIPE_KEY of web to check the branch for them: set them again, then "
-                "Retry."
-            ),
-        ),
-    ],
-    ids=["one secret", "two secrets"],
-)
-async def test_secrets_that_can_t_be_opened_fail_the_landing_naming_them_instead_of_landing_unchecked(
-    caplog, names, error
-):
-    """An agent may have got a value before the secret service could no longer open it: the branch can't be checked
-    for it, so nothing lands until it can."""
-    secrets = web_secrets()
-    secrets.set_unopened(10, *names)
-    w = await setup(secrets=secrets)
-
-    with caplog.at_level(logging.WARNING):
-        failed = await entered_done(w)
-
-    assert (failed.status, failed.error, failed.git_refused) == (
-        LandingStatus.FAILED,
-        error,
-        False,
-    )
-    assert w.lander.lands == [] and w.tasks.refusals == 0
-    assert all(name in caplog.text for name in names) and "web" in caplog.text
-    assert STRIPE_VALUE not in caplog.text
-    # Set again: Retry lands, checked.
-    secrets.clear(10)
-    secrets.set(10, "STRIPE_KEY", STRIPE_VALUE)
-    await w.service.land(12)
-    await w.service.settled()
-    assert (await w.landings.get(12)).status is LandingStatus.LANDED
-    assert w.lander.lands[0].secrets == (SecretMasks("STRIPE_KEY", (STRIPE_VALUE,)),)
 
 
 # A parent's family branch
@@ -1732,7 +1633,7 @@ async def test_a_parent_lands_its_family_branch_opening_its_checkout_when_no_age
 
     landed = await entered_done(w)
 
-    assert w.lander.lands == [LandSpec(12, 10, FAMILY, "main", opens=True)]
+    assert w.lander.lands == [LandSpec(12, 10, FAMILY, "main", opens=True, **PULL)]
     assert (
         landed.status,
         landed.branch,
@@ -1755,7 +1656,7 @@ async def test_a_parent_lands_from_the_checkout_its_agents_worked_in(phase):
 
     await entered_done(w)
 
-    assert w.lander.lands == [LandSpec(12, 10, FAMILY, "main", opens=True)]
+    assert w.lander.lands == [LandSpec(12, 10, FAMILY, "main", opens=True, **PULL)]
 
 
 async def test_a_parent_without_a_family_branch_has_nothing_to_land():
@@ -1801,24 +1702,19 @@ async def test_a_parent_whose_landed_subtasks_were_deleted_still_lands_its_famil
 
     landed = await entered_done(w)
 
-    assert w.lander.lands == [LandSpec(12, 10, FAMILY, "main", opens=True)]
+    assert w.lander.lands == [LandSpec(12, 10, FAMILY, "main", opens=True, **PULL)]
     assert landed.status is LandingStatus.LANDED
 
 
 async def test_a_parent_whose_whole_job_holds_a_secret_goes_back_to_its_builder_on_its_family_branch():
     """The note names the family branch and the parent's base, never a build branch it never had."""
-    w = await setup(SCOPING, lander=Lander(found=[FOUND]), secrets=web_secrets())
+    w = await setup(SCOPING, lander=Lander(found=[FOUND]))
     a_parent(w)
 
     landing = await entered_done(w)
 
     [spec] = w.lander.lands
-    assert (spec.branch, spec.base, spec.opens, spec.secrets) == (
-        FAMILY,
-        "main",
-        True,
-        (SecretMasks("STRIPE_KEY", (STRIPE_VALUE,)),),
-    )
+    assert (spec.branch, spec.base, spec.opens) == (FAMILY, "main", True)
     assert (landing.status, landing.branch, landing.git_refused) == (
         LandingStatus.CONFLICT,
         FAMILY,
@@ -1864,7 +1760,16 @@ async def test_a_task_on_a_new_branch_lands_there_and_keeps_where_it_was_pushed_
     landed = await entered_done(w)
 
     assert w.lander.lands == [
-        LandSpec(12, 10, BRANCH, NEW, new_branch=True, made_from="main")
+        LandSpec(
+            12,
+            10,
+            BRANCH,
+            NEW,
+            new_branch=True,
+            made_from="main",
+            create_from="main",
+            **PULL,
+        )
     ]
     assert (
         landed.status,
@@ -1903,7 +1808,17 @@ async def test_a_parent_on_a_new_branch_lands_the_whole_job_there():
     await entered_done(w)
 
     assert w.lander.lands == [
-        LandSpec(12, 10, FAMILY, NEW, opens=True, new_branch=True, made_from="develop")
+        LandSpec(
+            12,
+            10,
+            FAMILY,
+            NEW,
+            opens=True,
+            new_branch=True,
+            made_from="develop",
+            create_from="develop",
+            **PULL,
+        )
     ]
 
 
@@ -1962,7 +1877,7 @@ async def test_a_subtask_lands_inside_its_parent_s_checkout_when_its_agents_open
     landed = await entered_done(w)
 
     assert w.lander.lands == [
-        LandSpec(12, 10, "work/12-fix-login", FAMILY, family_task=31)
+        LandSpec(12, 10, "work/12-fix-login", FAMILY, family_task=31, **PULL)
     ]
     assert landed.status is LandingStatus.LANDED
 
@@ -1973,7 +1888,7 @@ async def test_a_subtask_whose_parent_opened_no_checkout_lands_in_its_own():
 
     landed = await entered_done(w)
 
-    assert w.lander.lands == [LandSpec(12, 10, "work/12-fix-login", FAMILY)]
+    assert w.lander.lands == [LandSpec(12, 10, "work/12-fix-login", FAMILY, **PULL)]
     assert landed.status is LandingStatus.LANDED
 
 
@@ -2069,7 +1984,9 @@ async def test_discarding_a_task_s_work_takes_its_new_branch_with_it_unless_it_h
     await w.service.discard(12)
     await w.service.settled()
 
-    assert w.lander.discards == [DiscardSpec(12, 10, BRANCH, NEW, new_branch=True)]
+    assert w.lander.discards == [
+        DiscardSpec(12, 10, BRANCH, NEW, new_branch=True, made_from="main")
+    ]
     discarded = await w.landings.get(12)
     assert (discarded.status, discarded.branch_note, discarded.error) == (
         LandingStatus.DISCARDED,
@@ -2252,7 +2169,7 @@ async def test_a_conflict_with_the_remote_branch_says_to_rebase_onto_it():
 
 async def test_a_secret_found_against_the_remote_branch_gives_the_recipe_on_that_branch():
     found = LandResult("main", secrets_found=(FOUND,), against="origin/main")
-    w = await setup(lander=Lander(landed=found), secrets=web_secrets())
+    w = await setup(lander=Lander(landed=found))
 
     landing = await entered_done(w)
 

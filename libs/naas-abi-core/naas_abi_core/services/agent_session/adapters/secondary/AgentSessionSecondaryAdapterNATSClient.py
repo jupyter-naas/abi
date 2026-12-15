@@ -49,7 +49,7 @@ import queue
 import threading
 import time
 import weakref
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import AbstractContextManager
 from datetime import UTC
 from typing import Any, Self
@@ -300,12 +300,14 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         repository: str | None = None,
         branch: str | None = None,
         credential: str | None = None,
+        cut_from: Sequence[str] = (),
     ) -> Session:
         request = pb.StartRequest(
             workspace_id=workspace_id,
             profile_id=profile_id,
             prompt=content_to_pb(prompt) if prompt else [],
             direct=direct,
+            cut_from=list(cut_from),
         )
         if title is not None:
             request.title = title

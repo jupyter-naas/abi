@@ -15,7 +15,6 @@ from naas_abi_core.services.work.runs.domain.models import (
     CheckState,
     CommentInfo,
     FileInfo,
-    ForgeInfo,
     InstructionLayer,
     InstructionLevel,
     LinkInfo,
@@ -881,14 +880,6 @@ Check that together they do the whole job described above, and that they fit tog
 # QA
 
 CHECKS_LISTED = 8  # failing and running checks named in a brief; the rest are counted
-FORGE_TOKENS = {"github": "GH_TOKEN", "gitlab": "GITLAB_TOKEN", "gitea": "GITEA_TOKEN"}
-PUBLIC_ORIGINS = {"github": "https://github.com", "gitlab": "https://gitlab.com"}
-
-
-def _token_goes_to(forge: ForgeInfo, trusted: str | None) -> bool:
-    """Whether the forge's token may be sent to it: only to the public GitHub or GitLab, or to the origin the owner
-    confirmed for the project (`trusted`), so a remote changed to another host never receives it."""
-    return forge.origin in (PUBLIC_ORIGINS.get(forge.kind), trusted)
 
 
 def _check_lines(pull: PullRequestRecord) -> str:
@@ -907,50 +898,32 @@ def _check_lines(pull: PullRequestRecord) -> str:
     return "\n".join(shown)
 
 
-def _read_checks(
-    pull: PullRequestRecord, secrets: Sequence[SecretInfo], trusted: str | None
-) -> str:
-    """How to read a pull request's checks and the logs of the failed ones, with the forge's CLI in the task's sandbox:
-    through `secret.run` when the project has the forge's token as a secret and the token may go to this forge (the
-    public GitHub or GitLab, or the origin you confirmed), with the CLI's own login otherwise. Every command runs
-    outside a terminal, so each names the run or job it reads."""
-    forge = pull.forge
-    assert forge is not None and pull.number is not None
-    token = FORGE_TOKENS.get(forge.kind, "")
-    sends = any(secret.name == token for secret in secrets) and _token_goes_to(
-        forge, trusted
-    )
-    run = f"secret.run {token} -- " if sends else ""
-    if forge.kind == "github":
+def _read_checks(pull: PullRequestRecord) -> str:
+    """How to read a pull request's checks and the logs of the failed ones from the task's sandbox: with the CLI of its
+    forge when the repository is on a forge named after one (`github:acme/app`, `gitlab:group/app`), else on the pull
+    request's page. No token is given here: the sandbox's own access to the forge reads them. Every command runs outside
+    a terminal, so each names the run or job it reads."""
+    assert pull.number is not None
+    name = pull.forge.forge_name if pull.forge is not None else None
+    if name == "github":
         latest = f"gh run list --branch {pull.head} --limit 1 --json databaseId --jq '.[0].databaseId'"
         return (
-            f"`{run}gh pr checks {pull.number}` lists them; `{run}{latest}` gives the id of the branch's latest run, and "
-            f"`{run}gh run view <id> --log-failed` prints the log of its failed jobs"
+            f"`gh pr checks {pull.number}` lists them; `{latest}` gives the id of the branch's latest run, and "
+            "`gh run view <id> --log-failed` prints the log of its failed jobs"
         )
-    if forge.kind == "gitlab":
+    if name == "gitlab":
         return (
-            f"`{run}glab ci status -b {pull.head}` lists the pipeline's jobs, and `{run}glab ci trace <job name or id> -b "
+            f"`glab ci status -b {pull.head}` lists the pipeline's jobs, and `glab ci trace <job name or id> -b "
             f"{pull.head}` prints the log of one"
         )
-    api = forge.web_url.removesuffix(f"/{forge.owner}/{forge.repo}")
-    status = f"{api}/api/v1/repos/{forge.owner}/{forge.repo}/commits/{pull.head_commit}/status"
-    if run:
-        header = f'"Authorization: token ${token}"'
-        listing = f"`{run}sh -c 'curl -s -H {header} {status}'`"
-    else:
-        listing = f"`tea api repos/{forge.owner}/{forge.repo}/commits/{pull.head_commit}/status`"
-    return f"{listing} lists them by name, and each failed check's link opens its log"
+    return f"its page, {pull.url}, lists them by name, and each failed check's link opens its log"
 
 
-def pull_request_text(
-    pull: PullRequestRecord | None,
-    secrets: Sequence[SecretInfo] = (),
-    trusted: str | None = None,
-) -> str:
+def pull_request_text(pull: PullRequestRecord | None) -> str:
     """What a QA helper is told of the task's pull request: where it is and how its checks stand, or why there is none,
     and how to read the checks and the logs of the failed ones. Checks are shown, never acted on: the helper sends the
-    task back with a note when the code is at fault, and never moves it on a check by itself. `trusted` is the origin the
-    owner confirmed the forge's token may go to. Empty without a record."""
+    task back with a note when the code is at fault, and never moves it on a check by itself. Empty without a
+    record."""
     if pull is None:
         return ""
     if pull.number is None:
@@ -977,7 +950,7 @@ def pull_request_text(
     if pull.state is not PullState.OPEN:
         return f"{head} It was {state} on the forge, so its checks no longer change."
     listed = _check_lines(pull)
-    read = _read_checks(pull, secrets, trusted)
+    read = _read_checks(pull)
     rule = (
         "Checks are shown, never acted on: don't move the task on, or back, because of one. When a check fails because of "
         "the code, send the task back with a note naming the check and what its log says; when it only looks flaky or "
@@ -986,7 +959,7 @@ def pull_request_text(
     return _paragraphs(
         f"{head} The work service reads it again every 30 seconds: `task.show` prints how it stands now.",
         listed,
-        f"Read the checks with the forge's CLI in this sandbox: {read}. {rule}",
+        f"Read the checks from this sandbox: {read}. {rule}",
     )
 
 

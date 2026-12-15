@@ -178,6 +178,26 @@ class SourceControlService(ServiceProxy):
             reviewers=reviewers,
         )
 
+    async def update_proposal(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        state: str | None = None,
+        target_branch: str | None = None,
+        title: str | None = None,
+        body: str | None = None,
+    ) -> Proposal:
+        return await self._request(
+            "update_proposal",
+            repo_id=repo_id,
+            number=number,
+            state=state,
+            target_branch=target_branch,
+            title=title,
+            body=body,
+        )
+
     async def list_proposals(
         self, *, repo_id: str, state: str = "open"
     ) -> list[Proposal]:

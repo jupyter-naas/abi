@@ -228,8 +228,19 @@ def test_coding_environment_configuration_openshell_adapter():
             ]
         },
         {"ca_cert_secret": "-----BEGIN CERTIFICATE-----\nMIIB\n"},
+        {
+            "forges": {
+                "gitlab": {"git_url": "https://gitlab.com", "token_secret": "a b"}
+            }
+        },
+        {"forges": {"gitlab": {"token_secret": "GITLAB_BOT"}}},
     ],
-    ids=["image-without-digest", "pem-in-the-configuration"],
+    ids=[
+        "image-without-digest",
+        "pem-in-the-configuration",
+        "forge-token-not-a-key",
+        "forge-without-git-url",
+    ],
 )
 def test_coding_environment_configuration_openshell_refuses(change):
     with pytest.raises(ValueError):
@@ -271,3 +282,25 @@ def test_a_platform_block_takes_a_host_and_a_port_only():
                 "blocked": [{"host": "localhost", "binaries": ["/usr/bin/curl"]}],
             },
         )
+
+
+def test_the_openshell_adapter_takes_the_named_forges():
+    configuration = CodingEnvironmentServiceConfiguration(
+        coding_environment_adapter=CodingEnvironmentAdapterConfiguration(
+            adapter="openshell",
+            config={
+                **_OPENSHELL,
+                "forges": {
+                    "github": {"git_url": "https://github.com"},
+                    "gitlab": {
+                        "git_url": "https://gitlab.com",
+                        "token_secret": "GITLAB_BOT_TOKEN",
+                    },
+                },
+            },
+        )
+    )
+    adapter = configuration.coding_environment_adapter.load()
+    assert adapter.git_forges() == ("github", "gitlab")
+    assert adapter.forge_token_secret("gitlab") == "GITLAB_BOT_TOKEN"
+    assert adapter.forge_token_secret("github") is None

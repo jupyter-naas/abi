@@ -8,6 +8,9 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_base_updates 
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_landing import (
     InMemoryLanding,
 )
+from naas_abi_core.services.work.runs.adapters.secondary.in_memory_secret_scan import (
+    InMemorySecretScan,
+)
 from naas_abi_core.services.work.runs.domain.lander import Lander, secrets_in
 from naas_abi_core.services.work.runs.domain.models import (
     BaseFollow,
@@ -29,7 +32,6 @@ from naas_abi_core.services.work.runs.domain.models import (
     PushResult,
     PushSpec,
     SecretFound,
-    SecretMasks,
     WorkGone,
 )
 
@@ -443,11 +445,16 @@ async def test_a_failed_landing_runs_every_step_again_when_retried():
 # The landing scan
 
 STRIPE_VALUE = "fake-stripe-51Hxyz"
-STRIPE = SecretMasks("STRIPE_KEY", (STRIPE_VALUE,))
+STRIPE = ("STRIPE_KEY", STRIPE_VALUE)
 PEM_LINE = "MIIBOgIBAAJBAKj34GkxFhD9"
-PEM = SecretMasks(
-    "PEM_KEY", (f"-----BEGIN KEY-----\n{PEM_LINE}\n-----END KEY-----", PEM_LINE)
-)
+PEM = ("PEM_KEY", f"-----BEGIN KEY-----\n{PEM_LINE}\n-----END KEY-----")
+
+
+def scan(*secrets: tuple[str, str]) -> InMemorySecretScan:
+    """The scan of project 1, whose agents are given `secrets` (name, value)."""
+    return InMemorySecretScan({1: dict(secrets)})
+
+
 ADDS = "a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0"
 REMOVES = "0f9e8d7c6b5a0f9e8d7c6b5a0f9e8d7c6b5a0f9e"
 STRIPE_BYTES = STRIPE_VALUE.encode()
@@ -471,7 +478,8 @@ async def test_a_value_added_in_one_commit_and_removed_in_the_next_is_found_in_t
                 (b"KEY = '" + STRIPE_BYTES + b"'\n",),
             ),
         ),
-        (STRIPE, PEM),
+        scan(STRIPE, PEM),
+        1,
     )
 
     assert found == (SecretFound("STRIPE_KEY", ADDS[:12], "config.py"),)
@@ -488,7 +496,8 @@ async def test_a_value_inside_a_binary_file_a_commit_message_or_one_line_of_a_mu
             ),
             CommitChange(REMOVES, None, f"Fix\n\nkey: {PEM_LINE}".encode()),
         ),
-        (STRIPE, PEM),
+        scan(STRIPE, PEM),
+        1,
     )
 
     assert found == (
@@ -508,7 +517,8 @@ async def test_a_value_a_parent_already_had_isn_t_the_commit_s():
                 (b"KEY = '" + STRIPE_BYTES + b"'\n",),
             )
         ),
-        (STRIPE,),
+        scan(STRIPE),
+        1,
     )
 
     assert found == ()
@@ -522,7 +532,8 @@ async def test_a_merge_brings_what_none_of_its_parents_had():
             # Added by the merge itself.
             CommitChange(REMOVES, "b.py", STRIPE_BYTES, (b"x", b"y")),
         ),
-        (STRIPE,),
+        scan(STRIPE),
+        1,
     )
 
     assert found == (SecretFound("STRIPE_KEY", REMOVES[:12], "b.py"),)
@@ -533,7 +544,7 @@ async def test_a_branch_holding_a_value_lands_nothing_and_says_where():
         changes=[CommitChange(ADDS, "config.py", STRIPE_BYTES, (b"",))]
     )
 
-    result = await Lander(git).land(dataclasses.replace(SPEC, secrets=(STRIPE,)))
+    result = await Lander(git, scan=scan(STRIPE)).land(SPEC)
 
     assert result == LandResult(
         "main", secrets_found=(SecretFound("STRIPE_KEY", ADDS[:12], "config.py"),)
@@ -552,7 +563,7 @@ async def test_a_clean_branch_is_scanned_then_lands():
         ]
     )
 
-    result = await Lander(git).land(dataclasses.replace(SPEC, secrets=(STRIPE,)))
+    result = await Lander(git, scan=scan(STRIPE)).land(SPEC)
 
     assert result.commit == "c0ffee" and result.secrets_found == ()
     assert [call[0] for call in git.calls][:4] == [
@@ -573,10 +584,8 @@ async def test_without_secrets_nothing_is_scanned():
     assert "changes" not in [call[0] for call in git.calls]
 
 
-def test_a_land_spec_never_shows_the_values_it_carries():
-    spec = dataclasses.replace(SPEC, secrets=(STRIPE, PEM))
-
-    assert STRIPE_VALUE not in repr(spec) and PEM_LINE not in repr(spec)
+def test_a_land_spec_carries_no_secret():
+    assert "secrets" not in {field.name for field in dataclasses.fields(SPEC)}
 
 
 PARENT_SPEC = LandSpec(7, 1, FAMILY_BRANCH, "main", opens=True)
@@ -630,7 +639,7 @@ async def test_a_parent_s_family_branch_is_opened_before_the_whole_job_is_scanne
         changes=[CommitChange(ADDS, "config.py", STRIPE_BYTES, (b"",))]
     )
 
-    result = await Lander(git).land(dataclasses.replace(PARENT_SPEC, secrets=(STRIPE,)))
+    result = await Lander(git, scan=scan(STRIPE)).land(PARENT_SPEC)
 
     assert result == LandResult(
         "main", secrets_found=(SecretFound("STRIPE_KEY", ADDS[:12], "config.py"),)
@@ -776,7 +785,7 @@ async def test_discarding_a_new_branch_s_work_drops_the_branch_when_it_holds_non
 # Pushing a task's branch for its pull request
 
 PUSH = PushSpec(12, 1, BRANCH, "main")
-TOKEN = (SecretMasks("TOKEN", ("hunter2",)),)
+TOKEN = ("TOKEN", "hunter2")
 
 
 async def test_a_branch_is_pushed_as_itself_to_the_remote_its_base_tracks_with_an_upstream_the_first_time():
@@ -814,12 +823,11 @@ async def test_the_base_is_the_branch_the_remote_calls_it_and_a_return_pushes_ag
 
 async def test_the_values_of_the_projects_secrets_stop_the_push_before_anything_is_pushed():
     """The remote's target is fetched first: the scan reads it as it is now."""
-    secrets = (SecretMasks("STRIPE_KEY", ("fake-stripe-123",)),)
     git = InMemoryLanding(
         changes=[CommitChange("a" * 40, "app.py", b"key = fake-stripe-123\n")]
     )
 
-    result = await Lander(git).push(dataclasses.replace(PUSH, secrets=secrets))
+    result = await Lander(git, scan=scan(("STRIPE_KEY", "fake-stripe-123"))).push(PUSH)
 
     assert result == PushResult(
         secrets_found=(SecretFound("STRIPE_KEY", "a" * 12, "app.py"),)
@@ -838,7 +846,7 @@ async def test_a_push_scans_and_counts_against_the_same_remote_branch_fetched_fi
     remote branch."""
     git = InMemoryLanding(target=("upstream", "release-2"))
 
-    await Lander(git).push(dataclasses.replace(PUSH, base="release", secrets=TOKEN))
+    await Lander(git, scan=scan(TOKEN)).push(dataclasses.replace(PUSH, base="release"))
 
     names = [call[0] for call in git.calls]
     assert names.index("fetch_target") < names.index("changes") < names.index("ahead")
@@ -854,7 +862,7 @@ async def test_a_push_scans_and_counts_against_the_same_remote_branch_fetched_fi
 async def test_a_project_without_a_remote_scans_against_its_base():
     git = InMemoryLanding(target=None)
 
-    await Lander(git).push(dataclasses.replace(PUSH, secrets=TOKEN))
+    await Lander(git, scan=scan(TOKEN)).push(PUSH)
 
     assert [call[0] for call in git.calls] == ["push_target", "changes"]
     assert git.calls[-1] == ("changes", PROJECT, "main", BRANCH)
@@ -863,11 +871,7 @@ async def test_a_project_without_a_remote_scans_against_its_base():
 async def test_clean_commits_pass_the_scan():
     git = InMemoryLanding(changes=[CommitChange("a" * 40, "app.py", b"key = 1\n")])
 
-    result = await Lander(git).push(
-        dataclasses.replace(
-            PUSH, secrets=(SecretMasks("STRIPE_KEY", ("fake-stripe-123",)),)
-        )
-    )
+    result = await Lander(git, scan=scan(("STRIPE_KEY", "fake-stripe-123"))).push(PUSH)
 
     assert result.commit == "fe11ed"
 
@@ -1150,9 +1154,7 @@ def updates(git, outcome=None):
 async def test_the_base_is_brought_up_to_date_before_the_secret_scan_and_the_rebase():
     git = InMemoryLanding()
 
-    await Lander(git, updates=updates(git)).land(
-        dataclasses.replace(SPEC, secrets=TOKEN)
-    )
+    await Lander(git, updates=updates(git), scan=scan(TOKEN)).land(SPEC)
 
     names = [call[0] for call in git.calls]
     assert (
@@ -1644,7 +1646,7 @@ async def test_the_commits_the_remote_branch_lacks_are_scanned_and_a_secret_land
     found = CommitChange("a1b2c3d4e5f6a7b8", "config.py", b"KEY = 'hunter2'")
     git = on_remote(changes=[found])
 
-    result = await Lander(git).land(dataclasses.replace(SPEC, secrets=TOKEN))
+    result = await Lander(git, scan=scan(TOKEN)).land(SPEC)
 
     assert result == LandResult(
         "main",
@@ -1712,7 +1714,7 @@ async def test_a_base_that_tracks_a_remote_branch_is_not_brought_up_to_date_firs
 async def test_a_pull_request_s_push_scans_what_the_remote_branch_of_its_base_lacks():
     git = on_remote()
 
-    await Lander(git).push(dataclasses.replace(PUSH, secrets=TOKEN))
+    await Lander(git, scan=scan(TOKEN)).push(PUSH)
 
     assert ("changes", PROJECT, REMOTE, PUSH.branch) in git.calls
 
@@ -1720,6 +1722,6 @@ async def test_a_pull_request_s_push_scans_what_the_remote_branch_of_its_base_la
 async def test_a_pull_request_s_push_scans_against_the_base_when_its_remote_branch_was_never_fetched():
     git = on_remote(heads={REMOTE: GitRefused})
 
-    await Lander(git).push(dataclasses.replace(PUSH, secrets=TOKEN))
+    await Lander(git, scan=scan(TOKEN)).push(PUSH)
 
     assert ("changes", PROJECT, PUSH.base, PUSH.branch) in git.calls

@@ -30,6 +30,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeBlockedError,
     MergeConflictError,
     ProposalHeadChangedError,
+    ProposalMergedError,
     ProposalNotFoundError,
     RepoExistsError,
     RepoNotFoundError,
@@ -1189,6 +1190,21 @@ def test_get_diff_names_the_files() -> None:
     ]
 
 
+@pytest.mark.parametrize(("count", "truncated"), [(299, False), (300, True)])
+def test_get_diff_says_a_full_compare_page_may_be_cut(count, truncated) -> None:
+    files = [
+        {"filename": f"f{i}", "status": "added", "additions": 1, "deletions": 0}
+        for i in range(count)
+    ]
+    session = FakeSession().on(
+        "GET",
+        f"/repos/o/r/compare/{BASE}...{HEAD}",
+        FakeResponse(200, {"files": files}),
+    )
+    diff = _adapter(session).get_diff(repo_id="o/r", base=BASE, head=HEAD)
+    assert (len(diff.files), diff.truncated) == (count, truncated)
+
+
 def test_get_diff_with_an_unknown_commit_is_invalid() -> None:
     session = FakeSession().on("GET", "/repos/o/r", FakeResponse(200, _REPO))
     with pytest.raises(ValidationError):
@@ -1662,6 +1678,111 @@ def test_merge_of_a_proposal_that_is_not_open_is_blocked(merged_at) -> None:
 def test_merge_refuses_an_unknown_method() -> None:
     with pytest.raises(ValidationError):
         _adapter(FakeSession()).merge(repo_id="o/r", number=7, method="fast-forward")
+
+
+# -- update_proposal: PATCH /repos/{owner}/{repo}/pulls/{number} --------------
+
+
+def _update_session(
+    *patched: FakeResponse, pull: dict | None = None, branch: FakeResponse | None = None
+) -> FakeSession:
+    session = FakeSession()
+    session.on("GET", "/repos/o/r/pulls/7", FakeResponse(200, pull or _PULL))
+    session.on("GET", "/repos/o/r/pulls/7/reviews", FakeResponse(200, []))
+    session.on(
+        "GET",
+        "/repos/o/r/branches/.+",
+        branch or FakeResponse(200, {"name": "next", "commit": {"sha": BASE}}),
+    )
+    session.on("PATCH", "/repos/o/r/pulls/7", *patched)
+    return session
+
+
+def _patches(session: FakeSession) -> list[dict]:
+    return [c["json"] for c in session.calls if c["method"] == "PATCH"]
+
+
+def test_update_proposal_retargets_an_open_pull_request_in_one_patch() -> None:
+    session = _update_session(FakeResponse(200, {**_PULL, "base": {"ref": "next"}}))
+    proposal = _adapter(session).update_proposal(
+        repo_id="o/r", number=7, target_branch="next", title="T", body=""
+    )
+    assert (proposal.state, proposal.target_branch) == (PROPOSAL_OPEN, "next")
+    assert _patches(session) == [{"title": "T", "body": "", "base": "next"}]
+    routes = [f"{c['method']} {c['url'][len(API) :]}" for c in session.calls]
+    assert routes.index("GET /repos/o/r/branches/next") < routes.index(
+        "PATCH /repos/o/r/pulls/7"
+    )
+
+
+def test_update_proposal_closes_with_the_fields_set() -> None:
+    session = _update_session(FakeResponse(200, {**_PULL, "state": "closed"}))
+    proposal = _adapter(session).update_proposal(
+        repo_id="o/r", number=7, state="closed", title="T"
+    )
+    assert proposal.state == PROPOSAL_CLOSED
+    assert _patches(session) == [{"state": "closed", "title": "T"}]
+
+
+def test_a_reopen_with_a_new_target_reopens_then_retargets() -> None:
+    # GitHub refuses the base of a closed pull request: reopen first.
+    session = _update_session(
+        FakeResponse(200, _PULL),
+        FakeResponse(200, {**_PULL, "base": {"ref": "next"}}),
+        pull={**_PULL, "state": "closed"},
+    )
+    proposal = _adapter(session).update_proposal(
+        repo_id="o/r", number=7, state="open", target_branch="next"
+    )
+    assert (proposal.state, proposal.target_branch) == (PROPOSAL_OPEN, "next")
+    assert _patches(session) == [{"state": "open"}, {"base": "next"}]
+
+
+@pytest.mark.parametrize(
+    ("change", "current", "error"),
+    [
+        ({"state": "closed", "target_branch": "next"}, {}, ValidationError),
+        ({"target_branch": "next"}, {"state": "closed"}, ValidationError),
+        ({"target_branch": "feature"}, {}, ValidationError),
+        ({"state": "open"}, {"state": "closed", "merged": True}, ProposalMergedError),
+        (
+            {"title": "x"},
+            {"state": "closed", "merged_at": "2026-01-01T00:00:00Z"},
+            ProposalMergedError,
+        ),
+    ],
+    ids=["close-and-retarget", "retarget-closed", "own-source", "merged", "merged-at"],
+)
+def test_update_proposal_refusals_send_nothing(change, current, error) -> None:
+    session = _update_session(FakeResponse(200, _PULL), pull={**_PULL, **current})
+    with pytest.raises(error):
+        _adapter(session).update_proposal(repo_id="o/r", number=7, **change)
+    assert session.count("PATCH", "/repos/o/r/pulls/7") == 0
+
+
+def test_a_missing_target_branch_is_refused_before_the_patch() -> None:
+    session = _update_session(
+        FakeResponse(200, _PULL),
+        branch=FakeResponse(404, {"message": "Branch not found"}),
+    )
+    with pytest.raises(ValidationError):
+        _adapter(session).update_proposal(repo_id="o/r", number=7, target_branch="gone")
+    assert session.count("PATCH", "/repos/o/r/pulls/7") == 0
+
+
+def test_update_proposal_422_is_a_validation_error() -> None:
+    session = _update_session(
+        FakeResponse(
+            422, {"message": "Validation Failed", "errors": [{"field": "base"}]}
+        )
+    )
+    with pytest.raises(ValidationError):
+        _adapter(session).update_proposal(repo_id="o/r", number=7, target_branch="next")
+
+
+def test_update_of_a_missing_pull_request_is_not_found() -> None:
+    with pytest.raises(ProposalNotFoundError):
+        _adapter(FakeSession()).update_proposal(repo_id="o/r", number=7, state="closed")
 
 
 # -- repository tokens -------------------------------------------------------

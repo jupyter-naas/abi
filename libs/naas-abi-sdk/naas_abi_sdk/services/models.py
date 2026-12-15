@@ -128,6 +128,7 @@ class DiffFile:
 @dataclass
 class Diff:
     files: list[DiffFile] = field(default_factory=list)
+    truncated: bool = False
 
 
 @dataclass

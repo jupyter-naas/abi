@@ -41,6 +41,15 @@ CATALOG = ActionCatalog(
             (SECRET,),
             description="Give the secret to a sandbox as a credential, unread.",
         ),
+        # Is the value, or one of its masking strings, in these texts (a diff
+        # before it lands)? Keys only come back. In process only: a remote
+        # caller could test guesses. A member has it, a viewer has not.
+        service_action(
+            "Scan",
+            "write",
+            (SECRET,),
+            description="Find the secret's value in texts; gives keys only.",
+        ),
         service_action("Set", "write", (SECRET,), _subject("set")),
         service_action("Remove", "write", (SECRET,), _subject("remove")),
     ),

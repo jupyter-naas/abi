@@ -100,6 +100,18 @@ class OpenShellBlockedConfiguration(BaseModel):
     port: int | None = None
 
 
+class OpenShellForgeConfiguration(BaseModel):
+    """A named forge of ``source_control`` (its ``forges:`` name) whose
+    repositories sandboxes clone: its git root as a sandbox reaches it, and,
+    for a forge that mints no repository token, the key of the secret that
+    holds its bot token."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    git_url: str
+    token_secret: str | None = None
+
+
 class CodingEnvironmentAdapterOpenShellConfiguration(BaseModel):
     """Sandboxes on an OpenShell gateway (see coding_environment/AGENTS.md).
 
@@ -115,6 +127,14 @@ class CodingEnvironmentAdapterOpenShellConfiguration(BaseModel):
           - id: agents
             image: "ghcr.io/jupyter-naas/abi/agent-sandbox@sha256:..."
         git_url: "https://forge.example.com"
+        # The named forges of source_control (``forges:``) whose
+        # repositories sandboxes clone (``github:acme/app``).
+        forges:
+          github:
+            git_url: "https://github.com"
+            # Only for a forge that mints no repository token: the key of
+            # the secret that holds its bot token.
+            token_secret: GITHUB_BOT_TOKEN
         egress:
           - host: pypi.org
             binaries: [/usr/bin/python3]
@@ -135,6 +155,7 @@ class CodingEnvironmentAdapterOpenShellConfiguration(BaseModel):
     egress: list[OpenShellEgressConfiguration] = Field(default_factory=list)
     blocked: list[OpenShellBlockedConfiguration] = Field(default_factory=list)
     git_url: str | None = None
+    forges: dict[str, OpenShellForgeConfiguration] = Field(default_factory=dict)
     server_name: str | None = None
     ready_timeout_seconds: float = 120.0
     timeout_seconds: float = 30.0
@@ -253,6 +274,14 @@ class CodingEnvironmentAdapterConfiguration(GenericLoader):
                     raise ValueError(
                         "openshell: the TLS material is named by secret keys, "
                         "never given in the configuration"
+                    )
+            for name, forge in loaded.forges.items():
+                if forge.token_secret is not None and not SECRET_KEY_PATTERN.fullmatch(
+                    forge.token_secret
+                ):
+                    raise ValueError(
+                        f"openshell forges.{name}: token_secret is a secret's key, "
+                        "never its value"
                     )
         elif self.adapter == "nats_rpc":
             pydantic_model_validator(

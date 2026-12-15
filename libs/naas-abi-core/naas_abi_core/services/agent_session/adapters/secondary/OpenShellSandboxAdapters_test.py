@@ -728,9 +728,63 @@ def test_start_checks_the_repository_and_the_branch(world, running):
         {"repository": "a/b", "branch": "HEAD"},
         {"repository": "a/b", "branch": "refs/heads/main"},
         {"branch": "main"},
+        {"repository": "Git-Hub:a/b"},
+        {"repository": "a/b/c"},  # a nested owner needs a named forge
+        {"repository": "a/b", "cut_from": ["main"]},  # no branch
+        {"repository": "a/b", "branch": "t", "cut_from": ["-x"]},
+        {"repository": "a/b", "branch": "t", "cut_from": ["a", "b", "c", "d", "e"]},
     ):
         with pytest.raises(InvalidContentError):
             _start(world, running, alice, **kw)
+
+
+def test_a_start_gives_the_full_id_its_branch_and_where_it_is_cut_from(
+    world, running, monkeypatch
+):
+    alice = _owner(world)
+    asked: list[dict] = []
+    real = world.ce.provision
+
+    def provision(**kw):
+        asked.append(dict(kw))
+        # No forge in this test: the sandbox is made with no clone.
+        return real(**{**kw, "repository": None, "branch": None, "cut_from": ()})
+
+    monkeypatch.setattr(world.ce, "provision", provision)
+    session = _start(
+        world,
+        running,
+        alice,
+        repository="gitlab:group/sub/app",
+        branch="t/44",
+        cut_from=["family/7", "main"],
+    )
+    assert _until(lambda: bool(asked))
+    (kw,) = asked
+    assert kw["repository"] == "gitlab:group/sub/app"
+    assert (kw["branch"], kw["cut_from"]) == ("t/44", ("family/7", "main"))
+    stored = running.service.store.get_session(session.id)
+    assert stored.cut_from == ("family/7", "main")
+    with world.h.as_(actor="api", on_behalf_of=alice):
+        running.service.close(session.id)
+
+
+def test_the_runner_s_checks_renew_the_sandboxes_git_credentials(
+    world, running, monkeypatch
+):
+    renewed: list[str] = []
+    monkeypatch.setattr(
+        world.ce, "renew_git_credentials", lambda: renewed.append("x") or ["x"]
+    )
+    # The periodic check calls what this call runs now.
+    assert running.service.runner.renew_git_credentials() == ["x"]
+    assert renewed == ["x"]
+
+    def broken() -> list[str]:
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(world.ce, "renew_git_credentials", broken)
+    assert running.sandboxes.renew_credentials() == []  # never raises
 
 
 def test_a_repository_needs_sandboxes(tmp_path):
@@ -750,6 +804,7 @@ def test_the_sandbox_name_and_the_workdir(world):
     assert sandboxes.session_of("x-abc") is None
     session = _session(repository="org/proj")
     assert sandboxes.workdir(session) == "/sandbox/proj"
+    assert sandboxes.workdir(_session(repository="gitlab:g/sub/app")) == "/sandbox/app"
     assert sandboxes.workdir(_session()) == "/sandbox"
 
 

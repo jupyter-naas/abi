@@ -129,3 +129,19 @@ def test_a_session_keeps_its_credential_never_a_value():
     data = session_to_data(replace(a_session("s1"), credential="login-1"))
     assert data["credential"] == "login-1"
     assert session_from_data(data, 1).credential == "login-1"
+
+
+def test_a_session_keeps_where_its_branch_is_cut_from():
+    session = replace(
+        a_session("s1"),
+        repository="github:acme/app",
+        branch="t/1",
+        cut_from=("family/7", "main"),
+    )
+    data = session_to_data(session)
+    assert data["cut_from"] == ["family/7", "main"]
+    read = session_from_data(data, 1)
+    assert (read.repository, read.cut_from) == ("github:acme/app", ("family/7", "main"))
+    # A session stored before: the default branch.
+    del data["cut_from"]
+    assert session_from_data(data, 1).cut_from == ()
