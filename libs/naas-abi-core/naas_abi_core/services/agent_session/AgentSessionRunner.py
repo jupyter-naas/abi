@@ -277,6 +277,9 @@ class _Live:
     turn_task: asyncio.Task[None] | None = None
     tasks: set[asyncio.Task[Any]] = field(default_factory=set)
     requests: dict[str, _Request] = field(default_factory=dict)
+    # How many times its open requests were closed (a cancel, a turn's end):
+    # a request asked across one never opens (``_open_request``).
+    requests_closed: int = 0
     replaying: bool = False
     text: tuple[str, str] | None = None  # (role, text) not yet written
     text_timer: asyncio.TimerHandle | None = None
@@ -1544,8 +1547,15 @@ class AcpRunner:
         option_ids: tuple[str, ...] = (),
         title: str,
     ) -> tuple[Answer | None, str]:
-        """Open a request, wait for its answer (no limit), write the answer."""
+        """Open a request, wait for its answer (no limit), write the answer.
+        A cancel, a turn's end or a stop while the work service is asked
+        (``WaitNotifier.taken``) closed the open requests: this one, not open
+        yet, is closed with them. It never opens, and the agent hears it
+        cancelled."""
+        asked = (live.turn_id, live.requests_closed)
         taken = await self.waits.taken(live.session)
+        if live.stopping or (live.turn_id, live.requests_closed) != asked:
+            return None, SERVICE_ACTOR
         request_id, future = self._request_now(
             live, kind, data, option_ids=option_ids, title=title, taken=taken
         )
@@ -1557,8 +1567,13 @@ class AcpRunner:
         """The question of the MCP tool ``ask``: written and waiting now; its
         answer is written when it comes, by a task of the live session (a
         close or an interruption cancels it, and the requests close then)."""
+        asked = (live.turn_id, live.requests_closed)
         taken = await self.waits.taken(live.session)
-        if live.stopping or live.turn_id is None:
+        if (
+            live.stopping
+            or live.turn_id is None
+            or (live.turn_id, live.requests_closed) != asked
+        ):
             raise NoTurnError(f"No turn runs in session {live.session.id}")
         try:
             request_id, future = self._request_now(
@@ -1682,6 +1697,7 @@ class AcpRunner:
         """Every open request ends cancelled (cancel, turn end, interruption, close)."""
         with self._lock:
             requests, live.requests = live.requests, {}
+            live.requests_closed += 1
         for request in requests.values():
             if not request.future.done():
                 request.future.cancel()
@@ -3030,6 +3046,7 @@ class AcpRunner:
         # ACP: the client answers each open permission request with ``cancelled``.
         with self._lock:
             requests, live.requests = live.requests, {}
+            live.requests_closed += 1
         for request in requests.values():
             _resolve(request.future, (None, by))
         return True

@@ -840,6 +840,34 @@ def test_the_runner_s_loop_runs_its_other_sessions_while_it_waits_for_the_answer
     service.cancel(asking.id)
 
 
+def test_a_cancel_while_the_work_service_is_asked_opens_no_request(
+    service, notifications, under_a_project, monkeypatch
+):
+    """The turn is cancelled while the work service is asked about a request
+    that opens: the cancel closed the open requests, and this one with them.
+    It never opens: no event, no item, no open request. The agent hears it
+    cancelled, and its turn ends."""
+    monkeypatch.setattr(ports, "TAKE_SECONDS", 60.0)
+    taker = Taker(True)
+    taker.slow = True
+    service.take_waits_with(taker)
+    session = start(service, "permission")
+    wait_for(lambda: taker.asked, what="the work service to be asked")
+    turn = service.store.get_session(session.id).current_turn_id
+    assert turn is not None
+
+    with as_user(OWNER):
+        assert service.cancel(session.id)
+    taker.release.set()
+
+    end = wait_turn_end(service, session.id, turn)
+    assert end.data["stop_reason"] == "cancelled"
+    stored = service.store.get_session(session.id)
+    assert stored.open_requests == () and stored.taken_requests == ()
+    assert of_kind(service, session.id, EventKind.PERMISSION) == []
+    assert needs_you(notifications) == []
+
+
 class _AsksTwice(FakeAcpAgent):
     """Asks for permission, then again once the file `next` is in its state
     folder, with the first request still open; then holds."""
