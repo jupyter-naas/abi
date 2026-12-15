@@ -17,8 +17,9 @@ Paths (under ``/api/work``):
   ``/files/{file_id}``), ``/links`` (and ``/links/{other_id}``), ``/history``,
   ``/runs`` (and ``/runs/{run_id}/stop``, ``/runs/{run_id}/events``), ``/move``,
   ``/archive``, ``/unarchive`` and ``/approve``;
-* ``/workspaces/{workspace_id}/changes``: the board's changes, live, as Server-Sent
-  Events (``work__primary_adapter__changes``);
+* ``/workspaces/{workspace_id}/changes``: the board's changes, and the caller's
+  coordinators' and Master's, live, as Server-Sent Events
+  (``work__primary_adapter__changes``);
 * ``/workspaces/{workspace_id}/workflows`` (list, create) and
   ``/workspaces/{workspace_id}/workflows/{workflow_id}`` (read, replace, delete),
   with ``/default``. A workflow's id counts per workspace, so its path names the
@@ -172,7 +173,7 @@ from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder impor
     record_activity,
     settings_summary,
 )
-from naas_abi_core.engine.call_context import call_subject, inside
+from naas_abi_core.engine.call_context import call_subject, current_call_context, inside
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.work.board.domain.files import MAX_FILE_SIZE
 from naas_abi_core.services.work.host.composition import profile_names
@@ -658,8 +659,10 @@ async def board_changes(
         raise _not_found()
     if hub is None:
         raise _unavailable()
+    # The organisation's partition too: the caller's organisation coordinators and Master.
+    organisation, _ = changes.organisation_of(workspace_id, container)
     try:
-        listener = hub.open(workspace_id, str(user.id))
+        listener = hub.open(workspace_id, str(user.id), organisation=organisation)
     except changes.StreamsFull as full:
         raise HTTPException(
             status_code=429 if full.user else 503,
@@ -673,8 +676,15 @@ async def board_changes(
             "UseFeature", user=user, workspace=workspace_id, id=FEATURE
         )
 
+    # The checks run in the call's own context, as the work service checks each read of
+    # the routes: its subject is the IAM principal that a coordinator's key names.
     rights = changes.StreamRights(
-        authz.AUTHZ.context(user), container, feature, check_seconds=hub.check_seconds
+        current_call_context(),
+        container,
+        feature,
+        workspace=workspace_id,
+        person=call_subject(),
+        check_seconds=hub.check_seconds,
     )
     body = changes.ChangeStream(hub, listener, rights)
     return StreamingResponse(
