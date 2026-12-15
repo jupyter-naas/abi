@@ -86,8 +86,8 @@ class InMemoryTaskAgents:
             raise ActionRefused(f"No agent session {session_id} any more.")
         return "\n".join(self.sessions[session_id].splitlines()[-events:])
 
-    async def answer(self, session_id: str, answer: str) -> None:
-        self._act("answer", session_id, answer)
+    async def answer(self, session_id: str, request_id: str, answer: str) -> None:
+        self._act("answer", session_id, request_id, answer)
 
     async def tell(self, session_id: str, text: str) -> bool:
         self._act("tell", session_id, text)

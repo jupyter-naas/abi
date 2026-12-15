@@ -235,9 +235,12 @@ _COORDINATOR: dict[str, tuple[tuple[str, ...], dict[str, dict[str, Any]]]] = {
         },
     ),
     "answer": (
-        ("task", "answer"),
+        ("task", "request", "answer"),
         {
             "task": TASK,
+            "request": _text(
+                "The open request you answer, as coordinator_session shows it: an answer never goes to another one."
+            ),
             "answer": _text(
                 "An option its request offers (its id or label), or the text of an answer."
             ),

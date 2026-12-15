@@ -710,7 +710,7 @@ async def test_what_no_coordinator_ever_does_is_refused_by_name(agents, op):
 # Every op on one task, with what else it takes.
 TASK_OPS = [
     ("session", {}),
-    ("answer", {"answer": "y"}),
+    ("answer", {"request": "r1", "answer": "y"}),
     ("tell", {"text": "Go on."}),
     ("remind", {}),
     ("restart", {}),
@@ -809,19 +809,30 @@ async def test_an_op_on_a_task_with_several_live_agents_and_no_wait_names_one(ag
     assert result["text"] == "Reviewing"
 
 
-async def test_answer_answers_the_open_request_and_is_logged(agents):
-    await agents.run("answer", {"task": 44, "answer": "  1  "})
+async def test_answer_answers_the_request_it_names_and_is_logged(agents):
+    await agents.run("answer", {"task": 44, "request": " r1 ", "answer": "  1  "})
 
-    assert agents.tasks.done == [("answer", "a7", "1")]
+    assert agents.tasks.done == [("answer", "a7", "r1", "1")]
     assert await agents.actions() == [
-        ("Answered the open request of #44's Builder (a7):\n\n1", 44)
+        ("Answered request r1 of #44's Builder (a7):\n\n1", 44)
     ]
 
 
 @pytest.mark.parametrize("answer", [None, "", "   ", 1, "x" * 2_001])
 async def test_an_answer_that_can_t_be_sent_is_refused(agents, answer):
     with pytest.raises(InvalidRequest):
-        await agents.run("answer", {"task": 44, "answer": answer})
+        await agents.run("answer", {"task": 44, "request": "r1", "answer": answer})
+    assert agents.tasks.done == []
+
+
+@pytest.mark.parametrize("request_id", [None, "", "   ", 7, "r" * 201])
+async def test_an_answer_that_names_no_request_is_refused(agents, request_id):
+    """An answer names the request it is for, as `coordinator_session` showed it: never the one open at the time."""
+    arguments = {"task": 44, "answer": "1"}
+    if request_id is not None:
+        arguments["request"] = request_id
+    with pytest.raises(InvalidRequest, match="takes the request you answer"):
+        await agents.run("answer", arguments)
     assert agents.tasks.done == []
 
 
@@ -2842,7 +2853,7 @@ def guarded(agents):
 
 LEAK = "deploy_token_value"
 WRITES = [
-    ("answer", {"task": 44, "answer": f"Use {LEAK}"}, "answer"),
+    ("answer", {"task": 44, "request": "r1", "answer": f"Use {LEAK}"}, "answer"),
     ("reply", {"text": f"Deploying with {LEAK}."}, "reply"),
     ("tell", {"task": 44, "text": f"Use {LEAK}"}, "message"),
     ("note", {"task": 44, "text": f"Token: {LEAK}"}, "note"),

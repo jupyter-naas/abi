@@ -1,8 +1,8 @@
 """A task and its agents as coordinators act on them, through the work service's own domains in-process: the board
 (notes, subtasks in the owner's place, moves along agents' edges, tasks created at once), the runs (remind, start,
 resume, as the web's buttons do; a landing retried as the owner's Retry does and the task's pull request reopened), and
-the agent sessions (`coordinator_session` reads one's open request and latest events, `coordinator_answer` answers that
-request, `coordinator_tell` prompts it). Each refusal comes back as ActionRefused, saying why."""
+the agent sessions (`coordinator_session` reads one's open requests, each with its id, and latest events,
+`coordinator_answer` answers the request it names, `coordinator_tell` prompts it). Each refusal comes back as ActionRefused, saying why."""
 
 import contextlib
 from collections.abc import Awaitable, Callable, Iterator
@@ -52,7 +52,7 @@ class SessionRequests(Protocol):
 
     async def session(self, session_id: str, events: int) -> str: ...
 
-    async def answer(self, session_id: str, answer: str) -> None: ...
+    async def answer(self, session_id: str, request_id: str, answer: str) -> None: ...
 
 
 class LandingActions(Protocol):
@@ -196,10 +196,10 @@ class BoardTaskAgents:
         except LookupError as error:
             raise ActionRefused(f"No agent session {session_id}.") from error
 
-    async def answer(self, session_id: str, answer: str) -> None:
+    async def answer(self, session_id: str, request_id: str, answer: str) -> None:
         requests = self._session_requests()
         try:
-            await requests.answer(session_id, answer)
+            await requests.answer(session_id, request_id, answer)
         except LookupError as error:
             raise ActionRefused(f"No agent session {session_id}.") from error
         except ValueError as error:

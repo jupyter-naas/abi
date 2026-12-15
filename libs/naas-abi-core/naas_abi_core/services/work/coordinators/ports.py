@@ -233,8 +233,9 @@ class TaskAgents(Protocol):
         """The agent session's open request, if any, and its latest `events` events, as text."""
         ...
 
-    async def answer(self, session_id: str, answer: str) -> None:
-        """Answers the agent session's open request, as its owner's answer in the web app does."""
+    async def answer(self, session_id: str, request_id: str, answer: str) -> None:
+        """Answers the agent session's open request `request_id` (as `session` gives it), as its owner's answer in the
+        web app does. Refused (ActionRefused) when that request is not open any more."""
         ...
 
     async def tell(self, session_id: str, text: str) -> bool:

@@ -1663,8 +1663,9 @@ COORDINATOR_COMMANDS: list[CoordinatorCommand] = [
         "the agent session of the task's agent that waits: its open request and latest events (`agent` picks one)",
     ),
     CoordinatorCommand(
-        "coordinator_answer(task, answer, agent?)",
-        "answer its open request: an option it offers, or the text of an answer",
+        "coordinator_answer(task, request, answer, agent?)",
+        "answer the open request you read (its id, as `coordinator_session` shows it): an option it offers, or the "
+        "text of an answer",
     ),
     CoordinatorCommand(
         "coordinator_tell(task, text, agent?)",

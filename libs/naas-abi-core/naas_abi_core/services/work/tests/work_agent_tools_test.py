@@ -18,6 +18,7 @@ import pytest
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.engine.nats_auth import AGENT_AUDIENCE, RenewingTokenSource
 from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
+from naas_abi_core.services.agent_session.AgentSessionPorts import Answer
 from naas_abi_core.services.agent_session.McpKeyPorts import (
     WORK_ACTIONS,
     work_resources,
@@ -178,6 +179,86 @@ def test_a_coordinator_escalates_the_wait_it_holds(world):
     assert escalated["waits"] == 1
     assert org.routing.held().get(key) is None
     assert _called(world, "coordinator_escalate")
+
+
+def test_a_coordinator_answers_only_the_request_it_read(world, tmp_path):
+    """The coordinator reads the run's request A, by its id. Mia answers A herself, and the agent asks B: the
+    coordinator's answer to A is refused, and B stays open for an answer that names it."""
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("web"))
+    _asking(world.work, "pair")
+    mia = world.people["mia"].id
+    key = project_key(project.id, mia)
+    _switch_on(world, key, "mia")
+    with world.as_("mia"):
+        task = world.work.create_task(
+            project.id, NewTask("Fix the login", stage="ready")
+        )
+        world.work.move_task(task.id, "in_progress")
+        run = wait_for(
+            lambda: next(
+                (r.session_id for r in world.work.get_task(task.id).runs), None
+            ),
+            what="the build's session",
+        )
+
+    def open_requests(count: int) -> list[str]:
+        def found() -> list[str] | None:
+            ids = list(world.agent.store.get_session(run).open_request_ids)
+            return ids if len(ids) == count else None
+
+        return wait_for(found, what=f"{count} open request(s)")
+
+    [first] = open_requests(1)
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+    wait_for(
+        lambda: org.routing.held().get(key) == 1, what="the wait at Mia's coordinator"
+    )
+    session = wait_for(
+        lambda: _coordinator_sessions(world, project.id),
+        what="the coordinator's session",
+    )[0].id
+    wait_for(
+        lambda: world.on_loop(lambda: org.coordinators.state(key)).live, what="live"
+    )
+    read = _tool(world, "mia", session, "coordinator_session", task=task.id)
+    assert f"request {first}" in read["text"]
+
+    [state] = [p for p in tmp_path.rglob(run) if p.is_dir()]
+    (state / "pair").write_text("")  # the agent asks again
+    [_, second] = open_requests(2)
+    with world.as_("mia"):
+        world.agent.answer(run, first, Answer(option_id="allow"))
+    assert open_requests(1) == [second]
+
+    with pytest.raises(WorkInvalid, match=f"Request {first} is not open any more"):
+        _tool(
+            world,
+            "mia",
+            session,
+            "coordinator_answer",
+            task=task.id,
+            request=first,
+            answer="1",
+        )
+    assert open_requests(1) == [second]
+    with pytest.raises(WorkInvalid, match="Missing: request"):
+        _tool(world, "mia", session, "coordinator_answer", task=task.id, answer="1")
+
+    answered = _tool(
+        world,
+        "mia",
+        session,
+        "coordinator_answer",
+        task=task.id,
+        request=second,
+        answer="1",
+    )
+    assert answered["done"].startswith(f"Answered request {second} of #{task.id}'s")
+    wait_for(
+        lambda: not world.agent.store.get_session(run).open_request_ids,
+        what="the second request to close",
+    )
 
 
 def test_another_person_gets_no_tool_and_their_coordinator_refuses_a_task_not_theirs(

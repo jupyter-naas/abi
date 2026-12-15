@@ -44,7 +44,7 @@ OPERATIONS: dict[str, str] = {
     "coordinator.subtask": "Makes a proposal a subtask of a task, with the reason.",
     "coordinator.drop": "Drops a proposal, with the reason.",
     "coordinator.session": "Prints the agent session of a task's agent that waits: its open request and latest events.",
-    "coordinator.answer": "Answers the open request of a task's agent session: an option, or the text of an answer.",
+    "coordinator.answer": "Answers an open request of a task's agent session, the one it read: an option, or the text of an answer.",
     "coordinator.tell": "Sends a message to a task's agent session, marked as the coordinator's.",
     "coordinator.remind": "Reminds a reviewer that stopped on its report.",
     "coordinator.restart": "Starts a task's column agents again after a failed start.",

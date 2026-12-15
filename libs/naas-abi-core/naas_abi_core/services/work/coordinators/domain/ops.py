@@ -885,10 +885,11 @@ class CoordinatorOps:
             raise InvalidRequest(f"#{task.id} is archived: it takes no changes.")
         match op:
             case "answer":
+                request_id = _request_id(args, task.id)
                 answer = message_text(args.get("answer"), MAX_ANSWER)
                 agent, session_id = self._agent(task, args, place.person)
-                await tasks.answer(session_id, answer)
-                done = f"Answered the open request of #{task.id}'s {agent} ({session_id}):\n\n{answer}"
+                await tasks.answer(session_id, request_id, answer)
+                done = f"Answered request {request_id} of #{task.id}'s {agent} ({session_id}):\n\n{answer}"
             case "tell":
                 text = message_text(args.get("text"))
                 agent, session_id = self._agent(task, args, place.person)
@@ -1399,6 +1400,21 @@ def _create_key(place: Place, given: object) -> str | None:
 
 def _number(args: dict[str, Any], name: str, usage: str) -> int:
     return whole_number(args.get(name), usage)
+
+
+MAX_REQUEST_ID = 200
+
+
+def _request_id(args: dict[str, Any], task_id: int) -> str:
+    """The request an answer is for, as `coordinator_session` shows it: an answer never goes to a request the
+    coordinator did not read. Raises InvalidRequest."""
+    value = args.get("request")
+    if not isinstance(value, str) or not value.strip() or len(value) > MAX_REQUEST_ID:
+        raise InvalidRequest(
+            "`coordinator_answer` takes the request you answer, as `coordinator_session` shows it, like "
+            f"`coordinator_answer(task={task_id}, request=..., answer=...)`."
+        )
+    return value.strip()
 
 
 def _numbers(value: object, usage: str) -> list[int]:

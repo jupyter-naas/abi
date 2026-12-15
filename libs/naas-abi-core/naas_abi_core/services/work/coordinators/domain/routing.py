@@ -995,7 +995,7 @@ class WaitRouting:
             )
         else:
             lines.append(
-                f"Read the agent's session with `coordinator_session(task={n})`, answer it with `coordinator_answer(task={n}, answer=...)` or "
+                f"Read the agent's session with `coordinator_session(task={n})`, answer it with `coordinator_answer(task={n}, request=..., answer=...)` or "
                 f"`coordinator_tell(task={n}, text=...)`, "
                 f"or {up} with `coordinator_escalate(task={n}, why=...)`, saying why."
             )

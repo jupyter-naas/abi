@@ -208,8 +208,10 @@ class OrganisationTaskAgents:
     async def session(self, session_id: str, events: int) -> str:
         return await (await self._of_session(session_id)).session(session_id, events)
 
-    async def answer(self, session_id: str, answer: str) -> None:
-        await (await self._of_session(session_id)).answer(session_id, answer)
+    async def answer(self, session_id: str, request_id: str, answer: str) -> None:
+        await (await self._of_session(session_id)).answer(
+            session_id, request_id, answer
+        )
 
     async def tell(self, session_id: str, text: str) -> bool:
         return await (await self._of_session(session_id)).tell(session_id, text)

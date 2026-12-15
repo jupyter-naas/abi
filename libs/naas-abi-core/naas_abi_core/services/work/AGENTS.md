@@ -485,8 +485,10 @@ composed (the host tests that need none).
   operation as the agent's account on behalf of its person, as above; a write is recorded (`agent_tool_called`). Over
   NATS: `agent_tools` and `agent_operation` (`TalkToCoordinator`; a call waits `AGENT_OPERATION_SECONDS`, 125 s, and is
   sent again only while no engine answers). The refusals name the tools as the agents call them (`coordinator_show`
-  takes a task number, like `coordinator_show(task=44)`). The route and the key: `agent_session`'s `AGENTS.md` (Work
-  tools).
+  takes a task number, like `coordinator_show(task=44)`). `coordinator_session` shows each open request of a run's
+  session with its id, and `coordinator_answer` names the request it answers (`request`): a request that is not open
+  any more is refused, so an answer never goes to a request that opened after the read. The route and the key:
+  `agent_session`'s `AGENTS.md` (Work tools).
 - **Needs you.** Each organisation's `NeedsYou` (`needs_you/domain/items.py`) hears its open waits
   (`OrganisationWork.waits_changed`), its requests (`Requests.on_change`) and its Masters' requests
   (`Master.on_change`), and keeps the items of its people's inbox in step (see "The waits' documents"). It is adopted

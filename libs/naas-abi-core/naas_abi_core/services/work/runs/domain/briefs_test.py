@@ -2565,7 +2565,7 @@ def test_a_coordinator_acts_on_the_waits_it_is_woken_with_and_escalates_by_comma
 
     for command in (
         "session(task, agent?)",
-        "answer(task, answer, agent?)",
+        "answer(task, request, answer, agent?)",
         "tell(task, text, agent?)",
         "move(task, column)",
         "escalate(task, why)",

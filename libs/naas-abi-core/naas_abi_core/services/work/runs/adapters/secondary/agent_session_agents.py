@@ -54,6 +54,10 @@ NO_HOME = (
 NO_PLACE = "A coordinator's agent session starts in a project or a workspace: this start names neither."
 NOT_THE_AGENTS = "This agent session is not one the work agent's account reads."
 NO_REQUEST = "The agent session has no open request to answer."
+NOT_OPEN = (
+    "Request {request} is not open any more: it was answered or closed. Read the session again with "
+    "`coordinator_session` before you answer."
+)
 UNCLEAR = "The answer names none of the request's options: {options}."
 REQUESTS = (EventKind.PERMISSION, EventKind.QUESTION)
 # The events of a run session that `session` reads at most, newest last.
@@ -196,12 +200,16 @@ class AgentSessionRequests:
 
         return await _reading(read)
 
-    async def answer(self, session_id: str, answer: str) -> None:
+    async def answer(self, session_id: str, request_id: str, answer: str) -> None:
+        """Answers the open request `request_id`, the one the coordinator read: never another one that opened since."""
+
         def answered() -> None:
             session = self._sessions.get(session_id)
             if not session.open_requests:
                 raise ValueError(NO_REQUEST)
-            request_id, kind = session.open_requests[0]
+            kind = dict(session.open_requests).get(request_id)
+            if kind is None:
+                raise ValueError(NOT_OPEN.format(request=request_id))
             asked = _request_event(
                 self._sessions.events(
                     session_id,
@@ -268,7 +276,7 @@ def _described(session: Any, events: Iterable[Any]) -> str:
     for request_id, kind in session.open_requests:
         asked = _request_event(events, request_id)
         title = asked.data.get("title") or asked.data.get("message") if asked else ""
-        lines.append(f"Asks ({kind}): {title or 'a request'}")
+        lines.append(f"Asks ({kind}, request {request_id}): {title or 'a request'}")
         for number, option in enumerate(
             (asked.data.get("options") or []) if asked else [], start=1
         ):
