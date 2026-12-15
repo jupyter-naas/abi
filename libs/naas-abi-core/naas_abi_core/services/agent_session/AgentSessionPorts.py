@@ -358,6 +358,11 @@ class Profile:
     # the environment (its first-run settings). Empty: no takeover.
     terminal: tuple[str, ...] = ()
     terminal_env: dict[str, str] = field(default_factory=dict)
+    # The ACP ``_meta`` its program takes in ``session/new`` and
+    # ``session/load`` besides the prompt's: the program's ``tools_meta``, for
+    # a profile that names a work tool group (no permission request for ABI's
+    # own tools). No secret: checked at load.
+    meta: dict[str, Any] = field(default_factory=dict)
 
 
 # The placeholder of the ACP session id in a profile's ``terminal``.

@@ -1,7 +1,8 @@
 """The session key of an agent's ABI tools (MCP).
 
-A running agent calls ABI's tools (``list_agents``, ``ask_agent``, ``ask``)
-on ABI's MCP route with a **session key**: a personal key of the session's
+A running agent calls ABI's tools (``list_agents``, ``ask_agent``, ``ask``, and
+a work agent the tools of its group, ``coordinator`` or ``master``) on ABI's MCP
+route with a **session key**: a personal key of the session's
 owner (audience ``abi:delegated:agent-session``), bound to the session by its
 ``resource`` and narrowed by its ``abi_scope`` to the session's workspace (also
 for a session in a project of that workspace) and to what the profile's tools
@@ -31,6 +32,11 @@ from naas_abi_core.services.iam.names import (
 
 # The tools a profile may give its agent (``ProfilePorts.TOOLS``).
 LIST_AGENTS, ASK_AGENT, ASK = "list_agents", "ask_agent", "ask"
+# The tool groups of the work agents: the work service's tools of a
+# coordinator's (a thread's too) or a Master's session. Their key needs no
+# statement of its own: the work service answers a session's owner only, for
+# a live agent session of the group, and runs each call as the agent's account.
+COORDINATOR, MASTER = "coordinator", "master"
 # The name of ABI's MCP server in ``session/new`` and ``session/load``.
 MCP_SERVER_NAME = "abi"
 # A key's ``resource``: ``agent_session/<session id>/<reference>``. The

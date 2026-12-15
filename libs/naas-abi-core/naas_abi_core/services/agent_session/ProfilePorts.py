@@ -39,7 +39,11 @@ from naas_abi_core.services.agent_session.LoginPorts import KINDS, LoginToken
 PROFILE_SCHEMA = 1  # ``_schema`` of a stored workspace profile
 
 # The ABI tools a profile may give its agent (over MCP, with its session key).
-TOOLS = ("list_agents", "ask_agent", "ask")
+# ``coordinator`` and ``master`` are groups: the work service's tools of a
+# coordinator's (a thread's too) or a Master's agent session, which the session
+# gets only while the work service finds it a live one of that kind.
+TOOL_GROUPS = ("coordinator", "master")
+TOOLS = ("list_agents", "ask_agent", "ask", *TOOL_GROUPS)
 # Where a profile's agent runs: an OpenShell sandbox, or a local process
 # (development only).
 RUNS = ("sandbox", "local")
@@ -186,6 +190,13 @@ class Program:
     # trust) and in the same mode rules. Empty: no takeover.
     terminal: tuple[str, ...] = ()
     terminal_env: Mapping[str, str] = field(default_factory=dict)
+    # The ACP ``_meta`` (in ``session/new`` and ``session/load``) that lets the
+    # agent call ABI's own MCP tools (the server ``abi``) with no permission
+    # request, every other tool still asking. Only a profile that names a tool
+    # group (``TOOL_GROUPS``) gets it: a work agent calls its own tools alone.
+    # Claude Code's ACP adapter: ``{"claudeCode": {"options": {"allowedTools":
+    # ["mcp__abi"]}}}``.
+    tools_meta: Mapping[str, Any] = field(default_factory=dict)
 
     def slot(self, name: str) -> SecretSlot | None:
         return next((s for s in self.secrets if s.name == name), None)
@@ -251,6 +262,37 @@ def check_program(program: Program) -> None:
     if program.mcp_timeout_ms is not None and program.mcp_timeout_ms < 1:
         raise ValueError(f"{where}: mcp_timeout_ms is positive")
     check_terminal(program.terminal, program.terminal_env, where)
+    check_tools_meta(program.tools_meta, where)
+
+
+MAX_TOOLS_META = 4096
+
+
+def check_tools_meta(meta: Mapping[str, Any], where: str) -> None:
+    """A program's ``tools_meta``: a JSON object of at most ``MAX_TOOLS_META``
+    bytes, with no value that looks like a secret."""
+    try:
+        text = json.dumps(meta)
+    except (TypeError, ValueError):
+        raise ValueError(f"{where}: tools_meta is a JSON object") from None
+    if not isinstance(meta, Mapping) or len(text.encode()) > MAX_TOOLS_META:
+        raise ValueError(
+            f"{where}: tools_meta is a JSON object of {MAX_TOOLS_META} bytes at most"
+        )
+
+    def strings(value: Any) -> Any:
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, Mapping):
+            for key, item in value.items():
+                yield str(key)
+                yield from strings(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from strings(item)
+
+    if any(SECRET_VALUE.search(s) for s in strings(meta)):
+        raise ValueError(f"{where}: a value of tools_meta looks like a secret")
 
 
 def check_login_sources(program: Program, where: str) -> None:
@@ -598,6 +640,11 @@ def resolve(profile: AgentProfile, program: Program) -> Profile:
         version=profile.version,
         terminal=tuple(program.terminal),
         terminal_env=dict(program.terminal_env),
+        meta=(
+            json.loads(json.dumps(program.tools_meta))  # a deep copy
+            if any(t in TOOL_GROUPS for t in spec.tools)
+            else {}
+        ),
     )
 
 

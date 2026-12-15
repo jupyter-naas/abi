@@ -50,13 +50,21 @@ Words in the prompt choose what it does, in their order:
 ``files``       says one line for each ``resource_link`` of the prompt: its
                 name, the size and the sha256 of the file at the link's path
                 (``file://``), or ``missing``; a blank line between them
+``meta``        says the ``_meta`` of the session's new or load (its keys
+                with no ``_``: ``systemPrompt``, ``claudeCode``...)
 ==============  ===========================================================
 
 With no known word, it answers ``echo: <the prompt>``.
 
+A prompt whose first word is ``call`` is tool calls only: each of its lines
+``call <tool> <JSON object>`` calls that tool of the MCP server ``abi`` and
+says ``<tool>: <answer>``; the words above do nothing in it.
+
 It declares ``loadSession`` and HTTP MCP servers (``mcpCapabilities.http``).
 Its environment can take them away: ``FAKE_ACP_NO_LOAD=1`` (no
 ``loadSession``), ``FAKE_ACP_NO_HTTP_MCP=1`` (no HTTP MCP).
+``FAKE_ACP_WORDS`` (comma-separated) limits the words it acts on to those: a
+work agent's brief, full of words, is then echoed.
 
 **TUI mode** (a terminal takeover's own TUI)::
 
@@ -168,6 +176,12 @@ class FakeAcpAgent:
         given = os.environ if env is None else env
         self._can_load = given.get("FAKE_ACP_NO_LOAD") != "1"
         self._http_mcp = given.get("FAKE_ACP_NO_HTTP_MCP") != "1"
+        words = given.get("FAKE_ACP_WORDS")
+        self._words = (
+            None
+            if words is None
+            else {w.strip() for w in words.split(",") if w.strip()}
+        )
         self._exit_hook = exit_hook
         (self.state / "sessions").mkdir(parents=True, exist_ok=True)
         self.in_process = in_process
@@ -178,6 +192,8 @@ class FakeAcpAgent:
         self._modes: dict[str, str] = {}
         # The ``_meta.systemPrompt`` of each session's new or load, as given.
         self._system: dict[str, Any] = {}
+        # The whole ``_meta`` of each session's new or load (its keys).
+        self._meta: dict[str, dict[str, Any]] = {}
         # The MCP servers of each session's new or load, as given.
         self._mcp: dict[str, list[dict[str, Any]]] = {}
         # The blocks of each session's prompt that runs.
@@ -235,6 +251,7 @@ class FakeAcpAgent:
         session_id = uuid.uuid4().hex
         self._history(session_id).touch()
         self._system[session_id] = kwargs.get("systemPrompt")
+        self._meta[session_id] = _meta_of(kwargs)
         self._mcp[session_id] = _servers(kwargs.get("mcp_servers"))
         return NewSessionResponse(
             session_id=session_id, modes=self._mode_state(session_id)
@@ -249,6 +266,7 @@ class FakeAcpAgent:
                 {"sessionId": session_id, "reason": "unknown"}
             )
         self._system[session_id] = kwargs.get("systemPrompt")
+        self._meta[session_id] = _meta_of(kwargs)
         self._mcp[session_id] = _servers(kwargs.get("mcp_servers"))
         for line in history.read_text().splitlines():
             if not line.strip():
@@ -293,10 +311,16 @@ class FakeAcpAgent:
         self._prompts[session_id] = list(prompt)
         text = " ".join(getattr(block, "text", "") for block in prompt).strip()
         await self._send(session_id, UserMessageChunk(content=_text(text)))
+        if text.split(maxsplit=1)[:1] == ["call"]:
+            if await self._calls(session_id, cancelled, text) == "cancelled":
+                return PromptResponse(stop_reason="cancelled")
+            return PromptResponse(stop_reason="end_turn")
         words = [w.strip(".,!?").lower() for w in text.split()]
         usage: Usage | None = None
         known = False
         for word in words:
+            if self._words is not None and word not in self._words:
+                continue
             handler = getattr(self, f"_do_{word}", None)
             if handler is None:
                 continue
@@ -528,6 +552,29 @@ class FakeAcpAgent:
         await self._say(
             session_id, json.dumps({"system_prompt": self._system.get(session_id)})
         )
+
+    async def _do_meta(self, session_id: str, cancelled: asyncio.Event) -> None:
+        """Say the ``_meta`` of this session's new or load."""
+        await self._say(session_id, json.dumps({"meta": self._meta.get(session_id)}))
+
+    async def _calls(
+        self, session_id: str, cancelled: asyncio.Event, text: str
+    ) -> str | None:
+        """Each line ``call <tool> <JSON object>``: that tool's call, in order."""
+        for line in text.splitlines():
+            parts = line.strip().split(maxsplit=2)
+            if len(parts) < 2 or parts[0] != "call":
+                continue
+            try:
+                arguments = json.loads(parts[2]) if len(parts) == 3 else {}
+            except ValueError:
+                await self._say(session_id, f"{parts[1]}: arguments not JSON")
+                continue
+            if await self._tool(session_id, cancelled, parts[1], arguments) == (
+                "cancelled"
+            ):
+                return "cancelled"
+        return None
 
     async def _do_mcp(self, session_id: str, cancelled: asyncio.Event) -> None:
         """Say the MCP servers of this session's new or load."""
@@ -814,6 +861,11 @@ def _digest(path: Path | None) -> str:
             digest.update(chunk)
             size += len(chunk)
     return f"{size} {digest.hexdigest()}"
+
+
+def _meta_of(kwargs: Mapping[str, Any]) -> dict[str, Any]:
+    """The ``_meta`` keys of a new or a load (ACP's own fields have a ``_``)."""
+    return {k: v for k, v in kwargs.items() if "_" not in k and v is not None}
 
 
 async def _call_tool(

@@ -4498,12 +4498,14 @@ def _declares_http_mcp(capabilities: Any) -> bool:
 
 
 def _prompt_meta(profile: Profile) -> dict[str, Any]:
-    """The ``_meta`` of ``session/new`` and ``session/load`` for a program
-    whose prompt method is ``acp_meta``: ``systemPrompt`` with ``append``, so
+    """The ``_meta`` of ``session/new`` and ``session/load``: the profile's
+    ``meta`` (its program's ``tools_meta``, for a work agent), and for a program
+    whose prompt method is ``acp_meta``, ``systemPrompt`` with ``append``, so
     the agent keeps its own system prompt and adds the profile's."""
+    meta = json.loads(json.dumps(profile.meta)) if profile.meta else {}
     if profile.prompt and profile.prompt_method == "acp_meta":
-        return {"systemPrompt": {"append": profile.prompt}}
-    return {}
+        meta["systemPrompt"] = {"append": profile.prompt}
+    return meta
 
 
 def _resolve(future: asyncio.Future[Any], value: Any) -> None:

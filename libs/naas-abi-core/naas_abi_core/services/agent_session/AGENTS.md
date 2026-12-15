@@ -1460,7 +1460,14 @@ secret value:
 
 **Tools.** An agent whose profile has `tools` gets ABI's MCP server and a
 session key (see [ABI's tools](#abis-tools-mcp-and-the-session-key)); the
-server gives that agent only those tools. `runs: local`
+server gives that agent only those tools. `tools` names tools
+(`list_agents`, `ask_agent`, `ask`) and **tool groups** (`coordinator`,
+`master`: the work service's tools, see [Work tools](#work-tools)). A
+program's `tools_meta` (a JSON object, 4096 bytes at most, no value that
+looks like a secret) goes into `_meta` of `session/new` and `session/load`
+for a profile whose `tools` name a group (`Profile.meta`, merged with
+`_meta.systemPrompt`): how the program allows ABI's tools without a
+permission request. `runs: local`
 (the agent as a process on the engine host) is refused unless
 `single_user_development: true` (`INVALID_PROFILE`, and a built-in profile at
 load); `sandbox` is the only other value.
@@ -1643,6 +1650,44 @@ of the session's owner, audience `abi:delegated:agent-session`:
 | `list_agents` | The ABI agents the owner may use in the session's workspace |
 | `ask_agent(agent, message, conversation?)` | A turn of an ABI agent as the owner, in the session's workspace, through the OpenAI gateway's in-process path (the workspace's model offer applies); `conversation` continues an earlier one |
 | `ask(question, choices?)` | `AgentSessionService.ask`: a `question` event (form schema with one field, `answer`; `choices` makes it an enum) and its wait; the route follows the session's events until its `question_answer`, with MCP progress notifications as a keepalive. A cancel, the turn's end or a stop of the session ends the call (`action: cancel`) |
+
+### Work tools
+
+The tool groups `coordinator` and `master` give an agent the work service's
+operations of a coordinator (a thread's agent too) and of a Master, as MCP
+tools (`naas_abi_core/services/work/runs/domain/agent_tools.py`: one table,
+the names and texts of `runs/domain/operations.py`). A tool's name is its
+operation's with `_` for `.` and `-` (`coordinator.master-ask` is
+`coordinator_master_ask`): letters, digits, `_` and `-`, 64 characters at
+most. Each tool has a JSON schema of its arguments, checked again by the
+work service (`additionalProperties: false`).
+
+- **The gate.** The work service gives a session a group's tools only while
+  it is a live coordinator, thread or Master of the caller's (the key's
+  owner: `WorkService.agent_tools`). The route lists the group's tools for
+  that session only; any other session (a run's agent, an ended one, another
+  person's) gets none, and a call answers that the session is not one. A
+  Master never gets a coordinator's tools, nor the reverse.
+- **Who acts.** The route resolves the session from its key (the key rules
+  above: the current key, a live session, its owner). The work service runs
+  each call (`WorkService.agent_operation`) in its work host, as the agent's
+  account on behalf of its person, as a coordinator's or Master's own
+  operations do. A refusal of the work rules is a tool error with its
+  reason; a write is logged (`agent_tool_called`).
+- **On a client engine** the call goes over NATS (`agent_tools`,
+  `agent_operation`: IAM action `TalkToCoordinator`). A Master's write waits
+  for its person's answer, so `agent_operation` waits 125 s.
+- **No permission request for ABI's tools.** In Claude Code's `default`
+  mode each MCP tool call asks for permission. The built-in `CLAUDE_CODE`
+  program sets `tools_meta: {"claudeCode": {"options": {"allowedTools":
+  ["mcp__abi"]}}}`: `claude-agent-acp` passes it to the SDK's options, which
+  allow every tool of the server `abi` and still ask for every other tool.
+  Another program allows them with its own `_meta` (in `tools_meta`) or its
+  configuration; the profiles of the work's agents name a program that does.
+- **Which profile.** `services.work.coordinator_profile` and
+  `master_profile` name the profile of every coordinator's and Master's
+  session (else the agent provider's).
+- `secret.*` stays outside MCP: a secret's value never reaches the agent.
 
 ## Agents and their permissions
 
@@ -2604,11 +2649,17 @@ name, URL, headers), `stderr`, `spawn` (a child `sleep 300`), `exit`
 `agents` (calls `list_agents` on the server `abi`), `limit` (the turn fails
 with the rate-limit error of a usage limit: `rejected`, `resetsAt` from
 `$FAKE_ACP_LIMIT_RESETS_AT` or in one hour), `throttle` (the same error with
-no `rateLimit`), `ask` (calls `ask`; a
+no `rateLimit`), `meta` (the `_meta` keys of the session's new or load,
+with their values), `ask` (calls `ask`; a
 cancel of the turn stops the call), `files` (one line for each
 `resource_link` of the prompt: its name, then the file's size and sha256, or
-`missing`; a blank line between them). Modes: `auto` (first) and `default`. The in-memory transport runs
-it as a coroutine (`serve`).
+`missing`; a blank line between them). A prompt that starts with `call`
+calls ABI's tools instead: each line `call <tool> <JSON arguments>` calls
+the tool on the server `abi` and answers with its result (or its error).
+`FAKE_ACP_WORDS` (a profile's `env`, words separated by commas) limits the
+words it acts on: a work agent's brief names many of them. Modes: `auto`
+(first) and `default`. The in-memory transport runs it as a coroutine
+(`serve`).
 
 **TUI mode** (`--tui SESSION_ID`): the fake agent's own TUI on a terminal,
 on the same ACP session (its history must exist). Each line is a prompt: it

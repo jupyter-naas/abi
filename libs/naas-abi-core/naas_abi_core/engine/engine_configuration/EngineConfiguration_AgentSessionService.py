@@ -264,6 +264,10 @@ class AgentProgramConfiguration(BaseModel):
     # sessions of its profiles cannot be taken over.
     terminal: list[str] = Field(default_factory=list)
     terminal_env: dict[str, str] = Field(default_factory=dict)
+    # The ACP ``_meta`` that lets the agent of a profile with a work tool group
+    # (``coordinator``, ``master``) call ABI's MCP tools with no permission
+    # request (``ProfilePorts.Program.tools_meta``).
+    tools_meta: dict[str, Any] = Field(default_factory=dict)
     name: str = ""
 
     def program(self) -> Program:
@@ -301,6 +305,7 @@ class AgentProgramConfiguration(BaseModel):
             machine_credentials=tuple(self.machine_credentials),
             terminal=tuple(self.terminal),
             terminal_env=dict(self.terminal_env),
+            tools_meta=dict(self.tools_meta),
             name=self.name or self.id,
         )
 
@@ -431,6 +436,12 @@ CLAUDE_CODE: dict[str, Any] = {
         "{session_id}",
     ],
     "terminal_env": {"CLAUDE_TUI_SEED": CLAUDE_TUI_SEED, "COLORTERM": "truecolor"},
+    # A work agent (a profile with the tools coordinator or master) calls ABI's
+    # tools with no permission request; every other tool still asks in mode
+    # default. The ACP adapter (claude-agent-acp) passes ``options`` to the
+    # Claude Agent SDK, whose allowed tools skip the request: ``mcp__abi`` names
+    # every tool of the server ``abi``.
+    "tools_meta": {"claudeCode": {"options": {"allowedTools": ["mcp__abi"]}}},
 }
 OPENCODE: dict[str, Any] = {
     "id": "opencode",

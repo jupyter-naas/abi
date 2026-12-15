@@ -113,6 +113,7 @@ def launch_profile_to_data(profile: Profile) -> dict[str, Any]:
         # The program's TUI command, for a takeover (no secret: checked at load).
         "terminal": list(profile.terminal),
         "terminal_env": dict(profile.terminal_env),
+        "meta": dict(profile.meta),
     }
 
 
@@ -150,4 +151,6 @@ def launch_profile_from_data(data: dict[str, Any] | None) -> Profile | None:
         terminal_env={
             str(k): str(v) for k, v in (data.get("terminal_env") or {}).items()
         },
+        # Absent in a copy stored before the work tools: none.
+        meta=dict(data.get("meta") or {}),
     )
