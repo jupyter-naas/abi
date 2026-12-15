@@ -16,7 +16,7 @@
   abi:pythonPackage "naas_abi.apps.nexus.apps.api.app.services.iam" ;
   abi:ontologyResource "ontologies/modules/NexusActionTypes.ttl" .
 
-# nexus: 220 actions.
+# nexus: 221 actions.
 
 <http://ontology.naas.ai/abi/action/nexus/AddOrganizationDomain> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -56,9 +56,9 @@
 <http://ontology.naas.ai/abi/action/nexus/CreateAgent> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:CreateAgent"@en ;
-    skos:definition "A run of the IAM action nexus:CreateAgent, a write action on agent."@en ;
+    skos:definition "A run of the IAM action nexus:CreateAgent, a admin action on agent."@en ;
     abi:iamAction "nexus:CreateAgent" ;
-    abi:actionLevel "write" .
+    abi:actionLevel "admin" .
 
 <http://ontology.naas.ai/abi/action/nexus/CreateAppProject> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -85,6 +85,7 @@
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:CreateOntologyEntity"@en ;
     skos:definition "A run of the IAM action nexus:CreateOntologyEntity, a write action on ontology."@en ;
+    rdfs:comment "Deprecated: authorizes nothing (the in-memory ontology entity routes are removed)."@en ;
     abi:iamAction "nexus:CreateOntologyEntity" ;
     abi:actionLevel "write" .
 
@@ -154,9 +155,9 @@
 <http://ontology.naas.ai/abi/action/nexus/DeleteAgent> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:DeleteAgent"@en ;
-    skos:definition "A run of the IAM action nexus:DeleteAgent, a write action on agent."@en ;
+    skos:definition "A run of the IAM action nexus:DeleteAgent, a admin action on agent."@en ;
     abi:iamAction "nexus:DeleteAgent" ;
-    abi:actionLevel "write" .
+    abi:actionLevel "admin" .
 
 <http://ontology.naas.ai/abi/action/nexus/DeleteAppProject> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -226,6 +227,7 @@
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:DeleteOntologyEntity"@en ;
     skos:definition "A run of the IAM action nexus:DeleteOntologyEntity, a write action on ontology."@en ;
+    rdfs:comment "Deprecated: authorizes nothing (the in-memory ontology entity routes are removed)."@en ;
     abi:iamAction "nexus:DeleteOntologyEntity" ;
     abi:actionLevel "write" .
 
@@ -883,9 +885,9 @@
 <http://ontology.naas.ai/abi/action/nexus/ListSecrets> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:ListSecrets"@en ;
-    skos:definition "A run of the IAM action nexus:ListSecrets, a list action on secret."@en ;
+    skos:definition "A run of the IAM action nexus:ListSecrets, a admin action on secret."@en ;
     abi:iamAction "nexus:ListSecrets" ;
-    abi:actionLevel "list" .
+    abi:actionLevel "admin" .
 
 <http://ontology.naas.ai/abi/action/nexus/ListServers> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -985,6 +987,14 @@
     rdfs:label "nexus:ManageTasks"@en ;
     skos:definition "A run of the IAM action nexus:ManageTasks, a admin action on task."@en ;
     abi:iamAction "nexus:ManageTasks" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/ManageWorkspaceSkills> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ManageWorkspaceSkills"@en ;
+    skos:definition "A run of the IAM action nexus:ManageWorkspaceSkills, a admin action on skill."@en ;
+    rdfs:comment "Make, change or delete the workspace's shared skills"@en ;
+    abi:iamAction "nexus:ManageWorkspaceSkills" ;
     abi:actionLevel "admin" .
 
 <http://ontology.naas.ai/abi/action/nexus/MarkSkillUsed> a owl:Class ;
@@ -1300,9 +1310,9 @@
 <http://ontology.naas.ai/abi/action/nexus/UpdateAgent> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:UpdateAgent"@en ;
-    skos:definition "A run of the IAM action nexus:UpdateAgent, a write action on agent."@en ;
+    skos:definition "A run of the IAM action nexus:UpdateAgent, a admin action on agent."@en ;
     abi:iamAction "nexus:UpdateAgent" ;
-    abi:actionLevel "write" .
+    abi:actionLevel "admin" .
 
 <http://ontology.naas.ai/abi/action/nexus/UpdateApp> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
