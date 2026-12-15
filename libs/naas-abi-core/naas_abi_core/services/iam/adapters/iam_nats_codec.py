@@ -64,6 +64,7 @@ OPERATIONS = {
     "ensure_user": "EnsureUser",
     "create_service_account": "CreateServiceAccount",
     "get_principal": "GetPrincipal",
+    "resolve_user": "ResolveUser",
     "list_principals": "ListPrincipals",
     "suspend_principal": "SuspendPrincipal",
     "resume_principal": "ResumePrincipal",

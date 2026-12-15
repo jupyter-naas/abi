@@ -73,6 +73,7 @@ OPERATIONS = {
         "ensure_user",
         "create_service_account",
         "get_principal",
+        "resolve_user",
         "list_principals",
         "suspend_principal",
         "resume_principal",

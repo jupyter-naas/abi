@@ -448,6 +448,18 @@ message GetPrincipalResponse {
   Principal principal = 2;
 }
 
+// The stored user a call names by `user_id`: its principal id, or for a user of the
+// old Nexus login not yet linked, the Nexus id. NOT_FOUND when there is none, or when
+// the caller may not read it (iam:GetPrincipal), the same answer.
+message ResolveUserRequest {
+  abi.common.v1.CallContext context = 1;
+  string user_id = 2;
+}
+message ResolveUserResponse {
+  abi.common.v1.CallError error = 1;
+  Principal principal = 2;
+}
+
 message ListPrincipalsRequest {
   abi.common.v1.CallContext context = 1;
   optional string kind = 2;
