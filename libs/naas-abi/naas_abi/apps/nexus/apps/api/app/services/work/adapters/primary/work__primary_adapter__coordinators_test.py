@@ -295,7 +295,8 @@ def test_an_approver_who_is_not_the_person_settles_only_a_request_that_names_the
             mia_id = nexus.principal("mia")
             assert as_("mia").put(f"/coordinators/{key}", json={"enabled": True}).status_code == 200
             landing = _ask(service, mia_id, project, _task(world, project, "mia"), ["land"])
-            moving = _ask(service, mia_id, project, _task(world, project, "mia"), ["move:done"])
+            # A move over no gate: her own right settles it.
+            moving = _ask(service, mia_id, project, _task(world, project, "mia"), ["move:review"])
             params = {"workspace_id": WS}
             calls = _recorded(monkeypatch)
 
@@ -346,7 +347,11 @@ def test_a_request_settled_from_another_workspace_is_recorded_in_its_coordinator
     mia = world.as_("mia")
     assert mia.put(f"/coordinators/{key}", json={"enabled": True}).status_code == 200
     asked = _ask(
-        world.service, world.principal("mia"), project, _task(world, project, "mia"), ["move:done"]
+        world.service,
+        world.principal("mia"),
+        project,
+        _task(world, project, "mia"),
+        ["move:review"],
     )
     other = {"workspace_id": "ws-2"}
     listed = mia.get("/coordinators/requests", params=other).json()["items"]
