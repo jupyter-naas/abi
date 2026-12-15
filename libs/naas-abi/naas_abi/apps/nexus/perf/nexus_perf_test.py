@@ -362,6 +362,70 @@ def test_run_load_visits_lists_details_and_searches():
     assert all(s.count for s in per_stage)
 
 
+def _features(*names: str) -> list:
+    return [
+        perf.Feature(
+            n, 1, list=[perf.Call(f"{n}.list", f"/api/{n}?workspace_id={{ws}}")]
+        )
+        for n in names
+    ]
+
+
+def test_offered_keeps_the_features_the_flags_do_not_turn_off():
+    features = _features("home", "skills", "documents", "files")
+    flags = {"skills": False, "documents": False, "files": True}
+    assert [f.name for f in perf.offered(features, flags)] == ["home", "files"]
+    assert [f.name for f in perf.offered(features, {})] == [f.name for f in features]
+    # None left: every feature (the run still loads, the refusals show).
+    assert perf.offered(features[1:3], flags) == features[1:3]
+
+
+def test_feature_flags_are_the_named_workspaces():
+    payload = [
+        {"id": "ws-1", "feature_flags": {"skills": False}},
+        {"id": "ws-2", "feature_flags": {"skills": True, "documents": 0}},
+    ]
+    assert perf.feature_flags(payload, "ws-2") == {"skills": True, "documents": False}
+    assert perf.feature_flags({"items": payload}, "ws-1") == {"skills": False}
+    assert perf.feature_flags(payload, "ws-9") == {}
+    assert perf.feature_flags(None, "ws-1") == {}
+
+
+@pytest.mark.parametrize("pinned", [None, "ws-1"])
+def test_a_virtual_user_only_visits_the_features_it_is_offered(pinned):
+    scenario = perf.Scenario(
+        auth=True,
+        boot=[perf.Call("workspaces.list", "/api/workspaces")],
+        every_page=[],
+        features=_features("home", "skills", "files"),
+        search_terms=["plan"],
+    )
+    seen: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        if request.url.path == "/api/workspaces":
+            return httpx.Response(
+                200,
+                json=[
+                    {"id": "ws-1", "feature_flags": {"skills": False, "files": True}}
+                ],
+            )
+        return httpx.Response(200, json={"items": []})
+
+    ctx = perf.RunContext(
+        base=API, scenario=scenario, workspace=pinned, think=(0.0, 0.01)
+    )
+    transport = httpx.MockTransport(handle)
+    asyncio.run(
+        perf.run_load(
+            ctx, [perf.Stage(2, 0.3)], lambda i: httpx.AsyncClient(transport=transport)
+        )
+    )
+    assert "/api/skills" not in seen
+    assert {"/api/home", "/api/files"} <= set(seen)
+
+
 def test_saturation_names_the_first_stage_that_did_not_keep_up():
     def st(rps, p95, errors=0):
         return perf.Stats(
