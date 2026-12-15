@@ -231,7 +231,7 @@ EventBridge-style: `eq`, `prefix`, `suffix`, `contains`, `in`, `gt`, `gte`, `lt`
 
 | Adapter | Backend / Notes |
 |---|---|
-| `EventSQLiteAdapter` (`adapter: sqlite`, the default) | SQLite (WAL). Tables: `events(seq, id, event_type, timestamp, payload)`, `consumer_cursors(consumer_id, event_type, last_seq, updated_at)` |
+| `EventSQLiteAdapter` (`adapter: sqlite`, the default) | SQLite (WAL). Tables: `events(seq, id, event_type, timestamp, payload)`, `consumer_cursors(consumer_id, event_type, last_seq, updated_at)`. Writes (appends, cursors, `query_for_consumer`) go through one connection, one at a time; reads (`query`, `max_seq`, `list_event_types`, `get_cursor`) run on read-only connections of their own (at most 4), so a slow read never holds an append back. A read gives up after `read_timeout_seconds` (10 by default, `null`: never) with `EventQueryTimeoutError`. A `since_timestamp` also bounds `seq` (the window's first event, found on the timestamp index), so a read by `seq` stops at the window's start. An in-memory log reads through its one connection. |
 | `EventPostgreSQLAdapter` (`adapter: postgresql`) | PostgreSQL, one schema (default `abi_event`). The same two tables, a `JSONB` copy of JSON payloads for `json_filter`, and a one-row `event_sequence` counter: appends are gapless, visible in `seq` order across engines, and numbers are never reused. Shared by every engine, so deploys can hand over without downtime. Keeps 7 days (`archive_after_days`); its `event_archive` job moves older events to the dataset `events_archive`. |
 
 `EventPostgreSQLAdapter` filter semantics follow SQLite's, with two deliberate
@@ -334,7 +334,9 @@ a timeout can hide a completed operation. Reconcile its outcome before retrying.
 
 A malformed filter raises `FilterError` (a `ValueError`) on every adapter: the
 primary answers non-retryable `INVALID_FILTER`, and the client raises
-`FilterError` again.
+`FilterError` again. A read that gave up (`EventQueryTimeoutError`) is
+non-retryable `QUERY_TIMEOUT`, raised again as `EventQueryTimeoutError`, on a
+unary query as on a stream: read again with narrower bounds.
 
 ### Streamed queries
 
@@ -344,7 +346,7 @@ highest `seq` (of `event_type` when given) is pinned when the block opens:
 events appended while it is read are not included, so the stream always ends.
 The port's default reads `STREAM_PAGE` (500) events at a time by keyset on
 `seq` (`since_seq`, or `until_seq` for `newest_first`), honouring `limit`; the
-SQLite adapter holds its lock per page only. Over NATS the primary hosts
+SQLite adapter reads each page on a read connection, under its deadline. Over NATS the primary hosts
 `transfer/v1` sessions on `abi.svc.event.v1.transfer` (operation `query`,
 metadata a `QueryRequest`, frames `StoredEvents` batches of about 256 KiB built
 in `adapters/event_stream_codec.py`); the core client pins `max_seq` before

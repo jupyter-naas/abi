@@ -19,6 +19,7 @@ from naas_abi_core.services.event.adapters.primary.event__primary_adapter__NATS 
 )
 from naas_abi_core.services.event.EventPort import (
     EventNotFoundError,
+    EventQueryTimeoutError,
     EventTypeSummary,
     IEventAdapter,
     InvalidEventError,
@@ -424,6 +425,30 @@ def test_invalid_event_maps_to_call_error():
     response.ParseFromString(request.responses[0])
     assert response.error.code == "INVALID_EVENT"
     assert response.error.retryable is False
+
+
+def test_query_timeout_maps_to_call_error():
+    class _SlowAdapter(_StubAdapter):
+        def query(self, *args, **kwargs) -> list[StoredEvent]:
+            raise EventQueryTimeoutError("narrow its period")
+
+    adapter = EventPrimaryAdapterNATS(_SlowAdapter(), SECRET)
+    request = _FakeRequest(
+        data=event_pb2.QueryRequest(event_type="t").SerializeToString(),
+        headers={AUTH_HEADER: _valid_token()},
+        subject="abi.svc.event.v1.query",
+    )
+
+    asyncio.run(adapter._handle_query(request))
+
+    response = event_pb2.QueryResponse()
+    response.ParseFromString(request.responses[0])
+    assert response.error.code == "QUERY_TIMEOUT"
+    assert response.error.message == "narrow its period"
+    assert response.error.retryable is False
+    assert EventPrimaryAdapterNATS._transfer_error(
+        EventQueryTimeoutError("narrow")
+    ) == ("QUERY_TIMEOUT", "narrow")
 
 
 def test_unexpected_exception_maps_to_internal_and_does_not_leak_message():

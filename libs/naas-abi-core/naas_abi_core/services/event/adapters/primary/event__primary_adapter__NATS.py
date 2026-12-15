@@ -63,6 +63,7 @@ from naas_abi_core.services.event.adapters.event_stream_codec import (
 from naas_abi_core.services.event.EventFilter import FilterError
 from naas_abi_core.services.event.EventPort import (
     EventNotFoundError,
+    EventQueryTimeoutError,
     EventTypeSummary,
     IEventAdapter,
     IEventService,
@@ -297,6 +298,11 @@ class EventPrimaryAdapterNATS(ServiceWithTransfers):
                 request, response_cls, "INVALID_FILTER", str(exc), retryable=False
             )
             return
+        except EventQueryTimeoutError as exc:
+            await self._respond_error(
+                request, response_cls, "QUERY_TIMEOUT", str(exc), retryable=False
+            )
+            return
         except Exception:  # noqa: BLE001 - a handler must never crash the service
             logger.opt(exception=True).error(
                 f"EventPrimaryAdapterNATS: unexpected error handling {request.subject!r}"
@@ -408,6 +414,8 @@ class EventPrimaryAdapterNATS(ServiceWithTransfers):
             return "INVALID_FILTER", str(exc)
         if isinstance(exc, EventNotFoundError):
             return "EVENT_NOT_FOUND", str(exc)
+        if isinstance(exc, EventQueryTimeoutError):
+            return "QUERY_TIMEOUT", str(exc)
         code = authorization_error_code(exc)
         return (code, str(exc)) if code is not None else None
 
