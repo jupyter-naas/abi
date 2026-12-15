@@ -93,6 +93,7 @@ from naas_abi_core.services.work.coordinators.domain.secret_ops import (
 )
 from naas_abi_core.services.work.coordinators.domain.threads import Threads
 from naas_abi_core.services.work.coordinators.ports import (
+    ActionRights,
     CoordinatorLauncher,
     CoordinatorModels,
 )
@@ -106,6 +107,7 @@ from naas_abi_core.services.work.host.composition import WorkspaceWork
 from naas_abi_core.services.work.host.needs_you_places import CatalogItemPlaces
 from naas_abi_core.services.work.host.organisation_adapters import (
     AgentSessionsBinding,
+    CheckedTaskAgents,
     OrganisationProjects,
     OrganisationProposalTasks,
     OrganisationQuietTasks,
@@ -222,7 +224,8 @@ class OrganisationBinding:
     `notifications`: the people's "Needs you" inbox (the notification service; None: no item is sent).
     `workspace_container(workspace_id)`: IAM's container of a workspace, for an item that names no project.
     `master_git`: where the Masters run git (`SandboxMasterGit` on the agent sessions' sandboxes; in memory when
-    none is given)."""
+    none is given). `action_rights`: a coordinator's own writes checked as its person's own action
+    (`IamActionRights`; None: no IAM here, nothing to check)."""
 
     coordinator_launcher: Callable[[OrganisationContext], CoordinatorLauncher]
     agent_launcher: Callable[[OrganisationContext], AgentLauncher]
@@ -249,6 +252,9 @@ class OrganisationBinding:
     workspace_container: Callable[[str], str | None] | None = None
     master_git: Callable[[OrganisationContext], MasterGit] = lambda ctx: (
         InMemoryMasterGit()
+    )
+    action_rights: Callable[[OrganisationContext], ActionRights | None] = lambda ctx: (
+        None
     )
 
 
@@ -629,6 +635,13 @@ def compose_organisation(
     threads_store = DocumentCoordinatorThreads(store, organisation)
     progress = OrganisationTaskProgress(scope)
     task_agents = OrganisationTaskAgents(scope, binding.task_sessions)
+    # The coordinator's own writes, through its ops and its settled proposals, as its person's own action is checked.
+    action_rights = binding.action_rights(context)
+    ops_tasks = (
+        task_agents
+        if action_rights is None
+        else CheckedTaskAgents(scope, binding.task_sessions, action_rights)
+    )
 
     # Routing is built after the coordinators, whose open items read what it holds: read through this cell.
     routing_cell: list[WaitRouting] = []
@@ -707,6 +720,7 @@ def compose_organisation(
         OrganisationProposalTasks(scope),
         clock=clock,
         every=timings.proposals_every,
+        rights=action_rights,
     )
     masters = Masters(requests, coordinator_masters, conversations, coordinators, clock)
 
@@ -739,7 +753,7 @@ def compose_organisation(
         places,
         RouteCoordinatorBoard(api),
         proposals=proposals,
-        tasks=task_agents,
+        tasks=ops_tasks,
         routing=routing,
         waits=lambda: waits_cell[0]() if waits_cell else (),
         requests=requests,

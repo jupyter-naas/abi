@@ -77,6 +77,12 @@ class ActionRefused(CoordinatorError):
     """An operation on a task agent that the board, the runs or the agent session service refused, and why."""
 
 
+# A coordinator's own write that its person may not make themself (`ActionRights`): it may not either.
+NOT_THEIR_RIGHT = (
+    "Your person may not {what} themself (work:{action}), so you may not either."
+)
+
+
 class SettingsChanged(CoordinatorError):
     """The coordinators' settings, or one coordinator's, changed since they were read: read them again."""
 

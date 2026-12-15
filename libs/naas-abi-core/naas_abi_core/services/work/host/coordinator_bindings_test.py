@@ -89,3 +89,30 @@ async def test_secrets_never_give_a_value():
     assert await secrets.masks(None) == []
     with pytest.raises(InvalidRequest, match="no secret's value"):
         await secrets.values(scope, ["TOKEN"])
+
+
+async def test_an_action_is_asked_on_the_task_s_own_resource_or_a_new_one_of_the_project():
+    """As the work service asks a person's direct action: a task's own resource, a create's new task of the project.
+    A project IAM does not know is refused."""
+    from naas_abi_core.services.work.host.coordinator_bindings import IamActionRights
+
+    asked: list[tuple[str, str]] = []
+
+    def authorize(action: str, resource: str) -> bool:
+        asked.append((action, resource))
+        return not resource.endswith("/44")
+
+    rights = IamActionRights(
+        authorize,
+        lambda project: (
+            "abi:nexus:workspace/w1/work:project/7" if project == 7 else None
+        ),
+    )
+
+    assert await rights.may("MoveTask", 7, 44) is False
+    assert await rights.may("CreateTask", 7) is True
+    assert await rights.may("AddNote", 8, 1) is False
+    assert asked == [
+        ("work:MoveTask", "abi:nexus:workspace/w1/work:project/7/work:task/44"),
+        ("work:CreateTask", "abi:nexus:workspace/w1/work:project/7/work:task/-"),
+    ]

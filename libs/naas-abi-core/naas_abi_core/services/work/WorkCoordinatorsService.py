@@ -26,6 +26,7 @@ recorded in `History` after it is done.
 from __future__ import annotations
 
 import dataclasses
+import logging
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 from enum import Enum
@@ -33,7 +34,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from naas_abi_core.engine.call_context import call_subject, current_call_context
 from naas_abi_core.services.iam.guard import NEW_ID
-from naas_abi_core.services.iam.IAMPorts import IAMError, PermissionDeniedError
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.names import container_name, resource_name
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.approvers import Approvers
@@ -80,6 +81,8 @@ if TYPE_CHECKING:
     from naas_abi_core.services.iam.IAMPorts import IIAMService
     from naas_abi_core.services.work.host.host import WorkHost
     from naas_abi_core.services.work.host.organisation import OrganisationWork
+
+log = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
@@ -840,8 +843,9 @@ class CoordinatorOperations:
         )
 
     def _actor(self) -> Actor:
-        """The caller, with the name people know them by: the call's, else IAM's label of them (display name, else
-        email), never a bare principal id when IAM has better."""
+        """The caller, with the name people know them by: the call's, else the display name IAM keeps, else IAM's name
+        of them, else their id. Never their email: the name goes in chats, the task history and refusals that other
+        project members read. A read of IAM that fails never fails the operation: the id names them then."""
         actor = _actor()
         if actor.name != actor.id:
             return actor
@@ -850,9 +854,10 @@ class CoordinatorOperations:
             return actor
         try:
             record = iam.get_principal(actor.id)  # the caller's own record
-        except IAMError:
+        except Exception:  # a name never fails an operation
+            log.warning("No name read for %s: its id names it", actor.id, exc_info=True)
             return actor
-        return Actor(actor.id, record.display_name or record.email or actor.name)
+        return Actor(actor.id, record.display_name or record.name or actor.name)
 
     def _name(self) -> str:
         return self._actor().name

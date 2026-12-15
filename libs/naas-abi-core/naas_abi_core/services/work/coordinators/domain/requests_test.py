@@ -1180,6 +1180,27 @@ async def test_each_step_is_checked_for_its_approver_as_it_runs(shared):
     assert shared.tasks.landed == [] and shared.tasks.done == []
 
 
+async def test_a_step_is_checked_on_its_own_task_as_the_approver_s_own_action_is(
+    shared,
+):
+    """Grace may land anywhere, but a Deny on this one task (`work:task/<id>`) refuses her own landing of it: the
+    step checks that task's own resource too, so it runs nothing. Who may settle a request also reads its task."""
+    asked = await shared.ask(shared.done, ["land"])
+    shared.approvers.denied.add(("user:6", shared.done, "land"))
+    grace = Actor("user:6", "Grace")
+
+    settled = await shared.requests.approve(asked.id, by=grace)
+
+    assert settled.state is RequestState.FAILED
+    assert "Grace doesn't hold the right it needs (land)" in settled.outcome
+    assert shared.tasks.landed == []
+
+    # The person's own right, denied on the task: the request needs an approver.
+    shared.approvers.denied.add(("ann", shared.review, "move:done"))
+    other = await shared.ask(shared.review, ["move:done"])
+    assert (await shared.requests.approvers(other)).needs == ("move:done",)
+
+
 async def test_who_settles_a_request_is_named_and_each_step_is_theirs():
     """When an approver other than its person settles it, the chat, the coordinator's wake text and the task's note
     name who approved or declined, and every step runs as theirs."""

@@ -978,8 +978,10 @@ and each document id that holds its key, holds the person: a principal id as `ca
   the task, a session with no owner, an owner that can't be read, which is logged), and when that coordinator is off,
   the task is filed in Incoming as before.
 - **A conversation that can't run again.** A coordinator resumes its last agent session on its next start; when the
-  service refuses (the session is closed or failed, or gone: `SessionGone`, `ResumeRefused`), it forgets that session
-  and starts a fresh one at once, with what woke it. A switch-off and on never brings back a session that is gone.
+  service refuses because the session is closed or failed (`SessionClosedError`: `SessionGone`, `ResumeRefused`), it
+  forgets that session and starts a fresh one at once. A session "not found" is no proof (IAM says so too to a caller who
+  may not read it): the start fails with the reason and the conversation is kept. A switch-off and on never brings back
+  a session that is closed or failed.
 - **Requests.** `RequestApprovers` (`approvers.py`), asked per step, gives who may settle a request: its person, and
   the project's holders of `work:ApproveRequest` too when a step needs a right the person doesn't hold (then only they
   approve it); the organisation's holders when the project has none. A request that nobody could approve is refused
@@ -989,7 +991,14 @@ and each document id that holds its key, holds the person: a principal id as `ca
   well as `move:<column>`; the request's task gives its gates (`RequestTask.gates`), and a request of more than one step
   counts each move from where the step before left the task. Each step is checked again for its approver just before
   it runs (`approvers.lacking`): a right they lost, or never held, stops the step and the rest (`failed`, saying which
-  right). A request whose task was handed over goes stale. A coordinator's Master request is the step
+  right). A step that names a task is checked on that task's own resource (`work:task/<id>`), as the person's own
+  action on it is: a Deny on that task alone counts.
+- **A coordinator's own writes are its person's actions.** Its ops on the board (`move`, `new`, `add-subtask`,
+  `restart`, `resume`, `remind`, `note`, `after`) and its proposal settles (`file`, `subtask`, `fold`) run on the
+  domains in process, so the host asks IAM first, in the tool call's context (the agent's account for its person: the
+  account's policy and the person's rights), with the action the person's direct call needs (`MoveTask`, `CreateTask`,
+  `StartRun`, `AddNote`, `LinkTasks`; `IamActionRights`, `CheckedTaskAgents`, `Proposals(rights=)`). A refusal says
+  which right, and nothing changes. The work service's own filing of a proposal (its fallback) is not checked so. A request whose task was handed over goes stale. A coordinator's Master request is the step
   `master`.
 
 | Collection | Id | Partition | What |
@@ -1131,7 +1140,10 @@ in a worker thread. It never raises: a failure is a warning with the key alone, 
   person after it was asked never runs: Approve denies it and says why (`HANDED_OVER`). Its write requests are answered by the same approvers rule as
   a coordinator's request (`Master.approvers`): its person, and the project's request approvers when the write needs a
   right the person doesn't hold. A `POST .../move`, or a `POST .../runs` that moves the task, over a gate needs
-  `approve:<column>` too (`StageGates`, bound to the organisation's boards: `OrganisationStageGates`). Each write is
+  `approve:<column>` too (`StageGates`, bound to the organisation's boards: `OrganisationStageGates`). A create
+  (`POST /api/work/projects/<id>/tasks`) is on that project, and with a `stage` past a gate it needs `approve:<stage>`
+  (`StageGates.create_gate`). The body is read as the API reads it (`str(...)`). A gate that can't be read counts as
+  one, so the approvers settle it; it never fails another request's list or approval. Each write is
   checked again for its approver as it runs, a `master_git` one too. `master_settings` stays per organisation, an Org Admin's: its project is the home
   project.
 - A Master's write is a `work` API call through the `ApiDispatcher` port; it never writes a document itself.

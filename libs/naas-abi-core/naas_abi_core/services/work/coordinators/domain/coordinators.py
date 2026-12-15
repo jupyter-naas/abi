@@ -769,8 +769,16 @@ class Coordinators:
                 elif current is not None:
                     await self._save(replace(current, launching=False))
                 runtime.starting = runtime.launching = False
+                if gone:
+                    # Not refused: asleep, it starts a new conversation at once with reasons waiting, else on its
+                    # next wake. A refusal of that start says why itself.
+                    log.info(
+                        "%s: %s; its next start is a new conversation",
+                        chat.coordinator,
+                        error,
+                    )
                 runtime.error = (
-                    f"{str(error).rstrip('.')}. It starts a new conversation."
+                    None
                     if gone
                     else str(error)
                     if isinstance(error, StartRefused)

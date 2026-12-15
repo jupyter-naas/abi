@@ -41,6 +41,7 @@ from naas_abi_core.services.work.coordinators.adapters.secondary.board_task_prog
     BoardTaskProgress,
 )
 from naas_abi_core.services.work.coordinators.domain.models import (
+    NOT_THEIR_RIGHT,
     ActionRefused,
     CreatedTask,
     TaskView,
@@ -53,6 +54,7 @@ from naas_abi_core.services.work.coordinators.domain.quiet_models import QuietTa
 from naas_abi_core.services.work.coordinators.domain.request_models import (
     RequestTask,
 )
+from naas_abi_core.services.work.coordinators.ports import ActionRights
 from naas_abi_core.services.work.host.composition import WorkspaceWork
 from naas_abi_core.services.work.runs.adapters.secondary.sources import (
     CatalogProjects,
@@ -284,6 +286,103 @@ class OrganisationTaskAgents:
         return await (await self._of_task(task_id)).unlink(task_id, other_id, who)
 
 
+class CheckedTaskAgents(OrganisationTaskAgents):
+    """The task agents of a coordinator's ops: each write its op makes on a task (a move, a create, a subtask, a run
+    start, a resume or a reminder, a note, a link) is first checked as its person's own action would be
+    (`ActionRights`, in the call's context: the agent's account for its person). A refusal says which right; a task
+    that is not found is left to the op, which says so."""
+
+    def __init__(
+        self, scope: Scope, sessions: AgentSessionsBinding, rights: ActionRights
+    ) -> None:
+        super().__init__(scope, sessions)
+        self._rights = rights
+
+    async def _check(
+        self,
+        action: str,
+        what: str,
+        *,
+        task_id: int | None = None,
+        project_id: int | None = None,
+    ) -> None:
+        if project_id is None and task_id is not None:
+            work = await self._scope.of_task(task_id)
+            if work is None:
+                return
+            try:
+                project_id = (await work.board.task(task_id)).project_id
+            except TaskNotFound:
+                return
+        if project_id is None:
+            return
+        if not await self._rights.may(action, project_id, task_id):
+            raise ActionRefused(NOT_THEIR_RIGHT.format(what=what, action=action))
+
+    async def _check_session(self, action: str, what: str, session_id: str) -> None:
+        found = await self._scope.of_session(session_id)
+        if found is not None:
+            await self._check(action, what, task_id=found[1])
+
+    async def remind(self, session_id: str) -> None:
+        await self._check_session("StartRun", "start its task's agent", session_id)
+        await super().remind(session_id)
+
+    async def restart(self, task_id: int, agent: str) -> None:
+        await self._check("StartRun", f"start an agent on #{task_id}", task_id=task_id)
+        await super().restart(task_id, agent)
+
+    async def resume(self, session_id: str) -> None:
+        await self._check_session("StartRun", "start its task's agent", session_id)
+        await super().resume(session_id)
+
+    async def note(self, task_id: int, author: str, body: str) -> None:
+        await self._check("AddNote", f"add a note to #{task_id}", task_id=task_id)
+        await super().note(task_id, author, body)
+
+    async def subtask(
+        self,
+        parent_id: int,
+        title: str,
+        description: str,
+        after: tuple[int, ...],
+        who: str,
+    ) -> int:
+        await self._check(
+            "CreateTask", f"make a subtask of #{parent_id}", task_id=parent_id
+        )
+        return await super().subtask(parent_id, title, description, after, who)
+
+    async def move(self, task_id: int, column: str, expect: str, who: str) -> None:
+        await self._check("MoveTask", f"move #{task_id}", task_id=task_id)
+        await super().move(task_id, column, expect, who)
+
+    async def new_task(
+        self,
+        project_id: int,
+        title: str,
+        description: str,
+        column: str | None,
+        who: str,
+        idempotency_key: str | None = None,
+        owner: str | None = None,
+    ) -> CreatedTask:
+        await self._check(
+            "CreateTask", "make a task in the project", project_id=project_id
+        )
+        return await super().new_task(
+            project_id, title, description, column, who, idempotency_key, owner
+        )
+
+    async def link(self, task_id: int, other_id: int, lands: bool, who: str) -> bool:
+        await self._check("LinkTasks", f"link #{task_id}", task_id=task_id)
+        return await super().link(task_id, other_id, lands, who)
+
+    async def unlink(self, task_id: int, other_id: int, who: str) -> bool:
+        await self._check("LinkTasks", f"unlink #{task_id}", task_id=task_id)
+        return await super().unlink(task_id, other_id, who)
+
+
 class OrganisationRequestTasks:
     """`coordinators.RequestTasks` over the organisation's boards. A land is refused until landing has its service."""
 
@@ -381,6 +480,14 @@ class OrganisationStageGates:
         if target is None or not crosses_a_gate(workflow, task.stage, target):
             return None
         return target
+
+    async def create_gate(self, project_id: int, stage: str) -> str | None:
+        work = await self._scope.of_project(project_id)
+        if work is None:
+            return None
+        # The workflow a new task follows, as the create reads it (`WorkService.create_task`).
+        workflow = await work.board.new_workflow(project_id, None)
+        return stage if crosses_a_gate(workflow, workflow.first, stage) else None
 
 
 class OrganisationProposalTasks:

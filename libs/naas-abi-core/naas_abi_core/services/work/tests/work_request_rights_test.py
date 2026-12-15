@@ -18,7 +18,9 @@ from typing import Any
 
 import pytest
 
+from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam.names import resource_name
 from naas_abi_core.services.iam.tests.iam_harness import statement
 from naas_abi_core.services.work.coordinators.domain.models import project_key
 from naas_abi_core.services.work.master.domain.models import (
@@ -184,16 +186,21 @@ def test_an_approver_who_lost_the_right_runs_no_step(world):
     assert _stage(world, task) == "qa"
 
 
-def _master_request(world: World, project: Any, task: Any, stage: str) -> int:
-    """A write of Mia's project coordinator's Master that moves her task, as its Master asks for one."""
+def _master_request(
+    world: World, project: Any, task: Any, stage: str, action: ApiAction | None = None
+) -> int:
+    """A write of Mia's project coordinator's Master that moves her task (or `action`), as its Master asks for one."""
     org = world.on_loop(lambda: world.host.organisation(ORG))
     mia = world.people["mia"].id
+    action = action or ApiAction(
+        "POST", f"/api/work/tasks/{task.id}/move", {"stage": stage}
+    )
 
     async def add() -> MasterRequest:
         return await org.master._requests.add(
             MasterRequest(
                 0,
-                ApiAction("POST", f"/api/work/tasks/{task.id}/move", {"stage": stage}),
+                action,
                 "It passed QA.",
                 datetime.now(UTC),
                 master=MasterKey(MasterKind.PROJECT, project.id, mia),
@@ -273,3 +280,66 @@ def test_a_coordinator_s_master_s_move_that_approves_nothing_is_its_person_s(wor
         answered = world.work.approve_master_request(WS, request)
     assert (answered.state, answered.error) == ("approved", None)
     assert _stage(world, task) == "security"
+
+
+def test_a_coordinator_s_master_s_create_past_the_gate_is_the_project_s_and_runs_as_its_approver(
+    world,
+):
+    """A create names its project: Ada, an admin of the workspace (not of the organisation), is a request approver of
+    it. Made in Done, the task approves a stage: Mia may not, Ada may, and the create runs as Ada's."""
+    _admins(world)
+    project = _project(world)
+    _coordinator(world, "mia", project)
+    create = ApiAction(
+        "POST",
+        f"/api/work/projects/{project.id}/tasks",
+        {"title": "Shipped", "stage": "done"},
+    )
+
+    request = _master_request(world, project, None, "done", create)
+
+    mine = _master_listed(world, "mia", request)
+    assert mine is not None and (mine.needs, mine.may_approve) == (
+        ("approve:done",),
+        False,
+    )
+    theirs = _master_listed(world, "ada", request)
+    assert theirs is not None and theirs.may_approve
+    with world.as_("ada"):
+        answered = world.work.approve_master_request(WS, request)
+    assert (answered.state, answered.error) == ("approved", None)
+    with world.as_("ada"):
+        made = [
+            t
+            for t in world.work.board(WS, project_id=project.id).tasks
+            if t.title == "Shipped"
+        ]
+    assert [t.stage for t in made] == ["done"]
+
+
+def test_an_approver_denied_on_the_task_alone_runs_no_step(world):
+    """Ada approves requests on the project and may approve stages, except on this one task (a Deny on its own
+    resource): her own move of it is refused, so the request's step is refused for her too."""
+    _admins(world)
+    project = _project(world)
+    task = _task_in_qa(world, "mia", project)
+    session = _coordinator(world, "mia", project)
+    request = _ask(world, "mia", session, task, ["move:done"])
+    with as_service_account("engine"):
+        container = world.h.iam.container("work", "project", str(project.id))
+    assert container is not None
+    world.h.grant(
+        world.people["ada"].id,
+        statement(
+            "Deny",
+            ["work:ApproveStage"],
+            [resource_name("work", "task", str(task.id), container=container)],
+        ),
+    )
+
+    with world.as_("ada"):
+        settled = world.work.approve_coordinator_request(WS, request)
+
+    assert settled.state == "failed"
+    assert "doesn't hold the right it needs (approve:done)" in settled.outcome
+    assert _stage(world, task) == "qa"

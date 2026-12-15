@@ -26,6 +26,7 @@ from naas_abi_core.services.work.coordinators.domain.conversations import Conver
 from naas_abi_core.services.work.coordinators.domain.coordinators import Coordinators
 from naas_abi_core.services.work.coordinators.domain.models import (
     MAX_REASON,
+    NOT_THEIR_RIGHT,
     NOT_THEIRS,
     CoordinatorError,
     CoordinatorKey,
@@ -50,6 +51,7 @@ from naas_abi_core.services.work.coordinators.domain.proposal_models import (
     ProposalRefused,
     Settled,
 )
+from naas_abi_core.services.work.coordinators.ports import ActionRights
 from naas_abi_core.services.work.coordinators.proposal_ports import (
     ProposalStore,
     ProposalTasks,
@@ -110,7 +112,11 @@ class Proposals:
         tasks: ProposalTasks,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         every: float = TICK_SECONDS,
+        rights: ActionRights | None = None,
     ) -> None:
+        self._rights = (
+            rights  # what its coordinator settles is checked as its person's own action
+        )
         self._store = store
         self._coordinators = coordinators
         self._conversations = conversations
@@ -216,6 +222,9 @@ class Proposals:
         why = reason_text(reason)
 
         async def act(proposal: Proposal) -> tuple[int | None, str]:
+            await self._may(
+                "CreateTask", "make a task in the project", proposal.project_id
+            )
             task_id, column = await self._tasks.file(
                 proposal,
                 AUTHOR,
@@ -237,6 +246,9 @@ class Proposals:
 
         async def act(proposal: Proposal) -> tuple[int | None, str]:
             await self._in_project(proposal, target)
+            await self._may(
+                "AddNote", f"add a note to #{target}", proposal.project_id, target
+            )
             body = _folded(proposal, why)
             await self._tasks.note(target, AUTHOR, body)
             return target, f" into #{target}: {why}"
@@ -257,6 +269,9 @@ class Proposals:
             # A repeat, after the settle of the first add was lost, finds its subtask also once the parent is
             # archived: the port refuses a parent gone or archived only when the proposal made no subtask yet.
             await self._in_project(proposal, parent, archived_ok=True)
+            await self._may(
+                "CreateTask", "make a task in the project", proposal.project_id
+            )
             added = await self._tasks.subtask(
                 proposal,
                 parent,
@@ -265,6 +280,15 @@ class Proposals:
             return added, f" subtask #{added} of #{parent}: {why}"
 
         return await self._settle(place, proposal_id, Settled.SUBTASK, why, act)
+
+    async def _may(
+        self, action: str, what: str, project_id: int, task_id: int | None = None
+    ) -> None:
+        """Raises ProposalRefused when the coordinator's person may not do it themself: nor may their coordinator."""
+        if self._rights is not None and not await self._rights.may(
+            action, project_id, task_id
+        ):
+            raise ProposalRefused(NOT_THEIR_RIGHT.format(what=what, action=action))
 
     async def drop(self, place: Place, proposal_id: object, reason: object) -> Proposal:
         why = reason_text(reason)

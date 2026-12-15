@@ -334,6 +334,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             ActingCoordinatorLauncher,
         )
         from naas_abi_core.services.work.host.coordinator_bindings import (
+            IamActionRights,
             IamCoordinatorSecretRights,
             IamRequestApprovers,
             NamedCoordinatorSecrets,
@@ -538,6 +539,16 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 service_accounts,
             )
 
+        def action_rights(ctx: OrganisationContext) -> Any:
+            """A coordinator's own writes, checked in its call's context as its person's own action is."""
+            if not in_process:
+                return None
+            assert iam is not None
+            return IamActionRights(
+                lambda action, resource: bool(iam.authorize(action, resource).allowed),
+                lambda project_id: iam.container(SERVICE, PROJECT, str(project_id)),
+            )
+
         def rights(ctx: OrganisationContext) -> Any:
             if not in_process:
                 return None
@@ -621,6 +632,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             notifications=NotificationServiceNotifications(self._notification),
             workspace_container=self._workspace_container,
             master_git=master_git,
+            action_rights=action_rights,
         )
 
     def _coding_environment(self) -> Any:

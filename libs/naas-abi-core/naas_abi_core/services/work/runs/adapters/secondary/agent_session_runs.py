@@ -192,8 +192,9 @@ class AgentSessionRuns:
                 return SessionStarted(session_id)
             state = await _as_caller(lambda: self._sessions.resume(session_id))
         except SessionFailed as failed:
-            # Closed or failed, or gone: the service answered, and this session never runs again.
-            if isinstance(failed.__cause__, (SessionClosedError, SessionNotFoundError)):
+            # Closed or failed: the service answered, and this session never runs again. Not found is no proof: IAM
+            # says so too to a caller who may not read the session (a right missing, or a check that failed).
+            if isinstance(failed.__cause__, SessionClosedError):
                 raise SessionGone(str(failed)) from failed.__cause__
             raise
         return SessionStarted(session_id, waiting=state == AgentState.WAITING)

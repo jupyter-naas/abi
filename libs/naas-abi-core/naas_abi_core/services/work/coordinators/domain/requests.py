@@ -290,7 +290,10 @@ class Requests:
                 thread_id=thread,
             )
             await self._settleable(
-                place.person, task.project_id, rights(resolved, task.stage, task)
+                place.person,
+                task.project_id,
+                rights(resolved, task.stage, task),
+                task.id,
             )
             request, replaced = await self._keep(draft, replaced)
         if replaced is not None:
@@ -405,7 +408,11 @@ class Requests:
             else request.step_names
         )
         return await approvers_of(
-            self._approvers, request.person, self._project(request, task), needed
+            self._approvers,
+            request.person,
+            self._project(request, task),
+            needed,
+            request.task_id,
         )
 
     async def project_of(self, request: CoordinatorRequest) -> int | None:
@@ -425,12 +432,19 @@ class Requests:
         return request.key.project_id if request.key.kind is Kind.PROJECT else None
 
     async def _settleable(
-        self, person: str, project_id: int | None, steps: tuple[str, ...]
+        self,
+        person: str,
+        project_id: int | None,
+        steps: tuple[str, ...],
+        task_id: int | None = None,
     ) -> None:
-        """Raises RequestRefused when nobody could approve a request of `person`'s with those steps on the project."""
+        """Raises RequestRefused when nobody could approve a request of `person`'s with those steps on the project
+        (on its task, when it names one)."""
         if self._approvers is None:
             return
-        why = (await approvers_of(self._approvers, person, project_id, steps)).nobody
+        why = (
+            await approvers_of(self._approvers, person, project_id, steps, task_id)
+        ).nobody
         if why is not None:
             raise RequestRefused(why)
 
@@ -645,7 +659,11 @@ class Requests:
         if by is None or self._approvers is None:
             return None
         right = await lacking(
-            self._approvers, by.id, task.project_id, step_rights(step, task.stage, task)
+            self._approvers,
+            by.id,
+            task.project_id,
+            step_rights(step, task.stage, task),
+            task.id,
         )
         return (
             None if right is None else LACKS.format(who=by.name or by.id, right=right)

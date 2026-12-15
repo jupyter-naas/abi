@@ -434,6 +434,20 @@ class Gates:
         self.asked.append((task_id, stage, agent))
         return "done" if stage == "done" or agent == "qa-agent" else None
 
+    async def create_gate(self, project_id, stage):
+        self.asked.append((project_id, stage, None))
+        return "done" if stage == "done" else None
+
+
+class BrokenGates(Gates):
+    """A gate that can't be read: its workflow is gone, its workspace not composed."""
+
+    async def gate(self, task_id, *, stage=None, agent=None):
+        raise RuntimeError("no workflow")
+
+    async def create_gate(self, project_id, stage):
+        raise RuntimeError("no workflow")
+
 
 @pytest.mark.parametrize(
     ("body", "needs"),
@@ -497,6 +511,87 @@ async def test_a_run_start_that_approves_a_stage_needs_the_right_to_approve_it(p
 
     who = await master.approvers(await master.request(asked["id"]))
     assert who.needs == ("approve:done",) and (44, None, "qa-agent") in gates.asked
+
+
+@pytest.mark.parametrize(
+    ("stage", "needs"), [("done", ("approve:done",)), ("ready", ())]
+)
+async def test_a_create_is_on_its_project_and_past_a_gate_needs_the_right_to_approve_it(
+    parts, stage, needs
+):
+    """A create names its project (`/api/work/projects/2/tasks`), not the organisation: the project's approvers
+    settle it. Made in Done, it approves a stage, as the person's own create there does."""
+    approvers = InMemoryRequestApprovers(
+        rights={"usr_ada": {"api"}, "usr_bob": {"api", "approve"}},
+        approvers={2: {"usr_bob"}},
+    )
+    master = build(parts, wait=0.0, approvers=approvers, gates=Gates())
+    asked = (
+        await ask(
+            master,
+            "api",
+            {
+                "method": "POST",
+                "path": "/api/work/projects/2/tasks",
+                "body": {"title": "Ship it", "stage": stage},
+                "why": "Record it.",
+            },
+        )
+    )["request"]
+    request = await master.request(asked["id"])
+
+    assert await master.project_of(request) == 2
+    who = await master.approvers(request)
+    assert who.needs == needs
+    assert who.others == (frozenset({"usr_bob"}) if needs else frozenset())
+
+
+async def test_a_gate_that_can_t_be_read_needs_the_approvers_and_fails_nothing_else(
+    parts,
+):
+    """One request whose gate can't be read never fails another's list or approval: it counts as a gate, so the
+    approvers settle it, and the write's own call checks it again."""
+    approvers = InMemoryRequestApprovers(
+        rights={"usr_ada": {"api"}, "usr_bob": {"api", "approve"}},
+        approvers={2: {"usr_bob"}},
+    )
+    master = build(parts, wait=0.0, approvers=approvers, gates=BrokenGates())
+    asked = (
+        await ask(
+            master,
+            "api",
+            {
+                "method": "POST",
+                "path": "/api/work/tasks/44/move",
+                "body": {"stage": "done"},
+                "why": "It is done.",
+            },
+        )
+    )["request"]
+
+    who = await master.approvers(await master.request(asked["id"]))
+    assert who.needs == ("approve:done",)
+
+
+async def test_a_write_is_checked_on_its_own_task_for_its_approver(parts):
+    """Bob may write anywhere, but a Deny on task 44 alone refuses his own call on it: the write never runs."""
+    approvers = InMemoryRequestApprovers(
+        rights={"usr_ada": {"git"}, "usr_bob": {"api"}}, approvers={2: {"usr_bob"}}
+    )
+    approvers.denied.add(("usr_bob", 44, "api:DELETE /api/work/tasks/44"))
+    master = build(parts, wait=0.0, approvers=approvers)
+    asked = (
+        await ask(
+            master,
+            "api",
+            {"method": "DELETE", "path": "/api/work/tasks/44", "why": "Gone."},
+        )
+    )["request"]
+
+    done = await master.approve(asked["id"], by=BOB)
+
+    assert done.outcome is not None and "it did not run" in (done.outcome.error or "")
+    assert parts["api"].acting_as == []
 
 
 def hand_over(parts, task_id, to):

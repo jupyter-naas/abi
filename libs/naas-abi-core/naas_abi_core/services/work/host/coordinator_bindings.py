@@ -180,6 +180,36 @@ def step_action(step: str) -> str | None:
     return STEP_ACTIONS.get(head, "work:UpdateTask")
 
 
+class IamActionRights:
+    """`coordinators.ActionRights` on IAM: a work action on a task's own resource (`work:task/<id>`), or on a new task
+    of the project (`work:task/-`, a create), asked for the call's own context, as the work service asks it for a
+    person's direct action. A coordinator's call runs as its account for its person: IAM checks the account's narrow
+    policy and the person's own rights. `authorize(action, resource)`: IAM's answer for the current call.
+    `project_container(project_id)`: the project's container, None for one IAM does not know (refused)."""
+
+    def __init__(
+        self,
+        authorize: Callable[[str, str], bool],
+        project_container: Callable[[int], str | None],
+    ) -> None:
+        self._authorize = authorize
+        self._project_container = project_container
+
+    async def may(
+        self, action: str, project_id: int, task_id: int | None = None
+    ) -> bool:
+        def check() -> bool:
+            container = self._project_container(project_id)
+            if container is None:
+                return False
+            name = str(task_id) if task_id is not None else "-"
+            resource = resource_name("work", "task", name, container=container)
+            return self._authorize(f"work:{action}", resource)
+
+        # The worker thread runs in a copy of this call's context: IAM reads who calls from it.
+        return await asyncio.to_thread(check)
+
+
 class IamRequestApprovers:
     """`approvers.RequestApprovers` on IAM. `project_container(project_id)`: the project's container, None for one IAM
     does not know. `organisation_container`: the organisation's. `members(containers)`: the members of those
@@ -205,7 +235,11 @@ class IamRequestApprovers:
         context = CallContext(principal=owner_principal(person, self._service_accounts))
         return bool(self._authorizer.check(context, action, resource).allowed)
 
-    def _task_resource(self, project_id: int | None) -> str | None:
+    def _task_resource(
+        self, project_id: int | None, task_id: int | None = None
+    ) -> str | None:
+        """The task's own resource, as the person's action on it is checked (`WorkService._task_name`); the project's
+        tasks (`work:task/-`) for a step that names no task."""
         container = (
             self._project_container(project_id)
             if project_id is not None
@@ -213,15 +247,18 @@ class IamRequestApprovers:
         )
         if container is None:
             return None
-        return resource_name("work", "task", "-", container=container)
+        name = str(task_id) if task_id is not None else "-"
+        return resource_name("work", "task", name, container=container)
 
-    async def may(self, person: str, project_id: int | None, step: str) -> bool:
+    async def may(
+        self, person: str, project_id: int | None, step: str, task_id: int | None = None
+    ) -> bool:
         action = step_action(step)
         if action is None:
             return True
 
         def check() -> bool:
-            resource = self._task_resource(project_id)
+            resource = self._task_resource(project_id, task_id)
             return resource is not None and self._allowed(person, action, resource)
 
         return await asyncio.to_thread(check)

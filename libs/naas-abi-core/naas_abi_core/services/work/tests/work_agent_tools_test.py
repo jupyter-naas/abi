@@ -32,6 +32,7 @@ from naas_abi_core.services.agent_session.McpKeyPorts import (
 from naas_abi_core.services.iam import agent_accounts
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.tests.authorization_contract import nats_server
+from naas_abi_core.services.iam.tests.iam_harness import statement
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.adapters.secondary.WorkSecondaryAdapterNATSClient import (
     WorkSecondaryAdapterNATSClient,
@@ -536,3 +537,37 @@ def test_over_nats_a_delegation_for_its_person_without_the_right_is_refused(
                 module.agent_operation(session, "coordinator_status", {})
     finally:
         served.stop()
+
+
+@pytest.mark.parametrize(
+    ("tool", "denied"),
+    [
+        ("coordinator_move", "work:MoveTask"),
+        ("coordinator_new", "work:CreateTask"),
+        ("coordinator_add_subtask", "work:CreateTask"),
+        ("coordinator_note", "work:AddNote"),
+    ],
+)
+def test_a_coordinator_may_not_do_what_its_person_may_not(world, tool, denied):
+    """Mia may not do one action herself (a Deny): her coordinator, acting for her, may not either. Its account's
+    narrow policy allows it, but the op is checked as her own action would be, and nothing changes."""
+    project, _key, session = _coordinator(world)
+    with world.as_("mia"):
+        task = world.work.create_task(project.id, NewTask("Plan it", stage="scoping"))
+    world.h.grant(world.people["mia"].id, statement("Deny", [denied], ["*"]))
+    arguments: dict[str, Any] = {
+        "coordinator_move": {"task": task.id, "column": "ready"},
+        "coordinator_new": {"title": "Another"},
+        "coordinator_add_subtask": {"task": task.id, "title": "A part"},
+        "coordinator_note": {"task": task.id, "text": "Checked."},
+    }[tool]
+
+    with pytest.raises(WorkInvalid, match=denied):
+        _tool(world, "mia", session, tool, **arguments)
+
+    with world.as_("ada"):
+        shown = world.work.get_task(task.id)
+        titles = {t.title for t in world.work.board(WS, project_id=project.id).tasks}
+    assert shown.task.stage == "scoping"
+    assert not any("Checked." in n.body for n in shown.notes)
+    assert titles == {"Plan it"}

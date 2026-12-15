@@ -10,7 +10,10 @@ session) answers the same. Before it asks the host, the work service checks the 
 
 **Who acts.** The call runs as the agent's account for its person (`AgentActing`: a coordinator's from its person's
 consent, a thread's from its coordinator's, a Master's from its start), never as the caller: IAM checks the account's
-narrow policy and the person's own rights on each read and write the operation makes. An agent that may no longer act
+narrow policy and the person's own rights on each read and write the operation makes. A coordinator's writes on the
+board run on the domains in process, so they ask IAM first, in this call's context, as the person's own action is
+asked (`CheckedTaskAgents`, and the proposals' `ActionRights`): a move, a create, a run start, a note or a link that
+its person may not make is refused, saying which right. An agent that may no longer act
 (its consent revoked, its person suspended) is refused, saying why. Each call of a tool that writes is recorded
 (`work.agent_tool_called`) with the account, the person, the tool and the session.
 

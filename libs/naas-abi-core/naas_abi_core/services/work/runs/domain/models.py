@@ -1314,7 +1314,8 @@ class SessionBlocked(SessionFailed):
 
 
 class SessionGone(SessionFailed):
-    """The agent session can't be resumed: it is closed or failed, or there is no such session. A new one starts."""
+    """The agent session can't be resumed: the service says it is closed or failed. A new one starts. (A session not found
+    is not gone: IAM gives "not found" to a caller who may not read it too.)"""
 
 
 class SessionUnavailable(SessionFailed):

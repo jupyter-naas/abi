@@ -322,6 +322,34 @@ async def test_a_conversation_whose_session_failed_or_was_closed_starts_fresh(
     assert all(launch.resume != "session-1" for launch in parts.launcher.launches[2:])
 
 
+async def test_a_conversation_gone_with_no_reason_waiting_sleeps_and_is_not_refused(
+    parts,
+):
+    """Its session is closed and nothing waits for it (the reason was taken already): no new conversation starts, and
+    the panel shows it asleep, not refused with a promise of a start that never comes. Its next wake starts fresh."""
+    parts.sessions = InMemoryCoordinatorSessions(
+        replace(LIVE, live=False, session_id="session-1")
+    )
+    parts.launcher.close("session-1")
+    coordinators = parts.coordinators()
+
+    async def nothing(key, thread=None):
+        return []
+
+    pending = parts.reasons.pending
+    parts.reasons.pending = nothing
+    await woken(coordinators)
+    parts.reasons.pending = pending
+
+    assert [launch.resume for launch in parts.launcher.launches] == ["session-1"]
+    state = await coordinators.state(WEB)
+    assert not state.live and state.error is None
+
+    await woken(coordinators, "again")
+    assert parts.launcher.launches[-1].resume is None
+    assert (await coordinators.state(WEB)).live
+
+
 async def test_it_resumes_after_it_stopped(parts):
     coordinators = parts.coordinators()
     await woken(coordinators)

@@ -69,3 +69,87 @@ async def test_a_workspace_that_never_read_is_left_out(monkeypatch):
 
     read = await facts.facts()
     assert [p.workspace_id for p in read.projects] == ["ws-1"]
+
+
+# A coordinator's own writes, checked as its person's own action
+
+
+@dataclass
+class Card:
+    project_id: int
+
+
+class Board:
+    async def task(self, task_id: int) -> Card:
+        return Card(7)
+
+
+@dataclass
+class TaskWork:
+    board: Board
+
+
+class TaskScope:
+    """Task 44 in project 7; session `s-44` is its agent's."""
+
+    def __init__(self) -> None:
+        self.work = TaskWork(Board())
+
+    async def of_task(self, task_id: int):
+        return self.work if task_id == 44 else None
+
+    async def of_session(self, session_id: str):
+        return (self.work, 44) if session_id == "s-44" else None
+
+
+class Recording:
+    """The board's task agents: what ran."""
+
+    def __init__(self) -> None:
+        self.ran: list[str] = []
+
+    async def restart(self, task_id, agent):
+        self.ran.append("restart")
+
+    async def resume(self, session_id):
+        self.ran.append("resume")
+
+    async def remind(self, session_id):
+        self.ran.append("remind")
+
+
+class Rights:
+    def __init__(self, *denied: str) -> None:
+        self.denied = set(denied)
+        self.asked: list[tuple[str, int, int | None]] = []
+
+    async def may(self, action, project_id, task_id=None):
+        self.asked.append((action, project_id, task_id))
+        return action not in self.denied
+
+
+@pytest.mark.parametrize(
+    ("verb", "call"),
+    [
+        ("restart", lambda agents: agents.restart(44, "builder")),
+        ("resume", lambda agents: agents.resume("s-44")),
+        ("remind", lambda agents: agents.remind("s-44")),
+    ],
+)
+async def test_a_coordinator_starts_no_agent_its_person_may_not_start(
+    monkeypatch, verb, call
+):
+    """Its person may not start a run (`StartRun`) on the task: a restart, a resume or a reminder of its agent is
+    refused, saying which right, and nothing runs. Allowed, it runs."""
+    inner = Recording()
+    monkeypatch.setattr(organisation_adapters, "task_agents", lambda *a: inner)
+    denied = Rights("StartRun")
+    agents = organisation_adapters.CheckedTaskAgents(TaskScope(), None, denied)  # type: ignore[arg-type]
+
+    with pytest.raises(organisation_adapters.ActionRefused, match="work:StartRun"):
+        await call(agents)
+    assert inner.ran == [] and denied.asked == [("StartRun", 7, 44)]
+
+    allowed = organisation_adapters.CheckedTaskAgents(TaskScope(), None, Rights())  # type: ignore[arg-type]
+    await call(allowed)
+    assert inner.ran == [verb]

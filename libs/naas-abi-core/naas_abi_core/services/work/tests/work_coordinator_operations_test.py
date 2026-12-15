@@ -273,7 +273,8 @@ def test_a_member_sets_their_coordinator_s_recipe(world: World, project: int):
 def test_the_chat_names_a_person_as_iam_knows_them_never_by_a_bare_id(
     world: World, project: int
 ):
-    """The call names no one: the chat says who woke it, or wrote, by the display name IAM keeps (else the email)."""
+    """The call names no one: the chat says who woke it, or wrote, by the display name IAM keeps; never by the email,
+    which other project members read in chats and the task history."""
     with as_service_account("engine"):
         world.h.iam.ensure_user(
             "https://idp.example", "mia", display_name="Mia Park", email="mia@x.test"
@@ -287,6 +288,14 @@ def test_the_chat_names_a_person_as_iam_knows_them_never_by_a_bare_id(
     assert said.author == "Mia Park"
     assert "Mia Park woke it." in texts
     assert not any(world.people["mia"].id in text for text in texts)
+
+    # No display name: never the email.
+    with as_service_account("engine"):
+        world.h.iam.ensure_user("https://idp.example", "max", email="max@x.test")
+    with world.as_("max"):
+        world.work.configure_coordinator(key, True)
+        said = world.work.talk_to_coordinator(key, "And mine?")
+    assert said.author is not None and "max@x.test" not in said.author
 
 
 def test_a_member_talks_to_their_coordinator_and_in_a_thread(

@@ -207,6 +207,55 @@ def refusing(desk) -> None:
     )
 
 
+class Denying:
+    """`ActionRights` that refuse these actions: the coordinator's person may not do them themself."""
+
+    def __init__(self, *denied: str) -> None:
+        self.denied = set(denied)
+        self.asked: list[tuple[str, int, int | None]] = []
+
+    async def may(self, action, project_id, task_id=None):
+        self.asked.append((action, project_id, task_id))
+        return action not in self.denied
+
+
+@pytest.mark.parametrize(
+    ("verb", "denied"),
+    [("file", "CreateTask"), ("subtask", "CreateTask"), ("fold", "AddNote")],
+)
+async def test_its_coordinator_settles_nothing_its_person_may_not_do_themself(
+    desk, verb, denied
+):
+    """Ann may not make tasks (or add notes) herself: her coordinator may not file, make a subtask (or fold) for her.
+    The proposal stays open, and the board is as it was."""
+    desk.proposals._rights = Denying(denied)
+    proposal = await desk.propose()
+    before = dict(desk.tasks.tasks)
+
+    with pytest.raises(ProposalRefused, match=f"work:{denied}"):
+        if verb == "file":
+            await desk.proposals.file(WEB_PLACE, proposal.id, "Worth it.")
+        else:
+            await getattr(desk.proposals, verb)(
+                WEB_PLACE, proposal.id, desk.other, "Worth it."
+            )
+
+    assert [p.id for p in await desk.store.open()] == [proposal.id]
+    assert desk.tasks.tasks.keys() == before.keys() and desk.notes(desk.other) == []
+
+
+async def test_the_work_service_s_own_filing_is_not_its_person_s_action():
+    """A coordinator that can't start has the work service file it: its person's rights don't stop the fallback."""
+    desk = Desk()
+    desk.proposals._rights = Denying("CreateTask", "AddNote")
+    refusing(desk)
+
+    proposal = await desk.propose()
+
+    assert (proposal.state, proposal.by_work) == (Settled.FILED, True)
+    assert desk.proposals._rights.asked == []
+
+
 async def test_a_coordinator_that_can_t_start_has_it_filed_at_once():
     desk = Desk()
     refusing(desk)

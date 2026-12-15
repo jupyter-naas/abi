@@ -105,6 +105,8 @@ HANDED_OVER = "Task {task} is no longer {person}'s: the write didn't run. Ask ag
 # ASCII digits alone (`TASK_ID`): the API reads `+46`, `46.0`, `4_6` or ` 46` as task 46 too, so any other form is
 # refused, for every method (`_tasks_named`).
 TASK_ID = re.compile(r"[0-9]+")
+# A task's create, on its project (`POST /api/work/projects/3/tasks`), as the API routes it.
+PROJECT_TASKS = re.compile(r"/api/work/projects/([0-9]+)/tasks")
 NOT_A_TASK_ID = "{route} names a task by {segment!r}: name it by its number alone, like /api/work/tasks/44."
 # A board: read, it holds its person's tasks alone.
 BOARD_PATH = re.compile(r"^/api/(?:work/)?(?:workspaces/[^/]+/)?board$")
@@ -492,29 +494,51 @@ class Master:
             person,
             await self.project_of(request),
             await self._rights(request),
+            _task_of_write(request),
         )
 
     async def _rights(self, request: MasterRequest) -> tuple[str, ...]:
         """The rights the write needs, as its person's own call would: its step (`api:<METHOD> <path>`,
-        `git:<command>`), and `approve:<column>` for a move, or a run start, that approves a stage."""
+        `git:<command>`), and `approve:<column>` for a move, a run start or a create that approves a stage. A gate
+        that can't be read now counts as one: the approvers settle it, and the write's own call checks it again."""
         step = _step(request)
         match request.action:
             case ApiAction(method, path, body) if (
-                self._gates is not None
-                and method.upper() == "POST"
-                and (named := _tasks_named(path, refuse=False))
+                self._gates is not None and method.upper() == "POST"
             ):
-                body = body if isinstance(body, dict) else {}
-                ending = path.partition("?")[0].rstrip("/").rsplit("/", 1)[-1]
-                stage = body.get("stage") or body.get("column")
-                gate: str | None = None
-                if ending == "move" and isinstance(stage, str):
-                    gate = await self._gates.gate(named[0], stage=stage)
-                elif ending == "runs" and isinstance(body.get("agent"), str):
-                    gate = await self._gates.gate(named[0], agent=body["agent"])
+                gate = await self._stage_gate(self._gates, path, body)
                 if gate is not None:
                     return (step, approve_right(gate))
         return (step,)
+
+    @staticmethod
+    async def _stage_gate(gates: StageGates, path: str, body: Any) -> str | None:
+        """The column a POST approves, read as the API reads its body (`str(...)`): a move (`stage` or `column`), a run
+        start (`agent`), a create on a project (`stage`). None when it approves none."""
+        body = body if isinstance(body, dict) else {}
+        stage = body.get("stage") or body.get("column")  # as the API's move reads it
+        agent = body.get("agent")
+        route = route_of(path)
+        created = PROJECT_TASKS.fullmatch(route)
+        named = _tasks_named(path, refuse=False)
+        ending = route.rsplit("/", 1)[-1]
+        try:
+            if created is not None and stage is not None:
+                return await gates.create_gate(int(created.group(1)), str(stage))
+            if named and ending == "move" and stage is not None:
+                return await gates.gate(named[0], stage=str(stage))
+            if named and ending == "runs" and agent is not None:
+                return await gates.gate(named[0], agent=str(agent))
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # one request's gate never fails another's list or approval
+            log.warning(
+                "The gate of a Master's write to %s can't be read: approvers settle it",
+                route,
+                exc_info=True,
+            )
+            return str(stage if stage is not None else agent)
+        return None
 
     async def _lacking(self, request: MasterRequest, by: Actor | None) -> str | None:
         """Why the approver may not run the write now, None when they may: each right it needs, checked for them as it
@@ -526,16 +550,22 @@ class Master:
             by.id,
             await self.project_of(request),
             await self._rights(request),
+            _task_of_write(request),
         )
         return (
             None if right is None else LACKS.format(who=by.name or by.id, right=right)
         )
 
     async def project_of(self, request: MasterRequest) -> int | None:
-        """The project a write is on: its git place's, the task its API path names, else none (the organisation)."""
+        """The project a write is on: its git place's, the project a create names, the task its API path names, else
+        none (the organisation)."""
         match request.action:
             case GitAction(place, _):
                 return place.project_id
+            case ApiAction(_, path, _) if (
+                created := PROJECT_TASKS.fullmatch(route_of(path))
+            ) is not None:
+                return int(created.group(1))
             case ApiAction(_, path, _) if named := _tasks_named(path, refuse=False):
                 try:
                     whole = await self._board.show(named[0])
@@ -846,6 +876,18 @@ def _step(request: MasterRequest) -> str:
         case GitAction(_, argv):
             return f"git:{argv[0] if argv else ''}"
     return request.kind.value
+
+
+def _task_of_write(request: MasterRequest) -> int | None:
+    """The task a write is on, whose own resource its rights are checked on: its git place's, else the first its API
+    path names; None for a write on no task."""
+    match request.action:
+        case GitAction(place, _):
+            return place.task_id
+        case ApiAction(_, path, _):
+            named = _tasks_named(path, refuse=False)
+            return named[0] if named else None
+    return None
 
 
 def _tasks_named(path: str, refuse: bool = True) -> tuple[int, ...]:

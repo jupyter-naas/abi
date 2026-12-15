@@ -249,11 +249,12 @@ class Refusing:
     [
         (SessionClosedError("Session s1 is failed"), True),
         (SessionClosedError("Session s1 is closed"), True),
-        (SessionNotFoundError("s1"), True),
+        # Not found is also what IAM says to a caller who may not read it: never "gone".
+        (SessionNotFoundError("s1"), False),
         (ServiceNotRunningError("not here"), False),
     ],
 )
-async def test_a_resume_of_a_session_that_is_closed_failed_or_gone_says_so(error, gone):
+async def test_a_resume_of_a_session_that_is_closed_or_failed_says_so(error, gone):
     """The service answered: this session never runs again (`SessionGone`), and a new one starts. Any other refusal
     stays a plain failure."""
     adapter = AgentSessionRuns(Refusing(error), lambda w, p: f"{w}/{p}")

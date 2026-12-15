@@ -218,6 +218,19 @@ class RoutedWaits(Protocol):
 
 
 @runtime_checkable
+class ActionRights(Protocol):
+    """Whether the call may do a work action as its person's own action would be checked: the coordinator's agent's
+    call runs as its account for its person, so IAM checks the account's narrow policy and the person's own rights. On
+    the task's own resource (`task_id`), or on a new task of the project (a create)."""
+
+    async def may(
+        self, action: str, project_id: int, task_id: int | None = None
+    ) -> bool:
+        """`action`: the work action's name (`MoveTask`, `CreateTask`, `StartRun`, `AddNote`, `LinkTasks`)."""
+        ...
+
+
+@runtime_checkable
 class TaskAgents(Protocol):
     """A task and its agents, as coordinators' operations act on them: only these acts exist, each one the task's owner
     can do. `task` gives the task's owner (`TaskView.owner_id`) and each run's session owner (`SessionView.owner`): the
