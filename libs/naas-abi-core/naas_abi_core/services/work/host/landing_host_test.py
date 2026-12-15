@@ -184,7 +184,7 @@ def world(work_store, object_storage) -> Iterator[World]:
         host = WorkHost(
             work_store,
             object_storage,
-            lease_seconds=1.0,
+            lease_seconds=10.0,  # one host: a short lease is lost on a loaded machine, and nothing here takes it over
             landing=LandingBinding(
                 forge.source_control,
                 scan=lambda workspace, runs: InMemorySecretScan({}),

@@ -377,7 +377,8 @@ def world(nats_url, work_store, object_storage) -> Iterator[World]:
         h.attach(f"builtin.{role}", people[role].id, workspace)
     people["stranger"] = h.user("stranger")
     h.attach("builtin.admin", people["stranger"].id, h.register("ws-2"))
-    host = WorkHost(work_store, object_storage, lease_seconds=1.0)
+    # One host: a short lease is lost on a loaded machine, and nothing here takes it over
+    host = WorkHost(work_store, object_storage, lease_seconds=10.0)
     service = WorkService(host)
     service.set_services(IEngine.Services(iam=iam))
     host.start()

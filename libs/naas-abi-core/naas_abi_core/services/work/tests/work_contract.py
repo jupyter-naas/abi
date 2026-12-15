@@ -62,7 +62,8 @@ def wait_for(condition, seconds: float = 20.0) -> None:
 @pytest.fixture
 def served(work_store, object_storage) -> Iterator[WorkService]:
     """A serving `WorkService` on the document adapters, without IAM."""
-    host = WorkHost(work_store, object_storage, lease_seconds=1.0)
+    # One host: a short lease is lost on a loaded machine, and nothing here takes it over
+    host = WorkHost(work_store, object_storage, lease_seconds=10.0)
     host.start()
     wait_for(lambda: host.serving)
     try:

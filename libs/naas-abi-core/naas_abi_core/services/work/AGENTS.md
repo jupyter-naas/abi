@@ -1105,6 +1105,9 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   `work_store` in another.
 - Domain tests use the in-memory adapters.
 - PR CI runs `make test-work-core` on Python 3.11 and 3.12 with a PostgreSQL 17 service.
+- A test with one work host gives it a lease of 10 s. Each renewal goes through the store's threads: on a loaded
+  runner, a 1 s lease runs out before its renewal, and the host stops serving (`WorkUnknown`). Only the tests of a
+  handover between hosts, and those of the host's own tick loop (`host/schedules_tick_test.py`), keep short leases.
 - `host/landing_host_test.py` runs the landing in the host through `WorkService`, with IAM and `source_control` over
   in-memory forges (the default one and `github`): QA opens the pull request and Done merges it, pull requests off,
   whom a landing acts for and its restart while it waits for checks, `LandTask` and `source_control:Merge` refused, a

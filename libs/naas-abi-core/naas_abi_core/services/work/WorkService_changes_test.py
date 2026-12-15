@@ -80,7 +80,7 @@ def world(work_store, object_storage) -> Iterator[World]:
         work_store,
         object_storage,
         sessions=runs,
-        lease_seconds=1.0,
+        lease_seconds=10.0,  # one host: a short lease is lost on a loaded machine, and nothing here takes it over
         heads=SourceControlBranchHeads(forges.source_control),
     )
     history = InMemoryHistory()
@@ -283,6 +283,13 @@ def test_a_task_sent_back_with_comments_opens_a_round_its_builder_is_told(
     assert [n.id for n in detail.notes if n.body == "Two fixes."] == [sent.note.id]
     assert [a for _, a, _ in world.history.records].count("send_back") == 1
 
+    def recorded() -> bool:
+        with world.h.as_(world.people["vera"]):
+            [round_] = world.work.list_rounds(task_id)
+        return round_.head is not None
+
+    # The stage engine reads the branch's head on the forge and records it on the round in the background.
+    wait_for(recorded)
     with world.h.as_(world.people["vera"]):
         [round_] = world.work.list_rounds(task_id)
     assert (round_.number, round_.source, round_.target) == (1, "review", "in_progress")

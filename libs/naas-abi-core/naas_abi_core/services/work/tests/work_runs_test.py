@@ -252,7 +252,8 @@ def world(work_store, object_storage, tmp_path) -> Iterator[World]:
         lambda w, p: holder[0]._project_container(w, p),
         {"claude": FAKE.id},
     )
-    host = WorkHost(work_store, object_storage, sessions=runs, lease_seconds=1.0)
+    # One host: a short lease is lost on a loaded machine, and nothing here takes it over
+    host = WorkHost(work_store, object_storage, sessions=runs, lease_seconds=10.0)
     work = WorkService(host, InMemoryHistory())
     holder.append(work)
     work.set_services(IEngine.Services(iam=iam))
