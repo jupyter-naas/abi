@@ -349,6 +349,11 @@ class TaskLandingResponse(_Response):
     pull_request: PullRequestResponse | None = None
     opening: bool = False
     starting: bool = False
+    lands: bool | None = Field(
+        default=None,
+        description="Whether its landing is on: its work lands in the column that lands. "
+        "Off, that column keeps its work until it is discarded. Null: the engine does not say.",
+    )
 
 
 class LandRequest(_Request):

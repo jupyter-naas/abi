@@ -176,7 +176,9 @@ def test_a_task_s_landing_and_its_pull_request_are_models():
     engine = Engine(
         get_landing=[
             pb.GetLandingResponse(
-                landing=pb.TaskLanding(task_id=7, landing=landing, pull_request=pull)
+                landing=pb.TaskLanding(
+                    task_id=7, landing=landing, pull_request=pull, lands=False
+                )
             )
         ],
         land_task=[pb.LandTaskResponse(landing=landing)],
@@ -188,6 +190,7 @@ def test_a_task_s_landing_and_its_pull_request_are_models():
     work = _work(engine)
     found = asyncio.run(work.get_landing(7))
     assert isinstance(found, TaskLanding) and isinstance(found.landing, Landing)
+    assert found.lands is False
     assert found.landing.started_at == started and found.landing.ended_at is None
     assert found.landing.pull_number == 41 and found.landing.commit is None
     assert isinstance(found.pull_request, PullRequest)
@@ -200,6 +203,7 @@ def test_a_task_s_landing_and_its_pull_request_are_models():
     assert asyncio.run(work.discard_landing(7)).task_id == 7
     again = asyncio.run(work.open_pull_request(7))
     assert again.opening and again.landing is None and again.pull_request is None
+    assert again.lands is None  # an engine that does not say
 
 
 def test_a_project_names_its_repository():

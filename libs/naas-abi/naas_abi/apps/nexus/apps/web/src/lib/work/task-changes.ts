@@ -415,6 +415,18 @@ export function sendBackInput(drafts: Drafts, key: string): SendBackInput {
   };
 }
 
+/**
+ * The drafts after the send of `sent` went through: what it sent goes. A comment added or
+ * changed, or a note changed, while the send was on its way was not sent: it stays, with no key
+ * (it is the next round's).
+ */
+export function afterSend(current: Drafts, sent: Drafts): Drafts {
+  const sentBodies = new Map(sent.comments.map((comment) => [comment.id, comment.body]));
+  const comments = current.comments.filter((comment) => sentBodies.get(comment.id) !== comment.body);
+  const body = current.body === sent.body ? '' : current.body;
+  return { body, comments, key: null };
+}
+
 /** The column a send-back moves the task to: the first whose agent builds. */
 export function buildColumn(definition: WorkflowDefinition | null | undefined): string | null {
   return definition?.columns.find((column) => column.agents.some((agent) => agent.role === 'builds'))?.id ?? null;
@@ -496,10 +508,21 @@ export function taskChangeNames(change: BoardChange, taskId: number, projectId: 
 }
 
 /**
- * The branch's head now, when it is not the head the diff shows: the pull request's head commit,
- * as the forge last answered. null when the diff is the head's, or when no head is known.
+ * The branch's head now, when it moved after the diff was read: the pull request's head commit,
+ * as the forge last answered, when it is not the diff's head and it changed after the diff read.
+ *
+ * `seen` is the pull request's head when the diff was read (null: it had none; undefined: the tab
+ * did not know it yet). The diff reads the branch live, and the pull request record only as often
+ * as the forge is read: a record that still has the head it had at the diff read is older than
+ * the diff, not newer. null when the diff is the head's, or when no newer head is known.
  */
-export function newerHead(diff: Pick<TaskDiff, 'head' | 'nothing'> | null, head: string | null | undefined): string | null {
-  if (!diff || !diff.head || diff.nothing || !head) return null;
-  return sameCommit(diff.head, head) ? null : head;
+export function newerHead(
+  diff: Pick<TaskDiff, 'head' | 'nothing'> | null,
+  head: string | null | undefined,
+  seen: string | null | undefined,
+): string | null {
+  if (!diff || !diff.head || diff.nothing || !head || seen === undefined) return null;
+  if (sameCommit(diff.head, head)) return null;
+  if (seen !== null && sameCommit(seen, head)) return null;
+  return head;
 }

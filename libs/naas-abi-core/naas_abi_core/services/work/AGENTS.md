@@ -506,7 +506,7 @@ the task's landing, as its board shows it. Who may not see them may not read the
 (`runs.LandingWait`, the domain's `_Wait`).
 
 **Operations** (`Work`, NATS, the SDK and Nexus): `get_landing` (`GetTask`: the task's `Landing` and `PullRequest`,
-and whether one is on its way), `land_task` (`LandTask`: land, retry, or with `reopen` reopen and retry),
+whether one is on its way, and `lands`: whether its landing is on), `land_task` (`LandTask`: land, retry, or with `reopen` reopen and retry),
 `discard_landing` (`LandTask`) and `open_pull_request` (`LandTask`: open or update it again, in the background). Each
 starts the work and answers at once; the records change as it goes, and each change is a `work.changed` event of
 `task_landings` or `pull_requests` (the change stream sends them to who may list the task). A project's `repository`

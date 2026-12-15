@@ -290,6 +290,7 @@ message TaskLanding {
   PullRequestInfo pull_request = 3;
   bool opening = 4;  // its pull request is being opened or updated now
   bool starting = 5;  // a landing is on its way and not recorded yet
+  optional bool lands = 6;  // its landing is on; unset: the engine does not say
 }
 
 // -- Workflows -------------------------------------------------------------------

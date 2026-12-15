@@ -17,6 +17,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { timeAgo } from '@/lib/notifications/inbox-model';
 import {
+  anyButton,
   checkWords,
   checksInOrder,
   checksSummary,
@@ -83,13 +84,15 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
     if (landing.error) return <Notice tone="error">{landing.error}</Notice>;
     return null;
   }
-  if (!hasCard(state)) return null;
+  // With no landing and no pull request yet, the card still shows for a button (Land, in the column that lands).
+  if (!hasCard(state, buttons)) return null;
 
   const pull = state.pull_request;
   const link = safeLink(pull?.url);
   const result = state.landing;
   const words = result ? landingWords(result.status) : null;
-  const any = buttons.land || buttons.retry || buttons.reopen || buttons.discard || buttons.openAgain;
+  const any = anyButton(buttons);
+  const nothingYet = !pull && !result && !state.opening && !state.starting;
 
   return (
     <section className="work-pr-card" aria-labelledby="work-pr-card-title" data-testid="work-pr-card">
@@ -105,8 +108,10 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
             ) : (
               pullTitle(pull)
             )
-          ) : (
+          ) : pull || state.opening ? (
             'Pull request'
+          ) : (
+            'Landing'
           )}
         </h3>
         {pull && pull.number !== null && (
@@ -121,6 +126,11 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
         )}
       </div>
 
+      {nothingYet && (
+        <p className="work-pr-card-line" data-testid="work-landing-none">
+          It has not landed yet, and has no pull request.
+        </p>
+      )}
       {pull && pull.number === null && pull.reason && (
         <p className={pull.failed ? 'work-pr-card-error' : 'work-pr-card-line'} data-testid="work-pr-reason">
           {pull.failed ? `It did not open: ${pull.reason}` : pull.reason}
@@ -154,11 +164,12 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
       )}
       {pull && pull.checks.length > 0 && (
         <ul className="work-pr-checks" aria-label="Checks">
-          {checksInOrder(pull.checks).map((check) => {
+          {checksInOrder(pull.checks).map((check, index) => {
             const words = checkWords(check.state);
             const checkLink = safeLink(check.link);
             return (
-              <li key={`${check.name}:${check.state}`} data-testid="work-pr-check">
+              // Two checks can share a name and a state (two workflows, a matrix): the place keeps each key apart.
+              <li key={`${index}:${check.name}:${check.state}`} data-testid="work-pr-check">
                 <Badge variant={BADGE[words.tone]}>{words.label}</Badge>
                 {checkLink ? (
                   <a href={checkLink} target="_blank" rel="noopener noreferrer">

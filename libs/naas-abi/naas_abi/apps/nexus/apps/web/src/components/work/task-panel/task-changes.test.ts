@@ -22,11 +22,14 @@ vi.mock('@/lib/work/changes', async (importOriginal) => {
 });
 
 import { useAuthStore, type User } from '@/stores/auth';
+import { currentToasts, dismissToast } from '@/components/ui/toast';
+import { followChanges } from '@/lib/work/changes';
 import { WorkShortcutsProvider } from '@/components/work/work-shortcuts';
 import { WorkspaceWorkProvider } from '@/components/work/workspace-work';
 import { WorkApiError, type WorkApi } from '@/lib/work/api';
 import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
 import { draftsKey } from '@/lib/work/task-changes';
+import { CHANGES_READ_DELAY_MS } from './use-changes';
 import type { Project, Round, Task, TaskDetail, TaskDiff, TaskLandingState, WorkflowDefinition } from '@/lib/work/types';
 import { FAKE_DEFINITION, fakeAgent, fakeDetail, fakeNote, fakeTask, fakeWorkflow } from '@/lib/work/testing';
 import { TaskPanel } from './task-panel';
@@ -152,7 +155,34 @@ afterEach(async () => {
   mounted = null;
   document.body.innerHTML = '';
   window.localStorage.clear();
+  for (const item of currentToasts()) dismissToast(item.id);
 });
+
+/** The change stream sends a change of the task's pull request; the tab reads its landing again. */
+async function pullRequestChanged() {
+  const calls = vi.mocked(followChanges).mock.calls;
+  const { onChange } = calls[calls.length - 1][0];
+  await act(async () => {
+    onChange({ workspace: 'ws', project: 1, documents: [{ collection: 'pull_requests', id: '7' }] });
+    await new Promise((resolve) => setTimeout(resolve, CHANGES_READ_DELAY_MS + 50));
+  });
+  for (let i = 0; i < 3; i += 1) await mounted!.flush();
+}
+
+/** A promise the test resolves when it wants. */
+function later<T>() {
+  let resolve: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function tab(name: string): HTMLElement {
+  const found = Array.from(document.querySelectorAll('[role="tab"]')).find((t) => t.textContent === name);
+  if (!found) throw new Error(`no tab ${name}`);
+  return found as HTMLElement;
+}
 
 function task(extra: Partial<Task> = {}): Task {
   return fakeTask(7, { title: 'Ship it', stage: 'qa', allowed: REVIEWER, ...extra });
@@ -332,7 +362,8 @@ describe('TaskPanel: the Changes tab', () => {
     });
     await mounted!.select($('work-changes-since'), '1');
     for (let i = 0; i < 3; i += 1) await mounted!.flush();
-    expect($('work-round-gone')?.textContent).toContain('round 1');
+    expect($('work-round-gone')?.textContent).toContain('Round 1');
+    expect($('work-round-gone')?.textContent).toContain('The branch no longer holds that head.');
     expect(api.changes).toHaveBeenLastCalledWith(7, null, expect.anything());
     expect(($('work-changes-since') as HTMLSelectElement).value).toBe('');
   });
@@ -413,15 +444,168 @@ describe('TaskPanel: the Changes tab', () => {
   });
 
   it('says when the branch moved since the diff was read, and reads it again on demand', async () => {
+    const { api, state } = fakeApi(fakeDetail(task()));
+    await render(api);
+    expect($('work-changes-moved')).toBeNull();
+    // The forge is read again: the pull request's head is now E.
     const moved = landing();
     moved.pull_request = { ...moved.pull_request!, head_commit: 'e'.repeat(40) };
-    const { api } = fakeApi(fakeDetail(task()), { landing: moved });
-    await render(api);
+    state.landing = moved;
+    await pullRequestChanged();
     expect($('work-changes-moved')?.textContent).toContain('eeeeeee');
+    expect($('work-pr-head')?.textContent).toBe('eeeeeee');
     expect(api.changes).toHaveBeenCalledTimes(1);
+    state.diff = diff({ head: 'e'.repeat(40) });
     await mounted!.click($('work-changes-reload'));
-    await mounted!.flush();
+    for (let i = 0; i < 3; i += 1) await mounted!.flush();
     expect(api.changes).toHaveBeenCalledTimes(2);
+    expect($('work-changes-moved')).toBeNull();
+  });
+
+  it('does not say the branch moved when the pull request record is older than the diff', async () => {
+    // The builder pushed E: the diff reads the branch live; the pull request has HEAD until the forge is read again.
+    const { api, state } = fakeApi(fakeDetail(task()), { diff: diff({ head: 'e'.repeat(40) }) });
+    await render(api);
+    expect($('work-changes-head')?.textContent).toBe('eeeeeee');
+    expect($('work-pr-head')?.textContent).toBe(HEAD.slice(0, 7));
+    expect($('work-changes-moved')).toBeNull();
+    // A read of the record that still has HEAD says nothing new.
+    await pullRequestChanged();
+    expect($('work-changes-moved')).toBeNull();
+    // A read again of the diff does not make a notice either.
+    await mounted!.click($('work-changes-reload'));
+    for (let i = 0; i < 3; i += 1) await mounted!.flush();
+    expect($('work-changes-moved')).toBeNull();
+    // The forge read again: E. Still the diff's head: nothing to say.
+    const read = landing();
+    read.pull_request = { ...read.pull_request!, head_commit: 'e'.repeat(40) };
+    state.landing = read;
+    await pullRequestChanged();
+    expect($('work-changes-moved')).toBeNull();
+  });
+
+  it('keeps what was written while the send was on its way', async () => {
+    const { api, state } = fakeApi(fakeDetail(task()));
+    const answer = later<{ note: ReturnType<typeof fakeNote>; task: Task; repeated: boolean }>();
+    api.sendBack.mockImplementationOnce(() => answer.promise);
+    await render(api);
+    await mounted!.click(lineButton('new', 2));
+    await mounted!.type($('work-comment-draft'), 'Sent with the round.');
+    await mounted!.click($('work-comment-add'));
+    await mounted!.type($('work-review-body'), 'Round one.');
+    await mounted!.click($('work-send-back'));
+    // On its way: one more comment, and more text in the note.
+    await mounted!.click(lineButton('new', 3));
+    await mounted!.type($('work-comment-draft'), 'Written during the send.');
+    await mounted!.click($('work-comment-add'));
+    await mounted!.type($('work-review-body'), 'Round one. And one more thing.');
+    state.rounds = [round(1, { by_you: true })];
+    answer.resolve({ note: fakeNote(9), task: { ...state.detail.task, stage: 'review', allowed: null }, repeated: false });
+    for (let i = 0; i < 3; i += 1) await mounted!.flush();
+
+    const [, input] = api.sendBack.mock.calls[0] as unknown as [number, { body: string; comments: { body: string }[] }];
+    expect(input.body).toBe('Round one.');
+    expect(input.comments.map((c) => c.body)).toEqual(['Sent with the round.']);
+    expect($$('work-review-draft').map((li) => li.textContent)).toEqual([expect.stringContaining('Written during the send.')]);
+    expect(($('work-review-body') as HTMLTextAreaElement).value).toBe('Round one. And one more thing.');
+    const kept = window.localStorage.getItem(draftsKey('ws', 7)) ?? '';
+    expect(kept).toContain('Written during the send.');
+    expect(kept).toContain('And one more thing.');
+    expect(kept).not.toContain('Sent with the round.');
+  });
+
+  it('says when the round was sent already, and does not say the task moved', async () => {
+    const { api, state } = fakeApi(fakeDetail(task()));
+    api.sendBack.mockImplementationOnce(async () => ({
+      note: fakeNote(9),
+      task: { ...state.detail.task, stage: 'qa', allowed: null },
+      repeated: true,
+    }));
+    await render(api);
+    await mounted!.type($('work-review-body'), 'Again.');
+    await mounted!.click($('work-send-back'));
+    for (let i = 0; i < 3; i += 1) await mounted!.flush();
+    const titles = currentToasts().map((t) => t.title);
+    expect(titles).toContain('This round was sent already');
+    expect(titles.some((t) => t.startsWith('Sent back to'))).toBe(false);
+  });
+
+  it('shows Land in the column that lands before anything started: no landing, no pull request', async () => {
+    const { api } = fakeApi(fakeDetail(task({ stage: 'done' })), {
+      landing: { task_id: 7, landing: null, pull_request: null, opening: false, starting: false, lands: true },
+    });
+    await render(api);
+    expect($('work-pr-card')).not.toBeNull();
+    expect($('work-landing-none')?.textContent).toContain('has not landed yet');
+    await mounted!.click($('work-land'));
+    expect(api.land).toHaveBeenCalledWith(7);
+  });
+
+  it('shows Discard, not Land, when the answer says its landing is off, with no history line', async () => {
+    const { api } = fakeApi(fakeDetail(task({ stage: 'done' })), {
+      landing: { task_id: 7, landing: null, pull_request: null, opening: false, starting: false, lands: false },
+    });
+    await render(api);
+    expect($('work-land')).toBeNull();
+    expect($('work-land-discard')).not.toBeNull();
+  });
+
+  it('keeps a half-written note and a half-written line comment through a change of tab', async () => {
+    const { api } = fakeApi(fakeDetail(task()));
+    await render(api);
+    // A line comment, not added yet.
+    await mounted!.click(lineButton('new', 2));
+    await mounted!.type($('work-comment-draft'), 'Half a thought');
+    await mounted!.click(tab('Task'));
+    expect(($('work-tab-changes') as HTMLElement).hidden).toBe(true);
+    await mounted!.type($('work-note-draft'), 'A note in progress');
+    await mounted!.click(tab('Changes'));
+    expect(($('work-comment-draft') as HTMLTextAreaElement).value).toBe('Half a thought');
+    await mounted!.click(tab('Task'));
+    expect(($('work-note-draft') as HTMLTextAreaElement).value).toBe('A note in progress');
+    // The diff was read once: going back to a tab does not read it again.
+    expect(api.changes).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the Task tab for the e key, in edit mode', async () => {
+    const { api } = fakeApi(fakeDetail(task({ allowed: [...REVIEWER, 'UpdateTask'] })));
+    await render(api);
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true }));
+    });
+    await mounted!.flush();
+    expect(tab('Task').getAttribute('aria-selected')).toBe('true');
+    expect(($('work-tab-task') as HTMLElement).hidden).toBe(false);
+  });
+
+  it('keeps two checks of the same name and state apart', async () => {
+    const two = landing();
+    two.pull_request = {
+      ...two.pull_request!,
+      checks: [
+        { name: 'build', state: 'passing', link: 'https://ci.example.test/a' },
+        { name: 'build', state: 'passing', link: 'https://ci.example.test/b' },
+      ],
+    };
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { api } = fakeApi(fakeDetail(task()), { landing: two });
+    await render(api);
+    expect($$('work-pr-check')).toHaveLength(2);
+    expect(errors.mock.calls.some((call) => String(call[0]).includes('same key'))).toBe(false);
+    errors.mockRestore();
+  });
+
+  it("says the API's own reason for another refusal of a round", async () => {
+    const { api } = fakeApi(fakeDetail(task()), { rounds: [round(1), round(2)] });
+    await render(api);
+    api.changes.mockImplementationOnce(async () => {
+      throw new WorkApiError('invalid', 422, "Round 2 of task #7 has no head: the branch wasn't read when it was sent back.");
+    });
+    await mounted!.select($('work-changes-since'), '2');
+    for (let i = 0; i < 3; i += 1) await mounted!.flush();
+    const text = $('work-round-gone')?.textContent ?? '';
+    expect(text).toContain('has no head');
+    expect(text).not.toContain('rebased');
   });
 
   it('shows a 403 on the diff as a refusal, not a broken tab', async () => {

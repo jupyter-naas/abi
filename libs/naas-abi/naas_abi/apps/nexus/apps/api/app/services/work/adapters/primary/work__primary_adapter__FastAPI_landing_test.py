@@ -133,6 +133,7 @@ def test_qa_opens_the_pull_request_and_done_merges_it(world):
 
     record = wait_for(pull_request, what="the pull request")
     assert (record["state"], record["repository"]) == ("open", REPOSITORY)
+    assert vera.get(f"/tasks/{task}/landing").json()["lands"] is True
     [proposal] = landed.forge.proposals(REPOSITORY)
     assert proposal.number == record["number"]
 

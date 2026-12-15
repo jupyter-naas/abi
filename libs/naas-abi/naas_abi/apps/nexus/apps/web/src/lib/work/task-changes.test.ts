@@ -4,6 +4,7 @@ import {
   MAX_COMMENT_LINES,
   NO_DRAFTS,
   addDraft,
+  afterSend,
   anchorLabel,
   anchorOf,
   canSendBack,
@@ -270,6 +271,24 @@ describe('drafts', () => {
     expect(() => writeDrafts(refusing, 'k', setDraftBody(NO_DRAFTS, 'x'))).not.toThrow();
   });
 
+  it('after a send, keeps only what was written while it was on its way', () => {
+    let sent = addDraft(NO_DRAFTS, anchor, HEAD, 'Sent one', 'd1');
+    sent = { ...setDraftBody(sent, 'The note'), key: 'k1' };
+    expect(afterSend(sent, sent)).toEqual(NO_DRAFTS);
+    // During the send: a new comment, and a change of a sent comment.
+    let during = addDraft(sent, { ...anchor, line: 3, end_line: 3, text: 'three' }, HEAD, 'Written later', 'd2');
+    during = editDraft(during, 'd1', 'Sent one, changed');
+    const after = afterSend(during, sent);
+    expect(after.comments.map((c) => [c.id, c.body])).toEqual([
+      ['d1', 'Sent one, changed'],
+      ['d2', 'Written later'],
+    ]);
+    expect(after.body).toBe('');
+    expect(after.key).toBeNull();
+    // A note changed during the send stays.
+    expect(afterSend(setDraftBody(sent, 'The note, and more'), sent).body).toBe('The note, and more');
+  });
+
   it('sends the note and the comments in the diff order, each with its end line, and the key', () => {
     let drafts = addDraft(NO_DRAFTS, { ...anchor, path: 'src/b.py', line: 1, end_line: 1, text: 'x' }, HEAD, 'B', 'd1');
     drafts = addDraft(drafts, { ...anchor, side: 'old', line: 2, end_line: 2, text: 'two' }, HEAD, 'old one', 'd2');
@@ -385,12 +404,24 @@ describe('live', () => {
 
   it('says when the branch moved since the diff was read', () => {
     const diff = { head: HEAD, nothing: null };
-    expect(newerHead(diff, HEAD)).toBeNull();
-    expect(newerHead(diff, HEAD.slice(0, 7))).toBeNull();
-    expect(newerHead(diff, 'b'.repeat(40))).toBe('b'.repeat(40));
-    expect(newerHead(diff, null)).toBeNull();
-    expect(newerHead({ head: HEAD, nothing: 'landed' }, 'b'.repeat(40))).toBeNull();
-    expect(newerHead(null, HEAD)).toBeNull();
+    const B = 'b'.repeat(40);
+    expect(newerHead(diff, HEAD, HEAD)).toBeNull();
+    expect(newerHead(diff, HEAD.slice(0, 7), null)).toBeNull();
+    // The pull request changed to B after the diff read (it had HEAD, or none).
+    expect(newerHead(diff, B, HEAD)).toBe(B);
+    expect(newerHead(diff, B, null)).toBe(B);
+    expect(newerHead(diff, null, HEAD)).toBeNull();
+    expect(newerHead({ head: HEAD, nothing: 'landed' }, B, HEAD)).toBeNull();
+    expect(newerHead(null, HEAD, null)).toBeNull();
+  });
+
+  it('says nothing when the pull request record is older than the diff', () => {
+    const diff = { head: 'b'.repeat(40), nothing: null };
+    // The builder pushed B: the diff shows it; the pull request still has A until the forge is read again.
+    expect(newerHead(diff, HEAD, HEAD)).toBeNull();
+    expect(newerHead(diff, HEAD, HEAD.slice(0, 7))).toBeNull();
+    // Not known at the diff read: no notice until it is.
+    expect(newerHead(diff, HEAD, undefined)).toBeNull();
   });
 
   it('compares commits by their full or short form', () => {

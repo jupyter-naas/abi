@@ -480,13 +480,15 @@ class PullRequest:
 @dataclass(frozen=True)
 class TaskLanding:
     """A task's landing and its pull request, each None when it has none. `opening`: its pull request is being opened
-    or updated now; `starting`: a landing is on its way and not recorded yet."""
+    or updated now; `starting`: a landing is on its way and not recorded yet. `lands`: whether its landing is on (its
+    work lands in the column that lands); None from an engine that does not say."""
 
     task_id: int
     landing: Landing | None = None
     pull_request: PullRequest | None = None
     opening: bool = False
     starting: bool = False
+    lands: bool | None = None
 
 
 # Workflows

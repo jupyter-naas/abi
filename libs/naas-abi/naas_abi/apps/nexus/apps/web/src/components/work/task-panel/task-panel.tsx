@@ -11,10 +11,13 @@
  *
  * Two tabs: Task (the description, runs, notes, files, links, history) and Changes (the task's
  * diff, its line comments and review rounds, and its pull request and landing: `TaskChanges`).
- * The tab stays when another task opens.
+ * The tab stays when another task opens. A tab, once opened, stays mounted (hidden when the other
+ * shows): a note or a line comment half written in it stays through a change of tab. Changes is
+ * read only when it first opens.
  *
- * Keys (`over` the board's while it is open): `e` edit the description, `m` Move to…, `[` and
- * `]` the previous and next task of the board's order, Esc back to the board.
+ * Keys (`over` the board's while it is open): `e` edit the description (on the Task tab, which it
+ * opens), `m` Move to…, `[` and `]` the previous and next task of the board's order, Esc back to
+ * the board.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FileQuestion } from 'lucide-react';
@@ -95,6 +98,12 @@ export function TaskPanel({
   const [refusal, setRefusal] = useState<string | null>(null);
   const [moveOpen, setMoveOpen] = useState(false);
   const [tab, setTab] = useState<TaskPanelTab>(initialTab);
+  // The tabs opened once: each stays mounted from then on.
+  const [opened, setOpened] = useState<ReadonlySet<TaskPanelTab>>(() => new Set([initialTab]));
+  const show = useCallback((next: TaskPanelTab) => {
+    setTab(next);
+    setOpened((was) => (was.has(next) ? was : new Set([...was, next])));
+  }, []);
 
   // The workspace's tasks, for subtasks and "comes after": the board's, else read once on demand.
   const [lookup, setLookup] = useState<TaskMap | null>(null);
@@ -206,7 +215,17 @@ export function TaskPanel({
   useShortcuts(
     [
       ...(canEdit
-        ? [{ keys: ['e'], label: 'Edit the description', group: 'Task', run: () => description.editing || description.start() }]
+        ? [
+            {
+              keys: ['e'],
+              label: 'Edit the description',
+              group: 'Task',
+              run: () => {
+                show('task');
+                if (!description.editing) description.start();
+              },
+            },
+          ]
         : []),
       ...(canMove ? [{ keys: ['m'], label: 'Move to…', group: 'Task', run: () => setMoveOpen(true) }] : []),
       { keys: ['['], label: 'Previous task', group: 'Task', run: () => steps.previous !== null && onOpen(steps.previous) },
@@ -267,23 +286,21 @@ export function TaskPanel({
         className="work-panel-tabs"
         label="Task panel"
         value={tab}
-        onChange={setTab}
+        onChange={show}
         items={[
           { id: 'task', label: 'Task' },
           { id: 'changes', label: 'Changes' },
         ]}
       />
-      <div className="work-panel-body" role="tabpanel" aria-label={tab === 'task' ? 'Task' : 'Changes'}>
+      <div className="work-panel-body">
         {error && <Notice tone="error">{error.text}</Notice>}
         {refusal && (
           <Notice tone="error" className="work-panel-notice">
             {refusal}
           </Notice>
         )}
-        {tab === 'changes' ? (
-          <TaskChanges key={task.id} panel={panel} />
-        ) : (
-          <>
+        {(opened.has('task') || tab === 'task') && (
+          <div className="work-panel-tab" role="tabpanel" aria-label="Task" hidden={tab !== 'task'} data-testid="work-tab-task">
             <TaskDescription panel={panel} edit={description} />
             <TaskRuns panel={panel} sessionsApi={sessions} />
             <TaskNotes panel={panel} />
@@ -291,7 +308,12 @@ export function TaskPanel({
             <TaskComesAfter panel={panel} definitionOf={definitionOf} />
             <TaskSubtasks panel={panel} definitionOf={definitionOf} />
             <TaskHistory panel={panel} />
-          </>
+          </div>
+        )}
+        {(opened.has('changes') || tab === 'changes') && (
+          <div className="work-panel-tab" role="tabpanel" aria-label="Changes" hidden={tab !== 'changes'} data-testid="work-tab-changes">
+            <TaskChanges key={task.id} panel={panel} />
+          </div>
         )}
       </div>
     </>,

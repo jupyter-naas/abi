@@ -113,15 +113,21 @@ export function useRounds(api: WorkApi, taskId: number, projectId: number): Read
 
 /**
  * The diff, all of it or since round `since`. A 422 for a round (its head is no longer on the
- * branch: it was rebased or made again) calls `onRoundGone`: the tab shows the whole diff then.
+ * branch: it was rebased or made again; or the round has no head, or is not there) calls
+ * `onRoundGone` with the API's reason: the tab says it, and shows the whole diff.
  */
-export function useDiff(api: WorkApi, taskId: number, since: number | null, onRoundGone: (since: number) => void): Read<TaskDiff> {
+export function useDiff(
+  api: WorkApi,
+  taskId: number,
+  since: number | null,
+  onRoundGone: (since: number, reason: string) => void,
+): Read<TaskDiff> {
   const load = useCallback((signal: AbortSignal) => api.changes(taskId, since, signal), [api, taskId, since]);
   const gone = useRef(onRoundGone);
   gone.current = onRoundGone;
   return useRead(load, (error) => {
     if (since !== null && isWorkError(error, 'invalid')) {
-      gone.current(since);
+      gone.current(since, errorMessage(error));
       return true;
     }
     return false;

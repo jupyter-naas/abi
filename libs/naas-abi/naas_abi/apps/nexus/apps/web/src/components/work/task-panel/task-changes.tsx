@@ -10,7 +10,7 @@
  * column. A send that may have reached the API keeps its idempotency key, so sending the same
  * drafts again writes one note only.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GitCompare, RefreshCw, Send, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/input';
@@ -21,6 +21,7 @@ import { timeAgo } from '@/lib/notifications/inbox-model';
 import { authorLabel, columnLabel } from '@/lib/work/task-panel';
 import {
   addDraft,
+  afterSend,
   anchorLabel,
   anchorOf,
   buildColumn,
@@ -46,7 +47,7 @@ import {
   type LinePoint,
   type LineSelection,
 } from '@/lib/work/task-changes';
-import type { LineComment } from '@/lib/work/types';
+import type { LineComment, TaskDiff } from '@/lib/work/types';
 import { DiffFile, fileElementId } from './diff-file';
 import { Markdown } from './markdown';
 import type { PanelState } from './panel-state';
@@ -56,15 +57,15 @@ import { newId, useDiff, useDrafts, useLanding, useRounds } from './use-changes'
 export function TaskChanges({ panel }: { panel: PanelState }) {
   const { api, task, definition, allowed, workspaceId } = panel;
   const [since, setSince] = useState<number | null>(null);
-  const [roundGone, setRoundGone] = useState<number | null>(null);
+  const [roundGone, setRoundGone] = useState<{ round: number; reason: string } | null>(null);
   const [selection, setSelection] = useState<LineSelection | null>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
 
   const landing = useLanding(api, task.id, task.project_id);
   const rounds = useRounds(api, task.id, task.project_id);
-  const onRoundGone = useCallback((gone: number) => {
-    setRoundGone(gone);
+  const onRoundGone = useCallback((gone: number, reason: string) => {
+    setRoundGone({ round: gone, reason });
     setSince(null);
   }, []);
   const diff = useDiff(api, task.id, since, onRoundGone);
@@ -86,7 +87,21 @@ export function TaskChanges({ panel }: { panel: PanelState }) {
   );
   const earlier = useMemo(() => roundComments(roundList), [roundList]);
   const canComment = canSendBack(allowed, definition, task.stage) && Boolean(head);
-  const moved = newerHead(shown, landing.value?.pull_request?.head_commit);
+
+  // The pull request's head when the diff was read: only a head it changes to after that read
+  // says that the branch moved (its record is read from the forge less often than the diff).
+  const pullHead = landing.value ? (landing.value.pull_request?.head_commit ?? null) : undefined;
+  const latestPullHead = useRef(pullHead);
+  latestPullHead.current = pullHead;
+  const [seen, setSeen] = useState<{ diff: TaskDiff; head: string | null | undefined } | null>(null);
+  useEffect(() => {
+    if (shown) setSeen({ diff: shown, head: latestPullHead.current });
+  }, [shown]);
+  useEffect(() => {
+    // The diff came before the first read of the pull request: that first read is the head at the diff read.
+    if (pullHead !== undefined) setSeen((kept) => (kept && kept.head === undefined ? { ...kept, head: pullHead } : kept));
+  }, [pullHead]);
+  const moved = newerHead(shown, pullHead, seen && seen.diff === shown ? seen.head : undefined);
 
   // A new diff (another round, a read again) drops a selection it may not hold.
   useEffect(() => setSelection(null), [shown]);
@@ -120,9 +135,14 @@ export function TaskChanges({ panel }: { panel: PanelState }) {
     setSendError(null);
     try {
       const sent = await api.sendBack(task.id, sendBackInput(keyed, key));
-      clear();
+      // Only what was sent goes: a comment or note written while it was on its way stays.
+      update((current) => afterSend(current, keyed));
       setSelection(null);
-      toast({ tone: 'success', title: `Sent back to ${columnLabel(definition, sent.task.stage)}` });
+      if (sent.repeated) {
+        toast({ tone: 'info', title: 'This round was sent already', detail: 'The task did not move again.' });
+      } else {
+        toast({ tone: 'success', title: `Sent back to ${columnLabel(definition, sent.task.stage)}` });
+      }
       rounds.reload();
       landing.reload();
       panel.done();
@@ -184,7 +204,7 @@ export function TaskChanges({ panel }: { panel: PanelState }) {
         {roundGone !== null && (
           <Notice tone="warning">
             <span data-testid="work-round-gone">
-              The branch no longer holds the head of round {roundGone} (it was rebased or made again): all the changes show.
+              Round {roundGone.round} cannot show: {roundGone.reason} All the changes show.
             </span>
           </Notice>
         )}

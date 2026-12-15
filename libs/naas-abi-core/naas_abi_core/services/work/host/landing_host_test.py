@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from naas_abi_proto.work.v1 import work_pb2 as pb
 
 from naas_abi_core.engine.call_context import (
     as_service_account,
@@ -27,6 +28,7 @@ from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness, statement
 from naas_abi_core.services.source_control.iam_catalog import CATALOG as SC_CATALOG
 from naas_abi_core.services.source_control.SourceControlService import repo_key
+from naas_abi_core.services.work.adapters.work_codec import from_pb, to_pb
 from naas_abi_core.services.work.host.composition import LandingBinding
 from naas_abi_core.services.work.host.history import InMemoryHistory
 from naas_abi_core.services.work.host.host import WorkHost
@@ -58,12 +60,26 @@ from naas_abi_core.services.work.WorkPorts import (
     NewProject,
     NewTask,
     ProjectChanges,
+    TaskLanding,
     WorkInvalid,
+    WorkUnavailable,
 )
 from naas_abi_core.services.work.WorkService import WorkService
 
 WS = "ws-1"
 T0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+
+
+def served(call, seconds: float = 10.0):
+    """`call`, again while the host does not serve the workspace yet (a busy machine)."""
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            return call()
+        except WorkUnavailable:
+            if time.monotonic() > end:
+                raise
+            time.sleep(0.05)
 
 
 def wait_for(condition, seconds: float = 20.0) -> None:
@@ -271,6 +287,28 @@ def test_a_landing_acts_for_the_person_who_moved_the_task(world):
         WS, lambda work: work.landing.landing(task.id)
     )  # the domain record keeps whom it acts for
     assert stored.acting_for == admin.id
+
+
+def test_the_landing_says_whether_it_is_on_with_or_without_a_history_line(world):
+    """`lands` is the task's own field: a change of it with no actor (a coordinator's) writes no history line, and
+    the answer still says it. Through NATS, an unset `lands` (an older engine) stays None."""
+    repository = "acme/web"
+    project = project_on(world, repository)
+    task = world.built_task(project, repository, stage="qa")
+    assert served(lambda: world.landing(task.id)).lands is True
+    served(
+        lambda: world.work._in(
+            WS, lambda work: work.board.choose_landing(task.id, False)
+        )
+    )
+    assert served(lambda: world.landing(task.id)).lands is False
+    with world.h.as_(world.people["admin"]):
+        detail = served(lambda: world.work.get_task(task.id))
+    assert "landing_off" not in [event.kind for event in detail.history]
+
+    for lands in (False, None):
+        sent = to_pb(TaskLanding(task.id, lands=lands), pb.TaskLanding)
+        assert from_pb(sent).lands is lands
 
 
 def test_a_member_lands_nothing_without_land_task(world):

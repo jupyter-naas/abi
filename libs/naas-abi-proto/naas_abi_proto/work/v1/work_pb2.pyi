@@ -427,18 +427,20 @@ class PullRequestInfo(_message.Message):
     def __init__(self, task_id: _Optional[int] = ..., number: _Optional[int] = ..., url: _Optional[str] = ..., state: _Optional[str] = ..., repository: _Optional[str] = ..., head: _Optional[str] = ..., base: _Optional[str] = ..., head_commit: _Optional[str] = ..., mergeable: bool = ..., checks: _Optional[_Iterable[_Union[PullRequestCheck, _Mapping]]] = ..., reason: _Optional[str] = ..., failed: bool = ..., read_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., held_reason: _Optional[str] = ..., version: _Optional[int] = ...) -> None: ...
 
 class TaskLanding(_message.Message):
-    __slots__ = ("task_id", "landing", "pull_request", "opening", "starting")
+    __slots__ = ("task_id", "landing", "pull_request", "opening", "starting", "lands")
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     LANDING_FIELD_NUMBER: _ClassVar[int]
     PULL_REQUEST_FIELD_NUMBER: _ClassVar[int]
     OPENING_FIELD_NUMBER: _ClassVar[int]
     STARTING_FIELD_NUMBER: _ClassVar[int]
+    LANDS_FIELD_NUMBER: _ClassVar[int]
     task_id: int
     landing: Landing
     pull_request: PullRequestInfo
     opening: bool
     starting: bool
-    def __init__(self, task_id: _Optional[int] = ..., landing: _Optional[_Union[Landing, _Mapping]] = ..., pull_request: _Optional[_Union[PullRequestInfo, _Mapping]] = ..., opening: bool = ..., starting: bool = ...) -> None: ...
+    lands: bool
+    def __init__(self, task_id: _Optional[int] = ..., landing: _Optional[_Union[Landing, _Mapping]] = ..., pull_request: _Optional[_Union[PullRequestInfo, _Mapping]] = ..., opening: bool = ..., starting: bool = ..., lands: bool = ...) -> None: ...
 
 class BoardWorkflow(_message.Message):
     __slots__ = ("id", "workspace_id", "name", "default", "definition", "owner_id", "version")

@@ -114,6 +114,16 @@ describe('landingButtons', () => {
     expect(buttons('done', state({ landing: landing('failed') }), { history: off })).toEqual({ ...NO_BUTTONS, discard: true });
   });
 
+  it("reads the answer's lands first: a change with no history line still counts", () => {
+    // A coordinator turned it off: no "landing off" line.
+    expect(buttons('done', state({ lands: false }))).toEqual({ ...NO_BUTTONS, discard: true });
+    expect(buttons('done', state({ lands: false, landing: landing('failed') }))).toEqual({ ...NO_BUTTONS, discard: true });
+    // On again, with no "landing on" line: the kept work lands.
+    expect(buttons('done', state({ lands: true, landing: landing('not_landed') }))).toEqual({ ...NO_BUTTONS, land: true });
+    const off = [{ kind: 'landing_off', at: '2026-12-01T10:00:00Z' }];
+    expect(buttons('done', state({ lands: true }), { history: off })).toEqual({ ...NO_BUTTONS, land: true });
+  });
+
   it('shows Land for work kept while its landing was off, once it is on again', () => {
     const history = [
       { kind: 'landing_off', at: '2026-12-01T10:00:00Z' },
@@ -147,20 +157,25 @@ describe('landingButtons', () => {
 });
 
 describe('landingIsOn', () => {
-  it('reads the newest landing on or off of the history; of two at the same time, the later', () => {
-    expect(landingIsOn([], null)).toBe(true);
-    expect(landingIsOn([], landing('not_landed'))).toBe(false);
-    expect(landingIsOn([{ kind: 'landing_off', at: '2026-12-01T10:00:00Z' }], null)).toBe(false);
+  it("takes the answer's lands when it says", () => {
+    const off = [{ kind: 'landing_off', at: '2026-12-01T10:00:00Z' }];
+    expect(landingIsOn(state({ lands: true }), off)).toBe(true);
+    expect(landingIsOn(state({ lands: false }), [])).toBe(false);
+    expect(landingIsOn(state({ lands: true, landing: landing('not_landed') }), [])).toBe(true);
+  });
+
+  it('with an older API that does not say: the newest landing on or off of the history; of two at the same time, the later', () => {
+    expect(landingIsOn(state(), [])).toBe(true);
+    expect(landingIsOn(state({ lands: null }), [])).toBe(true);
+    expect(landingIsOn(state({ landing: landing('not_landed') }), [])).toBe(false);
+    expect(landingIsOn(state(), [{ kind: 'landing_off', at: '2026-12-01T10:00:00Z' }])).toBe(false);
     expect(
-      landingIsOn(
-        [
-          { kind: 'landing_on', at: '2026-12-01T10:00:00Z' },
-          { kind: 'landing_off', at: '2026-12-01T10:00:00Z' },
-        ],
-        null,
-      ),
+      landingIsOn(state(), [
+        { kind: 'landing_on', at: '2026-12-01T10:00:00Z' },
+        { kind: 'landing_off', at: '2026-12-01T10:00:00Z' },
+      ]),
     ).toBe(false);
-    expect(landingIsOn([{ kind: 'moved', at: '2026-12-01T10:00:00Z' }], landing('failed'))).toBe(true);
+    expect(landingIsOn(state({ landing: landing('failed') }), [{ kind: 'moved', at: '2026-12-01T10:00:00Z' }])).toBe(true);
   });
 });
 
@@ -196,10 +211,13 @@ describe('the words of the card', () => {
     expect(safeLink(null)).toBeNull();
   });
 
-  it('shows a card only with a landing or a pull request, or one under way', () => {
+  it('shows a card only with a landing or a pull request, or one under way, or a button', () => {
     expect(hasCard(null)).toBe(false);
     expect(hasCard(state())).toBe(false);
     expect(hasCard(state({ opening: true }))).toBe(true);
     expect(hasCard(state({ pull_request: pull() }))).toBe(true);
+    // Done, nothing started yet: Land shows, so the card does.
+    expect(hasCard(state(), buttons('done', state()))).toBe(true);
+    expect(hasCard(state(), buttons('qa', state()))).toBe(false);
   });
 });

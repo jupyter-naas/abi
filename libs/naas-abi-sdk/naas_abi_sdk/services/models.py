@@ -721,6 +721,7 @@ class TaskLanding:
     pull_request: PullRequest | None = None
     opening: bool = False
     starting: bool = False
+    lands: bool | None = None
 
 
 @dataclass

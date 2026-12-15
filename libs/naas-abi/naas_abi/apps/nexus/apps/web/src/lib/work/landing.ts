@@ -84,11 +84,17 @@ export function safeLink(url: string | null | undefined): string | null {
 }
 
 /**
- * Whether the task's landing is on: the newest "landing on" or "landing off" of its history
- * says; without one, a landing kept for its owner (`not_landed`) says it is off (a task made
- * with its landing off); else it is on.
+ * Whether the task's landing is on: the landing answer's `lands` says. Only an older API that
+ * does not say falls back to the history: the newest "landing on" or "landing off" says;
+ * without one, a landing kept for its owner (`not_landed`) says it is off; else it is on. (A
+ * change of `lands` with no person, as a coordinator's, writes no history line.)
  */
-export function landingIsOn(history: readonly Pick<TaskEvent, 'kind' | 'at'>[], landing: Pick<Landing, 'status'> | null): boolean {
+export function landingIsOn(
+  state: Pick<TaskLandingState, 'lands' | 'landing'>,
+  history: readonly Pick<TaskEvent, 'kind' | 'at'>[],
+): boolean {
+  if (typeof state.lands === 'boolean') return state.lands;
+  const landing: Pick<Landing, 'status'> | null = state.landing;
   let newest: Pick<TaskEvent, 'kind' | 'at'> | null = null;
   for (const event of history) {
     if (event.kind !== 'landing_on' && event.kind !== 'landing_off') continue;
@@ -141,7 +147,7 @@ export function landingButtons(input: {
   if (state.starting || (status !== null && BUSY.has(status))) return NO_BUTTONS;
   const buttons = { ...NO_BUTTONS };
   if (column.lands && !merged && !(status !== null && FINISHED.has(status))) {
-    const on = landingIsOn(history, landing);
+    const on = landingIsOn(state, history);
     const closed = pull !== null && pull.number !== null && pull.state === 'closed';
     const startable = status === null || status === 'failed' || LANDABLE.has(status);
     if (on && startable) {
@@ -155,9 +161,18 @@ export function landingButtons(input: {
   return buttons;
 }
 
-/** Whether the card has anything to show: a landing, a pull request, or one that opens or starts now. */
-export function hasCard(state: TaskLandingState | null): boolean {
-  return Boolean(state && (state.landing || state.pull_request || state.opening || state.starting));
+/** Whether one of the landing buttons shows. */
+export function anyButton(buttons: LandingButtons): boolean {
+  return buttons.land || buttons.retry || buttons.reopen || buttons.discard || buttons.openAgain;
+}
+
+/**
+ * Whether the card shows: it has a landing, a pull request, or one that opens or starts now; or
+ * a button the caller may use (Land, in the column that lands, before anything started).
+ */
+export function hasCard(state: TaskLandingState | null, buttons: LandingButtons = NO_BUTTONS): boolean {
+  if (!state) return false;
+  return Boolean(state.landing || state.pull_request || state.opening || state.starting || anyButton(buttons));
 }
 
 /** The pull request's line: "#12 · Open", or why it has none. */

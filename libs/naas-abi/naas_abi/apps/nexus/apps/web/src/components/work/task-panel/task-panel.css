@@ -124,6 +124,18 @@
   max-width: 880px;
 }
 
+/* One tab's body: it stays mounted, hidden, while the other tab shows. */
+.work-panel-tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.work-panel-tab[hidden] {
+  display: none;
+}
+
 .work-panel-section {
   display: flex;
   flex-direction: column;

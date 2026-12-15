@@ -354,6 +354,8 @@ export interface TaskLandingState {
   pull_request: PullRequest | null;
   opening: boolean;
   starting: boolean;
+  /** Whether its landing is on (its work lands in the column that lands). Null or absent: an older API that does not say. */
+  lands?: boolean | null;
 }
 
 /** What a card shows of a task beyond the task itself: read with the board only. */

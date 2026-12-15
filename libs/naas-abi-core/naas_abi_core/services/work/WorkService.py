@@ -1127,7 +1127,7 @@ class WorkService(ServiceBase):
 
         async def read(work: WorkspaceWork) -> TaskLanding:
             if work.landing is None or work.pulls is None:
-                return TaskLanding(task_id)
+                return TaskLanding(task_id, lands=card.lands)
             landing = await work.landing.landing(task_id)
             record = await work.pulls.pull_request(task_id)
             return TaskLanding(
@@ -1136,6 +1136,7 @@ class WorkService(ServiceBase):
                 _pull_request(record) if record is not None else None,
                 opening=work.pulls.opening(task_id),
                 starting=work.landing.landing_starting(task_id),
+                lands=card.lands,
             )
 
         return self._in(workspace, read)
