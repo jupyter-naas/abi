@@ -702,8 +702,9 @@ class WaitRouting:
             return
         self._update(record, handed=True)
 
-    def _update(self, record: RoutedWait, **changes) -> None:
-        """Changes the kept wait if it is still where `record` put it: an escalation or a timeout meanwhile wins."""
+    def _still(self, record: RoutedWait) -> RoutedWait | None:
+        """The kept wait as it is now, if it is still where `record` put it (its holder and thread, not on you): an
+        escalation, a timeout or a Close meanwhile wins; a hand-over meanwhile (`handed`) does not."""
         current = self._records.get(record.wait_id)
         if (
             current is None
@@ -711,6 +712,13 @@ class WaitRouting:
             or current.thread != record.thread
             or current.on_you
         ):
+            return None
+        return current
+
+    def _update(self, record: RoutedWait, **changes) -> None:
+        """Changes the kept wait if it is still where `record` put it: an escalation or a timeout meanwhile wins."""
+        current = self._still(record)
+        if current is None:
             return
         self._keep(
             dataclasses.replace(
@@ -775,9 +783,9 @@ class WaitRouting:
                 place.key, EntryKind.ESCALATION, f"To {to}: {why}", now, task_id=task_id
             )
         )
-        held = [
-            self._records[r.wait_id] for r in held if self._records.get(r.wait_id) == r
-        ]  # a timeout meanwhile wins
+        # A timeout meanwhile wins. Its hand-over ending meanwhile (the agent woken with it may escalate at once) does
+        # not: the wait is still this coordinator's.
+        held = [current for r in held if (current := self._still(r)) is not None]
         for record in held:
             if up is not None:
                 moved_up = dataclasses.replace(
@@ -867,12 +875,11 @@ class WaitRouting:
         label = _thread_label(thread.id, thread.title)
         moved = 0
         for record in held:
-            if (
-                self._records.get(record.wait_id) == record
-            ):  # a timeout or a Close meanwhile wins
+            # A timeout or a Close meanwhile wins; its hand-over ending meanwhile does not.
+            if (current := self._still(record)) is not None:
                 self._keep(
                     dataclasses.replace(
-                        record, on_you=True, at=now, escalated_by=label, why=why
+                        current, on_you=True, at=now, escalated_by=label, why=why
                     )
                 )
                 moved += 1

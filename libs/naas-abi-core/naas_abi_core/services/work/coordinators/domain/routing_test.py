@@ -642,6 +642,41 @@ async def test_an_escalation_whose_entry_can_t_be_written_moves_nothing_and_can_
     assert (to, count) == ("Coordinator · acme", 1)
 
 
+def _handed_while_escalating(routing, conversations, wake: str) -> None:
+    """Holds a wait's wake until an escalation has written its entry, then ends that hand-over before the escalation
+    goes on: the agent woken with a wait may escalate it at once, before its hand-over is recorded."""
+    gate = asyncio.Event()
+    woken, add = getattr(conversations, wake), conversations.add
+
+    async def waking(*args, **kwargs):
+        await gate.wait()
+        return await woken(*args, **kwargs)
+
+    async def adding(entry, *args, **kwargs):
+        written = await add(entry, *args, **kwargs)
+        if entry.kind is EntryKind.ESCALATION and not gate.is_set():
+            gate.set()
+            await routing.settled()
+        return written
+
+    setattr(conversations, wake, waking)
+    conversations.add = adding
+
+
+async def test_an_escalation_moves_a_wait_whose_hand_over_ends_meanwhile(desk):
+    _handed_while_escalating(desk.routing, desk.conversations, "wake")
+    desk.routing.route(blocked())
+    await asyncio.sleep(0)
+
+    to, count = await desk.routing.escalate(
+        desk.parts.places.places_by_key[WEB.scope], 44, "Needs a key."
+    )
+
+    assert (to, count) == ("Coordinator · acme", 1)
+    route = desk.routing.route(blocked())
+    assert (route.on, route.holder) == (On.COORDINATOR, ACME_HOLDS)
+
+
 async def test_an_escalation_cut_after_its_entry_is_completed_by_its_repeat_after_a_restart(
     desk,
 ):
@@ -1755,6 +1790,22 @@ async def test_escalate_from_a_thread_hands_its_waits_to_you_marked_as_the_threa
     )  # the main chat's own escalations are its own
     with pytest.raises(InvalidRequest, match="No wait of #44 is on this thread"):
         await threaded.routing.escalate(place, 44, "Again.", thread)
+
+
+async def test_a_thread_s_escalation_moves_a_wait_whose_hand_over_ends_meanwhile(
+    threaded,
+):
+    thread = await threaded.opened()
+    _handed_while_escalating(threaded.routing, threaded.conversations, "wake_thread")
+    threaded.routing.route(waiting())
+    await asyncio.sleep(0)
+    place = await threaded.setup.places.place(WEB)
+
+    assert await threaded.routing.escalate(place, 44, "It needs your key.", thread) == (
+        "your person",
+        1,
+    )
+    assert threaded.routing.route(waiting()).on == On.YOU
 
 
 async def test_the_coordinator_s_escalate_leaves_its_thread_s_waits_alone_naming_the_thread(
