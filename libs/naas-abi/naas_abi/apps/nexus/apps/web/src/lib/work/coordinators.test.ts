@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { WorkClient } from './api';
 import {
   approvalsForMe,
+  OFF_IDLE,
   coordinatorState,
   coordinatorTitle,
   createCoordinatorsApi,
@@ -187,6 +188,13 @@ describe('coordinators and their states', () => {
 
   it('says off, live, starting, refused with its reason, or asleep', () => {
     expect(coordinatorState(coordinator({ enabled: false, live: true })).state).toBe('off');
+    // Switched off with a conversation it resumes: its session stays open, idle, and the panel says so.
+    expect(coordinatorState(coordinator({ enabled: false, resumes: true }))).toEqual({
+      state: 'off',
+      label: 'Off',
+      reason: OFF_IDLE,
+    });
+    expect(coordinatorState(coordinator({ enabled: false, resumes: false })).reason).toBeNull();
     expect(coordinatorState(coordinator({ enabled: true, live: true })).state).toBe('live');
     expect(coordinatorState(coordinator({ enabled: true, starting: true })).state).toBe('starting');
     expect(coordinatorState(coordinator({ enabled: true, error: 'No login for its profile' }))).toEqual({

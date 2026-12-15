@@ -329,13 +329,19 @@ export interface CoordinatorStateView {
   reason: string | null;
 }
 
+/** Off, with a conversation it resumes: its agent session stays open, idle, and acts no more. */
+export const OFF_IDLE =
+  'Its last session stays open, idle: it acts no more. Switch it on again to go on with the same conversation.';
+
 /**
- * What a coordinator (or a thread's agent) is now: off; live (its agent session runs);
- * starting; refused (on, but its last start failed or it was stopped, with the reason);
- * asleep (on, no session: it starts when something wakes it).
+ * What a coordinator (or a thread's agent) is now: off (saying so when its last session stays
+ * open, idle); live (its agent session runs); starting; refused (on, but its last start failed
+ * or it was stopped, with the reason); asleep (on, no session: it starts when something wakes it).
  */
-export function coordinatorState(c: Pick<Coordinator, 'enabled' | 'live' | 'starting' | 'error'>): CoordinatorStateView {
-  if (!c.enabled) return { state: 'off', label: 'Off', reason: null };
+export function coordinatorState(
+  c: Pick<Coordinator, 'enabled' | 'live' | 'starting' | 'error'> & Partial<Pick<Coordinator, 'resumes'>>,
+): CoordinatorStateView {
+  if (!c.enabled) return { state: 'off', label: 'Off', reason: c.resumes ? OFF_IDLE : null };
   if (c.live) return { state: 'live', label: 'Live', reason: null };
   if (c.starting) return { state: 'starting', label: 'Starting', reason: null };
   if (c.error) return { state: 'refused', label: 'Refused', reason: c.error };

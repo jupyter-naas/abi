@@ -96,6 +96,8 @@ call's (`call_subject`), never a request field. A coordinator is named by its ke
   caller reads is `PermissionDeniedError`; one they do not read is `WorkNotFound`. A request is settled by its
   person (`ApproveRequest` on their coordinator or Master) or by a request approver it names (`Approvers`: a person
   who holds each action it needs on its project, `ApproveRequest` there); anyone else gets `WorkNotFound`. A
+  coordinator's Master's requests are its person's through that coordinator (`GetCoordinator`, `ApproveRequest` on it),
+  so a person with no Master of their own (no role at the organisation) lists and settles them too. A
   person may decline their own request that needs a right they do not hold, never approve it (`PermissionDeniedError`
   saying why). An update of the settings checks the Masters' part before it saves anything. A request gives its
   coordinator's workspace (`workspace_id`; None for the organisation's): a settle is recorded there, whichever
@@ -975,11 +977,19 @@ and each document id that holds its key, holds the person: a principal id as `ca
   (`ProposedTask.origin_owner`): what its coordinator files is then its person's task. Else (another person's agent on
   the task, a session with no owner, an owner that can't be read, which is logged), and when that coordinator is off,
   the task is filed in Incoming as before.
+- **A conversation that can't run again.** A coordinator resumes its last agent session on its next start; when the
+  service refuses (the session is closed or failed, or gone: `SessionGone`, `ResumeRefused`), it forgets that session
+  and starts a fresh one at once, with what woke it. A switch-off and on never brings back a session that is gone.
 - **Requests.** `RequestApprovers` (`approvers.py`), asked per step, gives who may settle a request: its person, and
   the project's holders of `work:ApproveRequest` too when a step needs a right the person doesn't hold (then only they
   approve it); the organisation's holders when the project has none. A request that nobody could approve is refused
   when it is asked (`Approvers.nobody`), never left open until it goes stale. The request records `by`, and each step runs as the approver (`RequestTasks` gets their `Actor`), never
-  as the coordinator. A request whose task was handed over goes stale. A coordinator's Master request is the step
+  as the coordinator. A request needs the rights of its person's own action: a move over a gate
+  (`board.domain.workflow.crosses_a_gate`, QA to Done on Standard) needs `approve:<column>` (`work:ApproveStage`) as
+  well as `move:<column>`; the request's task gives its gates (`RequestTask.gates`), and a request of more than one step
+  counts each move from where the step before left the task. Each step is checked again for its approver just before
+  it runs (`approvers.lacking`): a right they lost, or never held, stops the step and the rest (`failed`, saying which
+  right). A request whose task was handed over goes stale. A coordinator's Master request is the step
   `master`.
 
 | Collection | Id | Partition | What |
@@ -1120,7 +1130,9 @@ in a worker thread. It never raises: a failure is a warning with the key alone, 
   them: IAM covers them, as the Master's account reads what its person reads. A write on a task that went to another
   person after it was asked never runs: Approve denies it and says why (`HANDED_OVER`). Its write requests are answered by the same approvers rule as
   a coordinator's request (`Master.approvers`): its person, and the project's request approvers when the write needs a
-  right the person doesn't hold. `master_settings` stays per organisation, an Org Admin's: its project is the home
+  right the person doesn't hold. A `POST .../move`, or a `POST .../runs` that moves the task, over a gate needs
+  `approve:<column>` too (`StageGates`, bound to the organisation's boards: `OrganisationStageGates`). Each write is
+  checked again for its approver as it runs, a `master_git` one too. `master_settings` stays per organisation, an Org Admin's: its project is the home
   project.
 - A Master's write is a `work` API call through the `ApiDispatcher` port; it never writes a document itself.
 - Approve, deny and expire are a CAS on the request's version: a request is answered once across processes. A save
@@ -1338,7 +1350,8 @@ The bindings of the coordinators, waits and Masters (`host/organisation.py`, `Wo
 | `coordinators.OpenItems` | `LogOpenItems` on the conversation log, the proposals and what routing holds |
 | `coordinators.CoordinatorSecrets` | `NamedCoordinatorSecrets`: names, levels, descriptions, never a value (none listed until the secret service has levels) |
 | `coordinators.CoordinatorSecretRights` | `IamCoordinatorSecretRights`: the person may read the secret (`secret:Get`) |
-| `approvers.RequestApprovers` | `IamRequestApprovers`: the person's right for each step, and the holders of `work:ApproveRequest` on the project (None: in the organisation), among the members of the project, its workspace and the organisation |
+| `approvers.RequestApprovers` | `IamRequestApprovers`: the person's right for each step (`approve:<column>` is `work:ApproveStage`), and the holders of `work:ApproveRequest` on the project (None: in the organisation), among the members of the project, its workspace and the organisation |
+| `master.StageGates` | `OrganisationStageGates`: whether a Master's move or run start approves a stage, on the task's own workflow |
 | `waits.WaitFacts`, `waits.ProjectPlaces` | `HostWaitFacts`, `HostProjectPlaces`: every composed workspace, the runs' live sessions and the organisations' agents |
 | `needs_you.Notifications` | `NotificationServiceNotifications`: the engine's notification service (`OrganisationBinding.notifications`), called as `engine`; without the service, nothing is sent and the item stays unsent |
 | `needs_you.NeedsYouStore`, `needs_you.ItemPlaces` | `DocumentNeedsYouStore`; `CatalogItemPlaces` over `CatalogCoordinatorPlaces` and IAM's containers (`project_container`, `workspace_container`) |
