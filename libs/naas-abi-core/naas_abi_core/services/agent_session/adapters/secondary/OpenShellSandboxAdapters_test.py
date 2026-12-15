@@ -1116,7 +1116,7 @@ def test_a_file_is_read_by_a_fixed_script_with_its_path_and_the_roots_as_argumen
         "/sandbox/work/a.txt",
         "100",
         "/sandbox",
-        "/tmp",
+        "/tmp",  # nosec B108 - a root in the sandbox, as an argument
     ]
     assert call["env"] == {} and call["workdir"] == "/sandbox"
     assert process.stdin_closed and process.killed
@@ -1135,10 +1135,10 @@ def test_a_path_outside_sandbox_and_tmp_is_refused_before_any_script():
         async with transport.get_file(_FILE_TARGET, path, max_bytes=10):
             pass
 
-    for path in ("/etc/passwd", "/sandboxes/a.txt", "/tmp", "/sandbox", "a.txt"):
+    for path in ("/etc/passwd", "/sandboxes/a.txt", "/tmp", "/sandbox", "a.txt"):  # nosec B108
         with pytest.raises(InvalidContentError) as refused:
             asyncio.run(get(path))
-        if path not in ("/tmp", "/sandbox"):  # the message names the roots
+        if path not in ("/tmp", "/sandbox"):  # nosec B108 - the message names the roots
             assert path not in str(refused.value)
     assert service.calls == []
     with pytest.raises(InvalidContentError, match="under /sandbox and /tmp"):

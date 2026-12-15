@@ -440,7 +440,7 @@ def test_live_read_a_file_from_a_sandbox() -> None:
         assert (name, size) == ("report.bin", 3 * MB)
         assert sha == in_sandbox == hashlib.sha256(data).hexdigest()
         assert read("/sandbox/work/in")[1:3] == (3 * MB, in_sandbox)
-        assert read("/tmp/note.txt") == (
+        assert read("/tmp/note.txt") == (  # nosec B108 - in the sandbox
             "note.txt",
             6,
             hashlib.sha256(b"in tmp").hexdigest(),

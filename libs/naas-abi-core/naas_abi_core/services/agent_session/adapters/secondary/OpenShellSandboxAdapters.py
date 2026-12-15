@@ -109,7 +109,7 @@ FILE_SCRIPT_SECONDS = 60.0
 # sandbox, the path as given and once resolved (``realpath -e``). The script
 # runs as the agent's own processes do, so it reads nothing that the agent
 # cannot read: the folders keep ABI to the agent's work, not a secret from it.
-READ_ROOTS = (SANDBOX_HOME, "/tmp")
+READ_ROOTS = (SANDBOX_HOME, "/tmp")  # nosec B108 - the sandbox's /tmp, not this host's
 # ``$1``: the path, ``$2``: the most bytes, then the roots. On stdout: the
 # size and a line break, then exactly that many bytes. Its refusals are its
 # exit codes 70 to 73 (``READ_OUTSIDE``...).
