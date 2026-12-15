@@ -76,7 +76,7 @@ export function OntologyFileNetwork({ workspaceId, path, fileTerms, restrictions
     <div className="ontology-dashboard-network-stage">
       <div className="ontology-dashboard-network-canvas">
         {network.nodes.length ? <OntologyFileNetworkFlow key={`${path}:${[...chosen].sort().join('|')}`} nodes={network.nodes} edges={network.edges}
-          zones={zones} selectedNodeId={selectedNodeId} focusRequestKey={focusRequestKey} onSelect={onSelect} />
+          zones={zones} selectedNodeId={selectedNodeId} focusRequestKey={focusRequestKey} focusOnSelect={false} onSelect={onSelect} />
           : <p className="ontology-dashboard-empty">No classes or restrictions to draw.</p>}
       </div>
       {selectedNode && (

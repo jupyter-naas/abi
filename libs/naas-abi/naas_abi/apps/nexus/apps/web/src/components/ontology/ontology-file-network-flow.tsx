@@ -67,13 +67,13 @@ const BoundsNode = memo(function BoundsNode() {
   return <div className="ontology-file-flow-bounds" />;
 });
 
-type RouteData = { points: Point[] };
+type RouteData = { points: Point[]; labelX?: number; labelY?: number };
 
 /** Orthogonal connector: the points already avoid the other restrictions. */
 const RoutedEdge = memo(function RoutedEdge({ id, data, style, markerEnd, label }: EdgeProps<Edge<RouteData>>) {
   const points = data?.points;
   if (!points || points.length < 2) return null;
-  const at = routeLabel(points);
+  const fallback = routeLabel(points);
   return (
     <BaseEdge
       id={id}
@@ -82,8 +82,8 @@ const RoutedEdge = memo(function RoutedEdge({ id, data, style, markerEnd, label 
       markerEnd={markerEnd}
       interactionWidth={12}
       label={label}
-      labelX={at.x}
-      labelY={at.y}
+      labelX={data.labelX ?? fallback.x}
+      labelY={data.labelY ?? fallback.y}
       labelShowBg
       labelStyle={{ fill: 'var(--foreground-hex)', fontSize: 11 }}
       labelBgStyle={{ fill: 'var(--background-hex)', fillOpacity: 0.92 }}
@@ -129,6 +129,7 @@ export function OntologyFileNetworkFlow({
   zones,
   selectedNodeId,
   focusRequestKey = 0,
+  focusOnSelect = true,
   onSelect,
 }: {
   nodes: GraphNode[];
@@ -137,6 +138,8 @@ export function OntologyFileNetworkFlow({
   selectedNodeId: string | null;
   /** Bumped to center the selection again without changing it. */
   focusRequestKey?: number;
+  /** The term page frames the selected class. The 7 buckets view keeps the whole graph and shifts it when the side panel opens. */
+  focusOnSelect?: boolean;
   onSelect: (nodeId: string | null) => void;
 }) {
   const placed = useMemo(() => {
@@ -163,7 +166,7 @@ export function OntologyFileNetworkFlow({
     return layout;
   }, [graphNodes, graphEdges]);
 
-  const routes = useMemo(() => {
+  const geometry = useMemo(() => {
     const buckets = new Map(graphNodes.map((node) => [node.id, bucketKey(node.type)]));
     const boxes = new Map<string, Box>();
     for (const [id, at] of placed.positions) {
@@ -174,11 +177,17 @@ export function OntologyFileNetworkFlow({
         bottom: at.y + NODE_H / 2,
       });
     }
-    return routeEdges(
+    const routes = routeEdges(
       boxes,
       graphEdges.map((edge) => ({ id: edge.id, source: edge.source, target: edge.target })),
       { sidesFor: edgeSides((id) => buckets.get(id)), room: placed.room },
     );
+    const labels = spreadLabels(graphEdges.flatMap((edge) => {
+      const points = routes.get(edge.id);
+      if (!points || !edge.label) return [];
+      return [{ id: edge.id, width: Math.ceil(edge.label.length * 6.4) + 8, height: 14, points }];
+    }));
+    return { routes, labels };
   }, [graphNodes, graphEdges, placed]);
 
   const focused = useMemo(
@@ -189,13 +198,14 @@ export function OntologyFileNetworkFlow({
   const { nodes, edges } = useMemo(() => {
     const flowNodes: Node[] = [];
     const frame = layoutFrame(placed);
-    if (frame) flowNodes.push({
+    const bounds = frame ? boundsWithLabels(frame, geometry.labels) : null;
+    if (bounds) flowNodes.push({
       id: 'layout-bounds',
       type: 'layoutBounds',
-      position: { x: frame.x, y: frame.y },
-      width: frame.width,
-      height: frame.height,
-      style: { width: frame.width, height: frame.height, pointerEvents: 'none' },
+      position: { x: bounds.x, y: bounds.y },
+      width: bounds.width,
+      height: bounds.height,
+      style: { width: bounds.width, height: bounds.height, pointerEvents: 'none' },
       zIndex: -2,
       draggable: false,
       selectable: false,
@@ -236,7 +246,8 @@ export function OntologyFileNetworkFlow({
       const from = placed.positions.get(edge.source);
       const to = placed.positions.get(edge.target);
       if (!from || !to) return [];
-      const points = routes.get(edge.id);
+      const points = geometry.routes.get(edge.id);
+      const spot = geometry.labels.get(edge.id);
       const [sourceSide, targetSide] = linkHandles(from, to);
       const related = selectedNodeId != null && (edge.source === selectedNodeId || edge.target === selectedNodeId);
       const dimmed = selectedNodeId != null && !related;
@@ -248,7 +259,7 @@ export function OntologyFileNetworkFlow({
         sourceHandle: points ? undefined : `${sourceSide}-out`,
         targetHandle: points ? undefined : `${targetSide}-in`,
         type: points ? 'routed' : 'smoothstep',
-        data: points ? { points } : undefined,
+        data: points ? { points, labelX: spot?.x, labelY: spot?.y } : undefined,
         animated: related,
         markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: stroke },
         label: dimmed ? undefined : edge.label,
@@ -264,15 +275,16 @@ export function OntologyFileNetworkFlow({
       }];
     });
     return { nodes: flowNodes, edges: flowEdges };
-  }, [graphNodes, graphEdges, placed, routes, selectedNodeId, focused, zones]);
+  }, [graphNodes, graphEdges, placed, geometry, selectedNodeId, focused, zones]);
 
   const instance = useRef<ReactFlowInstance | null>(null);
+  const canvas = useRef<HTMLDivElement>(null);
   const edgesRef = useRef(graphEdges);
   edgesRef.current = graphEdges;
   const [ready, setReady] = useState(false);
   useEffect(() => {
     const flow = instance.current;
-    if (!ready || !flow || !selectedNodeId) return;
+    if (!ready || !flow || !selectedNodeId || !focusOnSelect) return;
     const ids = relatedNodeIds(selectedNodeId, edgesRef.current);
     void flow.fitView({
       nodes: ids.map((id) => ({ id })),
@@ -280,10 +292,26 @@ export function OntologyFileNetworkFlow({
       duration: 280,
       maxZoom: 1.2,
     });
-  }, [ready, selectedNodeId, focusRequestKey]);
+  }, [ready, selectedNodeId, focusRequestKey, focusOnSelect]);
+  useEffect(() => {
+    const el = canvas.current;
+    if (!el || focusOnSelect) return;
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      const next = el.clientWidth;
+      if (Math.abs(next - width) < 2) return;
+      width = next;
+      const flow = instance.current;
+      const bounds = flow?.getNode('layout-bounds');
+      if (!flow) return;
+      void flow.fitView(bounds ? { padding: 0.08, nodes: [bounds], duration: 280 } : { padding: 0.12, duration: 280 });
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [focusOnSelect, ready]);
 
   return (
-    <div className="ontology-file-flow" aria-label="Ontology network">
+    <div ref={canvas} className="ontology-file-flow" aria-label="Ontology network">
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -318,6 +346,60 @@ export function OntologyFileNetworkFlow({
       </ReactFlow>
     </div>
   );
+}
+
+type PlacedLabel = { x: number; y: number; width: number; height: number };
+
+/** Keep each label on its connector, sliding along the longest run until it clears the others. */
+function spreadLabels(items: { id: string; width: number; height: number; points: Point[] }[]): Map<string, PlacedLabel> {
+  const placed: (PlacedLabel & { id: string })[] = [];
+  const hits = (x: number, y: number, width: number, height: number) => placed.some((label) =>
+    Math.abs(label.x - x) < (label.width + width) / 2 + 6 && Math.abs(label.y - y) < (label.height + height) / 2 + 4);
+  const ordered = [...items].sort((a, b) => routeLabel(a.points).y - routeLabel(b.points).y || routeLabel(a.points).x - routeLabel(b.points).x);
+  for (const item of ordered) {
+    const at = routeLabel(item.points);
+    let best = 1;
+    for (let i = 2; i < item.points.length; i += 1) {
+      const previous = Math.hypot(item.points[best].x - item.points[best - 1].x, item.points[best].y - item.points[best - 1].y);
+      const next = Math.hypot(item.points[i].x - item.points[i - 1].x, item.points[i].y - item.points[i - 1].y);
+      if (next > previous) best = i;
+    }
+    const runA = item.points[best - 1], runB = item.points[best];
+    const horizontal = Math.abs(runA.y - runB.y) < 1;
+    const lo = horizontal ? Math.min(runA.x, runB.x) : Math.min(runA.y, runB.y);
+    const hi = horizontal ? Math.max(runA.x, runB.x) : Math.max(runA.y, runB.y);
+    let x = at.x, y = at.y;
+    let found = !hits(x, y, item.width, item.height);
+    for (let step = 1; step <= 24 && !found; step += 1) {
+      for (const sign of [1, -1]) {
+        const delta = sign * step * 12;
+        const nx = horizontal ? Math.min(hi, Math.max(lo, at.x + delta)) : at.x;
+        const ny = horizontal ? at.y : Math.min(hi, Math.max(lo, at.y + delta));
+        if (!hits(nx, ny, item.width, item.height)) { x = nx; y = ny; found = true; break; }
+      }
+    }
+    if (!found) {
+      x = at.x;
+      y = at.y;
+      do { y += item.height + 6; } while (hits(x, y, item.width, item.height));
+    }
+    placed.push({ id: item.id, x, y, width: item.width, height: item.height });
+  }
+  return new Map(placed.map(({ id, ...spot }) => [id, spot]));
+}
+
+function boundsWithLabels(
+  frame: { x: number; y: number; width: number; height: number },
+  labels: Map<string, PlacedLabel>,
+) {
+  let left = frame.x, top = frame.y, right = frame.x + frame.width, bottom = frame.y + frame.height;
+  for (const spot of labels.values()) {
+    left = Math.min(left, spot.x - spot.width / 2 - 8);
+    top = Math.min(top, spot.y - spot.height / 2 - 8);
+    right = Math.max(right, spot.x + spot.width / 2 + 8);
+    bottom = Math.max(bottom, spot.y + spot.height / 2 + 8);
+  }
+  return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
 function layoutFrame(layout: ZoneLayout): { x: number; y: number; width: number; height: number } | null {
