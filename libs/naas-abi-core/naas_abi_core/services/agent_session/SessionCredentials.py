@@ -25,9 +25,11 @@ that kind of login; the engine's ``CredentialDelivery`` gives logins
 starts for its person, through its own account acting on behalf of that
 person (``agent_account``, ``on_behalf_of``): it runs on that person's own
 login, never on the organisation's key, so each person's use of the model
-shows on their own key. With no login of the person that can run it (none,
-none with room, logins not offered, an engine that gives no login), its start
-is refused, saying why (``AGENTS_LOGIN``).
+shows on their own key. The session records that account (``started_by``),
+so every start, resume or recovery of it follows this rule, whoever calls
+(its owner in person too). With no login of the person that can run it (none,
+none with room, logins not offered, an engine that gives no login), it is
+refused, saying why (``AGENTS_LOGIN``).
 
 This module imports no adapter.
 """
@@ -39,7 +41,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from naas_abi_core.engine.call_context import CallContext
+from naas_abi_core.engine.call_context import CallContext, Principal
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Clock,
     Profile,
@@ -167,17 +169,24 @@ class SessionCredentials:
         self._agent_account = agent_account
         self.clock = clock
 
-    def _agents_owner(self, context: CallContext, owner: str) -> bool:
-        """Whether the call is a work agent's (a coordinator, a thread's agent,
-        a Master) for the session's owner: its account, acting on behalf of
-        that person, from their consent. Such an agent runs on its person's own
-        login, never on the organisation's key, so each person's use shows on
-        their own key."""
+    def _agents_session(self, session: Session, context: CallContext) -> bool:
+        """Whether the session is a work agent's (a coordinator, a thread's
+        agent, a Master) for its owner: a work agent's account started it
+        (``started_by``, recorded at its start), or this call is that account
+        acting on behalf of the owner (the start itself). Decided by the
+        session, not by who calls: its owner's resume in person, a recovery or
+        any other caller gets the same rule. Such a session runs on its
+        person's own login, never on the organisation's key, so each person's
+        use shows on their own key."""
+        if session.started_by and self._agent_account(
+            Principal(id=session.started_by, kind="service_account")
+        ):
+            return True
         person = context.on_behalf_of
         return (
             person is not None
-            and bool(owner)
-            and person.id == owner
+            and bool(session.owner)
+            and person.id == session.owner
             and self._agent_account(context.principal)
         )
 
@@ -264,15 +273,16 @@ class SessionCredentials:
         not asked to be in person: the runner moves only a session that ran
         on its owner's login, which its owner started or resumed in person (or
         a work agent of theirs, for them), and nothing outside the runner sets
-        ``moving``. A work agent's start for its person: that person's own
-        login, never the organisation's key (``_agents_login``)."""
+        ``moving``. A work agent's session (``_agents_session``), whoever starts
+        or resumes it: its person's own login, never the organisation's key
+        (``_agents_login``)."""
         if session.machine_id:
             return None
         kinds = login_kinds(profile)
         if not kinds:
             return ORGANISATION_KEY  # its program takes no login
         org = organisation_key(profile)
-        if not moving and self._agents_owner(context, session.owner):
+        if not moving and self._agents_session(session, context):
             return self._agents_login(session, kinds, choice)
         refusal = self._login_refusal(session, context, moving=moving)
         if moving:
@@ -304,7 +314,7 @@ class SessionCredentials:
                     # organisation's key by itself.
                     return self._next_login(session, kinds)
         if refusal is not None:
-            # A coordinator, a schedule, Master, a workspace that does not
+            # A schedule, a call not in person, a workspace that does not
             # offer logins: the organisation's key, as for a person with none.
             if org:
                 return ORGANISATION_KEY

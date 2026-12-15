@@ -9,6 +9,7 @@ The tokens are made at run time (``fake_token``): none sits in the source."""
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, replace
@@ -39,6 +40,7 @@ from naas_abi_core.services.agent_session.LoginPorts import (
     CLAUDE_CODE_TOKEN,
     ORGANISATION,
     CredentialNotAvailableError,
+    CredentialRefused,
     LoginNotFoundError,
     LoginNotInPersonError,
     LoginsNotOfferedError,
@@ -149,6 +151,16 @@ class Rig:
                 ),
             )
         self.accounts: dict[str, str] = {}
+        # The accounts that stand for work agents' (_agent), by id: only the
+        # work service makes a real one, which may not be given these rights. The
+        # choice reads a session's started_by through this check, as it reads
+        # IAM's name of a real one.
+        self.agent_ids: set[str] = set()
+        credentials = self.service.session_credentials
+        is_agent = credentials._agent_account
+        credentials._agent_account = lambda principal: (
+            principal.id in self.agent_ids or is_agent(principal)
+        )
         self.service.start_runner("engine-1")
 
     def account(self, name: str) -> str:
@@ -579,16 +591,18 @@ def test_a_resume_by_a_service_runs_a_login_session_on_the_key(rig):
 
 
 def _agent(rig: Rig, user: PrincipalRecord, form: str = "coordinator") -> CallContext:
-    """A work agent's account acting for ``user``: their project coordinator,
+    """A work agent's account acting for user: their project coordinator,
     or their Master. Only the work service makes such an account (with its own
-    policy, tested with the work service): here the call carries its name on
-    an account that may run sessions, which is what the choice reads."""
+    policy, tested with the work service): here the call carries its name, on
+    an account that may run sessions and that the rig counts as a work agent's
+    (agent_ids: a session it starts records it in started_by)."""
     name = (
         coordinator_account_name("org-1", user.id, "project:3")
         if form == "coordinator"
         else master_account_name("org-1", user.id)
     )
-    context = rig.for_service("work", user)
+    context = rig.for_service(f"agent-{form}", user)
+    rig.agent_ids.add(context.principal.id)
     return replace(context, principal=replace(context.principal, name=name))
 
 
@@ -635,6 +649,45 @@ def test_a_work_agents_session_on_the_key_moves_to_its_persons_login(rig):
         rig.service.resume(session.id)
     resumed = rig.wait(session.id, SessionState.IDLE)
     assert resumed.credential == login.id
+
+
+def _resume_refused(rig: Rig, session_id: str, **options: Any) -> str:
+    """The resume ends refused (at once, or when its agent starts): the reason,
+    the error it records. The session was stopped before: its state alone does
+    not tell the refusal has come, a new error does."""
+    before = len(rig.errors(session_id))
+    try:
+        rig.service.resume(session_id, **options)
+    except CredentialRefused as refused:
+        return str(refused)
+    deadline = time.monotonic() + 30
+    while len(rig.errors(session_id)) == before:
+        assert time.monotonic() < deadline, "the resume was not refused"
+        time.sleep(0.05)
+    rig.wait(session_id, SessionState.FAILED, SessionState.STOPPED)
+    return rig.errors(session_id)[-1]["message"]
+
+
+def test_a_work_agents_session_resumed_by_its_owner_in_person_keeps_the_rule(rig):
+    """The rule is the session's (its started_by), not the caller's: its owner
+    may not resume it in person on the organisation's key, and with no login of
+    theirs, no caller resumes it."""
+    login = rig.world.add(rig.world.alice)
+    session = rig.start(context=_agent(rig, rig.world.alice))
+    session = rig.wait(session.id, SessionState.IDLE)
+    assert session.started_by is not None and session.credential == login.id
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice):
+        why = _resume_refused(rig, session.id, credential=ORGANISATION)
+    assert AGENTS_LOGIN in why
+    assert KEY_ENV not in rig.held(session.id)
+    with rig.as_(rig.world.alice):
+        rig.service.logins.remove_login(login.id)
+    for context in (None, _agent(rig, rig.world.alice)):
+        with rig.as_(rig.world.alice, context):
+            why = _resume_refused(rig, session.id)
+        assert AGENTS_LOGIN in why
+        assert KEY_ENV not in rig.held(session.id)
 
 
 # -- a removed or replaced token stops its agents ----------------------------------

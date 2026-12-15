@@ -2433,7 +2433,10 @@ a Master starts for its person through its own account, which acts on behalf
 of that person (`iam.agent_accounts`, `on_behalf_of`; `SessionCredentials`
 gets `agent_account`). It is not in person, but it runs on that person's own
 login all the same, and **never on the organisation's key**: so each person's
-use of the model shows on their own key. The session's own login while it has
+use of the model shows on their own key. The rule is the session's: its start
+records the account (`started_by`), and every start, resume or recovery of it
+follows the rule, whoever calls (its owner in person too, who may not choose
+the organisation's key for it). The session's own login while it has
 room, else the first login of the person's order with room (`organisation` in
 the order is passed over); a session recorded on the organisation's key moves
 to a login at its next start. With none that can run it (no login, none with
