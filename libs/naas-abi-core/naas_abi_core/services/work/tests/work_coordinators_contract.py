@@ -389,6 +389,16 @@ class WorkCoordinatorsContract:
             work.configure_coordinator(key, True)
             thread = work.open_coordinator_thread(key, "Release", "Plan it.")
             work.talk_to_coordinator(key, "Hello")
+            # Off, and settled, before the reads: a coordinator that runs changes its state between two reads.
+            work.configure_coordinator(key, False)
+
+            def settled() -> bool:
+                first = service.get_coordinator(key)
+                return not (first.live or first.starting) and (
+                    service.get_coordinator(key) == first
+                )
+
+            wait_for(settled)
             reads: list[tuple[Any, Any]] = [
                 (work.list_coordinators(WS), service.list_coordinators(WS)),
                 (work.get_coordinator(key), service.get_coordinator(key)),
