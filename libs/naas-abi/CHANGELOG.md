@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v7.31.1 (2026-12-15)
+
+### Bug Fixes
+
+- **nexus**: An access level cap keeps the workspace's offer readable
+  ([#1974](https://github.com/jupyter-naas/abi/pull/1974),
+  [`c80c3d3`](https://github.com/jupyter-naas/abi/commit/c80c3d308a2ee7e64759bb2e7ea8332842026b85))
+
+
 ## v7.31.0 (2026-12-15)
 
 ### Bug Fixes
