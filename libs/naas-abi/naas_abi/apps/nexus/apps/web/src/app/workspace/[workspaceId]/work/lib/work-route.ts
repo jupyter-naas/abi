@@ -8,13 +8,14 @@
  *   /workspace/{id}/work/workflows               → the workflows
  *   /workspace/{id}/work/workflows/{workflow}    → the workflow editor
  *   /workspace/{id}/work/schedules               → the schedules
+ *   /workspace/{id}/work/coordinators            → the coordinators panel (`?request=`, `?master-request=`)
  *
  * On a phone, `/work` with no board query is the section list (its views and projects);
  * every other Work URL is a detail with a back link (`workBack`).
  */
 import { boardQueryString, hasBoardQuery, type BoardQuery } from '@/lib/work/board-model';
 
-export type WorkPage = 'board' | 'task' | 'projects' | 'workflows' | 'workflow' | 'schedules';
+export type WorkPage = 'board' | 'task' | 'projects' | 'workflows' | 'workflow' | 'schedules' | 'coordinators';
 
 export interface WorkRoute {
   isWorkRoute: boolean;
@@ -54,6 +55,7 @@ export function parseWorkRoute(
   if (first === 'projects' && second === undefined) return { ...detail, page: 'projects' };
   if (first === 'workflows' && second === undefined) return { ...detail, page: 'workflows' };
   if (first === 'schedules' && second === undefined) return { ...detail, page: 'schedules' };
+  if (first === 'coordinators' && second === undefined) return { ...detail, page: 'coordinators' };
   if (first === 'workflows' && id(second) !== null && rest.length === 0) {
     return { ...detail, page: 'workflow', workflowId: id(second) };
   }
@@ -88,6 +90,12 @@ export function workWorkflowsPath(workspaceId: string): string {
 
 export function workSchedulesPath(workspaceId: string): string {
   return `/workspace/${workspaceId}/work/schedules`;
+}
+
+/** The coordinators panel; `query` its part of the URL (`lib/work/coordinators.ts`). */
+export function workCoordinatorsPath(workspaceId: string, query = ''): string {
+  const search = query.replace(/^\?/, '');
+  return `/workspace/${workspaceId}/work/coordinators${search ? `?${search}` : ''}`;
 }
 
 export function workWorkflowPath(workspaceId: string, workflowId: number): string {

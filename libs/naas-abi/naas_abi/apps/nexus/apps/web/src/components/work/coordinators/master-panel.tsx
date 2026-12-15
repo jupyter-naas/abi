@@ -1,0 +1,223 @@
+'use client';
+
+/**
+ * The person's Master in this workspace's organisation: its state; Start (or pick its last
+ * conversation up again), New (a new conversation), Stop; and its write requests. A Master's
+ * write (an API call, a git command) waits for an answer: Approve runs it once, as the one who
+ * approves it; Deny refuses it. Each answered request shows how it ended, and its output.
+ *
+ * A "Needs you" item links here with `?master-request=<id>`: that request is shown first, marked.
+ * A person with no Master here (no role at the organisation) sees why, not an error.
+ */
+import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { Check, Play, RotateCcw, Square, X } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Notice } from '@/components/ui/notice';
+import { Loading } from '@/components/ui/spinner';
+import { toast } from '@/components/ui/toast';
+import { errorMessage } from '@/lib/work/api';
+import { masterAction, masterState, type CoordinatorsApi, type MasterRequest, type MasterState } from '@/lib/work/coordinators';
+import { StateBadge } from './coordinator-list';
+import { ReasonDialog } from './reason-dialog';
+
+export function MasterPanel({
+  workspaceId,
+  api,
+  master,
+  error,
+  requests,
+  focus,
+  onMaster,
+  onAnswered,
+}: {
+  workspaceId: string;
+  api: CoordinatorsApi;
+  master: MasterState | 'none' | null;
+  error: string | null;
+  requests: readonly MasterRequest[] | null;
+  focus: number | null;
+  onMaster: (state: MasterState) => void;
+  onAnswered: () => void;
+}) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [denying, setDenying] = useState<MasterRequest | null>(null);
+  const [outputs, setOutputs] = useState<Record<number, string>>({});
+  const focused = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    focused.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [focus, requests?.length]);
+
+  if (error) return <Notice tone="error">{error}</Notice>;
+  if (master === null) return <Loading label="Loading your Master…" />;
+  if (master === 'none') {
+    return (
+      <Notice>
+        You have no Master through this Business workspace: a Master runs for the people of its organisation. Ask an
+        admin of the organisation for a role there.
+      </Notice>
+    );
+  }
+
+  const view = masterState(master);
+  const life = async (what: 'start' | 'new' | 'stop') => {
+    setBusy(what);
+    try {
+      const call = what === 'start' ? api.startMaster : what === 'new' ? api.newMaster : api.stopMaster;
+      onMaster(await call(workspaceId));
+      toast.success(what === 'stop' ? 'Master stopped' : 'Master starting');
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const answer = async (request: MasterRequest, approve: boolean, comment?: string) => {
+    setBusy(`request-${request.id}`);
+    try {
+      const done = approve
+        ? await api.approveMaster(workspaceId, request.id, comment)
+        : await api.denyMaster(workspaceId, request.id, comment);
+      toast.success(`Master request ${done.id} ${approve ? 'approved' : 'denied'}`);
+      onAnswered();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(null);
+      setDenying(null);
+    }
+  };
+  const readOutput = async (request: MasterRequest) => {
+    try {
+      const found = await api.masterOutput(workspaceId, request.id);
+      setOutputs((kept) => ({ ...kept, [request.id]: found.output }));
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
+  const shown = [...(requests ?? [])].sort((a, b) => Number(b.id === focus) - Number(a.id === focus) || b.id - a.id);
+
+  return (
+    <div className="space-y-4" data-testid="master-panel">
+      <section className="work-coordinators-row" aria-label="Your Master">
+        <div className="work-coordinators-row-main">
+          <div className="min-w-0 flex-1">
+            <span className="work-coordinators-title">Your Master</span>
+            <span className="work-coordinators-meta">
+              {[master.provider, master.model, master.effort].filter(Boolean).join(' · ') || 'The default profile'}
+              {master.project_id !== null ? ` · runs in project ${master.project_id}` : ''}
+            </span>
+            {view.reason && (
+              <span className="work-coordinators-reason" role="note">
+                {view.reason}
+              </span>
+            )}
+          </div>
+          <StateBadge view={view} />
+        </div>
+        <div className="work-coordinators-row-actions">
+          {!master.live && !master.starting && (
+            <Button size="sm" onClick={() => void life('start')} disabled={busy !== null} data-testid="master-start">
+              <Play size={14} aria-hidden="true" />
+              {master.resumes ? 'Start again' : 'Start'}
+            </Button>
+          )}
+          <Button size="sm" variant="secondary" onClick={() => void life('new')} disabled={busy !== null} data-testid="master-new">
+            <RotateCcw size={14} aria-hidden="true" />
+            New
+          </Button>
+          {(master.live || master.starting) && (
+            <Button size="sm" variant="secondary" onClick={() => void life('stop')} disabled={busy !== null} data-testid="master-stop">
+              <Square size={14} aria-hidden="true" />
+              Stop
+            </Button>
+          )}
+          {master.session_id && (
+            <Link className="work-coordinators-link" href={`/workspace/${encodeURIComponent(workspaceId)}/agent-sessions/${encodeURIComponent(master.session_id)}`}>
+              Open its session
+            </Link>
+          )}
+        </div>
+      </section>
+
+      <section aria-label="Its write requests" className="work-coordinators-section">
+        <h3 className="work-coordinators-section-title">Write requests</h3>
+        {requests === null && <Loading label="Loading its requests…" />}
+        {requests?.length === 0 && <p className="work-coordinators-meta">No write request.</p>}
+        <ul className="work-coordinators-list">
+          {shown.map((request) => (
+            <li
+              key={request.id}
+              ref={request.id === focus ? focused : undefined}
+              className="work-coordinators-row"
+              data-open={request.id === focus || undefined}
+              data-testid={`master-request-${request.id}`}
+            >
+              <div className="work-coordinators-row-main">
+                <div className="min-w-0 flex-1">
+                  <code className="work-coordinators-code">{masterAction(request.action)}</code>
+                  {request.why && <p className="work-coordinators-reason-text">“{request.why}”</p>}
+                  <span className="work-coordinators-meta">
+                    Request {request.id}
+                    {request.yours ? '' : ` · Master of ${request.person}`}
+                    {request.needs.length > 0 ? ` · needs ${request.needs.join(', ')}` : ''}
+                    {request.status !== null ? ` · answered ${request.status}` : ''}
+                    {request.error ? ` · ${request.error}` : ''}
+                    {request.comment ? ` · “${request.comment}”` : ''}
+                  </span>
+                  {outputs[request.id] !== undefined && (
+                    <pre className="work-coordinators-output" data-testid="master-output">
+                      {outputs[request.id] || '(no output)'}
+                    </pre>
+                  )}
+                </div>
+                <Badge variant={request.state === 'pending' ? 'warning' : 'outline'}>{request.state}</Badge>
+              </div>
+              <div className="work-coordinators-row-actions">
+                {request.state === 'pending' && request.may_approve && (
+                  <Button
+                    size="sm"
+                    onClick={() => void answer(request, true)}
+                    disabled={busy !== null}
+                    data-testid="master-request-approve"
+                  >
+                    <Check size={14} aria-hidden="true" />
+                    Approve
+                  </Button>
+                )}
+                {request.state === 'pending' && request.may_decline && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setDenying(request)}
+                    disabled={busy !== null}
+                    data-testid="master-request-deny"
+                  >
+                    <X size={14} aria-hidden="true" />
+                    Deny
+                  </Button>
+                )}
+                {request.has_output && outputs[request.id] === undefined && (
+                  <Button size="sm" variant="ghost" onClick={() => void readOutput(request)}>
+                    Show output
+                  </Button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+      {denying && (
+        <ReasonDialog
+          title={`Deny Master request ${denying.id}?`}
+          label="Why (optional): the Master reads it"
+          confirmLabel="Deny"
+          busy={busy !== null}
+          onConfirm={(comment) => void answer(denying, false, comment || undefined)}
+          onCancel={() => setDenying(null)}
+        />
+      )}
+    </div>
+  );
+}

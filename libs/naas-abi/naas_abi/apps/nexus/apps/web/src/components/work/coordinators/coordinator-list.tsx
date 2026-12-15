@@ -1,0 +1,298 @@
+'use client';
+
+/**
+ * "My coordinators": the signed-in person's coordinator of the organisation, of this
+ * Business workspace and of each of its projects. Each row says its state (off, live,
+ * starting, asleep, refused with the reason), its profile, and what waits in its chat; it
+ * switches on (after the person's consent), off, and opens its chat.
+ *
+ * A switch-on is the person's consent that the coordinator acts for them, with its own
+ * account, on their own tasks alone. A switch-off takes the consent back and stops it.
+ */
+import { useState } from 'react';
+import { Bot, MessageSquare, Power, PowerOff, SlidersHorizontal } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/dialogs';
+import { Dialog } from '@/components/ui/dialog';
+import { Field } from '@/components/ui/field';
+import { Select } from '@/components/ui/input';
+import { toast } from '@/components/ui/toast';
+import { errorMessage } from '@/lib/work/api';
+import {
+  coordinatorState,
+  kindLabel,
+  type Coordinator,
+  type CoordinatorRecipe,
+  type CoordinatorsApi,
+  type CoordinatorStateView,
+} from '@/lib/work/coordinators';
+import type { RecipeOption } from '@/lib/work/types';
+
+export const CONSENT_TEXT =
+  'Your coordinator acts for you, with its own account, only on your tasks. It reads your tasks and your agents’ waits, and it can answer, tell, resume and restart your own agent sessions. It asks you before it does more. Switch it off at any time: that takes your consent back and stops it.';
+
+const STATE_BADGE: Record<CoordinatorStateView['state'], 'success' | 'info' | 'neutral' | 'destructive' | 'outline'> = {
+  live: 'success',
+  starting: 'info',
+  asleep: 'neutral',
+  refused: 'destructive',
+  off: 'outline',
+};
+
+export function StateBadge({ view }: { view: CoordinatorStateView }) {
+  return (
+    <Badge variant={STATE_BADGE[view.state]} data-state={view.state}>
+      {view.label}
+    </Badge>
+  );
+}
+
+/** A recipe in words: "Profile A · model-a · high", or "Default" when it inherits. */
+export function recipeWords(recipe: CoordinatorRecipe | null, profiles: readonly RecipeOption[], inherits = false): string {
+  if (!recipe) return 'Default';
+  const name = profiles.find((p) => p.id === recipe.provider)?.name ?? recipe.provider;
+  const words = [name, recipe.model, recipe.effort].filter(Boolean).join(' · ');
+  return inherits ? `${words} (default)` : words;
+}
+
+export function CoordinatorList({
+  workspaceId,
+  api,
+  coordinators,
+  profiles,
+  openKey,
+  onOpen,
+  onChanged,
+}: {
+  workspaceId: string;
+  api: CoordinatorsApi;
+  coordinators: readonly Coordinator[];
+  profiles: readonly RecipeOption[];
+  openKey: string | null;
+  onOpen: (key: string) => void;
+  onChanged: (coordinator: Coordinator) => void;
+}) {
+  const [consent, setConsent] = useState<Coordinator | null>(null);
+  const [profile, setProfile] = useState<Coordinator | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const configure = async (coordinator: Coordinator, enabled: boolean) => {
+    setBusy(coordinator.key);
+    try {
+      // The recipe it has stays: an inherited one stays the default of its kind.
+      const recipe = coordinator.inherits ? null : coordinator.recipe;
+      onChanged(await api.configure(workspaceId, coordinator.key, enabled, recipe));
+      toast.success(enabled ? 'Coordinator switched on' : 'Coordinator switched off', coordinator.label);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(null);
+      setConsent(null);
+    }
+  };
+
+  return (
+    <>
+      <ul className="work-coordinators-list" aria-label="My coordinators" data-testid="my-coordinators">
+        {coordinators.map((coordinator) => {
+          const view = coordinatorState(coordinator);
+          const waiting = coordinator.unread + coordinator.requests + coordinator.escalations;
+          return (
+            <li
+              key={coordinator.key}
+              className="work-coordinators-row"
+              data-open={coordinator.key === openKey || undefined}
+              data-testid={`coordinator-${coordinator.key}`}
+            >
+              <div className="work-coordinators-row-main">
+                <Bot size={16} aria-hidden="true" className="work-coordinators-icon" />
+                <div className="min-w-0">
+                  <span className="work-coordinators-title">{coordinator.label}</span>
+                  <span className="work-coordinators-meta">
+                    {kindLabel(coordinator.kind)} · {recipeWords(coordinator.recipe, profiles, coordinator.inherits)}
+                  </span>
+                  {view.reason && (
+                    <span className="work-coordinators-reason" role="note">
+                      {view.reason}
+                    </span>
+                  )}
+                </div>
+                <StateBadge view={view} />
+                {waiting > 0 && (
+                  <Badge variant="primary" aria-label={`${coordinator.unread} unread, ${coordinator.requests} requests`}>
+                    {waiting}
+                  </Badge>
+                )}
+              </div>
+              <div className="work-coordinators-row-actions">
+                <Button
+                  size="sm"
+                  variant={coordinator.key === openKey ? 'primary' : 'secondary'}
+                  onClick={() => onOpen(coordinator.key)}
+                  aria-label={`Open the chat of ${coordinator.label}`}
+                >
+                  <MessageSquare size={14} aria-hidden="true" />
+                  Chat
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setProfile(coordinator)}
+                  aria-label={`Profile of ${coordinator.label}`}
+                >
+                  <SlidersHorizontal size={14} aria-hidden="true" />
+                  Profile
+                </Button>
+                {coordinator.enabled ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy === coordinator.key}
+                    onClick={() => void configure(coordinator, false)}
+                    data-testid="coordinator-switch-off"
+                  >
+                    <PowerOff size={14} aria-hidden="true" />
+                    Switch off
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    disabled={busy === coordinator.key}
+                    onClick={() => setConsent(coordinator)}
+                    data-testid="coordinator-switch-on"
+                  >
+                    <Power size={14} aria-hidden="true" />
+                    Switch on
+                  </Button>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <ConfirmDialog
+        open={consent !== null}
+        title={`Switch on ${consent?.label ?? 'this coordinator'}?`}
+        description={CONSENT_TEXT}
+        confirmLabel="Switch on"
+        destructive={false}
+        busy={busy !== null}
+        onConfirm={() => consent && void configure(consent, true)}
+        onCancel={() => setConsent(null)}
+      />
+      {profile && (
+        <ProfileDialog
+          coordinator={profile}
+          profiles={profiles}
+          onClose={() => setProfile(null)}
+          onSave={async (recipe) => {
+            onChanged(await api.configure(workspaceId, profile.key, profile.enabled, recipe));
+            toast.success('Profile saved', profile.label);
+            setProfile(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** Its profile: the default of its kind (Settings › Coordinators), or an agent profile, model and effort. */
+function ProfileDialog({
+  coordinator,
+  profiles,
+  onClose,
+  onSave,
+}: {
+  coordinator: Coordinator;
+  profiles: readonly RecipeOption[];
+  onClose: () => void;
+  onSave: (recipe: CoordinatorRecipe | null) => Promise<void>;
+}) {
+  const [provider, setProvider] = useState(coordinator.inherits ? '' : coordinator.recipe.provider);
+  const [model, setModel] = useState(coordinator.inherits ? '' : coordinator.recipe.model ?? '');
+  const [effort, setEffort] = useState(coordinator.inherits ? '' : coordinator.recipe.effort ?? '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const chosen = profiles.find((p) => p.id === provider) ?? null;
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await onSave(provider ? { provider, model: model || null, effort: effort || null } : null);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Dialog
+      title={`Profile of ${coordinator.label}`}
+      description="The agent it runs. The default is the one Settings › Coordinators gives its kind."
+      onClose={onClose}
+      onSubmit={() => void save()}
+      dismissible={!saving}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button onClick={() => void save()} disabled={saving}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <Field label="Agent profile" htmlFor="coordinator-profile">
+          <Select
+            id="coordinator-profile"
+            value={provider}
+            onChange={(e) => {
+              setProvider(e.target.value);
+              setModel('');
+              setEffort('');
+            }}
+          >
+            <option value="">Default of its kind</option>
+            {profiles.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {chosen && chosen.models.length > 0 && (
+          <Field label="Model" htmlFor="coordinator-model">
+            <Select id="coordinator-model" value={model} onChange={(e) => setModel(e.target.value)}>
+              <option value="">The agent’s default</option>
+              {chosen.models.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+        {chosen && chosen.efforts.length > 0 && (
+          <Field label="Effort" htmlFor="coordinator-effort">
+            <Select id="coordinator-effort" value={effort} onChange={(e) => setEffort(e.target.value)}>
+              <option value="">The agent’s default</option>
+              {chosen.efforts.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+      </div>
+    </Dialog>
+  );
+}

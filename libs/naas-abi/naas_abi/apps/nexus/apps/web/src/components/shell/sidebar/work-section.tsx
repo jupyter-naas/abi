@@ -8,7 +8,7 @@
  */
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { CalendarClock, Columns3, Folder, List, Plus, Workflow as WorkflowIcon, type LucideIcon } from 'lucide-react';
+import { BotMessageSquare, CalendarClock, Columns3, Folder, List, Plus, Workflow as WorkflowIcon, type LucideIcon } from 'lucide-react';
 import { useWorkspaceWork } from '@/components/work/workspace-work';
 import { Notice } from '@/components/ui/notice';
 import { Spinner } from '@/components/ui/spinner';
@@ -24,6 +24,7 @@ const ICONS: Record<WorkView['icon'], LucideIcon> = {
   folder: Folder,
   workflow: WorkflowIcon,
   schedule: CalendarClock,
+  coordinators: BotMessageSquare,
 };
 
 export function WorkSection() {

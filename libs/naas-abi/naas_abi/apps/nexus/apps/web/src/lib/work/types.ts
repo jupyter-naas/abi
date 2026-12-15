@@ -457,6 +457,8 @@ export interface BoardChange {
   documents: ChangedDocument[];
   /** The project changed as a whole: read it again. */
   all?: boolean;
+  /** A change of the organisation's partition (its coordinators', its Masters'): its id. */
+  organisation?: string;
 }
 
 /** Whether `allowed` names `action`. Null (not read yet) names nothing. */
