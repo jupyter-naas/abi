@@ -1,0 +1,420 @@
+'use client';
+
+/**
+ * The Changes tab of the task panel: the pull request card, the task's diff (all of it, or since
+ * a review round), the line comments a person writes on it, the "Send back with comments" form,
+ * and the review rounds with their comments.
+ *
+ * Comments are a draft in the browser until they are sent (`useDrafts`). One send is one round:
+ * `POST /tasks/{id}/send-back` with the note and every comment, then the task is in its build
+ * column. A send that may have reached the API keeps its idempotency key, so sending the same
+ * drafts again writes one note only.
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { GitCompare, RefreshCw, Send, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/input';
+import { Notice } from '@/components/ui/notice';
+import { Loading, Spinner } from '@/components/ui/spinner';
+import { toast } from '@/components/ui/toast';
+import { timeAgo } from '@/lib/notifications/inbox-model';
+import { authorLabel, columnLabel } from '@/lib/work/task-panel';
+import {
+  addDraft,
+  anchorLabel,
+  anchorOf,
+  buildColumn,
+  canSendBack,
+  draftsInOrder,
+  fileStatusLabel,
+  hasDrafts,
+  keptSince,
+  newerHead,
+  parsePatch,
+  placeComments,
+  removeDraft,
+  roundChoices,
+  roundComments,
+  roundsInOrder,
+  sameCommit,
+  selectLine,
+  sendBackInput,
+  sendRefusal,
+  setDraftBody,
+  shortSha,
+  totals,
+  type LinePoint,
+  type LineSelection,
+} from '@/lib/work/task-changes';
+import type { LineComment } from '@/lib/work/types';
+import { DiffFile, fileElementId } from './diff-file';
+import { Markdown } from './markdown';
+import type { PanelState } from './panel-state';
+import { PullRequestCard } from './pull-request-card';
+import { newId, useDiff, useDrafts, useLanding, useRounds } from './use-changes';
+
+export function TaskChanges({ panel }: { panel: PanelState }) {
+  const { api, task, definition, allowed, workspaceId } = panel;
+  const [since, setSince] = useState<number | null>(null);
+  const [roundGone, setRoundGone] = useState<number | null>(null);
+  const [selection, setSelection] = useState<LineSelection | null>(null);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+
+  const landing = useLanding(api, task.id, task.project_id);
+  const rounds = useRounds(api, task.id, task.project_id);
+  const onRoundGone = useCallback((gone: number) => {
+    setRoundGone(gone);
+    setSince(null);
+  }, []);
+  const diff = useDiff(api, task.id, since, onRoundGone);
+  const { drafts, update, clear } = useDrafts(workspaceId, task.id);
+
+  const roundList = useMemo(() => rounds.value?.items ?? [], [rounds.value]);
+  // A round the rounds no longer offer (no head) is not a choice.
+  const chosen = keptSince(since, rounds.value ? roundList : null);
+  useEffect(() => {
+    if (chosen !== since) setSince(chosen);
+  }, [chosen, since]);
+
+  const shown = diff.value;
+  const head = shown?.head ?? null;
+  const oldSide = shown?.since === null || shown?.since === undefined;
+  const parsed = useMemo(
+    () => (shown?.files ?? []).map((file) => ({ file, hunks: file.patch ? parsePatch(file.patch) : [] })),
+    [shown],
+  );
+  const earlier = useMemo(() => roundComments(roundList), [roundList]);
+  const canComment = canSendBack(allowed, definition, task.stage) && Boolean(head);
+  const moved = newerHead(shown, landing.value?.pull_request?.head_commit);
+
+  // A new diff (another round, a read again) drops a selection it may not hold.
+  useEffect(() => setSelection(null), [shown]);
+
+  const onSelect = useCallback((point: LinePoint, extend: boolean) => {
+    setSendError(null);
+    setSelection((current) => selectLine(current, point, extend));
+  }, []);
+
+  const onComment = (body: string) => {
+    if (!selection || !head) return;
+    const file = parsed.find((p) => p.file.path === selection.path);
+    if (!file) return;
+    const anchor = anchorOf(file.hunks, selection);
+    if ('refusal' in anchor) return;
+    update((d) => addDraft(d, anchor, head, body, newId()));
+    setSelection(null);
+  };
+
+  const send = async () => {
+    if (sending) return;
+    const refusal = sendRefusal(drafts);
+    if (refusal) {
+      setSendError(refusal);
+      return;
+    }
+    const key = drafts.key ?? newId();
+    const keyed = { ...drafts, key };
+    update(keyed); // a send that may reach the API keeps its key: sent again, it writes one note
+    setSending(true);
+    setSendError(null);
+    try {
+      const sent = await api.sendBack(task.id, sendBackInput(keyed, key));
+      clear();
+      setSelection(null);
+      toast({ tone: 'success', title: `Sent back to ${columnLabel(definition, sent.task.stage)}` });
+      rounds.reload();
+      landing.reload();
+      panel.done();
+    } catch (error) {
+      panel.report(error, 'The task was not sent back');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const draftList = draftsInOrder(drafts.comments);
+  const sum = totals(shown?.files ?? []);
+  const choices = roundChoices(roundList);
+  const target = buildColumn(definition);
+
+  return (
+    <div className="work-changes" data-testid="work-changes">
+      <PullRequestCard panel={panel} landing={landing} />
+
+      <section className="work-panel-section" aria-labelledby="work-changes-title">
+        <div className="work-panel-section-head">
+          <h2 id="work-changes-title" className="work-panel-section-title">
+            Changes{' '}
+            {shown && shown.files.length > 0 && <span className="work-panel-count">{shown.files.length}</span>}
+          </h2>
+          <span className="work-panel-header-spacer" />
+          {choices.length > 1 && (
+            <label className="work-changes-round">
+              <span className="sr-only">Changes to show</span>
+              <select
+                value={since === null ? '' : String(since)}
+                onChange={(event) => {
+                  setRoundGone(null);
+                  setSince(event.target.value ? Number(event.target.value) : null);
+                }}
+                data-testid="work-changes-since"
+              >
+                {choices.map((choice) => (
+                  <option key={choice.label} value={choice.since === null ? '' : String(choice.since)}>
+                    {choice.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Read the changes again"
+            title="Read the changes again"
+            onClick={diff.reload}
+            disabled={diff.loading}
+            data-testid="work-changes-reload"
+          >
+            {diff.loading ? <Spinner size={14} /> : <RefreshCw size={14} aria-hidden="true" />}
+          </Button>
+        </div>
+
+        {roundGone !== null && (
+          <Notice tone="warning">
+            <span data-testid="work-round-gone">
+              The branch no longer holds the head of round {roundGone} (it was rebased or made again): all the changes show.
+            </span>
+          </Notice>
+        )}
+        {moved && (
+          <Notice tone="info">
+            <span data-testid="work-changes-moved">
+              The branch moved to <code>{shortSha(moved)}</code> since this diff was read.{' '}
+              <Button variant="link" size="sm" onClick={diff.reload}>
+                Show the new changes
+              </Button>
+            </span>
+          </Notice>
+        )}
+
+        {!shown ? (
+          diff.error ? (
+            <Notice tone={diff.refused ? 'warning' : 'error'}>
+              {diff.refused ? `You may not read the changes of this repository. ${diff.error}` : diff.error}
+            </Notice>
+          ) : (
+            <Loading label="Reading the changes…" />
+          )
+        ) : shown.nothing ? (
+          <p className="work-panel-none" data-testid="work-changes-nothing">
+            {shown.reason ?? 'There is nothing to show.'}
+            {shown.nothing === 'landed' && shown.commit && (
+              <>
+                {' '}
+                (<code>{shortSha(shown.commit)}</code>)
+              </>
+            )}
+          </p>
+        ) : (
+          <>
+            {diff.error && <Notice tone="error">{diff.error}</Notice>}
+            <p className="work-changes-meta">
+              <GitCompare size={12} aria-hidden="true" />
+              {shown.branch && <code>{shown.branch}</code>}
+              {shown.head && (
+                <>
+                  {' '}
+                  at <code data-testid="work-changes-head">{shortSha(shown.head)}</code>
+                </>
+              )}
+              {shown.since !== null
+                ? ` · since round ${shown.since}`
+                : shown.base && (
+                    <>
+                      {' '}
+                      against <code>{shown.base}</code>
+                    </>
+                  )}
+              {' · '}
+              <span className="work-diff-add">+{sum.additions}</span> <span className="work-diff-del">−{sum.deletions}</span>
+            </p>
+            {shown.truncated && (
+              <Notice tone="warning">Some files are not shown: the diff has more files than the tab reads.</Notice>
+            )}
+            {shown.files.length === 0 ? (
+              <p className="work-panel-none">No file changed.</p>
+            ) : (
+              <ol className="work-changes-files" aria-label="Changed files">
+                {shown.files.map((file, index) => (
+                  <li key={file.path} data-testid="work-changes-file">
+                    <button
+                      type="button"
+                      className="work-changes-file-link"
+                      onClick={() => document.getElementById(fileElementId(index))?.scrollIntoView({ block: 'start' })}
+                    >
+                      <span className="work-diff-path">{file.path}</span>
+                    </button>
+                    <span className="work-changes-file-status">
+                      {file.binary ? 'Binary' : file.too_large ? 'Too large' : fileStatusLabel(file.status)}
+                    </span>
+                    <span className="work-diff-counts">
+                      <span className="work-diff-add">+{file.additions}</span>{' '}
+                      <span className="work-diff-del">−{file.deletions}</span>
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+            {canComment && (
+              <p className="work-panel-hint">
+                Click a line number to comment on it; Shift-click another number of the same side for a range.
+                {!oldSide && ' Since a round, comments go on the new side only.'}
+              </p>
+            )}
+            {parsed.map(({ file, hunks }, index) => (
+              <DiffFile
+                key={file.path}
+                file={file}
+                index={index}
+                hunks={hunks}
+                canComment={canComment}
+                oldSide={oldSide}
+                selection={selection}
+                onSelect={onSelect}
+                onCancel={() => setSelection(null)}
+                onComment={onComment}
+                drafts={placeComments(file.path, hunks, drafts.comments, head, oldSide)}
+                earlier={placeComments(file.path, hunks, earlier, head, oldSide)}
+                onRemoveDraft={(id) => update((d) => removeDraft(d, id))}
+              />
+            ))}
+          </>
+        )}
+      </section>
+
+      {(canSendBack(allowed, definition, task.stage) || hasDrafts(drafts)) && (
+        <section className="work-panel-section work-review" aria-labelledby="work-review-title" data-testid="work-review">
+          <h2 id="work-review-title" className="work-panel-section-title">
+            Your review {draftList.length > 0 && <span className="work-panel-count">{draftList.length}</span>}
+          </h2>
+          {draftList.length > 0 && (
+            <ul className="work-review-drafts" aria-label="Draft comments">
+              {draftList.map((comment) => (
+                <li key={comment.id} data-testid="work-review-draft">
+                  <span className="work-review-anchor">
+                    {anchorLabel(comment)}
+                    {head && !sameCommit(comment.commit, head) && ` · on ${shortSha(comment.commit)}`}
+                  </span>
+                  <span className="work-review-body">{comment.body}</span>
+                  <button
+                    type="button"
+                    className="work-diff-inline-remove"
+                    aria-label={`Remove the draft on ${anchorLabel(comment)}`}
+                    onClick={() => update((d) => removeDraft(d, comment.id))}
+                  >
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {canSendBack(allowed, definition, task.stage) ? (
+            <form
+              className="work-panel-note-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void send();
+              }}
+            >
+              <Textarea
+                aria-label="The round's note (Markdown)"
+                placeholder="What the builder must change (Markdown)"
+                rows={3}
+                value={drafts.body}
+                onChange={(event) => update((d) => setDraftBody(d, event.target.value))}
+                data-testid="work-review-body"
+              />
+              {sendError && (
+                <p className="work-diff-refusal" role="alert">
+                  {sendError}
+                </p>
+              )}
+              <div className="work-diff-composer-actions">
+                <Button type="submit" size="sm" disabled={sending || !hasDrafts(drafts)} data-testid="work-send-back">
+                  {sending ? <Spinner size={12} /> : <Send size={12} aria-hidden="true" />}
+                  Send back with comments
+                </Button>
+                {hasDrafts(drafts) && (
+                  <Button type="button" size="sm" variant="ghost" onClick={clear} disabled={sending} data-testid="work-review-clear">
+                    Discard the drafts
+                  </Button>
+                )}
+              </div>
+              {target && (
+                <p className="work-panel-hint">
+                  The task goes back to {columnLabel(definition, target)} with this note and its comments.
+                </p>
+              )}
+            </form>
+          ) : (
+            <p className="work-panel-hint">
+              The task cannot be sent back from {columnLabel(definition, task.stage)}: these drafts stay in this browser.{' '}
+              <Button variant="link" size="sm" onClick={clear}>
+                Discard them
+              </Button>
+            </p>
+          )}
+        </section>
+      )}
+
+      <section className="work-panel-section" aria-labelledby="work-rounds-title">
+        <h2 id="work-rounds-title" className="work-panel-section-title">
+          Review rounds {roundList.length > 0 && <span className="work-panel-count">{roundList.length}</span>}
+        </h2>
+        {rounds.error && !rounds.value ? (
+          <Notice tone="error">{rounds.error}</Notice>
+        ) : roundList.length === 0 ? (
+          <p className="work-panel-none">{rounds.value ? 'No round yet: no one sent the task back.' : 'Reading the rounds…'}</p>
+        ) : (
+          <ol className="work-panel-notes" aria-label="Review rounds">
+            {roundsInOrder(roundList).map((round) => (
+              <li key={round.number} className="work-panel-note" data-testid="work-round">
+                <p className="work-panel-note-meta">
+                  <span className="work-panel-note-author">Round {round.number}</span>
+                  <span>
+                    {authorLabel(round, definition)} sent it back from {columnLabel(definition, round.source)}
+                  </span>
+                  <time dateTime={round.at} title={new Date(round.at).toLocaleString()}>
+                    {timeAgo(round.at)}
+                  </time>
+                  {round.head && <code>{shortSha(round.head)}</code>}
+                </p>
+                {round.note?.body && <Markdown text={round.note.body} />}
+                {round.note?.comments && round.note.comments.length > 0 && <CommentList comments={round.note.comments} />}
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/** A note's line comments, as a list: where each is, the lines it quotes, and its text. */
+export function CommentList({ comments }: { comments: readonly LineComment[] }) {
+  return (
+    <ul className="work-comments" aria-label="Line comments">
+      {comments.map((comment, index) => (
+        <li key={index} className="work-comment" data-testid="work-line-comment">
+          <p className="work-comment-anchor">
+            <code>{anchorLabel(comment)}</code> <span className="work-comment-commit">on {shortSha(comment.commit)}</span>
+          </p>
+          {comment.text && <pre className="work-comment-quote">{comment.text}</pre>}
+          <Markdown text={comment.body} />
+        </li>
+      ))}
+    </ul>
+  );
+}

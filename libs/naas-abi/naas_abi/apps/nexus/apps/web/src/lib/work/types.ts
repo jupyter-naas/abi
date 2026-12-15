@@ -23,6 +23,7 @@ export type WorkAction =
   | 'LinkTasks'
   | 'StartRun'
   | 'StopRun'
+  | 'LandTask'
   | 'DeleteTask'
   | 'ApproveStage'
   | 'GetWorkflow'
@@ -143,6 +144,23 @@ export interface Note {
   by_name: string | null;
   /** The reader did it. */
   by_you: boolean;
+  /** Comments pinned to lines of the task's changes (a review round's note). */
+  comments?: LineComment[];
+}
+
+/**
+ * A comment on lines `line` to `end_line` of a file of the task's changes. `side`: `new`, lines
+ * of the branch; `old`, removed lines, numbered as in the base. `commit`: the branch's head it
+ * was made on. `text`: the lines it quotes, one text line for each.
+ */
+export interface LineComment {
+  path: string;
+  side: 'new' | 'old' | string;
+  line: number;
+  end_line: number | null;
+  commit: string;
+  text: string;
+  body: string;
 }
 
 export interface TaskFile {
@@ -205,6 +223,137 @@ export interface TaskDetail {
   runs: Run[];
   /** The caller's id as a task's `owner_id` and an agent session's `owner` give it (not the Nexus user id). */
   you?: string | null;
+}
+
+// -- changes, review rounds and the landing --------------------------------------------
+
+/** One file of a task's changes. `patch` is null for a binary file, a file over a limit (`too_large`), or one the forge gave none for. */
+export interface ChangedFile {
+  path: string;
+  old_path: string | null;
+  /** As the forge says: added, modified, removed, renamed... */
+  status: string;
+  additions: number;
+  deletions: number;
+  patch: string | null;
+  binary: boolean;
+  too_large: boolean;
+}
+
+/** Why a task's changes show nothing. */
+export type NothingReason = 'nothing' | 'landed' | 'gone' | 'no_repository' | 'unpushed';
+
+/**
+ * `GET /tasks/{id}/changes`: the task's branch at `head` against `base` (at `base_commit`, from
+ * their merge base), or since round `since`. `truncated`: files are missing. With nothing to
+ * show, `nothing` says why and `reason` says it to a reader (`commit`: the landed commit).
+ */
+export interface TaskDiff {
+  task_id: number;
+  files: ChangedFile[];
+  branch: string | null;
+  base: string | null;
+  head: string | null;
+  base_commit: string | null;
+  since: number | null;
+  truncated: boolean;
+  nothing: NothingReason | string | null;
+  reason: string | null;
+  commit: string | null;
+}
+
+/** A review round: a move of the task back into its build column, with its note and the branch's head then. */
+export interface Round {
+  number: number;
+  task_id: number;
+  author: string;
+  at: string;
+  /** The column it was sent back from. */
+  source: string;
+  /** Its build column. */
+  target: string;
+  by_id: string | null;
+  by_name: string | null;
+  by_you: boolean;
+  /** The head commit of the task's branch then; null when it was not read. */
+  head: string | null;
+  note: Note | null;
+}
+
+/** `POST /tasks/{id}/send-back`: one note with its line comments, then the task back to its build column. */
+export interface SendBackInput {
+  body: string;
+  comments: LineComment[];
+  idempotency_key?: string;
+}
+
+export interface SentBack {
+  note: Note;
+  task: Task;
+  /** An earlier call with the same key did it all: this one did nothing. */
+  repeated: boolean;
+}
+
+/** A landing's status: `not_landed` keeps the work of a task whose landing is off. */
+export type LandingStatus = 'landing' | 'landed' | 'failed' | 'conflict' | 'not_landed' | 'discarding' | 'discarded';
+
+/** The task's latest landing. */
+export interface Landing {
+  task_id: number;
+  status: LandingStatus | string;
+  branch: string;
+  started_at: string;
+  base: string | null;
+  /** The commit it landed as. */
+  commit: string | null;
+  error: string | null;
+  ended_at: string | null;
+  git_refused: boolean;
+  pull_request: string | null;
+  pull_number: number | null;
+  /** What it waits for (the checks of its pull request). */
+  waiting: string | null;
+  branch_note: string | null;
+  version: number;
+}
+
+export interface PullCheck {
+  name: string;
+  /** pending, passing, failing or skipped. */
+  state: string;
+  link: string | null;
+}
+
+/** The task's pull request as the forge last answered; `number` null: none, and `reason` says why. */
+export interface PullRequest {
+  task_id: number;
+  number: number | null;
+  url: string | null;
+  /** open, merged or closed. */
+  state: string | null;
+  repository: string | null;
+  /** Its head branch and its base branch. */
+  head: string | null;
+  base: string | null;
+  head_commit: string | null;
+  mergeable: boolean | null;
+  checks: PullCheck[];
+  reason: string | null;
+  /** Opening it failed: a retry opens it. */
+  failed: boolean;
+  read_at: string | null;
+  updated_at: string | null;
+  held_reason: string | null;
+  version: number;
+}
+
+/** `GET /tasks/{id}/landing`: `opening`, its pull request opens now; `starting`, its landing starts now. */
+export interface TaskLandingState {
+  task_id: number;
+  landing: Landing | null;
+  pull_request: PullRequest | null;
+  opening: boolean;
+  starting: boolean;
 }
 
 /** What a card shows of a task beyond the task itself: read with the board only. */
