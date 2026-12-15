@@ -20,6 +20,7 @@ import {
   presentQuickModules,
   toggleQuickModule,
   ontologyDetailsEntryRoute,
+  ontologyKindTermsRoute,
   ontologyTabRoute,
   termPageReturnLabel,
   termPageReturnRoute,
@@ -247,6 +248,21 @@ describe('the ontology detail', () => {
     expect(types.get('dashboardFile')).toBe(people.path);
     expect(types.getAll('termFilter')).toEqual(['entity']);
     expect(ontologyTabRoute(base, 'overview').get('view')).toBe('overview');
+  });
+
+  it('a KPI figure opens Terms filtered to its kind, even when that kind is already picked', () => {
+    const base = `browser=dictionary&dashboardFile=${encodeURIComponent(people.path)}&view=overview&termFilter=all`;
+    const classes = ontologyKindTermsRoute(base, 'entity');
+    expect(classes.get('view')).toBe('terms');
+    expect(classes.getAll('termFilter')).toEqual(['entity']);
+    expect(classes.get('dashboardFile')).toBe(people.path);
+    // Back on Overview, the same figure again: still Classes, not every kind.
+    const again = ontologyKindTermsRoute(ontologyTabRoute(classes.toString(), 'overview').toString(), 'entity');
+    expect(termsKind(again.toString())).toEqual({ kind: 'entity', kinds: ['entity'] });
+    const restrictions = ontologyKindTermsRoute(classes.toString(), 'restriction');
+    expect(termsKind(restrictions.toString()).kind).toBe('restriction');
+    expect(termsKind(ontologyKindTermsRoute(restrictions.toString(), 'restriction').toString()).kind).toBe('restriction');
+    expect(termsKind(ontologyKindTermsRoute(restrictions.toString(), 'relationship').toString())).toEqual({ kind: 'relationship', kinds: ['relationship'] });
   });
 
   it('View › Dashboard opens the Overview of the open ontology, else the ontologies', () => {

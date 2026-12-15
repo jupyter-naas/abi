@@ -21,7 +21,7 @@ import {
 } from './ontology-dashboard';
 import type { DictionaryTerm } from './ontology-dictionary-tree';
 import { termKey } from './ontology-context';
-import { dictionaryFilters, kindForView, viewRoute } from './ontology-navigation';
+import { dictionaryFilterRoute, dictionaryFilters, kindForView, viewRoute } from './ontology-navigation';
 
 const one = (value: string | null | undefined): string[] => (value ? [value] : []);
 /** Numbers sort as numbers: zero-padded, unknown first. */
@@ -387,6 +387,13 @@ export function ontologyTabRoute(query: string, tab: OntologyTab): URLSearchPara
   params.delete('term');
   params.delete('termType');
   return params;
+}
+
+/** A KPI figure of the open ontology: its Terms tab, filtered to that kind, however often it is clicked. */
+export function ontologyKindTermsRoute(query: string, type: OntologyKindFigure['type']): URLSearchParams {
+  const params = dictionaryFilterRoute(query, type === 'restriction' ? 'all' : type);
+  if (type === 'restriction') params.set('dashboardType', 'restriction');
+  return ontologyTabRoute(params.toString(), 'terms');
 }
 
 const TERM_RETURN_VIEWS = ['overview', 'types', 'network', 'terms', 'details'] as const;

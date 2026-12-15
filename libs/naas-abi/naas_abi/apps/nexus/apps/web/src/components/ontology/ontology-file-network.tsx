@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { authFetch } from '@/stores/auth';
+import { useOntologyStore } from '@/stores/ontology';
 import { getApiUrl } from '@/lib/config';
 import type { DashboardRestriction } from '@/lib/ontology-dashboard';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
@@ -17,12 +18,36 @@ const OntologyFileNetworkFlow = dynamic(
 
 type Slices = { path: string; items: ProcessSlice[]; loading: boolean; error?: string };
 
+const NO_SLICES: ProcessSlice[] = [];
+const NO_FIELDS: readonly string[] = [];
+const sliceRequests = new Map<string, Promise<ProcessSlice[]>>();
+const sliceResults = new Map<string, ProcessSlice[]>();
+const slicesKey = (workspaceId: string, path: string, revision: number) => JSON.stringify([workspaceId, path, revision]);
+
+/** The process slices of one file, asked once per workspace revision: the Network tab and a remount share them. */
+function loadProcessSlices(workspaceId: string, path: string, revision: number): Promise<ProcessSlice[]> {
+  const key = slicesKey(workspaceId, path, revision);
+  const pending = sliceRequests.get(key);
+  if (pending) return pending;
+  const request = (async () => {
+    const response = await authFetch(`${getApiUrl()}/api/ontology/process-slices?${new URLSearchParams({ workspace_id: workspaceId, path })}`);
+    if (!response.ok) throw new Error('Could not load the process files.');
+    const data: { items?: ProcessSlice[] } = await response.json();
+    const items = Array.isArray(data.items) ? data.items : [];
+    sliceResults.set(key, items);
+    return items;
+  })();
+  sliceRequests.set(key, request);
+  request.catch(() => { if (sliceRequests.get(key) === request) sliceRequests.delete(key); });
+  return request;
+}
+
 /**
  * One ontology file as a network in the BFO 7 buckets layout: its classes and
  * the restrictions it states. A consolidated module ontology can be narrowed
  * to the process slices it carries.
  */
-export function OntologyFileNetwork({ workspaceId, path, fileTerms, restrictions, terms, zones: zonesProp, showRestrictions: restrictionsProp, showObjectProperties: objectPropertiesProp, fields = [], quickFilters = true, selectedNodeId, onSelect, onOpenTerm, onExploreTerm }: {
+export function OntologyFileNetwork({ workspaceId, path, fileTerms, restrictions, terms, zones: zonesProp, showRestrictions: restrictionsProp, showObjectProperties: objectPropertiesProp, fields = NO_FIELDS, quickFilters = true, selectedNodeId, onSelect, onOpenTerm, onExploreTerm }: {
   workspaceId: string; path: string; fileTerms: DictionaryTerm[]; restrictions: DashboardRestriction[]; terms: DictionaryTerm[];
   /** The view bar owns these when it draws the quick filters. */
   zones?: boolean; showRestrictions?: boolean; showObjectProperties?: boolean;
@@ -33,7 +58,11 @@ export function OntologyFileNetwork({ workspaceId, path, fileTerms, restrictions
   onOpenTerm: (term: DictionaryTerm) => void;
   onExploreTerm: (term: DictionaryTerm) => void;
 }) {
-  const [slices, setSlices] = useState<Slices | null>(null);
+  const revision = useOntologyStore(state => state.graphRefreshTrigger);
+  const [slices, setSlices] = useState<Slices | null>(() => {
+    const cached = sliceResults.get(slicesKey(workspaceId, path, revision));
+    return cached ? { path, items: cached, loading: false } : null;
+  });
   const [selected, setSelected] = useState<{ path: string; ids: Set<string> }>({ path, ids: new Set() });
   const [focusRequestKey, setFocusRequestKey] = useState(0);
   const [zonesOn, setZonesOn] = useState(true);
@@ -44,29 +73,30 @@ export function OntologyFileNetwork({ workspaceId, path, fileTerms, restrictions
   const showObjectProperties = objectPropertiesProp ?? objectPropertiesOn;
 
   useEffect(() => {
+    const cached = sliceResults.get(slicesKey(workspaceId, path, revision));
+    if (cached) {
+      setSlices(current => current?.path === path && current.items === cached ? current : { path, items: cached, loading: false });
+      return;
+    }
     let cancelled = false;
     setSlices({ path, items: [], loading: true });
-    void (async () => {
-      try {
-        const response = await authFetch(`${getApiUrl()}/api/ontology/process-slices?${new URLSearchParams({ workspace_id: workspaceId, path })}`);
-        if (!response.ok) throw new Error('Could not load the process files.');
-        const data: { items?: ProcessSlice[] } = await response.json();
-        if (!cancelled) setSlices({ path, items: Array.isArray(data.items) ? data.items : [], loading: false });
-      } catch (error) {
-        if (!cancelled) setSlices({ path, items: [], loading: false, error: error instanceof Error ? error.message : 'Could not load the process files.' });
-      }
-    })();
+    loadProcessSlices(workspaceId, path, revision).then(
+      (items) => { if (!cancelled) setSlices({ path, items, loading: false }); },
+      (error) => { if (!cancelled) setSlices({ path, items: [], loading: false, error: error instanceof Error ? error.message : 'Could not load the process files.' }); },
+    );
     return () => { cancelled = true; };
-  }, [workspaceId, path]);
+  }, [workspaceId, path, revision]);
 
-  const items = useMemo(() => slices?.path === path ? slices.items : [], [slices, path]);
+  const items = useMemo(() => slices?.path === path ? slices.items : NO_SLICES, [slices, path]);
   const chosen = useMemo(() => selected.path === path ? selected.ids : new Set<string>(), [selected, path]);
+  // Slices only narrow the drawing once a process is picked: their arrival alone must not lay the graph out again.
+  const drawnSlices = chosen.size ? items : NO_SLICES;
   const network = useMemo(
     () => presentFileNetwork(
-      buildFileNetwork(fileTerms, restrictions, terms, items, chosen, { restrictions: showRestrictions, properties: showObjectProperties }),
+      buildFileNetwork(fileTerms, restrictions, terms, drawnSlices, chosen, { restrictions: showRestrictions, properties: showObjectProperties }),
       fields,
     ),
-    [fileTerms, restrictions, terms, items, chosen, showRestrictions, showObjectProperties, fields],
+    [fileTerms, restrictions, terms, drawnSlices, chosen, showRestrictions, showObjectProperties, fields],
   );
   const toggle = (id: string) => setSelected(current => {
     const ids = new Set(current.path === path ? current.ids : []);

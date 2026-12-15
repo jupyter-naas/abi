@@ -4,13 +4,12 @@
  * One ontology opened from the Ontology page (`dashboardFile`): back, then tabs
  * (Overview · Network · Terms · Details). A term is a separate page.
  */
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, ArrowRight, X } from 'lucide-react';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
 import {
-  dashboardKindRoute,
   dashboardRoute,
   isPseudoKind,
   type DashboardTile,
@@ -21,6 +20,7 @@ import { termKey } from '@/lib/ontology-context';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
 import {
   ontologyDetailTab,
+  ontologyKindTermsRoute,
   ontologyKpis,
   ontologyTabRoute,
   termPageRoute,
@@ -109,6 +109,16 @@ export function OntologyDetailPage({
   const tab = ontologyDetailTab(query);
   const navigate = (next: URLSearchParams) => router.push(`?${next}`, { scroll: false });
   const back = () => navigate(dashboardRoute(query));
+  // Fetch the graph's code once the tab in view has painted, so Network opens without waiting for it.
+  useEffect(() => {
+    const preload = () => { void import('./ontology-file-network-flow'); };
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(preload, { timeout: 4000 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = window.setTimeout(preload, 1500);
+    return () => window.clearTimeout(id);
+  }, []);
   const kpis = useMemo(() => (tile ? ontologyKpis(tile, terms, ontologies) : null), [tile, terms, ontologies]);
   const kinds = dictionaryFilters(query);
   const dashboardType = params.get('dashboardType');
@@ -164,11 +174,7 @@ export function OntologyDetailPage({
               <button
                 type="button"
                 className="ontology-kind-kpi-body"
-                onClick={() => {
-                  const next = dashboardKindRoute(query, figure.type);
-                  next.set('view', 'terms');
-                  navigate(next);
-                }}
+                onClick={() => navigate(ontologyKindTermsRoute(query, figure.type))}
                 title={
                   figure.type === 'restriction'
                     ? 'Distinct owl:Restriction statements made in this ontology. Open them on Terms.'
@@ -216,9 +222,9 @@ export function OntologyDetailPage({
     ) : (
       <OntologyTermsDatabase
         network
-        key={typed.kind}
+        key="network"
         workspaceId={workspaceId}
-        kind={typed.kind}
+        kind="all"
         records={records}
         graph={workspaceId ? {
           path: tile.path,
@@ -242,7 +248,7 @@ export function OntologyDetailPage({
     ) : (
       <OntologyTermsDatabase
         catalog
-        key={typed.kind}
+        key={`terms:${typed.kind}`}
         workspaceId={workspaceId}
         kind={typed.kind}
         records={records}

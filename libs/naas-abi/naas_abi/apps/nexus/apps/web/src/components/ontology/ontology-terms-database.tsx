@@ -149,7 +149,7 @@ export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, 
         <button type="button" className="ontology-quick-filter" aria-pressed={restrictionsOn} onClick={() => setRestrictionsOn((on) => !on)}>Restrictions</button>
         <button type="button" className="ontology-quick-filter" aria-pressed={objectPropertiesOn} onClick={() => setObjectPropertiesOn((on) => !on)}>Object properties</button>
       </div>} />
-    {(network || !catalog) && view.type === 'network' && graph && workspaceId ? (
+    {(network || !catalog) && view.type === 'network' && graph && workspaceId ? api.hydrated && (
       <OntologyFileNetwork
         workspaceId={workspaceId}
         path={graph.path}

@@ -51,6 +51,11 @@ export function OntologyTermNetworkBlock({
 
   const selectedNode = graph.nodes.find((node) => node.id === selectedNodeId) ?? null;
   const inspected = selectedNode ? inspectorTerm(selectedNode, terms) : undefined;
+  const classCount = graph.nodes.length;
+  const restrictionCount = graph.edges.length;
+  const shows = term.type === 'relationship'
+    ? 'This object property and the classes its restrictions join, placed in the BFO 7 buckets.'
+    : 'This class and the classes its restrictions point to, placed in the BFO 7 buckets.';
   const query = basePath ? 'view=classes' : params?.toString() || '';
   const openTerm = (target: DictionaryTerm) => {
     const next = termRoute(query, target);
@@ -61,7 +66,18 @@ export function OntologyTermNetworkBlock({
   return (
     <section ref={block} className="ontology-context-network" aria-label={`Network for ${term.name}`}>
       <div className="ontology-context-network-head">
-        <h2>Network <span>{graph.nodes.length} {graph.nodes.length === 1 ? 'class' : 'classes'} · {graph.edges.length} {graph.edges.length === 1 ? 'restriction' : 'restrictions'}</span></h2>
+        <div className="min-w-0">
+          <div className="flex min-w-0 items-center gap-2">
+            <h2>Network</h2>
+            <span className="inline-flex shrink-0 items-center bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+              {classCount.toLocaleString()} {classCount === 1 ? 'class' : 'classes'}
+            </span>
+            <span className="inline-flex shrink-0 items-center bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+              {restrictionCount.toLocaleString()} {restrictionCount === 1 ? 'restriction' : 'restrictions'}
+            </span>
+          </div>
+          <p className="mt-0.5 text-sm text-muted-foreground">{shows}</p>
+        </div>
         {graph.edges.length > 0 && (
           <button type="button" className="ontology-quick-filter" aria-pressed={zones} onClick={() => setZones((on) => !on)}>Zone</button>
         )}
