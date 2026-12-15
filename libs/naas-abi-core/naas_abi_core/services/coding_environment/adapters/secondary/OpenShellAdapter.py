@@ -56,6 +56,10 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     DEFAULT_PROCESS_ENVIRONMENT,
+    GIT_BOT_TOKEN,
+    GIT_CREDENTIAL_KINDS,
+    GIT_REPO_TOKEN,
+    GIT_USER_TOKEN,
     PHASE_ERROR,
     PHASE_PROVISIONING,
     PHASE_RUNNING,
@@ -63,6 +67,7 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     AccessDeniedError,
     CodingEnvironmentError,
     CredentialGrant,
+    GitGrant,
     InvalidRequestError,
     ISandboxAdapter,
     ProcessOutput,
@@ -78,6 +83,8 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     WorkspaceTemplate,
     branch_name_ok,
     env_name_ok,
+    repository_folder,
+    split_repository,
 )
 from naas_abi_core.services.secret.SecretPorts import SECRET_KEY_PATTERN
 from naas_abi_sdk.openshell.client import (
@@ -103,6 +110,7 @@ from naas_abi_sdk.openshell.client import (
 
 __all__ = [
     "AGENT_BINARIES",
+    "FORGE_GIT_PROFILE_PREFIX",
     "GIT_PROFILE",
     "GIT_TOKEN_ENV",
     "MCP_KEY_ENV",
@@ -111,6 +119,7 @@ __all__ = [
     "PROFILES_DIR",
     "OpenShellAdapter",
     "OpenShellEgressRule",
+    "OpenShellForge",
     "OpenShellTemplate",
     "image_reference_ok",
 ]
@@ -119,6 +128,9 @@ __all__ = [
 #: its placeholder in the sandbox.
 GIT_PROFILE = "abi-forgejo-git"
 GIT_TOKEN_ENV = "ABI_GIT_TOKEN"
+#: The provider profile of a named forge's git credential: this prefix and the
+#: forge's name (``abi-git-github``).
+FORGE_GIT_PROFILE_PREFIX = "abi-git-"
 
 #: Provider profile of ABI's MCP endpoint (an agent session's key), and the
 #: variable that holds its placeholder in the sandbox.
@@ -154,6 +166,8 @@ ANNOTATION_ENVIRONMENT = "abi.environment"
 ANNOTATION_TEMPLATE = "abi.template"
 ANNOTATION_REPOSITORY = "abi.repository"
 ANNOTATION_GIT_TOKEN = "abi.git-token"
+# The kind of a git provider's credential (``GIT_CREDENTIAL_KINDS``).
+ANNOTATION_GIT_KIND = "abi.git-kind"
 ANNOTATION_SECRET = "abi.secret"
 ANNOTATION_PROFILE = "abi.profile"
 ANNOTATION_ENV_VAR = "abi.env-var"
@@ -174,13 +188,26 @@ git config --global "credential.$1.helper" "$2"
 git config --global "credential.$1.useHttpPath" false
 # A link that stays silent for a minute fails the clone.
 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 clone --quiet -- "$3" "$4"
-# The branch ($5, checked by the service): the remote's, or a new one.
+# The branch ($5, checked by the service): the remote's, or a new one, cut
+# from the first of the branches after it ($6...) that the remote has (none
+# given: the default branch).
 if [ -n "$5" ]; then
   cd "$4"
-  if git rev-parse --verify --quiet "refs/remotes/origin/$5" >/dev/null; then
-    git checkout --quiet -B "$5" --track "origin/$5" --
+  branch=$5
+  shift 5
+  if git rev-parse --verify --quiet "refs/remotes/origin/$branch" >/dev/null; then
+    git checkout --quiet -B "$branch" --track "origin/$branch" --
+  elif [ "$#" -eq 0 ]; then
+    git checkout --quiet -b "$branch" --
   else
-    git checkout --quiet -b "$5" --
+    for from in "$@"; do
+      if git rev-parse --verify --quiet "refs/remotes/origin/$from" >/dev/null; then
+        git checkout --quiet --no-track -b "$branch" "origin/$from" --
+        exit 0
+      fi
+    done
+    echo "abi-clone: the remote has none of the branches to cut $branch from" >&2
+    exit 3
   fi
 fi
 """
@@ -327,6 +354,99 @@ def _git_target(git_url: str | None) -> tuple[str, int, str] | None:
     return parts.hostname, port, base
 
 
+@dataclass(frozen=True)
+class OpenShellForge:
+    """A named forge of ``source_control`` (its ``forges:`` name) whose
+    repositories sandboxes clone: its git root, as a sandbox reaches it, and
+    the key of the secret that holds its bot token, for a forge that mints no
+    repository token (GitHub ``auth: token``, GitLab ``repo_tokens: false``)."""
+
+    git_url: str
+    token_secret: str | None = None
+
+
+@dataclass(frozen=True)
+class _Forge:
+    host: str
+    port: int
+    base: str
+    profile: str
+    token_secret: str | None
+
+
+def _forges(
+    items: Mapping[str, OpenShellForge | Mapping[str, Any]],
+) -> dict[str, _Forge]:
+    found: dict[str, _Forge] = {}
+    for name, item in items.items():
+        forge = (
+            item
+            if isinstance(item, OpenShellForge)
+            else OpenShellForge(
+                git_url=str(item.get("git_url") or ""),
+                token_secret=item.get("token_secret") or None,
+            )
+        )
+        if split_repository(f"{name}:o/n") != (name, "o/n"):
+            raise InvalidRequestError(
+                f"forges: {name!r} is not a forge's name (lowercase letters, "
+                "digits and '-', starting with a letter)"
+            )
+        if forge.token_secret is not None and not SECRET_KEY_PATTERN.fullmatch(
+            forge.token_secret
+        ):
+            raise InvalidRequestError(
+                f"forges.{name}: token_secret is a secret's key, never its value"
+            )
+        target = _git_target(forge.git_url)
+        if target is None:
+            raise InvalidRequestError(f"forges.{name}: git_url is required")
+        found[name] = _Forge(
+            host=target[0],
+            port=target[1],
+            base=target[2],
+            profile=f"{FORGE_GIT_PROFILE_PREFIX}{name}",
+            token_secret=forge.token_secret,
+        )
+    return found
+
+
+def _forge_git_profile(name: str, forge: _Forge) -> dict[str, Any]:
+    """The provider profile of a named forge's git credential: as
+    ``abi-forgejo-git``, at the forge's host, with a stable placeholder (a
+    renewed repository token reaches the git of a running sandbox)."""
+    return {
+        "id": forge.profile,
+        "display_name": f"Git ({name})",
+        "description": f"Git clone, fetch and push to the forge {name}",
+        "category": "source_control",
+        "credentials": [
+            {
+                "name": "token",
+                "description": (
+                    "A token for the sandbox's repository, or the forge's bot token"
+                ),
+                "env_vars": [GIT_TOKEN_ENV],
+                "required": True,
+                "auth_style": "basic",
+                "header_name": "authorization",
+                "stable_placeholder": True,
+            }
+        ],
+        "discovery": {"credentials": ["token"]},
+        "endpoints": [
+            {
+                "host": forge.host,
+                "port": forge.port,
+                "protocol": "rest",
+                "access": "read-write",
+                "enforcement": "enforce",
+            }
+        ],
+        "binaries": ["/usr/bin/git"],
+    }
+
+
 class OpenShellAdapter(ISandboxAdapter):
     """Coding environments as OpenShell sandboxes (see the module docstring)."""
 
@@ -341,6 +461,7 @@ class OpenShellAdapter(ISandboxAdapter):
         egress: Sequence[EgressRule | Mapping[str, Any]] = (),
         blocked: Sequence[HostPattern | Mapping[str, Any]] = (),
         git_url: str | None = None,
+        forges: Mapping[str, OpenShellForge | Mapping[str, Any]] | None = None,
         server_name: str | None = None,
         ready_timeout_seconds: float = 120.0,
         timeout_seconds: float = 30.0,
@@ -361,6 +482,7 @@ class OpenShellAdapter(ISandboxAdapter):
         self._egress = _egress(egress)
         self._blocked = _blocked(blocked)
         self._git = _git_target(git_url)
+        self._forges = _forges(forges or {})
         self._clone_timeout = clone_timeout_seconds
         self._secret_reader = secret_reader
         self._client = OpenShellClient(
@@ -374,7 +496,7 @@ class OpenShellAdapter(ISandboxAdapter):
             **({"sleep": sleep} if sleep is not None else {}),
         )
         self._mcp: tuple[str, int] | None = None
-        self._profiles = load_profiles(self._git[:2] if self._git else None)
+        self._profiles = self._all_profiles()
         self._policy_source: SandboxPolicySource | None = None
         self._policy_writer: SandboxPolicyWriter | None = None
 
@@ -387,8 +509,43 @@ class OpenShellAdapter(ISandboxAdapter):
             return
         _egress([EgressRule(host=target[0], port=target[1], binaries=AGENT_BINARIES)])
         self._mcp = target
-        self._profiles = load_profiles(self._git[:2] if self._git else None, mcp=target)
+        self._profiles = self._all_profiles()
         self._client.forget_workspaces()
+
+    def _all_profiles(self) -> list[dict[str, Any]]:
+        """ABI's provider profiles (the default forge's and the MCP endpoint's
+        with their hosts), and one git profile for each named forge."""
+        return [
+            *load_profiles(self._git[:2] if self._git else None, mcp=self._mcp),
+            *(_forge_git_profile(name, f) for name, f in sorted(self._forges.items())),
+        ]
+
+    # -- named forges ---------------------------------------------------------------
+
+    def git_forges(self) -> tuple[str, ...]:
+        return tuple(sorted(self._forges))
+
+    def forge_token_secret(self, forge: str) -> str | None:
+        found = self._forges.get(forge)
+        return found.token_secret if found is not None else None
+
+    def _git_place(self, repository: str) -> tuple[str, str, str]:
+        """Where a repository is cloned from: the forge's base URL, the
+        provider profile of its git credential, and its path at the forge
+        (``<owner>/<name>``)."""
+        forge, local = split_repository(repository) or ("", "")
+        if not local:
+            raise InvalidRequestError(f"Bad repository {repository!r}")
+        if not forge:
+            if self._git is None:
+                raise InvalidRequestError(
+                    "Cloning needs the forge (git_url) and a git token"
+                )
+            return self._git[2], GIT_PROFILE, local
+        named = self._forges.get(forge)
+        if named is None:
+            raise InvalidRequestError(f"This adapter reaches no forge {forge}")
+        return named.base, named.profile, local
 
     # -- connection -------------------------------------------------------------
 
@@ -662,18 +819,27 @@ class OpenShellAdapter(ISandboxAdapter):
         image = self._image(request.template_id)
         if not request.owner:
             raise AccessDeniedError("A sandbox has an owner")
-        if request.repository is not None and (
-            request.git is None or self._git is None
+        place: tuple[str, str, str] | None = None
+        if request.repository is not None:
+            place = self._git_place(request.repository)
+            if request.git is None:
+                raise InvalidRequestError(
+                    "Cloning needs the forge (git_url) and a git token"
+                )
+        if request.git is not None and (
+            not _GIT_USER.fullmatch(request.git.username)
+            or request.git.kind not in GIT_CREDENTIAL_KINDS
         ):
-            raise InvalidRequestError(
-                "Cloning needs the forge (git_url) and a git token"
-            )
-        if request.git is not None and not _GIT_USER.fullmatch(request.git.username):
             raise InvalidRequestError("Bad git user name")
         if request.branch is not None and (
             request.repository is None or not branch_name_ok(request.branch)
         ):
             raise InvalidRequestError("A branch is a valid name, with a repository")
+        if request.cut_from and (
+            request.branch is None
+            or not all(branch_name_ok(b) for b in request.cut_from)
+        ):
+            raise InvalidRequestError("A branch is cut from valid branch names")
         workspace = self._ensure_workspace(request.organization, request.workspace)
         sandbox = self._sandbox_name(request)
         if self._sandbox(workspace, sandbox) is not None:
@@ -724,19 +890,25 @@ class OpenShellAdapter(ISandboxAdapter):
         try:
             with _ported():
                 providers = []
-                if request.git is not None:
+                if request.git is not None and place is not None:
                     git_provider = random_name("g")
+                    git_annotations = {ANNOTATION_GIT_KIND: request.git.kind}
+                    if request.git.kind == GIT_USER_TOKEN:
+                        # Only a user token is revoked by its name.
+                        git_annotations[ANNOTATION_GIT_TOKEN] = request.git.name
+                    elif request.git.kind == GIT_BOT_TOKEN:
+                        git_annotations[ANNOTATION_SECRET] = request.git.name
                     self._client.create_provider(
                         workspace,
                         git_provider,
-                        profile=GIT_PROFILE,
+                        profile=place[1],
                         credentials={GIT_TOKEN_ENV: request.git.token},
                         labels={
                             LABEL_MANAGED: "true",
                             LABEL_SANDBOX: sandbox,
                             LABEL_KIND: "git",
                         },
-                        annotations={ANNOTATION_GIT_TOKEN: request.git.name},
+                        annotations=git_annotations,
                         scrub=request.git.token,
                     )
                     made.append(git_provider)
@@ -761,6 +933,7 @@ class OpenShellAdapter(ISandboxAdapter):
                     request.repository,
                     request.git.username,
                     request.branch,
+                    request.cut_from,
                 )
         except WorkspaceNameConflictError:
             # Made meanwhile by another call: it stays; what this call made goes.
@@ -810,10 +983,10 @@ class OpenShellAdapter(ISandboxAdapter):
         repository: str,
         username: str,
         branch: str | None = None,
+        cut_from: Sequence[str] = (),
     ) -> None:
-        assert self._git is not None
-        _host, _port, base = self._git
-        name = repository.split("/")[1]
+        base, _profile, local = self._git_place(repository)
+        name = repository_folder(repository)
         helper = (
             '!f() { test "$1" = get || exit 0; echo username='
             + username
@@ -832,9 +1005,10 @@ class OpenShellAdapter(ISandboxAdapter):
                     "abi-clone",
                     base,
                     helper,
-                    f"{base}/{repository}.git",
+                    f"{base}/{local}.git",
                     f"{SANDBOX_HOME}/{name}",
                     branch or "",
+                    *(cut_from if branch else ()),
                 ],
                 env=DEFAULT_PROCESS_ENVIRONMENT,
                 timeout=self._clone_timeout,
@@ -1167,6 +1341,48 @@ class OpenShellAdapter(ISandboxAdapter):
                 if p.metadata.annotations.get(ANNOTATION_GIT_TOKEN)
             }
         )
+
+    def git_grant(self, *, workspace_id: str) -> GitGrant | None:
+        try:
+            workspace, sandbox = self._parse(workspace_id)
+            found = self._sandbox(workspace, sandbox)
+            providers = self._providers(workspace, sandbox, kind="git")
+        except WorkspaceNotFoundError:
+            return None
+        repository = (
+            found.metadata.annotations.get(ANNOTATION_REPOSITORY, "") if found else ""
+        )
+        if not repository or not providers:
+            return None
+        provider = providers[0]
+        annotations = provider.metadata.annotations
+        # A provider made before the kinds: a user token when it has a name.
+        kind = annotations.get(ANNOTATION_GIT_KIND) or (
+            GIT_USER_TOKEN if annotations.get(ANNOTATION_GIT_TOKEN) else ""
+        )
+        return GitGrant(
+            repository=repository, kind=kind, provider=provider.metadata.name
+        )
+
+    def update_git_credential(self, *, workspace_id: str, token: str) -> None:
+        workspace, _sandbox = self._parse(workspace_id)
+        if not token:
+            raise InvalidRequestError("An empty credential is not granted")
+        grant = self.git_grant(workspace_id=workspace_id)
+        if grant is None or grant.kind != GIT_REPO_TOKEN:
+            raise WorkspaceNotFoundError(
+                f"The sandbox {workspace_id} has no repository token to renew"
+            )
+        _base, profile, _local = self._git_place(grant.repository)
+        with _ported():
+            self._client.update_provider(
+                workspace,
+                grant.provider,
+                profile=profile,
+                credentials={GIT_TOKEN_ENV: token},
+                scrub=token,
+            )
+        logger.info(f"coding_environment: the git token of {workspace_id} is renewed")
 
     # -- processes -------------------------------------------------------------------------
 

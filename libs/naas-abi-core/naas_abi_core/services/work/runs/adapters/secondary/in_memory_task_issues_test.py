@@ -8,8 +8,8 @@ pytestmark = pytest.mark.anyio
 
 
 async def test_a_task_closes_the_issue_it_was_made_from_on_its_own_repository_only():
-    issues = InMemoryTaskIssues({12: ("github.com", "acme", "web", 41)})
+    issues = InMemoryTaskIssues({12: ("acme/web", 41)})
 
-    assert await issues.closes(12, "github.com", "acme", "web") == 41
-    assert await issues.closes(12, "github.com", "acme", "other") is None
-    assert await issues.closes(13, "github.com", "acme", "web") is None
+    assert await issues.closes(12, "acme/web") == 41
+    assert await issues.closes(12, "acme/other") is None
+    assert await issues.closes(13, "acme/web") is None

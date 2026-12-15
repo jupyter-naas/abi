@@ -49,6 +49,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     SourceControlError,
     ValidationError,
     WorkflowRun,
+    proposal_update_steps,
 )
 
 # Forgejo/Gitea commit-status state -> normalized check state.
@@ -781,6 +782,53 @@ class ForgejoAdapter(ISourceControlAdapter):
 
     def get_proposal(self, *, repo_id: str, number: int) -> Proposal:
         pull = self._request("GET", self._repo(repo_id, f"/pulls/{int(number)}"))
+        return self._to_proposal(repo_id, pull, self._count_approvals(repo_id, number))
+
+    def update_proposal(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        state: str | None = None,
+        target_branch: str | None = None,
+        title: str | None = None,
+        body: str | None = None,
+    ) -> Proposal:
+        # EditPullRequestOption: state, base, title, body. The rule of every
+        # adapter (proposal_update_steps) and the target branch are checked
+        # before anything is sent.
+        path = self._repo(repo_id, f"/pulls/{int(number)}")
+        pull = self._request("GET", path)
+        steps = proposal_update_steps(
+            name=f"{repo_id}#{int(number)}",
+            current=self._normalize_state(pull),
+            source_branch=(pull.get("head", {}) or {}).get("ref", ""),
+            state=state,
+            target_branch=target_branch,
+        )
+        if target_branch is not None:
+            try:
+                self._request(
+                    "GET", self._repo(repo_id, f"/branches/{_segs(target_branch)}")
+                )
+            except BranchNotFoundError:
+                raise ValidationError(
+                    f"{repo_id} has no branch {target_branch}", status=404
+                ) from None
+        first = {
+            key: value
+            for key, value in (("state", state), ("title", title), ("body", body))
+            if value is not None
+        }
+        second = {} if target_branch is None else {"base": target_branch}
+        for payload in [first, second] if steps == 2 else [{**first, **second}]:
+            if not payload:
+                continue
+            try:
+                pull = self._request("PATCH", path, json=payload)
+            except BranchNameConflictError as exc:
+                # 409: an open pull request from this source into that target.
+                raise ValidationError(str(exc), status=exc.status) from None
         return self._to_proposal(repo_id, pull, self._count_approvals(repo_id, number))
 
     def _count_approvals(self, repo_id: str, number: int) -> int:

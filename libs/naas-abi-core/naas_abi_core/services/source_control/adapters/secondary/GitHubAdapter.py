@@ -65,6 +65,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     SourceControlError,
     ValidationError,
     WorkflowRun,
+    proposal_update_steps,
 )
 
 DEFAULT_API_URL = "https://api.github.com"
@@ -87,6 +88,8 @@ TOKEN_REFRESH_MARGIN_SECONDS = 300
 # now (GitHub refuses more than 10).
 JWT_BACKDATE_SECONDS = 60
 JWT_LIFE_SECONDS = 540
+# The most files GitHub's compare lists: a longer list is cut, with no flag.
+COMPARE_MAX_FILES = 300
 # How often get_proposal reads again while GitHub computes ``mergeable``.
 MERGEABLE_READS = 3
 MERGEABLE_PAUSE_SECONDS = 1.0
@@ -1160,7 +1163,12 @@ class GitHubAdapter(ISourceControlAdapter):
                 f"Unknown commit in {repo_id}: {base}...{head}", status=404
             ) from None
         files = compare.get("files", []) if isinstance(compare, dict) else []
-        return Diff(files=tuple(self._to_diff_file(f) for f in files))
+        return Diff(
+            files=tuple(self._to_diff_file(f) for f in files),
+            # GitHub's compare lists 300 files at most, with no paging and no
+            # flag: a full page may be a cut one.
+            truncated=len(files) >= COMPARE_MAX_FILES,
+        )
 
     # -- proposals ----------------------------------------------------------
 
@@ -1245,6 +1253,56 @@ class GitHubAdapter(ISourceControlAdapter):
             self._sleep(MERGEABLE_PAUSE_SECONDS)
             pull = self._pull(repo_id, number)
             reads += 1
+        return self._to_proposal(pull, self._count_approvals(repo_id, number))
+
+    def update_proposal(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        state: str | None = None,
+        target_branch: str | None = None,
+        title: str | None = None,
+        body: str | None = None,
+    ) -> Proposal:
+        # PATCH /pulls/{n}: state, base, title, body. The rule of every adapter
+        # (proposal_update_steps) and the target branch are checked before
+        # anything is sent; GitHub refuses the base of a closed pull request.
+        pull = self._pull(repo_id, number)
+        steps = proposal_update_steps(
+            name=f"{repo_id}#{int(number)}",
+            current=self._to_proposal(pull).state,
+            source_branch=str((pull.get("head") or {}).get("ref") or ""),
+            state=state,
+            target_branch=target_branch,
+        )
+        if target_branch is not None:
+            try:
+                self._on(
+                    "GET",
+                    repo_id,
+                    f"/branches/{_segs(target_branch)}",
+                    not_found=BranchNotFoundError,
+                )
+            except BranchNotFoundError:
+                raise ValidationError(
+                    f"{repo_id} has no branch {target_branch}", status=404
+                ) from None
+        first = {
+            key: value
+            for key, value in (("state", state), ("title", title), ("body", body))
+            if value is not None
+        }
+        second = {} if target_branch is None else {"base": target_branch}
+        for payload in [first, second] if steps == 2 else [{**first, **second}]:
+            if payload:
+                pull = self._on(
+                    "PATCH",
+                    repo_id,
+                    f"/pulls/{int(number)}",
+                    json=payload,
+                    not_found=ProposalNotFoundError,
+                )
         return self._to_proposal(pull, self._count_approvals(repo_id, number))
 
     def _count_approvals(self, repo_id: str, number: int) -> int:

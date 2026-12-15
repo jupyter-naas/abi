@@ -1179,6 +1179,18 @@ class AcpRunner:
         does it too); the ids of the sessions whose key was renewed."""
         return self._call(self._renew_keys())
 
+    def renew_git_credentials(self) -> list[str]:
+        """Renew the git credentials of the sandboxes that end soon now (the
+        periodic check does it too); the environment ids renewed."""
+        return self._call(self._renew_git_credentials())
+
+    async def _renew_git_credentials(self) -> list[str]:
+        """The repository tokens of the sandboxes (a GitHub App's lives an
+        hour), each renewed as the owner who minted it."""
+        if self.sandboxes is None:
+            return []
+        return await asyncio.to_thread(self.sandboxes.renew_credentials)
+
     def open_question(self, session_id: str, data: dict[str, Any]) -> str:
         """A question of the agent through ABI's MCP tool ``ask``: the
         ``question`` event and its wait, as ``elicitation/create`` writes them;
@@ -3330,6 +3342,12 @@ class AcpRunner:
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     f"agent_session: key renewal failed ({type(exc).__name__})"
+                )
+            try:
+                await self._renew_git_credentials()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    f"agent_session: git credentials not renewed ({type(exc).__name__})"
                 )
             try:
                 with as_service_account("engine"):

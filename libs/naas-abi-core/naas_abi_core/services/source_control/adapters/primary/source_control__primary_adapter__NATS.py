@@ -69,6 +69,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
+    ProposalMergedError,
     ProposalNotFoundError,
     Repo,
     RepoExistsError,
@@ -181,7 +182,9 @@ def _diff_file_to_pb(diff_file: DiffFile) -> source_control_pb2.DiffFile:
 
 
 def _diff_to_pb(diff: Diff) -> source_control_pb2.Diff:
-    return source_control_pb2.Diff(files=[_diff_file_to_pb(f) for f in diff.files])
+    return source_control_pb2.Diff(
+        files=[_diff_file_to_pb(f) for f in diff.files], truncated=diff.truncated
+    )
 
 
 def _comment_to_pb(comment: Comment) -> source_control_pb2.Comment:
@@ -414,6 +417,11 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
             handler=self._handle_get_proposal,
         )
         await service.add_endpoint(
+            name="update_proposal",
+            subject=f"{SUBJECT_PREFIX}.update_proposal",
+            handler=self._handle_update_proposal,
+        )
+        await service.add_endpoint(
             name="get_proposal_diff",
             subject=f"{SUBJECT_PREFIX}.get_proposal_diff",
             handler=self._handle_get_proposal_diff,
@@ -614,6 +622,16 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
                 request,
                 response_cls,
                 "PROPOSAL_HEAD_CHANGED",
+                str(exc),
+                retryable=False,
+                status=exc.status,
+            )
+            return
+        except ProposalMergedError as exc:
+            await self._respond_error(
+                request,
+                response_cls,
+                "PROPOSAL_MERGED",
                 str(exc),
                 retryable=False,
                 status=exc.status,
@@ -1031,6 +1049,31 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
     ) -> source_control_pb2.GetProposalResponse:
         proposal = self._adapter.get_proposal(repo_id=req.repo_id, number=req.number)
         return source_control_pb2.GetProposalResponse(
+            proposal=_proposal_to_pb(proposal)
+        )
+
+    async def _handle_update_proposal(self, request: Request) -> None:
+        await self._handle(
+            request,
+            source_control_pb2.UpdateProposalRequest,
+            source_control_pb2.UpdateProposalResponse,
+            self._call_update_proposal,
+        )
+
+    def _call_update_proposal(
+        self, req: source_control_pb2.UpdateProposalRequest
+    ) -> source_control_pb2.UpdateProposalResponse:
+        proposal = self._adapter.update_proposal(
+            repo_id=req.repo_id,
+            number=req.number,
+            state=req.state if req.HasField("state") else None,
+            target_branch=(
+                req.target_branch if req.HasField("target_branch") else None
+            ),
+            title=req.title if req.HasField("title") else None,
+            body=req.body if req.HasField("body") else None,
+        )
+        return source_control_pb2.UpdateProposalResponse(
             proposal=_proposal_to_pb(proposal)
         )
 

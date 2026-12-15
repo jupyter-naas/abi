@@ -49,7 +49,8 @@ def masking_strings(value: str) -> tuple[str, ...]:
     """The strings that count as this value, for masking a command's output and for both guards: the value itself, and
     each of its lines of `MIN_VALUE` characters or more without surrounding spaces (a PEM key's lines), but for PEM armor
     (`-----BEGIN …-----`, `-----END …-----`), which every key of its kind shares. Longest first, so the whole value is
-    masked before its lines; each once."""
+    masked before its lines; each once. The secret service's scan has a copy of this rule (`secret/masking.py`):
+    change both together."""
     lines = (line.strip() for line in value.split("\n"))
     kept = (
         line

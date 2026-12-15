@@ -757,6 +757,15 @@ def api_policy(registry: CatalogRegistry | None = None) -> Policy:
             resources=("*",),
             sid="SandboxCredentialsForUsers",
         ),
+        # The work service scans a change for the secrets of a project before it
+        # lands, for the user who lands it (the user's own Scan bounds it; with
+        # no user, Secret.scan refuses api).
+        Statement(
+            effect="Allow",
+            actions=("secret:Scan",),
+            resources=("*",),
+            sid="SecretScanForUsers",
+        ),
         Statement(
             effect="Allow",
             actions=(

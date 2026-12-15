@@ -12,7 +12,7 @@ import queue
 import threading
 import time
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -146,6 +146,7 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService im
 )
 from naas_abi_core.services.agent_session.SessionCredentials import SessionCredentials
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    MAX_CUT_FROM,
     branch_name_ok,
     repository_ok,
 )
@@ -1013,6 +1014,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         repository: str | None = None,
         branch: str | None = None,
         credential: str | None = None,
+        cut_from: Sequence[str] = (),
     ) -> Session:
         """Write the session (``starting``) and return at once; the agent starts
         in the background, then takes the first prompt if given.
@@ -1022,9 +1024,13 @@ class AgentSessionService(ServiceBase, AgentSessions):
         anything is written. None: the first entry of the caller's order that
         has room, chosen when the agent starts.
 
-        ``repository`` (``<owner>/<name>``) is cloned into the session's
-        sandbox, on ``branch`` when given (checked out, or made). Both need
-        sandboxes and no ``machine_id``; a branch needs a repository.
+        ``repository`` (a ``source_control`` id: ``<owner>/<name>``, or
+        ``<forge>:<owner>/<name>`` on a named forge) is cloned into the
+        session's sandbox, on ``branch`` when given: checked out, or made from
+        the first of ``cut_from`` that the remote has (none of them: the
+        agent's start fails; empty: the default branch). They need sandboxes
+        and no ``machine_id``; a branch needs a repository, and ``cut_from``
+        a branch.
 
         ``machine_id``: run the agent on that enrolled machine of the caller,
         jailed (in the machine's sandbox) unless ``direct`` is asked and both
@@ -1064,7 +1070,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 "give its machine_id"
             )
         repository, branch = repository or None, branch or None
-        self._check_clone(repository, branch, machine_id)
+        cut_from = tuple(cut_from or ())
+        self._check_clone(repository, branch, machine_id, cut_from)
         self._require_use(container)
         self.profile_ops.require("UseProfile", container, profile_id)
         profile = self.profiles.resolve(profile_id, workspace)  # PROFILE_NOT_FOUND
@@ -1116,6 +1123,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 profile=profile,
                 repository=repository,
                 branch=branch,
+                cut_from=cut_from,
                 started_by=self._acting_account(),
             )
         )
@@ -1144,10 +1152,15 @@ class AgentSessionService(ServiceBase, AgentSessions):
         return session
 
     def _check_clone(
-        self, repository: str | None, branch: str | None, machine_id: str | None
+        self,
+        repository: str | None,
+        branch: str | None,
+        machine_id: str | None,
+        cut_from: tuple[str, ...] = (),
     ) -> None:
-        """A repository and a branch of a start: valid names, for a sandbox."""
-        if repository is None and branch is None:
+        """A repository, a branch and where it is cut from: valid names, for
+        a sandbox."""
+        if repository is None and branch is None and not cut_from:
             return
         if self.sandboxes is None:
             raise InvalidContentError(
@@ -1158,10 +1171,21 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 "A repository is cloned into a sandbox of ABI, not on a machine"
             )
         if repository is None or not repository_ok(repository):
-            raise InvalidContentError("A repository is <owner>/<name>")
+            raise InvalidContentError(
+                "A repository is <owner>/<name>, or <forge>:<owner>/<name>"
+            )
         if branch is not None and not branch_name_ok(branch):
             raise InvalidContentError(
                 "A branch is letters, digits, '.', '_', '-' and '/'"
+            )
+        if cut_from and (
+            branch is None
+            or len(cut_from) > MAX_CUT_FROM
+            or not all(branch_name_ok(b) for b in cut_from)
+        ):
+            raise InvalidContentError(
+                f"A branch is cut from 1 to {MAX_CUT_FROM} valid branch names, "
+                "with a branch"
             )
 
     def _machine_to_start_on(self, principal: str, machine_id: str) -> Machine:

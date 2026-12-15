@@ -133,7 +133,7 @@ class ContentBlock(_message.Message):
     def __init__(self, type: _Optional[str] = ..., text: _Optional[str] = ..., uri: _Optional[str] = ..., name: _Optional[str] = ..., mime_type: _Optional[str] = ..., size: _Optional[int] = ...) -> None: ...
 
 class StartRequest(_message.Message):
-    __slots__ = ("context", "workspace_id", "profile_id", "title", "prompt", "machine_id", "direct", "repository", "branch", "credential")
+    __slots__ = ("context", "workspace_id", "profile_id", "title", "prompt", "machine_id", "direct", "repository", "branch", "credential", "cut_from")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
     PROFILE_ID_FIELD_NUMBER: _ClassVar[int]
@@ -144,6 +144,7 @@ class StartRequest(_message.Message):
     REPOSITORY_FIELD_NUMBER: _ClassVar[int]
     BRANCH_FIELD_NUMBER: _ClassVar[int]
     CREDENTIAL_FIELD_NUMBER: _ClassVar[int]
+    CUT_FROM_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     workspace_id: str
     profile_id: str
@@ -154,7 +155,8 @@ class StartRequest(_message.Message):
     repository: str
     branch: str
     credential: str
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., profile_id: _Optional[str] = ..., title: _Optional[str] = ..., prompt: _Optional[_Iterable[_Union[ContentBlock, _Mapping]]] = ..., machine_id: _Optional[str] = ..., direct: bool = ..., repository: _Optional[str] = ..., branch: _Optional[str] = ..., credential: _Optional[str] = ...) -> None: ...
+    cut_from: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., profile_id: _Optional[str] = ..., title: _Optional[str] = ..., prompt: _Optional[_Iterable[_Union[ContentBlock, _Mapping]]] = ..., machine_id: _Optional[str] = ..., direct: bool = ..., repository: _Optional[str] = ..., branch: _Optional[str] = ..., credential: _Optional[str] = ..., cut_from: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class StartResponse(_message.Message):
     __slots__ = ("error", "session")

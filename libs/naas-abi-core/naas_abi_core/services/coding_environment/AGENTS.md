@@ -140,6 +140,12 @@ coding_environment_adapter:
       - id: agents
         image: "ghcr.io/jupyter-naas/abi/agent-sandbox@sha256:<digest>"
     git_url: "https://forge.example.com"       # the forge, as the sandbox reaches it
+    forges:                                    # source_control's named forges
+      github:
+        git_url: "https://github.com"
+      gitlab:
+        git_url: "https://gitlab.com"
+        token_secret: GITLAB_BOT_TOKEN         # only for a forge with no repository token
     egress:                                    # the allow-list
       - host: pypi.org
         binaries: [/usr/bin/python3]
@@ -344,15 +350,20 @@ coding_environment_adapter:
   - `use_mcp_endpoint(url)`: ABI's MCP route as a sandbox reaches it. Its host
     goes on the allow-list of new sandboxes for the agent binaries, and the
     `abi-mcp` profile's endpoint becomes that host and port.
-- **Branches.** `provision(repository=..., branch=...)` checks out `branch`
-  after the clone, or makes it from the default branch when the repository
-  has none of that name. The name is checked (`branch_name_ok`: segments of
+- **Branches.** `provision(repository=..., branch=..., cut_from=...)` checks
+  out `branch` after the clone when the remote has it (tracking it). Else it
+  makes it from the first branch of `cut_from` that the remote has (no
+  upstream: the agent pushes it with `-u`); none of them is a
+  `ProvisionFailedError` (the clone script exits 3), and an empty `cut_from`
+  is the default branch. The names are checked (`branch_name_ok`: segments of
   letters, digits, `.`, `_`, `-`, split by `/`, no `..`, no segment that ends
   with `.lock` or `.`, not `HEAD` and not under `refs/`) and given after `--`.
-  A branch needs a repository.
-- **Git.** `git_url` is the forge's root (`http(s)://host[:port]`; a sub-path
-  is refused). `provision(repository="<owner>/<name>")` needs the caller's forge
-  user (Nexus calls `source_control.ensure_user` first; else
+  A branch needs a repository, `cut_from` a branch (at most `MAX_CUT_FROM`,
+  4). The script's rules run with real git in
+  `OpenShellAdapter_forges_test.py`.
+- **Git.** `git_url` is the default forge's root (`http(s)://host[:port]`; a
+  sub-path is refused). `provision(repository="<owner>/<name>")` needs the
+  caller's forge user (Nexus calls `source_control.ensure_user` first; else
   `InvalidRequestError`, and nothing is made). It mints a revocable token for
   the call's principal (`source_control.mint_revocable_git_token`), puts it in
   an `abi-forgejo-git` provider of the sandbox (`ABI_GIT_TOKEN`), and clones into
@@ -361,7 +372,8 @@ coding_environment_adapter:
   token or its placeholder. `delete` revokes the sandbox's tokens first, as the
   call's principal, when it is the owner (read from the gateway, so a restart
   changes nothing). A failed provision leaves no sandbox and no provider, and
-  the service revokes its token.
+  the service revokes its token. A repository of a named forge: see "Git on
+  each forge".
 - **Limit: a delete by another principal** (an administrator) cannot revoke the
   owner's tokens: `revoke_git_token` reaches the caller's own tokens only. The
   sandbox and its git provider are deleted, and the token names are only in a
@@ -426,6 +438,75 @@ coding_environment_adapter:
   `OpenShellAdapter_kubernetes_live_test.py` runs against such a gateway when
   `OPENSHELL_K8S_LIVE_TEST=1`; `.deploy/kubernetes/openshell/live/k3d_live_test.sh`
   makes a k3d cluster for it (Kata is a stand-in there: no KVM).
+
+## Git on each forge
+
+A sandbox clones one repository, named by its `source_control` id: a bare
+`<owner>/<name>` on the default forge, `<forge>:<owner>/<name>` on a named
+forge (`source_control`'s `forges:`; GitLab's subgroups:
+`gitlab:group/sub/app`, up to 20 owner segments). The clone is in
+`/sandbox/<name>` (`repository_folder`: the last segment), and the agent
+commits and pushes the task's branch from there. The service chooses the git
+credential (`_mint_git_credential`), always for the call's principal (an
+agent session's: the engine on behalf of the session's owner):
+
+| Forge | Credential (`GitCredential.kind`) | Its life | Revoked |
+|---|---|---|---|
+| Default (`<owner>/<name>`) | `user`: a token of the owner's forge user (`mint_revocable_git_token`, `MintGitToken` on the owner's own `forge_user`) | No end | At `delete`, by its name, when the caller is the owner (else named in a warning, see "Limit") |
+| Named, which mints repository tokens (GitHub `auth: app`, GitLab `repo_tokens: true`) | `repo`: a token for that one repository (`mint_repo_token`, write, `MintRepoToken` on the repository) | The forge's: GitHub one hour, GitLab the next day. Renewed 15 minutes before its end | At `delete`, by its value (`revoke_repo_token`), whoever deletes; a renewal revokes the token it replaces |
+| Named, which mints none (`NotImplementedError`: GitHub `auth: token`, GitLab `repo_tokens: false`) | `bot`: the forge's bot token, from the secret service by the key `forges.<name>.token_secret` names (`secret.use`: the caller needs `secret:Use` on it, as a secret grant) | The bot's | Never: it is the forge's own token. `delete` removes only the sandbox's provider |
+
+- **Risk of a bot token.** A push with the bot token can reach each
+  repository that the bot can reach, not only the sandbox's. Only the
+  sandbox's processes use it (they see a placeholder), and only `/usr/bin/git`
+  to the forge's host, but an agent can push any branch of any repository of
+  the bot. Give such a forge a bot that holds only the repositories of its
+  projects, or use repository tokens (GitHub `auth: app`, GitLab
+  `repo_tokens: true`).
+- **The forge's host.** `forges.<name>.git_url` is the forge's git root as a
+  sandbox reaches it (`https://github.com`); the adapter imports one provider
+  profile for each named forge, `abi-git-<name>` (`FORGE_GIT_PROFILE_PREFIX`),
+  whose endpoint is that host and port, for `/usr/bin/git`, with a **stable
+  placeholder** (a renewed token reaches a running git under the same
+  placeholder). The credential goes in a provider of that profile, attached
+  to this one sandbox: its endpoint puts the forge's host on that sandbox's
+  allow-list, for git only. Another sandbox does not reach the forge. A
+  repository of a forge that the adapter does not name is refused before
+  anything is minted or made.
+- **The provider** has the label `abi.kind=git` and the annotation
+  `abi.git-kind` (`user`, `repo`, `bot`); a `user` token's name is in
+  `abi.git-token` (`git_token_names`), a `bot` token's key in `abi.secret`. A
+  `repo` token's value is nowhere but in the provider and in the memory of
+  the process that minted it. `git_grant(workspace_id)` reads the sandbox's
+  repository and its credential's kind and provider, never a value.
+- **Renewal.** The service keeps each `repo` token of its sandboxes in memory
+  (`_RepoToken`: the repository, the value, its end, and the call that minted
+  it). `renew_git_credentials()` (in process only) renews each token that ends
+  in less than 15 minutes, as that call: `GrantSecret` on the environment and
+  `MintRepoToken` on the repository are checked again, so an owner who lost
+  the right gets no new token, and the old one runs to its end. The new value
+  goes to the same provider (`update_git_credential`, OpenShell's
+  `UpdateProvider`), then the old token is revoked. `agent_session`'s runner
+  calls it at each of its checks (`SessionSandboxes.renew_credentials`, every
+  `idle_check_seconds`). A sandbox taken again (`provision` of an existing
+  one: a resumed session) renews its token when it is due, or when this
+  process does not hold it (a restart: the old token is not known, and runs
+  to its end).
+- **Limits.** After a restart the engine does not know a `repo` token's
+  value: it cannot revoke it, and the token ends at its expiry (GitHub one
+  hour, GitLab the next day). A delete revokes the token as the call that
+  minted it, also when an administrator deletes the sandbox (a revocation
+  only takes a right away).
+- **No token in a log, an error or a repr.** `GitCredential.token` and
+  `_RepoToken.token` are `repr=False`; the gateway's errors are scrubbed of
+  the value (`scrub=`); a failure to revoke or renew names the repository and
+  the error's type only.
+- **Tests.** `tests/coding_environment_forges_test.py` (the service, with a
+  fake `source_control` that routes full ids: each kind of forge, the
+  revocations, the renewal, a restart, no value in a log or a repr) and
+  `adapters/secondary/OpenShellAdapter_forges_test.py` (the profiles, the
+  providers, the clone URLs, the renewal on the fake gateway, the clone
+  script with real git).
 
 ## Factory
 

@@ -77,6 +77,7 @@ def session_to_data(session: Session) -> dict[str, Any]:
         "environment_id": session.environment_id,
         "repository": session.repository,
         "branch": session.branch,
+        "cut_from": list(session.cut_from),
         # The profile resolved at the start: names of secrets, never values.
         "profile": None
         if session.profile is None
@@ -208,6 +209,8 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         environment_id=data.get("environment_id"),
         repository=data.get("repository"),
         branch=data.get("branch"),
+        # Absent in a session stored before branches were cut: the default.
+        cut_from=tuple(data.get("cut_from") or ()),
         # Absent in a session stored before profile copies: resolved again.
         profile=launch_profile_from_data(data.get("profile")),
         # Absent in a session stored before MCP keys: none.

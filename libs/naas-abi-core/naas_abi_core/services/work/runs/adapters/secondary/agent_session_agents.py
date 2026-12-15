@@ -89,7 +89,7 @@ class AgentSessionAgents(AgentSessionRuns):
 
     async def start(self, spec: SessionStart) -> SessionStarted:
         if (known := self._by_run.get(spec.run_id)) is not None:
-            return SessionStarted(known)
+            return known
         if spec.task_id is not None or spec.phase not in (
             Phase.COORDINATOR,
             Phase.MASTER,
@@ -110,8 +110,9 @@ class AgentSessionAgents(AgentSessionRuns):
                 )
 
         session = await _as_caller(start)
-        self._remember(spec.run_id, session.id)
-        return SessionStarted(session.id)
+        started = SessionStarted(session.id)
+        self._remember(spec.run_id, started)
+        return started
 
     async def _place(self, spec: SessionStart) -> tuple[str, Callable[[], str]]:
         """The workspace whose offer applies, and the container the session is placed in."""

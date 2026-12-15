@@ -1,10 +1,11 @@
 """Ports of runs: the stored runs, briefs, project recipes, landings and pull request records; the agent sessions the
 stage engine starts (`Runs`); and what runs read of the board, the projects, the secrets and the workspace's offer.
-Adapters in `adapters/`, shared tests in `adapters/contracts/`. Landing's ports: what carries out a landing in git
-(`Lands`, `Retargeting`), the git and forge ports they call (`Landing`, `BaseUpdates`, `RetargetGit`, `Forges`), and the
-secrets, tokens and issues they read."""
+Adapters in `adapters/`, shared tests in `adapters/contracts/`. Landing's ports: what carries out a landing (`Lands`,
+`Retargeting`) and the forge's pull requests (`Forges`), on `source_control`; the scan for secret values (`SecretScan`)
+and the issues they read. The git ports (`Landing`, `BaseUpdates`, `RetargetGit`) are for `Lander` and `Retargeter`,
+which nothing binds: landing is forge only."""
 
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from datetime import datetime
 from typing import Protocol
 
@@ -36,7 +37,6 @@ from naas_abi_core.services.work.runs.domain.models import (
     RetargetSpec,
     Run,
     SecretInfo,
-    SecretMasks,
     SessionStart,
     SessionStarted,
     SessionState,
@@ -371,15 +371,17 @@ class OfferedModels(Protocol):
         ...
 
 
-# Landing: what lands a task's branch, the git and forge ports it calls, and what it reads.
+# Landing: what lands a task's branch, the forge ports it calls, and what it reads.
 
 
 class Lands(Protocol):
-    """What carries out a task's landing in git: `Lander`, over the `Landing` and `BaseUpdates` ports, in the task's
-    sandbox and the project's checkout. The landing services call it; tests give their own."""
+    """What carries out a task's landing. Bound on `source_control` (`SourceControlLands`, forge only: the agent pushed
+    the branch, and the forge merges it); `InMemoryLands` is for tests. `Lander`, over the git ports, is not bound.
+    The landing services call it. Shared tests in `adapters/contracts/lands_contract.py`."""
 
     async def land(self, spec: LandSpec) -> LandResult:
-        """Raises GitRefused (the landing agent can clear the way), LandingFailed, SandboxUnreachable."""
+        """Raises GitRefused (the landing agent can clear the way: a branch it did not push), LandingFailed,
+        SandboxUnreachable."""
         ...
 
     async def discard(self, spec: DiscardSpec) -> DiscardResult:
@@ -396,8 +398,9 @@ class Lands(Protocol):
 
 
 class Retargeting(Protocol):
-    """What checks, in the project's checkout, that a started task's work can land on another branch, and remembers it:
-    `Retargeter`, over the `RetargetGit` port."""
+    """What checks that a started task's work can land on another branch, and remembers it. Bound on `source_control`
+    (`SourceControlRetargeting`: the branch must be in the repository, or is made there); `Retargeter`, over the
+    `RetargetGit` port, is not bound."""
 
     async def retarget(self, spec: RetargetSpec) -> RetargetResult:
         """Raises RetargetRefused with the reason, and what `RetargetGit` raises: SandboxUnreachable, GitRefused and
@@ -406,9 +409,10 @@ class Retargeting(Protocol):
 
 
 class Landing(Protocol):
-    """git, as landing uses it: in the task's checkout (`Checkout(project, task)`) and in the project's checkout
-    (`Checkout(project)`). Every step is safe to run again. The `source_control` adapters bind it; `InMemoryLanding` is
-    for tests. Each method raises SandboxUnreachable when the sandbox does not answer."""
+    """git, as `Lander` uses it: in the task's checkout (`Checkout(project, task)`) and in the project's checkout
+    (`Checkout(project)`). Every step is safe to run again. Not bound: landing is forge only (`Lands` on
+    `source_control`). `InMemoryLanding` is for tests. Each method raises SandboxUnreachable when the sandbox does not
+    answer."""
 
     async def tracks(self, project: Checkout, base: str) -> tuple[str, str] | None:
         """The remote and the branch on it that `base` tracks (`("origin", "main")`); None when it tracks none."""
@@ -615,8 +619,8 @@ class Landing(Protocol):
 
 
 class BaseUpdates(Protocol):
-    """Brings a branch of a checkout up to date with the remote branch it tracks, before landing on it. The
-    `source_control` adapters bind it; `InMemoryBaseUpdates` is for tests."""
+    """Brings a branch of a checkout up to date with the remote branch it tracks, before `Lander` lands on it. Not
+    bound: landing is forge only. `InMemoryBaseUpdates` is for tests."""
 
     async def bring_up_to_date(self, repo: Checkout, target: str) -> BaseUpdate:
         """Fetches the remote branch `target` tracks, and fast-forwards `target` to it when it can. Never moves a
@@ -625,8 +629,8 @@ class BaseUpdates(Protocol):
 
 
 class RetargetGit(Protocol):
-    """git, as a change of a started task's branch uses it, in the project's checkout. The `source_control` adapters
-    bind it; `InMemoryRetargetGit` is for tests.
+    """git, as `Retargeter` uses it for a change of a started task's branch, in the project's checkout. Not bound:
+    `Retargeting` is bound on `source_control`. `InMemoryRetargetGit` is for tests.
 
     Each method raises SandboxUnreachable when the project's checkout does not answer, and GitRefused or LandingFailed
     (`WorkGone`, `GitTimedOut`) with git's reason when git refuses or fails. Nothing else: `RetargetService` gives the
@@ -680,93 +684,59 @@ class RetargetGit(Protocol):
         ...
 
 
-class ProjectSecrets(Protocol):
-    """The values of a project's secrets, for the landing scan: the secret service binds it; `InMemoryProjectSecrets`
-    is for tests."""
+class SecretScan(Protocol):
+    """Which secrets of a project's agents have their value in a text: the secret service scans, and answers by name. No
+    secret value enters the work service. `SecretServiceScan` binds it; `InMemorySecretScan` is for tests. Shared tests
+    in `adapters/contracts/secret_scan_contract.py`."""
 
-    async def masks(self, project_id: int) -> tuple[SecretMasks, ...]:
-        """Each secret the project's agents get, with the strings that count as its value. Raises SecretsUnopened, by
-        name, for those that can't be opened."""
-        ...
-
-    async def has_secrets(self, project_id: int) -> bool:
-        """Whether the project has any, from their metadata, without opening one."""
-        ...
-
-
-class ForgeTokens(Protocol):
-    """The token a project gives its forge's calls: a secret of the project (`GH_TOKEN`, `GITLAB_TOKEN`,
-    `GITEA_TOKEN`), through the secret service. `InMemoryForgeTokens` is for tests."""
-
-    async def has(self, project_id: int, name: str) -> bool:
-        """Whether the project has the secret, from its metadata."""
-        ...
-
-    async def value(self, project_id: int, name: str) -> str | None:
-        """Its value; None when the project has none. Raises TokenUnreadable when it can't be opened."""
-        ...
-
-    async def record_use(
-        self, project_id: int, name: str, task_id: int, stage: str
-    ) -> None:
-        """A forge call used the token for the task in `stage`: recorded without its value."""
+    async def held(self, project_id: int, texts: Sequence[str]) -> tuple[str, ...]:
+        """The names of the secrets given to the project's agents whose value is in one of `texts`, each once; () for a
+        project without secrets. Raises SecretsUnopened, by name, when it can't scan some of them."""
         ...
 
 
 class TaskIssues(Protocol):
     """Which issue a task was made from, as the issue sources record it."""
 
-    async def closes(
-        self, task_id: int, host: str, owner: str, repo: str
-    ) -> int | None:
-        """The number of the issue of `owner/repo` on `host` the task was made from; None when it wasn't."""
+    async def closes(self, task_id: int, repository: str) -> int | None:
+        """The number of the issue of `repository` (a `source_control` id) the task was made from; None when it
+        wasn't."""
         ...
 
 
 class Forges(Protocol):
-    """The forges' pull requests: the `source_control` adapters (GitHub, GitLab) bind it; `InMemoryForges` is for tests.
-    Each call takes the project's token, or None for the adapter's own login. Raises PullUnreachable when the forge
-    does not answer, PullGone for a pull request that isn't there, PullFailed with the forge's reason otherwise."""
+    """The pull requests of a project's repository. Bound on `source_control` (`SourceControlForges`), each call as the
+    caller of the work operation (its `CallContext`); `InMemoryForges` is for tests. No token: `source_control` holds
+    each forge's login. Raises PullUnreachable when the forge does not answer, PullGone for a pull request that isn't
+    there, PullFailed with the forge's reason otherwise. Shared tests in `adapters/contracts/forges_contract.py`."""
 
-    async def detect(self, repo: Checkout, branch: str | None) -> ForgeFound:
-        """The forge the remote of `branch` (else `origin`) is on, or why none was found."""
+    async def detect(self, project: ProjectInfo) -> ForgeFound:
+        """The repository the project's tasks land in, or why there is none."""
         ...
 
     async def open_or_update(
-        self,
-        forge: ForgeInfo,
-        head: str,
-        base: str,
-        title: str,
-        body: str,
-        token: str | None,
+        self, forge: ForgeInfo, head: str, base: str, title: str, body: str
     ) -> PullStatus:
-        """The open pull request from `head` into `base`, updated, or a new one."""
+        """The open pull request from `head` into `base`, its title and body updated when they changed, or a new
+        one."""
         ...
 
-    async def pull_request(
-        self, forge: ForgeInfo, number: int, token: str | None
-    ) -> PullStatus: ...
+    async def pull_request(self, forge: ForgeInfo, number: int) -> PullStatus: ...
 
-    async def merge(
-        self, forge: ForgeInfo, number: int, head_commit: str, token: str | None
-    ) -> None:
-        """Merges it with rebase, pinned to `head_commit`. Raises PullConflict, PullChecksFailed too."""
+    async def merge(self, forge: ForgeInfo, number: int, head_commit: str) -> None:
+        """Merges it, pinned to `head_commit`. Raises PullHeadChanged when its head is another commit, PullConflict,
+        PullChecksFailed too."""
         ...
 
-    async def close(
-        self, forge: ForgeInfo, number: int, comment: str | None, token: str | None
-    ) -> None:
+    async def close(self, forge: ForgeInfo, number: int, comment: str | None) -> None:
         """Closes it with `comment`; one closed already is fine."""
         ...
 
-    async def reopen(self, forge: ForgeInfo, number: int, token: str | None) -> None:
+    async def reopen(self, forge: ForgeInfo, number: int) -> None:
         """Reopens one closed without being merged."""
         ...
 
-    async def set_base(
-        self, forge: ForgeInfo, number: int, base: str, token: str | None
-    ) -> None:
+    async def set_base(self, forge: ForgeInfo, number: int, base: str) -> None:
         """Changes the branch an open one merges into."""
         ...
 

@@ -13,7 +13,14 @@ import builtins
 import hmac
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Iterator,
+    Sequence,
+)
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -269,11 +276,14 @@ class Session:
     # The sandbox of the session (``SessionSandboxes``): its environment id,
     # set at the first start. The sandbox stays while the session is
     # ``stopped`` and goes at its close or its failed start; the id stays as a
-    # record. ``repository`` (``<owner>/<name>``) and ``branch`` are cloned
-    # into it; both are set at the start and never change.
+    # record. ``repository`` (a ``source_control`` id: ``<owner>/<name>``, or
+    # ``<forge>:<owner>/<name>`` on a named forge) and ``branch`` are cloned
+    # into it, a new branch cut from the first of ``cut_from`` that the remote
+    # has; all are set at the start and never change.
     environment_id: str | None = None
     repository: str | None = None
     branch: str | None = None
+    cut_from: tuple[str, ...] = ()
     # The terminal lease while ``taken_over``, and the import mark from the
     # takeover until the replay import (it outlives an engine stop).
     lease: TerminalLease | None = None
@@ -848,12 +858,14 @@ class AgentSessions(ABC):
         repository: str | None = None,
         branch: str | None = None,
         credential: str | None = None,
+        cut_from: Sequence[str] = (),
     ) -> Session:
         """``machine_id``: on that enrolled machine of the caller; ``direct``:
         ask to run there as the user (see ``AGENTS.md``, "Sessions on
-        machines"). ``repository`` (``<owner>/<name>`` of the platform's
-        forge) is cloned into the session's sandbox, on ``branch`` when given
-        (checked out, or made): see ``AGENTS.md``, "Sandboxes".
+        machines"). ``repository`` (a ``source_control`` id) is cloned into
+        the session's sandbox, on ``branch`` when given (checked out, or made
+        from the first of ``cut_from`` that the remote has): see
+        ``AGENTS.md``, "Sandboxes".
         ``credential``: ``organisation`` or one of the caller's own login ids;
         None: the first entry of the caller's order that has room (see
         ``AGENTS.md``, "The credential of a session")."""
@@ -1238,6 +1250,9 @@ class SessionSandboxes(ABC):
       environment) whose session ``keep`` refuses (a session that is closed,
       failed or gone). The engine that takes the lease calls it. Returns the
       session ids whose sandbox it deleted.
+    * ``renew_credentials``: renew the git credentials of the sandboxes that
+      end soon (a repository token of a named forge); the runner calls it at
+      each of its checks. Never raises.
     """
 
     @abstractmethod
@@ -1248,6 +1263,11 @@ class SessionSandboxes(ABC):
 
     @abstractmethod
     def sweep(self, keep: Callable[[str], bool]) -> list[str]: ...
+
+    def renew_credentials(self) -> list[str]:
+        """The environment ids whose git credential was renewed (none: a
+        backend with no credential that ends)."""
+        return []
 
 
 class Subscription(ABC):

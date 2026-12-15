@@ -662,12 +662,18 @@ class WorkService(CoordinatorOperations, ServiceBase):
             return None
 
     def agent_sessions(self, sessions: Any) -> Any:
-        """`Runs` on `sessions` (`AgentSessions`): the runs' sessions placed under their projects."""
+        """`Runs` on `sessions` (`AgentSessions`): the runs' sessions placed under their projects, each run on a
+        branch with its project's repository cloned (`_project_repository`)."""
         from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
             AgentSessionRuns,
         )
 
-        return AgentSessionRuns(sessions, self._project_container, self._profiles)
+        return AgentSessionRuns(
+            sessions,
+            self._project_container,
+            self._profiles,
+            repository_of=self._project_repository,
+        )
 
     def recipe_binding(self, sessions: Any | None) -> RecipeBinding:
         """How workflows' recipes are checked: on the agent profiles of `sessions` (`AgentSessions`), as the caller
@@ -686,6 +692,13 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 sessions, workspace, self._workspace_name
             ),
         )
+
+    def _project_repository(self, workspace_id: str, project_id: int) -> str | None:
+        """The `source_control` repository of a project of the workspace (`Project.repository`), as stored: the run
+        that asks was started by a person the task's checks let in. Called from a worker thread."""
+        return self._in(
+            workspace_id, lambda work: work.projects.project(project_id)
+        ).repository
 
     def _project_container(self, workspace_id: str, project_id: int) -> str:
         """The IAM container of a project of the workspace, where its runs' sessions are placed."""

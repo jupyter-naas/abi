@@ -3,13 +3,13 @@
 - `projects`: one document per project, id `<project id>`, in its workspace's partition: a unique key applies per
   partition, and `name_lower` keeps names unique in a workspace ignoring case (unique together with `workspace`).
   `workspace` says whose it is and never changes; `project` is its id. Ids come from the platform's counter
-  `projects`, so a project id is unique on the platform.
+  `projects`, so a project id is unique on the platform. Shape 2: `repository`, the `source_control` id its tasks land
+  in; a shape 1 project, with a forge detected from its git remote, reads as one with no repository.
 - `workspace_settings`: one document per workspace, id `<workspace>`.
 - `organisation_settings`: one document per organisation, id `<organisation>`: the instructions of every project.
 """
 
 from dataclasses import replace
-from datetime import datetime
 from typing import Any
 
 from naas_abi_core.services.document.DocumentPort import (
@@ -23,7 +23,6 @@ from naas_abi_core.services.work.projects.domain.models import (
     OrganisationSettings,
     Project,
     ProjectChanged,
-    ProjectForge,
     ProjectNotFound,
     SettingsChanged,
     WorkspaceSettings,
@@ -42,10 +41,24 @@ PROJECTS = Collection(
         FieldSpec(name="project", type="int", indexed=True),
         FieldSpec(name="workspace", type="string", indexed=True),
         FieldSpec(name="name_lower", type="string"),
-        FieldSpec(name="forge_detected_at", type="datetime"),
     ),
     unique_together=(("workspace", "name_lower"),),
+    schema=2,
+    upcasts={1: lambda data: _no_forge(data)},
 )
+
+
+def _no_forge(data: dict[str, Any]) -> dict[str, Any]:
+    """Shape 1 to 2: the host-based forge (detected from the git remote, its reason, when, and the host confirmed for
+    its token) goes; a project names its repository by its `source_control` id now, and an old one names none."""
+    kept = {
+        key: value
+        for key, value in data.items()
+        if key not in ("forge", "forge_reason", "forge_detected_at", "forge_trusted")
+    }
+    return {**kept, "repository": None}
+
+
 WORKSPACE_SETTINGS = Collection("workspace_settings", "workspace")
 ORGANISATION_SETTINGS = Collection("organisation_settings", "organisation")
 COUNTER = "projects"
@@ -99,6 +112,7 @@ class DocumentProjectRepository:
         workflow_id: int | None = None,
         pull_requests: bool = True,
         default_branch: str | None = None,
+        repository: str | None = None,
     ) -> Project:
         project_id = await self._store.next_number(Partition.platform(), COUNTER)
         project = Project(
@@ -112,6 +126,7 @@ class DocumentProjectRepository:
             workflow_id,
             pull_requests,
             default_branch=default_branch,
+            repository=repository,
         )
         return await self._put(project, if_version=0)
 
@@ -205,7 +220,6 @@ class DocumentProjectRepository:
 
 
 def _data(project: Project) -> dict[str, Any]:
-    forge = project.forge
     return {
         "workspace": project.workspace,
         "name": project.name,
@@ -216,18 +230,7 @@ def _data(project: Project) -> dict[str, Any]:
         "use_organisation": project.use_organisation,
         "workflow_id": project.workflow_id,
         "pull_requests": project.pull_requests,
-        "forge": None
-        if forge is None
-        else {
-            "kind": forge.kind,
-            "host": forge.host,
-            "owner": forge.owner,
-            "repo": forge.repo,
-            "scheme": forge.scheme,
-        },
-        "forge_reason": project.forge_reason,
-        "forge_detected_at": project.forge_detected_at,
-        "forge_trusted": project.forge_trusted,
+        "repository": project.repository,
         "issues": project.issues,
         "default_branch": project.default_branch,
     }
@@ -235,8 +238,6 @@ def _data(project: Project) -> dict[str, Any]:
 
 def _project(stored: Stored) -> Project:
     data = stored.data
-    forge = data.get("forge")
-    detected_at = data.get("forge_detected_at")
     return Project(
         data["project"],
         data["workspace"],
@@ -247,10 +248,7 @@ def _project(stored: Stored) -> Project:
         use_organisation=data["use_organisation"],
         workflow_id=data.get("workflow_id"),
         pull_requests=data["pull_requests"],
-        forge=ProjectForge(**forge) if forge else None,
-        forge_reason=data.get("forge_reason"),
-        forge_detected_at=detected_at if isinstance(detected_at, datetime) else None,
-        forge_trusted=data.get("forge_trusted"),
+        repository=data["repository"],
         issues=data.get("issues", False),
         default_branch=data.get("default_branch"),
         version=stored.version,

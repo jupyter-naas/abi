@@ -4,7 +4,6 @@ from typing import Protocol
 
 from naas_abi_core.services.work.projects.domain.models import (
     Branch,
-    ForgeDetected,
     OrganisationSettings,
     Project,
     WorkspaceSettings,
@@ -35,6 +34,7 @@ class ProjectRepository(Protocol):
         workflow_id: int | None = None,
         pull_requests: bool = True,
         default_branch: str | None = None,
+        repository: str | None = None,
     ) -> Project:
         """Stores it under a new id, unique on the platform. Raises InvalidProject when the workspace has a project of
         that name, ignoring case."""
@@ -71,22 +71,15 @@ class ProjectRepository(Protocol):
 
 
 class BranchLister(Protocol):
-    """The branches of a project's repository. Raises RepositoryUnreachable, or BranchesUnavailable with the reason."""
+    """The branches of a project's repository (`Project.repository`). Bound on `source_control`
+    (`SourceControlBranchLister`, as the caller); `InMemoryBranchLister` is for tests. Raises RepositoryUnreachable, or
+    BranchesUnavailable with the reason (no repository named, one the caller may not read)."""
 
     async def branches(self, project: Project) -> tuple[Branch, ...]: ...
 
     async def fetch(self, project: Project) -> None:
-        """Fetches every remote of the repository and prunes the remote-tracking branches whose branch is gone, moving
-        no local branch. Raises RepositoryUnreachable, or BranchesUnavailable with the reason the fetch failed."""
-        ...
-
-
-class ForgeDetector(Protocol):
-    """Which forge a project's repository is on."""
-
-    async def detect(self, project: Project) -> ForgeDetected:
-        """The forge the repository's `origin` is on, or why there is none (no remote, a host that answers as no forge).
-        Never raises: no answer is a reason too, told apart by `unanswered`."""
+        """Brings the branches up to date with the repository: nothing to do on a forge, which `branches` reads now.
+        Raises RepositoryUnreachable, or BranchesUnavailable with the reason."""
         ...
 
 

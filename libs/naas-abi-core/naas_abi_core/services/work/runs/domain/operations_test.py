@@ -116,9 +116,9 @@ def _stays() -> list[Stay]:
 
 def _pulls() -> list[PullRequestRecord]:
     forges = [
-        ForgeInfo("github", "github.com", "acme", "web"),
-        ForgeInfo("gitlab", "gitlab.com", "acme", "web"),
-        ForgeInfo("gitea", "gitea.example.com", "acme", "web"),
+        ForgeInfo("github:acme/web"),
+        ForgeInfo("gitlab:acme/web"),
+        ForgeInfo("acme/web"),
     ]
     pulls = [
         PullRequestRecord(
@@ -192,7 +192,7 @@ def every_text() -> list[str]:
                 NOTES,
                 "",
                 briefs.subtask_context(JOB, 33),
-                briefs.pull_request_text(_pulls()[0], SECRETS),
+                briefs.pull_request_text(_pulls()[0]),
             ),
             briefs.join_brief(TASK, stay, NOTES, briefs.join_context(ON_FAMILY, 31)),
             briefs.join_brief(TASK, stay, NOTES, briefs.join_context(JOB, 33)),
@@ -207,15 +207,6 @@ def every_text() -> list[str]:
         ):
             texts.append(briefs.landing_brief(TASK, landing, stay, NOTES, ""))
     for pull in _pulls():
-        texts.append(
-            briefs.pull_request_text(
-                pull,
-                [
-                    SecretInfo(name, "project", "", T0)
-                    for name in briefs.FORGE_TOKENS.values()
-                ],
-            )
-        )
         texts.append(briefs.pull_request_text(pull))
     texts += [
         briefs.landing_note(12, "Rejected.", NOTES),

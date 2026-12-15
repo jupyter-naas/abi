@@ -20,6 +20,14 @@ states (`AgentSessionRunEvents`, the `RunEvents` port's binding).
 - A refusal to a person who does not own the session says so (`NOT_THE_OWNER`) for the caller's own calls. A call as
   the account, and each refusal over NATS (a plain `PermissionDeniedError`), gives the service's own text.
 
+**The clone.** With `repository_of` (the project's `source_control` repository id, `<owner>/<name>` or
+`<forge>:<owner>/<name>`), a run on a branch starts its session with that repository cloned into its sandbox, on the
+run's branch: checked out when the remote has it, else made from the first branch of `cut_points(spec)` that the remote
+has (the family branch, then the branch the task is cut from), or the start fails. The sandbox's git credential is the
+`coding_environment` service's (see its `AGENTS.md`, "Git on each forge"): the agent commits and pushes the branch from
+the sandbox. The reported base is the one asked for: the sandbox cut from it or failed. A project with no repository
+starts with no clone, as before.
+
 **Profiles.** A run's agent session starts the `agent_session` profile its agent's provider names in `profiles`
 (`claude` -> `claude-code`), else the profile whose id is the provider's. The profile chooses the model: the
 workspace's offer is checked by the `agent_session` service.
@@ -113,19 +121,21 @@ class AgentSessionRuns:
         sessions: Any,
         project_container: Callable[[str, int], str],
         profiles: Mapping[str, str] | None = None,
+        repository_of: Callable[[str, int], str | None] | None = None,
     ) -> None:
         self._sessions = sessions
         self._project_container = project_container
         self._profiles = dict(profiles or {})
-        # The session of each run started here lately: a repeat of a start gives it again.
-        self._by_run: OrderedDict[str, str] = OrderedDict()
+        self._repository_of = repository_of
+        # What each run started here lately gave: a repeat of a start gives it again.
+        self._by_run: OrderedDict[str, SessionStarted] = OrderedDict()
 
     def profile_of(self, provider: str) -> str:
         return self._profiles.get(provider, provider)
 
     async def start(self, spec: SessionStart) -> SessionStarted:
         if (known := self._by_run.get(spec.run_id)) is not None:
-            return SessionStarted(known)
+            return known
         if spec.task_id is None or spec.project_id is None or spec.workspace_id is None:
             raise SessionFailed(NO_TASK)
         if current_call_context().user is None:
@@ -133,23 +143,40 @@ class AgentSessionRuns:
         workspace_id, project_id = spec.workspace_id, spec.project_id
         profile = self.profile_of(spec.preset.provider)
 
-        def start() -> Any:
+        def start() -> tuple[Any, bool]:
+            repository = (
+                self._repository_of(workspace_id, project_id)
+                if self._repository_of is not None and spec.branch
+                else None
+            )
+            clone: dict[str, Any] = (
+                {
+                    "repository": repository,
+                    "branch": spec.branch,
+                    "cut_from": cut_points(spec),
+                }
+                if repository
+                else {}
+            )
             container = self._project_container(workspace_id, project_id)
             with inside(container):
-                return self._sessions.start(
+                session = self._sessions.start(
                     workspace_id=workspace_id,
                     profile_id=profile,
                     title=spec.label,
                     prompt=_first_prompt(spec),
+                    **clone,
                 )
+            return session, bool(clone)
 
-        session = await _as_caller(start)
-        self._remember(spec.run_id, session.id)
-        return SessionStarted(session.id)
+        session, cloned = await _as_caller(start)
+        started = _started(session.id, spec) if cloned else SessionStarted(session.id)
+        self._remember(spec.run_id, started)
+        return started
 
-    def _remember(self, run_id: str, session_id: str) -> None:
-        """The session a start gave: a repeat of that start gives it again."""
-        self._by_run[run_id] = session_id
+    def _remember(self, run_id: str, started: SessionStarted) -> None:
+        """What a start gave: a repeat of that start gives it again."""
+        self._by_run[run_id] = started
         while len(self._by_run) > REMEMBERED_STARTS:
             self._by_run.popitem(last=False)
 
@@ -230,6 +257,30 @@ class AgentSessionRuns:
                 return self._sessions.stream(session_id, after_seq=after_seq)
 
         return _failing(opened)
+
+
+def cut_points(spec: SessionStart) -> tuple[str, ...]:
+    """Where the sandbox cuts a run's branch from when the remote does not have it: a subtask's family branch first
+    (itself cut from where the parent lands), then the branch the task is made from (`new_from`) or cut from (`base`).
+    None: the remote's default branch."""
+    points = [spec.family] if spec.family else []
+    start = spec.new_from if spec.new_branch else spec.base
+    if start:
+        points.append(start)
+    return tuple(dict.fromkeys(points))
+
+
+def _started(session_id: str, spec: SessionStart) -> SessionStarted:
+    """A start with a clone: the sandbox cut the branch from what it was asked for, or the start failed. A subtask's
+    base is its family branch's (`family_base`)."""
+    base = spec.base if not spec.family else None
+    return SessionStarted(
+        session_id,
+        base=base,
+        base_remote=spec.base_remote if base else None,
+        family_base=spec.base if spec.family else None,
+        made_from=spec.new_from if spec.new_branch else None,
+    )
 
 
 def _first_prompt(spec: SessionStart) -> str:

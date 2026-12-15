@@ -1,40 +1,10 @@
 """Projects: work in one workspace, as a `work:project`. The sandbox and the repository of a project come from other
 services: here a project holds what its agents get (instructions, the setup command), the workflow its new tasks
-follow, and the forge its repository is on."""
+follow, and the repository its tasks land in, by its `source_control` id."""
 
+import re
 from dataclasses import dataclass, field
-from datetime import datetime
 from enum import StrEnum
-
-
-@dataclass(frozen=True)
-class ProjectForge:
-    """Where a project's repository lives: the repository on a GitHub, GitLab or Gitea (Forgejo included) host. `host`
-    has its port when it has one; `scheme` is http only when a self-hosted forge answered over nothing else."""
-
-    kind: str  # github, gitlab or gitea
-    host: str
-    owner: str  # GitLab's subgroups included: `group/sub`
-    repo: str
-    scheme: str = "https"
-
-    @property
-    def origin(self) -> str:
-        return f"{self.scheme}://{self.host}"
-
-    @property
-    def web_url(self) -> str:
-        return f"{self.origin}/{self.owner}/{self.repo}"
-
-
-@dataclass(frozen=True)
-class ForgeDetected:
-    """What detecting a project's forge found: the forge, or why there is none. `unanswered`: the detector got no answer
-    (it timed out, or its host is gone), so nothing was found and the project is detected again when it can."""
-
-    forge: ProjectForge | None = None
-    reason: str | None = None
-    unanswered: bool = False
 
 
 @dataclass(frozen=True)
@@ -78,14 +48,11 @@ class Project:
     workflow_id: int | None = (
         None  # the workflow of its workspace its new tasks follow; None before one is seeded
     )
-    # Its tasks get a pull request on the forge its repository is on (`forge`, as detected, or why none was found),
-    # unless turned off. `forge_trusted` is the origin (`https://gitea.example.com`) the owner confirmed the forge's token
-    # may go to; github.com and gitlab.com need none.
+    # Its tasks get a pull request at QA, unless turned off (then Done opens one and merges it at once).
     pull_requests: bool = True
-    forge: ProjectForge | None = None
-    forge_reason: str | None = None
-    forge_detected_at: datetime | None = None
-    forge_trusted: str | None = None
+    # The repository its tasks land in, by its `source_control` id: `acme/app` on the default forge, `github:acme/app`
+    # on a named forge. None: it names none, and nothing of it lands.
+    repository: str | None = None
     # Its forge's open issues assigned to the forge's user become its tasks, in Incoming.
     issues: bool = False
     # The branch its tasks with no branch chosen are built on and land on, a new branch with no From made from, and a
@@ -94,6 +61,22 @@ class Project:
     # The stored version it was read at: an update of a project changed since is refused (`ProjectChanged`). 0: never
     # stored. Equality ignores it.
     version: int = field(default=0, compare=False)
+
+
+# A `source_control` repository id: an optional forge name and a colon, then `<owner>/<name>`, where the owner may hold
+# GitLab's subgroups (`gitlab:group/sub/app`). `source_control` checks it again, and says whether it exists.
+REPOSITORY_ID = re.compile(
+    r"(?:[a-z][a-z0-9-]{0,31}:)?[A-Za-z0-9_.][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.][A-Za-z0-9_.-]*)+"
+)
+MAX_REPOSITORY_ID = 300
+
+
+def repository_ok(value: str) -> bool:
+    """Whether `value` has the shape of a `source_control` repository id; no segment is `.` or `..`."""
+    if len(value) > MAX_REPOSITORY_ID or not REPOSITORY_ID.fullmatch(value):
+        return False
+    path = value.split(":", 1)[-1]
+    return all(segment not in (".", "..") for segment in path.split("/"))
 
 
 class InstructionLevel(StrEnum):

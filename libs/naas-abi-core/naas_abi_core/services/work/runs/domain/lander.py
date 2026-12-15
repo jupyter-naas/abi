@@ -1,4 +1,5 @@
-"""Carries out a task's landing in git: rebase, fast-forward, push and clean up, through the `Landing` port."""
+"""Carries out a task's landing in git: rebase, fast-forward, push and clean up, through the `Landing` port. Not bound:
+landing is forge only (`Lands` on `source_control`); tests and the git ports keep it."""
 
 import dataclasses
 import logging
@@ -22,10 +23,9 @@ from naas_abi_core.services.work.runs.domain.models import (
     PushResult,
     PushSpec,
     SecretFound,
-    SecretMasks,
     WorkGone,
 )
-from naas_abi_core.services.work.runs.ports import BaseUpdates, Landing
+from naas_abi_core.services.work.runs.ports import BaseUpdates, Landing, SecretScan
 
 log = logging.getLogger(__name__)
 
@@ -58,8 +58,8 @@ class Lander:
     the rebase puts the branch on what the remote has now and a push the remote moved on meanwhile isn't rejected. That
     is the `BaseUpdates` step; whatever comes of it, even a failure, landing goes on as it would without it, and a push
     the remote rejects anyway still sends the landing agent. Before the rebase, every commit that would land is scanned
-    for the values of the project's secrets: one found is reported, naming the secret, the commit and the file, and
-    nothing lands. Every step is safe to run again, so a landing that failed can be retried once its cause is fixed, and
+    for the values of the project's secrets (`SecretScan`): one found is reported, naming the secret, the commit and the
+    file, and nothing lands. Every step is safe to run again, so a landing that failed can be retried once its cause is fixed, and
     one that went through unheard is found landed.
 
     A task whose checkout went before it landed has one opened again on its branch first, when the branch is there.
@@ -83,12 +83,15 @@ class Lander:
         git: Landing,
         updates: BaseUpdates | None = None,
         fetch_timeout: float = FETCH_TIMEOUT,
+        scan: SecretScan | None = None,
     ) -> None:
         """`updates`: brings a base that tracks no remote branch up to date before the rebase; without it the base is
-        landed on as it is."""
+        landed on as it is. `scan`: finds the values of the project's secrets in what would land; without it nothing is
+        scanned."""
         self._git = git
         self._updates = updates
         self._fetch_timeout = fetch_timeout
+        self._scan = scan
 
     async def land(self, spec: LandSpec) -> LandResult:
         checked_out = await self._git.current_branch(spec.project)
@@ -163,9 +166,11 @@ class Lander:
             # A base that is gone is refused here, with the reason, before the rebase fails on it.
             await self._git.commit_of(spec.project, base)
         await self._bring_up(spec.project, base)
-        if spec.secrets and (
+        if self._scan is not None and (
             found := await secrets_in(
-                self._git.changes(spec.checkout, base, spec.branch), spec.secrets
+                self._git.changes(spec.checkout, base, spec.branch),
+                self._scan,
+                spec.project_id,
             )
         ):
             return LandResult(base, secrets_found=found)
@@ -244,9 +249,11 @@ class Lander:
             raise GitRefused(
                 f"{upstream} was never fetched here, and fetching it failed: {unfetched} Fetch it, then Retry."
             ) from None
-        if spec.secrets and (
+        if self._scan is not None and (
             found := await secrets_in(
-                self._git.changes(spec.checkout, ref, spec.branch), spec.secrets
+                self._git.changes(spec.checkout, ref, spec.branch),
+                self._scan,
+                spec.project_id,
             )
         ):
             return LandResult(base, secrets_found=found, against=upstream)
@@ -485,10 +492,12 @@ class Lander:
                     spec.branch,
                 )
             compared = (f"refs/remotes/{remote}/{remote_base}", *compared)
-        if spec.secrets:
+        if self._scan is not None:
             scanned = await self._scan_base(spec.project, spec.base, compared[0])
             if found := await secrets_in(
-                self._git.changes(spec.project, scanned, spec.branch), spec.secrets
+                self._git.changes(spec.project, scanned, spec.branch),
+                self._scan,
+                spec.project_id,
             ):
                 return PushResult(secrets_found=found)
         if target is None:
@@ -655,22 +664,26 @@ SHORT = 12  # the commit ids a found secret names
 
 
 async def secrets_in(
-    changes: AsyncIterable[CommitChange], secrets: tuple[SecretMasks, ...]
+    changes: AsyncIterable[CommitChange], scan: SecretScan, project_id: int
 ) -> tuple[SecretFound, ...]:
-    """Every secret whose value a commit brings: in its message, or in a file it leaves holding the value when none of
-    its parents' versions did. A value added in one commit and removed in the next is found in the first. Each once per
-    commit and file, oldest commit first."""
-    needles = [
-        (secret.name, tuple(mask.encode() for mask in secret.masks))
-        for secret in secrets
-    ]
+    """Every secret of the project whose value a commit brings: in its message, or in a file it leaves holding the value
+    when none of its parents' versions did. A value added in one commit and removed in the next is found in the first.
+    Each once per commit and file, oldest commit first. The scan answers by name: no value is read here."""
     found: dict[SecretFound, None] = {}
     async for change in changes:
-        for name, masks in needles:
-            if any(
-                mask in change.content
-                and not any(mask in before for before in change.before)
-                for mask in masks
-            ):
+        now = await scan.held(project_id, [_text(change.content)])
+        if not now:
+            continue
+        before = (
+            set(await scan.held(project_id, [_text(b) for b in change.before]))
+            if change.before
+            else set()
+        )
+        for name in now:
+            if name not in before:
                 found[SecretFound(name, change.commit[:SHORT], change.path)] = None
     return tuple(found)
+
+
+def _text(content: bytes) -> str:
+    return content.decode("utf-8", errors="replace")

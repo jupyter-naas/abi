@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 from naas_abi_core.services.source_control.SourceControlPorts import (
+    PROPOSAL_CLOSED,
     PROPOSAL_MERGED,
     PROPOSAL_OPEN,
     REVIEW_APPROVED,
@@ -37,6 +38,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     SourceControlError,
     ValidationError,
     WorkflowRun,
+    proposal_update_steps,
 )
 
 # Forge review "event" verbs -> normalized review state.
@@ -486,6 +488,65 @@ class InMemoryAdapter(ISourceControlAdapter):
 
     def get_proposal(self, *, repo_id: str, number: int) -> Proposal:
         return self._to_proposal(repo_id, self._proposal(repo_id, number))
+
+    def update_proposal(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        state: str | None = None,
+        target_branch: str | None = None,
+        title: str | None = None,
+        body: str | None = None,
+    ) -> Proposal:
+        repo = self._repo(repo_id)
+        record = self._proposal(repo_id, number)
+        if state not in (None, PROPOSAL_OPEN, PROPOSAL_CLOSED):
+            raise ValidationError(f"Unknown proposal state: {state!r}")
+        # The rule of every adapter: merged, a target on a closed proposal, its
+        # own source as target (nothing changes then).
+        proposal_update_steps(
+            name=f"{repo_id}#{number}",
+            current=record["state"],
+            source_branch=record["source_branch"],
+            state=state,
+            target_branch=target_branch,
+        )
+        target = record["target_branch"] if target_branch is None else target_branch
+        if target_branch is not None and target_branch not in repo["branches"]:
+            # As a forge does: a target must be a branch of the repository.
+            raise ValidationError(f"{repo_id} has no branch {target_branch}")
+        opened = record["state"] if state is None else state
+        if opened == PROPOSAL_OPEN:
+            if record["state"] != PROPOSAL_OPEN and (
+                record["source_branch"] not in repo["branches"]
+            ):
+                raise ValidationError(f"{repo_id}#{number}: its source branch is gone")
+            if any(
+                other is not record
+                and other["state"] == PROPOSAL_OPEN
+                and other["source_branch"] == record["source_branch"]
+                and other["target_branch"] == target
+                for other in repo["proposals"]
+            ):
+                raise ValidationError(
+                    f"{repo_id}: an open proposal from {record['source_branch']}"
+                    f" into {target} exists"
+                )
+        if opened != record["state"]:
+            if opened == PROPOSAL_CLOSED:
+                # A closed proposal keeps the commits it had, as on a forge.
+                base, head = self._heads(repo_id, record)
+                record["base_sha"], record["head_sha"] = base, head
+            else:
+                record["base_sha"] = record["head_sha"] = None
+            record["state"] = opened
+        record["target_branch"] = target
+        if title is not None:
+            record["title"] = title
+        if body is not None:
+            record["body"] = body
+        return self._to_proposal(repo_id, record)
 
     def get_proposal_diff(self, *, repo_id: str, number: int) -> Diff:
         record = self._proposal(repo_id, number)

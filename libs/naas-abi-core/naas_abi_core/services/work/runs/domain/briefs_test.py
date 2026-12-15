@@ -2197,18 +2197,12 @@ CHECKS = (
 )
 
 
-def pull(
-    forge=ForgeInfo("github", "github.com", "acme", "web"), **fields
-) -> PullRequestRecord:
+def pull(forge=ForgeInfo("github:acme/web"), **fields) -> PullRequestRecord:
     values = {
-        "task_id": 12, "project_id": 1, "number": 41, "url": f"{forge.web_url}/pull/41", "state": PullState.OPEN, "head": "work/12-fix", "base": "main",
+        "task_id": 12, "project_id": 1, "number": 41, "url": "https://github.com/acme/web/pull/41", "state": PullState.OPEN, "head": "work/12-fix", "base": "main",
         "head_commit": "c0ffee0123", "mergeable": True, "checks": CHECKS, "forge": forge, "read_at": AT,
     }  # fmt: skip
     return PullRequestRecord(**{**values, **fields})
-
-
-def secret(name):
-    return SecretInfo(name, "project", "", AT)
 
 
 def test_a_helper_is_told_the_pull_request_how_its_checks_stand_and_which_links_open_the_failed_logs():
@@ -2227,81 +2221,37 @@ def test_a_helper_is_told_the_pull_request_how_its_checks_stand_and_which_links_
     )  # passing checks are counted, not listed
 
 
-def test_github_s_checks_and_failed_logs_are_read_through_the_projects_token_when_it_has_one_else_the_login():
-    with_token = pull_request_text(pull(), [secret("GH_TOKEN")])
-    without = pull_request_text(pull(), [secret("GITLAB_TOKEN")])
+def test_github_s_checks_and_failed_logs_are_read_with_gh_and_no_token():
+    text = pull_request_text(pull())
 
-    assert "`secret.run GH_TOKEN -- gh pr checks 41` lists them" in with_token
     latest = "gh run list --branch work/12-fix --limit 1 --json databaseId --jq '.[0].databaseId'"
+    assert f"`gh pr checks 41` lists them; `{latest}` gives the id" in text
+    assert "`gh run view <id> --log-failed` prints the log of its failed jobs" in text
+    assert "secret" not in text
     assert (
-        f"`secret.run GH_TOKEN -- {latest}` gives the id of the branch's latest run"
-        in with_token
-    )
-    assert (
-        "`secret.run GH_TOKEN -- gh run view <id> --log-failed` prints the log of its failed jobs"
-        in with_token
-    )
-    assert (
-        f"`gh pr checks 41` lists them; `{latest}` gives the id" in without
-        and "secret run" not in without
-    )
-    assert (
-        "gh run view --log-failed`" not in without
+        "gh run view --log-failed`" not in text
     )  # a run view without an id asks for one in a terminal
 
 
 def test_gitlab_s_checks_are_read_with_glab_naming_the_branch_and_the_job():
-    gitlab = ForgeInfo("gitlab", "gitlab.com", "acme/platform", "web")
-
-    token = pull_request_text(pull(gitlab), [secret("GITLAB_TOKEN")])
-    assert (
-        "`secret.run GITLAB_TOKEN -- glab ci status -b work/12-fix` lists the pipeline's jobs"
-        in token
-    )
-    assert (
-        "`secret.run GITLAB_TOKEN -- glab ci trace <job name or id> -b work/12-fix` prints the log of one"
-        in token
-    )
-    assert (
-        "`glab ci status -b work/12-fix` lists the pipeline's jobs, and `glab ci trace <job name or id>"
-        in pull_request_text(pull(gitlab))
-    )
-
-
-def test_gitea_s_checks_are_read_through_its_api_by_the_commit_with_the_token_only_for_a_confirmed_host():
-    gitea = ForgeInfo("gitea", "gitea.example.com", "acme", "web", "http")
-    confirmed = "http://gitea.example.com"
-
-    with_token = pull_request_text(pull(gitea), [secret("GITEA_TOKEN")], confirmed)
-    unconfirmed = pull_request_text(pull(gitea), [secret("GITEA_TOKEN")])
-    elsewhere = pull_request_text(
-        pull(gitea), [secret("GITEA_TOKEN")], "https://gitea.example.com"
-    )
-    without = pull_request_text(pull(gitea))
+    text = pull_request_text(pull(ForgeInfo("gitlab:acme/platform/web")))
 
     assert (
-        """`secret.run GITEA_TOKEN -- sh -c 'curl -s -H "Authorization: token $GITEA_TOKEN" http://gitea.example.com/api/v1/repos/acme/web/commits/c0ffee0123/status'` lists them by name"""
-        in with_token
+        "`glab ci status -b work/12-fix` lists the pipeline's jobs, and `glab ci trace <job name or id> -b "
+        "work/12-fix` prints the log of one" in text
     )
-    for text in (unconfirmed, elsewhere, without):
-        assert "secret run" not in text
+    assert "secret" not in text
+
+
+def test_on_the_default_forge_or_another_one_the_checks_are_read_on_the_pull_request_s_page():
+    for forge in (ForgeInfo("acme/web"), ForgeInfo("forgejo:acme/web")):
+        text = pull_request_text(pull(forge))
+
         assert (
-            "`tea api repos/acme/web/commits/c0ffee0123/status` lists them by name, and each failed check's link opens its log"
-            in text
+            "its page, https://github.com/acme/web/pull/41, lists them by name, and each failed check's link opens "
+            "its log" in text
         )
-
-
-def test_the_token_is_never_the_way_to_read_checks_on_a_host_the_owner_did_not_confirm():
-    own_host = ForgeInfo("github", "ghe.example.com", "acme", "web")
-    gitlab_http = ForgeInfo("gitlab", "gitlab.com", "acme", "web", "http")
-
-    assert "secret run" not in pull_request_text(pull(own_host), [secret("GH_TOKEN")])
-    assert "secret.run" in pull_request_text(
-        pull(own_host), [secret("GH_TOKEN")], "https://ghe.example.com"
-    )
-    assert "secret run" not in pull_request_text(
-        pull(gitlab_http), [secret("GITLAB_TOKEN")]
-    )  # the public gitlab, over http
+        assert "gh " not in text and "glab" not in text
 
 
 def test_checks_are_never_acted_on_by_the_helper_but_the_code_s_faults_go_back_with_a_note():

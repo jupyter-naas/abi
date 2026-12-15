@@ -11,9 +11,11 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
+    ProposalMergedError,
     Repo,
     RepoToken,
     Review,
+    proposal_update_steps,
 )
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
@@ -29,9 +31,11 @@ __all__ = [
     "MergeResult",
     "Proposal",
     "ProposalHeadChangedError",
+    "ProposalMergedError",
     "Repo",
     "RepoToken",
     "Review",
     "SourceControlFactory",
     "SourceControlService",
+    "proposal_update_steps",
 ]

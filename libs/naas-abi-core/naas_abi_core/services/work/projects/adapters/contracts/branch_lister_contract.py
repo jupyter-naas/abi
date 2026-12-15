@@ -1,6 +1,6 @@
 """Generic tests every BranchLister adapter must pass. Subclass and provide a `lister` fixture: an async function taking
-the branches of the repository of project `PROJECT` (None: no repository), whether it answers, and the reason a fetch
-fails (None: it works), and returning the adapter."""
+the branches of the repository of project `PROJECT` (None: the project names no repository) and whether it answers,
+and returning the adapter."""
 
 import pytest
 
@@ -11,16 +11,13 @@ from naas_abi_core.services.work.projects.domain.models import (
     RepositoryUnreachable,
 )
 
-PROJECT = Project(7, "w1", "web")
-BRANCHES = (
-    Branch("main", checked_out=True, default=True),
-    Branch("origin/release", remote="origin"),
-)
+PROJECT = Project(7, "w1", "web", repository="acme/web")
+BRANCHES = (Branch("main"), Branch("release"))
 
 
 class BranchListerContract:
     async def test_the_repository_s_branches(self, lister):
-        assert await (await lister(BRANCHES)).branches(PROJECT) == BRANCHES
+        assert set(await (await lister(BRANCHES)).branches(PROJECT)) == set(BRANCHES)
 
     async def test_no_repository_is_a_reason(self, lister):
         with pytest.raises(BranchesUnavailable):
@@ -34,9 +31,9 @@ class BranchListerContract:
         with pytest.raises(RepositoryUnreachable):
             await adapter.fetch(PROJECT)
 
-    async def test_a_fetch_that_fails_says_why(self, lister):
-        adapter = await lister(BRANCHES, failing="origin can't be reached.")
+    async def test_a_fetch_leaves_the_branches_as_the_repository_has_them(self, lister):
+        adapter = await lister(BRANCHES)
 
-        with pytest.raises(BranchesUnavailable, match="origin can't be reached"):
-            await adapter.fetch(PROJECT)
-        assert await adapter.branches(PROJECT) == BRANCHES
+        await adapter.fetch(PROJECT)
+
+        assert set(await adapter.branches(PROJECT)) == set(BRANCHES)

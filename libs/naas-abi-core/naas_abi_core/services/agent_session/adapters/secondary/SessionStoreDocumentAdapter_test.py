@@ -140,3 +140,19 @@ def test_a_request_keeps_whether_another_service_took_its_wait():
     data = session_to_data(session)
     assert [request["taken"] for request in data["open_requests"]] == [False, True]
     assert session_from_data(data, data["_schema"]).taken_requests == ("r-2",)
+
+
+def test_a_session_keeps_where_its_branch_is_cut_from():
+    session = replace(
+        a_session("s1"),
+        repository="github:acme/app",
+        branch="t/1",
+        cut_from=("family/7", "main"),
+    )
+    data = session_to_data(session)
+    assert data["cut_from"] == ["family/7", "main"]
+    read = session_from_data(data, 1)
+    assert (read.repository, read.cut_from) == ("github:acme/app", ("family/7", "main"))
+    # A session stored before: the default branch.
+    del data["cut_from"]
+    assert session_from_data(data, 1).cut_from == ()

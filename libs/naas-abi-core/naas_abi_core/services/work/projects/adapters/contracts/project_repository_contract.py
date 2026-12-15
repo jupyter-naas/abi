@@ -3,7 +3,6 @@ taking a workspace id and an organisation id (default `o1`) and giving that work
 same storage."""
 
 import dataclasses
-from datetime import UTC, datetime
 
 import pytest
 
@@ -12,7 +11,6 @@ from naas_abi_core.services.work.projects.domain.models import (
     OrganisationSettings,
     Project,
     ProjectChanged,
-    ProjectForge,
     ProjectNotFound,
     SettingsChanged,
     WorkspaceSettings,
@@ -203,19 +201,13 @@ class ProjectRepositoryContract:
             ("api", 4),
         ]
 
-    async def test_projects_get_pull_requests_unless_turned_off_and_start_without_a_forge(
+    async def test_projects_get_pull_requests_unless_turned_off_and_start_without_a_repository(
         self, repository
     ):
         project = await repository.add_project("web")
         off = await repository.add_project("api", pull_requests=False)
 
-        assert (
-            project.pull_requests,
-            project.forge,
-            project.forge_reason,
-            project.forge_detected_at,
-            project.forge_trusted,
-        ) == (True, None, None, None, None)
+        assert (project.pull_requests, project.repository) == (True, None)
         assert (await repository.project(off.id)).pull_requests is False
 
     async def test_issues_become_tasks_is_off_until_turned_on_and_kept(
@@ -228,35 +220,22 @@ class ProjectRepositoryContract:
 
         assert (await repository.project(project.id)).issues is True
 
-    async def test_projects_keep_the_forge_detected_or_why_there_is_none_and_the_origin_confirmed(
-        self, repository
-    ):
-        project = await repository.add_project("web")
-        at = datetime(2026, 10, 19, 12, 0, tzinfo=UTC)
+    async def test_projects_keep_the_repository_they_land_in(self, repository):
+        project = await repository.add_project("web", repository="acme/web")
+        other = await repository.add_project("api")
+        assert (project.repository, other.repository) == ("acme/web", None)
+        assert await repository.project(project.id) == project
 
-        found = await repository.update_project(
-            dataclasses.replace(
-                project,
-                forge=ProjectForge(
-                    "gitlab", "git.example.com:8443", "acme/platform", "web", "http"
-                ),
-                forge_detected_at=at,
-                forge_trusted="http://git.example.com:8443",
-                pull_requests=False,
-            )
+        moved = await repository.update_project(
+            dataclasses.replace(other, repository="github:acme/api")
         )
-        assert await repository.project(project.id) == found
+        cleared = await repository.update_project(
+            dataclasses.replace(project, repository=None)
+        )
 
-        none = await repository.update_project(
-            dataclasses.replace(
-                found,
-                forge=None,
-                forge_trusted=None,
-                forge_reason="web has no git remote.",
-            )
-        )
-        assert await repository.project(project.id) == none
-        assert none.forge_detected_at == at
+        assert await repository.project(other.id) == moved
+        assert (await repository.project(project.id)).repository is None
+        assert cleared.repository is None
 
     async def test_projects_keep_their_default_branch(self, repository):
         project = await repository.add_project("web", default_branch="dev")

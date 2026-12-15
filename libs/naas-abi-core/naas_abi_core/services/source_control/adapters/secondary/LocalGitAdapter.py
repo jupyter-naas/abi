@@ -586,6 +586,19 @@ class LocalGitAdapter(ISourceControlAdapter):
         del repo_id, number
         self._unsupported("get_proposal")
 
+    def update_proposal(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        state: str | None = None,
+        target_branch: str | None = None,
+        title: str | None = None,
+        body: str | None = None,
+    ) -> Proposal:
+        del repo_id, number, state, target_branch, title, body
+        self._unsupported("update_proposal")
+
     def get_proposal_diff(self, *, repo_id: str, number: int) -> Diff:
         del repo_id, number
         self._unsupported("get_proposal_diff")

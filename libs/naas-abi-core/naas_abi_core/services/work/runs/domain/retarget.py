@@ -16,6 +16,7 @@ from naas_abi_core.services.work.runs.domain.models import (
 )
 from naas_abi_core.services.work.runs.ports import (
     LandingRepository,
+    ProjectSource,
     Retargeting,
     RunRepository,
 )
@@ -50,10 +51,14 @@ class RetargetService:
         retargeter: Retargeting,
         runs: RunRepository,
         landings: LandingRepository,
+        projects: ProjectSource | None = None,
     ) -> None:
+        """`projects` names each project's repository, where `Retargeting` on `source_control` checks the branch;
+        without it, the spec names none."""
         self._retargeter = retargeter
         self._runs = runs
         self._landings = landings
+        self._projects = projects
 
     async def retarget(self, change: RetargetChange) -> RetargetResult:
         """Raises RetargetRefused with the reason: the check's, git's (git refusing or failing in the project's
@@ -67,6 +72,7 @@ class RetargetService:
             landed,
             create=change.create,
             old_remote=change.old_remote,
+            repository=await self._repository(change.project_id),
         )
         try:
             return await self._retargeter.retarget(spec)
@@ -93,12 +99,19 @@ class RetargetService:
                 undo=True,
                 made=done.made,
                 remotes=done.remotes,
+                repository=await self._repository(change.project_id),
             )
             await self._retargeter.retarget(spec)
         except Exception:
             log.exception(
                 "could not undo moving #%s onto %s", change.task_id, done.base
             )
+
+    async def _repository(self, project_id: int) -> str | None:
+        if self._projects is None:
+            return None
+        forge = (await self._projects.project(project_id)).forge
+        return forge.repository if forge is not None else None
 
     async def _work(
         self, change: RetargetChange
