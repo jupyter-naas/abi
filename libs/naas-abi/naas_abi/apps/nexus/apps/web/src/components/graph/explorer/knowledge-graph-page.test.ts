@@ -118,7 +118,7 @@ describe('KnowledgeGraphList', () => {
     const cards = [...mounted.host.querySelectorAll<HTMLElement>('.data-card[data-graph]')];
     expect(cards.map((c) => c.querySelector('.data-card-title')?.textContent)).toEqual(['Leads', 'Sales', 'Schema']);
     expect(cards[1].textContent).toMatch(/Triples\s*1,200/);
-    expect(cards[1].textContent).toMatch(/Individuals\s*90/);
+    expect(cards[1].textContent).toMatch(/Individuals\s*12/);
     expect(cards[1].textContent).toMatch(/Classes\s*4/);
     expect(cards[1].textContent).toContain('data');
     await mounted.click(cards[1]);
@@ -142,7 +142,7 @@ describe('KnowledgeGraphList', () => {
     const kpis = mounted.host.querySelector('[data-testid="graphs-kpis"]');
     expect(kpis?.textContent).toContain('Named graphs in this view');
     expect(kpis?.textContent).toContain('Statements stored in them');
-    expect(kpis?.textContent).toContain('Resources with an rdf:type');
+    expect(kpis?.textContent).toContain('owl:NamedIndividual, once each');
     expect(kpis?.textContent).toContain('Types other than NamedIndividual');
     expect(kpis?.textContent).not.toContain('min ago');
     expect(mounted.host.querySelector('[data-testid="graphs-computed-at"]')).toBeNull();

@@ -59,13 +59,17 @@ const DESCRIPTION: Record<KnowledgeGraphTarget['scope'], string> = {
 const sum = (values: Array<number | null>) => values.reduce<number>((total, value) => total + (value ?? 0), 0);
 
 /** The figures over the graphs the page lists (after the sidebar's filters): how many,
- *  their triples and individuals, and the distinct classes those individuals use as
- *  rdf:type, other than owl:NamedIndividual. */
-export function graphsKpis(records: GraphRecord[], classes: number | null | undefined) {
+ *  their triples, the distinct owl:NamedIndividual resources, and the distinct classes
+ *  those resources use as rdf:type, other than owl:NamedIndividual. */
+export function graphsKpis(
+  records: GraphRecord[],
+  classes: number | null | undefined,
+  individuals: number | null | undefined,
+) {
   return {
     graphs: records.length,
     triples: sum(records.map((record) => record.triples)),
-    instances: sum(records.map((record) => record.instances)),
+    instances: individuals ?? null,
     classes: classes ?? null,
   };
 }
@@ -102,7 +106,7 @@ export function KnowledgeGraphList({
   const records = useMemo(() => graphRecords(overview?.graph_metrics ?? [], target), [overview, target]);
   const labels = new Map((overview?.graphs ?? []).map((g) => [g.uri, g.label]));
   const canCreate = !!onNewGraph && overview?.permissions?.can_create_graph === true;
-  const kpis = graphsKpis(records, overview?.kpis.classes);
+  const kpis = graphsKpis(records, overview?.kpis.classes, overview?.kpis.named_individuals);
 
   let body: ReactNode;
   if (error)
@@ -186,7 +190,7 @@ export function KnowledgeGraphList({
           <KpiCard
             label="Individuals"
             value={formatCount(kpis.instances)}
-            hint={<span title="Resources that have an rdf:type, added across the listed graphs. One resource in two graphs counts twice.">Resources with an rdf:type</span>}
+            hint={<span title="Resources typed owl:NamedIndividual. The same resource in several graphs counts once.">owl:NamedIndividual, once each</span>}
           />
           <KpiCard
             label="Classes"

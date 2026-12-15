@@ -27,6 +27,7 @@ const METRICS = [
   graph('https://ontology.example.org/graph/sales', 'Sales', {
     triples: 1200,
     instances: 90,
+    named_individuals: 90,
     can_write: true,
     owner_workspace_id: 'ws-1',
     owner_workspace_name: 'Acme',
@@ -36,6 +37,7 @@ const METRICS = [
     role_label: 'crm',
     triples: 30,
     instances: 4,
+    named_individuals: 4,
     owner_workspace_id: 'ws-2',
     owner_workspace_name: 'Demo',
   }),

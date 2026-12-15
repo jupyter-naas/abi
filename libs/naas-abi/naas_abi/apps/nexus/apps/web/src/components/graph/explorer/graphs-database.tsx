@@ -56,7 +56,7 @@ export function graphRecords(metrics: ExplorerGraphMetrics[], target: KnowledgeG
       label: graph.label,
       role: graph.role_label || 'unknown',
       triples: graph.pending ? null : graph.triples ?? null,
-      instances: graph.pending ? null : graph.instances ?? null,
+      instances: graph.pending ? null : graph.named_individuals ?? null,
       classes: graph.pending ? null : graph.classes ?? null,
       owner,
       access: target.scope === 'platform' ? null : graph.can_write ? 'Read and write' : 'Read only',

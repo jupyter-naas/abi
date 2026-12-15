@@ -348,6 +348,13 @@ def graph_snapshot(store: QueryStore, graph_uri: str, skip: Iterable[str] = ()) 
     }
     predicate_counts: dict[str, int] = {}
 
+    def subject_iris(pattern: str) -> set[str]:
+        return {
+            str(row["s"])
+            for row in rows(store, f"SELECT DISTINCT ?s WHERE {{ {scope} {{ {pattern} }} }}")
+            if row.get("s") is not None
+        }
+
     def count(pattern: str) -> int:
         return int(
             rows(
@@ -409,9 +416,15 @@ def graph_snapshot(store: QueryStore, graph_uri: str, skip: Iterable[str] = ()) 
         snapshot["instances"] = count("?s a ?instanceType . FILTER(isIRI(?s))") - count(
             f"{schema_typed} FILTER(isIRI(?s))"
         )
-        snapshot["named_individuals"] = count(
-            "?s a owl:NamedIndividual . FILTER(isIRI(?s))"
-        ) - count(f"{schema_typed} . ?s a owl:NamedIndividual")
+        # The IRIs, not only the count: a selection unions them, so one resource
+        # declared in several graphs counts once.
+        named = subject_iris("?s a owl:NamedIndividual . FILTER(isIRI(?s))")
+        schema_named = subject_iris(
+            f"{schema_typed} . ?s a owl:NamedIndividual . FILTER(isIRI(?s))"
+        )
+        distinct = named - schema_named
+        snapshot["named_individuals"] = len(distinct)
+        snapshot["named_individual_iris"] = sorted(distinct)
 
     def labeled() -> None:
         label = "?s rdfs:label ?label . FILTER(isIRI(?s) && isLiteral(?label) && STRLEN(STR(?label)) > 0)"
@@ -491,8 +504,10 @@ def consolidate(
 ) -> tuple[dict[str, int | None], dict[str, list[str]]]:
     """Combine per-graph snapshots into selection KPIs.
 
-    Predicates and classes are distinct across graphs (set union). Every other
-    count is a per-graph sum, so an instance present in two graphs counts twice.
+    Predicates, classes and named individuals are distinct across graphs (set
+    union). Every other count is a per-graph sum, so an instance present in two
+    graphs counts twice. A snapshot without the named-individual IRIs (computed
+    before they were kept) still contributes its count.
     Graphs that could not compute a metric are left out of it and listed in the
     returned ``excluded`` map; a metric no graph could compute is ``None``.
     """
@@ -509,6 +524,12 @@ def consolidate(
             kpis[key] = len({p for s in available for p in s["predicates"]})
         elif key == "classes":
             kpis[key] = len({uri for s in available for uri, n in s["classes"].items() if n > 0})
+        elif key == "named_individuals":
+            iris = [s.get("named_individual_iris") for s in available]
+            if all(isinstance(item, list) for item in iris):
+                kpis[key] = len({uri for item in iris for uri in item})
+            else:
+                kpis[key] = sum(s[key] for s in available)
         else:
             kpis[key] = sum(s[key] for s in available)
     return kpis, excluded

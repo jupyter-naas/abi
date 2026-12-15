@@ -103,7 +103,8 @@ class ExplorerProjectionTest(unittest.TestCase):
         kpis = self.summary()["kpis"]
         # Per-graph distinct, summed: Alice is in G1 and G2.
         self.assertEqual(kpis["instances"], 3)
-        self.assertEqual(kpis["named_individuals"], 2)
+        # Named individuals are a union: Alice in both graphs counts once.
+        self.assertEqual(kpis["named_individuals"], 1)
         self.assertEqual(kpis["labeled_instances"], 2)
         self.assertEqual(self.summary([G1])["kpis"]["instances"], 2)
         item = next(i for i in self.page([G1])["items"] if i["uri"] == str(ALICE))
@@ -132,7 +133,7 @@ class ExplorerProjectionTest(unittest.TestCase):
     def test_instances_unique_per_graph_and_summed_across_graphs(self) -> None:
         k = self.summary()["kpis"]
         self.assertEqual(k["instances"], 3)
-        self.assertEqual(k["named_individuals"], 2)
+        self.assertEqual(k["named_individuals"], 1)
         # Classes and predicates are unions, not sums.
         self.assertEqual(k["classes"], 2)
         self.assertEqual(k["predicates"], 3)
