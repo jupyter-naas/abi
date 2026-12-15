@@ -538,6 +538,53 @@ def test_recent_events_are_narrowed_on_the_server_by_their_facets(monkeypatch) -
     assert [e["_workspace"] for e in every] == ["w1", "w1", "w2", None]
 
 
+def test_a_search_or_a_facet_without_a_start_reads_the_last_24_hours(monkeypatch) -> None:
+    from datetime import UTC, timedelta
+
+    events = _FilteringEvents([_log(1, actor_user_id="usr_a")])
+    _engine_with(monkeypatch, events)
+    client = _client(superadmin=True, auth_service=AsyncMock())
+
+    def since_asked(**params) -> datetime | None:
+        response = client.get("/api/admin/events/recent", params=params)
+        assert response.status_code == 200, response.text
+        since = events.asked["since_timestamp"]
+        return None if since is None else datetime.fromisoformat(since)
+
+    assert since_asked() is None
+    for params in ({"q": "usr_a"}, {"actor": "usr_a"}, {"not_workspace": "w1"}):
+        since = since_asked(**params)
+        assert since is not None
+        assert abs(datetime.now(UTC) - timedelta(hours=24) - since) < timedelta(minutes=1)
+    given = (datetime.now(UTC) - timedelta(hours=2)).replace(microsecond=0)
+    assert since_asked(q="usr_a", since=given.isoformat()) == given
+
+
+def test_an_event_log_read_that_gives_up_is_a_503_that_says_why(monkeypatch) -> None:
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints.admin import (
+        EVENT_LOG_TIMEOUT_DETAIL,
+    )
+    from naas_abi_core.services.event.EventPort import EventQueryTimeoutError
+
+    class _Slow(_FilteringEvents):
+        def query(self, **kwargs):
+            raise EventQueryTimeoutError("too long")
+
+        def query_stored(self, **kwargs):
+            raise EventQueryTimeoutError("too long")
+
+    _engine_with(monkeypatch, _Slow([]))
+    client = _client(superadmin=True, auth_service=AsyncMock())
+
+    for path, params in (
+        ("/api/admin/events/recent", {"q": "x"}),
+        ("/api/admin/events/authorization", {"trace_id": "t1"}),
+    ):
+        response = client.get(path, params=params)
+        assert response.status_code == 503, (path, response.text)
+        assert response.json()["detail"] == EVENT_LOG_TIMEOUT_DETAIL
+
+
 def test_a_summary_offers_the_frames_actors_and_workspaces_named(monkeypatch) -> None:
     import json
     from types import SimpleNamespace

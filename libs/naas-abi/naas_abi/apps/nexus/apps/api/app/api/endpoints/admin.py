@@ -40,6 +40,7 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__prima
     User,
 )
 from naas_abi.apps.nexus.apps.api.app.services.event_log.scope import PLATFORM_SCOPE, EventScope
+from naas_abi_core.services.event.EventPort import EventQueryTimeoutError
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -243,6 +244,19 @@ def _registered_event_types() -> dict[str, str]:
     return out
 
 
+# A read of the event log that gave up (``EventQueryTimeoutError``): the page says so.
+EVENT_LOG_TIMEOUT_DETAIL = (
+    "The event log took too long to read: narrow the period, the type or the filters"
+)
+
+
+def _unreadable(exc: Exception) -> HTTPException:
+    """The 503 of a failed read of the event log: why, when it gave up on time."""
+    if isinstance(exc, EventQueryTimeoutError):
+        return HTTPException(status_code=503, detail=EVENT_LOG_TIMEOUT_DETAIL)
+    return HTTPException(status_code=503, detail="The event log cannot be read")
+
+
 def _event_service() -> Any | None:
     """The engine's event service, or None when the engine or its event log is not there."""
     try:
@@ -369,7 +383,7 @@ async def _events_summary(
         summary = await asyncio.to_thread(read)
     except Exception as exc:
         logger.exception("admin events summary: query failed")
-        raise HTTPException(status_code=503, detail="The event log cannot be read") from exc
+        raise _unreadable(exc) from exc
     await _name_actors(summary["top_actors"] + summary["facets"]["actors"])
     await _name_workspaces(summary["facets"]["workspaces"])
     return summary
@@ -543,7 +557,7 @@ async def _events_authorization(scope: EventScope, query: _AuthorizationQuery) -
         rows = await asyncio.to_thread(read)
     except Exception as exc:
         logger.exception("admin events authorization: query failed")
-        raise HTTPException(status_code=503, detail="The event log cannot be read") from exc
+        raise _unreadable(exc) from exc
     answer["records"] = authorization_records(rows, realizes, query.span_id)
     return answer
 
@@ -598,7 +612,8 @@ def _recent_query(
     q: str | None = Query(
         None,
         description="Case-insensitive substring searched server-side across the "
-        "entire event payload (whole log, not just the loaded page).",
+        "entire event payload (not just the loaded page), within the period: the "
+        "last 24 h without `since`, as with a facet.",
     ),
     before_seq: int | None = Query(
         None,
@@ -693,13 +708,16 @@ async def _events_recent(scope: EventScope, query: RecentQuery) -> list[dict[str
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         since_timestamp = frame.since_iso if query.since else None
         until_timestamp = frame.until_iso if query.until else None
+    if since_timestamp is None and (query.q or any(query.facets.values())):
+        # A search or a facet reads every payload it passes: without a start, the
+        # last 24 h (``DEFAULT_FRAME``), not the whole log.
+        since_timestamp = frame_of(None, None).since_iso
 
-    json_filter = scope.narrow(_facet_filter(event_service, **query.facets))
-
-    try:
+    def read() -> list[Any]:
+        json_filter = scope.narrow(_facet_filter(event_service, **query.facets))
         # newest_first=True + limit → the last N matching events; reversed below
         # to the oldest-first contract the frontend expects.
-        events = event_service.query(
+        return event_service.query(
             event_class=resolved_class,
             until_seq=until_seq,
             since_timestamp=since_timestamp,
@@ -709,6 +727,13 @@ async def _events_recent(scope: EventScope, query: RecentQuery) -> list[dict[str
             newest_first=True,
             limit=query.limit,
         )
+
+    try:
+        # On a worker thread: a long read must not hold this process's event loop.
+        events = await asyncio.to_thread(read)
+    except EventQueryTimeoutError as exc:
+        logger.warning(f"admin events recent: {exc}")
+        raise _unreadable(exc) from exc
     except Exception:
         logger.exception("admin events recent: query failed")
         return []
