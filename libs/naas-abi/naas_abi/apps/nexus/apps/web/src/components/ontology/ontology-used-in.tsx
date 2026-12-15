@@ -22,11 +22,12 @@ export function OntologyUsedIn({term, terms, basePath}: {term: DictionaryTerm; t
     next.set('browser', 'dictionary');
     router.push(`${basePath || ""}?${next}`, {scroll: false});
   }
+  const showNetwork = term.type === 'entity' || term.type === 'relationship';
   return <>
-    <section className="ontology-context-network">
+    {showNetwork && <section className="ontology-context-network">
       <h2>Network</h2>
       <TermDetailNetwork term={term} terms={terms} basePath={basePath} />
-    </section>
+    </section>}
     <section className="ontology-context-used">
     <h2>Used in <span>{references.length}</span></h2>
     <p className="ontology-context-note">References in ontology definitions.</p>
