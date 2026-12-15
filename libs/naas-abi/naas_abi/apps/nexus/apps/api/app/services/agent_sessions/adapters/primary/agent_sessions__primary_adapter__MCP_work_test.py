@@ -452,7 +452,8 @@ def _coordinator_seen(world: World, key: CoordinatorKey) -> str:
         return f"no state ({failed!r})"
     seen = (
         f"live={state.live} starting={state.starting} session={state.session_id} "
-        f"queued={state.queued} error={state.error!r} halted={org.coordinators.halted(key)!r}"
+        f"queued={state.queued} error={state.error!r} halted={org.coordinators.halted(key)!r} "
+        f"waits_held={org.routing.held().get(key)}"
     )
     if state.session_id:
         try:
@@ -581,6 +582,8 @@ def test_a_wait_its_coordinator_escalates_is_its_persons_one_item(world: World):
             lambda: next((r.session_id for r in world.work.get_task(task.id).runs), None),
             what="the build's session",
         )
+    # The build asks first: a time-out here is the run's, not the coordinator's.
+    wait_for(lambda: world.events(run, EventKind.PERMISSION), what="the build's permission request")
     org = world.organisation()
     session = _coordinator_session(world, key)
     wait_for(
