@@ -25,5 +25,9 @@
 .ontology-node-inspector :is(button,summary):focus-visible { outline:2px solid var(--workspace-accent,var(--color-primary)); outline-offset:2px; }
 .ontology-node-inspector h2:focus { outline:none; }
 @media(max-width:900px) { .ontology-node-inspector { width:100%; max-width:none; flex-basis:240px; max-height:50%; border-left:0; border-top:1px solid var(--border-hex); } }
+.ontology-node-inspector.is-below { width:100%; max-width:none; flex:none; border-left:0; border-top:3px solid var(--workspace-accent,var(--color-primary)); }
+.ontology-node-inspector.is-below .ontology-node-inspector-content { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px 28px; overflow:visible; }
+.ontology-node-inspector.is-below .ontology-node-inspector-content > * + * { margin-top:0; }
+@media(max-width:640px) { .ontology-node-inspector.is-below .ontology-node-inspector-content { grid-template-columns:minmax(0,1fr); } }
 
 .ontology-node-inspector-topic-icon { --ontology-topic-size:28px; margin-bottom:8px; color:var(--workspace-accent,var(--color-primary)); }

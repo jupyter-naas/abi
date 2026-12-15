@@ -2,13 +2,15 @@
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Background,
+  BaseEdge,
   Controls,
   Handle,
+  MarkerType,
   MiniMap,
   Position,
   ReactFlow,
   type Edge,
+  type EdgeProps,
   type Node,
   type NodeProps,
   type ReactFlowInstance,
@@ -16,8 +18,10 @@ import {
 import '@xyflow/react/dist/style.css';
 import { BFO_BUCKET_BY_TYPE } from '@/lib/bfo-buckets';
 import type { GraphEdge, GraphNode } from '@/stores/knowledge-graph';
-import { bfoZoneLayout, zoneParents, type Zone } from '@/components/graph/bfo-zone-layout';
+import { bfoZoneLayout, zoneParents, type Zone, type ZoneLayout } from '@/components/graph/bfo-zone-layout';
 import { bucketKey, edgeSides } from '@/components/graph/bfo-edge-rules';
+import { routeEdges } from '@/components/graph/orthogonal-grid-route';
+import { routeLabel, type Box, type Point } from '@/components/graph/orthogonal-route';
 
 const NODE_W = 168;
 const NODE_H = 40;
@@ -59,7 +63,37 @@ const ZoneNode = memo(function ZoneNode({ data }: NodeProps<Node<ZoneData>>) {
   );
 });
 
-const nodeTypes = { ontologyClass: ClassNode, ontologyZone: ZoneNode };
+const BoundsNode = memo(function BoundsNode() {
+  return <div className="ontology-file-flow-bounds" />;
+});
+
+type RouteData = { points: Point[] };
+
+/** Orthogonal connector: the points already avoid the other restrictions. */
+const RoutedEdge = memo(function RoutedEdge({ id, data, style, markerEnd, label }: EdgeProps<Edge<RouteData>>) {
+  const points = data?.points;
+  if (!points || points.length < 2) return null;
+  const at = routeLabel(points);
+  return (
+    <BaseEdge
+      id={id}
+      path={points.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ')}
+      style={style}
+      markerEnd={markerEnd}
+      interactionWidth={12}
+      label={label}
+      labelX={at.x}
+      labelY={at.y}
+      labelShowBg
+      labelStyle={{ fill: 'var(--foreground-hex)', fontSize: 11 }}
+      labelBgStyle={{ fill: 'var(--background-hex)', fillOpacity: 0.92 }}
+      labelBgPadding={[4, 2]}
+    />
+  );
+});
+
+const nodeTypes = { ontologyClass: ClassNode, ontologyZone: ZoneNode, layoutBounds: BoundsNode };
+const edgeTypes = { routed: RoutedEdge };
 
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
@@ -129,6 +163,24 @@ export function OntologyFileNetworkFlow({
     return layout;
   }, [graphNodes, graphEdges]);
 
+  const routes = useMemo(() => {
+    const buckets = new Map(graphNodes.map((node) => [node.id, bucketKey(node.type)]));
+    const boxes = new Map<string, Box>();
+    for (const [id, at] of placed.positions) {
+      boxes.set(id, {
+        left: at.x - NODE_W / 2,
+        right: at.x + NODE_W / 2,
+        top: at.y - NODE_H / 2,
+        bottom: at.y + NODE_H / 2,
+      });
+    }
+    return routeEdges(
+      boxes,
+      graphEdges.map((edge) => ({ id: edge.id, source: edge.source, target: edge.target })),
+      { sidesFor: edgeSides((id) => buckets.get(id)), room: placed.room },
+    );
+  }, [graphNodes, graphEdges, placed]);
+
   const focused = useMemo(
     () => (selectedNodeId ? new Set(relatedNodeIds(selectedNodeId, graphEdges)) : null),
     [selectedNodeId, graphEdges],
@@ -136,6 +188,20 @@ export function OntologyFileNetworkFlow({
 
   const { nodes, edges } = useMemo(() => {
     const flowNodes: Node[] = [];
+    const frame = layoutFrame(placed);
+    if (frame) flowNodes.push({
+      id: 'layout-bounds',
+      type: 'layoutBounds',
+      position: { x: frame.x, y: frame.y },
+      width: frame.width,
+      height: frame.height,
+      style: { width: frame.width, height: frame.height, pointerEvents: 'none' },
+      zIndex: -2,
+      draggable: false,
+      selectable: false,
+      focusable: false,
+      data: {},
+    });
     if (zones) {
       for (const zone of placed.zones) {
         const bucket = BFO_BUCKET_BY_TYPE[zone.key];
@@ -169,23 +235,28 @@ export function OntologyFileNetworkFlow({
     const flowEdges: Edge[] = graphEdges.flatMap((edge) => {
       const from = placed.positions.get(edge.source);
       const to = placed.positions.get(edge.target);
-      if (!from || !to || edge.source === edge.target) return [];
+      if (!from || !to) return [];
+      const points = routes.get(edge.id);
       const [sourceSide, targetSide] = linkHandles(from, to);
       const related = selectedNodeId != null && (edge.source === selectedNodeId || edge.target === selectedNodeId);
       const dimmed = selectedNodeId != null && !related;
+      const stroke = related ? 'var(--workspace-accent, var(--color-primary))' : 'var(--muted-foreground-hex, #71717a)';
       return [{
         id: edge.id,
         source: edge.source,
         target: edge.target,
-        sourceHandle: `${sourceSide}-out`,
-        targetHandle: `${targetSide}-in`,
-        type: 'smoothstep',
+        sourceHandle: points ? undefined : `${sourceSide}-out`,
+        targetHandle: points ? undefined : `${targetSide}-in`,
+        type: points ? 'routed' : 'smoothstep',
+        data: points ? { points } : undefined,
+        animated: related,
+        markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: stroke },
         label: dimmed ? undefined : edge.label,
         zIndex: related ? 2 : 0,
         style: {
-          stroke: related ? 'var(--workspace-accent, var(--color-primary))' : undefined,
-          strokeWidth: related ? 1.75 : 1,
-          opacity: dimmed ? 0.12 : 1,
+          stroke,
+          strokeWidth: related ? 1.75 : 1.25,
+          opacity: dimmed ? 0.28 : 1,
         },
         labelStyle: { fill: 'var(--foreground-hex)', fontSize: 11 },
         labelBgStyle: { fill: '#fff', fillOpacity: 0.92 },
@@ -193,7 +264,7 @@ export function OntologyFileNetworkFlow({
       }];
     });
     return { nodes: flowNodes, edges: flowEdges };
-  }, [graphNodes, graphEdges, placed, selectedNodeId, focused, zones]);
+  }, [graphNodes, graphEdges, placed, routes, selectedNodeId, focused, zones]);
 
   const instance = useRef<ReactFlowInstance | null>(null);
   const edgesRef = useRef(graphEdges);
@@ -217,6 +288,7 @@ export function OntologyFileNetworkFlow({
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
         onNodeClick={(_, node) => { if (node.type === 'ontologyClass') onSelect(node.id); }}
         onPaneClick={() => onSelect(null)}
         nodesDraggable={false}
@@ -225,15 +297,15 @@ export function OntologyFileNetworkFlow({
         onInit={(flow) => {
           instance.current = flow;
           setReady(true);
-          if (!selectedNodeId) void flow.fitView({ padding: 0.12 });
+          if (!selectedNodeId) void flow.fitView({ padding: 0.08, nodes: [{ id: 'layout-bounds' }] });
         }}
-        panOnScroll
-        zoomOnScroll
+        panOnScroll={false}
+        zoomOnScroll={false}
+        preventScrolling={false}
         minZoom={0.08}
         maxZoom={1.6}
         proOptions={{ hideAttribution: true }}
       >
-        <Background gap={18} size={1} />
         <Controls showInteractive={false} />
         <MiniMap
           pannable
@@ -248,6 +320,16 @@ export function OntologyFileNetworkFlow({
   );
 }
 
+function layoutFrame(layout: ZoneLayout): { x: number; y: number; width: number; height: number } | null {
+  if (!layout.bands.length) return null;
+  return {
+    x: 0,
+    y: 0,
+    width: Math.max(...layout.bands.map((band) => band.x + band.width)),
+    height: Math.max(...layout.bands.map((band) => band.y + band.height)),
+  };
+}
+
 function zoneNode(zone: Zone, border: string, color: string): Node<ZoneData> {
   return {
     id: `zone:${zone.key}`,
@@ -260,6 +342,6 @@ function zoneNode(zone: Zone, border: string, color: string): Node<ZoneData> {
     draggable: false,
     selectable: false,
     focusable: false,
-    data: { title: zoneTitle(zone.key), border, fill: `${color}14` },
+    data: { title: zoneTitle(zone.key), border, fill: `color-mix(in srgb, ${color} 16%, transparent)` },
   };
 }

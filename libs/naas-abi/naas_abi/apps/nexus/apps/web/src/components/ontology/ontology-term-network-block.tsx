@@ -2,9 +2,9 @@
 
 /**
  * The Network block on a term page: the term and its restrictions, drawn like
- * the ontology BFO view (React Flow, focus, detail on the right).
+ * the ontology BFO view (React Flow, focus, detail under the graph).
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
@@ -35,6 +35,18 @@ export function OntologyTermNetworkBlock({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [zones, setZones] = useState(false);
   const [focusRequestKey, setFocusRequestKey] = useState(0);
+  const block = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const node = block.current;
+    if (!selectedNodeId || !node) return;
+    const scroller = node.closest('.ontology-page-body');
+    if (!(scroller instanceof HTMLElement)) {
+      node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    const top = node.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    scroller.scrollTo({ top, behavior: 'smooth' });
+  }, [selectedNodeId]);
   if (term.type !== 'entity' && term.type !== 'relationship') return null;
 
   const selectedNode = graph.nodes.find((node) => node.id === selectedNodeId) ?? null;
@@ -47,7 +59,7 @@ export function OntologyTermNetworkBlock({
   };
 
   return (
-    <section className="ontology-context-network" aria-label={`Network for ${term.name}`}>
+    <section ref={block} className="ontology-context-network" aria-label={`Network for ${term.name}`}>
       <div className="ontology-context-network-head">
         <h2>Network <span>{graph.nodes.length} {graph.nodes.length === 1 ? 'class' : 'classes'} · {graph.edges.length} {graph.edges.length === 1 ? 'restriction' : 'restrictions'}</span></h2>
         {graph.edges.length > 0 && (
@@ -55,20 +67,23 @@ export function OntologyTermNetworkBlock({
         )}
       </div>
       {graph.edges.length ? (
-        <div className="ontology-context-network-stage">
-          <div className="ontology-context-network-canvas">
-            <OntologyFileNetworkFlow
-              key={`${term.type}:${term.id}`}
-              nodes={graph.nodes}
-              edges={graph.edges}
-              zones={zones}
-              selectedNodeId={selectedNodeId}
-              focusRequestKey={focusRequestKey}
-              onSelect={setSelectedNodeId}
-            />
+        <>
+          <div className="ontology-context-network-stage">
+            <div className="ontology-context-network-canvas">
+              <OntologyFileNetworkFlow
+                key={`${term.type}:${term.id}`}
+                nodes={graph.nodes}
+                edges={graph.edges}
+                zones={zones}
+                selectedNodeId={selectedNodeId}
+                focusRequestKey={focusRequestKey}
+                onSelect={setSelectedNodeId}
+              />
+            </div>
           </div>
           {selectedNode && (
             <OntologyNodeInspector
+              placement="below"
               node={selectedNode}
               nodes={graph.nodes}
               edges={graph.edges}
@@ -84,7 +99,7 @@ export function OntologyTermNetworkBlock({
               exploreLabel="Explore network"
             />
           )}
-        </div>
+        </>
       ) : <p className="ontology-context-note">No restrictions to display.</p>}
     </section>
   );
