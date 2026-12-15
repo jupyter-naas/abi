@@ -25,11 +25,13 @@ const REASON_CLASS: Record<OntologyGapReason, string> = {
 };
 
 function BfoBucketBar({ bar, onSelect }: { bar: ClassBfoBucketBar; onSelect: (bar: ClassBfoBucketBar) => void }) {
-  const stat = bar.count.toLocaleString();
+  const count = bar.count.toLocaleString();
+  const pct = bar.pctOfTotal === null ? null : `${Math.round(bar.pctOfTotal * 100)}%`;
+  const stat = pct === null ? count : `${count} (${pct})`;
   return (
     <li>
       <button type="button" className="ontology-bfo-bucket-row-button" onClick={() => onSelect(bar)}
-        aria-label={`${bar.label}: ${bar.count} classes. Show details`}>
+        aria-label={`${bar.label}: ${stat} of classes. Show details`}>
         <div className="ontology-metadata-kind-head">
           <span className="ontology-metadata-kind-name ontology-bfo-bucket-title">
             <span className="ontology-bfo-bucket-swatch" style={{ backgroundColor: bar.color, borderColor: bar.border }} aria-hidden />

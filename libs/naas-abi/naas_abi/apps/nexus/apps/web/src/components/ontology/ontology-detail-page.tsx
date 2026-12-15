@@ -1,18 +1,16 @@
 'use client';
 
 /**
- * One ontology opened from the Ontology page (`dashboardFile`): title, then tabs like
- * Orchestrations (Overview · Hierarchy · Types · Network · Details). Term styling lives in
- * `OntologyDictionaryEntry` on the Details tab only.
+ * One ontology opened from the Ontology page (`dashboardFile`): back, then tabs
+ * (Overview · Hierarchy · Types · Network · Details). A term is a separate page.
  */
 import dynamic from 'next/dynamic';
 import { useCallback, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, X } from 'lucide-react';
 import { KpiCard } from '@/components/ui/kpi-card';
-import { PageHeader } from '@/components/ui/page-header';
+import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
-import { OntologyDictionaryEntry } from '@/components/shell/sidebar/ontology-dictionary-entry';
 import {
   dashboardKindRoute,
   dashboardOntologies,
@@ -30,6 +28,7 @@ import {
   ontologyDetailTab,
   ontologyKpis,
   ontologyTabRoute,
+  termPageRoute,
   termRecords,
   termsKind,
   type OntologyFileMeta,
@@ -133,12 +132,11 @@ export function OntologyDetailPage({
   );
 
   const openTerm = useCallback((term: DictionaryTerm, network = false) => {
-    const next = termRoute(query, term);
+    const next = network ? termRoute(query, term) : termPageRoute(query, term);
     if (network) {
       next.delete('dashboardFile');
+      next.delete('from');
       next.set('view', 'network');
-    } else {
-      next.set('view', 'details');
     }
     navigate(next);
   }, [navigate, query]);
@@ -201,12 +199,25 @@ export function OntologyDetailPage({
 
   let panel;
   const ontologyTitle = (
-    <PageHeader
-      leading={<OntologyIconPicker subject={tile} className="ontology-page-title-icon" />}
-      title={tile.name}
-      description={tile.description || tile.moduleName}
-      actions={isCreatedOntology(meta) ? <CreatedOntologyActions path={tile.path} name={tile.name} /> : undefined}
-    />
+    <div className="ontology-page-heading">
+      <div className="ontology-page-heading-top">
+        <OntologyIconPicker subject={tile} className="ontology-page-title-icon" />
+        <h2 className="min-w-0 flex-1 truncate text-lg font-semibold text-foreground">{tile.name}</h2>
+        <div className="flex shrink-0 items-center gap-2">
+          {isCreatedOntology(meta) ? <CreatedOntologyActions path={tile.path} name={tile.name} /> : null}
+          <button
+            type="button"
+            className="org-settings-primary-button"
+            data-action="save-ontology"
+            disabled
+            title="Saving this ontology is not available yet"
+          >
+            Save
+          </button>
+        </div>
+      </div>
+      <p className="ontology-page-heading-description">{tile.description || tile.moduleName}</p>
+    </div>
   );
 
   if (tab === 'overview') {
@@ -265,12 +276,6 @@ export function OntologyDetailPage({
           selectedNodeId={current?.node ?? null}
           onSelect={(id) => setSelection(id && terms.some((term) => termKey(term) === id) ? { path: tile.path, root: id, node: id } : null)}
         />
-      </div>
-    );
-  } else if (params.get('term')) {
-    panel = (
-      <div className="ontology-page-entry">
-        <OntologyDictionaryEntry layout="page" />
       </div>
     );
   } else {

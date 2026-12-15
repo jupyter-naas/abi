@@ -360,15 +360,15 @@ export function ontologyMetadataCoverage(figures: OntologyKindFigure[]): Ontolog
 export type OntologyTab = 'overview' | 'hierarchy' | 'types' | 'network' | 'details';
 
 /**
- * The open ontology's tab: Overview by default; Network; Details (its own, or the open
- * term's entry); Types when the route asks for the type list. A type view without a term
- * (the sidebar's type picker) lists the types.
+ * The open ontology's tab: Overview by default; Network; Details (the ontology's own
+ * facts); Types when the route asks for the type list. A term is a different page
+ * (`view=term`), not a tab of this one.
  */
 export function ontologyDetailTab(query: string): OntologyTab {
   const params = new URLSearchParams(query);
   const view = params.get('view') || 'overview';
   if (view === 'network') return 'network';
-  if (view === 'details' || (kindForView(view) && params.get('term'))) return 'details';
+  if (view === 'details') return 'details';
   if (view === 'hierarchy') return 'hierarchy';
   if (view === 'types' || kindForView(view)) return 'types';
   return 'overview';
@@ -379,8 +379,9 @@ export function ontologyTabRoute(query: string, tab: OntologyTab): URLSearchPara
   if (tab === 'network') return viewRoute(query, 'network');
   const params = new URLSearchParams(query);
   if (tab === 'details') {
-    // An open term keeps its entry; without one, the ontology's own details.
-    if (params.get('term')) return viewRoute(query, 'details');
+    params.delete('term');
+    params.delete('termType');
+    params.delete('from');
     params.set('view', 'details');
     return params;
   }
@@ -391,10 +392,62 @@ export function ontologyTabRoute(query: string, tab: OntologyTab): URLSearchPara
   return params;
 }
 
-/** Details of the open ontology file: same dictionary entry as any other term. */
+const TERM_RETURN_VIEWS = ['overview', 'hierarchy', 'types', 'network', 'details'] as const;
+export type TermReturnView = (typeof TERM_RETURN_VIEWS)[number];
+
+export const TERM_RETURN_LABELS: Record<TermReturnView, string> = {
+  overview: 'Overview',
+  hierarchy: 'Hierarchy',
+  types: 'Types',
+  network: 'Network',
+  details: 'Details',
+};
+
+function termReturnView(value: string | null): TermReturnView | null {
+  return TERM_RETURN_VIEWS.find((view) => view === value) ?? null;
+}
+
+/**
+ * A term's own page (`view=term`), shareable as a URL. An open ontology stays in
+ * `dashboardFile`; `from` is the ontology tab to return to. The ontology's Details tab
+ * is not this page.
+ */
+export function termPageRoute(current: string, term: Pick<DictionaryTerm, 'id' | 'type'>): URLSearchParams {
+  const previous = new URLSearchParams(current);
+  const params = new URLSearchParams(current);
+  params.set('term', term.id);
+  params.set('termType', term.type);
+  params.set('view', 'term');
+  params.set('browser', 'dictionary');
+  if (params.get('dashboardFile')) {
+    const from = termReturnView(previous.get('view')) ?? termReturnView(previous.get('from')) ?? 'overview';
+    params.set('from', from);
+  } else {
+    params.delete('from');
+  }
+  return params;
+}
+
+/** Leave the term page: the ontology tab named in `from`, or the ontologies list. */
+export function termPageReturnRoute(current: string): URLSearchParams {
+  const params = new URLSearchParams(current);
+  const from = termReturnView(params.get('from')) ?? 'overview';
+  params.delete('term');
+  params.delete('termType');
+  params.delete('from');
+  if (!params.get('dashboardFile')) return dashboardRoute(params.toString());
+  return ontologyTabRoute(params.toString(), from);
+}
+
+export function termPageReturnLabel(current: string): string {
+  const params = new URLSearchParams(current);
+  if (!params.get('dashboardFile')) return 'All Ontologies';
+  return TERM_RETURN_LABELS[termReturnView(params.get('from')) ?? 'overview'];
+}
+
+/** The ontology declaration as its own term page (not the ontology's Details tab). */
 export function ontologyDetailsEntryRoute(query: string, declarationId: string): URLSearchParams {
-  const params = ontologyTabRoute(query, 'details');
-  params.set('term', declarationId);
+  const params = termPageRoute(query, { id: declarationId, type: 'entity' });
   params.set('termType', 'ontology');
   return params;
 }

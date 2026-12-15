@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils';
 import { groupClassesByBfoBucket, referencedClasses } from '@/lib/ontology-bfo-groups';
 import { buildDictionaryTree, dictionaryKindLabel, groupDictionaryTermsByKind, type DictionaryNode, type DictionaryTerm } from '@/lib/ontology-dictionary-tree';
 import { clearDictionarySidebarFilters, dictionaryFilters, dictionaryFiltersRoute, termRoute } from '@/lib/ontology-navigation';
+import { termPageRoute } from '@/lib/ontology-page';
 import { dictionaryFiles, type DictionaryFile } from '@/lib/ontology-file-filter';
 import { dashboardFilesRoute } from '@/lib/ontology-dashboard';
 import { selectedSystems, systemOntologyPaths } from '@/lib/ontology-system-filter';
@@ -114,9 +115,11 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
     [layout, matches],
   );
   function selectTerm(term: DictionaryTerm) {
-    const params = termRoute(searchParams?.toString() || '', term);
+    const current = searchParams?.toString() || '';
+    const openOntology = new URLSearchParams(current).has('dashboardFile');
+    const params = openOntology ? termPageRoute(current, term) : termRoute(current, term);
     params.set('browser', 'dictionary');
-    if (['network', 'system'].includes(searchParams?.get('view') || '')) params.set('view', 'network');
+    if (!openOntology && ['network', 'system'].includes(searchParams?.get('view') || '')) params.set('view', 'network');
     router.push(getWorkspacePath(workspaceId, `/ontology?${params}`), { scroll: false });
   }
 

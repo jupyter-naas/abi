@@ -9,7 +9,9 @@
 /* The top as Datasets' (`.datasets-body`): 16px top, 24px sides. */
 .ontology-page-body { display:flex; flex:1; flex-direction:column; gap:16px; min-width:0; overflow:auto; padding:16px 24px 24px; }
 
-.ontology-page-header { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.ontology-page-header, .ontology-page-heading { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.ontology-page-heading-top { display:flex; align-items:center; gap:12px; min-width:0; }
+.ontology-page-heading-description { margin:0; text-align:left; font-size:14px; line-height:1.43; color:var(--muted-foreground-hex); }
 .ontology-page-header-top { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; min-width:0; }
 .ontology-page-header-title { display:flex; min-width:0; flex:1; align-items:center; gap:8px; }
 .ontology-page-header-description { margin:0; font-size:14px; line-height:1.43; color:var(--muted-foreground-hex); }

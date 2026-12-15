@@ -21,6 +21,9 @@ import {
   toggleQuickModule,
   ontologyDetailsEntryRoute,
   ontologyTabRoute,
+  termPageReturnLabel,
+  termPageReturnRoute,
+  termPageRoute,
   termGroups,
   termRecords,
   termViewsFor,
@@ -219,7 +222,8 @@ describe('the ontology detail', () => {
     expect(ontologyDetailTab(`${base}&view=hierarchy`)).toBe('hierarchy');
     expect(ontologyDetailTab(`${base}&view=types`)).toBe('types');
     expect(ontologyDetailTab(`${base}&view=network`)).toBe('network');
-    expect(ontologyDetailTab(`${base}&view=classes&term=x&termType=entity`)).toBe('details');
+    expect(ontologyDetailTab(`${base}&view=classes&term=x&termType=entity`)).toBe('types');
+    expect(ontologyDetailTab(`${base}&view=term&term=x&termType=entity`)).toBe('overview');
     expect(ontologyDetailTab(`${base}&view=details`)).toBe('details');
     // A type view without a term (the sidebar's type picker) lists the types.
     expect(ontologyDetailTab(`${base}&view=classes`)).toBe('types');
@@ -230,15 +234,16 @@ describe('the ontology detail', () => {
     const network = ontologyTabRoute(base, 'network');
     expect(network.get('view')).toBe('network');
     expect(network.get('dashboardFile')).toBe(people.path);
-    const details = ontologyTabRoute(`${base}&term=${encodeURIComponent(person.id)}&termType=entity`, 'details');
-    expect(details.get('view')).toBe('classes');
-    expect(details.get('term')).toBe(person.id);
+    const details = ontologyTabRoute(`${base}&term=${encodeURIComponent(person.id)}&termType=entity&view=term`, 'details');
+    expect(details.get('view')).toBe('details');
+    expect(details.has('term')).toBe(false);
     // No term open: the ontology's own details.
     expect(ontologyTabRoute(base, 'details').get('view')).toBe('details');
     const ontologyDetails = ontologyDetailsEntryRoute(base, ONTOLOGIES[0].id);
-    expect(ontologyDetails.get('view')).toBe('details');
+    expect(ontologyDetails.get('view')).toBe('term');
     expect(ontologyDetails.get('term')).toBe(ONTOLOGIES[0].id);
     expect(ontologyDetails.get('termType')).toBe('ontology');
+    expect(ontologyDetails.get('from')).toBe('overview');
     const types = ontologyTabRoute(details.toString(), 'types');
     expect(types.get('view')).toBe('types');
     expect(types.get('dashboardFile')).toBe(people.path);
@@ -260,6 +265,25 @@ describe('the ontology detail', () => {
     expect(ontologyMenuRoute(open, 'details').has('dashboardFile')).toBe(false);
     // Without an ontology open, Details is the dictionary's type view, as before.
     expect(ontologyMenuRoute('browser=dictionary&view=overview', 'details').get('view')).toBe('classes');
+  });
+
+  it('opens a term on its own URL and returns to the ontology tab it left', () => {
+    const open = `browser=dictionary&dashboardFile=${encodeURIComponent(people.path)}&view=hierarchy`;
+    const page = termPageRoute(open, person);
+    expect(page.get('view')).toBe('term');
+    expect(page.get('term')).toBe(person.id);
+    expect(page.get('termType')).toBe('entity');
+    expect(page.get('from')).toBe('hierarchy');
+    expect(page.get('dashboardFile')).toBe(people.path);
+    expect(termPageReturnLabel(page.toString())).toBe('Hierarchy');
+    const back = termPageReturnRoute(page.toString());
+    expect(back.get('view')).toBe('hierarchy');
+    expect(back.has('term')).toBe(false);
+    expect(back.has('from')).toBe(false);
+    const direct = termPageRoute('browser=dictionary&view=overview', person);
+    expect(direct.get('view')).toBe('term');
+    expect(direct.has('dashboardFile')).toBe(false);
+    expect(termPageReturnLabel(direct.toString())).toBe('All Ontologies');
   });
 });
 

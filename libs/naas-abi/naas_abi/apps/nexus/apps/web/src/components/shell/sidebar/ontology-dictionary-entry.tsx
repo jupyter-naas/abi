@@ -16,6 +16,7 @@ import { classProperties, classRestrictions } from '@/lib/ontology-class-propert
 import { referencedClasses } from '@/lib/ontology-bfo-groups';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
 import { ontologyBrowser, termRoute, termTabs } from '@/lib/ontology-navigation';
+import { termPageRoute } from '@/lib/ontology-page';
 import { dictionaryKindLabel } from '@/lib/ontology-dictionary-tree';
 import { ArrowLeft, BookOpen, FileCode, RefreshCw } from 'lucide-react';
 import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_BY_URI } from '@/lib/bfo-buckets';
@@ -38,13 +39,16 @@ function profileField(id: string, label: string, children: ReactNode, fullWidth 
   );
 }
 
-/** `panel`: sidebar dictionary pane (padded). `page`: ontology detail tab (flush with page body). */
+/** `panel`: sidebar dictionary pane (padded). `page`: the term's own page (flush with the page body). */
 export function OntologyDictionaryEntry({
   context,
   layout = 'panel',
+  showBack = true,
 }: {
   context?: { workspaceId: string; termId: string; basePath: string };
   layout?: 'panel' | 'page';
+  /** The page chrome owns the back control when this is false. */
+  showBack?: boolean;
 } = {}) {
   const router = useRouter();
   const routeParams = useSearchParams();
@@ -76,7 +80,9 @@ export function OntologyDictionaryEntry({
     const target = terms.find(item => item.id === id && (!kind || item.type === kind));
     if (!target) return <span title={id}>{name}</span>;
     return <button type="button" className="text-workspace-accent hover:underline" onClick={() => {
-      const next = termRoute(params?.toString() || '', target);
+      const current = params?.toString() || '';
+      const onTermPage = new URLSearchParams(current).get('view') === 'term' || new URLSearchParams(current).has('dashboardFile');
+      const next = onTermPage ? termPageRoute(current, target) : termRoute(current, target);
       if (scope && !target.sources?.some(source => source.path === scope)) next.set('browser', 'dictionary');
       router.push(`${context?.basePath || ""}?${next}`);
     }}>{name}</button>;
@@ -154,9 +160,9 @@ export function OntologyDictionaryEntry({
   return (
     <article className={cn('min-w-0 flex-1', layout === 'panel' && 'overflow-y-auto')} aria-label={term.name}>
       <div className={shellClass} data-term-page={`${term.type}:${term.id}`}>
-        <button type="button" className="access-policy-back" data-action="back" onClick={goBack}>
+        {showBack && <button type="button" className="access-policy-back" data-action="back" onClick={goBack}>
           <ArrowLeft size={14} aria-hidden /> {backLabel}
-        </button>
+        </button>}
         <section className="access-policy-editor access-policy-editor-sections" aria-label={`Term ${term.name}`}>
           <InstanceHeader
             name={term.name}

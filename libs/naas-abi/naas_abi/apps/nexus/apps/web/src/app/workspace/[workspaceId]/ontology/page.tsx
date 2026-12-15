@@ -9,6 +9,7 @@ import { OntologySystemView } from '@/components/ontology/ontology-system-view';
 import { OntologyTermNetwork } from '@/components/ontology/ontology-term-network';
 import { OntologyMenuBar } from '@/components/ontology/ontology-menu-bar';
 import { OntologyOverview } from '@/components/ontology/ontology-overview';
+import { OntologyTermPage } from '@/components/ontology/ontology-term-page';
 import { NewOntologyDialog, type CreatedOntology } from '@/components/ontology/new-ontology-dialog';
 import { toast } from '@/components/ui/toast';
 import '@/components/ontology/ontology-detail.css';
@@ -97,9 +98,11 @@ export default function OntologyPage() {
   const kind = kindForView(view);
   const requestedTermId = searchParams?.get('term');
   const fileOpen = Boolean(searchParams?.get('dashboardFile'));
+  // A term is its own page (`view=term`, or a term opened on an ontology). Not the ontology's tabs.
+  const termPage = Boolean(requestedTermId && legacyKind) && view !== 'network' && view !== 'system' && (view === 'term' || fileOpen);
   // The ontologies, or the open one (`dashboardFile`, its tabs Types · Network · Details).
   // An ontology's Details tab (`view=details`) whose ontology left the selection: the ontologies.
-  const showDashboard = view !== 'system' && (fileOpen || view === 'overview' || Boolean((kind || view === 'details') && !requestedTermId));
+  const showDashboard = !termPage && view !== 'system' && (fileOpen || view === 'overview' || Boolean((kind || view === 'details') && !requestedTermId));
   const workspaceTerms = dictionary.workspaceId === workspaceId ? dictionary.terms : [];
   const focusTerm = workspaceTerms.find(term => term.id === requestedTermId && term.type === legacyKind);
   const [queryText, setQueryText] = useState('');
@@ -166,7 +169,7 @@ export default function OntologyPage() {
   const tab = dictionaryMode && kind ? 'details' : view;
   return <div className="flex h-full flex-col overflow-hidden">
     <Header title="Ontology" nav={<OntologyMenuBar />} />
-    {view !== 'system' && !showDashboard && <><div className="flex shrink-0 items-end gap-3 px-6 pt-4">
+    {view !== 'system' && !showDashboard && !termPage && <><div className="flex shrink-0 items-end gap-3 px-6 pt-4">
       <SettingsBackButton label="Ontologies" onClick={() => router.push(`?${dashboardRoute(query)}`, { scroll: false })} />
       <Tabs label="Ontology views" items={tabs} value={tab} onChange={navigate} className="min-w-0 flex-1 overflow-x-auto" />
     </div>
@@ -177,7 +180,7 @@ export default function OntologyPage() {
     </>}
     <div className="flex min-h-0 flex-1 overflow-hidden">
       {creatingOntology && workspaceId && <NewOntologyDialog workspaceId={workspaceId} onClose={() => setCreatingOntology(false)} onCreated={ontologyCreated} />}
-      {showDashboard ? <OntologyOverview onNewOntology={workspaceId ? () => setCreatingOntology(true) : undefined} /> : view === 'system' ? <OntologySystemView terms={workspaceTerms} loading={dictionary.loading || dictionary.workspaceId !== workspaceId} error={dictionary.error} partial={dictionary.errors.length > 0} />
+      {termPage ? <OntologyTermPage /> : showDashboard ? <OntologyOverview onNewOntology={workspaceId ? () => setCreatingOntology(true) : undefined} /> : view === 'system' ? <OntologySystemView terms={workspaceTerms} loading={dictionary.loading || dictionary.workspaceId !== workspaceId} error={dictionary.error} partial={dictionary.errors.length > 0} />
         : view === 'network' && requestedTermId ? dictionary.loading || dictionary.workspaceId !== workspaceId ? <p className="p-5 text-sm text-muted-foreground" role="status">Loading term connections…</p>
         : dictionary.error ? <p className="p-5 text-sm text-destructive" role="alert">{dictionary.error}</p>
         : focusTerm ? <div className="flex min-w-0 flex-1 flex-col">{!!dictionary.errors.length && <p className="border-b px-5 py-2 text-xs text-destructive">Some workspace files could not be read. Connections may be incomplete.</p>}<OntologyTermNetwork key={`${workspaceId}:${focusTerm.type}:${focusTerm.id}`} term={focusTerm} terms={workspaceTerms} /></div>
