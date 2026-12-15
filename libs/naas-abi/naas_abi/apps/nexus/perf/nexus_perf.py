@@ -327,7 +327,10 @@ async def sign_in(
 ) -> Session:
     """The browser's sign-in, without a browser: Nexus's OIDC login, the built-in
     provider's code page (the code read from ``codes``), the callback that sets the
-    session cookie. Stops at the first redirect that leaves the API's origin."""
+    session cookie. Redirects are followed through Nexus's API (``/api/`` on ``base``)
+    and its provider (``/idp/``, on any origin: locally Nexus is served on the web
+    host, its provider stays on the API host); the first one elsewhere (the web
+    app) ends the sign-in."""
     origin = urlsplit(base)
     since = time.time()
     response = await client.get(
@@ -344,7 +347,9 @@ async def sign_in(
                 str(response.request.url), response.headers.get("location", "")
             )
             parts = urlsplit(target)
-            if (parts.scheme, parts.netloc) != (origin.scheme, origin.netloc):
+            same = (parts.scheme, parts.netloc) == (origin.scheme, origin.netloc)
+            provider = parts.path.startswith("/idp/")
+            if not (provider or (same and parts.path.startswith("/api/"))):
                 if "sso_error=" in parts.query:
                     raise SignInError(
                         f"{address}: Nexus refused the sign-in ({parts.query})"
