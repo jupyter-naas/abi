@@ -307,8 +307,10 @@ class WorkService(CoordinatorOperations, ServiceBase):
         """What each organisation's coordinators, waits and Masters are bound to (`host/organisation.py`): their agent
         sessions on `agent_sessions` (`AgentSessions`; None: every start refused, saying why), each call as the
         agent's account for its person; `runs`, the runs' sessions they read and answer; the offers of the
-        organisation's workspaces; IAM's approvers and rights; the secrets by name; and this service, in process, as
-        the work API of the Masters and coordinators."""
+        organisation's workspaces; IAM's approvers and rights; the secrets by name; the engine's notification
+        service, for the "Needs you" items; and this service, in process, as the work API of the Masters and
+        coordinators. It also binds the waits of run sessions on `agent_sessions` (`take_waits_with`): one that a
+        coordinator of their owner holds is the work service's to put in the owner's inbox."""
         from naas_abi_core.services.iam.roles import SERVICE_ACCOUNTS
         from naas_abi_core.services.work.coordinators.adapters.secondary.allow_every_secret_right import (
             AllowEverySecretRight,
@@ -345,6 +347,9 @@ class WorkService(CoordinatorOperations, ServiceBase):
             RunsAgentLauncher,
         )
         from naas_abi_core.services.work.master.domain.models import person_key
+        from naas_abi_core.services.work.needs_you.adapters.secondary.notification_service_notifications import (
+            NotificationServiceNotifications,
+        )
         from naas_abi_core.services.work.runs.adapters.secondary.agent_session_agents import (
             AgentSessionAgents,
             AgentSessionOwners,
@@ -388,6 +393,9 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 master_profile=self._master_profile,
             )
 
+        take = getattr(agent_sessions, "take_waits_with", None)
+        if callable(take):
+            take(self._takes_session_wait)
         if agent_sessions is not None:
             offered: Any = ProfileOfferedModels(
                 lambda workspace: AgentSessionProfiles(
@@ -574,7 +582,32 @@ class WorkService(CoordinatorOperations, ServiceBase):
             history=self._history,
             project_container=project_container if iam is not None else None,
             organisation_container=organisation_container,
+            notifications=NotificationServiceNotifications(self._notification),
+            workspace_container=self._workspace_container,
         )
+
+    def _notification(self) -> Any:
+        """The engine's notification service, read at each call: None before the services are set, or without it."""
+        try:
+            services = self.services
+        except Exception:  # noqa: BLE001 - not set yet
+            return None
+        available = getattr(services, "notification_available", None)
+        return services.notification if callable(available) and available() else None
+
+    def _workspace_container(self, workspace_id: str) -> str | None:
+        try:
+            return self._workspace_name(workspace_id)
+        except WorkNotFound:
+            return None
+
+    def _takes_session_wait(self, session: Any) -> bool:
+        """`agent_session`'s `WaitTaker`: whether the host takes the wait of the session's open request
+        (`WorkHost.takes_session_wait`). False when this process has no host."""
+        host = self._host
+        if host is None:
+            return False
+        return host.takes_session_wait(session.id, session.owner)
 
     def owner_access(self) -> IAMOwnerAccess | None:
         """Whether a schedule's owner works on a project: `work:CreateTask` there, asked of IAM's authorizer for the

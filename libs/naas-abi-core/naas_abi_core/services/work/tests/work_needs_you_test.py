@@ -1,0 +1,283 @@
+"""The "Needs you" items of the work service on real services (the world of `work_coordinators_test.py`, with a real
+notification service as the people's inbox): the work service with a real IAM, the `agent_session` service with the
+fake ACP agent and its own items, on the SQLite and the PostgreSQL document adapters.
+
+Mia's run asks her a permission while her coordinator of the project is on: her coordinator holds the wait, and she
+has no item. It escalates the wait: one item opens for her, and her answer closes it. Up the chain, her workspace
+coordinator holds the wait until the timeout. A request of her coordinator with a step she may not do (a move: she
+may not move tasks here) goes to her and to the project's request approvers: Ada approves it, the step runs as Ada's,
+and every item closes. A wait on a
+task with no owner goes to the request approvers.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.services.agent_session.AgentSessionPorts import Answer, EventKind
+from naas_abi_core.services.iam.tests.iam_harness import statement
+from naas_abi_core.services.notification.NotificationPorts import (
+    NEEDS_YOU,
+    Notification,
+)
+from naas_abi_core.services.work.coordinators.domain.models import (
+    project_key,
+    workspace_key,
+)
+from naas_abi_core.services.work.tests import work_coordinators_test as coordinators
+from naas_abi_core.services.work.tests.work_coordinators_test import (
+    ORG,
+    WS,
+    World,
+    _asking,
+    wait_for,
+)
+from naas_abi_core.services.work.WorkPorts import NewProject, NewTask
+
+# The coordinators echo their briefs: only the test's calls act. The people's inbox is a real notification service.
+QUIET_WORK_AGENTS = True
+NEEDS_YOU_INBOX = True
+world = coordinators.world  # the fixture
+
+
+def _items(world: World, who: str, bucket: str = "needs_you") -> list[Notification]:
+    """`who`'s open items (`needs_you`), or every item they had, open or closed (`recent`)."""
+    assert world.notifications is not None
+    store = world.notifications._store
+    return store.list_items(
+        world.people[who].id, bucket, newest_first=False, limit=100, cursor=None
+    ).items
+
+
+def _project(world: World, name: str = "web") -> Any:
+    with world.as_("ada"):
+        return world.work.create_project(WS, NewProject(name))
+
+
+def _switch(world: World, who: str, coordinator: str) -> None:
+    with world.as_(who):
+        assert world.work.configure_coordinator(coordinator, True).enabled
+
+
+def _live(world: World, key: Any) -> str:
+    """The live session of the coordinator `key`."""
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+    return wait_for(
+        lambda: next(
+            (
+                sid
+                for sid, s in org.coordinators.live_sessions().items()
+                if s.key == key and s.thread_id is None
+            ),
+            None,
+        ),
+        what=f"the live session of {key}",
+    )
+
+
+def _tool(world: World, who: str, session_id: str, tool: str, **arguments: Any) -> Any:
+    with world.as_(who):
+        return world.work.agent_operation(session_id, tool, arguments)
+
+
+def _run_asking(world: World, who: str, project: Any) -> tuple[Any, str, str]:
+    """`who`'s task, moved to In progress: its build asks them a permission. The task, the run's session and the
+    request's id."""
+    with world.as_(who):
+        task = world.work.create_task(
+            project.id, NewTask("Fix the login", stage="ready")
+        )
+        world.work.move_task(task.id, "in_progress")
+        session = wait_for(
+            lambda: next(
+                (r.session_id for r in world.work.get_task(task.id).runs), None
+            ),
+            what="the build's session",
+        )
+    request = wait_for(
+        lambda: next(
+            (
+                e
+                for e in world.agent.store.read_events(session, limit=1000)
+                if e.kind == EventKind.PERMISSION
+            ),
+            None,
+        ),
+        what="the build's permission request",
+    )
+    return task, session, request.data["request_id"]
+
+
+def _held_by(world: World, key: Any) -> None:
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+    wait_for(
+        lambda: org.routing.held().get(key) == 1,
+        what=f"the wait to reach {key}",
+    )
+
+
+def _escalate(world: World, session: str, task_id: int) -> None:
+    read = _tool(world, "mia", session, "coordinator_session", task=task_id)
+    assert read["session_id"]
+    escalated = _tool(
+        world, "mia", session, "coordinator_escalate", task=task_id, why="It needs Mia."
+    )
+    assert escalated["waits"] == 1
+
+
+def _answer(world: World, session: str, request_id: str) -> None:
+    with world.as_("mia"):
+        world.agent.answer(session, request_id, Answer(option_id="allow"))
+
+
+def test_a_wait_a_coordinator_escalates_is_one_item_that_the_answer_closes(world):
+    project = _project(world)
+    _asking(world.work)
+    mia = world.people["mia"].id
+    key = project_key(project.id, mia)
+    _switch(world, "mia", f"project:{project.id}")
+    task, run, request_id = _run_asking(world, "mia", project)
+    _held_by(world, key)
+    # The agent sessions asked the work service as the request opened: the wait was the work service's.
+    wait_for(lambda: world.host._taken.get(run) is True, what="the wait taken")
+    coordinator = _live(world, key)
+    assert _items(world, "mia") == []
+
+    _escalate(world, coordinator, task.id)
+    [item] = wait_for(lambda: _items(world, "mia"), what="Mia's item")
+    assert item.category == NEEDS_YOU and item.source == "engine"
+    assert item.key == f"work/{ORG}/wait/1"
+    assert item.title == f"Task {task.id} waits on you"
+    assert item.body == (
+        "web: its agent waits at an open request.\nYour coordinator escalated it to you."
+    )
+    assert "It needs Mia." not in item.body  # what the coordinator wrote is not in it
+    assert item.link == f"/workspace/{WS}/work/tasks/{task.id}"
+    with as_service_account("engine"):
+        assert item.container == world.h.iam.container(
+            "work", "project", str(project.id)
+        )
+    assert _items(world, "max") == [] and _items(world, "ada") == []
+
+    _answer(world, run, request_id)
+    wait_for(lambda: not _items(world, "mia"), what="the item to close")
+    # Mia had this one item, never the agent session's own.
+    [had] = _items(world, "mia", "recent")
+    assert had.key == item.key and not had.is_open
+
+
+def test_up_the_chain_the_workspace_coordinator_holds_the_wait_until_the_timeout(world):
+    project = _project(world)
+    _asking(world.work)
+    mia = world.people["mia"].id
+    key = project_key(project.id, mia)
+    up = workspace_key(WS, mia)
+    _switch(world, "mia", f"project:{project.id}")
+    _switch(world, "mia", f"workspace:{WS}")
+    task, run, request_id = _run_asking(world, "mia", project)
+    _held_by(world, key)
+    _escalate(world, _live(world, key), task.id)
+    _held_by(world, up)
+    assert _items(world, "mia") == []
+
+    # The wait has been open longer than the timeout: it reaches Mia.
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+    org.routing._clock = lambda: datetime.now(UTC) + timedelta(minutes=11)
+
+    async def look_again() -> None:
+        org.routing._tell()
+
+    world.on_loop(look_again)
+    [item] = wait_for(lambda: _items(world, "mia"), what="Mia's item")
+    assert item.body == (
+        "web: its agent waits at an open request.\nIt waited on your coordinators for too long."
+    )
+
+    _answer(world, run, request_id)
+    wait_for(lambda: not _items(world, "mia"), what="the item to close")
+    assert [i.key for i in _items(world, "mia", "recent")] == [item.key]
+
+
+def _admins(world: World) -> None:
+    """The workspace's admins, as Nexus keeps them: a membership group of the workspace. Its members are the
+    project's request approvers."""
+    iam = world.h.iam
+    with as_service_account("engine"):
+        workspace = iam.container("nexus", "workspace", WS)
+        admins = iam.create_group(
+            "ws-1 admins", scope=workspace, membership_of=workspace
+        )
+        iam.attach_policy("builtin.admin", admins.id, workspace)
+        iam.add_group_member(admins.id, world.people["ada"].id)
+
+
+def test_a_request_that_needs_an_admin_goes_to_its_person_and_the_approvers(world):
+    _admins(world)
+    world.h.grant(world.people["mia"].id, statement("Deny", ["work:MoveTask"], ["*"]))
+    project = _project(world)
+    mia, ada = world.people["mia"].id, world.people["ada"].id
+    key = project_key(project.id, mia)
+    _switch(world, "mia", f"project:{project.id}")
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def wake() -> Any:
+        return await org.coordinators.wake(key, "Look at the board")
+
+    world.on_loop(wake)
+    coordinator = _live(world, key)
+    with world.as_("mia"):
+        task = world.work.create_task(project.id, NewTask("Ship it", stage="ready"))
+    asked = _tool(
+        world,
+        "mia",
+        coordinator,
+        "coordinator_ask",
+        task=task.id,
+        steps=["move:scoping"],
+        reason="It is ready.",
+    )
+    request = asked["request"]["id"]
+
+    keyed = f"work/{ORG}/request/{request}"
+    for who in ("mia", "ada"):
+        [item] = wait_for(lambda who=who: _items(world, who), what=f"{who}'s item")
+        assert item.key == keyed
+        assert item.title == f"Request {request} on task {task.id} waits for an answer"
+        assert item.body == "web: a coordinator asks to move it to Scoping."
+        assert "It is ready." not in item.body
+    assert _items(world, "max") == []
+
+    with world.as_("ada"):
+        settled = world.work.approve_coordinator_request(WS, request)
+    assert (settled.state, settled.settled_by, settled.ran) == ("approved", ada, 1)
+    with world.as_("ada"):
+        assert world.work.get_task(task.id).task.stage == "scoping"
+    for who in ("mia", "ada"):
+        wait_for(lambda who=who: not _items(world, who), what=f"{who}'s item to close")
+        [had] = _items(world, who, "recent")
+        assert had.key == keyed and not had.is_open
+
+
+def test_a_wait_on_a_task_with_no_owner_goes_to_the_request_approvers(world):
+    _admins(world)
+    project = _project(world)
+
+    async def nobodys() -> Any:
+        work = await world.host.workspace(WS)
+        return await work.board.create(project.id, "Nobody's", stage="ready")
+
+    task = world.on_loop(nobodys)
+    assert task.owner_id is None
+    with world.as_("ada"):
+        world.work.move_task(task.id, "in_progress")
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+    # Its task's own wait is on no one: it goes to the project's request approvers.
+    try:
+        [item] = wait_for(lambda: _items(world, "ada"), what="the approvers' item")
+    except AssertionError:
+        raise AssertionError(f"no item; the waits: {org._open}") from None
+    assert item.title == f"Task {task.id} waits on you"
+    assert item.key.startswith(f"work/{ORG}/wait/")
+    assert _items(world, "mia") == [] and _items(world, "max") == []

@@ -30,6 +30,9 @@ from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters impo
     FakeClock,
     OfferCheckStaticAdapter,
 )
+from naas_abi_core.services.agent_session.adapters.secondary.WaitNotifierNotificationAdapter import (
+    WaitNotifierNotificationAdapter,
+)
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     LIVE_STATES,
 )
@@ -41,11 +44,21 @@ from naas_abi_core.services.agent_session.iam_catalog import (
     CATALOG as AGENT_SESSION_CATALOG,
 )
 from naas_abi_core.services.agent_session.tests.support import FAKE, build
+from naas_abi_core.services.agent_session.tests.support import (
+    catalog as profile_catalog,
+)
 from naas_abi_core.services.iam import agent_accounts
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
 from naas_abi_core.services.iam.IAMService import IAMService
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness
+from naas_abi_core.services.notification.adapters.secondary.NotificationMemoryStore import (
+    NotificationMemoryStore,
+)
+from naas_abi_core.services.notification.NotificationPorts import OpenGate
+from naas_abi_core.services.notification.NotificationService import (
+    NotificationService,
+)
 from naas_abi_core.services.work.coordinators.adapters.secondary.document_coordinator_sessions import (
     DocumentCoordinatorSessions,
 )
@@ -110,6 +123,9 @@ class World:
     agent: AgentSessionService
     history: InMemoryHistory
     people: dict[str, Any]
+    # The people's inbox, for a module that sets `NEEDS_YOU_INBOX = True`: the agent sessions' waits and the work
+    # service's items go to it. Else None, and the agent sessions' waits are only recorded.
+    notifications: NotificationService | None = None
 
     @property
     def host(self) -> WorkHost:
@@ -162,15 +178,27 @@ def world(request, work_store, object_storage, tmp_path) -> Iterator[World]:
     h.attach("builtin.admin", people["ada"].id, workspace)
 
     bus = LocalBus()
+    profiles_ = profile_catalog(FAKE, QUIET)
+    notifications = (
+        NotificationService(NotificationMemoryStore(), gate=OpenGate())
+        if getattr(request.module, "NEEDS_YOU_INBOX", False)
+        else None
+    )
+    inbox: dict[str, Any] = (
+        {"waits": WaitNotifierNotificationAdapter(profiles_)}
+        if notifications is not None
+        else {}
+    )
     agent = build(
         tmp_path,
         offers=OfferCheckStaticAdapter(),
         publisher=LivePublisherBusAdapter(bus),
-        profiles=(FAKE, QUIET),
+        profiles=profiles_,
         clock=FakeClock(datetime.now(UTC)),
         settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=600),
+        **inbox,
     )
-    agent.set_services(IEngine.Services(iam=iam))
+    agent.set_services(IEngine.Services(iam=iam, notification=notifications))
     agent.start_runner("engine-1")
 
     holder: list[WorkService] = []
@@ -196,13 +224,13 @@ def world(request, work_store, object_storage, tmp_path) -> Iterator[World]:
         master_profile=quiet,
     )
     holder.append(work)
-    work.set_services(IEngine.Services(iam=iam))
+    work.set_services(IEngine.Services(iam=iam, notification=notifications))
     host.bind_organisations(work.organisation_binding(agent, runs))
     AgentSessionRunEvents(bus).follow(host.session_reported)
     host.start()
     wait_for(lambda: host.serving, what="the work lease")
     try:
-        yield World(h, work, agent, history, people)
+        yield World(h, work, agent, history, people, notifications)
     finally:
         host.stop()
         agent.stop_runner()

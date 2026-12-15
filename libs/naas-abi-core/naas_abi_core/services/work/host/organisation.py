@@ -104,6 +104,7 @@ from naas_abi_core.services.work.coordinators.secret_ports import (
 from naas_abi_core.services.work.host.agent_accounts import AgentAccounts
 from naas_abi_core.services.work.host.agent_acting import AgentActing
 from naas_abi_core.services.work.host.composition import WorkspaceWork
+from naas_abi_core.services.work.host.needs_you_places import CatalogItemPlaces
 from naas_abi_core.services.work.host.organisation_adapters import (
     AgentSessionsBinding,
     OrganisationProjects,
@@ -145,6 +146,14 @@ from naas_abi_core.services.work.master.ports import (
     ApiDispatcher,
     MasterModels,
 )
+from naas_abi_core.services.work.needs_you.adapters.secondary.document_needs_you_store import (
+    DocumentNeedsYouStore,
+)
+from naas_abi_core.services.work.needs_you.adapters.secondary.notification_service_notifications import (
+    NotificationServiceNotifications,
+)
+from naas_abi_core.services.work.needs_you.domain.items import NeedsYou
+from naas_abi_core.services.work.needs_you.ports import Notifications
 from naas_abi_core.services.work.runs.adapters.secondary.refusing_runs import (
     RefusingRuns,
 )
@@ -174,6 +183,7 @@ class OrganisationTimings:
     masters_every: float = 30.0
     expire_every: float = 60.0
     rights_every: float = 60.0
+    needs_you_every: float = 30.0
 
 
 @dataclass
@@ -205,7 +215,9 @@ class OrganisationBinding:
     `ActingAgentLauncher` on `AgentSessionAgents`). `task_sessions`: the run sessions the coordinators read and
     answer. `accounts`: the agents' accounts (None: no IAM, a call acts as the engine for its person).
     `project_container(project_id)` and `organisation_container(org)`: IAM's containers, for the agents' reach.
-    `rights(ctx)`: why a coordinator may no longer act for its person, None while it may (None: never asked)."""
+    `rights(ctx)`: why a coordinator may no longer act for its person, None while it may (None: never asked).
+    `notifications`: the people's "Needs you" inbox (the notification service; None: no item is sent).
+    `workspace_container(workspace_id)`: IAM's container of a workspace, for an item that names no project."""
 
     coordinator_launcher: Callable[[OrganisationContext], CoordinatorLauncher]
     agent_launcher: Callable[[OrganisationContext], AgentLauncher]
@@ -227,6 +239,8 @@ class OrganisationBinding:
     organisation_container: Callable[[str], str | None] | None = None
     workspace_name: Callable[[str], str] = lambda workspace: workspace
     timings: OrganisationTimings = field(default_factory=OrganisationTimings)
+    notifications: Notifications | None = None
+    workspace_container: Callable[[str], str | None] | None = None
 
 
 @dataclass
@@ -249,6 +263,7 @@ class OrganisationWork:
     secret_ops: CoordinatorSecretOps
     master_agent: MasterAgent
     master: Master
+    needs_you: NeedsYou
     launcher: CoordinatorLauncher
     agent_launcher: AgentLauncher
     hand_overs: BoardHandOvers
@@ -289,6 +304,7 @@ class OrganisationWork:
         await self.coordinators.adopt()
         await self.master_agent.adopt()
         await self.master.adopt()
+        await self.needs_you.adopt()
         await self.routing.start()
 
     async def start(self) -> None:
@@ -302,6 +318,7 @@ class OrganisationWork:
         await self.proposals.start()
         await self.quiet.start()
         await self.master_agent.watch()
+        await self.needs_you.start()
         loop = asyncio.get_running_loop()
         if not self._loops:
             self._loops.append(
@@ -320,6 +337,7 @@ class OrganisationWork:
         self._loops.clear()
         self.master.close()
         for closing in (
+            self.needs_you.close,
             self.master_agent.close,
             self.masters.close,
             self.quiet.close,
@@ -348,6 +366,7 @@ class OrganisationWork:
         await self.masters.settled()
         await self.master_agent.settled()
         await self.hand_overs.settled()
+        await self.needs_you.settled()
         await self.coordinators.settled()
 
     # The agent sessions
@@ -408,10 +427,28 @@ class OrganisationWork:
         return self.routing.route(wait)
 
     def waits_changed(self, waits: Iterable[Wait]) -> None:
-        """The platform's open waits changed: routing keeps only its own, and the quiet projects look again."""
+        """The platform's open waits changed: routing keeps only its own, the quiet projects look again, and the
+        "Needs you" items follow the waits on a person."""
         self._open = [w for w in waits if self.holds_wait(w)]
         self.routing.observe(self._open)
         self.quiet.changed()
+        self.needs_you.waits_changed(self._open)
+
+    def takes_wait(
+        self,
+        session_id: str,
+        task_id: int,
+        project_id: int,
+        person: str | None,
+        task_owner: str | None,
+    ) -> bool:
+        """Whether the wait of a run session's open request is the work service's to put in its person's inbox: a
+        coordinator or a thread of that person holds it, or takes it now (`WaitRouting.would_take`). Then the
+        `agent_session` service opens no item of its own, and the work service opens one when the wait reaches the
+        person."""
+        return self.routing.would_take(
+            f"agent:{session_id}", task_id, project_id, person, task_owner
+        )
 
     def holds_wait(self, wait: Wait) -> bool:
         return wait.workspace_id is not None and wait.workspace_id in self.workspaces
@@ -498,10 +535,12 @@ def compose_organisation(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     working: Callable[[], Iterable[tuple[int, str]]] = lambda: (),
     worked: Callable[[], Mapping[tuple[int, str], datetime]] = dict,
+    taken: Callable[[str], bool | None] = lambda session_id: None,
 ) -> OrganisationWork:
     """The organisation's domains on `store`, their ports bound by `binding` and over its boards (`scope`).
     `working` and `worked`: the platform's people working on each project now, and when each last worked
-    (`Waits.working_people`, `Waits.last_worked_people`), for the quiet projects."""
+    (`Waits.working_people`, `Waits.last_worked_people`), for the quiet projects. `taken(session_id)`: whether the
+    host took the wait of a run session's open request from the `agent_session` service (None: not asked)."""
     timings = binding.timings
 
     def epoch() -> float:
@@ -711,7 +750,24 @@ def compose_organisation(
         approvers=approvers,
     )
 
+    needs_you = NeedsYou(
+        organisation,
+        binding.notifications or NotificationServiceNotifications(lambda: None),
+        DocumentNeedsYouStore(store, organisation),
+        CatalogItemPlaces(
+            places, binding.project_container, binding.workspace_container
+        ),
+        approvers=approvers,
+        requests=requests,
+        master=master,
+        taken=taken,
+        clock=clock,
+        every=timings.needs_you_every,
+    )
+
     # Who hears whom.
+    requests.on_change(needs_you.requests_changed)
+    master.on_change(needs_you.masters_changed)
     coordinators.on_change(routing.coordinators_changed)
     coordinators.on_change(quiet.coordinators_changed)
     coordinators.on_switch(quiet.switched)
@@ -734,6 +790,7 @@ def compose_organisation(
         secret_ops,
         master_agent,
         master,
+        needs_you,
         launcher,
         agent_launcher,
         BoardHandOvers(routing, threads),

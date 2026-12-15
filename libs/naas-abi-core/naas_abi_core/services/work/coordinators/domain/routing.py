@@ -371,6 +371,35 @@ class WaitRouting:
                 return Route()
         return self._route_of(self._follow(record, now, wait.project_id))
 
+    def would_take(
+        self,
+        wait_id: str,
+        task_id: int,
+        project_id: int,
+        person: str | None,
+        task_owner: str | None,
+    ) -> bool:
+        """Whether a wait of `person`'s on the task, under `wait_id`, is or would be their chain's: a wait kept under
+        that id is (it stays on its chain, or reached them from it), and a new one is when the task is theirs and a
+        thread of theirs follows the task or their coordinator of the project is on. What the agent sessions ask when
+        a request opens, before the waits are read again: an answer that `route` then contradicts (a column where tasks
+        split, a coordinator switched meanwhile) changes only who opens the one item of the wait."""
+        if self._started is None or not self._read_once or person is None:
+            return False
+        record = self._records.get(wait_id)
+        if (
+            record is not None
+            and record.task_id == task_id
+            and record.holder.person == person
+        ):
+            return True
+        if task_owner != person:
+            return False
+        if self._thread_for(task_id, self._now(), person) is not None:
+            return True
+        key = project_key(project_id, person)
+        return self._unable(key, self._states.get(key)) is None
+
     def _drop(self, wait_ids: list[str]) -> None:
         for wait_id in wait_ids:
             self._refused.pop(wait_id, None)

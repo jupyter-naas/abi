@@ -192,6 +192,18 @@ class Requests:
         self._following: set[int] = (
             set()
         )  # requests whose follow-ups this process runs now: the sweep leaves them
+        self._listeners: list[Callable[[], None]] = []
+
+    def on_change(self, listener: Callable[[], None]) -> None:
+        """Hears each request kept open (asked, or asked again in place of another) and each one settled."""
+        self._listeners.append(listener)
+
+    def _changed(self) -> None:
+        for listener in list(self._listeners):
+            try:
+                listener()
+            except Exception:
+                log.exception("a listener of the requests failed")
 
     # Reading
 
@@ -358,8 +370,11 @@ class Requests:
         replaced as settled (as it was read, when it was settled already)."""
         now = self._clock()
         if replaced is None:
-            return await self._store.add(draft, now), None
+            kept = await self._store.add(draft, now)
+            self._changed()
+            return kept, None
         request, settled = await self._store.replace(replaced.id, draft, now)
+        self._changed()
         return request, settled or replaced
 
     async def master_request(self, key: CoordinatorKey) -> CoordinatorRequest | None:
@@ -680,6 +695,7 @@ class Requests:
             request.id, state, self._clock(), outcome, ran, follow_ups, by
         )
         assert settled is not None  # under its task's lock, nothing else settles it
+        self._changed()
         return settled
 
     async def _note(self, request: CoordinatorRequest) -> None:

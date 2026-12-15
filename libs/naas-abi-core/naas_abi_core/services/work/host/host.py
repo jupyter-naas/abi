@@ -141,6 +141,9 @@ FAILED_RETRY_MAX = timedelta(hours=1)
 # When IAM gives no revision, or a check failed, the schedules paused for their owner are checked again this often.
 OWNER_CHECK_SECONDS = 600.0
 OWNER_SCAN_SECONDS = 120.0  # a check of the owners that takes longer is given up on, and tried again later
+# How long the agent sessions' runner waits for the host's answer when a request of a run session opens: past it, the
+# owner gets the session's own "Needs you" item.
+TAKE_SECONDS = 2.0
 UNAVAILABLE = "The work service is not served by this process now: try again shortly."
 NOT_KNOWN_LATE = "The work service did not answer in time: the call may be done. Read what it changes before you try again."
 NOT_KNOWN_FENCED = (
@@ -261,6 +264,9 @@ class WorkHost:
         self._waits: Waits | None = None
         # The last state of each run's agent session it follows, since when, and its owner: the waits' facts.
         self._run_seen: dict[str, tuple[SessionState, datetime, str | None]] = {}
+        # Whether the host took the wait of each run session's open request from the agent sessions' inbox, as it
+        # last answered (`takes_session_wait`): who opens the "Needs you" item of that wait.
+        self._taken: dict[str, bool] = {}
 
     # Life
 
@@ -489,6 +495,7 @@ class WorkHost:
                 self._clock,
                 working=lambda: self._waits.working_people() if self._waits else (),
                 worked=lambda: self._waits.last_worked_people() if self._waits else {},
+                taken=self._taken.get,
             )
             for work in self._workspaces_of(organisation):
                 org.attach(work)
@@ -567,6 +574,8 @@ class WorkHost:
     async def _agent_facts(self) -> list[AgentFact]:
         now = self._clock()
         facts: list[AgentFact] = []
+        for session_id in [s for s in self._taken if s not in self._following]:
+            del self._taken[session_id]
         for session_id, (state, since, owner) in list(self._run_seen.items()):
             if session_id not in self._following:
                 del self._run_seen[session_id]
@@ -619,6 +628,51 @@ class WorkHost:
                 log.debug("work host: the owner of %s was not read", session_id)
         card = await self.task(task_id)
         return card.owner_id if card is not None else None
+
+    def takes_session_wait(self, session_id: str, owner: str | None) -> bool:
+        """Whether the work service takes the wait of a request that a run session of `owner`'s opens now, from any
+        thread (the agent sessions' runner, `WaitNotifier.taken`): a coordinator or a thread of the owner holds it or
+        takes it (`OrganisationWork.takes_wait`). Then the agent sessions open no "Needs you" item for it, and the
+        organisation opens one when the wait reaches the owner. False when this process does not serve, for a
+        session that no run of it follows, and when the answer takes more than `TAKE_SECONDS`: the owner then gets the
+        session's own item."""
+        if self._binding is None or not self.serving:
+            return False
+        try:
+            if asyncio.get_running_loop() is self._loop:
+                return False  # never blocks the host's own loop: the session's own item then
+        except RuntimeError:
+            pass  # no loop runs in this thread
+        try:
+            with as_service_account("engine"):
+                return self.run(lambda: self._takes(session_id, owner), TAKE_SECONDS)
+        except Exception:  # noqa: BLE001 - the session's own item then
+            log.warning(
+                "work host: whether a coordinator takes the wait of %s was not read",
+                session_id,
+            )
+            return False
+
+    async def _takes(self, session_id: str, owner: str | None) -> bool:
+        followed = self._following.get(session_id)
+        if followed is None:
+            return False
+        workspace, task_id = followed
+        organisation = self._organisation_of_workspace.get(workspace)
+        org = self._organisations.get(organisation) if organisation else None
+        card = await self.task(task_id)
+        taken = (
+            org is not None
+            and card is not None
+            and org.takes_wait(
+                session_id, task_id, card.project_id, owner, card.owner_id
+            )
+        )
+        self._taken[session_id] = taken
+        if org is not None:
+            # The wait may be read before this answer: its item follows the answer.
+            org.needs_you.taken_changed()
+        return taken
 
     def _route_wait(self, wait: Wait) -> Route:
         organisation = (
