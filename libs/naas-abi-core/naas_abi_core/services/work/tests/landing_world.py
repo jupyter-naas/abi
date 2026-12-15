@@ -529,14 +529,43 @@ def built(world: World, project_id: int, repository: str) -> tuple[int, str, str
 
 
 def in_qa(world: World, task_id: int) -> int:
-    """Ada moves the task on from Review to QA: its pull request opens (or is updated). Its number."""
+    """Ada moves the task on from Review to QA: its pull request opens (or is updated), at the head that is reviewed
+    then. Its number."""
     world.move(task_id, "security", "qa")
+    world.host.run_settled()  # QA opens or updates the pull request in the background: Done must not come first
 
     def opened() -> int | None:
         record = world.landing(task_id).pull_request
         return record.number if record is not None else None
 
     return world.wait(opened, "the pull request")
+
+
+def through_qa_again(
+    world: World, task_id: int, repository: str, number: int, head: str
+) -> None:
+    """Ada moves the task, its landing refused, from Done back to QA: the same pull request is updated at the branch's
+    head, which is the head reviewed now."""
+    world.move(task_id, "qa")
+    world.host.run_settled()  # QA's update of the pull request, done in the background
+    world.wait(
+        lambda: (
+            not world.landing(task_id).opening
+            and world.forge.proposal(repository, number).head_sha == head
+        ),
+        "the pull request updated at QA",
+    )
+    assert world.landing(task_id).pull_request.number == number
+
+
+def refused_as_unreviewed(world: World, task_id: int, reviewed: str) -> None:
+    """The task's landing failed: its branch's head is not the head that was reviewed. It says what to do."""
+    landing = ended(world, task_id, "failed")
+    assert landing.error is not None
+    assert f"head moved after the review at {reviewed[:8]}" in landing.error, (
+        landing.error
+    )
+    assert "Move the task back to QA (or send it back)" in landing.error, landing.error
 
 
 def ended(world: World, task_id: int, status: str):
@@ -565,7 +594,7 @@ def ended(world: World, task_id: int, status: str):
 
 def lands_after_a_review_round(world: World, repository: str) -> None:
     """Ready → build → QA (the pull request opens) → a round with a line comment → a new push → QA (the pull request
-    shows it) → Done: merged, pinned to the head that was read; the branch is deleted; the task has landed."""
+    shows it) → Done: merged, pinned to the head that was reviewed; the branch is deleted; the task has landed."""
     merges = world.merges()
     project_id = project_on(world, repository)
     task_id, branch, first = built(world, project_id, repository)
@@ -631,7 +660,7 @@ def lands_after_a_review_round(world: World, repository: str) -> None:
             "the pull request at the new head",
         )
 
-        # Done merges it as ada, pinned to the head it read, and deletes the branch.
+        # Done merges it as ada, pinned to the head that was reviewed, and deletes the branch.
         world.move(task_id, "done")
         landing = ended(world, task_id, "landed")
         assert landing.pull_number == number
@@ -648,10 +677,48 @@ def lands_after_a_review_round(world: World, repository: str) -> None:
         world.forge.clean(repository, branch)
 
 
+def a_push_after_the_review_merges_nothing(world: World, repository: str) -> None:
+    """The builder pushes again after the task entered QA (the review) and before Done: Done finds the branch at a head
+    that was not reviewed, nothing merges, and the task says why. A Retry refuses again. Once the task went through QA
+    again, Done lands the new head."""
+    merges = world.merges()
+    project_id = project_on(world, repository)
+    task_id, branch, first = built(world, project_id, repository)
+    try:
+        number = in_qa(world, task_id)
+        second = world.push(repository, branch, SECOND, "One more change")
+        world.move(task_id, "done")
+
+        refused_as_unreviewed(world, task_id, first)
+        assert merges == []
+        assert world.forge.proposal(repository, number).state == "open"
+        assert world.forge.file(repository, MAIN, world.path) is None
+        assert branch in world.forge.branches(repository)
+        assert world.stage(task_id) == "done"
+
+        # A Retry does not merge the head that was not reviewed.
+        with world.as_ada():
+            world.work.land_task(task_id)
+        world.host.run_settled()
+        refused_as_unreviewed(world, task_id, first)
+        assert merges == []
+
+        # Through QA again: the new head is reviewed, and Done lands it.
+        through_qa_again(world, task_id, repository, number, second)
+        world.move(task_id, "done")
+        landing = ended(world, task_id, "landed")
+        assert landing.pull_number == number
+        assert merges and set(merges) == {(world.people["ada"].id, second)}
+        assert world.forge.proposal(repository, number).state == "merged"
+        assert world.forge.file(repository, MAIN, world.path) == SECOND
+    finally:
+        world.forge.clean(repository, branch)
+
+
 def a_push_after_the_read_merges_nothing(world: World, repository: str) -> None:
     """The builder pushes again while Done lands the task, after the landing read the head and before its merge: the
-    forge refuses the merge pinned to the head that was read, nothing merges, and the task says why. A Retry reads the
-    new head and lands it."""
+    forge refuses the merge pinned to the head that was read, nothing merges, and the task says why. A Retry refuses
+    too: that push was not reviewed. Once the task went through QA again, Done lands the new head."""
     project_id = project_on(world, repository)
     task_id, branch, first = built(world, project_id, repository)
     try:
@@ -681,11 +748,18 @@ def a_push_after_the_read_merges_nothing(world: World, repository: str) -> None:
         assert branch in world.forge.branches(repository)
         assert world.stage(task_id) == "done"
 
-        # A Retry reads the new head, and lands it.
+        # A Retry does not merge the new head: it was not reviewed.
         with world.as_ada():
             world.work.land_task(task_id)
-        ended(world, task_id, "landed")
+        world.host.run_settled()
+        refused_as_unreviewed(world, task_id, first)
         ada = world.people["ada"].id
+        assert set(merges) == {(ada, first)}
+
+        # Through QA again: the new head is reviewed, and Done lands it.
+        through_qa_again(world, task_id, repository, number, late[0])
+        world.move(task_id, "done")
+        ended(world, task_id, "landed")
         assert merges[0] == (ada, first) and merges[-1] == (ada, late[0])
         assert set(merges) == {(ada, first), (ada, late[0])}
         assert world.forge.proposal(repository, number).state == "merged"

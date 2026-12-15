@@ -309,6 +309,14 @@ async def entered_done(w):
     return await w.landings.get(12)
 
 
+async def through_qa(w):
+    """The task enters QA again (a review of what its branch holds now), then is moved to Done."""
+    w.tasks.move("qa")
+    w.pulls.task_moved(12, "qa", "security")
+    await w.pulls.settled()
+    w.tasks.move("done")
+
+
 async def test_a_task_with_an_open_pull_request_waits_for_its_checks_then_merges_it_with_the_rebase_pinned_to_its_head():
     w = await setup()
     w.world.set_checks(1, RUNNING)
@@ -494,10 +502,11 @@ async def test_a_conflict_sends_the_task_back_to_its_builder_and_its_new_push_la
     [note] = w.tasks.written
     assert "it conflicts with main on the forge, so nothing landed" in note
     assert "`git rebase origin/main`" in note and "--force-with-lease" in note
-    # The builder rebases the branch onto the forge's main and pushes it: the forge sees no conflict any more.
+    # The builder rebases the branch onto the forge's main and pushes it: the forge sees no conflict any more. The
+    # task goes through QA again on its way to Done, where the new head is reviewed.
     w.sandbox.commit = REBASED
     w.world.pull(1).mergeable = True
-    w.tasks.move("done")
+    await through_qa(w)
 
     await entered_done(w)
 
@@ -505,12 +514,13 @@ async def test_a_conflict_sends_the_task_back_to_its_builder_and_its_new_push_la
     assert (await w.landings.get(12)).status is LandingStatus.LANDED
 
 
-async def test_a_head_that_moved_between_the_read_and_the_merge_merges_nothing_and_says_to_retry():
+async def test_a_head_that_moved_between_the_read_and_the_merge_merges_nothing_and_a_retry_does_not_merge_it_either():
     w = await setup()
     real = w.world.merge
 
     async def moved(forge, number, head_commit):
         w.world.push(BRANCH, REBASED)
+        w.sandbox.commit = REBASED  # the agent's push: the branch is at it now
         await real(forge, number, head_commit)
 
     w.world.merge = moved
@@ -518,7 +528,21 @@ async def test_a_head_that_moved_between_the_read_and_the_merge_merges_nothing_a
     failed = await entered_done(w)
 
     assert failed.status is LandingStatus.FAILED and not failed.git_refused
-    assert "head moved after it was read" in failed.error and "Retry" in failed.error
+    assert "head moved after it was read at 1a2b3c4d" in failed.error
+    assert (
+        "Move the task back to QA (or send it back) for a review of the new head"
+        in failed.error
+    )
+    assert w.world.pull(1).state is PullState.OPEN and w.sandbox.merges == []
+
+    w.world.merge = real
+    await w.service.land(12)  # Retry
+    await w.service.settled()
+
+    again = await w.landings.get(12)
+    assert again.status is LandingStatus.FAILED
+    assert "head moved after the review at 1a2b3c4d: it is feedface now" in again.error
+    assert not any(call[0] == "merge" and call[-1] == REBASED for call in w.world.calls)
     assert w.world.pull(1).state is PullState.OPEN and w.sandbox.merges == []
 
 
@@ -610,14 +634,13 @@ async def test_the_same_goes_for_a_pull_request_that_merges_between_the_read_and
 
 
 async def test_a_forge_that_has_not_worked_out_whether_it_merges_is_asked_again_after_a_push():
-    w = await setup()
-    w.sandbox.commit = REBASED
+    w = await setup(opened=False)  # Done pushes the branch and opens its pull request
     answers = [None, None]
     real = w.world.pull_request
 
     async def pull_request(forge, number):
         status = await real(forge, number)
-        if status.state is PullState.OPEN and status.head_commit == REBASED and answers:
+        if status.state is PullState.OPEN and status.head_commit == COMMIT and answers:
             answers.pop()
             return dataclasses.replace(status, mergeable=None)
         return status
@@ -629,7 +652,7 @@ async def test_a_forge_that_has_not_worked_out_whether_it_merges_is_asked_again_
     assert (
         landed.status is LandingStatus.LANDED and answers == []
     )  # asked again, not merged on a guess
-    assert w.world.pinned(1) == REBASED
+    assert w.world.pinned(1) == COMMIT
 
 
 async def test_a_pull_request_closed_by_hand_fails_with_the_reason_and_changes_nothing():
@@ -687,15 +710,74 @@ async def test_a_pull_request_that_could_not_be_opened_fails_the_landing_with_th
     )
 
 
-async def test_a_branch_moved_since_its_last_push_is_pushed_again_with_a_lease_and_the_merge_follows_the_new_head():
+async def test_a_branch_moved_after_the_review_merges_nothing_and_the_task_says_why():
     w = await setup()
-    w.sandbox.commit = REBASED
+    w.sandbox.commit = REBASED  # pushed after the task entered QA, before Done
 
-    await entered_done(w)
+    failed = await entered_done(w)
 
     assert [(spec.lease, spec.clean) for spec in done_pushes(w)] == [(COMMIT, True)]
-    assert w.world.pinned(1) == REBASED
+    assert failed.status is LandingStatus.FAILED and failed.git_refused is False
+    assert failed.error == (
+        "PR #1's head moved after the review at 1a2b3c4d: it is feedface now, so nothing merged. The work service "
+        "merges only the head that was reviewed. Move the task back to QA (or send it back) for a review of the new "
+        "head, then move it to Done again."
+    )
+    assert failed.pull_number == 1 and w.tasks.refusals == 0 and w.tasks.sent_back == 0
+    assert (
+        not any(call[0] == "merge" for call in w.world.calls) and w.sandbox.merges == []
+    )
+    record = await w.records.get(12)
+    assert (record.pushed, record.failed) == (
+        COMMIT,
+        False,
+    )  # still the head that was reviewed
+
+
+async def test_a_retry_after_a_push_after_the_review_refuses_again():
+    w = await setup()
+    w.sandbox.commit = REBASED
+    await entered_done(w)
+
+    await w.service.land(12)
+    await w.service.settled()
+
+    failed = await w.landings.get(12)
+    assert failed.status is LandingStatus.FAILED
+    assert "head moved after the review at 1a2b3c4d" in failed.error
+    assert not any(call[0] == "merge" for call in w.world.calls)
+    assert (await w.records.get(12)).pushed == COMMIT
+
+
+async def test_the_new_head_lands_once_the_task_went_through_qa_again():
+    w = await setup()
+    w.sandbox.commit = REBASED
+    await entered_done(w)
+
+    await through_qa(
+        w
+    )  # QA updates the pull request at the new head: that is the head reviewed now
+    landed = await entered_done(w)
+
+    assert landed.status is LandingStatus.LANDED
+    assert [call[-1] for call in w.world.calls if call[0] == "merge"] == [REBASED]
     assert (await w.records.get(12)).pushed == REBASED
+
+
+async def test_a_push_during_qa_does_not_move_the_head_that_was_reviewed_when_the_pull_request_is_read():
+    w = await setup()
+    w.tasks.move("qa")
+    w.world.push(BRANCH, REBASED)  # the agent pushes while the task is in QA
+    w.sandbox.commit = REBASED
+
+    await w.pulls.refresh()
+    record = await w.records.get(12)
+    assert (record.head_commit, record.pushed) == (REBASED, COMMIT)
+
+    w.tasks.move("done")
+    failed = await entered_done(w)
+    assert "head moved after the review at 1a2b3c4d" in failed.error
+    assert not any(call[0] == "merge" for call in w.world.calls)
 
 
 async def test_a_push_the_sandbox_skipped_fails_the_landing_instead_of_merging_the_commit_pushed_before():
@@ -727,12 +809,11 @@ async def test_a_push_the_sandbox_skipped_fails_the_landing_instead_of_merging_t
 
 async def test_the_forge_slow_to_show_the_push_is_waited_for_a_moment_then_it_fails_for_a_retry():
     w = await setup()
-    w.sandbox.commit = REBASED
     real_push = w.sandbox.push
 
     async def push_that_the_forge_does_not_see(spec):
         result = await real_push(spec)
-        w.world.push(spec.branch, COMMIT)  # the forge still shows the commit before
+        w.world.push(spec.branch, MERGED_COMMIT)  # the forge still shows another commit
         return result
 
     w.sandbox.push = push_that_the_forge_does_not_see
@@ -1190,7 +1271,7 @@ async def test_a_pull_request_closed_by_hand_still_stops_an_empty_branch_s_landi
     assert done_pushes(w) == [] and w.sandbox.merges == []
 
 
-async def test_a_branch_that_has_commits_again_after_its_pull_request_was_closed_for_nothing_gets_a_new_one():
+async def test_a_branch_that_has_commits_again_after_its_pull_request_was_closed_for_nothing_gets_a_new_one_at_qa():
     w = await setup()
     await emptied(w)
     w.sandbox.merge_fails = GitRefused("origin can't be reached.")
@@ -1199,9 +1280,15 @@ async def test_a_branch_that_has_commits_again_after_its_pull_request_was_closed
     w.sandbox.merge_result = MergedResult(MERGED_COMMIT, "0dd5", "origin/main")
     w.sandbox.commit = REBASED
 
-    await w.service.land(12)
+    await w.service.land(12)  # a Retry: those commits were never reviewed
     await w.service.settled()
-    landed = await w.landings.get(12)
+    refused = await w.landings.get(12)
+    assert refused.status is LandingStatus.FAILED
+    assert "head moved after the review" in refused.error
+    assert not any(call[0] == "merge" for call in w.world.calls)
+
+    await through_qa(w)  # QA opens a new pull request, at the new head
+    landed = await entered_done(w)
 
     assert (landed.status, landed.commit, landed.pull_number) == (
         LandingStatus.LANDED,
@@ -1307,8 +1394,7 @@ async def test_retrying_is_refused_while_the_landing_waits():
 
 
 async def test_a_branch_pushed_just_now_whose_checks_are_not_listed_yet_is_read_again_before_it_counts_as_having_none():
-    w = await setup()
-    w.sandbox.commit = REBASED
+    w = await setup(opened=False)  # Done pushes the branch and opens its pull request
     reads = []
     real = w.world.pull_request
 
@@ -1323,8 +1409,8 @@ async def test_a_branch_pushed_just_now_whose_checks_are_not_listed_yet_is_read_
 
     await entered_done(w)
 
-    # Read before the push, read after it (no checks listed), then again: the checks showed up, passing.
-    assert len(reads) >= 3
+    # Read after the push (no checks listed), then again: the checks showed up, passing.
+    assert len(reads) >= 2
     assert (await w.landings.get(12)).status is LandingStatus.LANDED
 
 

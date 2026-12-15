@@ -52,6 +52,7 @@ from naas_abi_core.services.work.tests.landing_world import (
     LiveForge,
     World,
     a_push_after_the_read_merges_nothing,
+    a_push_after_the_review_merges_nothing,
     landing_world,
     lands_after_a_review_round,
 )
@@ -152,3 +153,9 @@ def test_live_a_push_after_the_head_was_read_merges_nothing_and_the_task_says_wh
     world: World, live
 ):
     a_push_after_the_read_merges_nothing(world, live[0])
+
+
+def test_live_a_push_after_the_review_merges_nothing_until_the_task_goes_through_qa_again(
+    world: World, live
+):
+    a_push_after_the_review_merges_nothing(world, live[0])

@@ -1,4 +1,5 @@
-"""Lands a task through its pull request: the forge merges it, pinned to the head that was read, then its branch goes."""
+"""Lands a task through its pull request: the forge merges it, pinned to the head that was reviewed, then its branch
+goes."""
 
 import asyncio
 import dataclasses
@@ -9,6 +10,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     CheckState,
     Ending,
     GitRefused,
+    HeadNotReviewed,
     LandingFailed,
     MergedSpec,
     NothingToLand,
@@ -69,8 +71,11 @@ class PullLanding:
     conflict sends the task back to its builder, who rebases the branch in its sandbox and pushes it again. A pull
     request merged by hand on the forge only runs what is left after a merge; one closed by hand fails with the reason.
     It never merges into a branch other than the task's: a base changed on the forge fails the landing, and so does one
-    merged by hand into another branch. The merge is pinned to the head commit that was read: a head that moved since
-    merges nothing and fails the landing, for a Retry. Each forge call is the caller's.
+    merged by hand into another branch. It merges only the head that was reviewed: the head the pull request was
+    opened or updated at when the task last entered the column that opens it (`pushed` on its record). A branch at
+    another head when Done reads it merges nothing and fails the landing, and so does a head that moves between that
+    read and the merge, which is pinned to it (the forge refuses it). A Retry refuses again, since the record keeps the
+    head that was reviewed: the task goes back through that column first. Each forge call is the caller's.
 
     A task that has a pull request keeps it until it lands, whatever the project's switch says now; a task that lands
     on a new branch, a subtask, and a task whose project has pull requests off land through `Lands.land`, which opens a
@@ -173,6 +178,8 @@ class PullLanding:
             return PullOutcome(Ending.SECRETS, found=stop.found)
         except NothingToLand as nothing:
             return await self._nothing(task, project, build, nothing)
+        except HeadNotReviewed as moved:
+            return _failed(f"{moved}, so nothing merged. {_review_again(task)}", record)
         except GitRefused as refusal:
             return PullOutcome(
                 Ending.REFUSED,
@@ -280,8 +287,8 @@ class PullLanding:
             return _conflict(record, status.base)
         except PullHeadChanged:
             return _failed(
-                f"PR #{number}'s head moved after it was read at {status.head_commit[:8]}, so nothing merged: the "
-                "work service merges only the head it read. Retry to land the new head.",
+                f"PR #{number}'s head moved after it was read at {status.head_commit[:8]}, so nothing merged. "
+                f"{_review_again(task)}",
                 record,
             )
         except PullChecksFailed as failure:
@@ -476,6 +483,16 @@ def _conflict(record: PullRequestRecord, base: str) -> PullOutcome:
     """The forge can't merge it: the task goes back to its builder, who rebases the branch in its sandbox."""
     error = f"PR #{record.number} conflicts with {base}, so the forge can't merge it."
     return PullOutcome(Ending.CONFLICT, error, record.number, record.url)
+
+
+def _review_again(task: TaskInfo) -> str:
+    """What a person does once the head that was reviewed is not the branch's: a Retry would refuse again."""
+    landing = task.workflow.landing
+    return (
+        "The work service merges only the head that was reviewed. Move the task back to "
+        f"{opening_label(task)} (or send it back) for a review of the new head, then move it to "
+        f"{landing.label if landing else 'the column that lands it'} again."
+    )
 
 
 def _checks(number: int, failing: list[str]) -> str:

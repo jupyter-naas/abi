@@ -23,6 +23,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     By,
     ForgeInfo,
     GitRefused,
+    HeadNotReviewed,
     LandingFailed,
     LandingStatus,
     NothingToLand,
@@ -263,7 +264,9 @@ class PullRequestService:
         hold nothing uncommitted. Raises GitRefused when git or the remote refused the push and SecretsInPush when a
         commit holds the value of a secret: both are the landing's, which sends the task back or starts its agent.
         Raises NothingToLand when the branch has no commits ahead of its target: nothing was pushed, and the landing
-        finishes without a merge. Anything else is on the record (`failed`, with the reason); a record with no number
+        finishes without a merge. Raises HeadNotReviewed when the task has a pull request and the branch's head is not
+        the one it was opened or updated at in the column that opens it (the head that was reviewed): nothing is
+        published, and the record keeps that head. Anything else is on the record (`failed`, with the reason); a record with no number
         has no pull request to merge."""
         async with self._lock(task.id):
             return await self._open(task, landing=True)
@@ -607,6 +610,16 @@ class PullRequestService:
                     "fix that, then Retry.",
                 )
             return await self._none(task, record, pushed.unpushed)
+        if (
+            landing
+            and record is not None
+            and record.number is not None
+            and lease is not None
+            and pushed.commit != lease
+        ):
+            # Done's: it merges only the head that was reviewed, the one the pull request was opened or updated at in
+            # the column that opens it. Nothing is published, so the record keeps that head and a Retry refuses again.
+            raise HeadNotReviewed(record.number, lease, pushed.commit)
         assert pushed.head is not None and pushed.base is not None
         return await self._publish(
             task, project, record, forge, pushed.head, pushed.base, pushed.commit

@@ -746,7 +746,8 @@ Runs are read by task or by project: no read takes every run of the platform.
   API's composition runs one.
 - **Landing.** `LandingService` lands a task that enters the column that lands (Done, on Standard): with git through
   `Lander`, or through its pull request (`PullLanding`) when its project has a forge and pull requests on. Entering
-  QA opens or updates the pull request (`PullRequestService`); a refresh reads the open ones project by project. Each
+  QA opens or updates the pull request (`PullRequestService`); a refresh reads the open ones project by project. Done
+  merges only the head that was reviewed at QA (see "Landing on `source_control`", "The head that Done merges"). Each
   service keeps one lock per task within a process, and reads a record under that lock before it saves it. A landing
   or a record saved by another process since it was read is not overwritten (`LandingChanged`, `PullRequestChanged`):
   the service logs it, and a caller that would go on with the saved record stops there. A Retry or a discard is
@@ -769,6 +770,21 @@ Runs are read by task or by project: no read takes every run of the platform.
 
 Landing is forge only: no git runs in the work service. The agent commits and pushes its task's branch from its own
 sandbox; QA opens a pull request on the forge, and Done merges it. No sandbox has to be alive at QA or at Done.
+
+**The head that Done merges.** Done merges only the head that was reviewed: the head the task's pull request was
+opened or updated at when the task last entered the column that opens it (QA on Standard; `PullRequestRecord.pushed`).
+The refresh never changes it: a push during QA shows as the record's `head_commit`, not as `pushed`.
+
+- Done reads the branch's head again (`Lands.push`, with the scan). Another head merges nothing: the landing fails
+  with "PR #N's head moved after the review at <sha>: it is <sha> now, so nothing merged" (`HeadNotReviewed`), and
+  nothing on the record or the forge changes.
+- The merge is pinned to that head (`merge(head_sha=...)`): a push between Done's read and the merge is refused by the
+  forge, and the landing fails with "PR #N's head moved after it was read at <sha>".
+- After either failure a Retry refuses again, since the record still holds the head that was reviewed. The text says
+  what to do: move the task back to QA (or send it back), which updates the pull request at the new head, then move
+  it to Done again.
+- A task with no pull request at Done (none opened at QA, or `pull_requests` off) has no head that was reviewed: Done
+  opens the pull request and merges it at once, pinned to the head it reads.
 
 **The repository.** `Project.repository` is the `source_control` id of the repository the project's tasks land in:
 `acme/app` on the default forge, `github:acme/app` on a named forge. None: it names none, and nothing of it lands.
@@ -1053,18 +1069,21 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   fake ACP agent. Its sandboxes run no git: each records what it clones, and the build's push is a
   `source_control.upsert_files` on the task's branch, as the person its session is for, while its turn holds
   (`hold`). QA has no helper in its workflow: the fake agent holds its turn on the word "wait" of the helper's
-  notes. Two scenarios:
+  notes. Three scenarios:
   - `lands_after_a_review_round`: Ready → In progress (the build pushes; the agent moves the task to Review) →
     Security → QA (the pull request opens at the pushed head) → a send-back with a line comment (the round records
     the head; the builder is told the note, the comment and the head) → a new push (the changes since round 1 are
-    that push) → QA (the same pull request, at the new head) → Done (one merge as the mover, pinned to the new head;
-    the branch is deleted; the task has landed).
+    that push) → QA (the same pull request, at the new head) → Done (one merge as the mover, pinned to the new head,
+    the head that was reviewed; the branch is deleted; the task has landed).
+  - `a_push_after_the_review_merges_nothing`: a push after QA and before Done. Done finds a head that was not
+    reviewed, nothing merges, and the landing fails with "PR #N's head moved after the review at …". A Retry refuses
+    again. Back to QA (the pull request is updated at the new head), then Done lands the new head.
   - `a_push_after_the_read_merges_nothing`: a push after the landing read the head and before its merge. The forge
     refuses the merge pinned to the old head, nothing merges, and the landing fails with "PR #N's head moved after
-    it was read at …". A Retry lands the new head.
+    it was read at …". A Retry refuses (the push was not reviewed); back to QA, then Done lands the new head.
 
-  `host/landing_end_to_end_test.py` runs both on the in-memory forges (the default one and `github`), on SQLite and
-  PostgreSQL, in CI. `host/landing_live_test.py` runs both on live scratch repositories: Forgejo as the default forge,
+  `host/landing_end_to_end_test.py` runs them on the in-memory forges (the default one and `github`), on SQLite and
+  PostgreSQL, in CI. `host/landing_live_test.py` runs them on live scratch repositories: Forgejo as the default forge,
   GitHub as the named forge `github` and gitlab.com as the named forge `gitlab`, each beside an in-memory default
   forge. Each runs only when the variables of its adapter's own live test are set (see the file), and skips
   otherwise. Each run writes its own file on a branch of its own, and closes its pull request and deletes its branch

@@ -1443,5 +1443,19 @@ class NothingToLand(RunError):
         self.commit, self.base, self.target = commit, base, target
 
 
+class HeadNotReviewed(RunError):
+    """A push for a task's landing through its pull request found its branch at a head other than the one that was
+    reviewed: the head its pull request was opened or updated at when the task last entered the column that opens it.
+    Nothing was published, and nothing is merged. `number` is the pull request's, `reviewed` the head that was
+    reviewed, `head` the branch's head now (None when the push did not say)."""
+
+    def __init__(self, number: int, reviewed: str, head: str | None) -> None:
+        now = head[:8] if head else "unknown"
+        super().__init__(
+            f"PR #{number}'s head moved after the review at {reviewed[:8]}: it is {now} now"
+        )
+        self.number, self.reviewed, self.head = number, reviewed, head
+
+
 class InvalidRecipe(RunError, ValueError):
     pass

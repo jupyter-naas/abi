@@ -15,8 +15,9 @@ def added_lines(patch: str) -> str | None:
     """The lines a unified diff adds, without their `+`: what the branch brings to the file. Header lines (`+++ b/x`)
     before the first hunk (`@@`) are not lines of the file. None for a patch with no hunk (git's "Binary files …
     differ", or a forge's note in place of a diff): it says nothing of what the file holds, so the file is read
-    whole."""
-    lines = patch.splitlines()
+    whole. Lines end at `\n` only, as in a diff: a bare `\r`, a form feed or U+2028 inside a line is part of it, so
+    the scan sees the whole line (a value split there would not be found)."""
+    lines = patch.split("\n")
     if not any(line.startswith("@@") for line in lines):
         return None
     added: list[str] = []
