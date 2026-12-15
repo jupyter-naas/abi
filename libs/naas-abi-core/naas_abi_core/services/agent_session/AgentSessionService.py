@@ -931,6 +931,14 @@ class AgentSessionService(ServiceBase, AgentSessions):
             return None
         return principal.id
 
+    def _acting_account_name(self) -> str | None:
+        """The name of `_acting_account`, read at the start (its delegation
+        carries it, else IAM's record); None when there is none or it has no
+        name."""
+        if self._acting_account() is None:
+            return None
+        return principal_name(current_call_context().principal, self._guard.iam)
+
     def _emit(self, event: object) -> None:
         if self.services_wired and self.services.events_available():
             self.services.events.emit(event)
@@ -1123,6 +1131,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 branch=branch,
                 cut_from=cut_from,
                 started_by=self._acting_account(),
+                started_by_name=self._acting_account_name(),
             )
         )
         self._guard.place_new("session", [principal, session.id], action="StartSession")

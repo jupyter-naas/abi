@@ -300,6 +300,11 @@ class Session:
     # agent's account: a coordinator, a thread's agent, a Master), by id; None
     # when its owner started it, or a first-party service for them.
     started_by: str | None = None
+    # That account's name, as the start read it (a delegation carries it, or
+    # IAM's record): a resume or a recovery decides the rule for a work
+    # agent's session on it, also where IAM cannot name an id (an IAM in
+    # another process, an account since deleted). None: not named at the start.
+    started_by_name: str | None = None
 
     def but(self, **changes: Any) -> Session:
         return replace(self, **changes)

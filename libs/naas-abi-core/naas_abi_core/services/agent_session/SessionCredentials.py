@@ -177,11 +177,23 @@ class SessionCredentials:
         session, not by who calls: its owner's resume in person, a recovery or
         any other caller gets the same rule. Such a session runs on its
         person's own login, never on the organisation's key, so each person's
-        use shows on their own key."""
-        if session.started_by and self._agent_account(
-            Principal(id=session.started_by, kind="service_account")
-        ):
-            return True
+        use shows on their own key.
+
+        The account is named as its start named it (``started_by_name``): IAM
+        may not name an id later (in another process, or once the account is
+        deleted). A session whose account was not named at its start counts
+        as a work agent's: the rule fails closed."""
+        if session.started_by:
+            if session.started_by_name is None:
+                return True
+            if self._agent_account(
+                Principal(
+                    id=session.started_by,
+                    kind="service_account",
+                    name=session.started_by_name,
+                )
+            ):
+                return True
         person = context.on_behalf_of
         return (
             person is not None

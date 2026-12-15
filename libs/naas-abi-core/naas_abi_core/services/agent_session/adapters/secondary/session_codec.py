@@ -74,6 +74,7 @@ def session_to_data(session: Session) -> dict[str, Any]:
         "direct": session.direct,
         # The account that started it for its owner (a work agent's), by id.
         "started_by": session.started_by,
+        "started_by_name": session.started_by_name,
         "environment_id": session.environment_id,
         "repository": session.repository,
         "branch": session.branch,
@@ -205,6 +206,7 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         direct=bool(data.get("direct")),
         # Absent in a session stored before it was recorded: its owner's.
         started_by=data.get("started_by"),
+        started_by_name=data.get("started_by_name"),
         # Absent in a session stored before sandboxes: none.
         environment_id=data.get("environment_id"),
         repository=data.get("repository"),

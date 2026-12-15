@@ -151,16 +151,6 @@ class Rig:
                 ),
             )
         self.accounts: dict[str, str] = {}
-        # The accounts that stand for work agents' (_agent), by id: only the
-        # work service makes a real one, which may not be given these rights. The
-        # choice reads a session's started_by through this check, as it reads
-        # IAM's name of a real one.
-        self.agent_ids: set[str] = set()
-        credentials = self.service.session_credentials
-        is_agent = credentials._agent_account
-        credentials._agent_account = lambda principal: (
-            principal.id in self.agent_ids or is_agent(principal)
-        )
         self.service.start_runner("engine-1")
 
     def account(self, name: str) -> str:
@@ -593,16 +583,15 @@ def test_a_resume_by_a_service_runs_a_login_session_on_the_key(rig):
 def _agent(rig: Rig, user: PrincipalRecord, form: str = "coordinator") -> CallContext:
     """A work agent's account acting for user: their project coordinator,
     or their Master. Only the work service makes such an account (with its own
-    policy, tested with the work service): here the call carries its name, on
-    an account that may run sessions and that the rig counts as a work agent's
-    (agent_ids: a session it starts records it in started_by)."""
+    policy, tested with the work service): here the call carries its name (as
+    its delegation does), on an account that may run sessions. A session it
+    starts records the account and that name (started_by, started_by_name)."""
     name = (
         coordinator_account_name("org-1", user.id, "project:3")
         if form == "coordinator"
         else master_account_name("org-1", user.id)
     )
     context = rig.for_service(f"agent-{form}", user)
-    rig.agent_ids.add(context.principal.id)
     return replace(context, principal=replace(context.principal, name=name))
 
 
@@ -688,6 +677,53 @@ def test_a_work_agents_session_resumed_by_its_owner_in_person_keeps_the_rule(rig
             why = _resume_refused(rig, session.id)
         assert AGENTS_LOGIN in why
         assert KEY_ENV not in rig.held(session.id)
+
+
+def _iam_elsewhere(monkeypatch: pytest.MonkeyPatch) -> None:
+    """IAM as a client in another process gives it: no record to name an id by
+    (no resolve_principal). A call's own name stays."""
+    from naas_abi_core.services.agent_session import AgentSessionService as module
+
+    monkeypatch.setattr(module, "principal_name", lambda principal, iam: principal.name)
+
+
+def test_with_iam_elsewhere_a_work_agents_session_keeps_the_rule(rig, monkeypatch):
+    """The start records the account's name, which its delegation carries: an
+    IAM that cannot name the id later (another process, an account deleted)
+    still gives the rule at a resume by its owner in person."""
+    _iam_elsewhere(monkeypatch)
+    login = rig.world.add(rig.world.alice)
+    session = rig.start(context=_agent(rig, rig.world.alice))
+    session = rig.wait(session.id, SessionState.IDLE)
+    assert session.credential == login.id
+    assert session.started_by_name == coordinator_account_name(
+        "org-1", rig.world.alice.id, "project:3"
+    )
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice):
+        why = _resume_refused(rig, session.id, credential=ORGANISATION)
+    assert AGENTS_LOGIN in why
+    assert KEY_ENV not in rig.held(session.id)
+
+
+def test_a_session_whose_account_was_not_named_at_its_start_fails_closed(
+    rig, monkeypatch
+):
+    """An account acting for a person that neither its call nor IAM names: its
+    session counts as a work agent's, so it runs on its person's own login, or
+    is refused (never the organisation's key)."""
+    _iam_elsewhere(monkeypatch)
+    unnamed = rig.for_service("agent-unnamed", rig.world.alice)
+    unnamed = replace(unnamed, principal=replace(unnamed.principal, name=None))
+    try:
+        session = rig.start(context=unnamed, credential=ORGANISATION)
+    except CredentialRefused as refused:
+        assert AGENTS_LOGIN in str(refused)
+        return
+    failed = rig.wait(session.id, SessionState.FAILED, SessionState.STOPPED)
+    assert failed.started_by is not None and failed.started_by_name is None
+    assert AGENTS_LOGIN in rig.errors(session.id)[-1]["message"]
+    assert KEY_ENV not in rig.held(session.id)
 
 
 # -- a removed or replaced token stops its agents ----------------------------------
