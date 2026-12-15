@@ -262,7 +262,8 @@ def _raise_for_error(error: common_pb2.CallError) -> None:
 
 
 # The deadline of a merge call: the Forgejo adapter waits up to 7.5 s while
-# Forgejo checks the pull request, then reads its trees to tell a conflict.
+# Forgejo checks the pull request, then reads its trees and blobs to tell a
+# conflict (at most 15 s, its ``CONFLICT_READ_BUDGET``).
 MERGE_TIMEOUT_SECONDS = 30.0
 
 

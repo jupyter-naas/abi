@@ -402,28 +402,53 @@ the port's contract (checked live on both versions):
   `merge` reads the pull request (`_still_refused`):
   - its head is not `head_sha` any more: `ProposalHeadChangedError` (Forgejo
     gives its 409 once its check ends);
-  - `mergeable` is true, or it has no `merge_base`, base `sha` or head `sha`:
+  - `mergeable` is true, or it has no base `sha` or head `sha`:
     `MergeBlockedError`;
-  - else it compares the trees of the merge base with the base's and with the
-    head's (`/git/trees`, as `get_diff`; at most `MAX_DIFF_FILES` paths a
-    side). A path that both sides changed, each to its own blob or mode (a
-    change on one side and a removal on the other included), is
-    `MergeConflictError` ("changed on both sides: …", five paths at most). No
-    such path, or a read that fails: `MergeBlockedError`.
+  - else it finds the merge base of the live base and head `sha`s from the
+    compare's commits, as `get_diff` does (`_merge_base`). It does not use the
+    pull request's `merge_base`: Forgejo writes it when its check runs, so it
+    can be from before the last push (a builder that merged the base and
+    solved the conflict). No merge base (the head is in the base, no shared
+    history, a cut commit list): `MergeBlockedError`;
+  - it compares the trees of the merge base with the base's and with the
+    head's (`/git/trees`; at most `MAX_DIFF_FILES` paths a side), and merges
+    each path that both sides changed, each to its own entry, as git does
+    (`_conflicting_paths`). The mode and the blob merge each by itself: one
+    side's change, or the same change on both sides, merges (so a mode change
+    against a content change merges). Two different modes, a change against a
+    removal, two different new files, or a submodule conflict. Two different
+    contents of one file: its three blobs are read (`/git/blobs`) and their
+    lines compared (`difflib`, merge base → base and merge base → head). It
+    conflicts when a changed range of one side overlaps or touches (git
+    conflicts on next lines too) a changed range of the other, unless the two
+    changes are the same. A binary blob, a blob over `MAX_DIFF_BLOB` or one
+    the forge does not give whole conflicts. At most
+    `MAX_CONFLICT_LINE_MERGES` (20) paths get their lines compared.
+  - A path that conflicts: `MergeConflictError` ("changed on both sides: …",
+    five paths at most). Else `MergeBlockedError`: its text ends with "(not
+    all paths compared)" when a side's tree was cut, a path was over the cap,
+    a blob read failed or the budget was spent, so a person knows why a
+    Retry may not help.
+  - A read that fails (a forge error, a `requests` error, a body that is not
+    JSON) or a spent budget before the paths: `MergeBlockedError`. The reads
+    have `CONFLICT_READ_BUDGET` (15 s) from their start: each request waits
+    no longer than what is left, and none starts after it.
 
-  A path that both sides changed and that git merges cleanly does not stay
-  refused: Forgejo's check finds the pull request mergeable, and it merges
-  during the waits (live on 9 and 11). Only a Forgejo that checks for longer
-  than all the waits can give a false conflict (the work service then sends
-  the task back to its builder, who rebases). A conflict's merge takes about 8 seconds (live:
-  7.5 s of waits, then the reads).
+  The lines are `difflib`'s, not git's: they can differ when lines repeat. A
+  path that git merges cleanly does not stay refused: Forgejo's check finds
+  the pull request mergeable, and it merges during the waits (live on 9 and
+  11). Only a Forgejo that checks for longer than all the waits reads the
+  paths; a false conflict then sends the task back to its builder, who
+  rebases. A conflict's merge takes about 8.3 seconds (live: 7.5 s of waits,
+  then the reads).
 - **The deadline of a merge over NATS.** `SourceControlSecondaryAdapterNATSClient`
   gives `merge` a deadline of `MERGE_TIMEOUT_SECONDS` (30 s), or the client's
   own `timeout_seconds` when it is longer; the other calls keep the client's
   (10 s by default). With 10 s, a merge that goes through at its last try or a
   conflict's reads can pass the deadline while the forge merged: the caller
   then gets no answer, and a retry finds the pull request merged. A Forgejo
-  adapter behind NATS needs a deadline above the waits (7.5 s) plus its reads.
+  adapter behind NATS needs a deadline above the waits (7.5 s) plus its reads
+  (at most `CONFLICT_READ_BUDGET`, 15 s).
 - **The delete of a missing branch** is a 500 with an empty message (Forgejo's
   log: `DeleteBranch: object does not exist`), not a 404. On a 500,
   `delete_branch` reads the branch (`GET /branches/{name}`): its 404 is

@@ -15,6 +15,7 @@ from naas_abi_core.services.source_control.adapters.primary.source_control__prim
     SourceControlPrimaryAdapterNATS,
 )
 from naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter import (
+    CONFLICT_READ_BUDGET,
     MERGE_CHECKING_WAITS,
 )
 from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
@@ -126,7 +127,7 @@ def test_merge_has_a_deadline_for_the_forge_waits(monkeypatch, default):
     assert client.merge(repo_id="alice/proj", number=1, head_sha="h").merged
     client.get_proposal(repo_id="alice/proj", number=1)
     deadline = max(default, MERGE_TIMEOUT_SECONDS)
-    assert MERGE_TIMEOUT_SECONDS > sum(MERGE_CHECKING_WAITS) + 10
+    assert MERGE_TIMEOUT_SECONDS > sum(MERGE_CHECKING_WAITS) + CONFLICT_READ_BUDGET
     assert seen[0][1:] == (deadline, int(deadline * 1000))
     assert seen[1][1:] == (None, int(default * 1000))
 

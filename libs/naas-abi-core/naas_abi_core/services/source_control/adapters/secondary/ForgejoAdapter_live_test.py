@@ -17,9 +17,9 @@ branches at the end.
 The merge conflict makes a target branch (``conflict-base/…``) and two
 branches from it: one changes a file's line that the target branch also
 changes (a conflict), the other a line of the same file far from it (git
-merges it). Each merge is sent at once, while Forgejo checks the new pull
-request: the other one merges after its wait, then the conflict is
-``MergeConflictError``. It closes the conflicting pull request and deletes the
+merges it). The reads that tell a conflict find none in the other one. Each
+merge is sent at once, while Forgejo checks the new pull request: the other
+one merges after its wait, then the conflict is ``MergeConflictError``. It closes the conflicting pull request and deletes the
 branches at the end.
 
 On Forgejo 9.0.3 and 11.0.16, with a token of a user who is not an
@@ -42,6 +42,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_CLOSED,
     PROPOSAL_MERGED,
     FileWrite,
+    MergeBlockedError,
     MergeConflictError,
     ValidationError,
 )
@@ -216,6 +217,13 @@ def test_live_merge_conflict() -> None:
             target_branch=base,
         )
         numbers.append(mergeable.number)
+        # The reads that tell a conflict (when Forgejo still checks after the
+        # waits) compare its lines: far apart, no conflict.
+        refused = MergeBlockedError("Please try again later", status=405)
+        told = adapter._still_refused(
+            repo, mergeable.number, mergeable.head_sha, refused
+        )
+        assert told is refused
         result = adapter.merge(
             repo_id=repo, number=mergeable.number, head_sha=mergeable.head_sha
         )

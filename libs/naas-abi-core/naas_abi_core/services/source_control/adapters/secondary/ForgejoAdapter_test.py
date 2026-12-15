@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import base64
 import re
 import sys
 from typing import Any
 
 import pytest
+import requests
 from naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter import (
+    MAX_DIFF_BLOB,
     MERGE_CHECKING_WAITS,
     ForgejoAdapter,
 )
@@ -695,6 +698,11 @@ def _forgejo_time() -> Any:
     return sys.modules[ForgejoAdapter.__module__].time
 
 
+def _forgejo_module() -> Any:
+    """The adapter's module, found as ``_forgejo_time`` finds it."""
+    return sys.modules[ForgejoAdapter.__module__]
+
+
 class SequencingSession:
     """Return queued FakeResponses for matching (method, url-substring) calls."""
 
@@ -1170,8 +1178,8 @@ def test_merge_waits_while_forgejo_checks_the_pull_request(monkeypatch) -> None:
     assert {c["json"]["head_commit_id"] for c in posts} == {"deadbeef"}
 
 
-def _blob(path: str, sha: str, mode: str = "100644") -> dict:
-    return {"path": path, "type": "blob", "sha": sha, "mode": mode}
+def _blob(path: str, sha: str, mode: str = "100644", size: int = 1) -> dict:
+    return {"path": path, "type": "blob", "sha": sha, "mode": mode, "size": size}
 
 
 def _folder(path: str, sha: str) -> dict:
@@ -1186,12 +1194,39 @@ def _tree_route(sha: str, *entries: dict) -> tuple[str, str, FakeResponse]:
     )
 
 
-def _still_checking(*trees: tuple[str, str, FakeResponse], **pull: Any) -> FakeSession:
+def _blob_route(sha: str, data: bytes) -> tuple[str, str, FakeResponse]:
+    content = base64.b64encode(data).decode()
+    return (
+        "GET",
+        f"/repos/alice/proj/git/blobs/{sha}",
+        FakeResponse(200, {"sha": sha, "content": content, "size": len(data)}),
+    )
+
+
+def _compare_route(merge_base: str) -> tuple[str, str, FakeResponse]:
+    # The head's one commit, on the merge base.
+    return (
+        "GET",
+        "/repos/alice/proj/compare/bs...hd",
+        FakeResponse(
+            200,
+            {
+                "total_commits": 1,
+                "commits": [{"sha": "hd", "parents": [{"sha": merge_base}]}],
+            },
+        ),
+    )
+
+
+def _still_checking(
+    *routes: tuple[str, str, FakeResponse], merge_base: str = "mb", **pull: Any
+) -> FakeSession:
     """A merge that Forgejo answers "Please try again later" every time; its
-    pull request (merge base ``mb``, base ``bs``, head ``hd``) and trees."""
+    pull request (base ``bs``, head ``hd``), the compare of the two (merge base
+    ``merge_base``) and ``routes`` (trees, blobs)."""
     fields = {
         "mergeable": False,
-        "merge_base": "mb",
+        "merge_base": merge_base,
         "base": {"ref": "main", "sha": "bs"},
         "head": {"ref": "feature", "sha": "hd"},
     }
@@ -1208,9 +1243,48 @@ def _still_checking(*trees: tuple[str, str, FakeResponse], **pull: Any) -> FakeS
                 "/repos/alice/proj/pulls/7",
                 FakeResponse(200, {**_PULL, **fields}),
             ),
-            *trees,
+            _compare_route(merge_base),
+            *routes,
         ]
     )
+
+
+_LINES = b"".join(b"line %d\n" % i for i in range(10))
+
+
+def _edit(data: bytes, line: int, text: bytes) -> bytes:
+    lines = data.splitlines(keepends=True)
+    lines[line] = text + b"\n"
+    return b"".join(lines)
+
+
+def _three_way(
+    old: bytes,
+    ours: bytes,
+    theirs: bytes,
+    modes: tuple[str, str, str] = ("100644",) * 3,
+) -> FakeSession:
+    """``doc.md`` in the merge base, the base and the head; each content has
+    its own blob (``c0``, ``c1``…), the same content the same blob."""
+    shas: dict[bytes, str] = {}
+    for data in (old, ours, theirs):
+        shas.setdefault(data, f"c{len(shas)}")
+    entries = [
+        _blob("doc.md", shas[data], mode, size=len(data))
+        for data, mode in zip((old, ours, theirs), modes)
+    ]
+    return _still_checking(
+        _tree_route("mb", entries[0]),
+        _tree_route("bs", entries[1]),
+        _tree_route("hd", entries[2]),
+        *(_blob_route(sha, data) for data, sha in shas.items()),
+    )
+
+
+def _merge_error(session: FakeSession) -> SourceControlError:
+    with pytest.raises(SourceControlError) as caught:
+        _adapter(session).merge(repo_id="alice/proj", number=7, head_sha="hd")
+    return caught.value
 
 
 def test_merge_stops_waiting_and_is_blocked(monkeypatch) -> None:
@@ -1221,10 +1295,11 @@ def test_merge_stops_waiting_and_is_blocked(monkeypatch) -> None:
         _tree_route("bs", _blob("a.txt", "a2"), _blob("b.txt", "b1")),
         _tree_route("hd", _blob("a.txt", "a1"), _blob("b.txt", "b2")),
     )
-    with pytest.raises(MergeBlockedError, match="try again later") as caught:
-        _adapter(session).merge(repo_id="alice/proj", number=7, head_sha="hd")
-    assert not isinstance(caught.value, MergeConflictError)
-    assert caught.value.status == 405
+    error = _merge_error(session)
+    assert type(error) is MergeBlockedError
+    assert "try again later" in str(error)
+    assert "not all paths" not in str(error)
+    assert error.status == 405
     assert waits == list(MERGE_CHECKING_WAITS)
     posts = [c for c in session.calls if c["method"] == "POST"]
     assert len(posts) == len(MERGE_CHECKING_WAITS) + 1
@@ -1232,100 +1307,344 @@ def test_merge_stops_waiting_and_is_blocked(monkeypatch) -> None:
 
 def test_merge_of_a_pull_request_that_conflicts_is_merge_conflict(monkeypatch) -> None:
     # Forgejo 9 and 11 answer a conflict as a check: 405 "Please try again
-    # later", mergeable false. A path that both sides changed, each in its
-    # own way, tells the conflict once the waits are over.
+    # later", mergeable false. The same line changed on both sides tells the
+    # conflict once the waits are over.
     waits = _no_sleep(monkeypatch)
+    app, lib = _LINES, b"lib\n"
     session = _still_checking(
         _tree_route("mb", _blob("README.md", "r1"), _folder("src", "s1")),
         _tree_route("bs", _blob("README.md", "r2"), _folder("src", "s2")),
         _tree_route("hd", _blob("README.md", "r1"), _folder("src", "s3")),
-        _tree_route("s1", _blob("app.py", "p1"), _blob("lib.py", "l1")),
-        _tree_route("s2", _blob("app.py", "p2"), _blob("lib.py", "l1")),
-        _tree_route("s3", _blob("app.py", "p3"), _blob("lib.py", "l2")),
+        _tree_route("s1", _blob("app.py", "p1", size=len(app)), _blob("lib.py", "l1")),
+        _tree_route(
+            "s2",
+            _blob("app.py", "p2", size=len(app) + 1),
+            _blob("lib.py", "l1"),
+        ),
+        _tree_route(
+            "s3",
+            _blob("app.py", "p3", size=len(app) + 1),
+            _blob("lib.py", "l2", size=len(lib)),
+        ),
+        _blob_route("p1", app),
+        _blob_route("p2", _edit(app, 4, b"base side")),
+        _blob_route("p3", _edit(app, 4, b"head side")),
     )
-    with pytest.raises(MergeConflictError, match="src/app.py") as caught:
-        _adapter(session).merge(repo_id="alice/proj", number=7, head_sha="hd")
-    assert caught.value.status == 405
-    assert "README.md" not in str(caught.value)
-    assert "lib.py" not in str(caught.value)
+    error = _merge_error(session)
+    assert type(error) is MergeConflictError
+    assert str(error) == "merge conflict: changed on both sides: src/app.py"
+    assert error.status == 405
     assert waits == list(MERGE_CHECKING_WAITS)
     posts = [c for c in session.calls if c["method"] == "POST"]
     assert len(posts) == len(MERGE_CHECKING_WAITS) + 1
 
 
-def test_merge_conflict_of_a_file_removed_on_one_side(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("ours", "theirs", "conflict"),
+    [
+        (_edit(_LINES, 1, b"base"), _edit(_LINES, 8, b"head"), False),
+        (_edit(_LINES, 4, b"base"), _edit(_LINES, 4, b"head"), True),
+        (_edit(_LINES, 4, b"base"), _edit(_LINES, 5, b"head"), True),
+        (_LINES + b"base end\n", _LINES + b"head end\n", True),
+        (
+            _edit(_LINES, 1, b"same"),
+            _edit(_edit(_LINES, 1, b"same"), 8, b"head"),
+            False,
+        ),
+    ],
+    ids=["far-lines", "same-line", "next-line", "both-append", "one-change-on-both"],
+)
+def test_merge_of_one_file_changed_on_both_sides_compares_lines(
+    monkeypatch, ours: bytes, theirs: bytes, conflict: bool
+) -> None:
+    # git merges two changes of one file that neither overlap nor touch.
+    _no_sleep(monkeypatch)
+    error = _merge_error(_three_way(_LINES, ours, theirs))
+    if conflict:
+        assert type(error) is MergeConflictError
+        assert "doc.md" in str(error)
+    else:
+        assert type(error) is MergeBlockedError
+        assert "not all paths" not in str(error)
+
+
+def test_merge_of_a_binary_file_changed_on_both_sides_is_a_conflict(
+    monkeypatch,
+) -> None:
+    _no_sleep(monkeypatch)
+    error = _merge_error(_three_way(b"\x00one", b"\x00two", b"\x00three"))
+    assert type(error) is MergeConflictError
+
+
+def test_merge_of_a_blob_too_large_to_compare_is_a_conflict(monkeypatch) -> None:
+    _no_sleep(monkeypatch)
+    big = MAX_DIFF_BLOB + 1
+    session = _still_checking(
+        _tree_route("mb", _blob("big.bin", "g0", size=big)),
+        _tree_route("bs", _blob("big.bin", "g1", size=big)),
+        _tree_route("hd", _blob("big.bin", "g2", size=big)),
+    )
+    assert type(_merge_error(session)) is MergeConflictError
+    assert session.find("GET", "/git/blobs/") is None
+
+
+def test_merge_of_a_mode_change_against_a_content_change_merges(monkeypatch) -> None:
+    # git merges the mode and the content of a path each by itself.
     _no_sleep(monkeypatch)
     session = _still_checking(
-        _tree_route("mb", _blob("a.txt", "a1")),
-        _tree_route("bs"),
-        _tree_route("hd", _blob("a.txt", "a2")),
+        _tree_route("mb", _blob("run.sh", "o1")),
+        _tree_route("bs", _blob("run.sh", "o1", mode="100755")),
+        _tree_route("hd", _blob("run.sh", "o2")),
     )
-    with pytest.raises(MergeConflictError, match="a.txt"):
-        _adapter(session).merge(repo_id="alice/proj", number=7)
+    assert type(_merge_error(session)) is MergeBlockedError
+    assert session.find("GET", "/git/blobs/") is None
+
+
+def test_merge_of_two_mode_changes_is_a_conflict(monkeypatch) -> None:
+    _no_sleep(monkeypatch)
+    session = _still_checking(
+        _tree_route("mb", _blob("run.sh", "o1", mode="100644")),
+        _tree_route("bs", _blob("run.sh", "o1", mode="100755")),
+        _tree_route("hd", _blob("run.sh", "o1", mode="120000")),
+    )
+    assert type(_merge_error(session)) is MergeConflictError
+
+
+@pytest.mark.parametrize(
+    ("trees", "conflict"),
+    [
+        (
+            (
+                _tree_route("mb", _blob("a.txt", "a1")),
+                _tree_route("bs"),
+                _tree_route("hd", _blob("a.txt", "a2")),
+            ),
+            True,
+        ),
+        (
+            (
+                _tree_route("mb"),
+                _tree_route("bs", _blob("a.txt", "a1")),
+                _tree_route("hd", _blob("a.txt", "a2")),
+            ),
+            True,
+        ),
+        (
+            (
+                _tree_route("mb", _blob("a.txt", "a1")),
+                _tree_route("bs"),
+                _tree_route("hd"),
+            ),
+            False,
+        ),
+    ],
+    ids=["change-against-removal", "two-new-files", "removed-on-both"],
+)
+def test_merge_of_a_file_added_or_removed_on_a_side(
+    monkeypatch, trees: tuple, conflict: bool
+) -> None:
+    _no_sleep(monkeypatch)
+    error = _merge_error(_still_checking(*trees))
+    assert type(error) is (MergeConflictError if conflict else MergeBlockedError)
+    if conflict:
+        assert "a.txt" in str(error)
 
 
 def test_merge_conflict_names_five_paths_at_most(monkeypatch) -> None:
     _no_sleep(monkeypatch)
     names = [f"f{i}.txt" for i in range(7)]
     session = _still_checking(
-        _tree_route("mb", *(_blob(n, "o") for n in names)),
-        _tree_route("bs", *(_blob(n, "x") for n in names)),
-        _tree_route("hd", *(_blob(n, "y") for n in names)),
+        _tree_route("mb", *(_blob(n, "o", mode="100644") for n in names)),
+        _tree_route("bs", *(_blob(n, "o", mode="100755") for n in names)),
+        _tree_route("hd", *(_blob(n, "o", mode="120000") for n in names)),
     )
-    with pytest.raises(MergeConflictError) as caught:
-        _adapter(session).merge(repo_id="alice/proj", number=7)
-    assert str(caught.value) == (
+    assert str(_merge_error(session)) == (
         "merge conflict: changed on both sides: "
         "f0.txt, f1.txt, f2.txt, f3.txt, f4.txt and 2 more"
     )
 
 
-@pytest.mark.parametrize(
-    "base_entry",
-    [_blob("a.txt", "a2"), _blob("a.txt", "a1", mode="100755")],
-    ids=["same-blob", "same-mode-change"],
-)
-def test_merge_of_one_change_made_on_both_sides_is_not_a_conflict(
-    monkeypatch, base_entry: dict
-) -> None:
-    # git merges a change made the same way on both sides.
+def test_merge_uses_the_live_merge_base_not_the_pull_requests(monkeypatch) -> None:
+    # The builder merged the base into its branch and solved the conflict;
+    # Forgejo still checks, and its pull request keeps the old merge base.
+    # From the live one (the base's head), only the head changed the file.
     _no_sleep(monkeypatch)
     session = _still_checking(
-        _tree_route("mb", _blob("a.txt", "a1")),
-        _tree_route("bs", base_entry),
-        _tree_route("hd", dict(base_entry)),
+        _tree_route("old", _blob("a.txt", "a0")),
+        _tree_route("bs", _blob("a.txt", "a1")),
+        _tree_route("hd", _blob("a.txt", "a2")),
+        merge_base="bs",
     )
-    with pytest.raises(MergeBlockedError) as caught:
-        _adapter(session).merge(repo_id="alice/proj", number=7)
-    assert not isinstance(caught.value, MergeConflictError)
+    session.routes[1][2]._payload["merge_base"] = "old"
+    error = _merge_error(session)
+    assert type(error) is MergeBlockedError
+    assert session.find("GET", "/git/trees/old?") is None
+    assert session.find("GET", "/compare/bs...hd") is not None
+
+
+def test_merge_with_more_paths_than_it_compares_says_so(monkeypatch) -> None:
+    _no_sleep(monkeypatch)
+    monkeypatch.setattr(_forgejo_module(), "MAX_CONFLICT_LINE_MERGES", 1)
+    ours, theirs = _edit(_LINES, 1, b"base"), _edit(_LINES, 8, b"head")
+    entry = {"mode": "100644", "type": "blob"}
+    session = _still_checking(
+        _tree_route(
+            "mb",
+            {**entry, "path": "a.md", "sha": "o", "size": len(_LINES)},
+            {**entry, "path": "b.md", "sha": "o", "size": len(_LINES)},
+        ),
+        _tree_route(
+            "bs",
+            {**entry, "path": "a.md", "sha": "x", "size": len(ours)},
+            {**entry, "path": "b.md", "sha": "x", "size": len(ours)},
+        ),
+        _tree_route(
+            "hd",
+            {**entry, "path": "a.md", "sha": "y", "size": len(theirs)},
+            {**entry, "path": "b.md", "sha": "y", "size": len(theirs)},
+        ),
+        _blob_route("o", _LINES),
+        _blob_route("x", ours),
+        _blob_route("y", theirs),
+    )
+    error = _merge_error(session)
+    assert type(error) is MergeBlockedError
+    assert str(error).endswith("(not all paths compared)")
+    assert error.status == 405
 
 
 @pytest.mark.parametrize(
     "pull",
-    [{"mergeable": True}, {"merge_base": ""}, {"base": {"ref": "main"}}],
-    ids=["mergeable", "no-merge-base", "no-base-sha"],
+    [{"mergeable": True}, {"base": {"ref": "main"}}, {"head": {"ref": "feature"}}],
+    ids=["mergeable", "no-base-sha", "no-head-sha"],
 )
 def test_merge_still_refused_without_a_conflict_to_tell_is_blocked(
     monkeypatch, pull: dict
 ) -> None:
     _no_sleep(monkeypatch)
     session = _still_checking(**pull)
-    with pytest.raises(MergeBlockedError, match="try again later") as caught:
+    with pytest.raises(MergeBlockedError) as caught:
         _adapter(session).merge(repo_id="alice/proj", number=7)
-    assert not isinstance(caught.value, MergeConflictError)
+    error = caught.value
+    assert type(error) is MergeBlockedError
+    assert "try again later" in str(error)
+    assert session.find("GET", "/compare/") is None
+
+
+def test_merge_without_a_merge_base_is_blocked(monkeypatch) -> None:
+    # The compare lists no commit of the head that the base lacks.
+    _no_sleep(monkeypatch)
+    session = _still_checking()
+    session.routes[2] = (
+        "GET",
+        "/repos/alice/proj/compare/bs...hd",
+        FakeResponse(200, {"total_commits": 0, "commits": []}),
+    )
+    assert type(_merge_error(session)) is MergeBlockedError
     assert session.find("GET", "/git/trees/") is None
 
 
+class _FailingReads(FakeSession):
+    """A FakeSession whose GETs of a path raise ``error``."""
+
+    def __init__(self, session: FakeSession, path: str, error: Exception) -> None:
+        super().__init__(session.routes)
+        self.path, self.error = path, error
+
+    def request(self, method, url, headers=None, json=None, timeout=None):
+        if method == "GET" and self.path in url:
+            self.calls.append({"method": method, "url": url})
+            raise self.error
+        return super().request(method, url, headers, json, timeout)
+
+
+class _NotJson(FakeResponse):
+    def json(self) -> Any:
+        raise ValueError("Expecting value")
+
+
+@pytest.mark.parametrize(
+    ("path", "error"),
+    [
+        ("/git/trees/", requests.exceptions.ConnectionError("connection refused")),
+        ("/git/trees/", requests.exceptions.ReadTimeout("read timed out")),
+        ("/compare/", TypeError("bad")),
+        ("/repos/alice/proj/pulls/7", ValueError("Expecting value")),
+    ],
+    ids=["connection", "timeout", "type", "not-json"],
+)
 def test_merge_still_refused_when_the_conflict_read_fails_is_blocked(
+    monkeypatch, path: str, error: Exception
+) -> None:
+    _no_sleep(monkeypatch)
+    session = _FailingReads(_still_checking(), path, error)
+    error_raised = _merge_error(session)
+    assert type(error_raised) is MergeBlockedError
+    assert "try again later" in str(error_raised)
+    assert session.find("GET", path) is not None
+
+
+def test_merge_still_refused_when_a_body_is_not_json_is_blocked(monkeypatch) -> None:
+    _no_sleep(monkeypatch)
+    session = _still_checking()
+    session.routes[2] = ("GET", "/compare/", _NotJson(200, {}))
+    assert type(_merge_error(session)) is MergeBlockedError
+
+
+def test_merge_still_refused_when_a_line_read_fails_says_not_all_compared(
     monkeypatch,
 ) -> None:
     _no_sleep(monkeypatch)
-    # No tree route: the reads give 404.
-    session = _still_checking()
-    with pytest.raises(MergeBlockedError, match="try again later") as caught:
-        _adapter(session).merge(repo_id="alice/proj", number=7)
-    assert not isinstance(caught.value, MergeConflictError)
-    assert session.find("GET", "/git/trees/mb?") is not None
+    ours, theirs = _edit(_LINES, 1, b"base"), _edit(_LINES, 8, b"head")
+    session = _FailingReads(
+        _three_way(_LINES, ours, theirs),
+        "/git/blobs/",
+        requests.exceptions.ConnectionError("connection refused"),
+    )
+    error = _merge_error(session)
+    assert type(error) is MergeBlockedError
+    assert str(error).endswith("(not all paths compared)")
+
+
+class _Timeouts(FakeSession):
+    """A FakeSession that records each request's timeout."""
+
+    def __init__(self, session: FakeSession) -> None:
+        super().__init__(session.routes)
+        self.timeouts: list[tuple[str, str, float | None]] = []
+
+    def request(self, method, url, headers=None, json=None, timeout=None):
+        self.timeouts.append((method, url, timeout))
+        return super().request(method, url, headers, json, timeout)
+
+
+def test_the_conflict_reads_keep_to_their_budget(monkeypatch) -> None:
+    _no_sleep(monkeypatch)
+    module = _forgejo_module()
+    session = _Timeouts(
+        _three_way(_LINES, _edit(_LINES, 4, b"x"), _edit(_LINES, 4, b"y"))
+    )
+    assert type(_merge_error(session)) is MergeConflictError
+    posts = [t for m, _u, t in session.timeouts if m == "POST"]
+    reads = [t for m, _u, t in session.timeouts if m == "GET"]
+    assert set(posts) == {30}
+    assert reads and all(
+        t is not None and 0 < t <= module.CONFLICT_READ_BUDGET for t in reads
+    )
+    # The budget is the reads' only: a later call waits as long as before.
+    _adapter(session).get_proposal(repo_id="alice/proj", number=7)
+    assert session.timeouts[-1][2] == 30
+
+    # A spent budget: the reads stop, and the refusal stays.
+    monkeypatch.setattr(module, "CONFLICT_READ_BUDGET", 0.0)
+    session = _Timeouts(
+        _three_way(_LINES, _edit(_LINES, 4, b"x"), _edit(_LINES, 4, b"y"))
+    )
+    error = _merge_error(session)
+    assert type(error) is MergeBlockedError
+    assert [m for m, _u, _t in session.timeouts] == ["POST"] * (
+        len(MERGE_CHECKING_WAITS) + 1
+    )
 
 
 def test_merge_still_refused_on_a_moved_head_is_head_changed(monkeypatch) -> None:
@@ -1333,9 +1652,8 @@ def test_merge_still_refused_on_a_moved_head_is_head_changed(monkeypatch) -> Non
     # finds it conflicts). The pinned merge can never go through.
     _no_sleep(monkeypatch)
     session = _still_checking(head={"ref": "feature", "sha": "pushed"})
-    with pytest.raises(ProposalHeadChangedError):
-        _adapter(session).merge(repo_id="alice/proj", number=7, head_sha="hd")
-    assert session.find("GET", "/git/trees/") is None
+    assert type(_merge_error(session)) is ProposalHeadChangedError
+    assert session.find("GET", "/compare/") is None
 
 
 def test_merge_conflict_and_head_changed_are_not_tried_again(monkeypatch) -> None:

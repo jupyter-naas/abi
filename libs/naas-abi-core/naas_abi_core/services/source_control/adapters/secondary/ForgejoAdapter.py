@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import difflib
 import posixpath
 import re
@@ -93,11 +94,17 @@ BINARY_PROBE = 8000
 # waits and sends it again, after each of these waits (seconds). Forgejo 9 and
 # 11 give the same answer for a pull request that conflicts, and no field of
 # the pull request tells the two apart: after the last wait, ``merge`` reads
-# the pull request and its trees to tell a conflict (``_still_refused``).
+# the pull request, its trees and its blobs to tell a conflict
+# (``_still_refused``).
 MERGE_CHECKING_WAITS = (0.5, 1.0, 2.0, 4.0)
 _MERGE_CHECKING = "try again later"
 # A merge conflict's message names at most this many of its paths.
 _CONFLICT_PATHS_SHOWN = 5
+# The reads that tell a conflict (``_still_refused``) stop after this many
+# seconds, and compare the lines of at most this many paths: the merge call
+# stays well below the NATS client's merge deadline (``MERGE_TIMEOUT_SECONDS``).
+CONFLICT_READ_BUDGET = 15.0
+MAX_CONFLICT_LINE_MERGES = 20
 _UPSERT_RETRY_MARKERS = (
     "pushrejected",
     "cannot lock ref",
@@ -106,6 +113,24 @@ _UPSERT_RETRY_MARKERS = (
     "invalid sha",
     "already exists",
 )
+
+# The end (``time.monotonic()``) of the current thread's read budget, if any:
+# ``_request`` refuses to start a request after it, and waits no longer.
+_read_budget = threading.local()
+
+
+class _ReadBudgetSpent(Exception):
+    """The read budget of the current thread is spent."""
+
+
+@contextlib.contextmanager
+def _read_deadline(seconds: float):
+    _read_budget.deadline = time.monotonic() + seconds
+    try:
+        yield
+    finally:
+        _read_budget.deadline = None
+
 
 _branch_write_locks: dict[str, threading.Lock] = {}
 _branch_write_locks_guard = threading.Lock()
@@ -212,8 +237,15 @@ class ForgejoAdapter(ISourceControlAdapter):
         }
         if extra_headers:
             headers.update(extra_headers)
+        timeout: float = self._timeout
+        deadline = getattr(_read_budget, "deadline", None)
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise _ReadBudgetSpent()
+            timeout = min(timeout, left)
         response = self._session.request(
-            method, url, headers=headers, json=json, timeout=self._timeout
+            method, url, headers=headers, json=json, timeout=timeout
         )
         status = getattr(response, "status_code", 0)
         if status >= 400:
@@ -1333,59 +1365,140 @@ class ForgejoAdapter(ISourceControlAdapter):
 
         Forgejo 9 and 11 give the same 405 for both, and the pull request
         tells only ``mergeable: false`` (``conflicted_files`` is null). So it
-        reads the pull request, then compares the trees of its merge base with
-        the base's and with the head's, as ``get_diff`` does. A path that both
-        sides changed, each in its own way, is ``MergeConflictError``. When git
-        merges such a path cleanly, Forgejo's check finds the pull request
-        mergeable, and the merge goes through during the waits (live: in 0.7
-        to 2.5 s). So only a check that takes more than all the waits can make
-        a false conflict. No such path, a pull request that is mergeable, or a
-        read that fails: the refusal stays ``MergeBlockedError``. A head that
-        is not ``head_sha`` any more is ``ProposalHeadChangedError``, as
-        Forgejo says once its check ends.
+        reads the pull request: a head that is not ``head_sha`` any more is
+        ``ProposalHeadChangedError``, as Forgejo says once its check ends. Else
+        it finds the merge base of the live base and head (as ``get_diff``:
+        the pull request's ``merge_base`` is from Forgejo's last check, which
+        may be before the last push), and tells each path that both sides
+        changed as git's merge would (``_conflicting_paths``). A path that
+        conflicts is ``MergeConflictError``. Anything else stays
+        ``MergeBlockedError``: no conflict found, a pull request that is
+        mergeable, a read that fails, or ``CONFLICT_READ_BUDGET`` spent (the
+        text then says "not all paths compared" when some were not).
         """
-        try:
-            pull = self._request("GET", self._repo(repo_id, f"/pulls/{int(number)}"))
-            if not isinstance(pull, dict):
+        with _read_deadline(CONFLICT_READ_BUDGET):
+            try:
+                pull = self._request(
+                    "GET", self._repo(repo_id, f"/pulls/{int(number)}")
+                )
+                if not isinstance(pull, dict):
+                    return refused
+                head = str((pull.get("head") or {}).get("sha") or "")
+                if head_sha is not None and head and head != head_sha:
+                    return ProposalHeadChangedError("head out of date", status=409)
+                base = str((pull.get("base") or {}).get("sha") or "")
+                if pull.get("mergeable") or not (head and base):
+                    return refused
+                start = self._merge_base(repo_id, base, head)
+                if start is None:
+                    return refused
+                paths, complete = self._conflicting_paths(repo_id, start, base, head)
+            # A failed read is the refusal: ``requests``' errors are OSError,
+            # a body that is not JSON a ValueError.
+            except (
+                SourceControlError,
+                OSError,
+                ValueError,
+                TypeError,
+                _ReadBudgetSpent,
+            ):
                 return refused
-            head = str((pull.get("head") or {}).get("sha") or "")
-            if head_sha is not None and head and head != head_sha:
-                return ProposalHeadChangedError("head out of date", status=409)
-            base = str((pull.get("base") or {}).get("sha") or "")
-            start = str(pull.get("merge_base") or "")
-            if pull.get("mergeable") or not (head and base and start):
-                return refused
-            paths = self._changed_on_both_sides(repo_id, start, base, head)
-        except SourceControlError:
-            return refused
-        if not paths:
-            return refused
-        shown = ", ".join(paths[:_CONFLICT_PATHS_SHOWN])
-        more = len(paths) - _CONFLICT_PATHS_SHOWN
-        if more > 0:
-            shown += f" and {more} more"
-        return MergeConflictError(
-            f"merge conflict: changed on both sides: {shown}", status=refused.status
-        )
+        if paths:
+            shown = ", ".join(paths[:_CONFLICT_PATHS_SHOWN])
+            more = len(paths) - _CONFLICT_PATHS_SHOWN
+            if more > 0:
+                shown += f" and {more} more"
+            return MergeConflictError(
+                f"merge conflict: changed on both sides: {shown}",
+                status=refused.status,
+            )
+        if not complete:
+            return MergeBlockedError(
+                f"{refused} (not all paths compared)", status=refused.status
+            )
+        return refused
 
-    def _changed_on_both_sides(
+    def _merge_base(self, repo_id: str, base: str, head: str) -> str | None:
+        """The merge base of two commits, from the compare's commits (as
+        ``get_diff``). None: the head is in the base, they share no history,
+        or the compare does not list all the head's commits."""
+        compare = self._compare(repo_id, base, head)
+        commits = [c for c in compare.get("commits") or [] if isinstance(c, dict)]
+        if not commits or int(compare.get("total_commits") or 0) > len(commits):
+            return None
+        return self._diff_ends(repo_id, commits)[1]
+
+    def _conflicting_paths(
         self, repo_id: str, start: str, base: str, head: str
-    ) -> list[str]:
-        """The paths that ``base`` and ``head`` both changed since ``start``,
-        each to its own entry (a change made the same way on both sides
-        merges). At most ``MAX_DIFF_FILES`` paths on each side are read."""
+    ) -> tuple[list[str], bool]:
+        """The paths that git's merge of ``head`` into ``base`` (merge base
+        ``start``) stops on, and whether all the paths were compared.
+
+        It compares the trees (at most ``MAX_DIFF_FILES`` paths a side) and
+        takes each path that both sides changed, each to its own entry. Its
+        mode and its blob merge as in git: one side's change, or the same
+        change on both sides, merges. Two different modes, a change against a
+        removal, or two different new files conflict. Two different contents
+        of a text file: ``_lines_conflict`` (at most
+        ``MAX_CONFLICT_LINE_MERGES`` paths; a read that fails or a spent
+        budget leaves the path not compared)."""
         on_base: list[tuple[str, dict | None, dict | None]] = []
         on_head: list[tuple[str, dict | None, dict | None]] = []
-        self._tree_changes(repo_id, start, base, "", on_base)
-        self._tree_changes(repo_id, start, head, "", on_head)
-        base_entries = {path: new for path, _old, new in on_base}
-        return sorted(
-            {
-                path
-                for path, _old, new in on_head
-                if path in base_entries and not _same_entry(base_entries[path], new)
-            }
+        cut = self._tree_changes(repo_id, start, base, "", on_base)
+        cut = self._tree_changes(repo_id, start, head, "", on_head) or cut
+        ours = {path: (old, new) for path, old, new in on_base}
+        theirs = {path: (old, new) for path, old, new in on_head}
+        both = sorted(
+            path
+            for path in theirs
+            if path in ours and not _same_entry(ours[path][1], theirs[path][1])
         )
+        conflicts: list[str] = []
+        blobs: dict[str, bytes] = {}
+        merges = 0
+        for path in both:
+            old, mine = ours[path]
+            other = theirs[path][1]
+            verdict = _entry_conflict(old, mine, other)
+            # None comes only with the three entries.
+            if verdict is None and old and mine and other:
+                if merges >= MAX_CONFLICT_LINE_MERGES:
+                    cut = True
+                    continue
+                merges += 1
+                try:
+                    verdict = self._lines_conflict(repo_id, (old, mine, other), blobs)
+                except _ReadBudgetSpent:
+                    cut = True
+                    break
+                except (SourceControlError, OSError, ValueError, TypeError):
+                    cut = True
+                    continue
+            if verdict:
+                conflicts.append(path)
+        return conflicts, not cut
+
+    def _lines_conflict(
+        self,
+        repo_id: str,
+        entries: tuple[dict, dict, dict],
+        blobs: dict[str, bytes],
+    ) -> bool:
+        """Whether git's merge of two changes of one file conflicts: the
+        merge base's, the base's and the head's blobs (``entries``). A blob
+        over ``MAX_DIFF_BLOB``, one that the forge does not give whole, or a
+        binary one conflicts (git merges no binary file). Else its lines
+        (``_changes_touch``)."""
+        if any(int(entry.get("size") or 0) > MAX_DIFF_BLOB for entry in entries):
+            return True
+        datas: list[bytes] = []
+        for entry in entries:
+            data = self._blob(repo_id, entry, blobs)
+            if data is None or b"\0" in data[:BINARY_PROBE]:
+                return True
+            datas.append(data)
+        old, ours, theirs = (_text_lines(data) for data in datas)
+        return _changes_touch(old, ours, theirs)
 
     def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
         return self.mint_revocable_git_token(
@@ -1647,6 +1760,57 @@ def _split_unified_diff(text: str) -> dict[str, str]:
         patches[m.group(1).strip()] = patch
         patches[m.group(2).strip()] = patch
     return patches
+
+
+def _entry_conflict(
+    old: dict | None, ours: dict | None, theirs: dict | None
+) -> bool | None:
+    """git's merge of one path's tree entries that both sides changed, each to
+    its own entry: True, a conflict; False, it merges; None, the contents of
+    both sides must merge line by line."""
+    if old is None or ours is None or theirs is None:
+        return True  # a change against a removal, or two new files
+    if any(entry.get("type") != "blob" for entry in (old, ours, theirs)):
+        return True  # a submodule, or a file against a folder
+    o, a, b = (entry.get("mode") for entry in (old, ours, theirs))
+    if a != o and b != o and a != b:
+        return True
+    o, a, b = (entry.get("sha") for entry in (old, ours, theirs))
+    if a == o or b == o or a == b:
+        return False
+    return None
+
+
+def _changed_ranges(
+    old: list[str], new: list[str]
+) -> list[tuple[int, int, tuple[str, ...]]]:
+    """Each change from ``old`` to ``new``: its range of ``old``'s lines
+    (``start``, ``stop``; an empty range for lines added) and its new lines."""
+    return [
+        (i1, i2, tuple(new[j1:j2]))
+        for tag, i1, i2, j1, j2 in _line_opcodes(old, new)
+        if tag != "equal"
+    ]
+
+
+def _changes_touch(old: list[str], ours: list[str], theirs: list[str]) -> bool:
+    """Whether a change of ``ours`` and a change of ``theirs`` (both from
+    ``old``) overlap or touch: git's merge then conflicts. The same change on
+    both sides merges. The changes are ``difflib``'s, not git's: they can
+    differ when lines repeat."""
+    mine, other = _changed_ranges(old, ours), _changed_ranges(old, theirs)
+    i = j = 0
+    while i < len(mine) and j < len(other):
+        a, b = mine[i], other[j]
+        if a == b:
+            i, j = i + 1, j + 1
+        elif a[1] < b[0]:
+            i += 1
+        elif b[1] < a[0]:
+            j += 1
+        else:
+            return True
+    return False
 
 
 def _same_entry(a: dict | None, b: dict | None) -> bool:
