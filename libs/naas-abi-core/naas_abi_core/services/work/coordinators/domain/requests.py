@@ -376,6 +376,16 @@ class Requests:
         person doesn't hold. Without `approvers`, its person alone."""
         if self._approvers is None:
             return Approvers(request.person)
+        return await approvers_of(
+            self._approvers,
+            request.person,
+            await self.project_of(request),
+            request.step_names,
+        )
+
+    async def project_of(self, request: CoordinatorRequest) -> int | None:
+        """The project a request is on: its task's, else its project coordinator's; None for one of a workspace or
+        organisation coordinator on no task (the organisation's approvers answer it)."""
         project_id: int | None = (
             request.key.project_id if request.key.kind is Kind.PROJECT else None
         )
@@ -383,9 +393,7 @@ class Requests:
             task = await self._tasks.task(request.task_id)
             if task is not None:
                 project_id = task.project_id
-        return await approvers_of(
-            self._approvers, request.person, project_id, request.step_names
-        )
+        return project_id
 
     async def _settleable(
         self, person: str, project_id: int | None, steps: tuple[str, ...]

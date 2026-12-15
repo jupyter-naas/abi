@@ -1,4 +1,5 @@
-"""Work facade: the projects, tasks, workflows and schedules of a workspace's boards.
+"""Work facade: the projects, tasks, workflows and schedules of a workspace's boards,
+and each person's coordinators and Master.
 
 The serving engine holds the work; every call goes to it over NATS, as the
 caller (the module, or the user it acts for). The service finds the workspace
@@ -16,6 +17,13 @@ nothing, it is sent again for up to ``unavailable_seconds`` first) and
 
 A file's bytes (at most 25 MB), a task's or a schedule's, travel on the transfer
 stream ``abi.svc.work.v1.transfer``, never in one message.
+
+A coordinator, a thread, a request and a Master are the caller's own (the user
+the call acts for): a coordinator is named by its place alone
+(``project:3``, ``workspace:<id>``, ``organisation:<id>``), never by its
+person; another person's is ``NotFound``. An organisation's requests, Masters
+and Settings › Coordinators are named by a workspace of it. A request is
+settled by its person, or by a request approver it names.
 """
 
 from __future__ import annotations
@@ -40,6 +48,16 @@ from naas_abi_sdk.services.errors import (
 )
 from naas_abi_sdk.services.models import (
     BoardWorkflow,
+    Coordinator,
+    CoordinatorLog,
+    CoordinatorLogEntry,
+    CoordinatorProposal,
+    CoordinatorRecipe,
+    CoordinatorRequestEntry,
+    CoordinatorSettings,
+    CoordinatorThread,
+    MasterRequestEntry,
+    MasterState,
     Project,
     Schedule,
     ScheduleChoice,
@@ -785,3 +803,227 @@ class WorkService:
         metadata = pb.ReadScheduleFile(schedule_id=schedule_id, file_id=file_id)
         file, data = await self._download(READ_SCHEDULE_FILE, metadata, pb.ScheduleFile)
         return ScheduleFileContent(file=file, data=data)
+
+    # Coordinators (each the caller's own)
+
+    async def list_coordinators(self, workspace_id: str) -> builtins.list[Coordinator]:
+        """The caller's coordinators seen from the workspace: their organisation's,
+        the workspace's, then each of its projects', on or off."""
+        response = await self._call("list_coordinators", {"workspace_id": workspace_id})
+        return [decode(c) for c in response.coordinators]
+
+    async def get_coordinator(self, coordinator: str) -> Coordinator:
+        response = await self._call("get_coordinator", {"coordinator": coordinator})
+        return decode(response.coordinator)
+
+    async def configure_coordinator(
+        self,
+        coordinator: str,
+        enabled: bool,
+        recipe: CoordinatorRecipe | dict[str, Any] | None = None,
+    ) -> Coordinator:
+        """Switch the caller's coordinator on (their consent that it acts for
+        them, given in their own call only) or off, and set its recipe (None:
+        the default of its kind)."""
+        response = await self._call(
+            "configure_coordinator",
+            {"coordinator": coordinator, "enabled": enabled, "recipe": recipe},
+        )
+        return decode(response.coordinator)
+
+    async def read_coordinator_log(
+        self,
+        coordinator: str,
+        thread_id: int | None = None,
+        before: int | None = None,
+        limit: int = 50,
+    ) -> CoordinatorLog:
+        """A page of its chat (of one of its threads with ``thread_id``),
+        oldest first, before the entry ``before``; and the read mark."""
+        response = await self._call(
+            "read_coordinator_log",
+            {
+                "coordinator": coordinator,
+                "thread_id": thread_id,
+                "before": before,
+                "limit": limit,
+            },
+        )
+        return decode(response.log)
+
+    async def mark_coordinator_read(
+        self, coordinator: str, up_to: int, thread_id: int | None = None
+    ) -> CoordinatorLog:
+        response = await self._call(
+            "mark_coordinator_read",
+            {"coordinator": coordinator, "up_to": up_to, "thread_id": thread_id},
+        )
+        return decode(response.log)
+
+    async def talk_to_coordinator(
+        self, coordinator: str, text: str, thread_id: int | None = None
+    ) -> CoordinatorLogEntry:
+        response = await self._call(
+            "talk_to_coordinator",
+            {"coordinator": coordinator, "text": text, "thread_id": thread_id},
+        )
+        return decode(response.entry)
+
+    async def wake_coordinator(self, coordinator: str) -> Coordinator:
+        response = await self._call("wake_coordinator", {"coordinator": coordinator})
+        return decode(response.coordinator)
+
+    async def list_coordinator_threads(
+        self, coordinator: str
+    ) -> builtins.list[CoordinatorThread]:
+        response = await self._call(
+            "list_coordinator_threads", {"coordinator": coordinator}
+        )
+        return [decode(t) for t in response.threads]
+
+    async def open_coordinator_thread(
+        self,
+        coordinator: str,
+        title: str,
+        text: str,
+        project_ids: builtins.list[int] | None = None,
+        task_ids: builtins.list[int] | None = None,
+    ) -> CoordinatorThread:
+        response = await self._call(
+            "open_coordinator_thread",
+            {
+                "coordinator": coordinator,
+                "title": title,
+                "text": text,
+                "project_ids": project_ids or [],
+                "task_ids": task_ids or [],
+            },
+        )
+        return decode(response.thread)
+
+    async def close_coordinator_thread(
+        self, coordinator: str, thread_id: int
+    ) -> CoordinatorThread:
+        response = await self._call(
+            "close_coordinator_thread",
+            {"coordinator": coordinator, "thread_id": thread_id},
+        )
+        return decode(response.thread)
+
+    async def list_coordinator_proposals(
+        self, coordinator: str
+    ) -> builtins.list[CoordinatorProposal]:
+        response = await self._call(
+            "list_coordinator_proposals", {"coordinator": coordinator}
+        )
+        return [decode(p) for p in response.proposals]
+
+    # Requests
+
+    async def list_coordinator_requests(
+        self, workspace_id: str
+    ) -> builtins.list[CoordinatorRequestEntry]:
+        """The open requests the caller settles in the workspace's organisation:
+        their own coordinators', and those that name them as an approver."""
+        response = await self._call(
+            "list_coordinator_requests", {"workspace_id": workspace_id}
+        )
+        return [decode(r) for r in response.requests]
+
+    async def approve_coordinator_request(
+        self, workspace_id: str, request_id: int
+    ) -> CoordinatorRequestEntry:
+        response = await self._call(
+            "approve_coordinator_request",
+            {"workspace_id": workspace_id, "request_id": request_id},
+        )
+        return decode(response.request)
+
+    async def decline_coordinator_request(
+        self, workspace_id: str, request_id: int, reason: str | None = None
+    ) -> CoordinatorRequestEntry:
+        response = await self._call(
+            "decline_coordinator_request",
+            {"workspace_id": workspace_id, "request_id": request_id, "reason": reason},
+        )
+        return decode(response.request)
+
+    # The caller's Master
+
+    async def get_master(self, workspace_id: str) -> MasterState:
+        response = await self._call("get_master", {"workspace_id": workspace_id})
+        return decode(response.master)
+
+    async def start_master(self, workspace_id: str) -> MasterState:
+        response = await self._call("start_master", {"workspace_id": workspace_id})
+        return decode(response.master)
+
+    async def new_master(self, workspace_id: str) -> MasterState:
+        response = await self._call("new_master", {"workspace_id": workspace_id})
+        return decode(response.master)
+
+    async def stop_master(self, workspace_id: str) -> MasterState:
+        response = await self._call("stop_master", {"workspace_id": workspace_id})
+        return decode(response.master)
+
+    async def list_master_requests(
+        self, workspace_id: str
+    ) -> builtins.list[MasterRequestEntry]:
+        """The caller's Masters' latest write requests, and the pending ones
+        that name them as an approver."""
+        response = await self._call(
+            "list_master_requests", {"workspace_id": workspace_id}
+        )
+        return [decode(r) for r in response.requests]
+
+    async def approve_master_request(
+        self, workspace_id: str, request_id: int, comment: str | None = None
+    ) -> MasterRequestEntry:
+        response = await self._call(
+            "approve_master_request",
+            {
+                "workspace_id": workspace_id,
+                "request_id": request_id,
+                "comment": comment,
+            },
+        )
+        return decode(response.request)
+
+    async def deny_master_request(
+        self, workspace_id: str, request_id: int, comment: str | None = None
+    ) -> MasterRequestEntry:
+        response = await self._call(
+            "deny_master_request",
+            {
+                "workspace_id": workspace_id,
+                "request_id": request_id,
+                "comment": comment,
+            },
+        )
+        return decode(response.request)
+
+    async def read_master_output(self, workspace_id: str, request_id: int) -> str:
+        response = await self._call(
+            "read_master_output",
+            {"workspace_id": workspace_id, "request_id": request_id},
+        )
+        return response.output
+
+    # Settings › Coordinators of the organisation
+
+    async def get_coordinator_settings(self, workspace_id: str) -> CoordinatorSettings:
+        response = await self._call(
+            "get_coordinator_settings", {"workspace_id": workspace_id}
+        )
+        return decode(response.settings)
+
+    async def update_coordinator_settings(
+        self, workspace_id: str, settings: CoordinatorSettings | dict[str, Any]
+    ) -> CoordinatorSettings:
+        """``settings.version``: the version they were read at
+        (``WorkConflict`` when they changed since)."""
+        response = await self._call(
+            "update_coordinator_settings",
+            {"workspace_id": workspace_id, "settings": settings},
+        )
+        return decode(response.settings)

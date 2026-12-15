@@ -16,8 +16,11 @@ subjects with the upload's ``write``, ``GetTask`` without it. A run's events tra
 operations of ``WorkPorts.WorkSchedules``; ``UpdateSchedule`` covers a hand over and a run now (its task is the
 schedule owner's, not the caller's). A schedule's file bytes travel on the transfer stream too (operations
 ``add_schedule_file`` and ``read_schedule_file``): ``UpdateSchedule`` names its subjects with the upload's ``write``,
-``GetSchedule`` without it. The coordinators, landing and import subjects are named now; their operations come
-with the tasks that serve them.
+``GetSchedule`` without it. The coordinators' and Masters' subjects name the operations of
+``WorkPorts.WorkCoordinators``: ``GetCoordinator`` its reads (the lists of requests too, whose items the service
+keeps to the caller's own and to those that name the caller as an approver), ``TalkToCoordinator`` a message, a read
+mark, a wake, a thread opened or closed, and a Master's Start, New and Stop. The landing and import subjects are
+named now; their operations come with the tasks that serve them.
 
 A coordinator is personal, as an agent session is: ``coordinator/<person>/<key>``, placed in its project, its
 workspace or its organisation; a person's Master is ``master/<person>``, placed in its organisation. The person of the
@@ -91,7 +94,8 @@ CATALOG = ActionCatalog(
     service=SERVICE,
     # 2: a coordinator is personal (``coordinator/<person>/<key>``), a person's Master (``master``), Settings >
     # Coordinators (``coordinator_settings``, UpdateCoordinatorSettings); ConfigureCoordinator is a person's write.
-    version=2,
+    # 3: the subjects of each coordinator's and Master's operation.
+    version=3,
     resource_types=(
         ResourceType(
             PROJECT,
@@ -227,15 +231,32 @@ CATALOG = ActionCatalog(
             "GetCoordinator",
             "read",
             (COORDINATOR, MASTER),
+            "list_coordinators",
             "get_coordinator",
-            description="Read one's own coordinator or Master: its state, its conversation, its operations.",
+            "read_coordinator_log",
+            "list_coordinator_threads",
+            "list_coordinator_proposals",
+            "list_coordinator_requests",
+            "get_master",
+            "list_master_requests",
+            "read_master_output",
+            description="Read one's own coordinator or Master: its state, its conversation, its threads, proposals and "
+            "requests.",
         ),
         _action(
             "TalkToCoordinator",
             "write",
             (COORDINATOR, MASTER),
             "talk_to_coordinator",
-            description="Talk to one's own coordinator or Master.",
+            "mark_coordinator_read",
+            "wake_coordinator",
+            "open_coordinator_thread",
+            "close_coordinator_thread",
+            "start_master",
+            "new_master",
+            "stop_master",
+            description="Talk to one's own coordinator or Master: a message, the read mark, a wake, a thread; start, "
+            "renew or stop one's Master.",
         ),
         _action(
             "ConfigureCoordinator",
@@ -249,8 +270,10 @@ CATALOG = ActionCatalog(
             "ApproveRequest",
             "admin",
             (COORDINATOR, MASTER, PROJECT),
-            "approve_request",
-            "deny_request",
+            "approve_coordinator_request",
+            "decline_coordinator_request",
+            "approve_master_request",
+            "deny_master_request",
             description="Answer a coordinator's or a Master's request: steps, a Master's write, a secret. A person "
             "on their own (builtin.self); on a project, for the requests its people may not do themselves.",
         ),

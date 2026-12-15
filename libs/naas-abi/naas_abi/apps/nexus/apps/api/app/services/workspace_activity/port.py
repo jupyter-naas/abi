@@ -32,6 +32,12 @@ WORK_PROJECT = "work_project"
 WORK_TASK = "work_task"
 WORK_WORKFLOW = "work_workflow"
 WORK_SCHEDULE = "work_schedule"
+# A person's own coordinator (``<person>/<kind>:<id>``, its place: ``project:3``,
+# ``workspace:<id>``, ``organisation:<id>``), a person's own Master (``<person>``), and
+# the organisation's Settings › Coordinators (``-``): what their own pages read.
+WORK_COORDINATOR = "work_coordinator"
+WORK_MASTER = "work_master"
+WORK_COORDINATOR_SETTINGS = "work_coordinator_settings"
 RESOURCE_TYPES = (
     GRAPH,
     ONTOLOGY,
@@ -46,6 +52,9 @@ RESOURCE_TYPES = (
     WORK_TASK,
     WORK_WORKFLOW,
     WORK_SCHEDULE,
+    WORK_COORDINATOR,
+    WORK_MASTER,
+    WORK_COORDINATOR_SETTINGS,
 )
 
 

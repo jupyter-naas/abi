@@ -33,6 +33,9 @@ stored schedule's project, never on a request's. A move checks `UpdateSchedule` 
 (`work:CreateTask`, `IAMOwnerAccess`). A schedule's runs make tasks that are its owner's, and pause it when its owner
 no longer works on its project (the same check).
 
+Each person's coordinators, threads, requests, proposals, Master and an organisation's Settings › Coordinators are
+the operations of `WorkPorts.WorkCoordinators` (`WorkCoordinatorsService.py`), checked the same way.
+
 Without IAM (a service used on its own, in tests), nothing is checked. Each change is recorded in `History` (the
 activity log) after it is done.
 """
@@ -54,6 +57,7 @@ from naas_abi_core.services.iam.guard import NEW_ID, ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import IAMError, PermissionDeniedError
 from naas_abi_core.services.iam.names import (
     container_name,
+    parent_of,
     parse_container,
     resource_name,
 )
@@ -90,6 +94,7 @@ from naas_abi_core.services.work.schedules.adapters.secondary.iam_owner_access i
     IAMOwnerAccess,
 )
 from naas_abi_core.services.work.schedules.domain import models as schedule_models
+from naas_abi_core.services.work.WorkCoordinatorsService import CoordinatorOperations
 from naas_abi_core.services.work.workflows.adapters.workflow_codec import (
     decode,
     encode,
@@ -179,7 +184,7 @@ MAX_PREVIEW = 20
 LOST_RIGHT = "its person no longer holds work:ConfigureCoordinator on it"
 
 
-class WorkService(ServiceBase):
+class WorkService(CoordinatorOperations, ServiceBase):
     def __init__(
         self,
         host: WorkHost | None = None,
@@ -451,7 +456,8 @@ class WorkService(ServiceBase):
             def workspaces_of(project_id: int | None) -> list[str]:
                 if project_id is not None:
                     found = project_of(project_id)
-                    return [found.rsplit("/", 1)[0]] if found else []
+                    # Its workspace: the container one step up (a step is `<service>:<type>/<id>`).
+                    return [parent_of(found)] if found else []
                 return [
                     self._workspace_name(workspace)
                     for workspace in ctx.scope.composed()

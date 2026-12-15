@@ -1,0 +1,537 @@
+"""The coordinators' and Masters' operations of the work service (`WorkPorts.WorkCoordinators`) with a real IAM: each
+acts for its caller alone. On the SQLite and the PostgreSQL document adapters; no agent session service (each start
+is refused, saying why).
+
+In workspace `ws-1` of organisation `org-1`: `mia` and `max` are Members, `ada` its Admin, `olga` the organisation's
+Admin, `otto` a Member of another workspace. A Member reaches their own organisation coordinator and Master by a
+policy at the organisation (as Nexus's "Organization view" level grants it).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import time
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import pytest
+
+from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.engine.IEngine import IEngine
+from naas_abi_core.services.agent_session.iam_catalog import (
+    CATALOG as AGENT_SESSION_CATALOG,
+)
+from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam.IAMService import IAMService
+from naas_abi_core.services.iam.tests.iam_harness import (
+    NEXUS,
+    IAMHarness,
+    org,
+    statement,
+)
+from naas_abi_core.services.work.coordinators.domain.models import project_key
+from naas_abi_core.services.work.host.history import InMemoryHistory
+from naas_abi_core.services.work.host.host import WorkHost
+from naas_abi_core.services.work.iam_catalog import CATALOG
+from naas_abi_core.services.work.master.domain.models import (
+    ApiAction,
+    MasterRequest,
+    person_key,
+)
+from naas_abi_core.services.work.tests.caps import cap_statements
+from naas_abi_core.services.work.WorkPorts import (
+    CoordinatorRecipe,
+    NewProject,
+    NewTask,
+    WorkConflict,
+    WorkInvalid,
+    WorkNotFound,
+)
+from naas_abi_core.services.work.WorkService import WorkService
+
+WS = "ws-1"
+ORG = "org-1"
+REFUSED = (WorkNotFound, PermissionDeniedError)
+
+
+def wait_for(check: Callable[[], Any], seconds: float = 20.0) -> Any:
+    end = time.monotonic() + seconds
+    while not (value := check()):
+        if time.monotonic() > end:
+            raise AssertionError(f"Timed out waiting for {check}")
+        time.sleep(0.05)
+    return value
+
+
+@dataclasses.dataclass
+class World:
+    h: IAMHarness
+    work: WorkService
+    history: InMemoryHistory
+    people: dict[str, Any]
+    workspace: str
+
+    @property
+    def host(self) -> WorkHost:
+        return self.work.host
+
+    def as_(self, name: str):
+        return self.h.as_(self.people[name])
+
+    def id(self, name: str) -> str:
+        return self.people[name].id
+
+    def on_loop(self, operation: Callable[[], Any]) -> Any:
+        with as_service_account("engine"):
+            return self.host.run(operation)
+
+    def recorded(self, action: str) -> list[dict[str, Any]]:
+        return [attrs for _, done, attrs in self.history.records if done == action]
+
+
+@pytest.fixture
+def world(work_store, object_storage) -> Iterator[World]:
+    iam = IAMService(IAMStoreMemory())
+    iam.bootstrap()
+    for catalog in (NEXUS, CATALOG, AGENT_SESSION_CATALOG):
+        iam._register_catalog(catalog)
+    h = IAMHarness(iam)
+    workspace = h.register(WS, ORG)
+    people = {name: h.user(name) for name in ("mia", "max", "ada", "olga", "otto")}
+    for name in ("mia", "max"):
+        h.attach("builtin.member", people[name].id, workspace)
+        # Their own organisation coordinator and Master, as Nexus's "Organization view" grants them.
+        h.grant(
+            people[name].id,
+            statement(
+                "Allow",
+                [
+                    "work:GetCoordinator",
+                    "work:TalkToCoordinator",
+                    "work:ConfigureCoordinator",
+                ],
+                [
+                    "${scope}/work:coordinator/${principal.id}/*",
+                    "${scope}/work:master/${principal.id}",
+                ],
+            ),
+            scope=org(ORG),
+        )
+    h.attach("builtin.admin", people["ada"].id, workspace)
+    with as_service_account("engine"):
+        # The workspace's admins, as Nexus keeps them: a membership group of the workspace.
+        admins = iam.create_group(
+            "ws-1 admins", scope=workspace, membership_of=workspace
+        )
+        iam.attach_policy("builtin.admin", admins.id, workspace)
+        iam.add_group_member(admins.id, people["ada"].id)
+    h.attach("builtin.admin", people["olga"].id, org(ORG))
+    h.attach("builtin.member", people["otto"].id, h.register("ws-2", ORG))
+
+    holder: list[WorkService] = []
+    host = WorkHost(
+        work_store,
+        object_storage,
+        lease_seconds=5.0,
+        organisation_of=lambda w: holder[0].organisation_of(w),
+    )
+    history = InMemoryHistory()
+    work = WorkService(host, history)
+    holder.append(work)
+    work.set_services(IEngine.Services(iam=iam))
+    host.bind_organisations(work.organisation_binding())
+    host.start()
+    wait_for(lambda: host.serving)
+    try:
+        yield World(h, work, history, people, workspace)
+    finally:
+        host.stop()
+
+
+@pytest.fixture
+def project(world: World) -> int:
+    with world.as_("ada"):
+        return world.work.create_project(WS, NewProject("web")).id
+
+
+def _keys(coordinators) -> dict[str, bool]:
+    return {c.key: c.enabled for c in coordinators}
+
+
+# Coordinators
+
+
+def test_a_member_switches_on_their_own_coordinator_and_sees_only_their_own(
+    world: World, project: int
+):
+    mine = f"project:{project}"
+    with world.as_("mia"):
+        assert _keys(world.work.list_coordinators(WS)) == {
+            f"organisation:{ORG}": False,
+            f"workspace:{WS}": False,
+            mine: False,
+        }
+        switched = world.work.configure_coordinator(mine, True)
+        assert (switched.key, switched.enabled, switched.project_id) == (
+            mine,
+            True,
+            project,
+        )
+        assert switched.workspace_id == WS
+        assert _keys(world.work.list_coordinators(WS))[mine] is True
+        assert world.work.get_coordinator(f"{mine}:{world.id('mia')}").enabled
+    assert world.recorded("configure_coordinator")[-1]["person"] == world.id("mia")
+    assert any(
+        attrs.get("person") == world.id("mia")
+        for attrs in world.recorded("coordinator_consent_given")
+    )
+
+    with world.as_("max"):
+        # His own coordinator of the project, still off; Mia's is not found.
+        assert world.work.get_coordinator(mine).enabled is False
+        assert _keys(world.work.list_coordinators(WS))[mine] is False
+        with pytest.raises(WorkNotFound):
+            world.work.get_coordinator(f"{mine}:{world.id('mia')}")
+        with pytest.raises(WorkNotFound):
+            world.work.configure_coordinator(f"{mine}:{world.id('mia')}", False)
+    with world.as_("otto"):
+        # A Member of another workspace of the organisation reaches no coordinator of this one.
+        assert world.work.list_coordinators(WS) == []
+        for call in (
+            lambda: world.work.get_coordinator(mine),
+            lambda: world.work.configure_coordinator(mine, True),
+            lambda: world.work.get_coordinator(f"workspace:{WS}"),
+        ):
+            with pytest.raises(WorkNotFound):
+                call()
+
+
+def test_a_coordinator_key_is_checked(world: World, project: int):
+    with world.as_("mia"):
+        for wrong in ("project", "project:", "task:1", "project:x", "project:1:a:b"):
+            with pytest.raises(WorkInvalid):
+                world.work.get_coordinator(wrong)
+        with pytest.raises(WorkNotFound):
+            world.work.get_coordinator("project:999")
+        with pytest.raises(WorkNotFound):
+            world.work.get_coordinator("organisation:org-404")
+
+
+def test_a_member_sets_their_coordinator_s_recipe(world: World, project: int):
+    key = f"project:{project}"
+    with world.as_("mia"):
+        default = world.work.get_coordinator(key)
+        assert default.inherits
+        chosen = world.work.configure_coordinator(key, True, default.recipe)
+        assert (chosen.recipe, chosen.inherits) == (default.recipe, False)
+        for refused in (
+            CoordinatorRecipe(""),
+            # No workspace of the organisation offers it.
+            CoordinatorRecipe(default.recipe.provider, "no-such-model"),
+        ):
+            with pytest.raises(WorkInvalid):
+                world.work.configure_coordinator(key, True, refused)
+        assert world.work.get_coordinator(key).recipe == default.recipe
+
+
+def test_a_member_talks_to_their_coordinator_and_in_a_thread(
+    world: World, project: int
+):
+    key = f"project:{project}"
+    with world.as_("mia"):
+        world.work.configure_coordinator(key, True)
+        said = world.work.talk_to_coordinator(key, "What is left on web?")
+        assert (said.text, said.kind) == ("What is left on web?", "you")
+        log = world.work.read_coordinator_log(key)
+        assert said.id in [e.id for e in log.entries]
+        marked = world.work.mark_coordinator_read(key, said.id)
+        assert marked.read_up_to == said.id
+        assert world.work.read_coordinator_log(key).read_up_to == said.id
+
+        thread = world.work.open_coordinator_thread(
+            key, "Release", "Plan the release.", project_ids=(project,)
+        )
+        assert (thread.title, thread.status, thread.project_ids) == (
+            "Release",
+            "open",
+            (project,),
+        )
+        assert [t.id for t in world.work.list_coordinator_threads(key)] == [thread.id]
+        in_thread = world.work.talk_to_coordinator(key, "And the docs?", thread.id)
+        assert in_thread.thread_id == thread.id
+        assert in_thread.id in [
+            e.id for e in world.work.read_coordinator_log(key, thread.id).entries
+        ]
+        assert world.work.close_coordinator_thread(key, thread.id).status != "open"
+        woken = world.work.wake_coordinator(key)
+        assert woken.key == key
+        assert world.work.list_coordinator_proposals(key) == []
+    for action in (
+        "talk_to_coordinator",
+        "open_coordinator_thread",
+        "close_coordinator_thread",
+        "wake_coordinator",
+    ):
+        assert world.recorded(action), action
+
+    with world.as_("max"):
+        # His own chat of the project: nothing of Mia's.
+        assert world.work.read_coordinator_log(key).entries == ()
+        assert world.work.list_coordinator_threads(key) == []
+        with pytest.raises(WorkNotFound):
+            world.work.close_coordinator_thread(key, thread.id)
+
+
+def test_a_member_reaches_their_own_organisation_coordinator(world: World):
+    key = f"organisation:{ORG}"
+    with world.as_("mia"):
+        on = world.work.configure_coordinator(key, True)
+        assert (on.enabled, on.workspace_id, on.project_id) == (True, None, None)
+        assert world.work.talk_to_coordinator(key, "Hello").text == "Hello"
+    with world.as_("max"):
+        assert world.work.get_coordinator(key).enabled is False
+        assert world.work.read_coordinator_log(key).entries == ()
+
+
+# Requests
+
+
+def _ask(
+    world: World, person: str, project: int, task_id: int, steps: list[str]
+) -> int:
+    """`person`'s coordinator of the project asks them those steps on the task."""
+
+    async def ask() -> int:
+        organisation = await world.host.organisation(ORG)
+        key = project_key(project, world.id(person))
+        place = await organisation.coordinators._places.place(key)
+        request, _ = await organisation.requests.ask(place, task_id, steps, "Done.")
+        return request.id
+
+    return world.on_loop(ask)
+
+
+def test_an_approver_settles_only_a_request_that_names_them(world: World, project: int):
+    with world.as_("mia"):
+        world.work.configure_coordinator(f"project:{project}", True)
+        moved = world.work.create_task(project, NewTask("Write docs", stage="ready"))
+        landed = world.work.create_task(project, NewTask("Ship it", stage="ready"))
+    own = _ask(world, "mia", project, moved.id, ["move:done"])
+    # Landing is an admin's right: a request approver of the project settles it.
+    needs = _ask(world, "mia", project, landed.id, ["land"])
+
+    with world.as_("mia"):
+        listed = {r.id: r for r in world.work.list_coordinator_requests(WS)}
+        assert set(listed) == {own, needs}
+        assert listed[own].yours and listed[own].may_approve
+        assert listed[needs].needs == ("land",) and not listed[needs].may_approve
+        assert listed[needs].coordinator == f"project:{project}"
+        assert listed[own].says == "move it to Done"
+        with pytest.raises(PermissionDeniedError):
+            world.work.approve_coordinator_request(WS, needs)
+    with world.as_("ada"):
+        listed = {r.id: r for r in world.work.list_coordinator_requests(WS)}
+        assert set(listed) == {needs}
+        assert listed[needs].may_approve and not listed[needs].yours
+        assert listed[needs].coordinator == f"project:{project}"
+        with pytest.raises(WorkNotFound):
+            world.work.approve_coordinator_request(WS, own)
+    with world.as_("max"):
+        assert world.work.list_coordinator_requests(WS) == []
+        for call in (
+            lambda: world.work.approve_coordinator_request(WS, needs),
+            lambda: world.work.decline_coordinator_request(WS, own),
+        ):
+            with pytest.raises(WorkNotFound):
+                call()
+
+    with world.as_("ada"):
+        settled = world.work.approve_coordinator_request(WS, needs)
+        assert settled.state != "open"
+    with world.as_("mia"):
+        declined = world.work.decline_coordinator_request(WS, own, "Not now.")
+        assert declined.state == "declined"
+        assert world.work.list_coordinator_requests(WS) == []
+    assert [a["request"] for a in world.recorded("approve_coordinator_request")] == [
+        needs
+    ]
+    assert [a["request"] for a in world.recorded("decline_coordinator_request")] == [
+        own
+    ]
+
+
+# Masters
+
+
+def _master_request(world: World, person: str, method: str, path: str) -> int:
+    async def add() -> int:
+        organisation = await world.host.organisation(ORG)
+        draft = MasterRequest(
+            0,
+            ApiAction(method, path, None),
+            "It is time.",
+            organisation.master._clock(),
+            master=person_key(ORG, world.id(person)),
+        )
+        return (await organisation.master._requests.add(draft)).id
+
+    return world.on_loop(add)
+
+
+def test_a_member_reads_and_starts_their_own_master(world: World):
+    with world.as_("mia"):
+        state = world.work.get_master(WS)
+        assert (state.live, state.starting) == (False, False)
+        # No agent session service here: the start is refused, saying why.
+        try:
+            started = world.work.start_master(WS)
+        except WorkInvalid:
+            pass
+        else:
+            assert not started.live
+        assert not world.work.stop_master(WS).live
+    # A Member of another workspace of the organisation, with no Master of their own there.
+    with world.as_("otto"), pytest.raises(WorkNotFound):
+        world.work.get_master(WS)
+
+
+def test_an_approver_answers_only_a_master_request_that_names_them(
+    world: World, project: int
+):
+    with world.as_("mia"):
+        task = world.work.create_task(project, NewTask("Write docs", stage="ready"))
+    own = _master_request(world, "mia", "POST", f"/api/work/tasks/{task.id}/notes")
+    needs = _master_request(world, "mia", "DELETE", f"/api/work/tasks/{task.id}")
+
+    with world.as_("mia"):
+        listed = {r.id: r for r in world.work.list_master_requests(WS)}
+        assert set(listed) == {own, needs}
+        assert listed[own].may_approve and listed[own].yours
+        assert listed[own].action == {
+            "kind": "api",
+            "method": "POST",
+            "path": f"/api/work/tasks/{task.id}/notes",
+            "body": None,
+        }
+        assert not listed[needs].may_approve and listed[needs].may_decline
+        with pytest.raises(PermissionDeniedError):
+            world.work.approve_master_request(WS, needs)
+        assert world.work.read_master_output(WS, own) == ""
+    with world.as_("ada"):
+        assert [r.id for r in world.work.list_master_requests(WS)] == [needs]
+        with pytest.raises(WorkNotFound):
+            world.work.approve_master_request(WS, own)
+        with pytest.raises(WorkNotFound):
+            world.work.read_master_output(WS, own)
+    with world.as_("max"):
+        assert world.work.list_master_requests(WS) == []
+        with pytest.raises(WorkNotFound):
+            world.work.deny_master_request(WS, needs)
+    with world.as_("ada"):
+        denied = world.work.deny_master_request(WS, needs, "Keep it.")
+        assert (denied.state, denied.comment) == ("denied", "Keep it.")
+    with world.as_("mia"):
+        assert world.work.deny_master_request(WS, own).state == "denied"
+    assert [a["request"] for a in world.recorded("deny_master_request")] == [
+        needs,
+        own,
+    ]
+
+
+# Settings › Coordinators
+
+
+def test_an_org_admin_updates_the_settings_and_a_member_is_refused(
+    world: World, project: int
+):
+    with world.as_("olga"):
+        settings = world.work.get_coordinator_settings(WS)
+        changed = world.work.update_coordinator_settings(
+            WS,
+            dataclasses.replace(
+                settings,
+                home_project=project,
+                quiet_minutes=settings.quiet_minutes + 5,
+            ),
+        )
+        assert (changed.home_project, changed.quiet_minutes) == (
+            project,
+            settings.quiet_minutes + 5,
+        )
+        # A Master recipe no workspace offers changes nothing.
+        with pytest.raises(WorkInvalid):
+            world.work.update_coordinator_settings(
+                WS,
+                dataclasses.replace(
+                    changed,
+                    quiet_minutes=1,
+                    master_recipe=CoordinatorRecipe("claude", "no-such-model"),
+                ),
+            )
+        assert changed.version > settings.version
+        assert world.work.get_coordinator_settings(WS) == changed
+        with pytest.raises(WorkConflict):
+            world.work.update_coordinator_settings(WS, settings)
+    assert world.recorded("update_coordinator_settings")[-1]["home_project"] == project
+    for who in ("mia", "ada"):
+        with world.as_(who):
+            with pytest.raises(REFUSED):
+                world.work.get_coordinator_settings(WS)
+            with pytest.raises(REFUSED):
+                world.work.update_coordinator_settings(WS, changed)
+
+
+# The cap of the work service
+
+
+def test_a_workspace_that_caps_work_at_read_refuses_each_coordinator_write(
+    world: World, project: int
+):
+    key = f"project:{project}"
+    with world.as_("mia"):
+        world.work.configure_coordinator(key, True)
+        task = world.work.create_task(project, NewTask("Write docs", stage="ready"))
+        said = world.work.talk_to_coordinator(key, "Hello")
+        thread = world.work.open_coordinator_thread(key, "Release", "Plan it.")
+    asked = _ask(world, "mia", project, task.id, ["move:done"])
+    with as_service_account("engine"):
+        cap = world.h.iam.create_policy(
+            "Work read only",
+            {"version": "2026-10-13", "statements": cap_statements("read")},
+        )
+        world.h.iam.attach_policy(cap.id, world.id("mia"), world.workspace)
+
+    writes: dict[str, Callable[[], Any]] = {
+        "configure_coordinator": lambda: world.work.configure_coordinator(key, False),
+        "configure_workspace": lambda: world.work.configure_coordinator(
+            f"workspace:{WS}", True
+        ),
+        "talk_to_coordinator": lambda: world.work.talk_to_coordinator(key, "Again"),
+        "mark_coordinator_read": lambda: world.work.mark_coordinator_read(key, said.id),
+        "wake_coordinator": lambda: world.work.wake_coordinator(key),
+        "open_coordinator_thread": lambda: world.work.open_coordinator_thread(
+            key, "Other", "Plan it."
+        ),
+        "close_coordinator_thread": lambda: world.work.close_coordinator_thread(
+            key, thread.id
+        ),
+        "approve_coordinator_request": lambda: world.work.approve_coordinator_request(
+            WS, asked
+        ),
+        "decline_coordinator_request": lambda: world.work.decline_coordinator_request(
+            WS, asked
+        ),
+    }
+    refused = []
+    with world.as_("mia"):
+        for name, write in writes.items():
+            try:
+                write()
+            except PermissionDeniedError:
+                refused.append(name)
+        assert refused == list(writes)
+        # Reads still work.
+        assert world.work.get_coordinator(key).enabled
+        assert said.id in [e.id for e in world.work.read_coordinator_log(key).entries]
+        assert [r.id for r in world.work.list_coordinator_requests(WS)] == [asked]

@@ -222,6 +222,10 @@ class Conversations:
             requests,
         )
 
+    async def read_mark(self, key: CoordinatorKey, thread: int | None = None) -> int:
+        """The newest entry its person has read, of its main chat or of one of its threads; 0 before any read."""
+        return await self._entries.read_up_to(key, thread)
+
     async def mark_read(self, key: CoordinatorKey, up_to: int, by: str) -> LogCounts:
         """Its person (`by`, always given) read its chat up to the entry `up_to`, never past its newest: what comes later
         stays unread. Raises OutOfScope for another person, CoordinatorNotFound or InvalidRequest."""

@@ -471,10 +471,10 @@ class Master:
         if self._approvers is None:
             return Approvers(person)
         return await approvers_of(
-            self._approvers, person, await self._project_of(request), (_step(request),)
+            self._approvers, person, await self.project_of(request), (_step(request),)
         )
 
-    async def _project_of(self, request: MasterRequest) -> int | None:
+    async def project_of(self, request: MasterRequest) -> int | None:
         """The project a write is on: its git place's, the task its API path names, else none (the organisation)."""
         match request.action:
             case GitAction(place, _):

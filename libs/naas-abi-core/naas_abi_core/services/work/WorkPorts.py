@@ -584,3 +584,339 @@ class History(Protocol):
     """Who did what: one record per change a caller made through `Work`, after it is done."""
 
     def record(self, action: str, attributes: dict[str, Any]) -> None: ...
+
+
+# Coordinators and Masters: each person's own (`WorkCoordinators`)
+
+# The kinds of a coordinator, as its `key` names them: `project:<id>`, `workspace:<id>`, `organisation:<id>`.
+COORDINATOR_KINDS = ("project", "workspace", "organisation")
+
+
+@dataclass(frozen=True)
+class CoordinatorRecipe:
+    """What a coordinator or a Master runs: an agent provider (a profile of the `agent_session` service), and its
+    model and effort; None is the agent's default."""
+
+    provider: str
+    model: str | None = None
+    effort: str | None = None
+
+
+@dataclass(frozen=True)
+class Coordinator:
+    """One of the caller's coordinators: `key` names its place (`project:3`, `workspace:w1`, `organisation:o1`), and its
+    person is the caller. `recipe`: what it runs, its own or the default of its kind (`inherits`). `live`: its agent
+    session runs; else it sleeps until something wakes it. `error`: why its last start failed, or why it stopped
+    (its person lost the right to it, its consent was revoked). `unread`: the entries of its chat its person has not
+    read; `escalations` among them; `open_items`, `proposals` and `requests`: what it still has to do, its open
+    proposals, and its open requests to its person."""
+
+    key: str
+    kind: str
+    label: str
+    enabled: bool
+    recipe: CoordinatorRecipe
+    inherits: bool
+    live: bool
+    starting: bool
+    session_id: str | None = None
+    resumes: bool = False
+    queued: int = 0
+    error: str | None = None
+    unread: int = 0
+    escalations: int = 0
+    open_items: int = 0
+    proposals: int = 0
+    requests: int = 0
+    workspace_id: str | None = None  # its workspace's id; None for the organisation's
+    project_id: int | None = None  # a project coordinator's project
+
+
+@dataclass(frozen=True)
+class CoordinatorLogEntry:
+    """One entry of a coordinator's chat, or of one of its threads (`thread_id`). `kind`: `you` (its person's message),
+    `reply`, `woke`, `action`, `escalation`, `message` (from or to another coordinator, or its Master), `proposal`,
+    `request`, `master` or `thread`. `details`: the fields of a `proposal`, `request`, `master` or `thread` entry
+    (`settled`, `request`, `master`, `thread`), as JSON values."""
+
+    id: int
+    kind: str
+    text: str
+    at: datetime
+    author: str | None = None
+    recipient: str | None = None
+    task_id: int | None = None
+    thread_id: int | None = None
+    details: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class CoordinatorLog:
+    """A page of a chat, oldest first: `more` when older entries remain. `read_up_to`: the read mark, the newest entry
+    its person has read; `unread`: how many entries after it are news to them."""
+
+    entries: tuple[CoordinatorLogEntry, ...] = ()
+    more: bool = False
+    read_up_to: int = 0
+    unread: int = 0
+
+
+@dataclass(frozen=True)
+class CoordinatorThread:
+    """A thread of one of the caller's coordinators (`coordinator`, its key): its own agent on a few projects and tasks.
+    `status`: `open`, `wrapped_up` or `closed`. `opener`: the name of who opened it. `live`, `starting`, `session_id`
+    and `error`: its agent's run."""
+
+    id: int
+    coordinator: str
+    title: str
+    status: str
+    opened_at: datetime
+    updated_at: datetime
+    opener: str = ""
+    summary: str = ""
+    ended_at: datetime | None = None
+    project_ids: tuple[int, ...] = ()
+    task_ids: tuple[int, ...] = ()
+    unread: int = 0
+    live: bool = False
+    starting: bool = False
+    session_id: str | None = None
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class CoordinatorProposal:
+    """A task that an agent filed for a project coordinator to settle: from the task `origin_id`, by the agent `by`.
+    `state`: `open`, or how it was settled (`filed`, `folded`, `subtask`, `dropped`), with the task it became or went
+    into (`task_id`)."""
+
+    id: int
+    project_id: int
+    origin_id: int
+    by: str
+    title: str
+    description: str
+    at: datetime
+    state: str = "open"
+    task_id: int | None = None
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class CoordinatorRequest:
+    """What a coordinator (`coordinator`, its place: `project:3`) asked its person (`person`) to approve: steps on a
+    task (`steps`, as `move:done`, `landing:off`), or a Master of its own (`kind` `master`), and what they do, in words
+    (`says`: "move it to Done"). `needs`: the steps its person may not do: a request approver of the project settles it
+    then. `yours`: the caller is its person. `may_approve`, `may_decline`: what the caller may do with it."""
+
+    id: int
+    person: str
+    kind: str
+    reason: str
+    state: str
+    at: datetime
+    task_id: int | None = None
+    steps: tuple[str, ...] = ()
+    needs: tuple[str, ...] = ()
+    coordinator: str = ""
+    settled_at: datetime | None = None
+    outcome: str | None = None
+    ran: int = 0
+    settled_by: str | None = None
+    yours: bool = False
+    may_approve: bool = False
+    may_decline: bool = False
+    says: str = ""
+
+
+@dataclass(frozen=True)
+class MasterState:
+    """The caller's own Master in an organisation: `live`, `starting`, its agent session, the project it runs in, its
+    recipe, whether a Start picks its last conversation up again (`resumes`), and why its last start failed."""
+
+    live: bool
+    starting: bool
+    session_id: str | None = None
+    project_id: int | None = None
+    provider: str | None = None
+    model: str | None = None
+    effort: str | None = None
+    resumes: bool = False
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class MasterRequest:
+    """A write a Master asked for: a `work` API call (`action`: `kind` `api`, `method`, `path`, `body`) or a git command
+    (`kind` `git`, `project_id`, `task_id`, `argv`), as JSON values. `person`: whose Master asked (`master`, its label:
+    `Master`, or its coordinator's). `state`: `pending`, `approved`, `denied` or `expired`; once an approved one ran,
+    `finished_at`, its HTTP `status` or git's exit `code`, and `error`. Its output is read alone
+    (`read_master_output`, when `has_output`)."""
+
+    id: int
+    person: str
+    master: str
+    action: dict[str, Any]
+    why: str
+    created_at: datetime
+    expires_at: datetime
+    state: str = "pending"
+    comment: str | None = None
+    decided_at: datetime | None = None
+    decided_by: str | None = None
+    finished_at: datetime | None = None
+    status: int | None = None
+    code: int | None = None
+    error: str | None = None
+    has_output: bool = False
+    needs: tuple[str, ...] = ()
+    yours: bool = False
+    may_approve: bool = False
+    may_decline: bool = False
+
+
+@dataclass(frozen=True)
+class CoordinatorSettings:
+    """Settings › Coordinators of an organisation: the default recipe of each kind of coordinator and of the Masters,
+    the wait timeout and the idle stop (minutes), the quiet time (minutes; 0 is never), the open threads of a
+    coordinator, and the home project, where the organisation coordinators and the Masters run. `version`: the
+    version read; an update over a newer one is `WorkConflict`."""
+
+    project_recipe: CoordinatorRecipe
+    workspace_recipe: CoordinatorRecipe
+    organisation_recipe: CoordinatorRecipe
+    master_recipe: CoordinatorRecipe
+    wait_timeout_minutes: int
+    idle_stop_minutes: int
+    quiet_minutes: int
+    max_open_threads: int
+    home_project: int | None = None
+    version: int = 0
+
+
+class WorkCoordinators(Protocol):
+    """The operations on each person's coordinators and Master, for the caller of the call's `CallContext`.
+
+    A coordinator is named by its place alone (`coordinator`: `project:3`, `workspace:w1`, `organisation:o1`): its
+    person is always the caller, never a request field, and another person's coordinator does not exist for them
+    (`WorkNotFound`). An organisation's requests, Masters and settings are named by a workspace of it (`workspace_id`);
+    a request by its id in that organisation. Actions: `GetCoordinator` (read: a coordinator, its chat, threads and
+    proposals; the requests; the Master and its requests), `TalkToCoordinator` (write: a message, the read mark, a
+    wake, a thread opened or closed; the Master's Start, New and Stop), `ConfigureCoordinator` (write: the switch and
+    the recipe), `ApproveRequest` (admin: a request approved or declined; a Master's write approved or denied), and
+    `UpdateCoordinatorSettings` (admin, on the organisation: its settings read and changed)."""
+
+    # Coordinators
+    def list_coordinators(self, workspace_id: str) -> list[Coordinator]:
+        """The caller's coordinators seen from the workspace: their organisation's, the workspace's, then each of its
+        projects' that the caller may read."""
+        ...
+
+    def get_coordinator(self, coordinator: str) -> Coordinator: ...
+    def configure_coordinator(
+        self,
+        coordinator: str,
+        enabled: bool,
+        recipe: CoordinatorRecipe | None = None,
+    ) -> Coordinator:
+        """Switches it on (the caller's consent that its account acts for them, given in their own call) or off (the
+        consent revoked, it stops), with its recipe (None: the default of its kind)."""
+        ...
+
+    def read_coordinator_log(
+        self,
+        coordinator: str,
+        thread_id: int | None = None,
+        before: int | None = None,
+        limit: int = 50,
+    ) -> CoordinatorLog:
+        """A page of its chat (or of a thread of it): the newest `limit` entries before the entry `before`."""
+        ...
+
+    def mark_coordinator_read(
+        self, coordinator: str, up_to: int, thread_id: int | None = None
+    ) -> CoordinatorLog:
+        """Its chat (or a thread of it) read up to the entry `up_to`: the read mark and the unread count, no entry."""
+        ...
+
+    def talk_to_coordinator(
+        self, coordinator: str, text: str, thread_id: int | None = None
+    ) -> CoordinatorLogEntry:
+        """A message to it, or in one of its threads: it starts, if need be, to read it."""
+        ...
+
+    def wake_coordinator(self, coordinator: str) -> Coordinator: ...
+
+    # Threads
+    def list_coordinator_threads(self, coordinator: str) -> list[CoordinatorThread]: ...
+    def open_coordinator_thread(
+        self,
+        coordinator: str,
+        title: str,
+        text: str,
+        project_ids: Sequence[int] = (),
+        task_ids: Sequence[int] = (),
+    ) -> CoordinatorThread:
+        """A new thread on its projects and tasks (the caller's own), whose agent starts on `text`."""
+        ...
+
+    def close_coordinator_thread(
+        self, coordinator: str, thread_id: int
+    ) -> CoordinatorThread: ...
+
+    # Proposals
+    def list_coordinator_proposals(self, coordinator: str) -> list[CoordinatorProposal]:
+        """The open proposals of one of the caller's project coordinators."""
+        ...
+
+    # Requests
+    def list_coordinator_requests(self, workspace_id: str) -> list[CoordinatorRequest]:
+        """The open requests of the organisation's coordinators that the caller settles: their own coordinators', and
+        those that need a right their person does not hold, where the caller is a request approver."""
+        ...
+
+    def approve_coordinator_request(
+        self, workspace_id: str, request_id: int
+    ) -> CoordinatorRequest:
+        """Each step runs as the caller, who must be one who may approve it."""
+        ...
+
+    def decline_coordinator_request(
+        self, workspace_id: str, request_id: int, reason: str | None = None
+    ) -> CoordinatorRequest: ...
+
+    # Masters
+    def get_master(self, workspace_id: str) -> MasterState: ...
+    def start_master(self, workspace_id: str) -> MasterState:
+        """Picks its last conversation up again, or starts a fresh one."""
+        ...
+
+    def new_master(self, workspace_id: str) -> MasterState:
+        """Stops the live one, then starts a fresh conversation."""
+        ...
+
+    def stop_master(self, workspace_id: str) -> MasterState: ...
+    def list_master_requests(self, workspace_id: str) -> list[MasterRequest]:
+        """The latest writes the caller's Masters asked for, and the pending ones the caller may approve as a
+        request approver, newest first."""
+        ...
+
+    def approve_master_request(
+        self, workspace_id: str, request_id: int, comment: str | None = None
+    ) -> MasterRequest:
+        """It runs once, as the caller."""
+        ...
+
+    def deny_master_request(
+        self, workspace_id: str, request_id: int, comment: str | None = None
+    ) -> MasterRequest: ...
+    def read_master_output(self, workspace_id: str, request_id: int) -> str:
+        """What an approved request printed; "" when nothing."""
+        ...
+
+    # Settings › Coordinators
+    def get_coordinator_settings(self, workspace_id: str) -> CoordinatorSettings: ...
+    def update_coordinator_settings(
+        self, workspace_id: str, settings: CoordinatorSettings
+    ) -> CoordinatorSettings: ...

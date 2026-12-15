@@ -187,8 +187,16 @@ class MasterAgent:
         return await self._settings.get()
 
     async def configure(self, settings: MasterSettings) -> MasterSettings:
-        """Checks the recipe against what the project's workspace offers, as stage recipes are. Live Masters keep running
-        as they were: the next start follows the new settings. Raises InvalidRequest."""
+        """Checks the recipe against what the project's workspace offers, as stage recipes are (`check`). Live Masters
+        keep running as they were: the next start follows the new settings. Raises InvalidRequest."""
+        settings = await self.check(settings)
+        await self._settings.save(settings)
+        self._changed()
+        return settings
+
+    async def check(self, settings: MasterSettings) -> MasterSettings:
+        """The settings as `configure` would save them, its project and recipe checked; nothing saved. Raises
+        InvalidRequest."""
         workspace_id = None
         if settings.project_id is not None:
             try:
@@ -202,10 +210,7 @@ class MasterAgent:
         provider, model, effort = await self._models.check_recipe(
             settings.provider, settings.model, settings.effort, workspace_id
         )
-        settings = MasterSettings(settings.project_id, provider, model, effort)
-        await self._settings.save(settings)
-        self._changed()
-        return settings
+        return MasterSettings(settings.project_id, provider, model, effort)
 
     # A person's own Master
 

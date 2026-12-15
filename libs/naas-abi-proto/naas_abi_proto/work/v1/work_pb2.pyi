@@ -1290,6 +1290,760 @@ class ReadScheduleFile(_message.Message):
     file_id: int
     def __init__(self, schedule_id: _Optional[int] = ..., file_id: _Optional[int] = ...) -> None: ...
 
+class CoordinatorRecipe(_message.Message):
+    __slots__ = ("provider", "model", "effort")
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    MODEL_FIELD_NUMBER: _ClassVar[int]
+    EFFORT_FIELD_NUMBER: _ClassVar[int]
+    provider: str
+    model: str
+    effort: str
+    def __init__(self, provider: _Optional[str] = ..., model: _Optional[str] = ..., effort: _Optional[str] = ...) -> None: ...
+
+class Coordinator(_message.Message):
+    __slots__ = ("key", "kind", "label", "enabled", "recipe", "inherits", "live", "starting", "session_id", "resumes", "queued", "error", "unread", "escalations", "open_items", "proposals", "requests", "workspace_id", "project_id")
+    KEY_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    LABEL_FIELD_NUMBER: _ClassVar[int]
+    ENABLED_FIELD_NUMBER: _ClassVar[int]
+    RECIPE_FIELD_NUMBER: _ClassVar[int]
+    INHERITS_FIELD_NUMBER: _ClassVar[int]
+    LIVE_FIELD_NUMBER: _ClassVar[int]
+    STARTING_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    RESUMES_FIELD_NUMBER: _ClassVar[int]
+    QUEUED_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    UNREAD_FIELD_NUMBER: _ClassVar[int]
+    ESCALATIONS_FIELD_NUMBER: _ClassVar[int]
+    OPEN_ITEMS_FIELD_NUMBER: _ClassVar[int]
+    PROPOSALS_FIELD_NUMBER: _ClassVar[int]
+    REQUESTS_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    key: str
+    kind: str
+    label: str
+    enabled: bool
+    recipe: CoordinatorRecipe
+    inherits: bool
+    live: bool
+    starting: bool
+    session_id: str
+    resumes: bool
+    queued: int
+    error: str
+    unread: int
+    escalations: int
+    open_items: int
+    proposals: int
+    requests: int
+    workspace_id: str
+    project_id: int
+    def __init__(self, key: _Optional[str] = ..., kind: _Optional[str] = ..., label: _Optional[str] = ..., enabled: bool = ..., recipe: _Optional[_Union[CoordinatorRecipe, _Mapping]] = ..., inherits: bool = ..., live: bool = ..., starting: bool = ..., session_id: _Optional[str] = ..., resumes: bool = ..., queued: _Optional[int] = ..., error: _Optional[str] = ..., unread: _Optional[int] = ..., escalations: _Optional[int] = ..., open_items: _Optional[int] = ..., proposals: _Optional[int] = ..., requests: _Optional[int] = ..., workspace_id: _Optional[str] = ..., project_id: _Optional[int] = ...) -> None: ...
+
+class CoordinatorLogEntry(_message.Message):
+    __slots__ = ("id", "kind", "text", "at", "author", "recipient", "task_id", "thread_id", "details")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    AT_FIELD_NUMBER: _ClassVar[int]
+    AUTHOR_FIELD_NUMBER: _ClassVar[int]
+    RECIPIENT_FIELD_NUMBER: _ClassVar[int]
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    THREAD_ID_FIELD_NUMBER: _ClassVar[int]
+    DETAILS_FIELD_NUMBER: _ClassVar[int]
+    id: int
+    kind: str
+    text: str
+    at: _timestamp_pb2.Timestamp
+    author: str
+    recipient: str
+    task_id: int
+    thread_id: int
+    details: bytes
+    def __init__(self, id: _Optional[int] = ..., kind: _Optional[str] = ..., text: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., author: _Optional[str] = ..., recipient: _Optional[str] = ..., task_id: _Optional[int] = ..., thread_id: _Optional[int] = ..., details: _Optional[bytes] = ...) -> None: ...
+
+class CoordinatorLog(_message.Message):
+    __slots__ = ("entries", "more", "read_up_to", "unread")
+    ENTRIES_FIELD_NUMBER: _ClassVar[int]
+    MORE_FIELD_NUMBER: _ClassVar[int]
+    READ_UP_TO_FIELD_NUMBER: _ClassVar[int]
+    UNREAD_FIELD_NUMBER: _ClassVar[int]
+    entries: _containers.RepeatedCompositeFieldContainer[CoordinatorLogEntry]
+    more: bool
+    read_up_to: int
+    unread: int
+    def __init__(self, entries: _Optional[_Iterable[_Union[CoordinatorLogEntry, _Mapping]]] = ..., more: bool = ..., read_up_to: _Optional[int] = ..., unread: _Optional[int] = ...) -> None: ...
+
+class CoordinatorThread(_message.Message):
+    __slots__ = ("id", "coordinator", "title", "status", "opened_at", "updated_at", "opener", "summary", "ended_at", "project_ids", "task_ids", "unread", "live", "starting", "session_id", "error")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    COORDINATOR_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    OPENED_AT_FIELD_NUMBER: _ClassVar[int]
+    UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    OPENER_FIELD_NUMBER: _ClassVar[int]
+    SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    ENDED_AT_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_IDS_FIELD_NUMBER: _ClassVar[int]
+    TASK_IDS_FIELD_NUMBER: _ClassVar[int]
+    UNREAD_FIELD_NUMBER: _ClassVar[int]
+    LIVE_FIELD_NUMBER: _ClassVar[int]
+    STARTING_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    id: int
+    coordinator: str
+    title: str
+    status: str
+    opened_at: _timestamp_pb2.Timestamp
+    updated_at: _timestamp_pb2.Timestamp
+    opener: str
+    summary: str
+    ended_at: _timestamp_pb2.Timestamp
+    project_ids: _containers.RepeatedScalarFieldContainer[int]
+    task_ids: _containers.RepeatedScalarFieldContainer[int]
+    unread: int
+    live: bool
+    starting: bool
+    session_id: str
+    error: str
+    def __init__(self, id: _Optional[int] = ..., coordinator: _Optional[str] = ..., title: _Optional[str] = ..., status: _Optional[str] = ..., opened_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., opener: _Optional[str] = ..., summary: _Optional[str] = ..., ended_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., project_ids: _Optional[_Iterable[int]] = ..., task_ids: _Optional[_Iterable[int]] = ..., unread: _Optional[int] = ..., live: bool = ..., starting: bool = ..., session_id: _Optional[str] = ..., error: _Optional[str] = ...) -> None: ...
+
+class CoordinatorProposal(_message.Message):
+    __slots__ = ("id", "project_id", "origin_id", "by", "title", "description", "at", "state", "task_id", "reason")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    ORIGIN_ID_FIELD_NUMBER: _ClassVar[int]
+    BY_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
+    AT_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    id: int
+    project_id: int
+    origin_id: int
+    by: str
+    title: str
+    description: str
+    at: _timestamp_pb2.Timestamp
+    state: str
+    task_id: int
+    reason: str
+    def __init__(self, id: _Optional[int] = ..., project_id: _Optional[int] = ..., origin_id: _Optional[int] = ..., by: _Optional[str] = ..., title: _Optional[str] = ..., description: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., state: _Optional[str] = ..., task_id: _Optional[int] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class CoordinatorRequestEntry(_message.Message):
+    __slots__ = ("id", "person", "kind", "reason", "state", "at", "task_id", "steps", "needs", "coordinator", "settled_at", "outcome", "ran", "settled_by", "yours", "may_approve", "may_decline", "says")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    PERSON_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    AT_FIELD_NUMBER: _ClassVar[int]
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    STEPS_FIELD_NUMBER: _ClassVar[int]
+    NEEDS_FIELD_NUMBER: _ClassVar[int]
+    COORDINATOR_FIELD_NUMBER: _ClassVar[int]
+    SETTLED_AT_FIELD_NUMBER: _ClassVar[int]
+    OUTCOME_FIELD_NUMBER: _ClassVar[int]
+    RAN_FIELD_NUMBER: _ClassVar[int]
+    SETTLED_BY_FIELD_NUMBER: _ClassVar[int]
+    YOURS_FIELD_NUMBER: _ClassVar[int]
+    MAY_APPROVE_FIELD_NUMBER: _ClassVar[int]
+    MAY_DECLINE_FIELD_NUMBER: _ClassVar[int]
+    SAYS_FIELD_NUMBER: _ClassVar[int]
+    id: int
+    person: str
+    kind: str
+    reason: str
+    state: str
+    at: _timestamp_pb2.Timestamp
+    task_id: int
+    steps: _containers.RepeatedScalarFieldContainer[str]
+    needs: _containers.RepeatedScalarFieldContainer[str]
+    coordinator: str
+    settled_at: _timestamp_pb2.Timestamp
+    outcome: str
+    ran: int
+    settled_by: str
+    yours: bool
+    may_approve: bool
+    may_decline: bool
+    says: str
+    def __init__(self, id: _Optional[int] = ..., person: _Optional[str] = ..., kind: _Optional[str] = ..., reason: _Optional[str] = ..., state: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., task_id: _Optional[int] = ..., steps: _Optional[_Iterable[str]] = ..., needs: _Optional[_Iterable[str]] = ..., coordinator: _Optional[str] = ..., settled_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., outcome: _Optional[str] = ..., ran: _Optional[int] = ..., settled_by: _Optional[str] = ..., yours: bool = ..., may_approve: bool = ..., may_decline: bool = ..., says: _Optional[str] = ...) -> None: ...
+
+class MasterState(_message.Message):
+    __slots__ = ("live", "starting", "session_id", "project_id", "provider", "model", "effort", "resumes", "error")
+    LIVE_FIELD_NUMBER: _ClassVar[int]
+    STARTING_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    MODEL_FIELD_NUMBER: _ClassVar[int]
+    EFFORT_FIELD_NUMBER: _ClassVar[int]
+    RESUMES_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    live: bool
+    starting: bool
+    session_id: str
+    project_id: int
+    provider: str
+    model: str
+    effort: str
+    resumes: bool
+    error: str
+    def __init__(self, live: bool = ..., starting: bool = ..., session_id: _Optional[str] = ..., project_id: _Optional[int] = ..., provider: _Optional[str] = ..., model: _Optional[str] = ..., effort: _Optional[str] = ..., resumes: bool = ..., error: _Optional[str] = ...) -> None: ...
+
+class MasterRequestEntry(_message.Message):
+    __slots__ = ("id", "person", "master", "action", "why", "created_at", "expires_at", "state", "comment", "decided_at", "decided_by", "finished_at", "status", "code", "error", "has_output", "needs", "yours", "may_approve", "may_decline")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    PERSON_FIELD_NUMBER: _ClassVar[int]
+    MASTER_FIELD_NUMBER: _ClassVar[int]
+    ACTION_FIELD_NUMBER: _ClassVar[int]
+    WHY_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    COMMENT_FIELD_NUMBER: _ClassVar[int]
+    DECIDED_AT_FIELD_NUMBER: _ClassVar[int]
+    DECIDED_BY_FIELD_NUMBER: _ClassVar[int]
+    FINISHED_AT_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    CODE_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    HAS_OUTPUT_FIELD_NUMBER: _ClassVar[int]
+    NEEDS_FIELD_NUMBER: _ClassVar[int]
+    YOURS_FIELD_NUMBER: _ClassVar[int]
+    MAY_APPROVE_FIELD_NUMBER: _ClassVar[int]
+    MAY_DECLINE_FIELD_NUMBER: _ClassVar[int]
+    id: int
+    person: str
+    master: str
+    action: bytes
+    why: str
+    created_at: _timestamp_pb2.Timestamp
+    expires_at: _timestamp_pb2.Timestamp
+    state: str
+    comment: str
+    decided_at: _timestamp_pb2.Timestamp
+    decided_by: str
+    finished_at: _timestamp_pb2.Timestamp
+    status: int
+    code: int
+    error: str
+    has_output: bool
+    needs: _containers.RepeatedScalarFieldContainer[str]
+    yours: bool
+    may_approve: bool
+    may_decline: bool
+    def __init__(self, id: _Optional[int] = ..., person: _Optional[str] = ..., master: _Optional[str] = ..., action: _Optional[bytes] = ..., why: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., state: _Optional[str] = ..., comment: _Optional[str] = ..., decided_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., decided_by: _Optional[str] = ..., finished_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., status: _Optional[int] = ..., code: _Optional[int] = ..., error: _Optional[str] = ..., has_output: bool = ..., needs: _Optional[_Iterable[str]] = ..., yours: bool = ..., may_approve: bool = ..., may_decline: bool = ...) -> None: ...
+
+class CoordinatorSettings(_message.Message):
+    __slots__ = ("project_recipe", "workspace_recipe", "organisation_recipe", "master_recipe", "wait_timeout_minutes", "idle_stop_minutes", "quiet_minutes", "max_open_threads", "home_project", "version")
+    PROJECT_RECIPE_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_RECIPE_FIELD_NUMBER: _ClassVar[int]
+    ORGANISATION_RECIPE_FIELD_NUMBER: _ClassVar[int]
+    MASTER_RECIPE_FIELD_NUMBER: _ClassVar[int]
+    WAIT_TIMEOUT_MINUTES_FIELD_NUMBER: _ClassVar[int]
+    IDLE_STOP_MINUTES_FIELD_NUMBER: _ClassVar[int]
+    QUIET_MINUTES_FIELD_NUMBER: _ClassVar[int]
+    MAX_OPEN_THREADS_FIELD_NUMBER: _ClassVar[int]
+    HOME_PROJECT_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    project_recipe: CoordinatorRecipe
+    workspace_recipe: CoordinatorRecipe
+    organisation_recipe: CoordinatorRecipe
+    master_recipe: CoordinatorRecipe
+    wait_timeout_minutes: int
+    idle_stop_minutes: int
+    quiet_minutes: int
+    max_open_threads: int
+    home_project: int
+    version: int
+    def __init__(self, project_recipe: _Optional[_Union[CoordinatorRecipe, _Mapping]] = ..., workspace_recipe: _Optional[_Union[CoordinatorRecipe, _Mapping]] = ..., organisation_recipe: _Optional[_Union[CoordinatorRecipe, _Mapping]] = ..., master_recipe: _Optional[_Union[CoordinatorRecipe, _Mapping]] = ..., wait_timeout_minutes: _Optional[int] = ..., idle_stop_minutes: _Optional[int] = ..., quiet_minutes: _Optional[int] = ..., max_open_threads: _Optional[int] = ..., home_project: _Optional[int] = ..., version: _Optional[int] = ...) -> None: ...
+
+class ListCoordinatorsRequest(_message.Message):
+    __slots__ = ("context", "workspace_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ...) -> None: ...
+
+class ListCoordinatorsResponse(_message.Message):
+    __slots__ = ("error", "coordinators", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    COORDINATORS_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    coordinators: _containers.RepeatedCompositeFieldContainer[Coordinator]
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., coordinators: _Optional[_Iterable[_Union[Coordinator, _Mapping]]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class GetCoordinatorRequest(_message.Message):
+    __slots__ = ("context", "coordinator")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    COORDINATOR_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    coordinator: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., coordinator: _Optional[str] = ...) -> None: ...
+
+class GetCoordinatorResponse(_message.Message):
+    __slots__ = ("error", "coordinator", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    COORDINATOR_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    coordinator: Coordinator
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., coordinator: _Optional[_Union[Coordinator, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class ConfigureCoordinatorRequest(_message.Message):
+    __slots__ = ("context", "coordinator", "enabled", "recipe")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    COORDINATOR_FIELD_NUMBER: _ClassVar[int]
+    ENABLED_FIELD_NUMBER: _ClassVar[int]
+    RECIPE_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    coordinator: str
+    enabled: bool
+    recipe: CoordinatorRecipe
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., coordinator: _Optional[str] = ..., enabled: bool = ..., recipe: _Optional[_Union[CoordinatorRecipe, _Mapping]] = ...) -> None: ...
+
+class ConfigureCoordinatorResponse(_message.Message):
+    __slots__ = ("error", "coordinator", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    COORDINATOR_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    coordinator: Coordinator
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., coordinator: _Optional[_Union[Coordinator, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class ReadCoordinatorLogRequest(_message.Message):
+    __slots__ = ("context", "coordinator", "thread_id", "before", "limit")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    COORDINATOR_FIELD_NUMBER: _ClassVar[int]
+    THREAD_ID_FIELD_NUMBER: _ClassVar[int]
+    BEFORE_FIELD_NUMBER: _ClassVar[int]
+    LIMIT_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    coordinator: str
+    thread_id: int
+    before: int
+    limit: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., coordinator: _Optional[str] = ..., thread_id: _Optional[int] = ..., before: _Optional[int] = ..., limit: _Optional[int] = ...) -> None: ...
+
+class ReadCoordinatorLogResponse(_message.Message):
+    __slots__ = ("error", "log", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    LOG_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    log: CoordinatorLog
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., log: _Optional[_Union[CoordinatorLog, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class MarkCoordinatorReadRequest(_message.Message):
+    __slots__ = ("context", "coordinator", "up_to", "thread_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    COORDINATOR_FIELD_NUMBER: _ClassVar[int]
+    UP_TO_FIELD_NUMBER: _ClassVar[int]
+    THREAD_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    coordinator: str
+    up_to: int
+    thread_id: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., coordinator: _Optional[str] = ..., up_to: _Optional[int] = ..., thread_id: _Optional[int] = ...) -> None: ...
+
+class MarkCoordinatorReadResponse(_message.Message):
+    __slots__ = ("error", "log", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    LOG_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    log: CoordinatorLog
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., log: _Optional[_Union[CoordinatorLog, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class TalkToCoordinatorRequest(_message.Message):
+    __slots__ = ("context", "coordinator", "text", "thread_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    COORDINATOR_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    THREAD_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    coordinator: str
+    text: str
+    thread_id: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., coordinator: _Optional[str] = ..., text: _Optional[str] = ..., thread_id: _Optional[int] = ...) -> None: ...
+
+class TalkToCoordinatorResponse(_message.Message):
+    __slots__ = ("error", "entry", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    ENTRY_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    entry: CoordinatorLogEntry
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., entry: _Optional[_Union[CoordinatorLogEntry, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class WakeCoordinatorRequest(_message.Message):
+    __slots__ = ("context", "coordinator")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    COORDINATOR_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    coordinator: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., coordinator: _Optional[str] = ...) -> None: ...
+
+class WakeCoordinatorResponse(_message.Message):
+    __slots__ = ("error", "coordinator", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    COORDINATOR_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    coordinator: Coordinator
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., coordinator: _Optional[_Union[Coordinator, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class ListCoordinatorThreadsRequest(_message.Message):
+    __slots__ = ("context", "coordinator")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    COORDINATOR_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    coordinator: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., coordinator: _Optional[str] = ...) -> None: ...
+
+class ListCoordinatorThreadsResponse(_message.Message):
+    __slots__ = ("error", "threads", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    THREADS_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    threads: _containers.RepeatedCompositeFieldContainer[CoordinatorThread]
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., threads: _Optional[_Iterable[_Union[CoordinatorThread, _Mapping]]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class OpenCoordinatorThreadRequest(_message.Message):
+    __slots__ = ("context", "coordinator", "title", "text", "project_ids", "task_ids")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    COORDINATOR_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_IDS_FIELD_NUMBER: _ClassVar[int]
+    TASK_IDS_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    coordinator: str
+    title: str
+    text: str
+    project_ids: _containers.RepeatedScalarFieldContainer[int]
+    task_ids: _containers.RepeatedScalarFieldContainer[int]
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., coordinator: _Optional[str] = ..., title: _Optional[str] = ..., text: _Optional[str] = ..., project_ids: _Optional[_Iterable[int]] = ..., task_ids: _Optional[_Iterable[int]] = ...) -> None: ...
+
+class OpenCoordinatorThreadResponse(_message.Message):
+    __slots__ = ("error", "thread", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    thread: CoordinatorThread
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., thread: _Optional[_Union[CoordinatorThread, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class CloseCoordinatorThreadRequest(_message.Message):
+    __slots__ = ("context", "coordinator", "thread_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    COORDINATOR_FIELD_NUMBER: _ClassVar[int]
+    THREAD_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    coordinator: str
+    thread_id: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., coordinator: _Optional[str] = ..., thread_id: _Optional[int] = ...) -> None: ...
+
+class CloseCoordinatorThreadResponse(_message.Message):
+    __slots__ = ("error", "thread", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    thread: CoordinatorThread
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., thread: _Optional[_Union[CoordinatorThread, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class ListCoordinatorProposalsRequest(_message.Message):
+    __slots__ = ("context", "coordinator")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    COORDINATOR_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    coordinator: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., coordinator: _Optional[str] = ...) -> None: ...
+
+class ListCoordinatorProposalsResponse(_message.Message):
+    __slots__ = ("error", "proposals", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    PROPOSALS_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    proposals: _containers.RepeatedCompositeFieldContainer[CoordinatorProposal]
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., proposals: _Optional[_Iterable[_Union[CoordinatorProposal, _Mapping]]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class ListCoordinatorRequestsRequest(_message.Message):
+    __slots__ = ("context", "workspace_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ...) -> None: ...
+
+class ListCoordinatorRequestsResponse(_message.Message):
+    __slots__ = ("error", "requests", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    REQUESTS_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    requests: _containers.RepeatedCompositeFieldContainer[CoordinatorRequestEntry]
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., requests: _Optional[_Iterable[_Union[CoordinatorRequestEntry, _Mapping]]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class ApproveCoordinatorRequestRequest(_message.Message):
+    __slots__ = ("context", "workspace_id", "request_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    request_id: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., request_id: _Optional[int] = ...) -> None: ...
+
+class ApproveCoordinatorRequestResponse(_message.Message):
+    __slots__ = ("error", "request", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    request: CoordinatorRequestEntry
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., request: _Optional[_Union[CoordinatorRequestEntry, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class DeclineCoordinatorRequestRequest(_message.Message):
+    __slots__ = ("context", "workspace_id", "request_id", "reason")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    request_id: int
+    reason: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., request_id: _Optional[int] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class DeclineCoordinatorRequestResponse(_message.Message):
+    __slots__ = ("error", "request", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    request: CoordinatorRequestEntry
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., request: _Optional[_Union[CoordinatorRequestEntry, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class GetMasterRequest(_message.Message):
+    __slots__ = ("context", "workspace_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ...) -> None: ...
+
+class GetMasterResponse(_message.Message):
+    __slots__ = ("error", "master", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    MASTER_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    master: MasterState
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., master: _Optional[_Union[MasterState, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class StartMasterRequest(_message.Message):
+    __slots__ = ("context", "workspace_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ...) -> None: ...
+
+class StartMasterResponse(_message.Message):
+    __slots__ = ("error", "master", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    MASTER_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    master: MasterState
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., master: _Optional[_Union[MasterState, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class NewMasterRequest(_message.Message):
+    __slots__ = ("context", "workspace_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ...) -> None: ...
+
+class NewMasterResponse(_message.Message):
+    __slots__ = ("error", "master", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    MASTER_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    master: MasterState
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., master: _Optional[_Union[MasterState, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class StopMasterRequest(_message.Message):
+    __slots__ = ("context", "workspace_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ...) -> None: ...
+
+class StopMasterResponse(_message.Message):
+    __slots__ = ("error", "master", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    MASTER_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    master: MasterState
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., master: _Optional[_Union[MasterState, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class ListMasterRequestsRequest(_message.Message):
+    __slots__ = ("context", "workspace_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ...) -> None: ...
+
+class ListMasterRequestsResponse(_message.Message):
+    __slots__ = ("error", "requests", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    REQUESTS_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    requests: _containers.RepeatedCompositeFieldContainer[MasterRequestEntry]
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., requests: _Optional[_Iterable[_Union[MasterRequestEntry, _Mapping]]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class ApproveMasterRequestRequest(_message.Message):
+    __slots__ = ("context", "workspace_id", "request_id", "comment")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    COMMENT_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    request_id: int
+    comment: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., request_id: _Optional[int] = ..., comment: _Optional[str] = ...) -> None: ...
+
+class ApproveMasterRequestResponse(_message.Message):
+    __slots__ = ("error", "request", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    request: MasterRequestEntry
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., request: _Optional[_Union[MasterRequestEntry, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class DenyMasterRequestRequest(_message.Message):
+    __slots__ = ("context", "workspace_id", "request_id", "comment")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    COMMENT_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    request_id: int
+    comment: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., request_id: _Optional[int] = ..., comment: _Optional[str] = ...) -> None: ...
+
+class DenyMasterRequestResponse(_message.Message):
+    __slots__ = ("error", "request", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    request: MasterRequestEntry
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., request: _Optional[_Union[MasterRequestEntry, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class ReadMasterOutputRequest(_message.Message):
+    __slots__ = ("context", "workspace_id", "request_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    request_id: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., request_id: _Optional[int] = ...) -> None: ...
+
+class ReadMasterOutputResponse(_message.Message):
+    __slots__ = ("error", "output", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    OUTPUT_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    output: str
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., output: _Optional[str] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class GetCoordinatorSettingsRequest(_message.Message):
+    __slots__ = ("context", "workspace_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ...) -> None: ...
+
+class GetCoordinatorSettingsResponse(_message.Message):
+    __slots__ = ("error", "settings", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    SETTINGS_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    settings: CoordinatorSettings
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., settings: _Optional[_Union[CoordinatorSettings, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class UpdateCoordinatorSettingsRequest(_message.Message):
+    __slots__ = ("context", "workspace_id", "settings")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    SETTINGS_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    settings: CoordinatorSettings
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., settings: _Optional[_Union[CoordinatorSettings, _Mapping]] = ...) -> None: ...
+
+class UpdateCoordinatorSettingsResponse(_message.Message):
+    __slots__ = ("error", "settings", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    SETTINGS_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    settings: CoordinatorSettings
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., settings: _Optional[_Union[CoordinatorSettings, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
 class ReadRunEvents(_message.Message):
     __slots__ = ("task_id", "run_id", "after_seq")
     TASK_ID_FIELD_NUMBER: _ClassVar[int]

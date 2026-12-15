@@ -1,6 +1,7 @@
 // NATS-RPC contract for the work kernel domain (projects, tasks, runs,
-// workflows, schedules). Mirrors naas_abi_core/services/work/WorkPorts.py
-// (Work, WorkSchedules).
+// workflows, schedules, each person's coordinators and Master). Mirrors
+// naas_abi_core/services/work/WorkPorts.py (Work, WorkSchedules,
+// WorkCoordinators).
 //
 // Subjects: abi.svc.work.v1.<operation>, one per Request below. A file's bytes
 // travel on the transfer/v1 stream abi.svc.work.v1.transfer, operations
@@ -848,6 +849,465 @@ message AddScheduleFile {
 message ReadScheduleFile {
   int64 schedule_id = 1;
   int64 file_id = 2;
+}
+
+// -- Coordinators and Masters: each person's own ------------------------------------
+//
+// A coordinator is named by its place alone (coordinator: "project:3",
+// "workspace:w1", "organisation:o1"): its person is the caller, never a field.
+// An organisation's requests, Masters and settings are named by a workspace of
+// it (workspace_id); a request by its id in that organisation.
+
+// What a coordinator or a Master runs. Unset model, effort: the agent's default.
+message CoordinatorRecipe {
+  string provider = 1;
+  optional string model = 2;
+  optional string effort = 3;
+}
+
+message Coordinator {
+  string key = 1;  // its place: project:<id>, workspace:<id>, organisation:<id>
+  string kind = 2;
+  string label = 3;
+  bool enabled = 4;
+  CoordinatorRecipe recipe = 5;
+  bool inherits = 6;  // recipe is the default of its kind
+  bool live = 7;
+  bool starting = 8;
+  optional string session_id = 9;
+  bool resumes = 10;
+  int64 queued = 11;
+  optional string error = 12;
+  int64 unread = 13;
+  int64 escalations = 14;
+  int64 open_items = 15;
+  int64 proposals = 16;
+  int64 requests = 17;
+  optional string workspace_id = 18;  // unset for an organisation's
+  optional int64 project_id = 19;
+}
+
+// One entry of a chat. details: one JSON object, the fields of a proposal,
+// request, master or thread entry.
+message CoordinatorLogEntry {
+  int64 id = 1;
+  string kind = 2;
+  string text = 3;
+  google.protobuf.Timestamp at = 4;
+  optional string author = 5;
+  optional string recipient = 6;
+  optional int64 task_id = 7;
+  optional int64 thread_id = 8;
+  bytes details = 9;
+}
+
+// A page of a chat, oldest first; more: older entries remain. read_up_to: the
+// read mark.
+message CoordinatorLog {
+  repeated CoordinatorLogEntry entries = 1;
+  bool more = 2;
+  int64 read_up_to = 3;
+  int64 unread = 4;
+}
+
+message CoordinatorThread {
+  int64 id = 1;
+  string coordinator = 2;
+  string title = 3;
+  string status = 4;  // open, wrapped_up, closed
+  google.protobuf.Timestamp opened_at = 5;
+  google.protobuf.Timestamp updated_at = 6;
+  string opener = 7;
+  string summary = 8;
+  google.protobuf.Timestamp ended_at = 9;  // unset while open
+  repeated int64 project_ids = 10;
+  repeated int64 task_ids = 11;
+  int64 unread = 12;
+  bool live = 13;
+  bool starting = 14;
+  optional string session_id = 15;
+  optional string error = 16;
+}
+
+message CoordinatorProposal {
+  int64 id = 1;
+  int64 project_id = 2;
+  int64 origin_id = 3;
+  string by = 4;
+  string title = 5;
+  string description = 6;
+  google.protobuf.Timestamp at = 7;
+  string state = 8;
+  optional int64 task_id = 9;
+  optional string reason = 10;
+}
+
+// A coordinator's request to its person (WorkPorts.CoordinatorRequest).
+// coordinator: its coordinator's place (project:3).
+message CoordinatorRequestEntry {
+  int64 id = 1;
+  string person = 2;
+  string kind = 3;  // steps, master
+  string reason = 4;
+  string state = 5;
+  google.protobuf.Timestamp at = 6;
+  optional int64 task_id = 7;
+  repeated string steps = 8;
+  repeated string needs = 9;
+  string coordinator = 10;
+  google.protobuf.Timestamp settled_at = 11;
+  optional string outcome = 12;
+  int64 ran = 13;
+  optional string settled_by = 14;
+  bool yours = 15;
+  bool may_approve = 16;
+  bool may_decline = 17;
+  string says = 18;  // its steps in words: "move it to Done"
+}
+
+message MasterState {
+  bool live = 1;
+  bool starting = 2;
+  optional string session_id = 3;
+  optional int64 project_id = 4;
+  optional string provider = 5;
+  optional string model = 6;
+  optional string effort = 7;
+  bool resumes = 8;
+  optional string error = 9;
+}
+
+// A Master's write request (WorkPorts.MasterRequest). action: one JSON object.
+message MasterRequestEntry {
+  int64 id = 1;
+  string person = 2;
+  string master = 3;
+  bytes action = 4;
+  string why = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp expires_at = 7;
+  string state = 8;
+  optional string comment = 9;
+  google.protobuf.Timestamp decided_at = 10;
+  optional string decided_by = 11;
+  google.protobuf.Timestamp finished_at = 12;
+  optional int64 status = 13;
+  optional int64 code = 14;
+  optional string error = 15;
+  bool has_output = 16;
+  repeated string needs = 17;
+  bool yours = 18;
+  bool may_approve = 19;
+  bool may_decline = 20;
+}
+
+// Settings > Coordinators of an organisation. version: the one read; an update
+// over a newer one is VERSION_CONFLICT.
+message CoordinatorSettings {
+  CoordinatorRecipe project_recipe = 1;
+  CoordinatorRecipe workspace_recipe = 2;
+  CoordinatorRecipe organisation_recipe = 3;
+  CoordinatorRecipe master_recipe = 4;
+  int64 wait_timeout_minutes = 5;
+  int64 idle_stop_minutes = 6;
+  int64 quiet_minutes = 7;
+  int64 max_open_threads = 8;
+  optional int64 home_project = 9;
+  int64 version = 10;
+}
+
+// -- Coordinator and Master operations ----------------------------------------------
+// The caller's coordinators seen from the workspace: their organisation's, the
+// workspace's, then each of its projects' (GetCoordinator).
+message ListCoordinatorsRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+}
+
+message ListCoordinatorsResponse {
+  abi.common.v1.CallError error = 1;
+  repeated Coordinator coordinators = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message GetCoordinatorRequest {
+  abi.common.v1.CallContext context = 1;
+  string coordinator = 2;
+}
+
+message GetCoordinatorResponse {
+  abi.common.v1.CallError error = 1;
+  Coordinator coordinator = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+// Its switch (on: the caller's consent, given in their own call) and recipe
+// (ConfigureCoordinator).
+message ConfigureCoordinatorRequest {
+  abi.common.v1.CallContext context = 1;
+  string coordinator = 2;
+  bool enabled = 3;
+  CoordinatorRecipe recipe = 4;  // unset: the default of its kind
+}
+
+message ConfigureCoordinatorResponse {
+  abi.common.v1.CallError error = 1;
+  Coordinator coordinator = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message ReadCoordinatorLogRequest {
+  abi.common.v1.CallContext context = 1;
+  string coordinator = 2;
+  optional int64 thread_id = 3;  // unset: its main chat
+  optional int64 before = 4;  // unset: the newest
+  optional int64 limit = 5;  // unset: 50
+}
+
+message ReadCoordinatorLogResponse {
+  abi.common.v1.CallError error = 1;
+  CoordinatorLog log = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message MarkCoordinatorReadRequest {
+  abi.common.v1.CallContext context = 1;
+  string coordinator = 2;
+  int64 up_to = 3;
+  optional int64 thread_id = 4;
+}
+
+message MarkCoordinatorReadResponse {
+  abi.common.v1.CallError error = 1;
+  CoordinatorLog log = 2;  // no entry: the read mark and unread
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message TalkToCoordinatorRequest {
+  abi.common.v1.CallContext context = 1;
+  string coordinator = 2;
+  string text = 3;
+  optional int64 thread_id = 4;
+}
+
+message TalkToCoordinatorResponse {
+  abi.common.v1.CallError error = 1;
+  CoordinatorLogEntry entry = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message WakeCoordinatorRequest {
+  abi.common.v1.CallContext context = 1;
+  string coordinator = 2;
+}
+
+message WakeCoordinatorResponse {
+  abi.common.v1.CallError error = 1;
+  Coordinator coordinator = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message ListCoordinatorThreadsRequest {
+  abi.common.v1.CallContext context = 1;
+  string coordinator = 2;
+}
+
+message ListCoordinatorThreadsResponse {
+  abi.common.v1.CallError error = 1;
+  repeated CoordinatorThread threads = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message OpenCoordinatorThreadRequest {
+  abi.common.v1.CallContext context = 1;
+  string coordinator = 2;
+  string title = 3;
+  string text = 4;
+  repeated int64 project_ids = 5;
+  repeated int64 task_ids = 6;
+}
+
+message OpenCoordinatorThreadResponse {
+  abi.common.v1.CallError error = 1;
+  CoordinatorThread thread = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message CloseCoordinatorThreadRequest {
+  abi.common.v1.CallContext context = 1;
+  string coordinator = 2;
+  int64 thread_id = 3;
+}
+
+message CloseCoordinatorThreadResponse {
+  abi.common.v1.CallError error = 1;
+  CoordinatorThread thread = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message ListCoordinatorProposalsRequest {
+  abi.common.v1.CallContext context = 1;
+  string coordinator = 2;
+}
+
+message ListCoordinatorProposalsResponse {
+  abi.common.v1.CallError error = 1;
+  repeated CoordinatorProposal proposals = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+// The open requests the caller settles: their own coordinators', and those
+// that name them as a request approver.
+message ListCoordinatorRequestsRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+}
+
+message ListCoordinatorRequestsResponse {
+  abi.common.v1.CallError error = 1;
+  repeated CoordinatorRequestEntry requests = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message ApproveCoordinatorRequestRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+  int64 request_id = 3;
+}
+
+message ApproveCoordinatorRequestResponse {
+  abi.common.v1.CallError error = 1;
+  CoordinatorRequestEntry request = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message DeclineCoordinatorRequestRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+  int64 request_id = 3;
+  optional string reason = 4;
+}
+
+message DeclineCoordinatorRequestResponse {
+  abi.common.v1.CallError error = 1;
+  CoordinatorRequestEntry request = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message GetMasterRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+}
+
+message GetMasterResponse {
+  abi.common.v1.CallError error = 1;
+  MasterState master = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message StartMasterRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+}
+
+message StartMasterResponse {
+  abi.common.v1.CallError error = 1;
+  MasterState master = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message NewMasterRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+}
+
+message NewMasterResponse {
+  abi.common.v1.CallError error = 1;
+  MasterState master = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message StopMasterRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+}
+
+message StopMasterResponse {
+  abi.common.v1.CallError error = 1;
+  MasterState master = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message ListMasterRequestsRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+}
+
+message ListMasterRequestsResponse {
+  abi.common.v1.CallError error = 1;
+  repeated MasterRequestEntry requests = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message ApproveMasterRequestRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+  int64 request_id = 3;
+  optional string comment = 4;
+}
+
+message ApproveMasterRequestResponse {
+  abi.common.v1.CallError error = 1;
+  MasterRequestEntry request = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message DenyMasterRequestRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+  int64 request_id = 3;
+  optional string comment = 4;
+}
+
+message DenyMasterRequestResponse {
+  abi.common.v1.CallError error = 1;
+  MasterRequestEntry request = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message ReadMasterOutputRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+  int64 request_id = 3;
+}
+
+message ReadMasterOutputResponse {
+  abi.common.v1.CallError error = 1;
+  string output = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message GetCoordinatorSettingsRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+}
+
+message GetCoordinatorSettingsResponse {
+  abi.common.v1.CallError error = 1;
+  CoordinatorSettings settings = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message UpdateCoordinatorSettingsRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+  CoordinatorSettings settings = 3;
+}
+
+message UpdateCoordinatorSettingsResponse {
+  abi.common.v1.CallError error = 1;
+  CoordinatorSettings settings = 2;
+  optional ConflictDetail conflict_detail = 15;
 }
 
 // -- A run's events (transfer/v1, abi.svc.work.v1.events) -------------------------

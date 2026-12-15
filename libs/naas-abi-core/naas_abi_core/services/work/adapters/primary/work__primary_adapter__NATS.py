@@ -1,5 +1,5 @@
-"""NATS primary adapter of ``work``: the serving engine's work service (``Work`` and ``WorkSchedules``), over request
-and reply, and its file bytes over a ``transfer/v1`` stream.
+"""NATS primary adapter of ``work``: the serving engine's work service (``Work``, ``WorkSchedules`` and
+``WorkCoordinators``), over request and reply, and its file bytes over a ``transfer/v1`` stream.
 
 Each call is authenticated (``nats_rpc.authenticate_request``) and runs as the verified caller, on the domain's
 worker pool. The caller is never read from a request field. The service checks IAM itself, on the stored resource,
@@ -82,8 +82,10 @@ from naas_abi_core.services.work.adapters.work_nats_contract import (
     error_of,
 )
 from naas_abi_core.services.work.board.domain.files import MAX_FILE_SIZE
+from naas_abi_core.services.work.coordinators.domain.models import LOG_PAGE
 from naas_abi_core.services.work.WorkPorts import (
     Work,
+    WorkCoordinators,
     WorkInvalid,
     WorkNotFound,
     WorkSchedules,
@@ -106,12 +108,12 @@ def _transfer_error(exc: Exception) -> tuple[str, str] | None:
     return (refused.code, refused.message) if refused is not None else None
 
 
-class _WorkAndSchedules(Work, WorkSchedules, Protocol):
-    """What the primary serves: the work service's operations and its schedules'."""
+class _WorkAndSchedules(Work, WorkSchedules, WorkCoordinators, Protocol):
+    """What the primary serves: the work service's operations, its schedules' and its coordinators'."""
 
 
 class WorkPrimaryAdapterNATS(ServiceWithTransfers):
-    """Serves ``Work`` and ``WorkSchedules`` (the serving engine's ``WorkService``)."""
+    """Serves ``Work``, ``WorkSchedules`` and ``WorkCoordinators`` (the serving engine's ``WorkService``)."""
 
     def __init__(self, work: Work, verifier: TokenVerifier) -> None:
         # The serving engine's WorkService has both; a stub without the schedules' operations refuses them as a
@@ -308,6 +310,126 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
                 pb.PreviewScheduleRequest,
                 pb.PreviewScheduleResponse,
                 self._preview_schedule,
+            ),
+            "list_coordinators": (
+                pb.ListCoordinatorsRequest,
+                pb.ListCoordinatorsResponse,
+                self._list_coordinators,
+            ),
+            "get_coordinator": (
+                pb.GetCoordinatorRequest,
+                pb.GetCoordinatorResponse,
+                self._get_coordinator,
+            ),
+            "configure_coordinator": (
+                pb.ConfigureCoordinatorRequest,
+                pb.ConfigureCoordinatorResponse,
+                self._configure_coordinator,
+            ),
+            "read_coordinator_log": (
+                pb.ReadCoordinatorLogRequest,
+                pb.ReadCoordinatorLogResponse,
+                self._read_coordinator_log,
+            ),
+            "mark_coordinator_read": (
+                pb.MarkCoordinatorReadRequest,
+                pb.MarkCoordinatorReadResponse,
+                self._mark_coordinator_read,
+            ),
+            "talk_to_coordinator": (
+                pb.TalkToCoordinatorRequest,
+                pb.TalkToCoordinatorResponse,
+                self._talk_to_coordinator,
+            ),
+            "wake_coordinator": (
+                pb.WakeCoordinatorRequest,
+                pb.WakeCoordinatorResponse,
+                self._wake_coordinator,
+            ),
+            "list_coordinator_threads": (
+                pb.ListCoordinatorThreadsRequest,
+                pb.ListCoordinatorThreadsResponse,
+                self._list_coordinator_threads,
+            ),
+            "open_coordinator_thread": (
+                pb.OpenCoordinatorThreadRequest,
+                pb.OpenCoordinatorThreadResponse,
+                self._open_coordinator_thread,
+            ),
+            "close_coordinator_thread": (
+                pb.CloseCoordinatorThreadRequest,
+                pb.CloseCoordinatorThreadResponse,
+                self._close_coordinator_thread,
+            ),
+            "list_coordinator_proposals": (
+                pb.ListCoordinatorProposalsRequest,
+                pb.ListCoordinatorProposalsResponse,
+                self._list_coordinator_proposals,
+            ),
+            "list_coordinator_requests": (
+                pb.ListCoordinatorRequestsRequest,
+                pb.ListCoordinatorRequestsResponse,
+                self._list_coordinator_requests,
+            ),
+            "approve_coordinator_request": (
+                pb.ApproveCoordinatorRequestRequest,
+                pb.ApproveCoordinatorRequestResponse,
+                self._approve_coordinator_request,
+            ),
+            "decline_coordinator_request": (
+                pb.DeclineCoordinatorRequestRequest,
+                pb.DeclineCoordinatorRequestResponse,
+                self._decline_coordinator_request,
+            ),
+            "get_master": (
+                pb.GetMasterRequest,
+                pb.GetMasterResponse,
+                self._get_master,
+            ),
+            "start_master": (
+                pb.StartMasterRequest,
+                pb.StartMasterResponse,
+                self._start_master,
+            ),
+            "new_master": (
+                pb.NewMasterRequest,
+                pb.NewMasterResponse,
+                self._new_master,
+            ),
+            "stop_master": (
+                pb.StopMasterRequest,
+                pb.StopMasterResponse,
+                self._stop_master,
+            ),
+            "list_master_requests": (
+                pb.ListMasterRequestsRequest,
+                pb.ListMasterRequestsResponse,
+                self._list_master_requests,
+            ),
+            "approve_master_request": (
+                pb.ApproveMasterRequestRequest,
+                pb.ApproveMasterRequestResponse,
+                self._approve_master_request,
+            ),
+            "deny_master_request": (
+                pb.DenyMasterRequestRequest,
+                pb.DenyMasterRequestResponse,
+                self._deny_master_request,
+            ),
+            "read_master_output": (
+                pb.ReadMasterOutputRequest,
+                pb.ReadMasterOutputResponse,
+                self._read_master_output,
+            ),
+            "get_coordinator_settings": (
+                pb.GetCoordinatorSettingsRequest,
+                pb.GetCoordinatorSettingsResponse,
+                self._get_coordinator_settings,
+            ),
+            "update_coordinator_settings": (
+                pb.UpdateCoordinatorSettingsRequest,
+                pb.UpdateCoordinatorSettingsResponse,
+                self._update_coordinator_settings,
             ),
         }
         assert set(self._calls) == set(OPERATIONS)
@@ -633,6 +755,211 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
         for at in due:
             response.due.add().FromDatetime(at)
         return response
+
+    # -- coordinators and Masters (each the caller's own) -----------------------------
+
+    def _list_coordinators(
+        self, req: pb.ListCoordinatorsRequest
+    ) -> pb.ListCoordinatorsResponse:
+        found = self._work.list_coordinators(req.workspace_id)
+        return pb.ListCoordinatorsResponse(
+            coordinators=[to_pb(c, pb.Coordinator) for c in found]
+        )
+
+    def _get_coordinator(
+        self, req: pb.GetCoordinatorRequest
+    ) -> pb.GetCoordinatorResponse:
+        found = self._work.get_coordinator(req.coordinator)
+        return pb.GetCoordinatorResponse(coordinator=to_pb(found, pb.Coordinator))
+
+    def _configure_coordinator(
+        self, req: pb.ConfigureCoordinatorRequest
+    ) -> pb.ConfigureCoordinatorResponse:
+        found = self._work.configure_coordinator(
+            req.coordinator,
+            req.enabled,
+            from_pb(req.recipe) if req.HasField("recipe") else None,
+        )
+        return pb.ConfigureCoordinatorResponse(coordinator=to_pb(found, pb.Coordinator))
+
+    def _read_coordinator_log(
+        self, req: pb.ReadCoordinatorLogRequest
+    ) -> pb.ReadCoordinatorLogResponse:
+        log = self._work.read_coordinator_log(
+            req.coordinator,
+            req.thread_id if req.HasField("thread_id") else None,
+            req.before if req.HasField("before") else None,
+            req.limit if req.HasField("limit") else LOG_PAGE,
+        )
+        return pb.ReadCoordinatorLogResponse(log=to_pb(log, pb.CoordinatorLog))
+
+    def _mark_coordinator_read(
+        self, req: pb.MarkCoordinatorReadRequest
+    ) -> pb.MarkCoordinatorReadResponse:
+        log = self._work.mark_coordinator_read(
+            req.coordinator,
+            req.up_to,
+            req.thread_id if req.HasField("thread_id") else None,
+        )
+        return pb.MarkCoordinatorReadResponse(log=to_pb(log, pb.CoordinatorLog))
+
+    def _talk_to_coordinator(
+        self, req: pb.TalkToCoordinatorRequest
+    ) -> pb.TalkToCoordinatorResponse:
+        entry = self._work.talk_to_coordinator(
+            req.coordinator,
+            req.text,
+            req.thread_id if req.HasField("thread_id") else None,
+        )
+        return pb.TalkToCoordinatorResponse(entry=to_pb(entry, pb.CoordinatorLogEntry))
+
+    def _wake_coordinator(
+        self, req: pb.WakeCoordinatorRequest
+    ) -> pb.WakeCoordinatorResponse:
+        found = self._work.wake_coordinator(req.coordinator)
+        return pb.WakeCoordinatorResponse(coordinator=to_pb(found, pb.Coordinator))
+
+    def _list_coordinator_threads(
+        self, req: pb.ListCoordinatorThreadsRequest
+    ) -> pb.ListCoordinatorThreadsResponse:
+        threads = self._work.list_coordinator_threads(req.coordinator)
+        return pb.ListCoordinatorThreadsResponse(
+            threads=[to_pb(t, pb.CoordinatorThread) for t in threads]
+        )
+
+    def _open_coordinator_thread(
+        self, req: pb.OpenCoordinatorThreadRequest
+    ) -> pb.OpenCoordinatorThreadResponse:
+        thread = self._work.open_coordinator_thread(
+            req.coordinator,
+            req.title,
+            req.text,
+            tuple(req.project_ids),
+            tuple(req.task_ids),
+        )
+        return pb.OpenCoordinatorThreadResponse(
+            thread=to_pb(thread, pb.CoordinatorThread)
+        )
+
+    def _close_coordinator_thread(
+        self, req: pb.CloseCoordinatorThreadRequest
+    ) -> pb.CloseCoordinatorThreadResponse:
+        thread = self._work.close_coordinator_thread(req.coordinator, req.thread_id)
+        return pb.CloseCoordinatorThreadResponse(
+            thread=to_pb(thread, pb.CoordinatorThread)
+        )
+
+    def _list_coordinator_proposals(
+        self, req: pb.ListCoordinatorProposalsRequest
+    ) -> pb.ListCoordinatorProposalsResponse:
+        proposals = self._work.list_coordinator_proposals(req.coordinator)
+        return pb.ListCoordinatorProposalsResponse(
+            proposals=[to_pb(p, pb.CoordinatorProposal) for p in proposals]
+        )
+
+    def _list_coordinator_requests(
+        self, req: pb.ListCoordinatorRequestsRequest
+    ) -> pb.ListCoordinatorRequestsResponse:
+        requests = self._work.list_coordinator_requests(req.workspace_id)
+        return pb.ListCoordinatorRequestsResponse(
+            requests=[to_pb(r, pb.CoordinatorRequestEntry) for r in requests]
+        )
+
+    def _approve_coordinator_request(
+        self, req: pb.ApproveCoordinatorRequestRequest
+    ) -> pb.ApproveCoordinatorRequestResponse:
+        settled = self._work.approve_coordinator_request(
+            req.workspace_id, req.request_id
+        )
+        return pb.ApproveCoordinatorRequestResponse(
+            request=to_pb(settled, pb.CoordinatorRequestEntry)
+        )
+
+    def _decline_coordinator_request(
+        self, req: pb.DeclineCoordinatorRequestRequest
+    ) -> pb.DeclineCoordinatorRequestResponse:
+        settled = self._work.decline_coordinator_request(
+            req.workspace_id,
+            req.request_id,
+            req.reason if req.HasField("reason") else None,
+        )
+        return pb.DeclineCoordinatorRequestResponse(
+            request=to_pb(settled, pb.CoordinatorRequestEntry)
+        )
+
+    def _get_master(self, req: pb.GetMasterRequest) -> pb.GetMasterResponse:
+        state = self._work.get_master(req.workspace_id)
+        return pb.GetMasterResponse(master=to_pb(state, pb.MasterState))
+
+    def _start_master(self, req: pb.StartMasterRequest) -> pb.StartMasterResponse:
+        state = self._work.start_master(req.workspace_id)
+        return pb.StartMasterResponse(master=to_pb(state, pb.MasterState))
+
+    def _new_master(self, req: pb.NewMasterRequest) -> pb.NewMasterResponse:
+        state = self._work.new_master(req.workspace_id)
+        return pb.NewMasterResponse(master=to_pb(state, pb.MasterState))
+
+    def _stop_master(self, req: pb.StopMasterRequest) -> pb.StopMasterResponse:
+        state = self._work.stop_master(req.workspace_id)
+        return pb.StopMasterResponse(master=to_pb(state, pb.MasterState))
+
+    def _list_master_requests(
+        self, req: pb.ListMasterRequestsRequest
+    ) -> pb.ListMasterRequestsResponse:
+        requests = self._work.list_master_requests(req.workspace_id)
+        return pb.ListMasterRequestsResponse(
+            requests=[to_pb(r, pb.MasterRequestEntry) for r in requests]
+        )
+
+    def _approve_master_request(
+        self, req: pb.ApproveMasterRequestRequest
+    ) -> pb.ApproveMasterRequestResponse:
+        answered = self._work.approve_master_request(
+            req.workspace_id,
+            req.request_id,
+            req.comment if req.HasField("comment") else None,
+        )
+        return pb.ApproveMasterRequestResponse(
+            request=to_pb(answered, pb.MasterRequestEntry)
+        )
+
+    def _deny_master_request(
+        self, req: pb.DenyMasterRequestRequest
+    ) -> pb.DenyMasterRequestResponse:
+        answered = self._work.deny_master_request(
+            req.workspace_id,
+            req.request_id,
+            req.comment if req.HasField("comment") else None,
+        )
+        return pb.DenyMasterRequestResponse(
+            request=to_pb(answered, pb.MasterRequestEntry)
+        )
+
+    def _read_master_output(
+        self, req: pb.ReadMasterOutputRequest
+    ) -> pb.ReadMasterOutputResponse:
+        output = self._work.read_master_output(req.workspace_id, req.request_id)
+        return pb.ReadMasterOutputResponse(output=output)
+
+    def _get_coordinator_settings(
+        self, req: pb.GetCoordinatorSettingsRequest
+    ) -> pb.GetCoordinatorSettingsResponse:
+        settings = self._work.get_coordinator_settings(req.workspace_id)
+        return pb.GetCoordinatorSettingsResponse(
+            settings=to_pb(settings, pb.CoordinatorSettings)
+        )
+
+    def _update_coordinator_settings(
+        self, req: pb.UpdateCoordinatorSettingsRequest
+    ) -> pb.UpdateCoordinatorSettingsResponse:
+        if not req.HasField("settings"):
+            raise WorkInvalid("Give the settings.")
+        settings = self._work.update_coordinator_settings(
+            req.workspace_id, from_pb(req.settings)
+        )
+        return pb.UpdateCoordinatorSettingsResponse(
+            settings=to_pb(settings, pb.CoordinatorSettings)
+        )
 
     # -- files (transfer/v1) -------------------------------------------------------------
 

@@ -33,7 +33,7 @@ from naas_abi_core.services.iam.tests.authorization_contract import (
     contract_iam,
     nats_server,
 )
-from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness
+from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness, org
 from naas_abi_core.services.work.adapters.secondary.WorkSecondaryAdapterNATSClient import (
     WorkSecondaryAdapterNATSClient,
 )
@@ -125,6 +125,18 @@ class Refusing:
     def update_workflow(self, *_: Any) -> Any:
         return self._answer("update_workflow", None)
 
+    def get_coordinator(self, coordinator: str) -> Any:
+        return self._answer("get_coordinator", None)
+
+    def configure_coordinator(self, *_: Any) -> Any:
+        return self._answer("configure_coordinator", None)
+
+    def talk_to_coordinator(self, *_: Any) -> Any:
+        return self._answer("talk_to_coordinator", None)
+
+    def update_coordinator_settings(self, *_: Any) -> Any:
+        return self._answer("update_coordinator_settings", None)
+
 
 REFUSALS: dict[str, tuple[BaseException, str, bool]] = {
     "get_project": (WorkNotFound("No project 1"), "NOT_FOUND", False),
@@ -147,6 +159,26 @@ REFUSALS: dict[str, tuple[BaseException, str, bool]] = {
         "INVALID_ARGUMENT",
         False,
     ),
+    "get_coordinator": (
+        WorkNotFound("No coordinator project:1"),
+        "NOT_FOUND",
+        False,
+    ),
+    "configure_coordinator": (
+        PermissionDeniedError(message="Read only"),
+        "PERMISSION_DENIED",
+        False,
+    ),
+    "talk_to_coordinator": (
+        WorkInvalid("Its coordinator is off: switch it on first."),
+        "INVALID_ARGUMENT",
+        False,
+    ),
+    "update_coordinator_settings": (
+        WorkConflict("Read them again."),
+        "VERSION_CONFLICT",
+        False,
+    ),
 }
 
 REQUESTS: dict[str, tuple[Any, Any]] = {
@@ -160,6 +192,24 @@ REQUESTS: dict[str, tuple[Any, Any]] = {
     "update_workflow": (
         pb.UpdateWorkflowRequest(workspace_id=WS, workflow_id=1, definition=b"{}"),
         pb.UpdateWorkflowResponse,
+    ),
+    "get_coordinator": (
+        pb.GetCoordinatorRequest(coordinator="project:1"),
+        pb.GetCoordinatorResponse,
+    ),
+    "configure_coordinator": (
+        pb.ConfigureCoordinatorRequest(coordinator="project:1", enabled=True),
+        pb.ConfigureCoordinatorResponse,
+    ),
+    "talk_to_coordinator": (
+        pb.TalkToCoordinatorRequest(coordinator="project:1", text="Hello"),
+        pb.TalkToCoordinatorResponse,
+    ),
+    "update_coordinator_settings": (
+        pb.UpdateCoordinatorSettingsRequest(
+            workspace_id=WS, settings=pb.CoordinatorSettings()
+        ),
+        pb.UpdateCoordinatorSettingsResponse,
     ),
 }
 
@@ -576,3 +626,140 @@ def test_over_nats_check_add_file_refuses_as_an_upload_and_adds_nothing(world: W
 
     with as_service_account("engine"):
         assert world.service.get_task(task.id).files == ()
+
+
+# -- coordinators and Masters over NATS, with IAM ------------------------------------------------
+
+
+@pytest.fixture
+def coordinated(nats_url, work_store, object_storage) -> Iterator[World]:
+    """The IAM world, its organisation's coordinators and Masters composed (no agent session service)."""
+    iam = contract_iam()
+    iam._register_catalog(NEXUS)
+    h = IAMHarness(iam)
+    workspace = h.register(WS)
+    people = {}
+    for role in ("viewer", "member", "admin"):
+        people[role] = h.user(role)
+        h.attach(f"builtin.{role}", people[role].id, workspace)
+    people["other"] = h.user("other")
+    h.attach("builtin.member", people["other"].id, workspace)
+    people["owner"] = h.user("owner")
+    h.attach("builtin.admin", people["owner"].id, org())
+    holder: list[WorkService] = []
+    host = WorkHost(
+        work_store,
+        object_storage,
+        lease_seconds=5.0,
+        organisation_of=lambda w: holder[0].organisation_of(w),
+    )
+    service = WorkService(host)
+    holder.append(service)
+    service.set_services(IEngine.Services(iam=iam))
+    host.bind_organisations(service.organisation_binding())
+    host.start()
+    wait_for(lambda: host.serving)
+    remote = Served(service, nats_url)
+    try:
+        yield World(h, remote, service, workspace, people)
+    finally:
+        remote.stop()
+        host.stop()
+
+
+def test_over_nats_a_member_switches_on_their_own_coordinator_alone(
+    coordinated: World,
+):
+    world = coordinated
+    work = world.served.client("api")
+    with world.as_("admin"):
+        project = work.create_project(WS, NewProject("web"))
+    key = f"project:{project.id}"
+    with world.as_("member"):
+        on = work.configure_coordinator(key, True)
+        assert (on.key, on.enabled) == (key, True)
+        assert {c.key: c.enabled for c in work.list_coordinators(WS)}[key] is True
+    with world.as_("other"):
+        # Their own coordinator of the project, still off; the Member's is not found.
+        assert work.get_coordinator(key).enabled is False
+        with pytest.raises(WorkNotFound):
+            work.get_coordinator(f"{key}:{world.people['member'].id}")
+    with world.as_("viewer"):
+        # A Viewer reads; a coordinator acts for its person, which takes write.
+        assert work.get_coordinator(key).enabled is False
+        with pytest.raises(PermissionDeniedError):
+            work.configure_coordinator(key, True)
+    with world.as_("member"):
+        assert work.get_coordinator(key).enabled is True
+
+
+def test_over_nats_an_org_admin_updates_the_settings_and_a_member_is_refused(
+    coordinated: World,
+):
+    world = coordinated
+    work = world.served.client("api")
+    with world.as_("owner"):
+        settings = work.get_coordinator_settings(WS)
+        changed = work.update_coordinator_settings(
+            WS, replace(settings, quiet_minutes=settings.quiet_minutes + 1)
+        )
+        assert changed.version > settings.version
+        with pytest.raises(WorkConflict):
+            work.update_coordinator_settings(WS, settings)
+    for who in ("member", "admin"):
+        with world.as_(who):
+            for call in (
+                lambda: work.get_coordinator_settings(WS),
+                lambda: work.update_coordinator_settings(WS, changed),
+            ):
+                with pytest.raises((WorkNotFound, PermissionDeniedError)):
+                    call()
+
+
+def test_over_nats_a_workspace_that_caps_work_at_read_refuses_each_coordinator_write(
+    coordinated: World,
+):
+    """With `service:work` at `read`, each write on a person's coordinators of the workspace is refused over NATS;
+    their reads still work."""
+    world = coordinated
+    work = world.served.client("api")
+    with world.as_("admin"):
+        project = work.create_project(WS, NewProject("web"))
+    key = f"project:{project.id}"
+    with world.as_("member"):
+        work.configure_coordinator(key, True)
+        said = work.talk_to_coordinator(key, "Hello")
+        thread = work.open_coordinator_thread(key, "Release", "Plan it.")
+    with as_service_account("engine"):
+        cap = world.h.iam.create_policy(
+            "Work read only",
+            {"version": "2026-10-13", "statements": cap_statements("read")},
+        )
+        world.h.iam.attach_policy(cap.id, world.people["member"].id, world.workspace)
+
+    writes: dict[str, Callable[[], Any]] = {
+        "configure_coordinator": lambda: work.configure_coordinator(key, False),
+        "configure_workspace": lambda: work.configure_coordinator(
+            f"workspace:{WS}", True
+        ),
+        "talk_to_coordinator": lambda: work.talk_to_coordinator(key, "Again"),
+        "mark_coordinator_read": lambda: work.mark_coordinator_read(key, said.id),
+        "wake_coordinator": lambda: work.wake_coordinator(key),
+        "open_coordinator_thread": lambda: work.open_coordinator_thread(
+            key, "Other", "Plan it."
+        ),
+        "close_coordinator_thread": lambda: work.close_coordinator_thread(
+            key, thread.id
+        ),
+    }
+    refused = []
+    with world.as_("member"):
+        for name, write in writes.items():
+            try:
+                write()
+            except PermissionDeniedError:
+                refused.append(name)
+        assert refused == list(writes)
+        assert work.get_coordinator(key).enabled is True
+        assert said.id in [e.id for e in work.read_coordinator_log(key).entries]
+        assert [t.id for t in work.list_coordinator_threads(key)] == [thread.id]

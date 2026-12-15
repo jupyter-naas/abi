@@ -74,6 +74,34 @@ pause, resume, delete, run now, hand over, add, remove and read a file, preview)
 client binds them too. Both are sync and their models hold plain values, so the NATS adapter, the routes and an SDK
 client can carry them. `WorkService` binds both.
 
+**Coordinators and Masters.** `WorkPorts.WorkCoordinators` has a person's operations on their own coordinators and
+Master, and Settings › Coordinators; `WorkService` binds it with `CoordinatorOperations`
+(`WorkCoordinatorsService.py`), on the organisations the host composed (`host.organisation`). The person is the
+call's (`call_subject`), never a request field. A coordinator is named by its key, `<kind>:<id>` (`project`,
+`workspace`, `organisation`); `<kind>:<id>:<person>` names the caller's own, another person's is `WorkNotFound`.
+
+- **Operations.** Coordinators: list (the caller's own of a workspace: its projects', the workspace's and the
+  organisation's, with on/off, live, unread), get, configure (on, off, its recipe), read the log (a page before an
+  entry; the read mark), mark read, talk (a message, in a thread or not), wake. Threads: list, open, close. Proposals:
+  list a coordinator's open ones. Requests: list (the caller's own coordinators' and those that name the caller as a
+  request approver), approve, decline. Masters (one per person and organisation, named by a workspace of it): get,
+  start, new, stop, list its write requests, approve, deny, read a request's output. Settings › Coordinators: get and
+  update (the version read; `WorkConflict` when they changed since).
+- **IAM.** A coordinator is `<its place>/work:coordinator/<person>/<kind>%3A<id>` (its place: its project's container,
+  the workspace's, or the organisation's); a Master is `<organisation>/work:master/<person>`; the settings are
+  `<organisation>/work:coordinator_settings/-`. `GetCoordinator` reads, `TalkToCoordinator` talks (a thread, a wake, the
+  read mark, a Master's start and stop too), `ConfigureCoordinator` switches on and off, `ApproveRequest` settles a
+  request, `UpdateCoordinatorSettings` (admin) reads and writes the settings. A refused write on a coordinator the
+  caller reads is `PermissionDeniedError`; one they do not read is `WorkNotFound`. A request is settled by its
+  person (`ApproveRequest` on their coordinator or Master) or by a request approver it names (`Approvers`: a person
+  who holds each action it needs on its project, `ApproveRequest` there); anyone else gets `WorkNotFound`. A
+  person may decline their own request that needs a right they do not hold, never approve it (`PermissionDeniedError`
+  saying why). An update of the settings checks the Masters' part before it saves anything.
+- **History.** Each change is recorded as `work.<operation>` (`configure_coordinator`, `talk_to_coordinator`,
+  `wake_coordinator`, `open_coordinator_thread`, `close_coordinator_thread`, `approve_coordinator_request`,
+  `decline_coordinator_request`, `start_master`, `new_master`, `stop_master`, `approve_master_request`,
+  `deny_master_request`, `update_coordinator_settings`).
+
 - **IAM.** Each operation checks the caller's `work:<Action>` with the call's `CallContext`, before it reads or
   writes, on the stored resource: a project is the IAM container `.../nexus:workspace/W/work:project/P` of the
   workspace its stored document names; a task is `<its project>/work:task/T` of the project its stored card names; a
@@ -553,6 +581,16 @@ spooled; one frame back, the `ScheduleFile`) and `read_schedule_file` (metadata 
 `ScheduleFile`, then its bytes). In `iam_catalog.py`, `UpdateSchedule` names the stream's subjects with the upload's
 `write`, `GetSchedule` without it. The client's `check_add_schedule_file` opens an upload and closes it unstarted, as
 `check_add_file` does.
+
+**Coordinators and Masters over NATS.** Each operation of `WorkCoordinators` is a request and a reply
+(`list_coordinators`, `get_coordinator`, `configure_coordinator`, `read_coordinator_log`, `mark_coordinator_read`,
+`talk_to_coordinator`, `wake_coordinator`, `list_coordinator_threads`, `open_coordinator_thread`,
+`close_coordinator_thread`, `list_coordinator_proposals`, `list_coordinator_requests`, `approve_coordinator_request`,
+`decline_coordinator_request`, `get_master`, `start_master`, `new_master`, `stop_master`, `list_master_requests`,
+`approve_master_request`, `deny_master_request`, `read_master_output`, `get_coordinator_settings`,
+`update_coordinator_settings`). A request names a coordinator by its key and a workspace by its id; never a person.
+A log entry's `details` and a Master request's `action` are JSON objects (`JSON_OBJECT_FIELDS`). The messages of a
+request are `CoordinatorRequestEntry` and `MasterRequestEntry` (a `...Request` message is an operation's).
 
 **A run's events** travel on a transfer stream of their own, `abi.svc.work.v1.events` (`EVENTS_PREFIX`), operation
 `run_events` (metadata `ReadRunEvents`: the task, the run, `after_seq`). `GetTask` names its subjects (no `write`).
@@ -1054,6 +1092,13 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   (another organisation's task named in a body, the waits on the board), `host/organisation_adapters_test.py` (a
   workspace whose wait facts fail), `host/agent_acting_test.py` (a refusal to delegate says why; a fault says it too
   and is logged with its trace), `host/coordinator_bindings_test.py`.
+- A person's coordinators and Masters: `tests/work_coordinators_contract.py` (in the generic contract: in process and
+  over NATS: a switch-on, a key named wrong, a message, a log page and its read mark, a thread, the proposals, the
+  requests, a Master and its requests, the settings and their version), `tests/work_coordinator_operations_test.py`
+  (IAM: a switch-on by its person alone, the keys, a recipe, the organisation coordinator, a request approver who settles only
+  a request that names them, the Masters' requests, the settings for an organisation admin and not a Member, the
+  `service:work` cap at `read` on each write), `tests/work_nats_test.py` (their refusal codes; a Member who switches on
+  their own coordinator alone, the settings of an organisation admin, the cap over NATS) and `tests/work_sdk_test.py`.
 - A run's events: `host/run_events_test.py` (the rules of a run's stay, the replay before a start point) and
   `tests/work_run_events_test.py` (with `work_runs_test.py`'s world: in process, and over a local `nats-server` from a
   client: a reader of the task, a start point, `GetTask` refused, the owner's later use not given, a drain that moves

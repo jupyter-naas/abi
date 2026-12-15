@@ -722,6 +722,164 @@ class Schedule:
 
 
 @dataclass
+class CoordinatorRecipe:
+    provider: str = ""
+    model: str | None = None
+    effort: str | None = None
+
+
+@dataclass
+class Coordinator:
+    key: str = ""
+    kind: str = ""
+    label: str = ""
+    enabled: bool = False
+    recipe: CoordinatorRecipe | None = None
+    inherits: bool = False
+    live: bool = False
+    starting: bool = False
+    session_id: str | None = None
+    resumes: bool = False
+    queued: int = 0
+    error: str | None = None
+    unread: int = 0
+    escalations: int = 0
+    open_items: int = 0
+    proposals: int = 0
+    requests: int = 0
+    workspace_id: str | None = None
+    project_id: int | None = None
+
+
+@dataclass
+class CoordinatorLogEntry:
+    id: int = 0
+    kind: str = ""
+    text: str = ""
+    at: datetime | None = None
+    author: str | None = None
+    recipient: str | None = None
+    task_id: int | None = None
+    thread_id: int | None = None
+    details: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class CoordinatorLog:
+    entries: list[CoordinatorLogEntry] = field(default_factory=list)
+    more: bool = False
+    read_up_to: int = 0
+    unread: int = 0
+
+
+@dataclass
+class CoordinatorThread:
+    id: int = 0
+    coordinator: str = ""
+    title: str = ""
+    status: str = ""
+    opened_at: datetime | None = None
+    updated_at: datetime | None = None
+    opener: str = ""
+    summary: str = ""
+    ended_at: datetime | None = None
+    project_ids: list[int] = field(default_factory=list)
+    task_ids: list[int] = field(default_factory=list)
+    unread: int = 0
+    live: bool = False
+    starting: bool = False
+    session_id: str | None = None
+    error: str | None = None
+
+
+@dataclass
+class CoordinatorProposal:
+    id: int = 0
+    project_id: int = 0
+    origin_id: int = 0
+    by: str = ""
+    title: str = ""
+    description: str = ""
+    at: datetime | None = None
+    state: str = ""
+    task_id: int | None = None
+    reason: str | None = None
+
+
+@dataclass
+class CoordinatorRequestEntry:
+    id: int = 0
+    person: str = ""
+    kind: str = ""
+    reason: str = ""
+    state: str = ""
+    at: datetime | None = None
+    task_id: int | None = None
+    steps: list[str] = field(default_factory=list)
+    needs: list[str] = field(default_factory=list)
+    coordinator: str = ""
+    settled_at: datetime | None = None
+    outcome: str | None = None
+    ran: int = 0
+    settled_by: str | None = None
+    yours: bool = False
+    may_approve: bool = False
+    may_decline: bool = False
+    says: str = ""
+
+
+@dataclass
+class MasterState:
+    live: bool = False
+    starting: bool = False
+    session_id: str | None = None
+    project_id: int | None = None
+    provider: str | None = None
+    model: str | None = None
+    effort: str | None = None
+    resumes: bool = False
+    error: str | None = None
+
+
+@dataclass
+class MasterRequestEntry:
+    id: int = 0
+    person: str = ""
+    master: str = ""
+    action: dict[str, Any] = field(default_factory=dict)
+    why: str = ""
+    created_at: datetime | None = None
+    expires_at: datetime | None = None
+    state: str = ""
+    comment: str | None = None
+    decided_at: datetime | None = None
+    decided_by: str | None = None
+    finished_at: datetime | None = None
+    status: int | None = None
+    code: int | None = None
+    error: str | None = None
+    has_output: bool = False
+    needs: list[str] = field(default_factory=list)
+    yours: bool = False
+    may_approve: bool = False
+    may_decline: bool = False
+
+
+@dataclass
+class CoordinatorSettings:
+    project_recipe: CoordinatorRecipe | None = None
+    workspace_recipe: CoordinatorRecipe | None = None
+    organisation_recipe: CoordinatorRecipe | None = None
+    master_recipe: CoordinatorRecipe | None = None
+    wait_timeout_minutes: int = 0
+    idle_stop_minutes: int = 0
+    quiet_minutes: int = 0
+    max_open_threads: int = 0
+    home_project: int | None = None
+    version: int = 0
+
+
+@dataclass
 class FileWrite:
     path: str
     content: str | bytes
@@ -890,4 +1048,14 @@ DTO_TYPES = {
     "abi.work.v1.ScheduleFile": ScheduleFile,
     "abi.work.v1.ScheduleRun": ScheduleRun,
     "abi.work.v1.Schedule": Schedule,
+    "abi.work.v1.CoordinatorRecipe": CoordinatorRecipe,
+    "abi.work.v1.Coordinator": Coordinator,
+    "abi.work.v1.CoordinatorLogEntry": CoordinatorLogEntry,
+    "abi.work.v1.CoordinatorLog": CoordinatorLog,
+    "abi.work.v1.CoordinatorThread": CoordinatorThread,
+    "abi.work.v1.CoordinatorProposal": CoordinatorProposal,
+    "abi.work.v1.CoordinatorRequestEntry": CoordinatorRequestEntry,
+    "abi.work.v1.MasterState": MasterState,
+    "abi.work.v1.MasterRequestEntry": MasterRequestEntry,
+    "abi.work.v1.CoordinatorSettings": CoordinatorSettings,
 }

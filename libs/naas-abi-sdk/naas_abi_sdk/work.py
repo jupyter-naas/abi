@@ -246,3 +246,193 @@ class WorkClient:
         return await self._transport.call(
             "abi.svc.work.v1.preview_schedule", request, pb.PreviewScheduleResponse
         )
+
+    async def list_coordinators(
+        self, request: pb.ListCoordinatorsRequest
+    ) -> pb.ListCoordinatorsResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.list_coordinators", request, pb.ListCoordinatorsResponse
+        )
+
+    async def get_coordinator(
+        self, request: pb.GetCoordinatorRequest
+    ) -> pb.GetCoordinatorResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.get_coordinator", request, pb.GetCoordinatorResponse
+        )
+
+    async def configure_coordinator(
+        self, request: pb.ConfigureCoordinatorRequest
+    ) -> pb.ConfigureCoordinatorResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.configure_coordinator",
+            request,
+            pb.ConfigureCoordinatorResponse,
+        )
+
+    async def read_coordinator_log(
+        self, request: pb.ReadCoordinatorLogRequest
+    ) -> pb.ReadCoordinatorLogResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.read_coordinator_log",
+            request,
+            pb.ReadCoordinatorLogResponse,
+        )
+
+    async def mark_coordinator_read(
+        self, request: pb.MarkCoordinatorReadRequest
+    ) -> pb.MarkCoordinatorReadResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.mark_coordinator_read",
+            request,
+            pb.MarkCoordinatorReadResponse,
+        )
+
+    async def talk_to_coordinator(
+        self, request: pb.TalkToCoordinatorRequest
+    ) -> pb.TalkToCoordinatorResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.talk_to_coordinator", request, pb.TalkToCoordinatorResponse
+        )
+
+    async def wake_coordinator(
+        self, request: pb.WakeCoordinatorRequest
+    ) -> pb.WakeCoordinatorResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.wake_coordinator", request, pb.WakeCoordinatorResponse
+        )
+
+    async def list_coordinator_threads(
+        self, request: pb.ListCoordinatorThreadsRequest
+    ) -> pb.ListCoordinatorThreadsResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.list_coordinator_threads",
+            request,
+            pb.ListCoordinatorThreadsResponse,
+        )
+
+    async def open_coordinator_thread(
+        self, request: pb.OpenCoordinatorThreadRequest
+    ) -> pb.OpenCoordinatorThreadResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.open_coordinator_thread",
+            request,
+            pb.OpenCoordinatorThreadResponse,
+        )
+
+    async def close_coordinator_thread(
+        self, request: pb.CloseCoordinatorThreadRequest
+    ) -> pb.CloseCoordinatorThreadResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.close_coordinator_thread",
+            request,
+            pb.CloseCoordinatorThreadResponse,
+        )
+
+    async def list_coordinator_proposals(
+        self, request: pb.ListCoordinatorProposalsRequest
+    ) -> pb.ListCoordinatorProposalsResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.list_coordinator_proposals",
+            request,
+            pb.ListCoordinatorProposalsResponse,
+        )
+
+    async def list_coordinator_requests(
+        self, request: pb.ListCoordinatorRequestsRequest
+    ) -> pb.ListCoordinatorRequestsResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.list_coordinator_requests",
+            request,
+            pb.ListCoordinatorRequestsResponse,
+        )
+
+    async def approve_coordinator_request(
+        self, request: pb.ApproveCoordinatorRequestRequest
+    ) -> pb.ApproveCoordinatorRequestResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.approve_coordinator_request",
+            request,
+            pb.ApproveCoordinatorRequestResponse,
+        )
+
+    async def decline_coordinator_request(
+        self, request: pb.DeclineCoordinatorRequestRequest
+    ) -> pb.DeclineCoordinatorRequestResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.decline_coordinator_request",
+            request,
+            pb.DeclineCoordinatorRequestResponse,
+        )
+
+    async def get_master(self, request: pb.GetMasterRequest) -> pb.GetMasterResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.get_master", request, pb.GetMasterResponse
+        )
+
+    async def start_master(
+        self, request: pb.StartMasterRequest
+    ) -> pb.StartMasterResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.start_master", request, pb.StartMasterResponse
+        )
+
+    async def new_master(self, request: pb.NewMasterRequest) -> pb.NewMasterResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.new_master", request, pb.NewMasterResponse
+        )
+
+    async def stop_master(self, request: pb.StopMasterRequest) -> pb.StopMasterResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.stop_master", request, pb.StopMasterResponse
+        )
+
+    async def list_master_requests(
+        self, request: pb.ListMasterRequestsRequest
+    ) -> pb.ListMasterRequestsResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.list_master_requests",
+            request,
+            pb.ListMasterRequestsResponse,
+        )
+
+    async def approve_master_request(
+        self, request: pb.ApproveMasterRequestRequest
+    ) -> pb.ApproveMasterRequestResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.approve_master_request",
+            request,
+            pb.ApproveMasterRequestResponse,
+        )
+
+    async def deny_master_request(
+        self, request: pb.DenyMasterRequestRequest
+    ) -> pb.DenyMasterRequestResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.deny_master_request", request, pb.DenyMasterRequestResponse
+        )
+
+    async def read_master_output(
+        self, request: pb.ReadMasterOutputRequest
+    ) -> pb.ReadMasterOutputResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.read_master_output", request, pb.ReadMasterOutputResponse
+        )
+
+    async def get_coordinator_settings(
+        self, request: pb.GetCoordinatorSettingsRequest
+    ) -> pb.GetCoordinatorSettingsResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.get_coordinator_settings",
+            request,
+            pb.GetCoordinatorSettingsResponse,
+        )
+
+    async def update_coordinator_settings(
+        self, request: pb.UpdateCoordinatorSettingsRequest
+    ) -> pb.UpdateCoordinatorSettingsResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.update_coordinator_settings",
+            request,
+            pb.UpdateCoordinatorSettingsResponse,
+        )

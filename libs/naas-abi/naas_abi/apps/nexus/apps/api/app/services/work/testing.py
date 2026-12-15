@@ -39,6 +39,9 @@ from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KE
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import AsHeaderUser
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
+    work__primary_adapter__coordinators as coordinator_routes,
+)
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
     work__primary_adapter__FastAPI as routes,
 )
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
@@ -127,6 +130,7 @@ def work_iam() -> Iterator[NexusIam]:
 class Grouped:
     nexus: NexusIam
     access_policy_id: str
+    org_access_policy_id: str = ""  # "<O> access" of ``org-1``
 
 
 @contextmanager
@@ -163,7 +167,7 @@ def grouped_iam() -> Iterator[Grouped]:
         # The levels do not bring ``work`` (it ships off): a policy gives it, as an offer of it does.
         for person in PEOPLE:
             nexus.give_features(nexus.principal(person), ["work"], record.container)
-        yield Grouped(nexus, record.access_policy_id)
+        yield Grouped(nexus, record.access_policy_id, org.access_policy_id)
 
 
 @contextmanager
@@ -190,15 +194,28 @@ def document_root(tmp_path: Path, kind: str = "sqlite") -> Iterator[DocumentServ
 
 
 @contextmanager
-def served_work(nexus: NexusIam, root: DocumentService, tmp_path: Path) -> Iterator[WorkService]:
-    """The core service, serving (it holds the work lease), wired with the test's IAM."""
+def served_work(
+    nexus: NexusIam, root: DocumentService, tmp_path: Path, *, organisations: bool = False
+) -> Iterator[WorkService]:
+    """The core service, serving (it holds the work lease), wired with the test's IAM.
+    ``organisations``: with each organisation's coordinators and Masters (no agent
+    session service: each start is refused, saying why)."""
     store = WorkStore(root.for_namespace(NAMESPACE), OutboxChangeEvents())
     objects = ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path / "objects")))
+    holder: list[WorkService] = []
     # No test here waits for the lease to expire: a lease long enough that a slow renewal on a busy runner never
     # fences the host during a test.
-    host = WorkHost(store, objects, lease_seconds=TEST_LEASE_SECONDS)
+    of: dict[str, Any] = (
+        {"organisation_of": lambda workspace: holder[0].organisation_of(workspace)}
+        if organisations
+        else {}
+    )
+    host = WorkHost(store, objects, lease_seconds=TEST_LEASE_SECONDS, **of)
     service = WorkService(host, InMemoryHistory())
+    holder.append(service)
     service.set_services(IEngine.Services(iam=nexus.iam))
+    if organisations:
+        host.bind_organisations(service.organisation_binding())
     host.start()
     wait_for(lambda: host.serving, what="the work lease")
     try:
@@ -253,6 +270,7 @@ def build_app(
         app.state.work_changes = hub
     app.include_router(routes.router, prefix=PREFIX)
     app.include_router(schedule_routes.router, prefix=PREFIX)
+    app.include_router(coordinator_routes.router, prefix=PREFIX)
     app.add_middleware(AsHeaderUser, nexus=nexus)
 
     def signed_in(request: Request) -> User:

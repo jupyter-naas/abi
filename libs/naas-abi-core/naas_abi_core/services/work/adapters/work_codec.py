@@ -4,7 +4,10 @@ A model and its message have the same field names, so one encoder and one decode
 
 - a datetime is a ``Timestamp`` (UTC); an unset one is None;
 - an ``optional`` scalar that is unset is None; a tuple is a repeated field; a dict of ints is a map;
-- a workflow's ``definition`` is one JSON object (``JSON_OBJECT_FIELDS``): integers stay exact;
+- a workflow's ``definition``, a coordinator log entry's ``details`` and a Master request's ``action`` are one JSON
+  object each (``JSON_OBJECT_FIELDS``): integers stay exact;
+- a coordinator's and a Master's request are the messages ``CoordinatorRequestEntry`` and ``MasterRequestEntry``
+  (the clients' generator takes a message named ``...Request`` for an operation's);
 - ``TaskChanges.links``, ``TaskChanges.versions`` and ``ScheduleChanges.links`` are wrapped (``LinkList``,
   ``EditVersions``), so that "keep" (unset) and "clear" (an empty list) differ.
 """
@@ -24,9 +27,19 @@ from naas_abi_proto.vector_store.values import (
 from naas_abi_proto.work.v1 import work_pb2 as pb
 
 from naas_abi_core.services.work.WorkPorts import (
+    Coordinator,
+    CoordinatorLog,
+    CoordinatorLogEntry,
+    CoordinatorProposal,
+    CoordinatorRecipe,
+    CoordinatorRequest,
+    CoordinatorSettings,
+    CoordinatorThread,
     Event,
     File,
     Link,
+    MasterRequest,
+    MasterState,
     NewProject,
     NewSchedule,
     NewTask,
@@ -70,6 +83,16 @@ MODELS: dict[str, type] = {
     "ScheduleChoice": ScheduleChoice,
     "ScheduleFile": ScheduleFile,
     "ScheduleRun": ScheduleRun,
+    "CoordinatorRecipe": CoordinatorRecipe,
+    "Coordinator": Coordinator,
+    "CoordinatorLogEntry": CoordinatorLogEntry,
+    "CoordinatorLog": CoordinatorLog,
+    "CoordinatorThread": CoordinatorThread,
+    "CoordinatorProposal": CoordinatorProposal,
+    "CoordinatorRequestEntry": CoordinatorRequest,
+    "MasterState": MasterState,
+    "MasterRequestEntry": MasterRequest,
+    "CoordinatorSettings": CoordinatorSettings,
 }
 _TIMESTAMP = "google.protobuf.Timestamp"
 # Fields wrapped in a message of their own: (wrapper field, model value).

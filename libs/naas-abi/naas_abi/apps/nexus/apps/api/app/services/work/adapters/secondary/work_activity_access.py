@@ -10,7 +10,16 @@ A change is kept for a reader who may use the feature ``work`` in the workspace 
   on the workflow of this workspace;
 - ``work_schedule`` (``<project id>/<schedule id>``, the project the schedule was
   stored in when the route recorded it): ``work:GetSchedule`` on the schedule in that
-  project, as a read of the schedule checks it.
+  project, as a read of the schedule checks it;
+- ``work_coordinator`` (``<person>/<kind>:<id>``: a project of this workspace, this
+  workspace, or its organisation): ``work:GetCoordinator`` on that person's coordinator
+  in its place, which its person alone holds;
+- ``work_master`` (``<person>``): ``work:GetCoordinator`` on that person's Master in the
+  workspace's organisation, its person alone;
+- ``work_coordinator_settings`` (``-``): ``work:UpdateCoordinatorSettings`` on the
+  organisation's Settings › Coordinators, as their page reads them.
+
+A workspace in no organisation has none of the last three.
 
 A project is the IAM container IAM registered for it: one registered in another
 workspace gives nothing. A deleted project's container is gone: its name is built
@@ -27,14 +36,25 @@ from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz, runtime
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.port import (
+    WORK_COORDINATOR,
+    WORK_COORDINATOR_SETTINGS,
+    WORK_MASTER,
     WORK_PROJECT,
     WORK_SCHEDULE,
     WORK_TASK,
     WORK_WORKFLOW,
 )
 from naas_abi_core.engine.call_context import use_call_context
-from naas_abi_core.services.iam.names import container_name, resource_name
+from naas_abi_core.services.iam.names import (
+    container_name,
+    parent_of,
+    parse_container,
+    resource_name,
+)
 from naas_abi_core.services.work.iam_catalog import (
+    COORDINATOR,
+    COORDINATOR_SETTINGS,
+    MASTER,
     PROJECT,
     SCHEDULE,
     SERVICE,
@@ -44,13 +64,25 @@ from naas_abi_core.services.work.iam_catalog import (
 from starlette.concurrency import run_in_threadpool
 
 FEATURE = "work"
-TYPES = (WORK_PROJECT, WORK_TASK, WORK_WORKFLOW, WORK_SCHEDULE)
+TYPES = (
+    WORK_PROJECT,
+    WORK_TASK,
+    WORK_WORKFLOW,
+    WORK_SCHEDULE,
+    WORK_COORDINATOR,
+    WORK_MASTER,
+    WORK_COORDINATOR_SETTINGS,
+)
 _ACTION = {
     WORK_PROJECT: f"{SERVICE}:GetProject",
     WORK_TASK: f"{SERVICE}:ListTasks",
     WORK_WORKFLOW: f"{SERVICE}:GetWorkflow",
     WORK_SCHEDULE: f"{SERVICE}:GetSchedule",
+    WORK_COORDINATOR: f"{SERVICE}:GetCoordinator",
+    WORK_MASTER: f"{SERVICE}:GetCoordinator",
+    WORK_COORDINATOR_SETTINGS: f"{SERVICE}:UpdateCoordinatorSettings",
 }
+ORGANISATION_STEP = ("nexus", "organization")
 # The type of the item a ``<project id>/<item id>`` change names.
 _IN_PROJECT = {WORK_TASK: TASK, WORK_SCHEDULE: SCHEDULE}
 
@@ -67,9 +99,53 @@ def _project(iam: Any, workspace: str, project_id: str) -> str | None:
     return found if found.startswith(workspace + "/") else None
 
 
+def _organisation(workspace: str) -> tuple[str, str] | None:
+    """The workspace's organisation: its container and its id; None for a workspace in
+    none."""
+    organisation = parent_of(workspace)
+    steps = parse_container(organisation)
+    if not steps or (steps[-1].service, steps[-1].type) != ORGANISATION_STEP:
+        return None
+    return organisation, steps[-1].id
+
+
+def _coordinator(iam: Any, workspace: str, resource_id: str) -> str | None:
+    """A person's coordinator, ``<person>/<kind>:<id>``, in its place: a project of this
+    workspace, this workspace, or its organisation."""
+    person, sep, key = resource_id.partition("/")
+    kind, colon, ident = key.partition(":")
+    if not person or not sep or not colon or not ident:
+        return None
+    if kind == "project":
+        project = _number(ident)
+        place = _project(iam, workspace, project) if project else None
+    elif kind == "workspace":
+        steps = parse_container(workspace)
+        place = workspace if steps and steps[-1].id == ident else None
+    elif kind == "organisation":
+        found = _organisation(workspace)
+        place = found[0] if found is not None and found[1] == ident else None
+    else:
+        return None
+    if place is None:
+        return None
+    return resource_name(SERVICE, COORDINATOR, [person, key], kind="path", container=place)
+
+
 def _name(iam: Any, resource_type: str, workspace: str, resource_id: str) -> str | None:
     """The IAM resource of a change's resource, in ``workspace``; None for an id that
     names none there."""
+    if resource_type == WORK_COORDINATOR:
+        return _coordinator(iam, workspace, resource_id)
+    if resource_type in (WORK_MASTER, WORK_COORDINATOR_SETTINGS):
+        found = _organisation(workspace)
+        if found is None or not resource_id or "/" in resource_id:
+            return None
+        if resource_type == WORK_MASTER:
+            return resource_name(SERVICE, MASTER, resource_id, container=found[0])
+        if resource_id != "-":
+            return None
+        return resource_name(SERVICE, COORDINATOR_SETTINGS, "-", container=found[0])
     if resource_type == WORK_PROJECT:
         project = _number(resource_id)
         return _project(iam, workspace, project) if project else None
