@@ -59,6 +59,7 @@ from naas_abi_core.services.iam.names import (
 from naas_abi_core.services.ServiceBase import ServiceBase
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.board.domain import models as board_models
+from naas_abi_core.services.work.board.domain.comments import line_comments
 from naas_abi_core.services.work.host.composition import (
     LandingBinding,
     RecipeBinding,
@@ -104,6 +105,7 @@ from naas_abi_core.services.work.WorkPorts import (
     FileContent,
     History,
     Landing,
+    LineComment,
     Link,
     NewProject,
     NewSchedule,
@@ -113,6 +115,7 @@ from naas_abi_core.services.work.WorkPorts import (
     ProjectChanges,
     PullRequest,
     PullRequestCheck,
+    ReviewRound,
     Run,
     Schedule,
     ScheduleChanges,
@@ -120,9 +123,12 @@ from naas_abi_core.services.work.WorkPorts import (
     ScheduleFile,
     ScheduleFileContent,
     ScheduleRun,
+    SendBack,
+    SentBack,
     Task,
     TaskChanges,
     TaskDetail,
+    TaskDiff,
     TaskLanding,
     TaskState,
     WorkBusy,
@@ -257,6 +263,13 @@ class WorkService(ServiceBase):
             if services.agent_session_available()
             else None
         )
+        heads = None
+        if services.source_control_available():
+            from naas_abi_core.services.work.runs.adapters.secondary.source_control_heads import (
+                SourceControlBranchHeads,
+            )
+
+            heads = SourceControlBranchHeads(services.source_control)
         host = WorkHost(
             WorkStore.on(services.document, OutboxChangeEvents()),
             own_storage(services.object_storage),
@@ -271,6 +284,7 @@ class WorkService(ServiceBase):
             owners=self.owner_access(),
             revision=self._revision(),
             landing=self.landing_binding(),
+            heads=heads,
         )
         if sessions is not None and services.bus_available():
             from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
@@ -901,6 +915,115 @@ class WorkService(ServiceBase):
             "add_note", workspace, project=card.project_id, task=task_id, note=note.id
         )
         return _note(note)
+
+    # Changes and review rounds
+
+    def get_changes(self, task_id: int, since: int | None = None) -> TaskDiff:
+        """`GetTask` here; the forge's reads (`ListBranches`, `GetDiff`) are `source_control`'s to check, as the
+        caller. Where the changes are comes from the stored runs and project, never from the request."""
+        card, workspace = self._task_place(task_id)
+        self._require_task("GetTask", card, workspace)
+
+        async def place(
+            work: WorkspaceWork,
+        ) -> tuple[run_models.ChangesPlace | run_models.NoChanges, str | None, Any]:
+            project = await work.projects.project(card.project_id)
+            rounds = await work.board.rounds(task_id) if since is not None else []
+            try:
+                found: Any = await work.runs.changes_place(task_id)
+            except run_models.NoChanges as none:
+                found = none
+            return found, project.repository, rounds
+
+        found, repository, rounds = self._in(workspace, place)
+        if isinstance(found, run_models.NoChanges):
+            return TaskDiff(
+                task_id, nothing=found.kind, reason=str(found), commit=found.commit
+            )
+        if not repository:
+            return TaskDiff(
+                task_id,
+                branch=found.branch,
+                nothing="no_repository",
+                reason="The project names no repository: its changes are not on a forge the work service reads.",
+            )
+        start: tuple[int, str] | None = None
+        if since is not None:
+            chosen = next((r for r in rounds if r.number == since), None)
+            if chosen is None:
+                raise WorkInvalid(f"Task #{task_id} has no round {since}.")
+            if chosen.head is None:
+                raise WorkInvalid(
+                    f"Round {since} of task #{task_id} has no head: the branch wasn't read when it was sent back. "
+                    "Read the whole diff instead."
+                )
+            start = (since, chosen.head)
+        if not self.services_wired or not self.services.source_control_available():
+            raise WorkUnavailable(
+                "This engine has no source_control service: a task's changes can't be read here."
+            )
+        from naas_abi_core.services.work.host.task_changes import forge_changes
+
+        return forge_changes(
+            self.services.source_control, task_id, repository, found, start
+        )
+
+    def list_rounds(self, task_id: int) -> list[ReviewRound]:
+        card, workspace = self._task_place(task_id)
+        self._require_task("GetTask", card, workspace)
+
+        async def read(
+            work: WorkspaceWork,
+        ) -> tuple[list[board_models.Round], list[board_models.TaskNote]]:
+            return await work.board.rounds(task_id), await work.board.notes(task_id)
+
+        rounds, notes = self._in(workspace, read)
+        by_id = {note.id: note for note in notes}
+        return [_round(r, by_id.get(r.note_id) if r.note_id else None) for r in rounds]
+
+    def send_back(self, task_id: int, review: SendBack) -> SentBack:
+        """One note signed by the caller, with its line comments (the rules of `board/domain/comments.py`), then the
+        task's move into its workflow's build column: `AddNote` and `MoveTask`. The key is kept per project."""
+        card, workspace = self._task_place(task_id)
+        self._require_task("AddNote", card, workspace)
+        self._require_task("MoveTask", card, workspace)
+        key = (
+            f"{KEY_PREFIX}/{card.project_id}/{review.idempotency_key}"
+            if review.idempotency_key
+            else None
+        )
+
+        async def send(
+            work: WorkspaceWork,
+        ) -> tuple[board_models.TaskNote, board_models.Task]:
+            comments = line_comments(
+                {
+                    "path": c.path,
+                    "side": c.side,
+                    "line": c.line,
+                    "end_line": c.end_line if c.end_line is not None else c.line,
+                    "commit": c.commit,
+                    "text": c.text,
+                    "body": c.body,
+                }
+                for c in review.comments
+            )
+            return await work.board.review(
+                task_id, review.body, comments, send_back=True, by=_actor(), key=key
+            )
+
+        note, moved = self._stored(
+            lambda: self._in(workspace, send), lambda: self._task_version(task_id)
+        )
+        self._record(
+            "send_back",
+            workspace,
+            project=card.project_id,
+            task=task_id,
+            note=note.id,
+            target=moved.stage,
+        )
+        return SentBack(_note(note), _task(moved, workspace))
 
     def add_file(self, task_id: int, name: str, content_type: str, data: bytes) -> File:
         card, workspace = self._task_place(task_id)
@@ -2173,6 +2296,29 @@ def _note(note: board_models.TaskNote) -> Note:
         note.created_at,
         note.by.id if note.by else None,
         note.by.name if note.by else None,
+        tuple(
+            LineComment(
+                c.path, c.line, c.commit, c.text, c.body, c.side.value, c.end_line
+            )
+            for c in note.comments
+        ),
+    )
+
+
+def _round(
+    found: board_models.Round, note: board_models.TaskNote | None
+) -> ReviewRound:
+    return ReviewRound(
+        found.number,
+        found.task_id,
+        found.author,
+        found.at,
+        found.source,
+        found.target,
+        found.by.id if found.by else None,
+        found.by.name if found.by else None,
+        found.head,
+        _note(note) if note is not None else None,
     )
 
 

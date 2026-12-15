@@ -42,6 +42,10 @@ NOTES = Collection(
         FieldSpec(name="task", type="int", indexed=True),
         FieldSpec(name="number", type="int"),
     ),
+    schema=2,
+    upcasts={
+        1: lambda data: {**data, "key": None}
+    },  # shape 2: the call's idempotency key
 )
 COMMENTS = Collection(
     "task_note_comments",
@@ -99,6 +103,7 @@ class DocumentTaskNoteRepository:
         from_task_id: int | None = None,
         comments: Sequence[LineComment] = (),
         by: Actor | None = None,
+        key: str | None = None,
     ) -> TaskNote:
         partition = Partition.project(project_id)
         number = await self._store.next_number(partition, COUNTER)
@@ -115,6 +120,7 @@ class DocumentTaskNoteRepository:
             "by_name": by.name if by else None,
             "comments": [comment_data(c) for c in comments],
             "comments_apart": 0,
+            "key": key,
         }
         writes: list[Write] = []
         if size(data) > self._note_bytes:
@@ -138,8 +144,27 @@ class DocumentTaskNoteRepository:
             [*writes, Put(NOTES, note_id, partition, data, if_version=0)]
         )
         return TaskNote(
-            number, task_id, author, kind, body, now, from_task_id, tuple(comments), by
+            number,
+            task_id,
+            author,
+            kind,
+            body,
+            now,
+            from_task_id,
+            tuple(comments),
+            by,
+            key,
         )
+
+    async def of_key(self, task_id: int, key: str) -> TaskNote | None:
+        """Among the task's notes: a task has few, and a key is looked for once per call that carries one."""
+        found = [
+            note
+            for note in await self._store.all(NOTES, [("task", "eq", task_id)])
+            if note.data["key"] == key
+        ]
+        notes = await self._notes(found)
+        return notes[0] if notes else None
 
     async def of_task(self, task_id: int) -> list[TaskNote]:
         return await self._notes(
@@ -179,6 +204,7 @@ class DocumentTaskNoteRepository:
                     data["from_task_id"],
                     tuple(comments),
                     actor_of(data["by_id"], data["by_name"]),
+                    data["key"],
                 )
             )
         return notes

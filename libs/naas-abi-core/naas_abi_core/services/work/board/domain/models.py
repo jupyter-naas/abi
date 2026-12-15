@@ -635,6 +635,8 @@ class TaskNote:
     ] = ()  # pinned to code lines, in the order they were written
     # Who wrote one signed "you": None for an agent's or the work service's.
     by: Actor | None = None
+    # The idempotency key of the call that wrote it (a send back with comments): a repeat finds this note.
+    key: str | None = dataclasses.field(default=None, compare=False)
 
 
 # Who signs what you do by hand (notes, files, moves); an agent signs with its id in the workflow, the work service as
@@ -701,6 +703,12 @@ class TaskEvent:
     field: str | None = None
     # The version of `field` this edit made (`Task.edits`): an edit started from an earlier one is stale.
     edit: int | None = None
+    # A move that sent the task back into a column that builds opens a review round (`Round`): `sent_back`, the note
+    # of that round (`note_id`: the newest note its mover wrote during the stay it ended, or the one written with the
+    # move), and the head commit of the task's branch then (`head`), recorded once the forge was read.
+    sent_back: bool = False
+    head: str | None = None
+    note_id: int | None = None
     # Its `field` hides `dataclasses.field` from here on.
     project_id: int = dataclasses.field(default=0, compare=False)
     op: str | None = dataclasses.field(default=None, compare=False)
@@ -710,6 +718,25 @@ class TaskEvent:
     @property
     def actor(self) -> Doer:
         return Doer(self.author, self.by)
+
+
+@dataclass(frozen=True)
+class Round:
+    """A review round of a task: a move that sent it back into a column that builds. `number` counts from 1, in the
+    order of the moves. `head`: the head commit of the task's branch when it was sent back; None when it was not read
+    (no branch yet, no repository, the forge did not answer). `note_id`: the round's note, None when its mover wrote
+    none."""
+
+    number: int
+    task_id: int
+    author: str  # as `TaskEvent.author`: an agent's id, `you` or `work`
+    at: datetime
+    source: str  # the column it was sent back from
+    target: str  # the column that builds
+    by: Actor | None = None
+    head: str | None = None
+    note_id: int | None = None
+    event_id: str = ""
 
 
 @dataclass(frozen=True)

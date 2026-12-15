@@ -142,6 +142,20 @@ message TaskChanges {
   optional EditVersions versions = 5;
 }
 
+// A comment pinned to lines of a file of the task's changes, part of a note.
+// side: "new" (lines numbered as in the branch) or "old" (removed lines,
+// numbered as in the base). end_line unset: one line. commit: the branch head
+// it was made on. text: the lines it quotes, one text line for each.
+message LineComment {
+  string path = 1;
+  int64 line = 2;
+  string commit = 3;
+  string text = 4;
+  string body = 5;
+  string side = 6;
+  optional int64 end_line = 7;
+}
+
 message TaskNote {
   int64 id = 1;
   int64 task_id = 2;
@@ -151,6 +165,7 @@ message TaskNote {
   google.protobuf.Timestamp created_at = 6;
   optional string by_id = 7;
   optional string by_name = 8;
+  repeated LineComment comments = 9;  // in the order they were written
 }
 
 message TaskFile {
@@ -459,6 +474,99 @@ message AddNoteRequest {
 message AddNoteResponse {
   abi.common.v1.CallError error = 1;
   TaskNote note = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+// -- Changes and review rounds ---------------------------------------------------
+
+// A file of a task's changes. patch unset: a binary file (binary), a file over
+// a limit (too_large), or a file the forge gave no patch for.
+message ChangedFile {
+  string path = 1;
+  string status = 2;  // as the forge says: added, modified, removed, renamed...
+  int64 additions = 3;
+  int64 deletions = 4;
+  optional string patch = 5;
+  optional string old_path = 6;
+  bool binary = 7;
+  bool too_large = 8;
+}
+
+// A task's changes on the forge: branch (at head) against base (from
+// base_commit), or since a round's head. With nothing to show, files is empty
+// and nothing says why (nothing, landed with commit, gone, no_repository,
+// unpushed), with reason for a reader.
+message TaskDiff {
+  int64 task_id = 1;
+  repeated ChangedFile files = 2;
+  optional string branch = 3;
+  optional string base = 4;
+  optional string head = 5;
+  optional string base_commit = 6;
+  optional int64 since = 7;
+  bool truncated = 8;  // files are missing: the forge's or the service's limit
+  optional string nothing = 9;
+  optional string reason = 10;
+  optional string commit = 11;
+}
+
+// A review round: the move that sent the task back into its build column.
+// head unset: the branch was not read then.
+message ReviewRound {
+  int64 number = 1;
+  int64 task_id = 2;
+  string author = 3;
+  google.protobuf.Timestamp at = 4;
+  string source = 5;
+  string target = 6;
+  optional string by_id = 7;
+  optional string by_name = 8;
+  optional string head = 9;
+  TaskNote note = 10;  // unset: its mover wrote no note
+}
+
+// One note with line comments, then a move to the task's build column.
+message SendBack {
+  string body = 1;
+  repeated LineComment comments = 2;
+  optional string idempotency_key = 3;
+}
+
+// GetTask; the forge's reads are source_control's to check, as the caller.
+message GetChangesRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 task_id = 2;
+  optional int64 since = 3;  // a round's number: the diff from its head
+}
+
+message GetChangesResponse {
+  abi.common.v1.CallError error = 1;
+  TaskDiff changes = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message ListRoundsRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 task_id = 2;
+}
+
+message ListRoundsResponse {
+  abi.common.v1.CallError error = 1;
+  repeated ReviewRound rounds = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+// AddNote and MoveTask.
+message SendBackRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 task_id = 2;
+  SendBack review = 3;
+}
+
+message SendBackResponse {
+  abi.common.v1.CallError error = 1;
+  TaskNote note = 2;
+  Task task = 3;
   optional ConflictDetail conflict_detail = 15;
 }
 

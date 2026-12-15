@@ -127,13 +127,23 @@ CATALOG = ActionCatalog(
             TASK,
             "get_task",
             "get_landing",
+            "get_changes",
+            "list_rounds",
             streams=(*DOWNLOAD, *EVENTS),
-            description="Read a task with its notes, files, links, history and runs, the events of its runs, and its "
-            "landing and pull request.",
+            description="Read a task with its notes, files, links, history and runs, the events of its runs, its "
+            "landing and pull request, its changes and its review rounds.",
         ),
         _action("CreateTask", "write", TASK, "create_task", creates=True),
         _action("UpdateTask", "write", TASK, "update_task"),
-        _action("MoveTask", "write", TASK, "move_task"),
+        _action(
+            "MoveTask",
+            "write",
+            TASK,
+            "move_task",
+            "send_back",
+            description="Move a task to another column, or send it back with a note (send_back, which needs "
+            "AddNote too).",
+        ),
         _action("ArchiveTask", "write", TASK, "archive_task", "unarchive_task"),
         _action("AddNote", "write", TASK, "add_note"),
         _action("AddFile", "write", TASK, "remove_file", streams=UPLOAD),

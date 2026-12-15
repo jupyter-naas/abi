@@ -202,6 +202,17 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
                 self._delete_task,
             ),
             "add_note": (pb.AddNoteRequest, pb.AddNoteResponse, self._add_note),
+            "get_changes": (
+                pb.GetChangesRequest,
+                pb.GetChangesResponse,
+                self._get_changes,
+            ),
+            "list_rounds": (
+                pb.ListRoundsRequest,
+                pb.ListRoundsResponse,
+                self._list_rounds,
+            ),
+            "send_back": (pb.SendBackRequest, pb.SendBackResponse, self._send_back),
             "link_tasks": (
                 pb.LinkTasksRequest,
                 pb.LinkTasksResponse,
@@ -497,6 +508,22 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
     def _add_note(self, req: pb.AddNoteRequest) -> pb.AddNoteResponse:
         note = self._work.add_note(req.task_id, req.body)
         return pb.AddNoteResponse(note=to_pb(note, pb.TaskNote))
+
+    def _get_changes(self, req: pb.GetChangesRequest) -> pb.GetChangesResponse:
+        changes = self._work.get_changes(
+            req.task_id, req.since if req.HasField("since") else None
+        )
+        return pb.GetChangesResponse(changes=to_pb(changes, pb.TaskDiff))
+
+    def _list_rounds(self, req: pb.ListRoundsRequest) -> pb.ListRoundsResponse:
+        rounds = self._work.list_rounds(req.task_id)
+        return pb.ListRoundsResponse(rounds=[to_pb(r, pb.ReviewRound) for r in rounds])
+
+    def _send_back(self, req: pb.SendBackRequest) -> pb.SendBackResponse:
+        sent = self._work.send_back(req.task_id, from_pb(req.review))
+        return pb.SendBackResponse(
+            note=to_pb(sent.note, pb.TaskNote), task=to_pb(sent.task, pb.Task)
+        )
 
     def _link_tasks(self, req: pb.LinkTasksRequest) -> pb.LinkTasksResponse:
         link = self._work.link_tasks(req.task_id, req.other_id, req.kind or "starts")

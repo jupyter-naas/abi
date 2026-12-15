@@ -336,6 +336,8 @@ async def setup(
     pulls=None,
     waiting=False,
     profiles=None,
+    rounds=None,
+    heads=None,
 ):
     """`waiting`: started and resumed sessions stop at a request before they take their prompt. `profiles`: the
     engine's map from agent providers to profiles."""
@@ -364,6 +366,8 @@ async def setup(
         secrets=secrets if secrets is not None else InMemorySecretSource(),
         pulls=pulls,
         profiles=profiles,
+        rounds=rounds,
+        heads=heads,
     )
     # Wired as the API's composition does with the board.
     source.on_link = service.agent_linked

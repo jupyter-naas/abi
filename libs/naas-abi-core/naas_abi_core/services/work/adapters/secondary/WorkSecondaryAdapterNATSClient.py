@@ -90,14 +90,18 @@ from naas_abi_core.services.work.WorkPorts import (
     Note,
     Project,
     ProjectChanges,
+    ReviewRound,
     Run,
     Schedule,
     ScheduleChanges,
     ScheduleFile,
     ScheduleFileContent,
+    SendBack,
+    SentBack,
     Task,
     TaskChanges,
     TaskDetail,
+    TaskDiff,
     TaskLanding,
     Work,
     WorkConflict,
@@ -448,6 +452,24 @@ class WorkSecondaryAdapterNATSClient(Work, WorkSchedules):
             pb.AddNoteResponse,
         )
         return from_pb(response.note)
+
+    def get_changes(self, task_id: int, since: int | None = None) -> TaskDiff:
+        request = pb.GetChangesRequest(task_id=task_id, since=since)
+        response = self._call("get_changes", request, pb.GetChangesResponse)
+        return from_pb(response.changes)
+
+    def list_rounds(self, task_id: int) -> list[ReviewRound]:
+        response = self._call(
+            "list_rounds",
+            pb.ListRoundsRequest(task_id=task_id),
+            pb.ListRoundsResponse,
+        )
+        return [from_pb(r) for r in response.rounds]
+
+    def send_back(self, task_id: int, review: SendBack) -> SentBack:
+        request = pb.SendBackRequest(task_id=task_id, review=to_pb(review, pb.SendBack))
+        response = self._call("send_back", request, pb.SendBackResponse)
+        return SentBack(from_pb(response.note), from_pb(response.task))
 
     def add_file(self, task_id: int, name: str, content_type: str, data: bytes) -> File:
         _check_size(name, content_type, data)

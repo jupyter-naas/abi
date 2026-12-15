@@ -196,8 +196,26 @@ class TaskChanges(_message.Message):
     versions: EditVersions
     def __init__(self, title: _Optional[str] = ..., description: _Optional[str] = ..., links: _Optional[_Union[LinkList, _Mapping]] = ..., summary: _Optional[str] = ..., versions: _Optional[_Union[EditVersions, _Mapping]] = ...) -> None: ...
 
+class LineComment(_message.Message):
+    __slots__ = ("path", "line", "commit", "text", "body", "side", "end_line")
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    LINE_FIELD_NUMBER: _ClassVar[int]
+    COMMIT_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    BODY_FIELD_NUMBER: _ClassVar[int]
+    SIDE_FIELD_NUMBER: _ClassVar[int]
+    END_LINE_FIELD_NUMBER: _ClassVar[int]
+    path: str
+    line: int
+    commit: str
+    text: str
+    body: str
+    side: str
+    end_line: int
+    def __init__(self, path: _Optional[str] = ..., line: _Optional[int] = ..., commit: _Optional[str] = ..., text: _Optional[str] = ..., body: _Optional[str] = ..., side: _Optional[str] = ..., end_line: _Optional[int] = ...) -> None: ...
+
 class TaskNote(_message.Message):
-    __slots__ = ("id", "task_id", "author", "kind", "body", "created_at", "by_id", "by_name")
+    __slots__ = ("id", "task_id", "author", "kind", "body", "created_at", "by_id", "by_name", "comments")
     ID_FIELD_NUMBER: _ClassVar[int]
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     AUTHOR_FIELD_NUMBER: _ClassVar[int]
@@ -206,6 +224,7 @@ class TaskNote(_message.Message):
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
     BY_ID_FIELD_NUMBER: _ClassVar[int]
     BY_NAME_FIELD_NUMBER: _ClassVar[int]
+    COMMENTS_FIELD_NUMBER: _ClassVar[int]
     id: int
     task_id: int
     author: str
@@ -214,7 +233,8 @@ class TaskNote(_message.Message):
     created_at: _timestamp_pb2.Timestamp
     by_id: str
     by_name: str
-    def __init__(self, id: _Optional[int] = ..., task_id: _Optional[int] = ..., author: _Optional[str] = ..., kind: _Optional[str] = ..., body: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., by_id: _Optional[str] = ..., by_name: _Optional[str] = ...) -> None: ...
+    comments: _containers.RepeatedCompositeFieldContainer[LineComment]
+    def __init__(self, id: _Optional[int] = ..., task_id: _Optional[int] = ..., author: _Optional[str] = ..., kind: _Optional[str] = ..., body: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., by_id: _Optional[str] = ..., by_name: _Optional[str] = ..., comments: _Optional[_Iterable[_Union[LineComment, _Mapping]]] = ...) -> None: ...
 
 class TaskFile(_message.Message):
     __slots__ = ("id", "task_id", "name", "content_type", "size", "sha256", "added_at", "added_by")
@@ -709,6 +729,146 @@ class AddNoteResponse(_message.Message):
     note: TaskNote
     conflict_detail: ConflictDetail
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., note: _Optional[_Union[TaskNote, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class ChangedFile(_message.Message):
+    __slots__ = ("path", "status", "additions", "deletions", "patch", "old_path", "binary", "too_large")
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    ADDITIONS_FIELD_NUMBER: _ClassVar[int]
+    DELETIONS_FIELD_NUMBER: _ClassVar[int]
+    PATCH_FIELD_NUMBER: _ClassVar[int]
+    OLD_PATH_FIELD_NUMBER: _ClassVar[int]
+    BINARY_FIELD_NUMBER: _ClassVar[int]
+    TOO_LARGE_FIELD_NUMBER: _ClassVar[int]
+    path: str
+    status: str
+    additions: int
+    deletions: int
+    patch: str
+    old_path: str
+    binary: bool
+    too_large: bool
+    def __init__(self, path: _Optional[str] = ..., status: _Optional[str] = ..., additions: _Optional[int] = ..., deletions: _Optional[int] = ..., patch: _Optional[str] = ..., old_path: _Optional[str] = ..., binary: bool = ..., too_large: bool = ...) -> None: ...
+
+class TaskDiff(_message.Message):
+    __slots__ = ("task_id", "files", "branch", "base", "head", "base_commit", "since", "truncated", "nothing", "reason", "commit")
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    FILES_FIELD_NUMBER: _ClassVar[int]
+    BRANCH_FIELD_NUMBER: _ClassVar[int]
+    BASE_FIELD_NUMBER: _ClassVar[int]
+    HEAD_FIELD_NUMBER: _ClassVar[int]
+    BASE_COMMIT_FIELD_NUMBER: _ClassVar[int]
+    SINCE_FIELD_NUMBER: _ClassVar[int]
+    TRUNCATED_FIELD_NUMBER: _ClassVar[int]
+    NOTHING_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    COMMIT_FIELD_NUMBER: _ClassVar[int]
+    task_id: int
+    files: _containers.RepeatedCompositeFieldContainer[ChangedFile]
+    branch: str
+    base: str
+    head: str
+    base_commit: str
+    since: int
+    truncated: bool
+    nothing: str
+    reason: str
+    commit: str
+    def __init__(self, task_id: _Optional[int] = ..., files: _Optional[_Iterable[_Union[ChangedFile, _Mapping]]] = ..., branch: _Optional[str] = ..., base: _Optional[str] = ..., head: _Optional[str] = ..., base_commit: _Optional[str] = ..., since: _Optional[int] = ..., truncated: bool = ..., nothing: _Optional[str] = ..., reason: _Optional[str] = ..., commit: _Optional[str] = ...) -> None: ...
+
+class ReviewRound(_message.Message):
+    __slots__ = ("number", "task_id", "author", "at", "source", "target", "by_id", "by_name", "head", "note")
+    NUMBER_FIELD_NUMBER: _ClassVar[int]
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    AUTHOR_FIELD_NUMBER: _ClassVar[int]
+    AT_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    TARGET_FIELD_NUMBER: _ClassVar[int]
+    BY_ID_FIELD_NUMBER: _ClassVar[int]
+    BY_NAME_FIELD_NUMBER: _ClassVar[int]
+    HEAD_FIELD_NUMBER: _ClassVar[int]
+    NOTE_FIELD_NUMBER: _ClassVar[int]
+    number: int
+    task_id: int
+    author: str
+    at: _timestamp_pb2.Timestamp
+    source: str
+    target: str
+    by_id: str
+    by_name: str
+    head: str
+    note: TaskNote
+    def __init__(self, number: _Optional[int] = ..., task_id: _Optional[int] = ..., author: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., source: _Optional[str] = ..., target: _Optional[str] = ..., by_id: _Optional[str] = ..., by_name: _Optional[str] = ..., head: _Optional[str] = ..., note: _Optional[_Union[TaskNote, _Mapping]] = ...) -> None: ...
+
+class SendBack(_message.Message):
+    __slots__ = ("body", "comments", "idempotency_key")
+    BODY_FIELD_NUMBER: _ClassVar[int]
+    COMMENTS_FIELD_NUMBER: _ClassVar[int]
+    IDEMPOTENCY_KEY_FIELD_NUMBER: _ClassVar[int]
+    body: str
+    comments: _containers.RepeatedCompositeFieldContainer[LineComment]
+    idempotency_key: str
+    def __init__(self, body: _Optional[str] = ..., comments: _Optional[_Iterable[_Union[LineComment, _Mapping]]] = ..., idempotency_key: _Optional[str] = ...) -> None: ...
+
+class GetChangesRequest(_message.Message):
+    __slots__ = ("context", "task_id", "since")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    SINCE_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    task_id: int
+    since: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., task_id: _Optional[int] = ..., since: _Optional[int] = ...) -> None: ...
+
+class GetChangesResponse(_message.Message):
+    __slots__ = ("error", "changes", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    CHANGES_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    changes: TaskDiff
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., changes: _Optional[_Union[TaskDiff, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class ListRoundsRequest(_message.Message):
+    __slots__ = ("context", "task_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    task_id: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., task_id: _Optional[int] = ...) -> None: ...
+
+class ListRoundsResponse(_message.Message):
+    __slots__ = ("error", "rounds", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    ROUNDS_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    rounds: _containers.RepeatedCompositeFieldContainer[ReviewRound]
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., rounds: _Optional[_Iterable[_Union[ReviewRound, _Mapping]]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class SendBackRequest(_message.Message):
+    __slots__ = ("context", "task_id", "review")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    REVIEW_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    task_id: int
+    review: SendBack
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., task_id: _Optional[int] = ..., review: _Optional[_Union[SendBack, _Mapping]] = ...) -> None: ...
+
+class SendBackResponse(_message.Message):
+    __slots__ = ("error", "note", "task", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    NOTE_FIELD_NUMBER: _ClassVar[int]
+    TASK_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    note: TaskNote
+    task: Task
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., note: _Optional[_Union[TaskNote, _Mapping]] = ..., task: _Optional[_Union[Task, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
 
 class LinkTasksRequest(_message.Message):
     __slots__ = ("context", "task_id", "other_id", "kind")

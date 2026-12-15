@@ -45,7 +45,13 @@ EVENTS = Collection(
         FieldSpec(name="at", type="datetime"),
         FieldSpec(name="seq", type="string"),
     ),
+    schema=2,
+    # Shape 2: the review round a move opened (`sent_back`, `head`, `note_id`).
+    upcasts={
+        1: lambda data: {**data, "sent_back": False, "head": None, "note_id": None}
+    },
 )
+HEAD_ATTEMPTS = 10
 MARK_ATTEMPTS = 10
 
 _last = 0
@@ -73,6 +79,9 @@ def event_data(event: TaskEvent, seq: str) -> dict[str, Value]:
         "target": event.target,
         "field": event.field,
         "edit": event.edit,
+        "sent_back": event.sent_back,
+        "head": event.head,
+        "note_id": event.note_id,
         "op": event.op,
         "task_version": event.task_version,
         "real": event.real,
@@ -94,6 +103,9 @@ def event_of(stored: Stored) -> TaskEvent:
         data["target"],
         data["field"],
         data["edit"],
+        data["sent_back"],
+        data["head"],
+        data["note_id"],
         project_id=data["project"],
         op=data["op"],
         task_version=data["task_version"],
@@ -195,6 +207,32 @@ class DocumentTaskEventRepository:
         return _ordered(
             await self._store.all(EVENTS, [("task", "eq", task_id), ("op", "eq", op)])
         )
+
+    async def set_head(self, task_id: int, event_id: str, head: str) -> bool:
+        """By CAS on the version read, reading it again on a conflict (it was marked real meanwhile)."""
+        for _ in range(HEAD_ATTEMPTS):
+            stored = await self._store.get(EVENTS, event_id)
+            if (
+                stored is None
+                or stored.data["task"] != task_id
+                or stored.data["head"] is not None
+            ):
+                return False
+            data = {k: v for k, v in stored.data.items() if k != "project"} | {
+                "head": head
+            }
+            try:
+                await self._store.put(
+                    EVENTS,
+                    stored.id,
+                    Partition.project(stored.data["project"]),
+                    data,
+                    if_version=stored.version,
+                )
+                return True
+            except VersionConflict:
+                continue
+        return False
 
     async def unsettled(self, project_id: int) -> list[TaskEvent]:
         return _ordered(

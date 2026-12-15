@@ -21,6 +21,9 @@ Paths (under ``/api/work``):
   ``/pull-request`` (open it again), each a write of ``LandTask``. A move into the
   column that lands needs ``LandTask`` too, and ``source_control:Merge`` on the
   project's repository (a 403 that names it); each forge call is the caller's;
+* ``/tasks/{task_id}/changes``, ``/tasks/{task_id}/rounds`` and
+  ``/tasks/{task_id}/send-back``: a task's changes on the forge and its review
+  rounds, ``work__primary_adapter__review``, which ``handlers`` joins to this router;
 * ``/workspaces/{workspace_id}/changes``: the board's changes, live, as Server-Sent
   Events (``work__primary_adapter__changes``);
 * ``/workspaces/{workspace_id}/workflows`` (list, create) and

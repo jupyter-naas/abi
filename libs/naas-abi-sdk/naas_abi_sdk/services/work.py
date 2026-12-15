@@ -41,13 +41,16 @@ from naas_abi_sdk.services.errors import (
 from naas_abi_sdk.services.models import (
     BoardWorkflow,
     Landing,
+    LineComment,
     Project,
+    ReviewRound,
     Schedule,
     ScheduleChoice,
     ScheduleFile,
     ScheduleFileContent,
     Task,
     TaskDetail,
+    TaskDiff,
     TaskFile,
     TaskFileContent,
     TaskLanding,
@@ -406,6 +409,43 @@ class WorkService:
     async def add_note(self, task_id: int, body: str) -> TaskNote:
         response = await self._call("add_note", {"task_id": task_id, "body": body})
         return decode(response.note)
+
+    # Changes and review rounds.
+
+    async def get_changes(self, task_id: int, *, since: int | None = None) -> TaskDiff:
+        """The task's changes on the forge: its branch against the branch it was
+        cut from, or, with ``since``, from that review round's head. A file over a
+        limit (300 files, 256 KiB of one patch, 2 MiB of all) or a binary one has no
+        patch. With nothing to show, ``nothing`` says why. Needs ``work:GetTask``,
+        and ``source_control:GetDiff`` on the repository."""
+        response = await self._call("get_changes", {"task_id": task_id, "since": since})
+        return decode(response.changes)
+
+    async def list_rounds(self, task_id: int) -> builtins.list[ReviewRound]:
+        """The task's review rounds, oldest first: who sent it back to its build
+        column, when, the head of its branch then, and the round's note."""
+        response = await self._call("list_rounds", {"task_id": task_id})
+        return [decode(r) for r in response.rounds]
+
+    async def send_back(
+        self,
+        task_id: int,
+        body: str = "",
+        *,
+        comments: builtins.list[LineComment] | None = None,
+        idempotency_key: str | None = None,
+    ) -> tuple[TaskNote, Task]:
+        """One note with ``comments`` pinned to lines of the changes, then a move
+        of the task back to its build column (``work:AddNote`` and
+        ``work:MoveTask``). With ``idempotency_key``, a repeat writes no second
+        note and moves the task at most once."""
+        review = {
+            "body": body,
+            "comments": builtins.list(comments or []),
+            "idempotency_key": idempotency_key,
+        }
+        response = await self._call("send_back", {"task_id": task_id, "review": review})
+        return decode(response.note), decode(response.task)
 
     async def link_tasks(
         self, task_id: int, other_id: int, kind: str = "starts"

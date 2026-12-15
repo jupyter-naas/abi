@@ -90,6 +90,21 @@ class WorkClient:
             "abi.svc.work.v1.add_note", request, pb.AddNoteResponse
         )
 
+    async def get_changes(self, request: pb.GetChangesRequest) -> pb.GetChangesResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.get_changes", request, pb.GetChangesResponse
+        )
+
+    async def list_rounds(self, request: pb.ListRoundsRequest) -> pb.ListRoundsResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.list_rounds", request, pb.ListRoundsResponse
+        )
+
+    async def send_back(self, request: pb.SendBackRequest) -> pb.SendBackResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.send_back", request, pb.SendBackResponse
+        )
+
     async def link_tasks(self, request: pb.LinkTasksRequest) -> pb.LinkTasksResponse:
         return await self._transport.call(
             "abi.svc.work.v1.link_tasks", request, pb.LinkTasksResponse

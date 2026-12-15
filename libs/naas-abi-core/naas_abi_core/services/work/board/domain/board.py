@@ -1,5 +1,6 @@
 import asyncio
 import dataclasses
+import hashlib
 import logging
 from collections.abc import (
     AsyncIterator,
@@ -50,6 +51,7 @@ from naas_abi_core.services.work.board.domain.models import (
     ProposedTask,
     Retarget,
     Retargeted,
+    Round,
     StagedFile,
     StaleEdit,
     SubtaskDraft,
@@ -1515,6 +1517,60 @@ class TaskBoard:
         task = await self._tasks.get(task_id)
         return [event for event in events if _real(event, task)]
 
+    async def rounds(self, task_id: int) -> list[Round]:
+        """The task's review rounds, oldest first, numbered from 1: each real move that sent it back into a column that
+        builds (`TaskEvent.sent_back`). A move written before rounds were recorded is not one."""
+        sent = [
+            event
+            for event in await self.history(task_id)
+            if event.kind is EventKind.MOVED and event.sent_back
+        ]
+        return [
+            Round(
+                number,
+                event.task_id,
+                event.author,
+                event.at,
+                event.source or "",
+                event.target or "",
+                event.by,
+                event.head,
+                event.note_id,
+                event.id,
+            )
+            for number, event in enumerate(sent, 1)
+        ]
+
+    async def record_round_head(
+        self, task_id: int, source: str, target: str, head: str
+    ) -> Round | None:
+        """Records `head`, the head commit of the task's branch, on its newest round from `source` to `target` that has
+        none yet: what the stage engine read on the forge once it heard that move. The round as it is then; None when
+        there is no such round (it was recorded already, or the move was not one)."""
+        if self._events is None:
+            return None
+        for found in reversed(await self.rounds(task_id)):
+            if (found.source, found.target) != (source, target):
+                continue
+            if found.head is not None:
+                return None
+            if not await self._events.set_head(task_id, found.event_id, head):
+                return None
+            self._changed()
+            return dataclasses.replace(found, head=head)
+        return None
+
+    async def _round_note(self, task: Task, actor: Doer) -> int | None:
+        """The newest note `actor` wrote on the task during its stay in its column now: the findings of the round its
+        move opens."""
+        since = task.stage_since
+        for note in reversed(await self._notes.of_task(task.id)):
+            if since is not None and note.created_at < since:
+                break
+            if note.kind is NoteKind.NOTE and Doer(note.author, note.by).same(actor):
+                return note.id
+        return None
+
     async def history_of(self, task_ids: Collection[int]) -> dict[int, list[TaskEvent]]:
         """The history of each of those tasks that has one, by id, oldest first: the board's tasks, read at once."""
         events = (
@@ -1907,9 +1963,13 @@ class TaskBoard:
         actor: Doer,
         op: str | None = None,
         in_flight: InFlight | None = None,
+        note_id: int | None = None,
     ) -> Task:
         """Moves the task into another column, under the lock: its stay there starts now. `actor` made the move, for its
-        history, written with it under `op` (a new one without it)."""
+        history, written with it under `op` (a new one without it). A move back into a column that builds opens a
+        review round (`sent_back` on its event): its note is `note_id`, or else the newest note `actor` wrote during the
+        stay the move ends. The head of the task's branch is recorded on it later (`record_round_head`): no forge is
+        read under the board's lock."""
         now = self._clock()
         stays = {
             agent: AgentStay(stage, now, by_hand=True)
@@ -1933,8 +1993,20 @@ class TaskBoard:
                 **counts,
             },  # a new stay: its agents vote afresh
         )
+        round_note: int | None = None
+        sent_back = _opens_a_round(workflow, task.stage, stage)
+        if sent_back:
+            round_note = (
+                note_id if note_id is not None else await self._round_note(task, actor)
+            )
         event = self._event(
-            task, EventKind.MOVED, actor, source=task.stage, target=stage
+            task,
+            EventKind.MOVED,
+            actor,
+            source=task.stage,
+            target=stage,
+            sent_back=sent_back,
+            note_id=round_note,
         )
         return await self._move(
             entered,
@@ -2847,18 +2919,36 @@ class TaskBoard:
         comments: Sequence[LineComment],
         send_back: bool = False,
         by: Actor | None = None,
+        key: str | None = None,
     ) -> tuple[TaskNote, Task]:
         """You review a task's changes: one note signed "you", holding the summary (Markdown, which may be empty
         with comments) and every comment. With `send_back`, the task then moves to the column whose agent builds, as when
         you move it by hand: no gate applies, the counts that hold it reset, and the move is announced like any other.
-        Everything is checked first: a refusal writes nothing and moves nothing."""
+        The move opens a review round whose note is this one. Everything is checked first: a refusal writes nothing and
+        moves nothing.
+
+        `key` makes it idempotent: a repeat finds the note written with that key, and moves the task only if the first
+        call's move was not saved (the move's op comes from the key, see `_moved`). A repeat of a call that was done
+        gives its note and the task as it is now, and announces nothing."""
         body = _note(summary or "", comments)
+        op = _review_op(task_id, key) if key is not None and send_back else None
         async with self._lock:
             task = await self._on_board(task_id)
             workflow = await self.workflow_of(task)
-            target = build_column(workflow, task.stage) if send_back else None
+            written = (
+                await self._notes.of_key(task.id, key) if key is not None else None
+            )
+            chosen = await self._chosen(task, op) if op is not None else None
+            if written is not None and (op is None or chosen is True):
+                return written, task  # done already
+            target = (
+                (workflow.column(chosen) if isinstance(chosen, str) else None)
+                or build_column(workflow, task.stage)
+                if send_back
+                else None
+            )
             # Every refusal was raised above, so writing the note first leaves nothing behind when the review is refused.
-            note = await self._notes.add(
+            note = written or await self._notes.add(
                 task.project_id,
                 task.id,
                 YOU,
@@ -2867,6 +2957,7 @@ class TaskBoard:
                 self._clock(),
                 comments=comments,
                 by=by,
+                key=key,
             )
             moved = (
                 await self._enter(
@@ -2877,11 +2968,14 @@ class TaskBoard:
                     _reset(task, workflow),
                     True,
                     by_hand(by),
+                    op,
+                    note_id=note.id,
                 )
-                if target
+                if target and target.id != task.stage
                 else task
             )
-        self._noted(moved, note)
+        if written is None:
+            self._noted(moved, note)
         if moved.stage != task.stage:
             for hear_move in self._move_listeners:
                 hear_move(moved, task)
@@ -3926,6 +4020,22 @@ def _entered(task: Task) -> datetime:
 def _entry(event: TaskEvent) -> str:
     """The `stage_ops` entry of an event written with a change of its task."""
     return stage_op(event.op, event.task_version) if event.op is not None else ""
+
+
+def _opens_a_round(workflow: Workflow, source: str, target: str) -> bool:
+    """A move from `source` back into `target`, a column that builds: it sends the task back for another round."""
+    into = workflow.column(target)
+    return (
+        into is not None
+        and into.builds
+        and workflow.column(source) is not None
+        and workflow.index(source) > workflow.index(target)
+    )
+
+
+def _review_op(task_id: int, key: str) -> str:
+    """The op of a review's move with this idempotency key: the same for each repeat of the call."""
+    return hashlib.sha256(f"review:{task_id}:{key}".encode()).hexdigest()[:32]
 
 
 def _real(event: TaskEvent, task: Task | None) -> bool:

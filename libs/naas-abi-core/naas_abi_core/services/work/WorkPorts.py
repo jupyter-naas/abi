@@ -201,6 +201,21 @@ class TaskChanges:
 
 
 @dataclass(frozen=True)
+class LineComment:
+    """A comment pinned to lines of a file of the task's changes, part of a note. `side`: `new` (lines numbered as in
+    the branch) or `old` (removed lines, numbered as in the base). `end_line`: the last line (`line` for one). `commit`:
+    the branch head it was made on. `text`: the lines it quotes, one text line for each."""
+
+    path: str
+    line: int
+    commit: str
+    text: str
+    body: str
+    side: str = "new"
+    end_line: int | None = None
+
+
+@dataclass(frozen=True)
 class Note:
     id: int
     task_id: int
@@ -210,6 +225,9 @@ class Note:
     created_at: datetime
     by_id: str | None = None  # who wrote one signed "you"
     by_name: str | None = None
+    comments: tuple[
+        LineComment, ...
+    ] = ()  # pinned to code lines, in the order they were written
 
 
 @dataclass(frozen=True)
@@ -300,6 +318,76 @@ class TaskState:
     after: tuple[int, ...] = ()
     after_hold: str | None = None
     runs: tuple[Run, ...] = ()
+
+
+@dataclass(frozen=True)
+class ChangedFile:
+    """A file of a task's changes. `status`: as the forge says (`added`, `modified`, `removed`, `renamed`...). `patch`
+    is None for a binary file (`binary`), a file over a limit (`too_large`), and a file the forge gave no patch for."""
+
+    path: str
+    status: str
+    additions: int
+    deletions: int
+    patch: str | None = None
+    old_path: str | None = None
+    binary: bool = False
+    too_large: bool = False
+
+
+@dataclass(frozen=True)
+class TaskDiff:
+    """A task's changes on the forge: its branch (`branch`, at commit `head`) against the branch it was cut from
+    (`base`, from commit `base_commit`); with `since`, from that round's head instead. `truncated`: files are missing
+    (the forge cut its list, or the service's limit). With no changes to show, `files` is empty and `nothing` says why
+    (`nothing`: no build yet; `landed`, with the commit it landed as in `commit`; `gone`: its work was discarded;
+    `no_repository`; `unpushed`: the forge has no such branch), with `reason` for a reader."""
+
+    task_id: int
+    files: tuple[ChangedFile, ...] = ()
+    branch: str | None = None
+    base: str | None = None
+    head: str | None = None
+    base_commit: str | None = None
+    since: int | None = None
+    truncated: bool = False
+    nothing: str | None = None
+    reason: str | None = None
+    commit: str | None = None
+
+
+@dataclass(frozen=True)
+class ReviewRound:
+    """A review round: the move that sent the task back into its build column (`source` to `target`), who made it and
+    when, the head commit of the task's branch then (None when it was not read), and the round's note."""
+
+    number: int
+    task_id: int
+    author: str
+    at: datetime
+    source: str
+    target: str
+    by_id: str | None = None
+    by_name: str | None = None
+    head: str | None = None
+    note: Note | None = None
+
+
+@dataclass(frozen=True)
+class SendBack:
+    """A review that sends the task back to its build column: one note with `body` (Markdown, may be empty with
+    comments) and its `comments`. `idempotency_key`: a repeat with the same key writes no second note and moves the task
+    at most once."""
+
+    body: str = ""
+    comments: tuple[LineComment, ...] = ()
+    idempotency_key: str | None = None
+
+
+@dataclass(frozen=True)
+class SentBack:
+    note: Note
+    task: Task
 
 
 @dataclass(frozen=True)
@@ -573,6 +661,19 @@ class Work(Protocol):
     def unarchive_task(self, task_id: int) -> Task: ...
     def delete_task(self, task_id: int) -> None: ...
     def add_note(self, task_id: int, body: str) -> Note: ...
+    def get_changes(self, task_id: int, since: int | None = None) -> TaskDiff:
+        """The task's changes on the forge (`GetTask`, and `source_control:GetDiff` as the caller); with `since`, from
+        that round's head. `WorkInvalid` for a round that is not there or has no head."""
+        ...
+
+    def list_rounds(self, task_id: int) -> list[ReviewRound]:
+        """The task's review rounds, oldest first (`GetTask`)."""
+        ...
+
+    def send_back(self, task_id: int, review: SendBack) -> SentBack:
+        """One note with line comments, then a move to the task's build column (`AddNote` and `MoveTask`)."""
+        ...
+
     def add_file(
         self, task_id: int, name: str, content_type: str, data: bytes
     ) -> File: ...

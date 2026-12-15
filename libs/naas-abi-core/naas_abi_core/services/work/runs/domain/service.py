@@ -54,6 +54,7 @@ from naas_abi_core.services.work.runs.domain.briefs import (
     reminder_note,
     resumed_note,
     review_brief,
+    round_head,
     scoping_brief,
     since_round,
     subtask_context,
@@ -112,10 +113,12 @@ from naas_abi_core.services.work.runs.domain.providers import (
 )
 from naas_abi_core.services.work.runs.domain.recipes import with_choice
 from naas_abi_core.services.work.runs.ports import (
+    BranchHeads,
     LandingRepository,
     ProjectSource,
     PullRequestRepository,
     RecipeSource,
+    RoundRecords,
     RunRepository,
     Runs,
     SecretSource,
@@ -131,6 +134,8 @@ log = logging.getLogger(__name__)
 
 ARCHIVED = "This task is archived: unarchive it first."
 UPDATE_ATTEMPTS = 10  # CAS attempts of a change to one run
+# How long a round's head is read on the forge before the builder is told without it.
+ROUND_HEAD_SECONDS = 20.0
 # The states of a session whose agent is working: a turn in progress, or the session coming up.
 BUSY = (SessionState.STARTING, SessionState.RESUMING, SessionState.RUNNING)
 _NOT_READY = {
@@ -200,13 +205,20 @@ class RunService:
         pulls: PullRequestRepository | None = None,
         secrets: SecretSource | None = None,
         profiles: Mapping[str, str] | None = None,
+        rounds: RoundRecords | None = None,
+        heads: BranchHeads | None = None,
     ) -> None:
         """Each task follows its own workflow: its columns' agents start, stop and resume as it moves. A session
         leaving its column is stopped once its agent's turn ends, `stop_wait` seconds at most. `recipes` say what each
         agent runs on each project (its own recipe without them). `landings` say why each task's landing failed: its
         landing agent works on that (none start without them). `secrets` are what the project's agents may use, named
         in their briefs: every agent's but the landing agent's. `profiles`: the engine's map from agent providers to
-        `agent_session` profiles, which tells the provider of a recipe's profile (`claude-code` is Claude's)."""
+        `agent_session` profiles, which tells the provider of a recipe's profile (`claude-code` is Claude's).
+        `rounds` are the board's review rounds, and `heads` the forge's branches: a task sent back to its builder gets
+        the head of its branch then recorded on its round, and told to its builder and to its reviewers next round
+        (without them, briefs name no round's head)."""
+        self._rounds = rounds
+        self._heads = heads
         self._tasks = tasks
         self._projects = projects
         self._sessions = sessions
@@ -805,6 +817,7 @@ class RunService:
                 notes,
                 recipe.prompt,
                 family=_context(family, task, building=True),
+                head=await self._round_head(task.id),
             )
             run = dataclasses.replace(run, branch=branch)
         return run, SessionStart(
@@ -1580,6 +1593,12 @@ class RunService:
             return
         workflow = task.workflow
         sent_back = _sent_back(workflow, previous, stage)
+        if (
+            sent_back
+            and workflow.column(stage) is not None
+            and any(a.role is Role.BUILDS for a in workflow.agents_in(stage))
+        ):
+            await self._record_round_head(task, previous, stage)
         agents = []
         for agent in _on_entry(workflow, stage):
             if (
@@ -1922,6 +1941,52 @@ class RunService:
             if since is None or s.added_at >= since
         ]
 
+    async def _record_round_head(
+        self, task: TaskInfo, previous: str, stage: str
+    ) -> None:
+        """The head of the task's branch on the forge, read as the mover and recorded on the round its move from
+        `previous` into `stage` opened: what its builder and its next reviewers are told. Nothing when it can't be read
+        (no repository, no branch yet, the forge refuses or does not answer in `ROUND_HEAD_SECONDS`): the round has no
+        head, and its briefs name none."""
+        if self._rounds is None or self._heads is None:
+            return
+        try:
+            sessions = await self._sessions_of(task)
+            build = _build_of(sessions)
+            opened = _opened(task, sessions)
+            branch = (build.branch if build else None) or (
+                opened.branch if opened else None
+            )
+            project = await self._projects.project(task.project_id)
+            if branch is None or project.forge is None:
+                return  # never built on a branch, or no repository to read it in
+            head = await asyncio.wait_for(
+                self._heads.head(project.forge.repository, branch),
+                ROUND_HEAD_SECONDS,
+            )
+            if head:
+                await self._rounds.record_head(task.id, previous, stage, head)
+        except LookupError:
+            return  # no task
+        except Exception:  # the builder starts without it
+            log.warning(
+                "work: the head of task %s's branch was not read for its round",
+                task.id,
+                exc_info=True,
+            )
+
+    async def _round_head(self, task_id: int) -> str | None:
+        """The head of the task's latest round, None without one (or without `rounds`)."""
+        if self._rounds is None:
+            return None
+        try:
+            return await self._rounds.latest_head(task_id)
+        except Exception:  # a brief goes without it
+            log.warning(
+                "work: the rounds of task %s were not read", task_id, exc_info=True
+            )
+            return None
+
     async def _again(self, latest: Run) -> str:
         """What a reviewer resumed on work that came back does: read the changes again, with the summary as it stands,
         and note this round's findings. A builder updates the summary to match its work. Nothing for the other agents,
@@ -1930,7 +1995,7 @@ class RunService:
             return ""
         task = await self._tasks.task(latest.task_id)
         if latest.role is Role.BUILDS:
-            return summary_again(task.summary)
+            return f"{summary_again(task.summary)}{round_head(await self._round_head(task.id))}"
         if (agent := task.workflow.agent(latest.agent)) is not None and agent.helps:
             return ""
         # A parent's final review: its subtasks' work, on its family branch until it has a build of its own, or before
@@ -1945,15 +2010,16 @@ class RunService:
             project = await self._projects.project(task.project_id)
             family = await self._family(task, project.default_branch)
         findings = f"{NEW_FINDINGS} {ending_rule(Stay(task.workflow, latest.column, agent_id=latest.agent))}"
+        since = since_round(await self._round_head(task.id))
         if family is not None:
-            return f"{final_again(family)}{since_round(None)}{claimed(task.summary)}\n\n{findings}"
+            return f"{final_again(family)}{since}{claimed(task.summary)}\n\n{findings}"
         changes = Changes(
             latest.branch,
             latest.base,
             family=whole,
             remote=remote_for(latest.base, latest, task),
         )
-        return f"Read its changes again: {lower_first(changes.how_to_see())}{since_round(None)}{claimed(task.summary)}\n\n{findings}"
+        return f"Read its changes again: {lower_first(changes.how_to_see())}{since}{claimed(task.summary)}\n\n{findings}"
 
     async def _each(
         self, task_id: int, notes: Mapping[str, Callable[[Run], Awaitable[str]]]

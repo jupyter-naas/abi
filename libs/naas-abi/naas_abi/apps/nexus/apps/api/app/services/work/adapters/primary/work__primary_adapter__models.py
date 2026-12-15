@@ -146,6 +146,30 @@ class NoteRequest(_Request):
     body: str = Field(min_length=1, max_length=LONG)
 
 
+class LineCommentRequest(_Request):
+    """A comment on lines of a file of the task's changes. The service checks it with
+    the board's rules (a path inside the repository, at most 500 lines, ``text`` with
+    one text line for each line it covers)."""
+
+    path: str = Field(min_length=1, max_length=1_000)
+    side: Literal["new", "old"] = "new"
+    line: int = Field(ge=1, le=10_000_000)
+    end_line: int | None = Field(default=None, ge=1, le=10_000_000)
+    commit: str = Field(min_length=7, max_length=64, description="The branch head it is made on.")
+    text: str = Field(max_length=20_000)
+    body: str = Field(min_length=1, max_length=20_000)
+
+
+class SendBackRequest(_Request):
+    """One note (``body``, which may be empty with comments, and ``comments``), then a
+    move of the task back to its build column. ``idempotency_key``: a repeat writes no
+    second note and moves the task at most once."""
+
+    body: str = Field(default="", max_length=LONG)
+    comments: list[LineCommentRequest] = Field(default_factory=list, max_length=100)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=SHORT)
+
+
 class LinkRequest(_Request):
     """The task comes after ``other_id``: it starts (``starts``) or lands (``lands``)
     after it."""
@@ -188,6 +212,18 @@ class TaskResponse(_Response):
     )
 
 
+class LineCommentResponse(_Response):
+    path: str
+    side: str = Field(
+        description="new: lines of the branch; old: removed lines, numbered as in the base."
+    )
+    line: int
+    end_line: int | None
+    commit: str = Field(description="The branch head it was made on.")
+    text: str = Field(description="The lines it quotes, one text line for each.")
+    body: str
+
+
 class NoteResponse(_Response):
     id: int
     task_id: int
@@ -201,6 +237,9 @@ class NoteResponse(_Response):
         "see (one who left, one of another workspace)."
     )
     by_you: bool = Field(default=False, description="Whether the caller did it.")
+    comments: list[LineCommentResponse] = Field(
+        default_factory=list, description="Comments pinned to lines of the task's changes."
+    )
 
 
 class FileResponse(_Response):
@@ -367,6 +406,65 @@ class BoardResponse(_Response):
 
 class NoteList(BaseModel):
     items: list[NoteResponse]
+
+
+class ChangedFileResponse(_Response):
+    path: str
+    status: str = Field(description="As the forge says: added, modified, removed, renamed...")
+    additions: int
+    deletions: int
+    patch: str | None = Field(
+        description="The unified diff of the file; null for a binary file, a file over a "
+        "limit, or a file the forge gave none for."
+    )
+    old_path: str | None
+    binary: bool
+    too_large: bool = Field(description="Its patch is over a limit, so it is left out.")
+
+
+class ChangesResponse(_Response):
+    """The task's branch (at ``head``) against ``base`` (from ``base_commit``), or since
+    round ``since``. ``truncated``: files are missing. With nothing to show, ``nothing``
+    says why (``nothing``, ``landed`` with its ``commit``, ``gone``, ``no_repository``,
+    ``unpushed``) and ``reason`` says it to a reader."""
+
+    task_id: int
+    files: list[ChangedFileResponse]
+    branch: str | None
+    base: str | None
+    head: str | None
+    base_commit: str | None
+    since: int | None
+    truncated: bool
+    nothing: str | None
+    reason: str | None
+    commit: str | None
+
+
+class RoundResponse(_Response):
+    number: int
+    task_id: int
+    author: str = Field(description="Who sent the task back: an agent's id, you or work.")
+    at: datetime
+    source: str = Field(description="The column it was sent back from.")
+    target: str = Field(description="Its build column.")
+    by_id: str | None
+    by_name: str | None
+    by_you: bool = False
+    head: str | None = Field(
+        description="The head commit of the task's branch when it was sent back; null when "
+        "it was not read."
+    )
+    note: NoteResponse | None
+
+
+class RoundList(BaseModel):
+    items: list[RoundResponse]
+
+
+class SentBackResponse(BaseModel):
+    note: NoteResponse
+    task: TaskResponse
 
 
 class FileList(BaseModel):

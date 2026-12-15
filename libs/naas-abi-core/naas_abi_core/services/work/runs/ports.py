@@ -328,6 +328,30 @@ class TaskSource(Protocol):
         ...
 
 
+class RoundRecords(Protocol):
+    """The review rounds of the board's tasks (`board.TaskBoard.rounds`): a move that sent a task back into a column
+    that builds. The stage engine records the head of the task's branch on each one, and tells it in briefs."""
+
+    async def record_head(
+        self, task_id: int, source: str, target: str, head: str
+    ) -> bool:
+        """On the task's newest round from `source` to `target` with no head yet: False when there is none."""
+        ...
+
+    async def latest_head(self, task_id: int) -> str | None:
+        """The head of the task's latest round: None when it has no round, or its latest has no head."""
+        ...
+
+
+class BranchHeads(Protocol):
+    """The head commit of a branch on the forge: `source_control`, as the caller of the work operation."""
+
+    async def head(self, repository: str, branch: str) -> str | None:
+        """None when the repository has no such branch (the agent never pushed it). Raises when the forge does not
+        answer, or the caller may not read the repository."""
+        ...
+
+
 class WorkflowSource(Protocol):
     """The workflows tasks follow, as runs read them: the workflows domain's, through an adapter. Shared tests in
     `adapters/contracts/workflow_source_contract.py`."""

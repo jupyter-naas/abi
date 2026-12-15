@@ -587,6 +587,17 @@ class Task:
 
 
 @dataclass
+class LineComment:
+    path: str = ""
+    line: int = 0
+    commit: str = ""
+    text: str = ""
+    body: str = ""
+    side: str = ""
+    end_line: int | None = None
+
+
+@dataclass
 class TaskNote:
     id: int = 0
     task_id: int = 0
@@ -596,6 +607,7 @@ class TaskNote:
     created_at: datetime | None = None
     by_id: str | None = None
     by_name: str | None = None
+    comments: list[LineComment] = field(default_factory=list)
 
 
 @dataclass
@@ -709,6 +721,47 @@ class TaskLanding:
     pull_request: PullRequest | None = None
     opening: bool = False
     starting: bool = False
+
+
+@dataclass
+class ChangedFile:
+    path: str = ""
+    status: str = ""
+    additions: int = 0
+    deletions: int = 0
+    patch: str | None = None
+    old_path: str | None = None
+    binary: bool = False
+    too_large: bool = False
+
+
+@dataclass
+class TaskDiff:
+    task_id: int = 0
+    files: list[ChangedFile] = field(default_factory=list)
+    branch: str | None = None
+    base: str | None = None
+    head: str | None = None
+    base_commit: str | None = None
+    since: int | None = None
+    truncated: bool = False
+    nothing: str | None = None
+    reason: str | None = None
+    commit: str | None = None
+
+
+@dataclass
+class ReviewRound:
+    number: int = 0
+    task_id: int = 0
+    author: str = ""
+    at: datetime | None = None
+    source: str = ""
+    target: str = ""
+    by_id: str | None = None
+    by_name: str | None = None
+    head: str | None = None
+    note: TaskNote | None = None
 
 
 @dataclass
@@ -935,6 +988,7 @@ DTO_TYPES = {
     "abi.agent_session.v1.AccessRequestRecord": AccessRequestRecord,
     "abi.work.v1.Project": Project,
     "abi.work.v1.Task": Task,
+    "abi.work.v1.LineComment": LineComment,
     "abi.work.v1.TaskNote": TaskNote,
     "abi.work.v1.TaskFile": TaskFile,
     "abi.work.v1.TaskLink": TaskLink,
@@ -945,6 +999,9 @@ DTO_TYPES = {
     "abi.work.v1.PullRequestCheck": PullRequestCheck,
     "abi.work.v1.PullRequestInfo": PullRequest,
     "abi.work.v1.TaskLanding": TaskLanding,
+    "abi.work.v1.ChangedFile": ChangedFile,
+    "abi.work.v1.TaskDiff": TaskDiff,
+    "abi.work.v1.ReviewRound": ReviewRound,
     "abi.work.v1.BoardWorkflow": BoardWorkflow,
     "abi.work.v1.ScheduleChoice": ScheduleChoice,
     "abi.work.v1.ScheduleFile": ScheduleFile,

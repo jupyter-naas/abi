@@ -82,7 +82,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     SessionState,
     SessionUnavailable,
 )
-from naas_abi_core.services.work.runs.ports import Runs
+from naas_abi_core.services.work.runs.ports import BranchHeads, Runs
 from naas_abi_core.services.work.schedules.adapters.secondary.document_schedule_jobs import (
     SCHEDULE_JOBS,
     DocumentScheduleJobs,
@@ -183,9 +183,12 @@ class WorkHost:
         revision: Callable[[], int] | None = None,
         recipes: RecipeBinding | None = None,
         landing: LandingBinding | None = None,
+        heads: BranchHeads | None = None,
     ) -> None:
         """`landing`: how tasks land (`source_control`); None: no task lands.
-        `sessions`: the agent sessions of runs (`RefusingRuns` by default). `organisation_of`: a workspace's
+        `sessions`: the agent sessions of runs (`RefusingRuns` by default). `heads`: the branches of projects'
+        repositories on the forge (`SourceControlBranchHeads`), read for the head of each review round (None: rounds
+        record no head). `organisation_of`: a workspace's
         organisation, read in a worker thread (IAM's container of the workspace). `owner`: this process's id in the
         lease. `tick_seconds`: how often its own loop ticks the schedules; None: never (the kernel job does).
         `owners`: whether a schedule's owner works on its project (None: they always do); `revision`: IAM's
@@ -194,6 +197,7 @@ class WorkHost:
         when given them)."""
         self.recipes = recipes or RecipeBinding()
         self.landing = landing
+        self._heads = heads
         self._store = store
         self._objects = objects
         self._sessions = sessions or RefusingRuns()
@@ -385,6 +389,7 @@ class WorkHost:
                     if isinstance(self._owners, IAMOwnerAccess)
                     else self._owners,
                     landing=self.landing,
+                    heads=self._heads,
                 )
                 await work.adopt()
                 self._workspaces[workspace] = work

@@ -91,6 +91,7 @@ from naas_abi_core.services.work.projects.adapters.secondary.source_control_bran
     SourceControlBranchLister,
 )
 from naas_abi_core.services.work.projects.domain.catalog import ProjectCatalog
+from naas_abi_core.services.work.runs.adapters.secondary.board_rounds import BoardRounds
 from naas_abi_core.services.work.runs.adapters.secondary.catalog_run_workflows import (
     CatalogRunWorkflows,
 )
@@ -131,6 +132,7 @@ from naas_abi_core.services.work.runs.domain.retarget import RetargetService
 from naas_abi_core.services.work.runs.domain.service import RunService
 from naas_abi_core.services.work.runs.ports import (
     Acting,
+    BranchHeads,
     OfferedModels,
     RunRepository,
     Runs,
@@ -344,13 +346,16 @@ def compose(
     recipes: RecipeBinding | None = None,
     owners: OwnerAccess | None = None,
     landing: LandingBinding | None = None,
+    heads: BranchHeads | None = None,
 ) -> WorkspaceWork:
     """`sessions`: the agent sessions runs start (`AgentSessionRuns`, or `RefusingRuns` without the `agent_session`
     service).
     `labels`: the names of the projects the board's links reach, in every workspace.
     `recipes`: how its workflows' recipes are checked (the agent providers alone by default).
     `owners`: whether a schedule's owner works on its project (`IAMOwnerAccess`); None: they always do.
-    `landing`: how tasks land (`source_control`); None: no task lands, and a final task archives."""
+    `landing`: how tasks land (`source_control`); None: no task lands, and a final task archives. `heads`: the
+    branches of the projects' repositories (`SourceControlBranchHeads`), for the head of each review round; None:
+    rounds record no head."""
     recipes = recipes or RecipeBinding()
     workflow_catalog: list[
         WorkflowCatalog
@@ -439,6 +444,8 @@ def compose(
         landings=landings if landing is not None else None,
         pulls=pull_repository if landing is not None else None,
         profiles=recipes.names.profiles,
+        rounds=BoardRounds(board),
+        heads=heads,
     )
     engines.append(engine)
     _follow(board, order, engine)

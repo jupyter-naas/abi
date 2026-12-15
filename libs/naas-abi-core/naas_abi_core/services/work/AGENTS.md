@@ -604,8 +604,8 @@ ids count per project.
 | `task_cards` | `<task>` | What the board shows, about 1 KB: stage, rank, title, agents, `stage_ops`, `family_ops`, the body it names. Its version is the task's version. Unique: `idempotency_key`, and `schedule_id` with `scheduled_for` |
 | `task_bodies` | `<task>:<nonce>` | Description, summary, choices, `after`, stays, edge counts, votes. Never changed: a save writes a new body, then the card naming it, then deletes the old one |
 | `task_agents` | `<agent session>` | The task an agent works on. Written before the card that names the agent; counts while that card names it, and for `LEASE` (60 s) after it was written, since its card may be on the way. Only the writer that made it undoes it (its nonce) |
-| `task_events` | `<task>:<seq>`, or `<task>:<version>:<op>:e<n>` | A task's history. An event of a change is written create-only and marked real after the card |
-| `task_notes`, `task_note_comments` | `<project>:<note>`, then `:<n>` | A note with its comments; above 1.5 MB, the comments are documents of their own, written first |
+| `task_events` | `<task>:<seq>`, or `<task>:<version>:<op>:e<n>` | A task's history. An event of a change is written create-only and marked real after the card. A move that sends the task back to its build column is a review round: `sent_back`, the round's `note_id`, and the `head` of its branch, written once after the move (`_schema` 2; a shape-1 event reads as no round) |
+| `task_notes`, `task_note_comments` | `<project>:<note>`, then `:<n>` | A note with its comments; above 1.5 MB, the comments are documents of their own, written first. `key`: the idempotency key of the send-back that wrote it, found again by `of_key` (`_schema` 2; a shape-1 note has none) |
 | `task_files`, `task_uploads` | `<file>`, `<upload>` | File metadata; an agent's upload. Bytes in object storage: `work/files/<project>/<file>`, parts `work/uploads/<project>/<upload>/…` |
 | `task_links` | `<task>` | A task's own links to the tasks it comes after (at most 10), with `comes_after_ids` and `after_projects` for reads the other way |
 | `board_settings` | `<workspace>`, `platform` | A workspace's board settings, over the platform's defaults |
@@ -799,6 +799,47 @@ patches, checks, conflicts, merge refusals, cut file lists, a diff with each com
 protected branches, a proposal closed with its head branch), behind one `SourceControlService(default, forges={"github": ...})`, which routes `name:owner/repo` ids. The `SecretScan` contract runs
 on `InMemorySecretScan` and on `SecretServiceScan` over the secret service. `runs/domain/landing_scenario_test.py` runs
 the board, the landing and the pull requests on these adapters, on both forges.
+
+## Changes and review rounds
+
+People read a task's changes on the forge, and send the task back to its builder with line comments, one round at a
+time.
+
+**A round** is a move of the task back into a column of its workflow that builds, from a column after it (by a person,
+by an agent, or by a send-back). The board marks the move's event (`sent_back`) and names the round's note (`note_id`):
+the note given, else the newest note the same person or agent wrote in the column it leaves. No forge call runs under
+the board's lock. The stage engine hears the move (`task_moved`), reads the head of the task's branch on the forge as
+the mover (`runs.BranchHeads`, bound to `SourceControlBranchHeads`: `list_branches`, at most `ROUND_HEAD_SECONDS`), and
+records it on the round (`runs.RoundRecords`, bound to `BoardRounds`: `TaskBoard.record_round_head`, written once) before
+the builder starts or resumes. The builder's brief and resume note say the round's head (`round_head`); the next
+reviewers read `git diff <head>..HEAD` first (`since_round`). A head that can't be read (no repository, no branch on the
+forge, no answer) leaves the round with none: the reviewers read the whole diff. `Work.list_rounds` gives each round's
+number, who sent the task back and when, its head and its note.
+
+**A send-back** (`Work.send_back`, `AddNote` and `MoveTask`) writes one note with its `LineComment`s (the rules of
+`board/domain/comments.py`; `end_line` defaults to `line`) and moves the task into the column its workflow builds in
+(`TaskBoard.review(..., send_back=True)`). With an idempotency key (kept per project), the note carries the key and the
+move takes an op id made from it: a repeat finds the note (`of_key`) and the move done, and writes nothing; a repeat
+after a lost move moves the task with the same note. A comment the board refuses writes nothing and moves nothing.
+
+**The changes** (`Work.get_changes`, `GetTask`): the runs domain gives where they are (`changes_place`: the build's
+branch, or the family branch, and its base); the project's repository says which forge. `host/task_changes.py` reads
+the branches and the diff through `source_control` in the caller's thread, as the caller (`source_control` checks
+`ListBranches` and `GetDiff`): from the head of the base branch (an `origin/` before it is dropped), or, with `since`,
+from that round's head, to the head of the task's branch. Each file gives its path, old path, status, additions,
+deletions and patch. The limits (`runs/domain/changes.py`): `MAX_FILES` (300) files, then `truncated` (also when the
+forge cut its own list); `MAX_FILE_PATCH` (256 KiB) of one file's patch and `MAX_PATCHES` (2 MiB) of all of them, in
+UTF-8 bytes: a file past a limit has no patch and `too_large`. A binary file (git's "Binary files … differ" or "GIT
+binary patch" line, no hunk) has no patch and `binary`. Nothing to show gives `nothing` with its reason: `NoChanges`'
+kinds (`nothing`, `landed` with its commit, `gone`), `no_repository` (the project names none) and `unpushed` (the
+forge has no such branch). A repository the caller may not read, a missing base, a round with no head or one the
+forge no longer has (a rebase) are `WorkInvalid`; a forge that does not answer is `WorkUnavailable`; a refused
+`GetDiff` is IAM's `PermissionDeniedError`.
+
+**Tests.** `board/domain/rounds_test.py` (the rounds on the board, the keyed send-back), `runs/domain/rounds_test.py`
+(the head read and told), `runs/domain/changes_test.py` (the limits), and `WorkService_changes_test.py` (the service on
+`InMemoryRuns` and the in-memory forges, both forges, SQLite and PostgreSQL: a diff, a diff since a round, each limit, a
+send-back whose builder is told the note and the head, and the IAM checks).
 
 ## The coordinators' documents
 
