@@ -656,7 +656,7 @@ ADAPTER_METHODS: tuple[str, ...] = tuple(
 
 def missing_adapter_methods(adapter: object) -> list[str]:
     """The ``IDocumentAdapter`` methods ``adapter`` lacks (for example
-    ``batch``, for an adapter written before batches)."""
+    ``batch`` and ``put_batch``, for an adapter written before batches)."""
     return [
         name for name in ADAPTER_METHODS if not callable(getattr(adapter, name, None))
     ]
