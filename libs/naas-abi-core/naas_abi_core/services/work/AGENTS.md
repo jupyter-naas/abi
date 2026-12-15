@@ -791,7 +791,9 @@ read; None until a read finds the branch). `pushed` stays the lease of the next 
   comes of it: a pull request, nothing ahead of the target, no target on the remote, or a failed open after the read
   (`Lands.push` gives the branch's head with `nothing` and `unpushed` too). An entry that failed before any read (the
   push step itself failed, or the branch is missing) leaves `reviewed` None: the next `open` or `retry` in the same
-  stay reads the head, and it becomes `reviewed`. An entry that gives the task no pull request (the project names no
+  stay reads the head, and it becomes `reviewed`. The reviewed head is the head the stay read, also when the pull
+  request could not be updated at it: the reviewer sees the branch in the Changes tab, which reads the branch, not the
+  forge's pull request. An entry that gives the task no pull request (the project names no
   repository, pull requests are off, a subtask, landing off) starts no review and forgets both, unless the record has a
   pull request the work service follows.
 - A re-open in the column (`open`, `retry`) never moves a `reviewed` that the stay already read: a branch at another
@@ -814,9 +816,12 @@ read; None until a read finds the branch). `pushed` stays the lease of the next 
   head after `head_tries` reads fails the same way (a Retry helps only if the forge was slow). A record with no head
   that the work service pushed merges nothing.
 - After a failure a Retry refuses again, since the record still holds the head that was reviewed. The text says what
-  to do: move the task back to QA (or send it back), which reviews the new head, then move it to Done again.
+  to do: move the task back to QA (or send it back), which reviews the new head, then move it to Done again. A task
+  with a pull request whose project turned pull requests off, or names no repository, gets no new review in QA: its
+  text says to turn them on again (or name the repository again) first.
 - Only a task that never started a review (`pull_requests` off at QA, or QA skipped) has no head that was reviewed:
-  Done opens the pull request and merges it at once, pinned to the head it reads. A record from before repositories (a
+  Done opens the pull request and merges it at once, pinned to the head it reads. Done saves that head as `reviewed`
+  when it opens the pull request, so a Retry (failing checks, a slow forge) or a resume after a restart merges only it. A record from before repositories (a
   number, no repository) counts as none. A record of shape 2 reads with `reviewed` = `pushed` (`_reviewed_as_pushed`).
 - A task that lands on a new branch: QA puts its branch onto the new branch (`SourceControlLands._put`), so `reviewed`
   is the new branch's head, a merge commit after the first round. The record also keeps `reviewed_from`, the head of

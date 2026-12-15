@@ -122,9 +122,15 @@ class PullLanding:
             )
         return record.reviewed_from
 
-    def unreviewed(self, task: TaskInfo, moved: HeadNotReviewed) -> str:
+    def unreviewed(
+        self,
+        task: TaskInfo,
+        moved: HeadNotReviewed,
+        project: ProjectInfo | None = None,
+        record: PullRequestRecord | None = None,
+    ) -> str:
         """Why a landing merged nothing: the branch is not at the head that was reviewed. A Retry refuses again."""
-        return f"{moved}, so nothing merged. {_review_again(task)}"
+        return f"{moved}, so nothing merged. {_review_again(task, project, record)}"
 
     async def left_open(self, task_id: int) -> tuple[str | None, int | None]:
         """A new-branch task landed: its pull request stays open for others, and its record says so. Its link and its
@@ -206,7 +212,7 @@ class PullLanding:
         except NothingToLand as nothing:
             return await self._nothing(task, project, build, nothing)
         except HeadNotReviewed as moved:
-            return _failed(self.unreviewed(task, moved), record)
+            return _failed(self.unreviewed(task, moved, project, record), record)
         except GitRefused as refusal:
             return PullOutcome(
                 Ending.REFUSED,
@@ -228,9 +234,8 @@ class PullLanding:
                 # is now.
                 why = opened.reason or "No pull request could be opened."
                 return _failed(
-                    f"{why} The work service merges only the head that was reviewed, through its pull request (into "
-                    f"{task.target or build.base}, which must exist): fix that, then Retry, or move the task to "
-                    f"{opening_label(task)} again.",
+                    f"{why} The work service merges only the head that was reviewed, through its pull request: fix "
+                    f"that, then Retry, or move the task to {opening_label(task)} again.",
                     opened,
                 )
             return None  # the remote has no branch to open one into: this lands with git, as it always did
@@ -529,13 +534,30 @@ def _conflict(record: PullRequestRecord, base: str) -> PullOutcome:
     return PullOutcome(Ending.CONFLICT, error, record.number, record.url)
 
 
-def _review_again(task: TaskInfo) -> str:
-    """What a person does once the head that was reviewed is not the branch's: a Retry would refuse again."""
+def _review_again(
+    task: TaskInfo,
+    project: ProjectInfo | None = None,
+    record: PullRequestRecord | None = None,
+) -> str:
+    """What a person does once the head that was reviewed is not the branch's: a Retry would refuse again. A task with
+    a pull request whose project turned pull requests off, or names no repository, gets no new review in the column
+    that opens it until they are back."""
     landing = task.workflow.landing
+    done = landing.label if landing else "the column that lands it"
+    if (
+        project is not None
+        and _followed(record)
+        and (not project.pull_requests or project.forge is None)
+    ):
+        return (
+            "The work service merges only the head that was reviewed, and the task gets no new review while "
+            f"{project.name} has pull requests off or names no repository. Turn pull requests on again (or name the "
+            f"repository again), move the task back to {opening_label(task)} for a review of the new head, then move "
+            f"it to {done} again."
+        )
     return (
         "The work service merges only the head that was reviewed. Move the task back to "
-        f"{opening_label(task)} (or send it back) for a review of the new head, then move it to "
-        f"{landing.label if landing else 'the column that lands it'} again."
+        f"{opening_label(task)} (or send it back) for a review of the new head, then move it to {done} again."
     )
 
 

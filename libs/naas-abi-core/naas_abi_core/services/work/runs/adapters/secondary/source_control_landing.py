@@ -475,7 +475,7 @@ class SourceControlLands:
         if base is None or diff is None:
             return PushResult(
                 commit=head,
-                unpushed=f"{repo} has no branch {spec.base} to open a pull request into.",
+                unpushed=f"{repo} has no branch {spec.base} to open a pull request into: that branch must exist there.",
                 branch_commit=head,
             )
         if not diff.files and not diff.truncated:

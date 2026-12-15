@@ -694,6 +694,14 @@ class PullRequestService:
             moved = HeadNotReviewed(record.number, record.reviewed, pushed.commit)
             return await self._failed(task, record, _reopen_refused(task, moved))
         assert pushed.head is not None and pushed.base is not None
+        if landing and not followed and not in_review(record):
+            # Done opens the pull request itself (the task started no review): it merges the head it reads now, so a
+            # Retry or a resume after this landing compares with that head, and a push after it merges nothing.
+            record = dataclasses.replace(
+                record or PullRequestRecord(task.id, task.project_id),
+                reviewed=pushed.commit,
+                reviewed_from=pushed.branch_commit,
+            )
         return await self._publish(
             task, project, record, forge, pushed.head, pushed.base, pushed.commit
         )

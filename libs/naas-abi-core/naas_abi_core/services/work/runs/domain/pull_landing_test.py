@@ -709,6 +709,118 @@ async def test_a_task_that_skipped_qa_has_its_pull_request_opened_before_it_is_m
     assert w.sandbox.lands == []
 
 
+def checks_on_open(w, checks):
+    """The forge lists `checks` on the pull request as soon as it is opened (not on a later update)."""
+    real = w.world.open_or_update
+    listed: set[int] = set()
+
+    async def opened(*args, **kwargs):
+        status = await real(*args, **kwargs)
+        if status.number not in listed:
+            listed.add(status.number)
+            w.world.set_checks(status.number, checks)
+        return status
+
+    w.world.open_or_update = opened
+
+
+async def test_a_pull_request_done_opened_itself_lands_after_a_restart_during_its_checks():
+    w = await setup(opened=False)  # no review: the task went to Done from In progress
+    checks_on_open(w, RUNNING)
+    w.service.task_moved(12, "done", "security")
+    await asyncio.sleep(0.05)
+    assert (await w.landings.get(12)).waiting == "Waiting for checks on PR #1"
+    record = await w.records.get(12)
+    assert (record.review_entered, record.reviewed) == (
+        False,
+        COMMIT,
+    )  # the head Done read and opened it at
+    for pending in list(w.service._pending):
+        pending.cancel()
+    await asyncio.gather(*w.service._pending, return_exceptions=True)
+    restarted = w.again()
+
+    await restarted.adopt()
+    await asyncio.sleep(0.05)
+    w.world.set_checks(1, PASSING)
+    await restarted.settled()
+
+    landed = await w.landings.get(12)
+    assert (landed.status, landed.commit) == (LandingStatus.LANDED, MERGED_COMMIT)
+    assert w.world.pinned(1) == COMMIT
+
+
+async def test_a_retry_of_a_pull_request_done_opened_itself_merges_once_its_checks_pass_but_not_a_later_push():
+    w = await setup(opened=False)
+    checks_on_open(w, [PullCheck("test", CheckState.FAILING)])
+    failed = await entered_done(w)
+    assert "Checks failed on PR #1" in failed.error
+
+    w.world.set_checks(1, PASSING)
+    w.sandbox.commit = REBASED  # pushed after Done read the branch
+    await w.service.land(12)
+    await w.service.settled()
+
+    refused = await w.landings.get(12)
+    assert refused.status is LandingStatus.FAILED
+    assert refused.error.startswith(
+        "PR #1's head moved after the review at 1a2b3c4d: it is feedface now, so nothing merged."
+    )
+    assert not any(call[0] == "merge" for call in w.world.calls)
+
+    w.sandbox.commit = COMMIT  # the branch is back at the head Done read
+    await w.service.land(12)
+    await w.service.settled()
+    landed = await w.landings.get(12)
+    assert landed.status is LandingStatus.LANDED, landed.error
+    assert w.world.pinned(1) == COMMIT
+
+
+async def test_a_pull_request_done_opened_itself_gets_a_review_when_the_task_enters_qa_and_a_re_open_keeps_it():
+    w = await setup(opened=False)
+    checks_on_open(w, [PullCheck("test", CheckState.FAILING)])
+    await entered_done(w)  # Done opened PR #1 at COMMIT; its checks fail
+    w.world.set_checks(1, PASSING)
+    w.sandbox.commit = REBASED  # the task went back for a fix
+
+    entered = await enters_qa(w)  # a second entry: a new review, at the new head
+    assert (entered.review_entered, entered.reviewed, entered.pushed) == (
+        True,
+        REBASED,
+        REBASED,
+    )
+    w.sandbox.commit = "0" * 40  # pushed while the task is still in QA
+    reopened = await w.pulls.open(12)
+    assert (reopened.reviewed, reopened.failed) == (REBASED, True)  # a re-open keeps it
+    w.sandbox.commit = REBASED
+    w.tasks.move("done")
+
+    landed = await entered_done(w)
+
+    assert landed.status is LandingStatus.LANDED, landed.error
+    assert merges(w) == [REBASED]
+
+
+async def test_a_task_whose_project_turned_pull_requests_off_is_told_to_turn_them_on_for_a_new_review():
+    w = await setup()  # PR #1 reviewed at COMMIT
+    off = Projects(dataclasses.replace(WEB, pull_requests=False))
+    w.service._projects = off
+    w.pulls._projects = off
+    w.sandbox.commit = REBASED
+    await enters_qa(w)  # no new review while pull requests are off
+    w.tasks.move("done")
+
+    failed = await entered_done(w)
+
+    assert failed.error == (
+        "PR #1's head moved after the review at 1a2b3c4d: it is feedface now, so nothing merged. The work service "
+        "merges only the head that was reviewed, and the task gets no new review while web has pull requests off or "
+        "names no repository. Turn pull requests on again (or name the repository again), move the task back to QA "
+        "for a review of the new head, then move it to Done again."
+    )
+    assert not any(call[0] == "merge" for call in w.world.calls)
+
+
 async def test_a_pull_request_that_could_not_be_opened_fails_the_landing_with_the_reason_for_a_retry():
     w = await setup(opened=False)
     w.world.refusal = "GraphQL: Resource not accessible by integration"
@@ -1109,7 +1221,7 @@ async def test_pull_requests_turned_off_after_a_failed_open_at_qa_merge_nothing(
     assert failed.status is LandingStatus.FAILED
     assert failed.error == (
         "Pull requests are off for web. The work service merges only the head that was reviewed, through its pull "
-        "request (into main, which must exist): fix that, then Retry, or move the task to QA again."
+        "request: fix that, then Retry, or move the task to QA again."
     )
     assert w.sandbox.lands == [] and merges(w) == [] and opens(w) == 0
 
