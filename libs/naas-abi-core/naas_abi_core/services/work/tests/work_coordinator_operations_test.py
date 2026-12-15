@@ -29,8 +29,12 @@ from naas_abi_core.services.iam.tests.iam_harness import (
     NEXUS,
     IAMHarness,
     org,
+    statement,
 )
-from naas_abi_core.services.work.coordinators.domain.models import project_key
+from naas_abi_core.services.work.coordinators.domain.models import (
+    organisation_key,
+    project_key,
+)
 from naas_abi_core.services.work.host.history import InMemoryHistory
 from naas_abi_core.services.work.host.host import WorkHost
 from naas_abi_core.services.work.iam_catalog import CATALOG
@@ -391,6 +395,77 @@ def _ask(
         return request.id
 
     return world.on_loop(ask)
+
+
+class _Counting:
+    """IAM, counting the workspace listings; with `here` False, an IAM that is not in this engine (no authorizer)."""
+
+    def __init__(self, iam: Any, here: bool = True) -> None:
+        self._iam = iam
+        self._here = here
+        self.listed = 0
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "authorizer" and not self._here:
+            raise AttributeError(name)
+        return getattr(self._iam, name)
+
+    def list_resources(self, *args: Any, **kwargs: Any) -> Any:
+        self.listed += 1
+        return self._iam.list_resources(*args, **kwargs)
+
+
+def test_a_person_s_role_is_read_from_the_organisation_first_and_in_this_engine_only(
+    world: World, monkeypatch: pytest.MonkeyPatch
+):
+    """The organisation is asked first: an organisation admin's role ends it, with no listing of its workspaces. A
+    workspace Member's is found in their workspace. A person's own check needs an IAM in this engine: with one
+    elsewhere, no one is a member (no work agent acts then)."""
+    iam = _Counting(world.work._iam())
+    monkeypatch.setattr(world.work, "_iam", lambda: iam)
+    assert world.work._member(ORG, person=world.id("olga"))
+    assert iam.listed == 0
+    assert world.work._member(ORG, person=world.id("wes"))
+    assert iam.listed == 1
+    world.people["nora"] = world.h.user("nora")
+    assert not world.work._member(ORG, person=world.id("nora"))
+
+    elsewhere = _Counting(iam._iam, here=False)
+    monkeypatch.setattr(world.work, "_iam", lambda: elsewhere)
+    assert not world.work._member(ORG, person=world.id("olga"))
+
+
+def test_a_person_who_left_the_organisation_has_no_request_of_its_coordinator(
+    world: World, project: int
+):
+    """Wes's organisation coordinator asks him a step. Once he has no role left in the organisation (here, the
+    projects of his workspace hidden from him), its requests are not found for him: not listed, not settled."""
+    organisation_coordinator = f"organisation:{ORG}"
+    with world.as_("wes"):
+        world.work.configure_coordinator(organisation_coordinator, True)
+        task = world.work.create_task(project, NewTask("Write docs", stage="ready"))
+
+    async def ask() -> int:
+        organisation = await world.host.organisation(ORG)
+        key = organisation_key(ORG, world.id("wes"))
+        place = await organisation.coordinators._places.place(key)
+        request, _ = await organisation.requests.ask(
+            place, task.id, ["move:review"], "Done."
+        )
+        return request.id
+
+    asked = world.on_loop(ask)
+    with world.as_("wes"):
+        assert [r.id for r in world.work.list_coordinator_requests(WS)] == [asked]
+    world.h.grant(world.id("wes"), statement("Deny", ["work:ListProjects"], ["*"]))
+    with world.as_("wes"):
+        assert world.work.list_coordinator_requests(WS) == []
+        for call in (
+            lambda: world.work.approve_coordinator_request(WS, asked),
+            lambda: world.work.decline_coordinator_request(WS, asked),
+        ):
+            with pytest.raises(WorkNotFound):
+                call()
 
 
 def test_an_approver_settles_only_a_request_that_names_them(world: World, project: int):

@@ -332,6 +332,33 @@ def test_an_organisation_coordinator_stops_once_its_person_has_no_role_left_in_t
     assert org.coordinators.halted(key) is not None
 
 
+def test_a_master_stops_once_its_person_has_no_role_left_in_the_organisation(world):
+    """A person's own Master is theirs while they have a role in the organisation: the check of the rights ends a live
+    one once its person has none left (here, the projects of her workspace hidden from her)."""
+    mia = world.people["mia"].id
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("home"))
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def start() -> Any:
+        await org.master_agent.configure(MasterSettings(project.id))
+        return await org.master_agent.start(Actor(mia, "Mia"))
+
+    async def check() -> None:
+        await org.check_rights()
+
+    def live() -> bool:
+        return world.on_loop(lambda: org.master_agent.state(mia)).live
+
+    world.on_loop(start, "mia")
+    wait_for(live, what="Mia's Master")
+    world.on_loop(check)
+    assert live()
+    world.h.grant(mia, statement("Deny", ["work:ListProjects"], ["*"]))
+    world.on_loop(check)
+    assert not live()
+
+
 def test_another_person_gets_no_tool_and_their_coordinator_refuses_a_task_not_theirs(
     world,
 ):

@@ -642,6 +642,11 @@ class WorkService(CoordinatorOperations, ServiceBase):
             workspace_container=self._workspace_container,
             master_git=master_git,
             action_rights=action_rights,
+            members=lambda ctx: (
+                (lambda person: self._member(ctx.organisation, person=person))
+                if in_process
+                else None
+            ),
         )
 
     def _coding_environment(self) -> Any:

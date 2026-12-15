@@ -143,6 +143,7 @@ from naas_abi_core.services.work.master.adapters.secondary.runs_master_projects 
 )
 from naas_abi_core.services.work.master.domain.agent import MasterAgent
 from naas_abi_core.services.work.master.domain.master import Master
+from naas_abi_core.services.work.master.domain.models import MasterKind
 from naas_abi_core.services.work.master.ports import (
     AgentLauncher,
     ApiDispatcher,
@@ -171,6 +172,7 @@ from naas_abi_core.services.work.WorkPorts import History
 log = logging.getLogger(__name__)
 
 NOT_ACTING = "It stopped: {why}."
+NOT_A_MEMBER = "its person no longer has a role in the organisation"
 
 
 @dataclass(frozen=True)
@@ -256,6 +258,11 @@ class OrganisationBinding:
     action_rights: Callable[[OrganisationContext], ActionRights | None] = lambda ctx: (
         None
     )
+    # Whether a person still has a role in the organisation (at it, or in one of its workspaces), asked in a worker
+    # thread at each rights check: the live Masters of a person who has none are stopped. None: never asked.
+    members: Callable[[OrganisationContext], Callable[[str], bool] | None] = (
+        lambda ctx: None
+    )
 
 
 @dataclass
@@ -288,6 +295,8 @@ class OrganisationWork:
     rights: Rights | None
     timings: OrganisationTimings
     workspaces: set[str] = field(default_factory=set)
+    # `OrganisationBinding.members`: whether a person still has a role in the organisation.
+    member: Callable[[str], bool] | None = None
     _open: list[Wait] = field(default_factory=list)
     # The accounts of coordinators switched off whose suspension IAM did not make: suspended again at each check.
     _not_suspended: set[str] = field(default_factory=set)
@@ -540,6 +549,36 @@ class OrganisationWork:
                 key, NOT_ACTING.format(why=why), config
             ):
                 log.info("work host: %s stops: %s", key, why)
+        await self._stop_masters_of_people_gone()
+
+    async def _stop_masters_of_people_gone(self) -> None:
+        """A person's own Master, and their organisation coordinator's, are theirs while they have a role in the
+        organisation (`member`): IAM's personal grant alone reaches them anywhere. Those of a person with none left are
+        stopped. Their tool calls are refused already; this ends their sessions too."""
+        member = self.member
+        if member is None:
+            return
+        for master in sorted(
+            self.master_agent.sessions().values(), key=lambda m: m.key
+        ):
+            key = master.key
+            if key.kind not in (MasterKind.PERSON, MasterKind.ORGANISATION):
+                continue
+            try:
+                if await asyncio.to_thread(member, key.person):
+                    continue
+            except Exception:
+                log.exception("work host: the role of %s was not read", key.person)
+                continue
+            try:
+                if key.personal:
+                    await self.master_agent.stop(key.person)
+                else:
+                    await self.master_agent.stop_for(key, by=key.person)
+            except Exception:
+                log.warning("work host: the Master %s did not stop", key, exc_info=True)
+                continue
+            log.info("work host: the Master %s stops: %s", key, NOT_A_MEMBER)
 
     async def _suspend_again(self) -> None:
         if self.accounts is None:
@@ -850,6 +889,7 @@ def compose_organisation(
         binding.accounts,
         binding.rights(context),
         timings,
+        member=binding.members(context),
     )
     waits_cell.append(work.open_waits)
     context.open_waits = work.open_waits

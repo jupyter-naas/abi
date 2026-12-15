@@ -413,8 +413,15 @@ class CoordinatorOperations:
 
         found = self._coordinators_run(listed)
         shown: list[CoordinatorRequest] = []
+        member: list[bool] = []  # read once, for the first of the organisation's
         for request, approvers, project_id, workspace in found:
             if request.person == person:
+                if request.key.kind is Kind.ORGANISATION:
+                    # Their organisation coordinator's: theirs while they have a role in it (`_member`).
+                    if not member:
+                        member.append(self._member(organisation, workspace_id))
+                    if not member[0]:
+                        continue
                 if not self._allowed_coordinator(request.key, organisation, workspace):
                     continue
             elif not (
@@ -458,6 +465,9 @@ class CoordinatorOperations:
             )
 
         request, approvers, project_id, workspace = self._coordinators_run(read)
+        if request.person == person and request.key.kind is Kind.ORGANISATION:
+            # Their organisation coordinator's: theirs while they have a role in it (`_member`).
+            self._require_member(organisation, f"No request {number}", workspace_id)
         self._may_settle(
             approvers,
             number,
@@ -841,16 +851,14 @@ class CoordinatorOperations:
 
         With `person`, decided in that person's own context, not in the call's: an agent session's key is narrowed
         to the agents' own actions, and an agent's account is not its person. Only ever a refusal: it grants nothing.
-        In process only: with an IAM elsewhere, True (the person's own calls checked it, and each tool's call is still
-        checked as the person's own)."""
+        In process only: with an IAM elsewhere, False (no work agent acts then: `iam_not_here`)."""
         iam = self._iam()
         if iam is None:
             return True
         if person is None:
             return self._lists_projects(iam, organisation, workspace)
-        authorizer = getattr(iam, "authorizer", None)
-        if authorizer is None:
-            return True
+        if getattr(iam, "authorizer", None) is None:
+            return False
         context = CallContext(
             principal=owner_principal(person, frozenset(SERVICE_ACCOUNTS))
         )
@@ -860,23 +868,32 @@ class CoordinatorOperations:
     def _lists_projects(
         self, iam: Any, organisation: str, workspace: str | None
     ) -> bool:
+        """The organisation first, then the workspace named, else its workspaces a page at a time: the first place
+        that answers yes ends it."""
         container = self._organisation_container(organisation)
         if container is None:
             return False
-        places = [container]
+        action = self._guard.action("ListProjects")
+
+        def lists(places: Sequence[str]) -> bool:
+            projects = [
+                resource_name(SERVICE, PROJECT, NEW_ID, container=place)
+                for place in places
+            ]
+            return bool(projects) and bool(iam.filter(action, projects).allowed)
+
+        if lists([container]):
+            return True
         if workspace is not None:
-            places.append(self._workspace_name(workspace))
+            return lists([self._workspace_name(workspace)])
         cursor: str | None = None
-        while workspace is None:
+        while True:
             page = iam.list_resources(*WORKSPACE_STEP, scope=container, cursor=cursor)
-            places += [item.name for item in page.items]
+            if lists([item.name for item in page.items]):
+                return True
             cursor = page.next_cursor
             if cursor is None:
-                break
-        projects = [
-            resource_name(SERVICE, PROJECT, NEW_ID, container=place) for place in places
-        ]
-        return bool(iam.filter(self._guard.action("ListProjects"), projects).allowed)
+                return False
 
     def _require_own(self, action: str, name: Callable[[], str], missing: str) -> None:
         """`action` on the caller's own coordinator or Master. A personal resource is visible to its person, even in

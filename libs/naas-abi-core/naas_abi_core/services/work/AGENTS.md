@@ -13,7 +13,7 @@ Concepts:
 | Organisation | The top scope: its instructions reach every project; the organisation coordinator of each person with a role there spans its workspaces |
 | Workspace | A group of projects: its workflows, its settings, each person's coordinator of it |
 | Project | A `work:project` in a workspace, and the partition of its documents |
-| Person | A principal who owns tasks (`owner_id`): each person has a chain of coordinators of their own, which act on that person's tasks alone. Every person with a role in the organisation (at it, or in one of its workspaces) has their own organisation coordinator and Master there (`builtin.self`, `roles.PERSONAL_PLACED`): it helps them manage their own workspace and project coordinators, within their own rights. The service keeps them to those people, named through a workspace of their own (`_member`): anyone else gets 404 |
+| Person | A principal who owns tasks (`owner_id`): each person has a chain of coordinators of their own, which act on that person's tasks alone. Every person with a role in the organisation (at it, or in one of its workspaces) has their own organisation coordinator and Master there (`builtin.self`, `roles.PERSONAL_PLACED`): it helps them manage their own workspace and project coordinators, within their own rights. The service keeps them to those people, named through a workspace of their own (`_member`): anyone else gets 404. A person's own check (an agent's tools, the rights check each minute, which stops their organisation coordinator and Master) is read in their own context and needs an IAM in this engine: with one elsewhere it fails closed |
 | Actor | Who did something by hand: an ABI principal id and the name it had then (`actor.py`) |
 | Run | One agent session of a stage on a task |
 | Sandbox | One per task, holding its checkout |
@@ -513,7 +513,9 @@ composed (the host tests that need none).
   threads' stop, its state's error says why, and nothing starts it again (a wake, a look, an adoption's restart of a
   cut start) until its person switches it again; what woke it waits. A halt is in memory: each adoption checks the
   rights again before anything starts. It halts only the config it read (`halt(..., read)`): one its person switched
-  again meanwhile runs on.
+  again meanwhile runs on. The same check stops the live Masters (a person's own, and their organisation
+  coordinator's) of a person with no role left in the organisation (`OrganisationBinding.members`, read in that
+  person's own context): the log says why.
 
 **Not composed yet**, each with what binds it later:
 
@@ -979,8 +981,10 @@ and each document id that holds its key, holds the person: a principal id as `ca
   the task is filed in Incoming as before.
 - **A conversation that can't run again.** A coordinator resumes its last agent session on its next start; when the
   service refuses because the session is closed or failed (`SessionClosedError`: `SessionGone`, `ResumeRefused`), it
-  forgets that session and starts a fresh one at once. A session "not found" is no proof (IAM says so too to a caller who
-  may not read it): the start fails with the reason and the conversation is kept. A switch-off and on never brings back
+  forgets that session and starts a fresh one at once. A session "not found" is no proof alone (IAM says so too to a caller
+  who may not read it): the `work` account, which reads every session under a project, reads it again, and only when
+  it finds none either is the session gone (a store reset, a move to another store). Otherwise the start fails with
+  the reason and the conversation is kept. A switch-off and on never brings back
   a session that is closed or failed.
 - **Requests.** `RequestApprovers` (`approvers.py`), asked per step, gives who may settle a request: its person, and
   the project's holders of `work:ApproveRequest` too when a step needs a right the person doesn't hold (then only they
