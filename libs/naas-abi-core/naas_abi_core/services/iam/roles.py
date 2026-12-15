@@ -15,7 +15,8 @@ approved or not: its own discovery record and its own manifest.
 ``builtin.machine`` is what every machine's service account holds: its own
 keys, to rotate them (``machines.py``). ``builtin.work`` is what the work
 service's account holds: it reads the agent sessions of runs and cancels their
-turns, for the people who read and stop a run through its task.
+turns, for the people who read and stop a run through its task, and it reads the
+pull requests of tasks on the forge (``source_control`` reads only).
 """
 
 from __future__ import annotations
@@ -1061,12 +1062,18 @@ def work_policy() -> Policy:
     (``work:StopRun``): the work service checks those on the task first. Only on the
     sessions placed under a ``work:project``, and no other ``agent_session`` action:
     a run's session is personal to the person it acts for, who alone prompts it and
-    answers its requests."""
+    answers its requests.
+
+    It also reads the forge for the pull request refresh of the holder of the work
+    lease: a proposal and its checks (``GetProposal``, ``ListChecks``), and, for a pull
+    request merged by hand, the branches and the diff that tell whether the task's
+    branch holds more (``ListBranches``, ``GetDiff``). No ``source_control`` write: a
+    merge, a close, a branch made or deleted is the person's who moved the task."""
     return _managed(
         WORK,
         "Work service",
         "What the work service's account holds: it reads the agent sessions of runs, "
-        "and cancels their turns.",
+        "cancels their turns, and reads the pull requests of tasks.",
         [
             Statement(
                 effect="Allow",
@@ -1077,6 +1084,17 @@ def work_policy() -> Policy:
                 ),
                 resources=("abi:*/work:project/*/agent_session:session/*",),
                 sid="RunSessions",
+            ),
+            Statement(
+                effect="Allow",
+                actions=(
+                    "source_control:GetProposal",
+                    "source_control:ListChecks",
+                    "source_control:ListBranches",
+                    "source_control:GetDiff",
+                ),
+                resources=("*",),
+                sid="PullRequestReads",
             ),
         ],
     )

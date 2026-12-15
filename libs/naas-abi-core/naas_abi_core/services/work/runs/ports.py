@@ -6,6 +6,7 @@ and the issues they read. The git ports (`Landing`, `BaseUpdates`, `RetargetGit`
 which nothing binds: landing is forge only."""
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
+from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Protocol
 
@@ -732,6 +733,20 @@ class Forges(Protocol):
 
     async def set_base(self, forge: ForgeInfo, number: int, base: str) -> None:
         """Changes the branch an open one merges into."""
+        ...
+
+
+class Acting(Protocol):
+    """Whom a landing acts for. Each step of a landing is the person's: the caller of the move or of the Retry that
+    started it. A landing that waits for the checks of its pull request when the work service stops goes on at its
+    next start for the same person. The domain keeps the person's id only; the host knows how to act for them."""
+
+    def who(self) -> str | None:
+        """The person the current call acts for (a principal id); None for no person (the engine, an account)."""
+        ...
+
+    def acting_for(self, person: str) -> AbstractContextManager[object]:
+        """A block in which each call acts for `person`, as their own calls do."""
         ...
 
 

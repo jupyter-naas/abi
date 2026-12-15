@@ -58,6 +58,8 @@ message Project {
   bool issues = 10;
   optional string default_branch = 11;
   int64 version = 12;
+  // The source_control id of the repository its tasks land in (acme/app, github:acme/app); unset: none.
+  optional string repository = 13;
 }
 
 // Every field is sent: a reader takes them as they are (no proto default).
@@ -69,6 +71,7 @@ message NewProject {
   bool use_organisation = 5;
   bool pull_requests = 6;
   optional string default_branch = 7;
+  optional string repository = 8;  // unset or empty: none
 }
 
 // Unset: keep the field.
@@ -82,6 +85,7 @@ message ProjectChanges {
   optional bool pull_requests = 7;
   optional bool issues = 8;
   optional string default_branch = 9;
+  optional string repository = 10;  // empty: clear it
 }
 
 // -- Tasks -----------------------------------------------------------------------
@@ -214,6 +218,63 @@ message TaskDetail {
   repeated TaskLink links = 4;  // the tasks it comes after
   repeated TaskEvent history = 5;
   repeated TaskRun runs = 6;
+}
+
+// -- Landing ---------------------------------------------------------------------
+
+// A task's latest landing, or what became of its work with its landing off.
+message Landing {
+  int64 task_id = 1;
+  // landing, landed, failed, conflict, not_landed, discarding, discarded
+  string status = 2;
+  string branch = 3;
+  google.protobuf.Timestamp started_at = 4;
+  optional string base = 5;
+  optional string commit = 6;  // once landed: the base's new head
+  optional string error = 7;
+  google.protobuf.Timestamp ended_at = 8;  // unset: not ended
+  bool git_refused = 9;
+  optional string pull_request = 10;  // the link of the pull request it lands through
+  optional int64 pull_number = 11;
+  optional string waiting = 12;  // what it waits for: its checks
+  optional string branch_note = 13;
+  int64 version = 14;
+}
+
+message PullRequestCheck {
+  string name = 1;
+  string state = 2;  // pending, success, failure, skipped, neutral
+  optional string link = 3;
+}
+
+// A task's pull request as the forge last answered, or why it has none (number unset). Not named
+// PullRequest: a message named <name>Request is the request of an operation.
+message PullRequestInfo {
+  int64 task_id = 1;
+  optional int64 number = 2;
+  optional string url = 3;
+  optional string state = 4;  // open, merged, closed
+  optional string repository = 5;
+  optional string head = 6;
+  optional string base = 7;
+  optional string head_commit = 8;
+  optional bool mergeable = 9;  // unset: the forge does not say
+  repeated PullRequestCheck checks = 10;
+  optional string reason = 11;
+  bool failed = 12;
+  google.protobuf.Timestamp read_at = 13;
+  google.protobuf.Timestamp updated_at = 14;
+  optional string held_reason = 15;
+  int64 version = 16;
+}
+
+// A task's landing and its pull request, each unset when it has none.
+message TaskLanding {
+  int64 task_id = 1;
+  Landing landing = 2;
+  PullRequestInfo pull_request = 3;
+  bool opening = 4;  // its pull request is being opened or updated now
+  bool starting = 5;  // a landing is on its way and not recorded yet
 }
 
 // -- Workflows -------------------------------------------------------------------
@@ -476,6 +537,53 @@ message StopRunRequest {
 message StopRunResponse {
   abi.common.v1.CallError error = 1;
   TaskRun run = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+// -- Landing operations ----------------------------------------------------------
+
+message GetLandingRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 task_id = 2;
+}
+
+message GetLandingResponse {
+  abi.common.v1.CallError error = 1;
+  TaskLanding landing = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message LandTaskRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 task_id = 2;
+  bool reopen = 3;  // reopen its pull request, closed on the forge, first
+}
+
+message LandTaskResponse {
+  abi.common.v1.CallError error = 1;
+  Landing landing = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message DiscardLandingRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 task_id = 2;
+}
+
+message DiscardLandingResponse {
+  abi.common.v1.CallError error = 1;
+  Landing landing = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message OpenPullRequestRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 task_id = 2;
+}
+
+message OpenPullRequestResponse {
+  abi.common.v1.CallError error = 1;
+  TaskLanding landing = 2;
   optional ConflictDetail conflict_detail = 15;
 }
 

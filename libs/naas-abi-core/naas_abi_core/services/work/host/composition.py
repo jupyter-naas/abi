@@ -12,7 +12,12 @@ What a domain hears from another:
   catalog;
 - the schedules make their tasks on the board (`BoardTaskMaker`), register their jobs in the due index
   (`DocumentScheduleJobs`, read by the tick), and the workflows catalog reads where they start
-  (`SchedulesSchedulePlaces`).
+  (`SchedulesSchedulePlaces`);
+- with a `LandingBinding` (the engine's `source_control` service), the landing: a move into the column that opens a
+  pull request (QA, on Standard) opens or updates it (`PullRequestService`), a move into the column that lands (Done)
+  lands the task (`LandingService`, through `PullLanding`), a change of a started task's branch is checked on the forge
+  and moves its pull request (`RunsRetargets`), and the board archives what landed (`LandingArchiveRules`). The landing
+  tells the stage engine when it starts and when git refuses it, and the links when a task landed.
 
 The ports of later phases stay on in-memory or refusing adapters (the work service's `AGENTS.md`, "Host").
 """
@@ -24,6 +29,7 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 
 from naas_abi_core.services.object_storage.ObjectStorageService import (
     ObjectStorageService,
@@ -55,11 +61,17 @@ from naas_abi_core.services.work.board.adapters.secondary.document_task_reposito
 from naas_abi_core.services.work.board.adapters.secondary.in_memory_archive_rules import (
     InMemoryArchiveRules,
 )
+from naas_abi_core.services.work.board.adapters.secondary.landing_archive_rules import (
+    LandingArchiveRules,
+)
 from naas_abi_core.services.work.board.adapters.secondary.runs_column_sessions import (
     RunsColumnSessions,
 )
 from naas_abi_core.services.work.board.adapters.secondary.runs_landing_status import (
     RunsLandingStatus,
+)
+from naas_abi_core.services.work.board.adapters.secondary.runs_retargets import (
+    RunsRetargets,
 )
 from naas_abi_core.services.work.board.adapters.secondary.runs_target_rules import (
     RunsTargetRules,
@@ -75,6 +87,9 @@ from naas_abi_core.services.work.projects.adapters.secondary.catalog_workflow_de
 from naas_abi_core.services.work.projects.adapters.secondary.document_project_repository import (
     DocumentProjectRepository,
 )
+from naas_abi_core.services.work.projects.adapters.secondary.source_control_branch_lister import (
+    SourceControlBranchLister,
+)
 from naas_abi_core.services.work.projects.domain.catalog import ProjectCatalog
 from naas_abi_core.services.work.runs.adapters.secondary.catalog_run_workflows import (
     CatalogRunWorkflows,
@@ -82,19 +97,45 @@ from naas_abi_core.services.work.runs.adapters.secondary.catalog_run_workflows i
 from naas_abi_core.services.work.runs.adapters.secondary.document_landing_repository import (
     DocumentLandingRepository,
 )
+from naas_abi_core.services.work.runs.adapters.secondary.document_pull_request_repository import (
+    DocumentPullRequestRepository,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.document_run_repository import (
     DocumentRunRepository,
 )
 from naas_abi_core.services.work.runs.adapters.secondary.profile_offered_models import (
     ProfileOfferedModels,
 )
+from naas_abi_core.services.work.runs.adapters.secondary.source_control_landing import (
+    SourceControlForges,
+    SourceControlLands,
+    SourceControlRetargeting,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.sources import (
     BoardTasks,
     CatalogProjects,
 )
+from naas_abi_core.services.work.runs.domain.landing import LandingService
 from naas_abi_core.services.work.runs.domain.providers import PROVIDERS as AGENTS
+from naas_abi_core.services.work.runs.domain.pull_landing import (
+    CHECKS_GRACE,
+    HEAD_EVERY,
+    HEAD_TRIES,
+    PullLanding,
+)
+from naas_abi_core.services.work.runs.domain.pull_requests import (
+    REFRESH_EVERY,
+    PullRequestService,
+)
+from naas_abi_core.services.work.runs.domain.retarget import RetargetService
 from naas_abi_core.services.work.runs.domain.service import RunService
-from naas_abi_core.services.work.runs.ports import OfferedModels, Runs
+from naas_abi_core.services.work.runs.ports import (
+    Acting,
+    OfferedModels,
+    RunRepository,
+    Runs,
+    SecretScan,
+)
 from naas_abi_core.services.work.schedules.adapters.secondary.board_task_maker import (
     BoardTaskMaker,
 )
@@ -178,6 +219,29 @@ class RecipeBinding:
         return self.names.profile_of(CLAUDE)
 
 
+@dataclass(frozen=True)
+class LandingBinding:
+    """How the workspaces' tasks land: forge only, on `source_control` (the engine's sync `SourceControlService`, or a
+    stand-in with its methods). Each call runs with the `CallContext` of the work operation.
+
+    `scan(workspace, runs)`: the secret scan of a workspace's projects (`SecretServiceScan` with the keys of the
+    secrets given to its agents); None, or one that gives None: nothing is scanned. `acting`: whom each landing acts
+    for (`CallActing`), so that one waiting for checks goes on for that person after a restart. `merge_method`: how
+    the forge merges. The other fields are the domains' times (tests make them short)."""
+
+    source_control: Any
+    scan: Callable[[str, RunRepository], SecretScan | None] | None = None
+    acting: Acting | None = None
+    merge_method: str = "merge"
+    refresh_every: float = REFRESH_EVERY
+    check_every: float = REFRESH_EVERY
+    head_every: float = HEAD_EVERY
+    head_tries: int = HEAD_TRIES
+    checks_grace: float = CHECKS_GRACE
+    stop_wait: float = 150.0
+    poll: float = 1.0
+
+
 @dataclass
 class WorkspaceWork:
     """The domains of one workspace."""
@@ -193,6 +257,9 @@ class WorkspaceWork:
     files: DocumentTaskFileRepository
     schedules: Schedules
     seed_agent: str = CLAUDE
+    # The landing, with a `LandingBinding`: None without one (no task lands, no pull request opens).
+    landing: LandingService | None = None
+    pulls: PullRequestService | None = None
     _project_locks: dict[int, asyncio.Lock] = field(default_factory=dict)
 
     def project_lock(self, project_id: int) -> asyncio.Lock:
@@ -202,10 +269,28 @@ class WorkspaceWork:
 
     async def adopt(self) -> None:
         """Before the workspace serves: its Standard workflows are seeded once, then the stage engine adopts what a
-        stopped process left (`RunService.adopt`) and the links let go of the tasks that landed meanwhile."""
+        stopped process left (`RunService.adopt`), the links let go of the tasks that landed meanwhile, and the landing
+        adopts its landings (`LandingService.adopt`: it reads the board of each project; a landing cut short fails for
+        a Retry, one waiting for checks goes on)."""
         await self.workflows.seed(InMemorySeedSource(SeedData(agent=self.seed_agent)))
         await self.runs.adopt()
         await self.order.adopt()
+        if self.landing is not None:
+            await self.landing.adopt()
+
+    async def start_refresh(self) -> None:
+        """Reads the open pull requests of the workspace now, then every `refresh_every` seconds, project by project
+        (`PullRequestService.start`), with the `CallContext` of the caller: the work host's account."""
+        if self.pulls is not None:
+            await self.pulls.start()
+
+    async def stop_refresh(self) -> None:
+        """At a stop: the refresh ends, and the landings waiting for checks stop waiting (the next adoption goes on
+        with them)."""
+        if self.pulls is not None:
+            await self.pulls.stop()
+        if self.landing is not None:
+            await self.landing.stop_waiting()
 
     async def sweep(self, now: datetime) -> int:
         """The sweep rules of the workspace's projects: what stopped writes left in the cards, bodies and
@@ -237,8 +322,15 @@ class WorkspaceWork:
 
     async def settled(self) -> None:
         """Waits for the work the domains started in the background (tests, shutdown)."""
-        await self.runs.settled()
-        await self.order.settled()
+        for _ in range(
+            3
+        ):  # each one's work can start another's: a move, a landing, a link lifted
+            await self.runs.settled()
+            await self.order.settled()
+            if self.pulls is not None:
+                await self.pulls.settled()
+            if self.landing is not None:
+                await self.landing.settled()
 
 
 def compose(
@@ -251,12 +343,14 @@ def compose(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     recipes: RecipeBinding | None = None,
     owners: OwnerAccess | None = None,
+    landing: LandingBinding | None = None,
 ) -> WorkspaceWork:
     """`sessions`: the agent sessions runs start (`AgentSessionRuns`, or `RefusingRuns` without the `agent_session`
     service).
     `labels`: the names of the projects the board's links reach, in every workspace.
     `recipes`: how its workflows' recipes are checked (the agent providers alone by default).
-    `owners`: whether a schedule's owner works on its project (`IAMOwnerAccess`); None: they always do."""
+    `owners`: whether a schedule's owner works on its project (`IAMOwnerAccess`); None: they always do.
+    `landing`: how tasks land (`source_control`); None: no task lands, and a final task archives."""
     recipes = recipes or RecipeBinding()
     workflow_catalog: list[
         WorkflowCatalog
@@ -265,8 +359,13 @@ def compose(
     def workflows() -> WorkflowCatalog:
         return workflow_catalog[0]
 
+    # The landing reads the board, the stage engine and the projects: built after them, given to the board late.
+    landed: list[tuple[LandingService, PullRequestService, RetargetService]] = []
     projects = ProjectCatalog(
         DocumentProjectRepository(store, workspace, organisation),
+        branches=SourceControlBranchLister(landing.source_control)
+        if landing is not None
+        else None,
         workflows=CatalogWorkflowDefaults(workflows),
         workspace_name=workspace,
     )
@@ -274,18 +373,30 @@ def compose(
     files = DocumentTaskFileRepository(store, objects, clock)
     run_repository = DocumentRunRepository(store)
     landings = DocumentLandingRepository(store)
+    pull_repository = DocumentPullRequestRepository(store)
     column_sessions = RunsColumnSessions(run_repository)
+    engines: list[RunService] = []  # the stage engine reads the board: built after it
     board = TaskBoard(
         tasks,
         DocumentTaskNoteRepository(store),
         CatalogProjectDirectory(projects),
-        InMemoryArchiveRules(),
+        LandingArchiveRules(lambda: landed[0][0])
+        if landing is not None
+        else InMemoryArchiveRules(),
         DocumentBoardSettings(store, workspace),
         CatalogWorkflowSource(workflows, projects),
         clock=clock,
         target_rules=RunsTargetRules(run_repository, tasks=tasks),
         files=files,
         sessions=column_sessions,
+        retargets=RunsRetargets(
+            lambda: landed[0][2],
+            lambda: engines[0],
+            lambda: landed[0][0],
+            lambda: landed[0][1],
+        )
+        if landing is not None
+        else None,
         events=DocumentTaskEventRepository(store),
     )
     schedules = Schedules(
@@ -310,20 +421,77 @@ def compose(
     order = TaskOrder(
         board,
         DocumentTaskLinks(store),
-        RunsLandingStatus(run_repository, landings),
+        RunsLandingStatus(
+            run_repository, landings, pull_repository if landing else None
+        ),
         labels,
         clock=clock,
         sessions=column_sessions,
     )
+    board_tasks = BoardTasks(board, CatalogRunWorkflows(workflows), order)
+    run_projects = CatalogProjects(projects, workspace)
     engine = RunService(
-        BoardTasks(board, CatalogRunWorkflows(workflows), order),
-        CatalogProjects(projects, workspace),
+        board_tasks,
+        run_projects,
         sessions,
         run_repository,
         clock=clock,
+        landings=landings if landing is not None else None,
+        pulls=pull_repository if landing is not None else None,
         profiles=recipes.names.profiles,
     )
+    engines.append(engine)
     _follow(board, order, engine)
+    landing_service: LandingService | None = None
+    pull_requests: PullRequestService | None = None
+    if landing is not None:
+        source_control = landing.source_control
+        scan = (
+            landing.scan(workspace, run_repository)
+            if landing.scan is not None
+            else None
+        )
+        lands = SourceControlLands(source_control, scan, landing.merge_method)
+        pull_requests = PullRequestService(
+            board_tasks,
+            run_projects,
+            lands,
+            run_repository,
+            pull_repository,
+            SourceControlForges(source_control, landing.merge_method),
+            clock=clock,
+            refresh_every=landing.refresh_every,
+            landings=landings,
+            sessions=sessions,
+        )
+        landing_service = LandingService(
+            board_tasks,
+            run_projects,
+            lands,
+            run_repository,
+            landings,
+            clock=clock,
+            stop_wait=landing.stop_wait,
+            poll=landing.poll,
+            pull_landing=PullLanding(
+                pull_requests,
+                run_repository,
+                lands,
+                check_every=landing.check_every,
+                head_every=landing.head_every,
+                head_tries=landing.head_tries,
+                checks_grace=landing.checks_grace,
+            ),
+            acting=landing.acting,
+        )
+        retarget = RetargetService(
+            SourceControlRetargeting(source_control),
+            run_repository,
+            landings,
+            run_projects,
+        )
+        landed.append((landing_service, pull_requests, retarget))
+        _follow_landing(board, order, engine, landing_service, pull_requests)
     return WorkspaceWork(
         workspace,
         organisation,
@@ -336,6 +504,8 @@ def compose(
         files,
         schedules,
         recipes.seed_agent,
+        landing_service,
+        pull_requests,
     )
 
 
@@ -364,3 +534,39 @@ def _follow(board: TaskBoard, order: TaskOrder, engine: RunService) -> None:
     board.on_halt(lambda task: engine.task_halted(task.id))
     board.on_stage_ops_leaving(engine.mark_real)
     order.on_lift(lifted)
+
+
+def _follow_landing(
+    board: TaskBoard,
+    order: TaskOrder,
+    engine: RunService,
+    landing: LandingService,
+    pulls: PullRequestService,
+) -> None:
+    """The landing hears the board and the links; the stage engine and the links hear the landing. Each listener is
+    called in the move's own call: what it starts in the background carries that call's `CallContext`, so the pull
+    request opens, and the task lands, for the person who moved it."""
+
+    def moved(task: Task, before: Task) -> None:
+        pulls.task_moved(task.id, task.stage, before.stage)
+        landing.task_moved(task.id, task.stage, before.stage)
+
+    def deleted(task: Task) -> None:
+        pulls.task_deleted(task.id)
+        landing.task_deleted(task.id)
+
+    def chosen(task: Task) -> None:
+        landing.landing_chosen(task.id, task.lands)
+        engine.landing_chosen(task.id, task.lands)
+
+    def lifted(task: Task, kind: AfterKind) -> None:
+        if kind is AfterKind.LANDS:
+            landing.links_lifted(task.id)
+
+    board.on_move(moved)
+    board.on_delete(deleted)
+    board.on_landing_choice(chosen)
+    order.on_lift(lifted)
+    landing.on_start(engine.landing_started)
+    landing.on_failure(engine.landing_failed)
+    landing.on_landed(order.task_landed)

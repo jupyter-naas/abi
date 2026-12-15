@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+
 if TYPE_CHECKING:
     from naas_abi_core.services.agent_session.AgentSessionPorts import (
         SessionEventStream,
@@ -72,6 +74,15 @@ class WorkConflict(WorkError):
         self.version = version
 
 
+class WorkRefused(WorkError, PermissionDeniedError):
+    """A refusal of IAM whose reason the caller may read: the work service wrote it, and it names only what the caller
+    asked about (the repository a task lands in, and the right it lacks there). Wire code `WORK_REFUSED`; a 403 with
+    its message in Nexus."""
+
+    def __init__(self, message: str, *, action: str = "", resource: str = "") -> None:
+        PermissionDeniedError.__init__(self, action, resource, message=message)
+
+
 class WorkBusy(WorkError):
     """A schedule's run now, refused: the task its last run made is still open (`task_id`). Run it again once that
     task is in its final column or archived."""
@@ -98,10 +109,15 @@ class Project:
     issues: bool = False
     default_branch: str | None = None
     version: int = 0
+    # The `source_control` id of the repository its tasks land in (`acme/app` on the default forge, `github:acme/app`
+    # on a named forge); None: it names none, and nothing of it lands.
+    repository: str | None = None
 
 
 @dataclass(frozen=True)
 class NewProject:
+    """`repository`: as `ProjectChanges.repository` (None or empty: none)."""
+
     name: str
     instructions: str = ""
     setup: str = ""
@@ -109,11 +125,15 @@ class NewProject:
     use_organisation: bool = True
     pull_requests: bool = True
     default_branch: str | None = None
+    repository: str | None = None
 
 
 @dataclass(frozen=True)
 class ProjectChanges:
-    """The fields to change; None keeps a field. `workflow_id` puts the project's new tasks on that workflow."""
+    """The fields to change; None keeps a field. `workflow_id` puts the project's new tasks on that workflow.
+    `repository`: the `source_control` id of the repository its tasks land in; empty clears it. The caller must read
+    the repository in `source_control` (its branches), and a repository of a named forge must be placed in the
+    project's workspace."""
 
     name: str | None = None
     instructions: str | None = None
@@ -124,6 +144,7 @@ class ProjectChanges:
     pull_requests: bool | None = None
     issues: bool | None = None
     default_branch: str | None = None
+    repository: str | None = None
 
 
 # Tasks
@@ -292,6 +313,85 @@ class Board:
 
 # A board read that names tasks (`Work.board(task_ids=...)`) names this many at most.
 MAX_BOARD_TASK_IDS = 100
+
+
+# Landing
+
+
+@dataclass(frozen=True)
+class Landing:
+    """A task's latest landing, or what became of its work with its landing off.
+
+    `status`: `landing`, `landed`, `failed`, `conflict` (sent back to its builder), `not_landed` (its work kept for
+    you, landing off), `discarding`, `discarded`. `branch` lands onto `base`; once landed, `commit` is the base's new
+    head. `error` says why it failed or was sent back; `git_refused`: the forge refused the branch in a way its landing
+    agent can clear (a branch the agent did not push). `pull_request` and `pull_number` name the pull request it lands
+    through; `waiting` says what it waits for (its checks); `branch_note`, what became of the task's branch when the
+    forge kept it."""
+
+    task_id: int
+    status: str
+    branch: str
+    started_at: datetime
+    base: str | None = None
+    commit: str | None = None
+    error: str | None = None
+    ended_at: datetime | None = None
+    git_refused: bool = False
+    pull_request: str | None = None
+    pull_number: int | None = None
+    waiting: str | None = None
+    branch_note: str | None = None
+    version: int = 0
+
+
+@dataclass(frozen=True)
+class PullRequestCheck:
+    """A check of a pull request's head, as the forge last answered: `state` is `pending`, `success`, `failure`,
+    `skipped` or `neutral`."""
+
+    name: str
+    state: str
+    link: str | None = None
+
+
+@dataclass(frozen=True)
+class PullRequest:
+    """A task's pull request as the forge last answered (the refresh reads it every 30 seconds), or why it has none.
+
+    `number` None: none opened (`reason` says why; `failed`: opening it failed, for a retry). `state`: `open`,
+    `merged` or `closed`. `repository`: the `source_control` id it is in; `head` merges into `base`, at `head_commit`.
+    `mergeable`: True when the forge says it merges, None when it does not say (never a conflict by itself).
+    `held_reason`: why the work service holds the task on it."""
+
+    task_id: int
+    number: int | None = None
+    url: str | None = None
+    state: str | None = None
+    repository: str | None = None
+    head: str | None = None
+    base: str | None = None
+    head_commit: str | None = None
+    mergeable: bool | None = None
+    checks: tuple[PullRequestCheck, ...] = ()
+    reason: str | None = None
+    failed: bool = False
+    read_at: datetime | None = None
+    updated_at: datetime | None = None
+    held_reason: str | None = None
+    version: int = 0
+
+
+@dataclass(frozen=True)
+class TaskLanding:
+    """A task's landing and its pull request, each None when it has none. `opening`: its pull request is being opened
+    or updated now; `starting`: a landing is on its way and not recorded yet."""
+
+    task_id: int
+    landing: Landing | None = None
+    pull_request: PullRequest | None = None
+    opening: bool = False
+    starting: bool = False
 
 
 # Workflows
@@ -488,6 +588,28 @@ class Work(Protocol):
     def unlink_tasks(self, task_id: int, other_id: int) -> None: ...
     def approve_stage(self, task_id: int, stage: str | None = None) -> Task:
         """Moves the task over the edge of its column that waits for you: to `stage`, or the only one."""
+        ...
+
+    # Landing
+    def get_landing(self, task_id: int) -> TaskLanding:
+        """The task's landing and its pull request (`GetTask`)."""
+        ...
+
+    def land_task(self, task_id: int, reopen: bool = False) -> Landing:
+        """Land, or retry a landing, now (`LandTask`): it starts here and goes on in the background; `get_landing`
+        and the change events follow it. `reopen` (Reopen and retry): the task's pull request, closed on the forge
+        without being merged, is reopened first. The caller needs `source_control:Merge` on the project's
+        repository; each forge call is theirs."""
+        ...
+
+    def discard_landing(self, task_id: int) -> Landing:
+        """Throws the work of a task whose landing is off away (`LandTask`): its branch, and its pull request is
+        closed."""
+        ...
+
+    def open_pull_request(self, task_id: int) -> TaskLanding:
+        """Opens, or updates, the task's pull request again, in the column that opens it (`LandTask`): it starts here
+        and goes on in the background (`opening`)."""
         ...
 
     # Runs

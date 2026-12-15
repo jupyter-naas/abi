@@ -572,6 +572,9 @@ class TaskLanding:
     # checks run ("Waiting for checks on PR 41"), and, once merged, the note of what could not be done.
     pull_number: int | None = None
     waiting: str | None = None
+    # The person the landing acts for (a principal id): who moved the task or asked for it. A landing that waits for
+    # checks goes on for them after a restart (`Acting`); None: no person, and it does not go on.
+    acting_for: str | None = None
     version: int = field(default=0, compare=False)
 
 

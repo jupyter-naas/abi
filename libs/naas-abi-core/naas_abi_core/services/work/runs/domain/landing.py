@@ -41,6 +41,7 @@ from naas_abi_core.services.work.runs.domain.models import (
 from naas_abi_core.services.work.runs.domain.moves import lower_first
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 from naas_abi_core.services.work.runs.ports import (
+    Acting,
     LandingRepository,
     Lands,
     ProjectSource,
@@ -107,9 +108,12 @@ class LandingService:
         stop_wait: float = 150.0,
         poll: float = 1.0,
         pull_landing: "PullLanding | None" = None,
+        acting: Acting | None = None,
     ) -> None:
         """The task's agents leave its stages first: landing waits `stop_wait` seconds at most for the ones in its
-        sandbox to stop. Without `pull_landing`, every task lands through `Lands.land`."""
+        sandbox to stop. Without `pull_landing`, every task lands through `Lands.land`. `acting`: whom each landing
+        acts for, kept on it, so that one waiting for checks goes on for that person after a restart; without it, it
+        goes on as the adoption's caller."""
         self._tasks = tasks
         self._projects = projects
         self._lander = lander
@@ -119,6 +123,11 @@ class LandingService:
         self._stop_wait = stop_wait
         self._poll = poll
         self._pull_landing = pull_landing
+        self._acting = acting
+        # The landings that sleep between two reads of their pull request's checks (`_Wait`), and whether the service
+        # stops: a landing that comes to its wait after that stops there.
+        self._waiting: set[asyncio.Task[Any]] = set()
+        self._stopping = False
         self._listeners: list[Callable[[], None]] = []
         self._start_listeners: list[Callable[[int], None]] = []
         self._failure_listeners: list[Callable[[TaskLanding], None]] = []
@@ -164,6 +173,18 @@ class LandingService:
         return self._entering.get(task_id, 0) > 0 or (
             lock is not None and lock.locked()
         )
+
+    async def stop_waiting(self) -> None:
+        """At a stop: the landings that wait for the checks of their pull request stop waiting now, not when their
+        checks end. Their records stay as saved (landing, `waiting`): the next adoption goes on with them. One that reads
+        its checks now stops at its next wait, once its record is saved."""
+        self._stopping = True
+        waiting = [task for task in self._waiting if not task.done()]
+        self._waiting.clear()
+        for task in waiting:
+            task.cancel()
+        if waiting:
+            await asyncio.gather(*waiting, return_exceptions=True)
 
     async def settled(self) -> None:
         """Waits for landings in flight (tests, shutdown)."""
@@ -362,9 +383,19 @@ class LandingService:
             and landing.waiting is not None
             and self._pull_landing is not None
         ):
-            self._spawn(
-                self._resume(landing)
-            )  # waiting for checks on its pull request: it goes on
+            # Waiting for checks on its pull request: it goes on, for the person it acts for.
+            if self._acting is None:
+                self._spawn(self._resume(landing))
+            elif landing.acting_for is None:
+                await self._end(
+                    landing,
+                    LandingStatus.FAILED,
+                    error="The work service restarted while it waited for checks, and the landing names no person "
+                    "to go on for: Retry.",
+                )
+            else:
+                with self._acting.acting_for(landing.acting_for):
+                    self._spawn(self._resume(landing))
         elif landing.status is LandingStatus.LANDING:
             await self._end(
                 landing,
@@ -588,6 +619,7 @@ class LandingService:
                 _branch(build),
                 self._clock(),
                 base=build.base,
+                acting_for=self._acting.who() if self._acting is not None else None,
                 version=current.version if current is not None else 0,
             )
         )
@@ -1194,10 +1226,17 @@ class _Wait:
                 if saved is None:
                     return False  # saved elsewhere meanwhile: this landing is no longer the task's
                 self.landing = saved
+            if (current := asyncio.current_task()) is not None:
+                # It sleeps until `resume`: a stop may cut it there. Once the service stops, it ends at that sleep.
+                service._waiting.add(current)
+                if service._stopping:
+                    current.cancel()
             return True
 
     async def resume(self) -> bool:
         service, task_id = self._service, self.landing.task_id
+        if (current := asyncio.current_task()) is not None:
+            service._waiting.discard(current)
         async with service._lock(task_id):
             if not await service._still(self.landing):
                 return False  # it left the column meanwhile: that ended it

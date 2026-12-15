@@ -348,12 +348,11 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
 
 | Port | Now | Later |
 |---|---|---|
-| `board.ArchiveRules` | `InMemoryArchiveRules`: nothing lands, so a final task archives | `LandingArchiveRules` on the landing service |
-| `board.Landings`, `board.Retargets`, `runs.Lands`, `runs.Forges`, `runs.Retargeting`, `runs.SecretScan`, `runs.TaskIssues` | None: no task lands, no pull request opens | Landing in the host: `SourceControlLands`, `SourceControlForges`, `SourceControlRetargeting` on the engine's `source_control` service, `SecretServiceScan` on its secret service (see "Landing on `source_control`") |
+| `board.ArchiveRules` | `InMemoryArchiveRules` on an engine with no `source_control` (nothing lands, so a final task archives); `LandingArchiveRules` with it (see "Landing in the host") | - |
+| `board.Landings` (the agents' landing tools), `runs.TaskIssues` | None | The agents' task tools; the issue sources |
 | `runs.OfferedModels` | None: no consumer is composed yet | `ProfileOfferedModels`, the workspace's offered models |
 | `runs.RecipeSource` (`StageRecipes`, `runs.RecipeRepository`) | None: each agent runs its workflow recipe, with the task's choice | The routes of a project's own recipes and a task's choices; `ModelCatalog` on `ProfileOfferedModels` |
 | `workflows.SeedSource` | `InMemorySeedSource`: the Standard defaults | Workspace settings |
-| `projects.BranchLister` | None | `SourceControlBranchLister` on the engine's `source_control` service |
 | `runs.SecretSource`, `board.ProjectSecrets`, `board.TaskSecrets` | None | The secret service |
 | Coordinators, waits, the Masters, the conductor of split tasks | Not composed: no operation of `Work` reaches them | Their own operations of `Work` |
 | The schedules' sweep (`DocumentScheduleRepository.sweep`: a stopped move's copy, orphan bytes) | Not run: a stopped move's copy is harmless (the older document counts) | A sweep of the platform's schedules once, not per workspace (its object listing is the platform's) |
@@ -433,6 +432,61 @@ while the last one is open (`Schedules.fire`, "The schedules' documents").
   partitions: one event in each, with its write there (the new document in the new project, the old one `deleted`).
   The due index is the platform's: its writes make no event. Nexus's change stream sends a `schedules` document to
   who may `ListSchedules` on that schedule (Nexus `AGENTS.md`, "Work").
+
+## Landing in the host
+
+On an engine with `source_control` (`WorkService.landing_binding`, a `LandingBinding`), `compose` binds the landing of
+each workspace (see "Landing on `source_control`" for the adapters): `PullRequestService` and `LandingService` (with
+`PullLanding`) on `SourceControlForges`, `SourceControlLands` (with the scan) and `DocumentPullRequestRepository`;
+`RetargetService` on `SourceControlRetargeting`; the board's `LandingArchiveRules` and `RunsRetargets`; the stage
+engine's `landings` and `pulls`; `RunsLandingStatus` with the pull requests; the catalog's `SourceControlBranchLister`.
+With no `source_control`, none is bound: no task lands, no pull request opens, and the landing operations are
+`WorkInvalid`.
+
+**Listeners** (`_follow_landing`). A move: `PullRequestService.task_moved` (entering the column that opens a pull
+request, QA on Standard, opens or updates it) and `LandingService.task_moved` (entering the column that lands, Done,
+lands it). A delete forgets both. A task's landing switch: `LandingService.landing_chosen` and the stage engine's. A
+lifted `lands` link: `LandingService.links_lifted`. The landing tells the stage engine when it starts and when it fails
+(`landing_started`, `landing_failed`), and the links when a task landed (`TaskOrder.task_landed`). Each listener runs
+in the move's own call, and what it starts in the background copies that call's `CallContext`: the pull request opens,
+and the task lands, as the person who moved it (for an agent's move, its call's). A pull request with `pull_requests`
+off: Done opens it and merges it at once.
+
+**Who acts.** A move or an approval into the column that lands, of a task that lands in a repository, needs
+`work:LandTask` on the task, and `source_control:Merge` on the repository's pull request (its own when it has one,
+else `proposal/<repo>/-`): refused before the move with `WorkRefused` (`WORK_REFUSED` on NATS, a 403 with its reason in
+Nexus), never after. `land_task` checks the same. Each landing records whom it acts for (`TaskLanding.acting_for`,
+from `runs.Acting`, bound by `CallActing` to the call's user). After a restart, a landing that waited for the checks of
+its pull request goes on as the engine acting for that person (`on_behalf_of`): their rights decide, and a person who
+is no longer active is refused. One with no person fails, for a Retry. The scan's keys are those of the `agent_session`
+profiles that the project's runs started (`ProfileSecretKeys`, read as the caller in the workspace): a profile not read
+stops the landing by its name. Not in the keys: the bot token of a forge that mints no repository token
+(`coding_environment`'s `token_secret`).
+
+**In the holder of the work lease only.** The adoption of a workspace adopts its landings (`LandingService.adopt`:
+it reads the board of each project; a landing cut short fails for a Retry, one waiting for checks goes on). Then the
+pull request refresh starts (`PullRequestService.start`, every `REFRESH_EVERY` seconds, the projects side by side,
+each project's records one by one) as the work service's account (`work`): `builtin.work` gives it
+`source_control:GetProposal`, `ListChecks`, `ListBranches` and `GetDiff`, and nothing more. A pull request merged on
+the forge moves its task into Done (as the account); its branch delete is then refused, and becomes a note. `stop`
+ends the refresh, and cuts the landings waiting for checks (`LandingService.stop_waiting`: their records stay, and the
+next adoption goes on with them); a fence cancels all of it. The landing's wait for checks is its own
+(`runs.LandingWait`, the domain's `_Wait`).
+
+**Operations** (`Work`, NATS, the SDK and Nexus): `get_landing` (`GetTask`: the task's `Landing` and `PullRequest`,
+and whether one is on its way), `land_task` (`LandTask`: land, retry, or with `reopen` reopen and retry),
+`discard_landing` (`LandTask`) and `open_pull_request` (`LandTask`: open or update it again, in the background). Each
+starts the work and answers at once; the records change as it goes, and each change is a `work.changed` event of
+`task_landings` or `pull_requests` (the change stream sends them to who may list the task). A project's `repository`
+(`NewProject`, `ProjectChanges`: empty clears it) needs `UpdateProject` (or `CreateProject`), and the caller must list
+its branches in `source_control`; a repository of a named forge must also be placed in the project's workspace
+(`iam:PutPlacement`, a platform admin's). `pull_requests` turns on and off with `UpdateProject` too.
+
+**Notes for a host.** GitHub's "Automatically delete head branches" deletes a task's branch when its pull request
+merges by hand: a new-branch task then finds no branch at Done. A landing with `pull_requests` off, and a family
+landing, merge with `LandingBinding.merge_method` (`merge` by default): give the method the repository allows when it
+allows only squash or rebase. A project with a repository on an engine whose `agent_session` runs in no sandbox fails
+each run at its start (`AgentSessionRuns`: a clone needs a sandbox).
 
 ## NATS
 
@@ -902,6 +956,12 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   `work_store` in another.
 - Domain tests use the in-memory adapters.
 - PR CI runs `make test-work-core` on Python 3.11 and 3.12 with a PostgreSQL 17 service.
+- `host/landing_host_test.py` runs the landing in the host through `WorkService`, with IAM and `source_control` over
+  in-memory forges (the default one and `github`): QA opens the pull request and Done merges it, pull requests off,
+  whom a landing acts for and its restart while it waits for checks, `LandTask` and `source_control:Merge` refused, a
+  read-only cap, a repository its admin reads and one of a named forge placed in the workspace, and the refresh as the
+  `work` account (it reads, and may not write). The Nexus routes do the same on a serving engine and a client engine
+  (`work__primary_adapter__FastAPI_landing_test.py`).
 - `tests/work_contract.py` is the generic contract of `Work`: `tests/work__service__generic_test.py` binds it to the
   service in process and to the NATS client over a local `nats-server` (skipped without one; CI's job "Kernel services
   and their NATS clients over a real broker" runs it, and fails a skip). `tests/work_nats_test.py` checks the error
@@ -946,19 +1006,14 @@ These ports have an in-memory adapter and no ABI binding yet:
 | `workflows.TaskPlaces` | `BoardTaskPlaces` joins it to the board, composed by the host; its `still()` holds one process only: the work lease's |
 | `board.WorkflowSource` cache | `CatalogWorkflowSource` keeps the workflows it read until its own process's catalog changes them: only the holder of the work lease changes them |
 | `workflows.SeedSource` | Workspace settings, with the API |
-| `projects.BranchLister` | `SourceControlBranchLister` (`InMemoryBranchLister` for tests) |
 | `projects.WorkflowDefaults` | `CatalogWorkflowDefaults` joins it to the workflows catalog; composed by the host |
 | `runs.Landing`, `runs.BaseUpdates`, `runs.RetargetGit` | Not bound: landing is forge only (`InMemoryLanding`, `InMemoryBaseUpdates`, `InMemoryRetargetGit` for the tests of `Lander` and `Retargeter`) |
-| `runs.Lands`, `runs.Retargeting` | `SourceControlLands`, `SourceControlRetargeting` |
-| `runs.Forges` | `SourceControlForges` (`InMemoryForges` for tests) |
-| `runs.SecretScan` | `SecretServiceScan`, with the keys of the secrets given to a project's agents (`InMemorySecretScan` for tests) |
 | `runs.TaskIssues` | The issue sources, by repository id |
-| `runs.LandingWait` | The landing service's own wait (`InMemoryLandingWait` for tests) |
 | `runs.OfferedModels` | `ProfileOfferedModels` exists (`RecipeBinding.offered_models()`); no consumer is composed with it yet |
 | `runs.SecretSource` | The secret service: the names of a project's secrets |
 | `runs.TaskSource`, `runs.ProjectSource`, `runs.WorkflowSource` | Already joined (`BoardTasks`, `CatalogProjects`, `CatalogRunWorkflows`); composed by the host |
 | `board.ColumnSessions`, `board.TargetRules` | Already joined to the runs (`RunsColumnSessions`, `RunsTargetRules`); composed by the host |
-| `board.ArchiveRules`, `board.LandingStatus`, `board.Landings`, `board.Retargets` | Already joined to landing (`LandingArchiveRules`, `RunsLandingStatus`, `RunsLandings`, `RunsRetargets`); the host composes `RunsLandingStatus`, the others come with landing |
+| `board.Landings` | Already joined to landing (`RunsLandings`); the agents' task tools compose it |
 | `board.ProjectSecrets`, `board.TaskSecrets` | The secret service and the grants of secrets to sandboxes |
 | `board.TaskProposals` | The coordinators |
 | `board.AgentTaskServer`, `board.AgentTaskClient` | The agent sessions' tools, with the API |

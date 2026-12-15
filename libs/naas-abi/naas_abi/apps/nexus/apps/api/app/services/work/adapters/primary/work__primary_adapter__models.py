@@ -43,11 +43,20 @@ class NewProjectRequest(_Request):
     use_organisation: bool = True
     pull_requests: bool = True
     default_branch: str | None = Field(default=None, min_length=1, max_length=SHORT)
+    repository: str | None = Field(
+        default=None,
+        max_length=SHORT,
+        description="The source_control id of the repository its tasks land in "
+        "(acme/app, github:acme/app): you must read it there.",
+    )
 
 
 class ProjectChangesRequest(_Request):
     """The fields to change; a field left out (or null) is kept. ``workflow_id`` puts
-    the project's new tasks on that workflow of its workspace."""
+    the project's new tasks on that workflow of its workspace. ``repository``: the
+    ``source_control`` id of the repository its tasks land in, which the caller must
+    read there (a repository of a named forge must be placed in the workspace); ``""``
+    clears it."""
 
     name: str | None = Field(default=None, min_length=1, max_length=SHORT)
     instructions: str | None = Field(default=None, max_length=LONG)
@@ -58,6 +67,7 @@ class ProjectChangesRequest(_Request):
     pull_requests: bool | None = None
     issues: bool | None = None
     default_branch: str | None = Field(default=None, min_length=1, max_length=SHORT)
+    repository: str | None = Field(default=None, max_length=SHORT)
 
 
 class ProjectResponse(_Response):
@@ -73,6 +83,7 @@ class ProjectResponse(_Response):
     issues: bool
     default_branch: str | None
     version: int
+    repository: str | None = None
     allowed: list[str] = Field(
         default_factory=list,
         description="The caller's actions on the project (GetProject, UpdateProject, "
@@ -241,6 +252,71 @@ class RunResponse(_Response):
     ended_at: datetime | None
     error: str | None
     asked_at: datetime | None = None  # its last start or resume: its current stay began then
+
+
+class LandingResponse(_Response):
+    """A task's latest landing: ``status`` is landing, landed, failed, conflict,
+    not_landed, discarding or discarded."""
+
+    task_id: int
+    status: str
+    branch: str
+    started_at: datetime
+    base: str | None = None
+    commit: str | None = None
+    error: str | None = None
+    ended_at: datetime | None = None
+    git_refused: bool = False
+    pull_request: str | None = None
+    pull_number: int | None = None
+    waiting: str | None = None
+    branch_note: str | None = None
+    version: int = 0
+
+
+class PullRequestCheckResponse(_Response):
+    name: str
+    state: str
+    link: str | None = None
+
+
+class PullRequestResponse(_Response):
+    """A task's pull request as the forge last answered; ``number`` null: none, and
+    ``reason`` says why."""
+
+    task_id: int
+    number: int | None = None
+    url: str | None = None
+    state: str | None = None
+    repository: str | None = None
+    head: str | None = None
+    base: str | None = None
+    head_commit: str | None = None
+    mergeable: bool | None = None
+    checks: list[PullRequestCheckResponse] = Field(default_factory=list)
+    reason: str | None = None
+    failed: bool = False
+    read_at: datetime | None = None
+    updated_at: datetime | None = None
+    held_reason: str | None = None
+    version: int = 0
+
+
+class TaskLandingResponse(_Response):
+    """A task's landing and its pull request, each null when it has none."""
+
+    task_id: int
+    landing: LandingResponse | None = None
+    pull_request: PullRequestResponse | None = None
+    opening: bool = False
+    starting: bool = False
+
+
+class LandRequest(_Request):
+    reopen: bool = Field(
+        default=False,
+        description="Reopen its pull request, closed on the forge without a merge, first.",
+    )
 
 
 class TaskDetailResponse(_Response):

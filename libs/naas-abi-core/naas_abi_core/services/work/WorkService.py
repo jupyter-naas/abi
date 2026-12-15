@@ -60,6 +60,7 @@ from naas_abi_core.services.ServiceBase import ServiceBase
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.board.domain import models as board_models
 from naas_abi_core.services.work.host.composition import (
+    LandingBinding,
     RecipeBinding,
     WorkspaceWork,
     profile_names,
@@ -83,6 +84,7 @@ from naas_abi_core.services.work.iam_catalog import (
     WORKFLOW,
 )
 from naas_abi_core.services.work.projects.domain import models as project_models
+from naas_abi_core.services.work.projects.domain.models import repository_ok
 from naas_abi_core.services.work.runs.domain import models as run_models
 from naas_abi_core.services.work.schedules.adapters.secondary.iam_owner_access import (
     IAMOwnerAccess,
@@ -101,6 +103,7 @@ from naas_abi_core.services.work.WorkPorts import (
     File,
     FileContent,
     History,
+    Landing,
     Link,
     NewProject,
     NewSchedule,
@@ -108,6 +111,8 @@ from naas_abi_core.services.work.WorkPorts import (
     Note,
     Project,
     ProjectChanges,
+    PullRequest,
+    PullRequestCheck,
     Run,
     Schedule,
     ScheduleChanges,
@@ -118,12 +123,14 @@ from naas_abi_core.services.work.WorkPorts import (
     Task,
     TaskChanges,
     TaskDetail,
+    TaskLanding,
     TaskState,
     WorkBusy,
     WorkConflict,
     WorkError,
     WorkInvalid,
     WorkNotFound,
+    WorkRefused,
     WorkUnavailable,
 )
 from naas_abi_core.services.work.WorkPorts import (
@@ -263,6 +270,7 @@ class WorkService(ServiceBase):
             sweep_seconds=self._sweep_seconds,
             owners=self.owner_access(),
             revision=self._revision(),
+            landing=self.landing_binding(),
         )
         if sessions is not None and services.bus_available():
             from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
@@ -271,6 +279,72 @@ class WorkService(ServiceBase):
 
             AgentSessionRunEvents(services.bus).follow(host.session_reported)
         return host
+
+    def landing_binding(self) -> LandingBinding | None:
+        """How tasks land: on the engine's `source_control` service, forge only, each call as the caller of the work
+        operation; the secret scan on its secret service, with the keys of the secrets of the `agent_session` profiles
+        a project's runs started (read as the caller). None without `source_control`: no task lands."""
+        services = self.services
+        if not services.source_control_available():
+            return None
+        from naas_abi_core.services.work.runs.adapters.secondary.call_acting import (
+            CallActing,
+        )
+        from naas_abi_core.services.work.runs.adapters.secondary.profile_secret_keys import (
+            ProfileSecretKeys,
+        )
+        from naas_abi_core.services.work.runs.adapters.secondary.secret_service_scan import (
+            SecretServiceScan,
+        )
+
+        secrets = services.secret if services.secret_available() else None
+        sessions = (
+            services.agent_session if services.agent_session_available() else None
+        )
+        names = profile_names(self._profiles)
+
+        def scan(workspace: str, runs: Any) -> Any:
+            if secrets is None:
+                return None
+            keys = ProfileSecretKeys(
+                runs, names.profile_of, self._profile_secrets(sessions, workspace)
+            )
+            return SecretServiceScan(secrets, keys)
+
+        return LandingBinding(services.source_control, scan=scan, acting=CallActing())
+
+    def _profile_secrets(
+        self, sessions: Any | None, workspace: str
+    ) -> Callable[[str], Mapping[str, str] | None]:
+        """A profile's secret slots (slot to key: names, never a value), read as the caller inside the workspace's IAM
+        container; None when it is not read: gone, not the caller's to read, or no `agent_session` service."""
+        from naas_abi_core.engine.call_context import inside
+        from naas_abi_core.services.agent_session.AgentSessionPorts import (
+            InvalidProfileError,
+            ProfileNotFoundError,
+        )
+        from naas_abi_core.services.iam.IAMPorts import ResourceNotFoundError
+
+        def read(profile: str) -> Mapping[str, str] | None:
+            if sessions is None:
+                return None
+            try:
+                with inside(self._workspace_name(workspace)):
+                    view = sessions.get_profile(profile, workspace_id=workspace)
+            except (
+                ProfileNotFoundError,
+                InvalidProfileError,
+                ResourceNotFoundError,
+                PermissionDeniedError,
+                WorkNotFound,
+            ):
+                return None
+            except Exception:  # not read: the scan stops by the profile's name
+                log.exception("work: the secrets of profile %s were not read", profile)
+                return None
+            return dict(view.profile.spec.secrets)
+
+        return read
 
     def owner_access(self) -> IAMOwnerAccess | None:
         """Whether a schedule's owner works on a project: `work:CreateTask` there, asked of IAM's authorizer for the
@@ -398,6 +472,7 @@ class WorkService(ServiceBase):
             ),
             f"No workspace {workspace_id}",
         )
+        self._check_repository(new.repository, workspace_id)
         created = self._in(
             workspace_id,
             lambda work: work.projects.add_project(
@@ -408,6 +483,7 @@ class WorkService(ServiceBase):
                 use_organisation=new.use_organisation,
                 pull_requests=new.pull_requests,
                 default_branch=new.default_branch,
+                repository=new.repository,
             ),
         )
         iam = self._guard.iam
@@ -443,6 +519,7 @@ class WorkService(ServiceBase):
             lambda: self._project_name(project_id, workspace),
             f"No project {project_id}",
         )
+        self._check_repository(changes.repository, workspace)
 
         async def update(work: WorkspaceWork) -> project_models.Project:
             # One write of the project, its workflow with it: the workflow is kept (not deleted) from its check to
@@ -468,6 +545,7 @@ class WorkService(ServiceBase):
                     pull_requests=changes.pull_requests,
                     issues=changes.issues,
                     default_branch=changes.default_branch,
+                    repository=changes.repository,
                 )
 
         updated = self._stored(
@@ -701,15 +779,21 @@ class WorkService(ServiceBase):
         card, workspace = self._task_place(task_id)
         self._require_task("MoveTask", card, workspace)
 
-        async def gate(work: WorkspaceWork) -> tuple[str, bool]:
+        async def gate(
+            work: WorkspaceWork,
+        ) -> tuple[str, bool, tuple[str | None, int | None] | None]:
             task = await work.board.task(task_id)
-            return task.stage, _crosses_a_gate(
-                await work.board.workflow_of(task), task.stage, stage
+            workflow = await work.board.workflow_of(task)
+            return (
+                task.stage,
+                _crosses_a_gate(workflow, task.stage, stage),
+                await _lands_on_entering(work, task, workflow, stage),
             )
 
-        current, crosses = self._in(workspace, gate)
+        current, crosses, lands = self._in(workspace, gate)
         if crosses:
             self._require_task("ApproveStage", card, workspace)
+        self._require_landing(lands, card, workspace)
         moved = self._stored(
             lambda: self._in(
                 workspace,
@@ -733,7 +817,9 @@ class WorkService(ServiceBase):
         card, workspace = self._task_place(task_id)
         self._require_task("ApproveStage", card, workspace)
 
-        async def approve(work: WorkspaceWork) -> tuple[str, board_models.Task]:
+        async def gate(
+            work: WorkspaceWork,
+        ) -> tuple[str, str, tuple[str | None, int | None] | None]:
             task = await work.board.task(task_id)
             workflow = await work.board.workflow_of(task)
             gates = [
@@ -750,10 +836,19 @@ class WorkService(ServiceBase):
                     if not gates
                     else f"#{task_id} waits for you on {len(gates)} moves: name the stage."
                 )
-            moved = await work.board.move(
-                task_id, gates[0].target, by=_actor(), expect=task.stage
+            target = gates[0].target
+            return (
+                task.stage,
+                target,
+                await _lands_on_entering(work, task, workflow, target),
             )
-            return task.stage, moved
+
+        current, target, lands = self._in(workspace, gate)
+        self._require_landing(lands, card, workspace)
+
+        async def approve(work: WorkspaceWork) -> tuple[str, board_models.Task]:
+            moved = await work.board.move(task_id, target, by=_actor(), expect=current)
+            return current, moved
 
         source, moved = self._stored(
             lambda: self._in(workspace, approve), lambda: self._task_version(task_id)
@@ -893,6 +988,172 @@ class WorkService(ServiceBase):
             task=task_id,
             other=other_id,
         )
+
+    # Landing
+
+    def get_landing(self, task_id: int) -> TaskLanding:
+        card, workspace = self._task_place(task_id)
+        self._require_task("GetTask", card, workspace)
+
+        async def read(work: WorkspaceWork) -> TaskLanding:
+            if work.landing is None or work.pulls is None:
+                return TaskLanding(task_id)
+            landing = await work.landing.landing(task_id)
+            record = await work.pulls.pull_request(task_id)
+            return TaskLanding(
+                task_id,
+                _landing(landing) if landing is not None else None,
+                _pull_request(record) if record is not None else None,
+                opening=work.pulls.opening(task_id),
+                starting=work.landing.landing_starting(task_id),
+            )
+
+        return self._in(workspace, read)
+
+    def land_task(self, task_id: int, reopen: bool = False) -> Landing:
+        card, workspace = self._task_place(task_id)
+        self._require_task("LandTask", card, workspace)
+        repository, number = self._in(
+            workspace, lambda work: _landing_target(work, card)
+        )
+        self._require_merge(repository, number)
+
+        async def land(work: WorkspaceWork) -> run_models.TaskLanding:
+            return await _served(work.landing).land(task_id, reopen=reopen)
+
+        started = self._in(workspace, land)
+        self._record(
+            "land_task",
+            workspace,
+            project=card.project_id,
+            task=task_id,
+            reopen=reopen,
+        )
+        return _landing(started)
+
+    def discard_landing(self, task_id: int) -> Landing:
+        card, workspace = self._task_place(task_id)
+        self._require_task("LandTask", card, workspace)
+        discarding = self._in(
+            workspace, lambda work: _served(work.landing).discard(task_id)
+        )
+        self._record(
+            "discard_landing", workspace, project=card.project_id, task=task_id
+        )
+        return _landing(discarding)
+
+    def open_pull_request(self, task_id: int) -> TaskLanding:
+        card, workspace = self._task_place(task_id)
+        self._require_task("LandTask", card, workspace)
+        self._in(workspace, lambda work: _served(work.pulls).retry(task_id))
+        self._record(
+            "open_pull_request", workspace, project=card.project_id, task=task_id
+        )
+        return self.get_landing(task_id)
+
+    def _require_landing(
+        self,
+        lands: tuple[str | None, int | None] | None,
+        card: board_models.Task,
+        workspace: str,
+    ) -> None:
+        """A move into the column that lands lands the task as its mover: they need `LandTask`, and may merge into
+        its repository."""
+        if lands is None:
+            return
+        self._require_task("LandTask", card, workspace)
+        self._require_merge(*lands)
+
+    def _require_merge(self, repository: str | None, number: int | None) -> None:
+        """The caller may merge pull requests into the repository the task lands in (`source_control:Merge`): else the
+        landing would fail at its last step. On its pull request (`number`) when it has one, else on the repository's
+        next one (`proposal/<repo>/-`)."""
+        iam = self._iam()
+        if iam is None or repository is None:
+            return
+        from naas_abi_core.services.source_control.iam_catalog import (
+            CATALOG as SOURCE_CONTROL,
+        )
+        from naas_abi_core.services.source_control.SourceControlService import (
+            repo_key,
+        )
+
+        name = ServiceGuard.of(SOURCE_CONTROL, self).name(
+            "proposal",
+            [repo_key(repository), str(number) if number is not None else NEW_ID],
+        )
+        if not iam.authorize("source_control:Merge", name).allowed:
+            raise WorkRefused(
+                f"You may not merge pull requests into {repository} (source_control:Merge), so the task can't "
+                "land: ask an administrator of its workspace.",
+                action="source_control:Merge",
+                resource=name,
+            )
+
+    def _check_repository(self, repository: str | None, workspace: str) -> None:
+        """A project may name `repository` only when the caller reads it in `source_control`: its branches, as the
+        caller. A repository of a named forge (`github:acme/app`) must also be placed in the project's workspace (a
+        platform admin places it there with `iam:PutPlacement`). None or empty: nothing to check."""
+        if repository is None or not repository.strip():
+            return
+        repo = repository.strip()
+        if not repository_ok(repo):
+            return  # the catalog refuses its shape, with the reason
+        services = self.services if self.services_wired else None
+        if services is None or not services.source_control_available():
+            raise WorkInvalid(
+                "This engine has no source_control service: a project's repository can't be set here."
+            )
+        from naas_abi_core.services.iam.IAMPorts import IAMError
+        from naas_abi_core.services.source_control.iam_catalog import (
+            CATALOG as SOURCE_CONTROL,
+        )
+        from naas_abi_core.services.source_control.names import split_repo_id
+        from naas_abi_core.services.source_control.SourceControlPorts import (
+            RepoNotFoundError,
+            SourceControlError,
+        )
+        from naas_abi_core.services.source_control.SourceControlService import (
+            repo_key,
+        )
+
+        unread = (
+            f"{repo} isn't in source control, or you may not read it: ask an administrator to give you access, or "
+            "choose another repository."
+        )
+        try:
+            branches = services.source_control.list_branches(repo_id=repo)
+        except (RepoNotFoundError, IAMError):
+            raise WorkInvalid(unread) from None
+        except SourceControlError as exc:
+            if exc.status in (502, 503, 504):
+                raise WorkUnavailable(
+                    f"{repo} did not answer: try again shortly."
+                ) from exc
+            raise WorkInvalid(f"{repo}'s branches can't be listed: {exc}") from exc
+        except (OSError, TimeoutError) as exc:
+            raise WorkUnavailable(f"{repo} did not answer: try again shortly.") from exc
+        if not branches:
+            raise WorkInvalid(
+                f"You may not list the branches of {repo}, or it has none: its tasks could not land."
+            )
+        parts = split_repo_id(repo)
+        iam = self._iam()
+        if parts is None or not parts[0] or iam is None:
+            return
+        canonical = ServiceGuard.of(SOURCE_CONTROL, self).canonical_id(
+            "repo", repo_key(repo)
+        )
+        placement = iam.placement_of("source_control", canonical)
+        container = self._workspace_name(workspace)
+        if placement is None or not (
+            placement.container == container
+            or placement.container.startswith(f"{container}/")
+        ):
+            raise WorkInvalid(
+                f"{repo} is not placed in this workspace: a platform administrator places a repository of the forge "
+                f"{parts[0]} in a workspace before its projects use it."
+            )
 
     # Runs
 
@@ -1788,6 +2049,92 @@ def _project(project: project_models.Project) -> Project:
         project.issues,
         project.default_branch,
         project.version,
+        project.repository,
+    )
+
+
+def _served(found: T | None) -> T:
+    """The landing's domain of a workspace; `WorkInvalid` when this engine lands nothing (no `source_control`)."""
+    if found is None:
+        raise WorkInvalid(
+            "Tasks don't land here: the engine has no source_control service."
+        )
+    return found
+
+
+async def _landing_target(
+    work: WorkspaceWork, card: board_models.Task
+) -> tuple[str | None, int | None]:
+    """The repository a task lands in, and its pull request's number there: the record's when it has one (it lands
+    there, whatever became of the project's), else its project's repository, with no number."""
+    if work.pulls is not None:
+        record = await work.pulls.pull_request(card.id)
+        if record is not None and record.number is not None and record.forge:
+            return record.forge.repository, record.number
+    return (await work.projects.project(card.project_id)).repository, None
+
+
+async def _lands_on_entering(
+    work: WorkspaceWork,
+    task: board_models.Task,
+    workflow: board_models.Workflow,
+    target: str,
+) -> tuple[str | None, int | None] | None:
+    """Where a move of `task` into `target` lands it (its repository, and its pull request there), when the move
+    enters the column that lands and the task lands in a repository; else None."""
+    if (
+        work.landing is None
+        or workflow.landing is None
+        or target != workflow.landing
+        or task.stage == target
+        or not task.lands
+        or task.archived
+    ):
+        return None
+    repository, number = await _landing_target(work, task)
+    return (repository, number) if repository is not None else None
+
+
+def _landing(landing: run_models.TaskLanding) -> Landing:
+    return Landing(
+        landing.task_id,
+        landing.status.value,
+        landing.branch,
+        landing.started_at,
+        base=landing.base,
+        commit=landing.commit,
+        error=landing.error,
+        ended_at=landing.ended_at,
+        git_refused=landing.git_refused,
+        pull_request=landing.pull_request,
+        pull_number=landing.pull_number,
+        waiting=landing.waiting,
+        branch_note=landing.branch_note,
+        version=landing.version,
+    )
+
+
+def _pull_request(record: run_models.PullRequestRecord) -> PullRequest:
+    return PullRequest(
+        record.task_id,
+        number=record.number,
+        url=record.url,
+        state=record.state.value if record.state is not None else None,
+        repository=record.forge.repository if record.forge is not None else None,
+        head=record.head,
+        base=record.base,
+        head_commit=record.head_commit,
+        mergeable=record.mergeable,
+        checks=tuple(
+            PullRequestCheck(check.name, check.state.value, check.link)
+            for check in record.checks
+        ),
+        reason=record.reason,
+        failed=record.failed,
+        read_at=record.read_at,
+        updated_at=record.updated_at,
+        held_reason=record.held_reason,
+        version=record.version,
     )
 
 

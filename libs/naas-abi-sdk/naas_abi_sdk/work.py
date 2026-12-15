@@ -124,6 +124,30 @@ class WorkClient:
             "abi.svc.work.v1.stop_run", request, pb.StopRunResponse
         )
 
+    async def get_landing(self, request: pb.GetLandingRequest) -> pb.GetLandingResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.get_landing", request, pb.GetLandingResponse
+        )
+
+    async def land_task(self, request: pb.LandTaskRequest) -> pb.LandTaskResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.land_task", request, pb.LandTaskResponse
+        )
+
+    async def discard_landing(
+        self, request: pb.DiscardLandingRequest
+    ) -> pb.DiscardLandingResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.discard_landing", request, pb.DiscardLandingResponse
+        )
+
+    async def open_pull_request(
+        self, request: pb.OpenPullRequestRequest
+    ) -> pb.OpenPullRequestResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.open_pull_request", request, pb.OpenPullRequestResponse
+        )
+
     async def list_workflows(
         self, request: pb.ListWorkflowsRequest
     ) -> pb.ListWorkflowsResponse:

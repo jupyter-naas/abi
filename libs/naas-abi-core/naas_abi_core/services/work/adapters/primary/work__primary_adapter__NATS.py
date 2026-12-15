@@ -224,6 +224,22 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
             ),
             "start_run": (pb.StartRunRequest, pb.StartRunResponse, self._start_run),
             "stop_run": (pb.StopRunRequest, pb.StopRunResponse, self._stop_run),
+            "get_landing": (
+                pb.GetLandingRequest,
+                pb.GetLandingResponse,
+                self._get_landing,
+            ),
+            "land_task": (pb.LandTaskRequest, pb.LandTaskResponse, self._land_task),
+            "discard_landing": (
+                pb.DiscardLandingRequest,
+                pb.DiscardLandingResponse,
+                self._discard_landing,
+            ),
+            "open_pull_request": (
+                pb.OpenPullRequestRequest,
+                pb.OpenPullRequestResponse,
+                self._open_pull_request,
+            ),
             "list_workflows": (
                 pb.ListWorkflowsRequest,
                 pb.ListWorkflowsResponse,
@@ -509,6 +525,26 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
     def _stop_run(self, req: pb.StopRunRequest) -> pb.StopRunResponse:
         run = self._work.stop_run(req.task_id, req.run_id)
         return pb.StopRunResponse(run=to_pb(run, pb.TaskRun))
+
+    def _get_landing(self, req: pb.GetLandingRequest) -> pb.GetLandingResponse:
+        landing = self._work.get_landing(req.task_id)
+        return pb.GetLandingResponse(landing=to_pb(landing, pb.TaskLanding))
+
+    def _land_task(self, req: pb.LandTaskRequest) -> pb.LandTaskResponse:
+        landing = self._work.land_task(req.task_id, reopen=req.reopen)
+        return pb.LandTaskResponse(landing=to_pb(landing, pb.Landing))
+
+    def _discard_landing(
+        self, req: pb.DiscardLandingRequest
+    ) -> pb.DiscardLandingResponse:
+        landing = self._work.discard_landing(req.task_id)
+        return pb.DiscardLandingResponse(landing=to_pb(landing, pb.Landing))
+
+    def _open_pull_request(
+        self, req: pb.OpenPullRequestRequest
+    ) -> pb.OpenPullRequestResponse:
+        landing = self._work.open_pull_request(req.task_id)
+        return pb.OpenPullRequestResponse(landing=to_pb(landing, pb.TaskLanding))
 
     # -- workflows ---------------------------------------------------------------------
 

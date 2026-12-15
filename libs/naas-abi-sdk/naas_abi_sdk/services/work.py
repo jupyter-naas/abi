@@ -40,6 +40,7 @@ from naas_abi_sdk.services.errors import (
 )
 from naas_abi_sdk.services.models import (
     BoardWorkflow,
+    Landing,
     Project,
     Schedule,
     ScheduleChoice,
@@ -49,6 +50,7 @@ from naas_abi_sdk.services.models import (
     TaskDetail,
     TaskFile,
     TaskFileContent,
+    TaskLanding,
     TaskLink,
     TaskNote,
     TaskRun,
@@ -251,7 +253,10 @@ class WorkService:
         use_organisation: bool = True,
         pull_requests: bool = True,
         default_branch: str | None = None,
+        repository: str | None = None,
     ) -> Project:
+        """``repository``: the ``source_control`` id of the repository its tasks
+        land in (``acme/app``, ``github:acme/app``); you must read it there."""
         new = {
             "name": name,
             "instructions": instructions,
@@ -260,6 +265,7 @@ class WorkService:
             "use_organisation": use_organisation,
             "pull_requests": pull_requests,
             "default_branch": default_branch,
+            "repository": repository,
         }
         response = await self._call(
             "create_project", {"workspace_id": workspace_id, "project": new}
@@ -279,8 +285,12 @@ class WorkService:
         pull_requests: bool | None = None,
         issues: bool | None = None,
         default_branch: str | None = None,
+        repository: str | None = None,
     ) -> Project:
-        """Change the fields given (None keeps a field)."""
+        """Change the fields given (None keeps a field). ``repository``: the
+        ``source_control`` id of the repository its tasks land in, which you
+        must read there; ``""`` clears it. ``pull_requests``: off, a task opens
+        and merges its pull request at once when it lands."""
         changes = {
             "name": name,
             "instructions": instructions,
@@ -291,6 +301,7 @@ class WorkService:
             "pull_requests": pull_requests,
             "issues": issues,
             "default_branch": default_branch,
+            "repository": repository,
         }
         response = await self._call(
             "update_project", {"project_id": project_id, "changes": changes}
@@ -431,6 +442,31 @@ class WorkService:
     async def stop_run(self, task_id: int, run_id: str) -> TaskRun:
         response = await self._call("stop_run", {"task_id": task_id, "run_id": run_id})
         return decode(response.run)
+
+    # Landing.
+
+    async def get_landing(self, task_id: int) -> TaskLanding:
+        """A task's landing and its pull request, each None when it has none."""
+        response = await self._call("get_landing", {"task_id": task_id})
+        return decode(response.landing)
+
+    async def land_task(self, task_id: int, *, reopen: bool = False) -> Landing:
+        """Land the task now, or retry its landing (``work:LandTask``, and
+        ``source_control:Merge`` on its repository). It goes on in the
+        background: read ``get_landing``. ``reopen``: its pull request, closed
+        on the forge, is reopened first."""
+        response = await self._call("land_task", {"task_id": task_id, "reopen": reopen})
+        return decode(response.landing)
+
+    async def discard_landing(self, task_id: int) -> Landing:
+        """Throw away the work of a task whose landing is off."""
+        response = await self._call("discard_landing", {"task_id": task_id})
+        return decode(response.landing)
+
+    async def open_pull_request(self, task_id: int) -> TaskLanding:
+        """Open, or update, the task's pull request again."""
+        response = await self._call("open_pull_request", {"task_id": task_id})
+        return decode(response.landing)
 
     # Files.
 

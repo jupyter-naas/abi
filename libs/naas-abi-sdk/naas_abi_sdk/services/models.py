@@ -559,6 +559,7 @@ class Project:
     issues: bool = False
     default_branch: str | None = None
     version: int = 0
+    repository: str | None = None
 
 
 @dataclass
@@ -654,6 +655,60 @@ class TaskDetail:
     links: list[TaskLink] = field(default_factory=list)
     history: list[TaskEvent] = field(default_factory=list)
     runs: list[TaskRun] = field(default_factory=list)
+
+
+@dataclass
+class Landing:
+    task_id: int = 0
+    status: str = ""
+    branch: str = ""
+    started_at: datetime | None = None
+    base: str | None = None
+    commit: str | None = None
+    error: str | None = None
+    ended_at: datetime | None = None
+    git_refused: bool = False
+    pull_request: str | None = None
+    pull_number: int | None = None
+    waiting: str | None = None
+    branch_note: str | None = None
+    version: int = 0
+
+
+@dataclass
+class PullRequestCheck:
+    name: str = ""
+    state: str = ""
+    link: str | None = None
+
+
+@dataclass
+class PullRequest:
+    task_id: int = 0
+    number: int | None = None
+    url: str | None = None
+    state: str | None = None
+    repository: str | None = None
+    head: str | None = None
+    base: str | None = None
+    head_commit: str | None = None
+    mergeable: bool | None = None
+    checks: list[PullRequestCheck] = field(default_factory=list)
+    reason: str | None = None
+    failed: bool = False
+    read_at: datetime | None = None
+    updated_at: datetime | None = None
+    held_reason: str | None = None
+    version: int = 0
+
+
+@dataclass
+class TaskLanding:
+    task_id: int = 0
+    landing: Landing | None = None
+    pull_request: PullRequest | None = None
+    opening: bool = False
+    starting: bool = False
 
 
 @dataclass
@@ -886,6 +941,10 @@ DTO_TYPES = {
     "abi.work.v1.TaskEvent": TaskEvent,
     "abi.work.v1.TaskRun": TaskRun,
     "abi.work.v1.TaskDetail": TaskDetail,
+    "abi.work.v1.Landing": Landing,
+    "abi.work.v1.PullRequestCheck": PullRequestCheck,
+    "abi.work.v1.PullRequestInfo": PullRequest,
+    "abi.work.v1.TaskLanding": TaskLanding,
     "abi.work.v1.BoardWorkflow": BoardWorkflow,
     "abi.work.v1.ScheduleChoice": ScheduleChoice,
     "abi.work.v1.ScheduleFile": ScheduleFile,

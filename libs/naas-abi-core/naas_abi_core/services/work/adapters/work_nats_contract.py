@@ -35,6 +35,7 @@ from naas_abi_core.services.work.WorkPorts import (
     WorkConflict,
     WorkInvalid,
     WorkNotFound,
+    WorkRefused,
     WorkUnavailable,
     WorkUnknown,
 )
@@ -97,6 +98,10 @@ OPERATIONS = (
     "approve_stage",
     "start_run",
     "stop_run",
+    "get_landing",
+    "land_task",
+    "discard_landing",
+    "open_pull_request",
     "list_workflows",
     "get_workflow",
     "create_workflow",
@@ -129,6 +134,8 @@ UNAVAILABLE = "UNAVAILABLE"
 RESULT_UNKNOWN = "RESULT_UNKNOWN"
 INTERNAL = "INTERNAL"
 BUSY = "BUSY"
+# A refusal of IAM whose reason the caller may read (`WorkRefused`).
+REFUSED = "WORK_REFUSED"
 
 # Refusals of the transport or of a transfer host, by what the call did: nothing (try again later), nothing (change
 # the request).
@@ -140,6 +147,7 @@ _REFUSED = frozenset({INVALID_ARGUMENT, "PAYLOAD_TOO_LARGE"})
 NOTHING_DONE_AFTER_START = frozenset(
     {
         PERMISSION_DENIED,
+        REFUSED,
         INVALID_ARGUMENT,
         "PAYLOAD_TOO_LARGE",
         VERSION_CONFLICT,
@@ -179,6 +187,8 @@ def error_of(exc: BaseException) -> Refusal | None:
         return Refusal(VERSION_CONFLICT, str(exc), stored_version=exc.version)
     if isinstance(exc, WorkBusy):
         return Refusal(BUSY, str(exc), task_id=exc.task_id)
+    if isinstance(exc, WorkRefused):
+        return Refusal(REFUSED, str(exc))
     code = authorization_error_code(exc)
     if code is not None:
         return Refusal(code, str(exc))
@@ -196,6 +206,8 @@ def raise_for_error(
     refusal names (`WorkInvalid.element`)."""
     if code == NOT_FOUND:
         raise WorkNotFound(message)
+    if code == REFUSED:
+        raise WorkRefused(message)
     if code in (PERMISSION_DENIED, "UNAUTHENTICATED"):
         raise PermissionDeniedError(message=message)
     if code in _REFUSED:

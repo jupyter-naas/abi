@@ -82,6 +82,7 @@ from naas_abi_core.services.work.WorkPorts import (
     Board,
     File,
     FileContent,
+    Landing,
     Link,
     NewProject,
     NewSchedule,
@@ -97,6 +98,7 @@ from naas_abi_core.services.work.WorkPorts import (
     Task,
     TaskChanges,
     TaskDetail,
+    TaskLanding,
     Work,
     WorkConflict,
     Workflow,
@@ -543,6 +545,30 @@ class WorkSecondaryAdapterNATSClient(Work, WorkSchedules):
     def stop_run(self, task_id: int, run_id: str) -> Run:
         request = pb.StopRunRequest(task_id=task_id, run_id=run_id)
         return from_pb(self._call("stop_run", request, pb.StopRunResponse).run)
+
+    # Landing
+
+    def get_landing(self, task_id: int) -> TaskLanding:
+        request = pb.GetLandingRequest(task_id=task_id)
+        return from_pb(
+            self._call("get_landing", request, pb.GetLandingResponse).landing
+        )
+
+    def land_task(self, task_id: int, reopen: bool = False) -> Landing:
+        request = pb.LandTaskRequest(task_id=task_id, reopen=reopen)
+        return from_pb(self._call("land_task", request, pb.LandTaskResponse).landing)
+
+    def discard_landing(self, task_id: int) -> Landing:
+        request = pb.DiscardLandingRequest(task_id=task_id)
+        return from_pb(
+            self._call("discard_landing", request, pb.DiscardLandingResponse).landing
+        )
+
+    def open_pull_request(self, task_id: int) -> TaskLanding:
+        request = pb.OpenPullRequestRequest(task_id=task_id)
+        return from_pb(
+            self._call("open_pull_request", request, pb.OpenPullRequestResponse).landing
+        )
 
     def run_events(
         self, task_id: int, run_id: str, after_seq: int = 0

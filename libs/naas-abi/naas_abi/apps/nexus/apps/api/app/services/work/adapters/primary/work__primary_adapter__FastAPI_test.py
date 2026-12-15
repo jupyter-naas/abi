@@ -355,6 +355,9 @@ WRITES: list[tuple[str, str, dict[str, Any]]] = [
     ),
     ("POST", "/workspaces/{workspace_id}/workflows/{workflow_id}/default", {}),
     ("DELETE", "/workspaces/{workspace_id}/workflows/{workflow_id}", {}),
+    ("POST", "/tasks/{task_id}/land", {"json": {"reopen": False}}),
+    ("POST", "/tasks/{task_id}/landing/discard", {}),
+    ("POST", "/tasks/{task_id}/pull-request", {}),
     ("DELETE", "/tasks/{task_id}/files/{file_id}", {}),
 ]
 READS: list[str] = [
@@ -368,6 +371,7 @@ READS: list[str] = [
     "/tasks/{task_id}/links",
     "/tasks/{task_id}/history",
     "/tasks/{task_id}/runs",
+    "/tasks/{task_id}/landing",
     "/workspaces/{workspace_id}/workflows",
     "/workspaces/{workspace_id}/workflows/{workflow_id}",
     "/workspaces/{workspace_id}/workflow-options",

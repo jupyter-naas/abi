@@ -190,15 +190,40 @@ def document_root(tmp_path: Path, kind: str = "sqlite") -> Iterator[DocumentServ
 
 
 @contextmanager
-def served_work(nexus: NexusIam, root: DocumentService, tmp_path: Path) -> Iterator[WorkService]:
-    """The core service, serving (it holds the work lease), wired with the test's IAM."""
+def served_work(
+    nexus: NexusIam, root: DocumentService, tmp_path: Path, source_control: Any = None
+) -> Iterator[WorkService]:
+    """The core service, serving (it holds the work lease), wired with the test's IAM.
+    ``source_control``: a ``source_control`` service (in-memory forges) its tasks land
+    on, with short waits; None: no task lands."""
     store = WorkStore(root.for_namespace(NAMESPACE), OutboxChangeEvents())
     objects = ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path / "objects")))
+    landing = None
+    if source_control is not None:
+        from naas_abi_core.services.work.host.composition import LandingBinding
+        from naas_abi_core.services.work.runs.adapters.secondary.call_acting import CallActing
+        from naas_abi_core.services.work.runs.adapters.secondary.in_memory_secret_scan import (
+            InMemorySecretScan,
+        )
+
+        source_control.set_services(IEngine.Services(iam=nexus.iam))
+        landing = LandingBinding(
+            source_control,
+            scan=lambda workspace, runs: InMemorySecretScan({}),
+            acting=CallActing(),
+            refresh_every=0.05,
+            check_every=0.01,
+            head_every=0.001,
+            head_tries=3,
+            checks_grace=0.003,
+            stop_wait=1.0,
+            poll=0.001,
+        )
     # No test here waits for the lease to expire: a lease long enough that a slow renewal on a busy runner never
     # fences the host during a test.
-    host = WorkHost(store, objects, lease_seconds=TEST_LEASE_SECONDS)
+    host = WorkHost(store, objects, lease_seconds=TEST_LEASE_SECONDS, landing=landing)
     service = WorkService(host, InMemoryHistory())
-    service.set_services(IEngine.Services(iam=nexus.iam))
+    service.set_services(IEngine.Services(iam=nexus.iam, source_control=source_control))
     host.start()
     wait_for(lambda: host.serving, what="the work lease")
     try:

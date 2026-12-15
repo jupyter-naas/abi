@@ -16,8 +16,9 @@ subjects with the upload's ``write``, ``GetTask`` without it. A run's events tra
 operations of ``WorkPorts.WorkSchedules``; ``UpdateSchedule`` covers a hand over and a run now (its task is the
 schedule owner's, not the caller's). A schedule's file bytes travel on the transfer stream too (operations
 ``add_schedule_file`` and ``read_schedule_file``): ``UpdateSchedule`` names its subjects with the upload's ``write``,
-``GetSchedule`` without it. The coordinators, landing and import subjects are named now; their operations come
-with the tasks that serve them.
+``GetSchedule`` without it. ``GetTask`` names a task's landing read (``get_landing``) too; ``LandTask`` names its
+landing writes (land, retry, reopen and retry, discard, open the pull request again). The coordinators and import
+subjects are named now; their operations come with the tasks that serve them.
 """
 
 from __future__ import annotations
@@ -125,8 +126,10 @@ CATALOG = ActionCatalog(
             "read",
             TASK,
             "get_task",
+            "get_landing",
             streams=(*DOWNLOAD, *EVENTS),
-            description="Read a task with its notes, files, links, history and runs, and the events of its runs.",
+            description="Read a task with its notes, files, links, history and runs, the events of its runs, and its "
+            "landing and pull request.",
         ),
         _action("CreateTask", "write", TASK, "create_task", creates=True),
         _action("UpdateTask", "write", TASK, "update_task"),
@@ -150,7 +153,9 @@ CATALOG = ActionCatalog(
             "admin",
             TASK,
             "land_task",
-            description="Land a task's work, or retry or discard its landing.",
+            "discard_landing",
+            "open_pull_request",
+            description="Land a task's work, or retry or discard its landing, or open its pull request again.",
         ),
         # Workflows.
         _action("ListWorkflows", "list", WORKFLOW, "list_workflows"),
