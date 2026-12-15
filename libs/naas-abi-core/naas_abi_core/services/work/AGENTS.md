@@ -778,30 +778,43 @@ Runs are read by task or by project: no read takes every run of the platform.
 Landing is forge only: no git runs in the work service. The agent commits and pushes its task's branch from its own
 sandbox; QA opens a pull request on the forge, and Done merges it. No sandbox has to be alive at QA or at Done.
 
-**The head that Done merges.** Done merges only the head that was reviewed: the head the task's pull request was
-opened or updated at when the task last entered the column that opens it (QA on Standard; `PullRequestRecord.pushed`,
-with `pushed_head` its branch). A failed open there keeps the head it read too. The guard fails closed:
+**The head that Done merges.** Done merges only the head that was reviewed: the first head of the task's branch read
+in the task's last stay in the column that opens its pull request (QA on Standard). The record holds the review as a
+fact, not only as `pushed`: `PullRequestRecord.review_entered` (the stay started a review) and `reviewed` (the head it
+read; None until a read finds the branch). `pushed` stays the lease of the next push. The guard fails closed:
 
-- Only entering the column reviews a head (`PullRequestService.task_moved`). A re-open in the column (`open`, `retry`)
-  keeps the head that was reviewed: a branch at another head fails the record with the reason, and nothing is opened
-  or updated. The refresh never changes `pushed`: a push during QA shows as the record's `head_commit`.
-- Done reads the branch's head again (`Lands.push`, with the scan), right after the scan and before "nothing to land"
-  or "not pushed": a branch put back onto its target, or deleted, after the review is not what was reviewed either. A
-  record with a pull request (or a head that was reviewed) and another head, or no such head, merges nothing: the
-  landing fails with "PR #N's head moved after the review at <sha>: it is <sha> now, so nothing merged" or "PR #N has
-  no head that was reviewed" (`HeadNotReviewed`). Nothing is published, so `pushed` does not change. The pull request
-  on the forge follows its branch, so it shows the new head (and `read_for_landing` keeps it as `head_commit`): a
-  person could still merge it there by hand.
-- A record that holds a head that was reviewed never falls back to a merge of the branch as it is now (`Lands.land`).
+- Each entry into the column (`PullRequestService.task_moved`) starts a new review: it saves `review_entered` and
+  forgets the old `reviewed` before anything is pushed. The first head that the stay reads becomes `reviewed`, whatever
+  comes of it: a pull request, nothing ahead of the target, no target on the remote, or a failed open after the read
+  (`Lands.push` gives the branch's head with `nothing` and `unpushed` too). An entry that failed before any read (the
+  push step itself failed, or the branch is missing) leaves `reviewed` None: the next `open` or `retry` in the same
+  stay reads the head, and it becomes `reviewed`. An entry that gives the task no pull request (the project names no
+  repository, pull requests are off, a subtask, landing off) starts no review and forgets both, unless the record has a
+  pull request the work service follows.
+- A re-open in the column (`open`, `retry`) never moves a `reviewed` that the stay already read: a branch at another
+  head fails the record with the reason, and nothing is opened or updated. The refresh never changes it either: a push
+  during QA shows as the record's `head_commit`.
+- Done reads the branch's head again (`Lands.push`), right after the secret scan and before "nothing to land" or "not
+  pushed". A record that started a review, or has a pull request the work service follows, needs `reviewed` equal to
+  that head. Otherwise nothing merges: the landing fails with "PR #N's head moved after the review at <sha>: it is <sha>
+  now, so nothing merged", "The task's branch moved after the review at …" (no pull request yet), or "… has no head
+  that was reviewed" (`HeadNotReviewed`). Nothing is published, so `pushed` and `reviewed` do not change. A branch put
+  back onto its target before the task entered the column again was read there, so it ends as "nothing to land", as
+  before. The pull request on the forge follows its branch, so it shows the new head (and `read_for_landing` keeps it
+  as `head_commit`): a person could still merge it there by hand.
+- `PullLanding.takes` treats a record that started a review as taken, even with no pull request number: it never
+  falls back to a merge of the branch as it is now (`Lands.land`), even when pull requests were turned off or the
+  project names no repository after the review. The landing fails with the reason, and the text says to fix it (the
+  target branch must exist), then Retry, or to move the task to QA again.
 - The merge is pinned to that head (`merge(head_sha=...)`): a push between Done's read and the merge is refused by the
   forge, and the landing fails with "PR #N's head moved after it was read at <sha>". A forge that still shows another
-  head after `head_tries` reads fails the same way (a Retry helps only if the forge was slow).
+  head after `head_tries` reads fails the same way (a Retry helps only if the forge was slow). A record with no head
+  that the work service pushed merges nothing.
 - After a failure a Retry refuses again, since the record still holds the head that was reviewed. The text says what
-  to do: move the task back to QA (or send it back), which updates the pull request at the new head, then move it to
-  Done again.
-- A task with no pull request record at Done (`pull_requests` off, or QA skipped) has no head that was reviewed: Done
-  opens the pull request and merges it at once, pinned to the head it reads. A record from before repositories (a
-  number, no repository) counts as none.
+  to do: move the task back to QA (or send it back), which reviews the new head, then move it to Done again.
+- Only a task that never started a review (`pull_requests` off at QA, or QA skipped) has no head that was reviewed:
+  Done opens the pull request and merges it at once, pinned to the head it reads. A record from before repositories (a
+  number, no repository) counts as none. A record of shape 2 reads with `reviewed` = `pushed` (`_reviewed_as_pushed`).
 - Not yet: a task that lands on a new branch lands through `Lands.land` at the task branch's head now, and its re-open
   in QA is not checked (the record holds the new branch's head, not the task branch's).
 

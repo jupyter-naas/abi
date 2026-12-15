@@ -684,9 +684,12 @@ class PullRequestRecord:
     `opened_base` is the branch its pull request was last opened into, or had its base set to: `base` is what the forge
     says now, which a hand on the forge may have changed. `moved_on_forge`: its base was changed on the forge, which the
     reason says; meanwhile `held_reason` and `held_failed` keep the reason and the failure the record had before, which
-    come back once its base is back (a failed read in between changes neither). It lives in its task's project
-    (`project_id`, never changed); `version` is the stored version it was read or saved at (0: never saved), and a save
-    of a record saved since is refused (`PullRequestChanged`)."""
+    come back once its base is back (a failed read in between changes neither). `review_entered`: the task's last entry
+    into the column that opens its pull request gave it one (an entry that gives none clears it), so Done merges only
+    `reviewed`, the first head of its branch that this stay in the column read (None until a read finds the branch).
+    Each entry clears `reviewed`; a re-open in the column never moves it. `pushed` stays the lease of the next push. It
+    lives in its task's project (`project_id`, never changed); `version` is the stored version it was read or saved at
+    (0: never saved), and a save of a record saved since is refused (`PullRequestChanged`)."""
 
     task_id: int
     project_id: int
@@ -710,6 +713,8 @@ class PullRequestRecord:
     moved_on_forge: bool = False
     held_reason: str | None = None
     held_failed: bool = False
+    review_entered: bool = False
+    reviewed: str | None = None
     version: int = field(default=0, compare=False)
 
     @property

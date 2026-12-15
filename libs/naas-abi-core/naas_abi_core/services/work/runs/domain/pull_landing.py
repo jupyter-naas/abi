@@ -38,6 +38,7 @@ from naas_abi_core.services.work.runs.domain.pull_requests import (
     PullRequestService,
     base_moved,
     closed_empty,
+    in_review,
     merged_elsewhere,
     opening_label,
     pull_expected,
@@ -129,19 +130,26 @@ class PullLanding:
         if task.parent_id is not None or lands_on_new_branch(task, build.base):
             return False
         record = await self._pulls.pull_request(task.id)
-        if _followed(record):
-            return True
+        if _followed(record) or in_review(record):
+            return True  # a review started: only the pull request of its head lands it, never the branch as it is now
         return pull_expected(task, project, build)
 
     async def land(
         self, task: TaskInfo, project: ProjectInfo, build: Run, wait: LandingWait
     ) -> PullOutcome | None:
         """None when the task lands through `Lands.land` after all: the project names no repository, or its target has
-        no branch to open a pull request into."""
+        no branch to open a pull request into, and no review started in the column that opens it."""
         record = await self._pulls.pull_request(task.id)
         has = _followed(record)
         forge = record.forge if has and record is not None else project.forge
         if forge is None:
+            if in_review(record):
+                return _failed(
+                    f"{project.name} names no repository now, so nothing merged: the work service merges only the "
+                    f"head that was reviewed, through its pull request. Name the repository again, then Retry, or "
+                    f"move the task to {opening_label(task)} again.",
+                    record,
+                )
             return None
         return await self._land(task, project, build, record if has else None, wait)
 
@@ -196,12 +204,14 @@ class PullLanding:
                 return _failed(
                     opened.reason or "The pull request could not be opened.", opened
                 )
-            if opened is not None and opened.pushed is not None:
-                # A head was reviewed there: only its pull request lands it, never a merge of the branch as it is now.
+            if opened is not None and in_review(opened):
+                # A review started there: only the pull request of its head lands it, never a merge of the branch as it
+                # is now.
                 why = opened.reason or "No pull request could be opened."
                 return _failed(
-                    f"{why} The work service merges only the head that was reviewed, through its pull request: fix "
-                    "that, then Retry.",
+                    f"{why} The work service merges only the head that was reviewed, through its pull request (into "
+                    f"{task.target or build.base}, which must exist): fix that, then Retry, or move the task to "
+                    f"{opening_label(task)} again.",
                     opened,
                 )
             return None  # the remote has no branch to open one into: this lands with git, as it always did
@@ -232,6 +242,12 @@ class PullLanding:
         number, pushed, shown, unlisted, unknown = record.number, record.pushed, 0, 0, 0
         base = record.opened_base or build.base
         assert number is not None
+        if pushed is None:
+            # Done pushed nothing it can pin the merge to: never merge what the forge shows unchecked.
+            return _failed(
+                f"PR #{number} has no head that the work service pushed, so nothing merged. {_review_again(task)}",
+                record,
+            )
         while True:
             try:
                 status = await self._pulls.read_for_landing(task, project, record)
@@ -245,7 +261,7 @@ class PullLanding:
                 return await self._local(task, project, build, record, status, base)
             if base and status.base != base:
                 return _failed(base_moved(number, status.base, base), record)
-            if pushed is not None and status.head_commit != pushed:
+            if status.head_commit != pushed:
                 # The forge hasn't seen the push yet: merging would pin a commit it doesn't show.
                 shown += 1
                 if shown > self._head_tries:

@@ -27,7 +27,7 @@ async def test_a_record_lives_in_its_task_s_project_and_says_whether_it_is_open(
 
     stored = work_store.documents.get(PULL_REQUESTS.name, "233")
     assert (stored.data["_partition"], stored.data["project"]) == ("project:1", 1)
-    assert (stored.data["open"], stored.data["_schema"]) == (True, 2)
+    assert (stored.data["open"], stored.data["_schema"]) == (True, 3)
     assert stored.data["repository"] == OPEN.forge.repository
 
 
@@ -66,6 +66,8 @@ async def test_a_record_stored_with_a_host_based_forge_reads_as_one_with_no_repo
         checks=(),
         pushed=None,
         pushed_head=None,
+        review_entered=False,
+        reviewed=None,
         failed=False,
         reason=f"PR #41 ({OPEN.url}) was opened before the project named its repository in source control: the "
         "work service doesn't follow it. The next push opens one in the project's repository.",
@@ -76,3 +78,31 @@ async def test_a_record_stored_with_a_host_based_forge_reads_as_one_with_no_repo
         record.number is None and record.forge is None
         for record in await repository.open_of_project(1)
     )
+
+
+@pytest.mark.parametrize(
+    ("number", "pushed", "entered"),
+    [
+        (41, "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", True),
+        (
+            None,
+            "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
+            True,
+        ),  # a failed open kept the head it read
+        (None, None, False),  # no pull request, and no head: no review
+    ],
+)
+async def test_a_record_stored_before_reviews_reads_its_pushed_head_as_the_one_reviewed(
+    work_store, number, pushed, entered
+):
+    repository = DocumentPullRequestRepository(work_store)
+    await repository.save(dataclasses.replace(OPEN, number=number, pushed=pushed))
+    stored = dict(work_store.documents.get(PULL_REQUESTS.name, "233").data)
+    for field in ("review_entered", "reviewed"):
+        stored.pop(field)
+    stored["_schema"] = 2
+    work_store.documents.put(PULL_REQUESTS.name, "233", stored)
+
+    read = await repository.get(OPEN.task_id)
+
+    assert (read.review_entered, read.reviewed) == (entered, pushed)

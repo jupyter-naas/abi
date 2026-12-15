@@ -39,6 +39,8 @@ OPEN = PullRequestRecord(
     read_at=T0,
     updated_at=T0,
     opened_base="main",
+    review_entered=True,
+    reviewed="1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
 )
 NONE = PullRequestRecord(
     12,
@@ -78,6 +80,16 @@ class PullRequestRepositoryContract:
             conflicting,
             failed,
         ]
+
+    async def test_a_review_that_read_no_head_yet_is_told_from_no_review(
+        self, repository
+    ):
+        pending = dataclasses.replace(NONE, review_entered=True, failed=True)
+
+        await repository.save(pending)
+
+        read = await repository.get(12)
+        assert (read.review_entered, read.reviewed) == (True, None)
 
     async def test_the_head_a_conflict_sent_the_task_back_for_is_kept_and_cleared(
         self, repository

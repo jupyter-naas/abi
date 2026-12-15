@@ -510,8 +510,12 @@ class PullRequestService:
     async def _open(
         self, task: TaskInfo, landing: bool = False, review: bool = False
     ) -> PullRequestRecord | None:
-        """`review`: the task enters the column that opens its pull request, so the head read now is the one reviewed
-        there. A re-open (`open`, `retry`) keeps the head that was reviewed, and `landing` (Done) merges only it."""
+        """`review`: the task enters the column that opens its pull request. A new review starts: the record says so
+        (`review_entered`) and forgets the head reviewed before, before anything is pushed; the first head this stay in
+        the column reads is the one reviewed (`reviewed`). A re-open (`open`, `retry`) keeps it once it is read, and
+        `landing` (Done) merges only it. An entry that gives the task no pull request (no repository, or a reason
+        `_why_none` gives) starts no review: the record forgets both, unless it has a pull request the work service
+        follows, which Done still merges only at the head reviewed for it."""
         project = await self._projects.project(task.project_id)
         record = await self._pulls.get(task.id)
         # A task that has a pull request keeps its repository until it lands, whatever became of the project's: Done
@@ -524,6 +528,13 @@ class PullRequestService:
         if forge is None:
             forge = (await self._forges.detect(project)).forge
         if forge is None:
+            if (
+                review
+                and record is not None
+                and _in_review(record)
+                and not _follows(record)
+            ):
+                record = await self._save(_unreviewed(record, self._clock()))
             return record  # the project names no repository: nothing opens, and nothing lands
         sessions = await self._runs.of_task(task.id)
         build = build_to_land(sessions) or (
@@ -533,8 +544,21 @@ class PullRequestService:
         )
         kept = landing and record is not None and record.number is not None
         if (why := _why_none(task, project, build, kept)) is not None:
+            if review and record is not None and not _follows(record):
+                record = _unreviewed(record, self._clock())
             return await self._none(task, record, why)
         assert build is not None
+        if review:
+            # Saved before the push: an entry that fails before it reads the branch still says that a review started
+            # and that no head of it was read, so Done merges nothing until one is.
+            record = await self._save(
+                dataclasses.replace(
+                    record or PullRequestRecord(task.id, task.project_id),
+                    review_entered=True,
+                    reviewed=None,
+                    updated_at=self._clock(),
+                )
+            )
         self._opening.add(task.id)
         self._changed()  # the board shows it is being opened
         try:
@@ -598,23 +622,30 @@ class PullRequestService:
             return await self._stopped_by_secrets(
                 task, record, build, spec, pushed.secrets_found
             )
-        # The head that was reviewed: the one the record's pull request was opened or updated at in the column that
-        # opens it, kept when opening it failed there. Done merges only it, and nothing is published otherwise: the
-        # record keeps it, so a Retry refuses again. Before "nothing to land" and "not pushed": a branch put back onto
-        # its target, or deleted, after the review is not what was reviewed either.
-        followed = (
-            record is not None
-            and record.number is not None
-            and record.forge is not None
-        )  # a number with no repository (a record from before repositories) is no pull request the work service follows
+        if (
+            not landing
+            and pushed.commit is not None
+            and (record is None or record.reviewed is None)
+        ):
+            # The first head this stay in the column reads is the one reviewed, whatever comes of it (a pull request,
+            # nothing ahead, no target, a failed open): a re-open in the same stay never moves it.
+            record = dataclasses.replace(
+                record or PullRequestRecord(task.id, task.project_id),
+                review_entered=True,
+                reviewed=pushed.commit,
+            )
+        # Done merges only the head that was reviewed, and publishes nothing otherwise: the record keeps it, so a Retry
+        # refuses again. Before "nothing to land" and "not pushed": a branch put back onto its target, or deleted, after
+        # the review is not what was reviewed either.
+        followed = _follows(record)
         if (
             landing
             and record is not None
-            and (followed or lease is not None)
-            and (lease is None or pushed.commit != lease)
+            and (followed or _in_review(record))
+            and (record.reviewed is None or pushed.commit != record.reviewed)
         ):
             raise HeadNotReviewed(
-                record.number if followed else None, lease, pushed.commit
+                record.number if followed else None, record.reviewed, pushed.commit
             )
         if pushed.nothing is not None:
             # The branch has no commits ahead of its target, so a pull request would hold nothing.
@@ -636,15 +667,14 @@ class PullRequestService:
             return await self._none(task, record, pushed.unpushed)
         if (
             not landing
-            and not review
             and not new_branch
-            and lease is not None
             and record is not None
-            and pushed.commit != lease
+            and record.reviewed is not None
+            and pushed.commit != record.reviewed
         ):
             # A re-open in the column (`open`, `retry`) keeps the head that was reviewed: only entering the column
             # again reviews another one.
-            moved = HeadNotReviewed(record.number, lease, pushed.commit)
+            moved = HeadNotReviewed(record.number, record.reviewed, pushed.commit)
             return await self._failed(
                 task,
                 record,
@@ -713,6 +743,12 @@ class PullRequestService:
             base,
             record.version if record else 0,
         )
+        if record is not None:
+            saved = dataclasses.replace(
+                saved,
+                review_entered=record.review_entered,
+                reviewed=record.reviewed,
+            )  # the review this stay in the column started, and the head it read
         if record is not None and record.number == status.number:
             saved = dataclasses.replace(
                 saved, conflict_head=record.conflict_head
@@ -1444,6 +1480,29 @@ def _then(task: TaskInfo, column: str | None) -> str:
         None,
     )
     return f"then run `task.move {onward}`" if onward else "then tell me"
+
+
+def _in_review(record: PullRequestRecord) -> bool:
+    """The record's task started a review in the column that opens its pull request (or holds the head one read): Done
+    merges only the head that was reviewed."""
+    return record.review_entered or record.reviewed is not None
+
+
+def _follows(record: PullRequestRecord | None) -> bool:
+    """The record has a pull request the work service follows: a number, in a repository. A number with no repository
+    (a record from before repositories) is none."""
+    return record is not None and record.number is not None and record.forge is not None
+
+
+def _unreviewed(record: PullRequestRecord, now: datetime) -> PullRequestRecord:
+    return dataclasses.replace(
+        record, review_entered=False, reviewed=None, updated_at=now
+    )
+
+
+def in_review(record: PullRequestRecord | None) -> bool:
+    """`_in_review`, for landing: None is no record."""
+    return record is not None and _in_review(record)
 
 
 def opening_label(task: TaskInfo) -> str:
