@@ -25,6 +25,7 @@ from typing import Any, Literal, TypeVar
 
 from naas_abi_core.engine.call_context import CallContext
 from naas_abi_core.engine.nats_auth import IssuedToken
+from naas_abi_core.services.iam import action_log
 from naas_abi_core.services.iam.catalog import ActionCatalog, CatalogRegistry
 from naas_abi_core.services.iam.listing import ResourcePage
 from naas_abi_core.services.iam.names import (
@@ -1205,11 +1206,16 @@ class DecidingStatement:
 
 @dataclass(frozen=True)
 class Decision:
-    """``allowed``; ``visible`` tells a denied caller's "not found" from "denied"."""
+    """``allowed``; ``visible`` tells a denied caller's "not found" from "denied".
+
+    ``statement``: the statement that decided, when one did (the Allow, or the
+    Deny that refused): what the action log records as the policy matched. Not
+    part of the decision's equality."""
 
     allowed: bool
     visible: bool
     reason: Reason
+    statement: DecidingStatement | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -1368,9 +1374,14 @@ class IIAMService(ABC):
         else gets ``not_found()`` (the service's own not-found error), exactly as
         if the resource did not exist; ``ResourceNotFoundError`` by default.
         """
+        started = time.perf_counter()
         decision = self.authorize(action, resource)
         if decision.allowed:
+            action_log.allowed(action, resource, decision)
             return
+        action_log.denied(
+            action, resource, decision, decided_in=time.perf_counter() - started
+        )
         if decision.visible:
             raise PermissionDeniedError(action, resource)
         raise not_found() if not_found is not None else ResourceNotFoundError(resource)
@@ -1400,11 +1411,16 @@ class IIAMService(ABC):
         container: str | None = None,
     ) -> None:
         """``require`` for an action a module declares."""
+        started = time.perf_counter()
         decision, resource = self.authorize_declared(
             action, resource_type, parts, container=container
         )
         if decision.allowed:
+            action_log.allowed(action, resource, decision)
             return
+        action_log.denied(
+            action, resource, decision, decided_in=time.perf_counter() - started
+        )
         if decision.visible:
             raise PermissionDeniedError(action, resource)
         raise ResourceNotFoundError(resource)
@@ -1520,6 +1536,14 @@ class IIAMService(ABC):
 
     @abstractmethod
     def get_principal(self, principal_id: str) -> PrincipalRecord: ...
+
+    @abstractmethod
+    def resolve_user(self, user_id: str) -> PrincipalRecord | None:
+        """The stored user a call names by ``user_id``: its principal id, or for a
+        user of the old Nexus login not yet linked, the Nexus id; None when there is
+        none. In process it reads the store as it is; over NATS the server answers
+        only a user the caller may ``iam:GetPrincipal`` (None otherwise, the same
+        answer as for one it does not have)."""
 
     @abstractmethod
     def list_principals(

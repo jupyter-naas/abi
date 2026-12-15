@@ -162,7 +162,13 @@ Levels: `ListActors` list; `Query`, `QueryStream` read; `Record` write;
   user), so it is the user's id; the batch is then recorded as `api`
   (`record_many`). A request with no signed-in user is recorded as `api`, with
   `anonymous: true`. Logs written earlier name actors `user:<id>` and
-  `anonymous`.
+  `anonymous`. The actor is the IAM principal id, the `actor_id` of the
+  `LogProcess` events the request causes (the mapping of the other forms is in
+  `services/event/AGENTS.md`, "Actor and trace").
+- Its correlation key is its trace (#1864): the attributes `trace_id` (and
+  `span_id`, the server span's), the `trace_id` of its spans and of the events
+  it causes (`engine/correlation.py`). The client's `x-request-id` stays the
+  event's `correlation_id`. Rows recorded before have no `trace_id`.
 
 ## Available Adapters
 

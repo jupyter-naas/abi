@@ -38,6 +38,7 @@ from email_validator import EmailNotValidError, validate_email
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
 from naas_abi.apps.nexus.apps.api.app.services.oidc.port import (
     IdentityGateway,
+    IdentityServiceNotLoaded,
     LoginRequest,
     OidcSessionPersistencePort,
     OidcUser,
@@ -53,6 +54,7 @@ from naas_abi_core import logger
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.identity.IdentityPorts import (
     AuthenticatedUser,
+    IdentityError,
     PrincipalSuspendedError,
     ProviderUnavailableError,
     SignIn,
@@ -133,10 +135,25 @@ class OidcLoginError(Exception):
     ``no_provider``, ``unknown_provider``, ``expired_request``,
     ``browser_mismatch``, ``sign_in_failed``, ``token_rejected``, ``suspended``,
     ``email_in_use``, ``provider_unavailable``.
+
+    For the sign-in's record (``sign_in_log``, #1941): the ``provider`` and the
+    ``user_id`` when known, and whether the identity service already ``recorded``
+    the attempt (its code exchange refused it): Nexus then records nothing more.
     """
 
-    def __init__(self, code: str, message: str | None = None) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str | None = None,
+        *,
+        provider: str | None = None,
+        user_id: str | None = None,
+        recorded: bool = False,
+    ) -> None:
         self.code = code
+        self.provider = provider
+        self.user_id = user_id
+        self.recorded = recorded
         super().__init__(message or code)
 
 
@@ -157,10 +174,13 @@ class SignedIn:
 
 @dataclass(frozen=True)
 class LoggedOut:
-    """A session a sign-out ended: whose it was, and the provider's logout URL."""
+    """A session a sign-out ended: whose it was (its user, and the principal and
+    provider it was signed in with), and the provider's logout URL."""
 
     user_id: str
     end_session_url: str | None
+    provider: str = ""
+    principal_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -287,14 +307,26 @@ class OidcSignInService:
         await self.adapter.commit()  # a state is used once, whatever follows
         now = self._clock()
         if request is None or request.expires_at <= now:
-            raise OidcLoginError("expired_request", "The sign-in expired: start again")
+            raise OidcLoginError(
+                "expired_request",
+                "The sign-in expired: start again",
+                provider=request.provider if request is not None else None,
+            )
         if not binding or not hmac.compare_digest(digest(binding), request.binding_hash):
-            raise OidcLoginError("browser_mismatch", "The sign-in was started in another browser")
+            raise OidcLoginError(
+                "browser_mismatch",
+                "The sign-in was started in another browser",
+                provider=request.provider,
+            )
         nonce = self._decrypt(request.nonce)
         verifier = self._decrypt(request.code_verifier)
         if not nonce or not verifier:
             # Started before the upgrade (stored as such), or under another key.
-            raise OidcLoginError("expired_request", "The sign-in expired: start again")
+            raise OidcLoginError(
+                "expired_request",
+                "The sign-in expired: start again",
+                provider=request.provider,
+            )
         try:
             signed = await self.identity.exchange_code(
                 request.provider,
@@ -304,8 +336,16 @@ class OidcSignInService:
                 nonce=nonce,
             )
         except Exception as exc:  # noqa: BLE001 - mapped for the login page
-            raise _login_error(exc) from exc
-        user, principal_id = await self._nexus_user(signed.user, request.provider)
+            error = _login_error(exc)
+            error.provider = request.provider
+            error.recorded = _recorded_by_identity(exc)
+            raise error from exc
+        try:
+            user, principal_id = await self._nexus_user(signed.user, request.provider)
+        except OidcLoginError as exc:
+            # The identity service recorded a sign-in; Nexus refuses the account.
+            exc.provider, exc.user_id = request.provider, signed.user.principal_id
+            raise
         authenticated = (
             signed.user
             if principal_id == signed.user.principal_id
@@ -634,7 +674,12 @@ class OidcSignInService:
         except Exception as exc:  # noqa: BLE001 - the session is ended anyway
             logger.warning(f"Logout at {record.provider} failed: {exc}")
             url = None
-        return LoggedOut(user_id=record.user_id, end_session_url=url)
+        return LoggedOut(
+            user_id=record.user_id,
+            end_session_url=url,
+            provider=record.provider,
+            principal_id=record.principal_id,
+        )
 
     # -- helpers ----------------------------------------------------------------
 
@@ -650,6 +695,16 @@ class OidcSignInService:
         at = datetime.fromtimestamp(signed.refresh_at, UTC).replace(tzinfo=None)
         # Never later than ten minutes, whatever the clocks say.
         return min(at, now + timedelta(seconds=600))
+
+
+def _recorded_by_identity(exc: Exception) -> bool:
+    """Whether the identity service recorded the failed exchange itself
+    (``identity:SignIn``, ``IdentityService.exchange_code``): every identity error
+    the exchange raises, but an unknown provider (refused before it starts) and a
+    service the gateway could not call. Not an IAM refusal, nor any other failure."""
+    return isinstance(exc, IdentityError) and not isinstance(
+        exc, (UnknownProviderError, IdentityServiceNotLoaded)
+    )
 
 
 def _login_error(exc: Exception) -> OidcLoginError:

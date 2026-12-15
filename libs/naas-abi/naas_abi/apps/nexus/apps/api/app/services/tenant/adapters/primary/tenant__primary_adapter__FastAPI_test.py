@@ -122,3 +122,25 @@ def test_refused_to_anyone_but_a_platform_admin(world, store, user):
 async def test_the_stored_colors_are_what_the_service_reads(world, store):
     client(store, "root").put("/api/tenant/colors", json=COLORS)
     assert await store.get() == PlatformColors("#FF5500", "#112233")
+
+
+def test_each_change_is_recorded_as_a_configuration_change(world, store, admin_changes):
+    client(store, "root").put("/api/tenant/colors", json=COLORS)
+    client(store, "root").delete("/api/tenant/colors")
+    assert [
+        (r.action.actor_id, r.action.service, r.action.operation, r.action.resource_id, r.phase)
+        for r in admin_changes.records
+    ] == [
+        ("root", "tenant", "set_platform_colors", "platform_branding", "requested"),
+        ("root", "tenant", "set_platform_colors", "platform_branding", "succeeded"),
+        ("root", "tenant", "reset_platform_colors", "platform_branding", "requested"),
+        ("root", "tenant", "reset_platform_colors", "platform_branding", "succeeded"),
+    ]
+
+
+def test_without_a_record_the_colors_do_not_change(world, store, admin_changes):
+    admin_changes.fail = "no event log"
+    put = client(store, "root").put("/api/tenant/colors", json=COLORS)
+    assert put.status_code == 503, put.text
+    assert store.saved == []
+    assert colors_of(client(store).get("/api/tenant").json()) == ("#003366", "#0055AA", False)

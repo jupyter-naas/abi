@@ -9,6 +9,9 @@ from __future__ import annotations
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
+from naas_abi.apps.nexus.apps.api.app.services.apps.projects.adapters.secondary.event_log import (
+    AppSubmissionLogEvents,
+)
 from naas_abi.apps.nexus.apps.api.app.services.apps.projects.adapters.secondary.github import (
     GitHubAppRepoPublisher,
 )
@@ -45,6 +48,14 @@ def _engine_services() -> Any:
     from naas_abi import ABIModule
 
     return ABIModule.get_instance().engine.services
+
+
+def _engine_events() -> Any | None:
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (
+        engine_events,
+    )
+
+    return engine_events()
 
 
 def _module_source() -> ModuleAppSourceDisk:
@@ -98,4 +109,5 @@ def build_app_projects_service(
         drafts=AppDraftStoreObjectStorage(storage),
         module_source=_module_source(),
         publisher=_publisher(),
+        submissions=AppSubmissionLogEvents(_engine_events),
     )

@@ -24,14 +24,13 @@ from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.services import usage_limits
 from naas_abi.apps.nexus.apps.api.app.services.apps import links
-from naas_abi.apps.nexus.apps.api.app.services.audit import log_login, log_logout
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
     to_signed_in_user,
 )
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.secondary.postgres import (
     AuthSecondaryAdapterPostgres,
 )
-from naas_abi.apps.nexus.apps.api.app.services.oidc import runtime
+from naas_abi.apps.nexus.apps.api.app.services.oidc import runtime, sign_in_log
 from naas_abi.apps.nexus.apps.api.app.services.oidc.service import (
     OidcLoginError,
     csrf_matches,
@@ -178,16 +177,15 @@ async def callback(
             user_agent=request.headers.get("user-agent"),
         )
     except OidcLoginError as exc:
-        await log_login(
-            None,
-            success=False,
-            request=request,
-            details={"method": "oidc", "reason": exc.code},
-        )
+        if not exc.recorded:
+            # A refusal of Nexus's own; the identity service records the rest (#1941).
+            sign_in_log.record(
+                sign_in_log.sign_in_refused(exc.provider, exc.code, user_id=exc.user_id)
+            )
         response = RedirectResponse(_frontend("/auth/login", sso_error=exc.code), status_code=302)
         _drop_binding(response)
         return response
-    await log_login(signed_in.user_id, success=True, request=request, details={"method": "oidc"})
+    # Recorded by the identity service's code exchange (identity:SignIn), not here.
     response = RedirectResponse(
         _frontend("/auth/callback", next=signed_in.next_path), status_code=302
     )
@@ -318,7 +316,10 @@ async def logout(request: Request, db: AsyncSession = Depends(get_db)) -> JSONRe
     )
     if ended is not None:
         await _end_remote_app_grants(ended.user_id)
-        await log_logout(ended.user_id, request)
+        # Best effort and off the request's path (#1941): the sign-out stands.
+        sign_in_log.record(
+            sign_in_log.signed_out(ended.provider, ended.principal_id or ended.user_id)
+        )
     return _signed_out(ended.end_session_url if ended is not None else None)
 
 

@@ -7,6 +7,7 @@ declared here.
 """
 
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.dsl import action, rtype
+from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.events import POLICY_CHANGE
 
 _DEPRECATED = "Deprecated: authorizes nothing (the in-memory ontology entity routes are removed)."
 
@@ -45,7 +46,7 @@ ACTIONS = (
     # Enabling an ontology file in a workspace, decided on the file named in the
     # workspace's organization (``services/ontology/ontology_access.py``): granted
     # at an organization or at the platform, never by the workspace's own admins.
-    action("AssignOntology", "admin", "ontology", feature="ontology"),
+    action("AssignOntology", "admin", "ontology", feature="ontology", events=POLICY_CHANGE),
     action("ExportOntology", "read", "ontology", feature="ontology"),
     action("ImportOntology", "write", "ontology", feature="ontology"),
     # Deprecated (catalog 27): their routes kept entities in the API's memory, shared
@@ -85,5 +86,5 @@ ACTIONS = (
     # administrators' (changing a deployment item or sharing with every workspace
     # is further narrowed to a platform administrator by ``permissions/service``).
     action("GetMapsAccess", "admin", "maps_access", feature="maps"),
-    action("UpdateMapsAccess", "admin", "maps_access", feature="maps"),
+    action("UpdateMapsAccess", "admin", "maps_access", feature="maps", events=POLICY_CHANGE),
 )

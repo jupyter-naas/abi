@@ -183,7 +183,7 @@ class ResourceType(_message.Message):
     def __init__(self, name: _Optional[str] = ..., id: _Optional[str] = ..., placement: _Optional[str] = ..., id_prefix: bool = ..., personal: bool = ..., description: _Optional[str] = ..., module_scope: bool = ..., policy_only: bool = ..., container: bool = ..., platform_companions: bool = ..., parents: _Optional[_Iterable[str]] = ..., no_membership_roles: bool = ...) -> None: ...
 
 class ActionSpec(_message.Message):
-    __slots__ = ("name", "level", "resource_types", "creates", "subjects", "description", "owner_only", "deletes")
+    __slots__ = ("name", "level", "resource_types", "creates", "subjects", "description", "owner_only", "deletes", "events")
     NAME_FIELD_NUMBER: _ClassVar[int]
     LEVEL_FIELD_NUMBER: _ClassVar[int]
     RESOURCE_TYPES_FIELD_NUMBER: _ClassVar[int]
@@ -192,6 +192,7 @@ class ActionSpec(_message.Message):
     DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
     OWNER_ONLY_FIELD_NUMBER: _ClassVar[int]
     DELETES_FIELD_NUMBER: _ClassVar[int]
+    EVENTS_FIELD_NUMBER: _ClassVar[int]
     name: str
     level: str
     resource_types: _containers.RepeatedScalarFieldContainer[str]
@@ -200,7 +201,8 @@ class ActionSpec(_message.Message):
     description: str
     owner_only: bool
     deletes: bool
-    def __init__(self, name: _Optional[str] = ..., level: _Optional[str] = ..., resource_types: _Optional[_Iterable[str]] = ..., creates: bool = ..., subjects: _Optional[_Iterable[str]] = ..., description: _Optional[str] = ..., owner_only: bool = ..., deletes: bool = ...) -> None: ...
+    events: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, name: _Optional[str] = ..., level: _Optional[str] = ..., resource_types: _Optional[_Iterable[str]] = ..., creates: bool = ..., subjects: _Optional[_Iterable[str]] = ..., description: _Optional[str] = ..., owner_only: bool = ..., deletes: bool = ..., events: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class PlatformAccess(_message.Message):
     __slots__ = ("resources", "viewer", "member", "self")
@@ -235,14 +237,16 @@ class ActionCatalog(_message.Message):
     def __init__(self, service: _Optional[str] = ..., version: _Optional[int] = ..., resource_types: _Optional[_Iterable[_Union[ResourceType, _Mapping]]] = ..., actions: _Optional[_Iterable[_Union[ActionSpec, _Mapping]]] = ..., module: _Optional[str] = ..., platform_access: _Optional[_Iterable[_Union[PlatformAccess, _Mapping]]] = ..., format: _Optional[int] = ..., publisher: _Optional[str] = ...) -> None: ...
 
 class Decision(_message.Message):
-    __slots__ = ("allowed", "visible", "reason")
+    __slots__ = ("allowed", "visible", "reason", "statement")
     ALLOWED_FIELD_NUMBER: _ClassVar[int]
     VISIBLE_FIELD_NUMBER: _ClassVar[int]
     REASON_FIELD_NUMBER: _ClassVar[int]
+    STATEMENT_FIELD_NUMBER: _ClassVar[int]
     allowed: bool
     visible: bool
     reason: str
-    def __init__(self, allowed: bool = ..., visible: bool = ..., reason: _Optional[str] = ...) -> None: ...
+    statement: DecidingStatement
+    def __init__(self, allowed: bool = ..., visible: bool = ..., reason: _Optional[str] = ..., statement: _Optional[_Union[DecidingStatement, _Mapping]] = ...) -> None: ...
 
 class BoundingStatement(_message.Message):
     __slots__ = ("policy_id", "statement_index", "sid")
@@ -569,6 +573,22 @@ class GetPrincipalRequest(_message.Message):
     def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., principal_id: _Optional[str] = ...) -> None: ...
 
 class GetPrincipalResponse(_message.Message):
+    __slots__ = ("error", "principal")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    PRINCIPAL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    principal: Principal
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., principal: _Optional[_Union[Principal, _Mapping]] = ...) -> None: ...
+
+class ResolveUserRequest(_message.Message):
+    __slots__ = ("context", "user_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    USER_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    user_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., user_id: _Optional[str] = ...) -> None: ...
+
+class ResolveUserResponse(_message.Message):
     __slots__ = ("error", "principal")
     ERROR_FIELD_NUMBER: _ClassVar[int]
     PRINCIPAL_FIELD_NUMBER: _ClassVar[int]

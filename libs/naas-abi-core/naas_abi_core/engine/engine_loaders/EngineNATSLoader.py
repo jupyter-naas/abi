@@ -217,7 +217,10 @@ class EngineNATSLoader:
         )
         # The engine's own login creates the streams and consumers modules use.
         control = BrokerControl(
-            services.iam, services.iam.verifier(), nats_config.nats_url
+            services.iam,
+            services.iam.verifier(),
+            nats_config.nats_url,
+            events=services.events if services.events_available() else None,
         )
         nats_runtime.run_coro(callout.start())
         nats_runtime.run_coro(warden.start())
@@ -258,6 +261,7 @@ class EngineNATSLoader:
                         iam=services.iam if services.iam_available() else None,
                         # The registry's seal: the key of the engine's login.
                         seal_key=engine_seal_key(nats_config.nats_url),
+                        events=services.events if services.events_available() else None,
                     )
                 )
             )

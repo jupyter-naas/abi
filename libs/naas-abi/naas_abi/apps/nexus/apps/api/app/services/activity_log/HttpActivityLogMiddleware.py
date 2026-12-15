@@ -30,6 +30,11 @@ the call's user. A request with no signed-in user is recorded as Nexus's own
 ``api`` account, with ``anonymous: true``, so failed sign-ins stay on the
 record. Batches are recorded as ``api``, which may record for every actor.
 
+The request's trace (#1864) is its correlation key: the attribute ``trace_id`` (and
+``span_id``, its server span) joins the row to the request's spans and to the
+``LogProcess`` events it caused, which carry the same ``trace_id``. The client's
+``x-request-id``, when it sends one, stays the event's ``correlation_id``.
+
 During a view (``services/view_as``) the call is the person's, but the request is the
 viewer's act: the event is recorded under the viewer, with the person and the workspace
 viewed as the attribute ``view_as``. Nothing is recorded as the person's activity.
@@ -58,6 +63,7 @@ from naas_abi_core.engine.call_context import (
     current_call_context,
     use_call_context,
 )
+from naas_abi_core.engine.correlation import current_trace
 from naas_abi_core.services.activity_log.ActivityLogPort import ActivityEvent
 from naas_abi_core.services.activity_log.ActivityLogService import (
     ActivityLogService,
@@ -195,6 +201,20 @@ def redact_recorded(
     if isinstance(query, dict):
         attrs["query_params"] = _redact_pairs(query.items())
     return attrs
+
+
+def _trace_attributes() -> dict[str, str]:
+    """The request's correlation key (#1864): ``trace_id``, the trace its spans
+    and the events it caused share (the call's, set by ``RequestIdentityMiddleware``,
+    else the server span's), and ``span_id``, the server span's. Read from context
+    variables: nothing is fetched."""
+    trace_id, span_id = current_trace()
+    attributes: dict[str, str] = {}
+    if trace_id is not None:
+        attributes["trace_id"] = trace_id
+    if span_id is not None:
+        attributes["span_id"] = span_id
+    return attributes
 
 
 # The account an anonymous request is recorded under: Nexus's own. It also
@@ -344,6 +364,7 @@ class HttpActivityLogMiddleware:
                         viewer = None
                     if exc is not None:
                         attrs["error"] = type(exc).__name__
+                    attrs.update(_trace_attributes())
                     # Queued, never sent here: the flusher records it with
                     # others, off the request path (ActivityLogBatcher).
                     batcher_of(scope["app"]).add(self._event(headers, attrs, viewer))

@@ -24,9 +24,14 @@ from naas_abi_core.services.source_control.names import (
     username_ok,
 )
 from naas_abi_core.services.source_control.ontologies.modules.SourceControlEventOntology import (
+    BranchChange,
+    CommentAdded,
+    FilesCommitted,
+    GitTokenMinted,
     ProposalMergeBlocked,
     ProposalMerged,
     ProposalOpened,
+    RepoChange,
     ReviewSubmitted,
 )
 from naas_abi_core.services.source_control.SourceControlPorts import (
@@ -152,6 +157,21 @@ class SourceControlService(ServiceBase):
         # The forge call is the source of truth; emit never raises.
         self.services.events.emit(event)
 
+    def __repo_changed(self, operation: str, repo_id: str, **fields: object) -> None:
+        self.__publish_event(
+            RepoChange(operation=operation, repo_id=repo_id, **fields)  # type: ignore[arg-type]
+        )
+
+    def __files_committed(
+        self, repo_id: str, branch: str, commit: Commit, file_count: int
+    ) -> None:
+        # The commit and how many paths, never their content.
+        self.__publish_event(
+            FilesCommitted(
+                repo_id=repo_id, branch=branch, sha=commit.sha, file_count=file_count
+            )
+        )
+
     @staticmethod
     def _principal() -> str:
         """Whom a personal operation concerns (``call_subject``); an anonymous
@@ -244,16 +264,21 @@ class SourceControlService(ServiceBase):
             # missing user is its to fill; a given one is checked here.
             if user_id:
                 _check_username(user_id)
-            return self._adapter.mint_git_token(user_id=user_id or "", label=label)
+            token = self._adapter.mint_git_token(user_id=user_id or "", label=label)
+            self.__publish_event(GitTokenMinted(username=user_id or None))
+            return token
         principal, username = self._own_forge_user()
         if username is None:
             raise ValidationError(
                 "The caller has no forge user yet: call ensure_user first"
             )
         self._drop_collaborations(username)
-        return self._adapter.mint_git_token(
+        token = self._adapter.mint_git_token(
             user_id=username, external_id=principal, label=label
         )
+        # Whose token, never the token.
+        self.__publish_event(GitTokenMinted(username=username))
+        return token
 
     def revoke_git_tokens(self, *, label: str | None = None) -> int:
         """Revoke the git tokens of the call's principal's forge user: those of
@@ -383,9 +408,11 @@ class SourceControlService(ServiceBase):
                     iam.put_placement("source_control", canonical)
                     iam.put_placement("source_control", f"{canonical}/*")
             self._repo("EnsureRepo", repo_id)
-            return self._adapter.ensure_repo(
+            repo = self._adapter.ensure_repo(
                 owner=owner, name=name, private=private, auto_init=auto_init
             )
+            self.__repo_changed("ensure_repo", repo_id)
+            return repo
         creation = self._guard.create(
             "EnsureRepo", "repo", repo_key(repo_id), not_found=_repo_missing(repo_id)
         )
@@ -393,6 +420,7 @@ class SourceControlService(ServiceBase):
             owner=owner, name=name, private=private, auto_init=auto_init
         )
         creation.record()
+        self.__repo_changed("ensure_repo", repo_id)
         return repo
 
     def create_repo(
@@ -413,6 +441,7 @@ class SourceControlService(ServiceBase):
             owner=owner, name=name, private=private, auto_init=auto_init
         )
         creation.record()
+        self.__repo_changed("create_repo", repo_id)
         return repo
 
     @staticmethod
@@ -456,6 +485,7 @@ class SourceControlService(ServiceBase):
         self._repo("DeleteRepo", repo_id)
         self._adapter.delete_repo(repo_id=repo_id)
         self._guard.forget("repo", repo_key(repo_id))
+        self.__repo_changed("delete_repo", repo_id)
 
     def add_collaborator(
         self, *, repo_id: str, username: str, permission: str = "write"
@@ -465,6 +495,9 @@ class SourceControlService(ServiceBase):
         self._repo("AddCollaborator", repo_id)
         self._adapter.add_collaborator(
             repo_id=repo_id, username=username, permission=permission
+        )
+        self.__repo_changed(
+            "add_collaborator", repo_id, collaborator=username, permission=permission
         )
 
     def list_contents(
@@ -497,7 +530,7 @@ class SourceControlService(ServiceBase):
         _check_path(path)
         _check_ref(branch, "branch")
         self._on_branch("UpsertFile", repo_id, branch)
-        return self._adapter.upsert_file(
+        commit = self._adapter.upsert_file(
             repo_id=repo_id,
             path=path,
             content=content,
@@ -506,6 +539,8 @@ class SourceControlService(ServiceBase):
             author_name=author_name,
             author_email=author_email,
         )
+        self.__files_committed(repo_id, branch, commit, 1)
+        return commit
 
     def upsert_files(
         self,
@@ -522,7 +557,7 @@ class SourceControlService(ServiceBase):
                 _check_path(item.path)
         _check_ref(branch, "branch")
         self._on_branch("UpsertFiles", repo_id, branch)
-        return self._adapter.upsert_files(
+        commit = self._adapter.upsert_files(
             repo_id=repo_id,
             files=files,
             message=message,
@@ -530,6 +565,10 @@ class SourceControlService(ServiceBase):
             author_name=author_name,
             author_email=author_email,
         )
+        self.__files_committed(
+            repo_id, branch, commit, sum(1 for item in files if item.path)
+        )
+        return commit
 
     def list_commits(
         self, *, repo_id: str, ref: str | None = None, limit: int = 20
@@ -559,14 +598,21 @@ class SourceControlService(ServiceBase):
             raise _invalid("branch", name)
         _check_ref(from_ref)
         self._on_branch("CreateBranch", repo_id, name)
-        return self._adapter.create_branch(
+        created = self._adapter.create_branch(
             repo_id=repo_id, name=name, from_ref=from_ref
         )
+        self.__publish_event(
+            BranchChange(operation="create_branch", repo_id=repo_id, branch=name)
+        )
+        return created
 
     def delete_branch(self, *, repo_id: str, name: str) -> None:
         _check_ref(name, "branch")
         self._on_branch("DeleteBranch", repo_id, name)
         self._adapter.delete_branch(repo_id=repo_id, name=name)
+        self.__publish_event(
+            BranchChange(operation="delete_branch", repo_id=repo_id, branch=name)
+        )
 
     def get_diff(self, *, repo_id: str, base: str, head: str) -> Diff:
         """Files changed between two commits, named by their ids."""
@@ -659,7 +705,7 @@ class SourceControlService(ServiceBase):
         if path is not None:
             _check_path(path)
         self._on_proposal("AddComment", repo_id, number)
-        return self._adapter.add_comment(
+        comment = self._adapter.add_comment(
             repo_id=repo_id,
             number=number,
             body=body,
@@ -667,6 +713,11 @@ class SourceControlService(ServiceBase):
             line=line,
             actor=self._forge_actor(),
         )
+        # Which comment, never its body.
+        self.__publish_event(
+            CommentAdded(repo_id=repo_id, number=number, comment_id=comment.id)
+        )
+        return comment
 
     def submit_review(
         self, *, repo_id: str, number: int, event: str, body: str = ""
@@ -711,6 +762,12 @@ class SourceControlService(ServiceBase):
             branch=branch,
             required_approvals=required_approvals,
             required_checks=required_checks,
+        )
+        self.__repo_changed(
+            "set_branch_protection",
+            repo_id,
+            branch=branch,
+            required_approvals=required_approvals,
         )
 
     def merge(self, *, repo_id: str, number: int, method: str = "merge") -> MergeResult:

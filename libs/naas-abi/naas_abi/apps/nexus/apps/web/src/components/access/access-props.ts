@@ -25,5 +25,5 @@ export type AccessViewProps = {
 };
 
 /** A section of what only the platform administers (service accounts, approvals, the
- *  simulator, the audit): it needs no scope. */
+ *  simulator): it needs no scope. */
 export type PlatformViewProps = Pick<AccessViewProps, 'api' | 'can' | 'nonce'>;

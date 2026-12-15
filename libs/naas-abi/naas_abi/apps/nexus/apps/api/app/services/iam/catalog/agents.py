@@ -1,6 +1,7 @@
 """Agents and skills of a workspace."""
 
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.dsl import action, rtype
+from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.events import identity
 
 TYPES = (rtype("agent"), rtype("skill"))
 
@@ -13,9 +14,27 @@ ACTIONS = (
     # there is no on/off switch: who uses an agent is IAM's alone. A workspace
     # agent's prompt is the system prompt of everyone who chats with it, admins
     # included, so writing one is the admins' (audit #904, C1; catalog 26).
-    action("CreateAgent", "admin", "agent", feature="agents"),
-    action("UpdateAgent", "admin", "agent", feature="agents"),
-    action("DeleteAgent", "admin", "agent", feature="agents"),
+    action(
+        "CreateAgent",
+        "admin",
+        "agent",
+        feature="agents",
+        events=identity("ConfigureWorkspaceAgent"),
+    ),
+    action(
+        "UpdateAgent",
+        "admin",
+        "agent",
+        feature="agents",
+        events=identity("ConfigureWorkspaceAgent"),
+    ),
+    action(
+        "DeleteAgent",
+        "admin",
+        "agent",
+        feature="agents",
+        events=identity("ConfigureWorkspaceAgent"),
+    ),
     # Reconciles the roster with the modules' agents. Every client sends it once
     # per session, so it stays with the members who may write; for a viewer the
     # route answers with the listing alone.

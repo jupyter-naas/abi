@@ -179,6 +179,9 @@ message ActionSpec {
   bool owner_only = 7;
   // Deleting a container of its type.
   bool deletes = 8;
+  // The event types (LogProcess class IRIs) a run of the action records, the
+  // reverse of abi:realizesAction (docs/adr/20261209_activity_permissions_bridge.md).
+  repeated string events = 9;
 }
 
 // Platform-level resources of a first-party catalog that the roles' platform
@@ -213,6 +216,9 @@ message Decision {
   bool allowed = 1;
   bool visible = 2;
   string reason = 3;
+  // The statement that decided (an Allow, or the Deny that refused), when
+  // one did: what the action log records as the policy matched (#1865).
+  optional DecidingStatement statement = 4;
 }
 
 // The statement of a parent that allowed what a sub-policy's Allow did.
@@ -438,6 +444,18 @@ message GetPrincipalRequest {
   string principal_id = 2;
 }
 message GetPrincipalResponse {
+  abi.common.v1.CallError error = 1;
+  Principal principal = 2;
+}
+
+// The stored user a call names by `user_id`: its principal id, or for a user of the
+// old Nexus login not yet linked, the Nexus id. NOT_FOUND when there is none, or when
+// the caller may not read it (iam:GetPrincipal), the same answer.
+message ResolveUserRequest {
+  abi.common.v1.CallContext context = 1;
+  string user_id = 2;
+}
+message ResolveUserResponse {
   abi.common.v1.CallError error = 1;
   Principal principal = 2;
 }

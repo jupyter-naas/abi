@@ -2,6 +2,32 @@
 
 <!-- version list -->
 
+## v0.13.1 (2026-12-15)
+
+### Bug Fixes
+
+- **iam**: Resolve_user over NATS, so the importers run beside a serving engine
+  ([#2011](https://github.com/jupyter-naas/abi/pull/2011),
+  [`5988a5d`](https://github.com/jupyter-naas/abi/commit/5988a5de91a6a3563652eb9990fb5704c59c2afb))
+
+
+## v0.13.0 (2026-12-15)
+
+### Features
+
+- **core**: Event log append_many, and IAM's action event types
+  ([#1865](https://github.com/jupyter-naas/abi/pull/1865),
+  [`133d097`](https://github.com/jupyter-naas/abi/commit/133d0971abb8190ae193ec14cc0a11470d563dfb))
+
+- **core**: Every IAM action an ontology process type, linked to its event types
+  ([#1863](https://github.com/jupyter-naas/abi/pull/1863),
+  [`595963d`](https://github.com/jupyter-naas/abi/commit/595963d46ff905ab5058862c5a278f5f44e9b99d))
+
+- **iam**: Log actions at enforcement, load core ontologies at start
+  ([#1865](https://github.com/jupyter-naas/abi/pull/1865),
+  [`31cebaa`](https://github.com/jupyter-naas/abi/commit/31cebaa3f9032aa8fb37fe5c03f87c5324c87e44))
+
+
 ## v0.12.0 (2026-12-14)
 
 ### Features

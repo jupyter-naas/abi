@@ -12,7 +12,7 @@ os:ObjectStorageEventOntology a owl:Ontology ;
   dc:title "Object Storage Event Ontology"@en ;
   dc:description "Events emitted by the ObjectStorageService when objects are written to or removed from the store."@en ;
   dc:license <https://creativecommons.org/licenses/by/4.0/> ;
-  owl:imports <http://ontology.naas.ai/abi/EventService> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
   abi:pythonPackage    "naas_abi_core.services.object_storage" ;
   abi:ontologyResource "ontologies/modules/ObjectStorageEventOntology.ttl" ;
   abi:pythonResource   "ontologies/modules/ObjectStorageEventOntology.py" ;
@@ -22,12 +22,16 @@ os:ObjectStorageEventOntology a owl:Ontology ;
 os:ObjectPut a owl:Class ;
     rdfs:label "ObjectPut"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/object_storage/PutObject>,
+        <http://ontology.naas.ai/abi/action/object_storage/PutObjectStream> ;
     skos:definition "An event recorded when an object is successfully written to the object store."@en .
 
 # ObjectDeleted: published after ObjectStorageService.delete_object() succeeds.
 os:ObjectDeleted a owl:Class ;
     rdfs:label "ObjectDeleted"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/object_storage/DeleteObject> ;
     skos:definition "An event recorded when an object is successfully removed from the object store."@en .
 
 # Shared properties — both event types describe an object identified by a

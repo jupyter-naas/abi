@@ -30,7 +30,7 @@ to agree on a header name.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 
 from google.protobuf import struct_pb2
@@ -51,9 +51,11 @@ from naas_abi_core.services.event.adapters.event_stream_codec import (
 from naas_abi_core.services.event.EventFilter import FilterError
 from naas_abi_core.services.event.EventPort import (
     EventNotFoundError,
+    EventQueryTimeoutError,
     EventTypeSummary,
     IEventAdapter,
     InvalidEventError,
+    NewEvent,
     StoredEvent,
 )
 from naas_abi_core.services.iam.guard import raise_authorization_error
@@ -126,6 +128,8 @@ def _raise_for_error(error: common_pb2.CallError) -> None:
         raise InvalidEventError(error.message)
     if error.code == "INVALID_FILTER":
         raise FilterError(error.message)
+    if error.code == "QUERY_TIMEOUT":
+        raise EventQueryTimeoutError(error.message)
     raise RuntimeError(f"event NATS RPC failed ({error.code}): {error.message}")
 
 
@@ -171,6 +175,28 @@ class EventSecondaryAdapterNATSClient(NatsRPCClient, IEventAdapter):
         if response.HasField("error"):
             _raise_for_error(response.error)
         return pb_to_event(response.event)
+
+    def append_many(self, events: Sequence[NewEvent]) -> list[StoredEvent]:
+        if not events:
+            return []
+        request = event_pb2.AppendManyRequest(
+            context=self._context(),
+            events=[
+                event_pb2.NewEvent(
+                    event_id=event.event_id,
+                    event_type=event.event_type,
+                    timestamp=event.timestamp,
+                    payload=event.payload,
+                )
+                for event in events
+            ],
+        )
+        response = self._call(
+            f"{SUBJECT_PREFIX}.append_many", request, event_pb2.AppendManyResponse
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+        return [pb_to_event(event) for event in response.events.events]
 
     def query(
         self,

@@ -167,3 +167,30 @@ def test_a_workspace_iam_does_not_know_is_a_container_nobody_registered(
     gone = client.get("/api/workspaces/ws-gone/members", headers=headers).json()
     assert gone["workspace"] == UNRESOLVED
     assert client.get("/api/files", headers=headers).json()["workspace"] is None
+
+
+def test_each_request_carries_its_trace_id(monkeypatch) -> None:
+    """#1864: the request's trace id is on its call, so its events, its activity
+    log row and its NATS calls share it: the incoming ``traceparent``'s (with no
+    server span here), else a new one per request."""
+    from naas_abi_core.engine.correlation import is_trace_id
+
+    _credentials(monkeypatch, {})
+    app = FastAPI()
+    app.add_middleware(RequestIdentityMiddleware)
+
+    @app.get("/api/trace")
+    async def trace() -> dict:
+        return {"trace_id": current_call_context().trace_id}
+
+    client = TestClient(app)
+    trace_id = "4bf92f3577b34da6a3ce929d0e0e4736"
+    parent = f"00-{trace_id}-00f067aa0ba902b7-01"
+
+    assert client.get("/api/trace", headers={"traceparent": parent}).json() == {
+        "trace_id": trace_id
+    }
+    first = client.get("/api/trace").json()["trace_id"]
+    second = client.get("/api/trace").json()["trace_id"]
+    assert is_trace_id(first) and is_trace_id(second) and first != second
+    assert current_call_context().trace_id is None

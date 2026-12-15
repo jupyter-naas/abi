@@ -1,5 +1,6 @@
 import type { DecidingStatement, Simulation } from '@/lib/iam-admin/types';
 import { scopeLabel } from '../attachments/attachments-model';
+import { platformAccessPath } from '../access-paths';
 
 /** IAM's reason for a decision, in a sentence. */
 export function reasonText(reason: string): string {
@@ -57,4 +58,27 @@ export function statementFacts(statement: DecidingStatement): Fact[] {
   if (statement.scope) facts.push({ label: 'Attached at', value: scopeLabel(statement.scope) });
   if (statement.via_group) facts.push({ label: 'Through group', value: statement.via_group });
   return facts;
+}
+
+/** What a link opens the Simulator with (`?principal=&action=&resource=`, #1869): the
+ *  question to ask IAM again, as Activity's "Authorized by" names it. */
+export type SimulatorPrefill = { principal: string; action: string; resource: string };
+
+const PREFILL_KEYS = ['principal', 'action', 'resource'] as const;
+
+/** The question a Simulator address asks (each part '' when absent). */
+export function simulatorPrefill(params: URLSearchParams): SimulatorPrefill {
+  const [principal, action, resource] = PREFILL_KEYS.map((key) => (params.get(key) ?? '').trim());
+  return { principal, action, resource };
+}
+
+/** Settings › Platform › Access › Simulator, its form filled with what is known. */
+export function simulatorHref(prefill: Partial<SimulatorPrefill>): string {
+  const params = new URLSearchParams();
+  for (const key of PREFILL_KEYS) {
+    const value = prefill[key]?.trim();
+    if (value) params.set(key, value);
+  }
+  const query = params.toString();
+  return `${platformAccessPath('simulator')}${query ? `?${query}` : ''}`;
 }

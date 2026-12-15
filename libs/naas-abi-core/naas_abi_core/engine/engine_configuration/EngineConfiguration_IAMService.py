@@ -15,6 +15,15 @@ services:
     tokens:
       access_ttl_seconds: 600      # capped at 600
       key_rotation_days: 30        # signing key rotation
+    action_log:                    # what enforcement records in the event log (#1865)
+      enabled: true
+      levels: [write, admin]       # allowed actions recorded once they ran
+      denials: true                # every refusal, reads included
+      read_sample_rate: 0.0        # share of allowed list/read actions recorded too
+      skip_service_accounts: [engine]  # their allowed actions are not recorded
+      max_batch: 200               # events per batch sent to the event log
+      interval_seconds: 2.0        # else a batch at least this often
+      max_queue: 10000             # past it, the oldest record is dropped
 ```
 
 The signing keys' private halves and the engine's own service key live in
@@ -29,6 +38,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Literal, Self
 
+from naas_abi_core.services.iam.action_log import ActionLogPolicy
 from naas_abi_core.services.iam.IAMPorts import IAMSecrets, IAMStore
 from naas_abi_core.services.iam.IAMService import IAMService
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -170,6 +180,40 @@ class IAMTokensConfiguration(BaseModel):
     key_rotation_days: int = Field(default=30, ge=1)
 
 
+ActionLevel = Literal["list", "read", "write", "admin"]
+DEFAULT_LEVELS: tuple[ActionLevel, ...] = ("write", "admin")
+
+
+class IAMActionLogConfiguration(BaseModel):
+    """IAM's action log (``services/iam/action_log.py``, ADR
+    ``20261209_activity_permissions_bridge``): ``abi:ActionPerformed`` for the
+    allowed actions of ``levels`` once they ran, ``abi:ActionDenied`` for every
+    refusal, sent to the event log in batches."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    levels: list[ActionLevel] = Field(default_factory=lambda: list(DEFAULT_LEVELS))
+    denials: bool = True
+    read_sample_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    skip_service_accounts: list[str] = Field(default_factory=lambda: ["engine"])
+    max_batch: int = Field(default=200, ge=1, le=10_000)
+    interval_seconds: float = Field(default=2.0, gt=0, le=60)
+    max_queue: int = Field(default=10_000, ge=1)
+
+    def policy(self) -> ActionLogPolicy:
+        return ActionLogPolicy(
+            enabled=self.enabled,
+            levels=frozenset(self.levels),
+            denials=self.denials,
+            read_sample_rate=self.read_sample_rate,
+            skip_service_accounts=frozenset(self.skip_service_accounts),
+            max_batch=self.max_batch,
+            interval_seconds=self.interval_seconds,
+            max_queue=self.max_queue,
+        )
+
+
 class IAMServiceConfiguration(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -179,6 +223,9 @@ class IAMServiceConfiguration(BaseModel):
     tokens: IAMTokensConfiguration = Field(default_factory=IAMTokensConfiguration)
     # Effective policies are cached at most this long (60 seconds).
     cache_ttl_seconds: float = Field(default=60.0, gt=0, le=60)
+    action_log: IAMActionLogConfiguration = Field(
+        default_factory=IAMActionLogConfiguration
+    )
 
     def load(self, secrets: IAMSecrets | None = None) -> IAMService:
         """The service, bootstrapped, with every kernel catalog registered: the

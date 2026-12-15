@@ -157,12 +157,19 @@ describe('old System links', () => {
     );
     expect(platformSettingsRedirect('/settings/roles', '?section=people')).toBe('/settings/users');
     expect(platformSettingsRedirect('/settings/roles', '?section=people&person=usr_1')).toBe('/settings/users/usr_1');
-    expect(platformSettingsRedirect('/settings/roles', '?section=audit')).toBe('/settings/access/audit');
+    expect(platformSettingsRedirect('/settings/roles', '?section=audit')).toBe('/settings/activity?view=events&scope=admin');
     expect(platformSettingsRedirect('/organizations/org-1/settings/roles', '?section=groups')).toBe(
       '/organizations/org-1/settings/groups'
     );
     expect(platformSettingsRedirect('/workspace/ws-1/settings/permissions', '?section=people')).toBe(
       '/workspace/ws-1/settings/users'
+    );
+  });
+
+  it("send Access › Audit, removed, to Activity's Administration filter, its filters and change kept (#1862)", () => {
+    expect(platformSettingsRedirect('/settings/access/audit')).toBe('/settings/activity?view=events&scope=admin');
+    expect(platformSettingsRedirect('/settings/access/audit/', '?actor=usr_1&event=e1')).toBe(
+      '/settings/activity?view=events&scope=admin&actor=usr_1&event=e1'
     );
   });
 

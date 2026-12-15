@@ -24,6 +24,98 @@
 
 <!-- version list -->
 
+## v6.15.1 (2026-12-15)
+
+### Bug Fixes
+
+- **iam**: Resolve_user over NATS, so the importers run beside a serving engine
+  ([#2011](https://github.com/jupyter-naas/abi/pull/2011),
+  [`5988a5d`](https://github.com/jupyter-naas/abi/commit/5988a5de91a6a3563652eb9990fb5704c59c2afb))
+
+
+## v6.15.0 (2026-12-15)
+
+### Bug Fixes
+
+- **identity**: Identity:SignIn records real sign-ins only
+  ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`e013e05`](https://github.com/jupyter-naas/abi/commit/e013e05b564d184ac0ebd5086de4d13a36ebc52a))
+
+### Documentation
+
+- Administration changes in the event log, S4 of the activity permissions bridge
+  ([#1866](https://github.com/jupyter-naas/abi/pull/1866),
+  [`4a590a3`](https://github.com/jupyter-naas/abi/commit/4a590a3eb4c43b9ee165178170a4e99c29e8e170))
+
+### Features
+
+- **core**: Abi:AdminChange types the other changes copied from an earlier release
+  ([#1866](https://github.com/jupyter-naas/abi/pull/1866),
+  [`765e89b`](https://github.com/jupyter-naas/abi/commit/765e89b0cc14c30c61585fdb1c2491b6bcfe1c5a))
+
+- **core**: Event log append_many, and IAM's action event types
+  ([#1865](https://github.com/jupyter-naas/abi/pull/1865),
+  [`133d097`](https://github.com/jupyter-naas/abi/commit/133d0971abb8190ae193ec14cc0a11470d563dfb))
+
+- **core**: Every IAM action an ontology process type, linked to its event types
+  ([#1863](https://github.com/jupyter-naas/abi/pull/1863),
+  [`595963d`](https://github.com/jupyter-naas/abi/commit/595963d46ff905ab5058862c5a278f5f44e9b99d))
+
+- **core**: IAM's administration changes as event types realizing their actions
+  ([#1866](https://github.com/jupyter-naas/abi/pull/1866),
+  [`3b2cbf2`](https://github.com/jupyter-naas/abi/commit/3b2cbf2f32d5a19613897d072daa1994ce18b149))
+
+- **core**: Trace_id and actor_id on every LogProcess, one correlation key
+  ([#1864](https://github.com/jupyter-naas/abi/pull/1864),
+  [`13405ea`](https://github.com/jupyter-naas/abi/commit/13405ea01cb1566918c7ddeb316945d25e468465))
+
+- **dataset**: Domain events for dataset writes and maintenance
+  ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`4483122`](https://github.com/jupyter-naas/abi/commit/4483122838b7195cdf6169013259eca651ec3809))
+
+- **discovery**: Domain events for registrations, job runs and module runs
+  ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`95130f4`](https://github.com/jupyter-naas/abi/commit/95130f48baa66fcbd4a7ae96e7d94c15c231bec9))
+
+- **document**: Domain events for collections and documents, mirroring vector_store
+  ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`6b1da18`](https://github.com/jupyter-naas/abi/commit/6b1da18850e554a41103ca7ffebfecf6ad0806c0))
+
+- **iam**: Coverage gate between Permissions and Activity, with one exemption registry
+  ([#1867](https://github.com/jupyter-naas/abi/pull/1867),
+  [`f9b62d9`](https://github.com/jupyter-naas/abi/commit/f9b62d96f63ae52b7ff70e29662f5ed5f47c2b03))
+
+- **iam**: IAM records the users it creates or links, token revocations and submitted manifests
+  ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`8fa6157`](https://github.com/jupyter-naas/abi/commit/8fa6157897c5bf44112206ffb48785ff869416da))
+
+- **iam**: Log actions at enforcement, load core ontologies at start
+  ([#1865](https://github.com/jupyter-naas/abi/pull/1865),
+  [`31cebaa`](https://github.com/jupyter-naas/abi/commit/31cebaa3f9032aa8fb37fe5c03f87c5324c87e44))
+
+- **identity**: Identity:SignOut, named by identity:SignIn; EventService.stamp for batched events
+  ([#1941](https://github.com/jupyter-naas/abi/pull/1941),
+  [`a59cbcd`](https://github.com/jupyter-naas/abi/commit/a59cbcde3b70917726e7bc986385b46f7d1f28d6))
+
+- **identity**: One identity:SignIn event per sign-in
+  ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`1275514`](https://github.com/jupyter-naas/abi/commit/12755141f5b44d16239120f536a224d52fa536ac))
+
+- **source_control,email**: Domain events for repositories, branches, commits, comments, git tokens
+  and deleted emails ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`b34826d`](https://github.com/jupyter-naas/abi/commit/b34826de630d59c65286d3d262ad8fe4bf14213f))
+
+- **triple_store**: A RemoveSchema action guards remove_schema, and SchemaRemoved realizes it
+  ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`33a48a4`](https://github.com/jupyter-naas/abi/commit/33a48a4c95f21a2043c67fca8377ab76ff33ea31))
+
+### Testing
+
+- **discovery**: The integration test's modules send no ontologies
+  ([#1868](https://github.com/jupyter-naas/abi/pull/1868),
+  [`f1255fc`](https://github.com/jupyter-naas/abi/commit/f1255fc7db27b29fa9f92904ea27f5819d004c8b))
+
+
 ## v6.14.1 (2026-12-14)
 
 ### Bug Fixes

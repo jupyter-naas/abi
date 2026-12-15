@@ -1,0 +1,74 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+
+# The nexus actions whose run records an event type of the engine: the call the
+# action authorizes goes through a kernel service (object storage, the vector
+# store) or IAM's audited changes, which publish their own event. Each event type
+# stays the engine's (defined in its service's event ontology, linked there to its
+# own service's actions); Nexus adds here that it also records these nexus
+# actions, and the actions name it back in ActionSpec.events.
+# S4's rule (an event type realizes only its own service's actions) is relaxed
+# for these. Decision: docs/adr/20261209_activity_permissions_bridge.md, S6 (#1868).
+
+abi:NexusActionEventOntology a owl:Ontology ;
+  dc:title "Nexus Action Event Ontology"@en ;
+  dc:description "The engine's event types that record nexus actions: files written and deleted through object storage, vector collections through the vector store, access edits and memberships through IAM's audited changes."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage    "naas_abi.apps.nexus.apps.api.app.services.iam" ;
+  abi:ontologyResource "ontologies/modules/NexusActionEventOntology.ttl" ;
+  dc11:date "2026-12-09"^^xsd:date .
+
+# Files (Files, My Drive, organization, platform and system drives; Platform ›
+# storage): every write is ObjectStorageService.put_object(_stream), every delete
+# its delete_object.
+<http://ontology.naas.ai/abi/object_storage/ObjectPut> abi:realizesAction
+    <http://ontology.naas.ai/abi/action/nexus/PutFile>,
+    <http://ontology.naas.ai/abi/action/nexus/PutMyFile>,
+    <http://ontology.naas.ai/abi/action/nexus/PutObjectStoreFile>,
+    <http://ontology.naas.ai/abi/action/nexus/PutOrgFile>,
+    <http://ontology.naas.ai/abi/action/nexus/PutPlatformFile>,
+    <http://ontology.naas.ai/abi/action/nexus/PutUserStorage>,
+    <http://ontology.naas.ai/abi/action/nexus/WriteRootStorage> .
+
+<http://ontology.naas.ai/abi/object_storage/ObjectDeleted> abi:realizesAction
+    <http://ontology.naas.ai/abi/action/nexus/DeleteFile>,
+    <http://ontology.naas.ai/abi/action/nexus/DeleteMyFile>,
+    <http://ontology.naas.ai/abi/action/nexus/DeleteObjectStoreFile>,
+    <http://ontology.naas.ai/abi/action/nexus/DeleteOrgFile>,
+    <http://ontology.naas.ai/abi/action/nexus/DeletePlatformFile> .
+
+# Vector collections (Workspace › Vectors): VectorStoreService.ensure_collection,
+# delete_collection and delete_vectors.
+<http://ontology.naas.ai/abi/vector_store/CollectionEnsured> abi:realizesAction
+    <http://ontology.naas.ai/abi/action/nexus/CreateVectorCollection> .
+
+<http://ontology.naas.ai/abi/vector_store/CollectionDeleted> abi:realizesAction
+    <http://ontology.naas.ai/abi/action/nexus/DeleteVectorCollection> .
+
+<http://ontology.naas.ai/abi/vector_store/DocumentsDeleted> abi:realizesAction
+    <http://ontology.naas.ai/abi/action/nexus/DeleteCollectionVectors> .
+
+# Access edits: what a workspace may use is a section of its access policy,
+# written as the caller through the feature access service's audited change
+# (workspace-offer.ontologies, .graphs, .maps).
+<http://ontology.naas.ai/abi/iam/PolicyChange> abi:realizesAction
+    <http://ontology.naas.ai/abi/action/nexus/AssignOntology>,
+    <http://ontology.naas.ai/abi/action/nexus/UpdateMapsAccess>,
+    <http://ontology.naas.ai/abi/action/nexus/UpdateResourceAccess> .
+
+# Memberships: a person joins or leaves an organization's or a workspace's groups,
+# or changes level, through the memberships (services/iam/memberships.py), which
+# record each join and leave made for someone.
+<http://ontology.naas.ai/abi/iam/GroupMembershipChange> abi:realizesAction
+    <http://ontology.naas.ai/abi/action/nexus/InviteOrganizationMember>,
+    <http://ontology.naas.ai/abi/action/nexus/InviteWorkspaceMember>,
+    <http://ontology.naas.ai/abi/action/nexus/RemoveOrganizationMember>,
+    <http://ontology.naas.ai/abi/action/nexus/RemoveWorkspaceMember>,
+    <http://ontology.naas.ai/abi/action/nexus/UpdateOrganizationMember>,
+    <http://ontology.naas.ai/abi/action/nexus/UpdateWorkspaceMember> .

@@ -9,10 +9,11 @@ import { suggestActions, suggestResources } from '../policies/policy-editor-mode
 import { SuggestInput } from '../policies/suggest-input';
 import '../policies/policies.css';
 import './simulator.css';
-import { headline, reasonText, statementFacts } from './simulator-model';
+import { headline, reasonText, simulatorPrefill, statementFacts } from './simulator-model';
 
 /** "Can X do Y on Z?": asks IAM to explain the decision for a principal and shows the
- *  statement that decided it. */
+ *  statement that decided it. An address may fill the form (`?principal=&action=&resource=`,
+ *  Activity's "Authorized by", #1869): the question is asked when the person submits it. */
 export function SimulatorView({ api }: PlatformViewProps) {
   const [principals, setPrincipals] = useState<PrincipalView[]>([]);
   const [catalogs, setCatalogs] = useState<CatalogsView | null>(null);
@@ -23,6 +24,14 @@ export function SimulatorView({ api }: PlatformViewProps) {
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const listId = useId();
+
+  // The address's question, read once in the browser (the server renders an empty form).
+  useEffect(() => {
+    const asked = simulatorPrefill(new URLSearchParams(window.location.search));
+    if (asked.principal) setPrincipalId(asked.principal);
+    if (asked.action) setAction(asked.action);
+    if (asked.resource) setResource(asked.resource);
+  }, []);
 
   useEffect(() => {
     api

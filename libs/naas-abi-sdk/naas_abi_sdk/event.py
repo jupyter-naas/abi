@@ -13,6 +13,11 @@ class EventClient:
             "abi.svc.event.v1.append", request, pb.AppendResponse
         )
 
+    async def append_many(self, request: pb.AppendManyRequest) -> pb.AppendManyResponse:
+        return await self._transport.call(
+            "abi.svc.event.v1.append_many", request, pb.AppendManyResponse
+        )
+
     async def query(self, request: pb.QueryRequest) -> pb.QueryResponse:
         return await self._transport.call(
             "abi.svc.event.v1.query", request, pb.QueryResponse

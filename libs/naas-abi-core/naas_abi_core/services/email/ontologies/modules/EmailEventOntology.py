@@ -364,6 +364,31 @@ class EmailError(LogProcess, RDFEntity):
     creator: Annotated[Any, Field(description="An entity responsible for making the resource.")] | None = None
 
 
+class EmailDeleted(LogProcess, RDFEntity):
+    """
+    EmailDeleted
+    """
+
+    _class_uri: ClassVar[str] = "http://ontology.naas.ai/abi/email/EmailDeleted"
+    _name: ClassVar[str] = "EmailDeleted"
+    _property_uris: ClassVar[dict] = {
+        "created": "http://purl.org/dc/terms/created",
+        "created_at": "http://ontology.naas.ai/abi/createdAt",
+        "creator": "http://purl.org/dc/terms/creator",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+        "message_id": "http://ontology.naas.ai/abi/email/messageId",
+    }
+    _object_properties: ClassVar[set[str]] = set()
+
+    # Data properties
+    message_id: Annotated[str, Field(description="Identifier of the kept copy of a sent message.")] | None = None
+    created_at: Annotated[datetime.datetime, Field(description="ISO 8601 timestamp at which the event occurred. Populated by EventService.publish() if not set by the caller.")] | None = None
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: Annotated[datetime.datetime, Field(description="Date of creation of the resource.")] | None = None
+    creator: Annotated[Any, Field(description="An entity responsible for making the resource.")] | None = None
+
+
 # Rebuild models to resolve forward references
 EmailSent.model_rebuild()
 EmailError.model_rebuild()
+EmailDeleted.model_rebuild()
