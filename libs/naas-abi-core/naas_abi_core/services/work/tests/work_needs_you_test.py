@@ -16,6 +16,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.services.agent_session import (
+    AgentSessionPorts as agent_session_ports,
+)
 from naas_abi_core.services.agent_session.AgentSessionPorts import Answer, EventKind
 from naas_abi_core.services.iam.tests.iam_harness import statement
 from naas_abi_core.services.notification.NotificationPorts import (
@@ -127,6 +130,26 @@ def _escalate(world: World, session: str, task_id: int) -> None:
     assert escalated["waits"] == 1
 
 
+def _taken(world: World, session: str, requests: tuple[str, ...]) -> None:
+    """What the agent sessions recorded with the session's open requests, as each opened: the work service's
+    answer (`Session.taken_requests`)."""
+    wait_for(
+        lambda: world.agent.store.get_session(session).taken_requests == requests,
+        what=f"the requests taken: {requests}",
+    )
+
+
+def _no_work_item(world: World) -> None:
+    """A sync of the organisation's items, settled: no wait of it is the work service's item."""
+
+    async def synced() -> list[Any]:
+        org = await world.host.organisation(ORG)
+        await org.needs_you.sync()
+        return [i for i in org.needs_you.items if i.ref.startswith("wait:")]
+
+    assert world.on_loop(synced) == []
+
+
 def _answer(world: World, session: str, request_id: str) -> None:
     with world.as_("mia"):
         world.agent.answer(session, request_id, Answer(option_id="allow"))
@@ -141,7 +164,7 @@ def test_a_wait_a_coordinator_escalates_is_one_item_that_the_answer_closes(world
     task, run, request_id = _run_asking(world, "mia", project)
     _held_by(world, key)
     # The agent sessions asked the work service as the request opened: the wait was the work service's.
-    wait_for(lambda: world.host._taken.get(run) is True, what="the wait taken")
+    _taken(world, run, (request_id,))
     coordinator = _live(world, key)
     assert _items(world, "mia") == []
 
@@ -166,6 +189,59 @@ def test_a_wait_a_coordinator_escalates_is_one_item_that_the_answer_closes(world
     # Mia had this one item, never the agent session's own.
     [had] = _items(world, "mia", "recent")
     assert had.key == item.key and not had.is_open
+
+
+def _escalated_with_the_agent_sessions_item(
+    world: World, project: Any
+) -> tuple[Any, str, str, Any]:
+    """Mia's run asks her while her coordinator of the project is on, and the work service did not take the request:
+    she has the agent sessions' item. Her coordinator holds the wait, then escalates it to her."""
+    mia = world.people["mia"].id
+    key = project_key(project.id, mia)
+    _switch(world, "mia", f"project:{project.id}")
+    task, run, request_id = _run_asking(world, "mia", project)
+    _taken(world, run, ())
+    [item] = wait_for(lambda: _items(world, "mia"), what="the agent sessions' item")
+    assert item.key == f"agent_session/{run}/{request_id}"
+    _held_by(world, key)
+    _escalate(world, _live(world, key), task.id)
+    return task, run, request_id, item
+
+
+def test_a_wait_the_work_service_did_not_take_is_never_a_second_item_after_a_restart(
+    world,
+):
+    """The hook said no (here: no work service bound when the request opened, as on an engine with no work lease): the
+    agent sessions' item is the one item, also once the coordinator escalated it and after a restart of the host."""
+    project = _project(world)
+    _asking(world.work)
+    world.agent.take_waits_with(None)
+    _, run, request_id, item = _escalated_with_the_agent_sessions_item(world, project)
+    _no_work_item(world)
+
+    world.host.stop()
+    world.host.start()
+    wait_for(lambda: world.host.serving, what="the work lease again")
+    _no_work_item(world)
+    assert [i.key for i in _items(world, "mia")] == [item.key]
+
+    _answer(world, run, request_id)
+    wait_for(lambda: not _items(world, "mia"), what="the item to close")
+    assert [i.key for i in _items(world, "mia", "recent")] == [item.key]
+
+
+def test_an_answer_past_the_time_is_recorded_as_not_taken(world, monkeypatch):
+    """The work service did not answer in time (its loop busy): the request is the agent sessions', and stays so
+    even though the coordinator holds its wait."""
+    monkeypatch.setattr(agent_session_ports, "TAKE_SECONDS", 0.0)
+    project = _project(world)
+    _asking(world.work)
+    _, run, request_id, item = _escalated_with_the_agent_sessions_item(world, project)
+
+    _no_work_item(world)
+    assert [i.key for i in _items(world, "mia")] == [item.key]
+    _answer(world, run, request_id)
+    wait_for(lambda: not _items(world, "mia"), what="the item to close")
 
 
 def test_up_the_chain_the_workspace_coordinator_holds_the_wait_until_the_timeout(world):

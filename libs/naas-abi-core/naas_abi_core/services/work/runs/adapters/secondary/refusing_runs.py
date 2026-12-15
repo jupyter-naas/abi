@@ -31,3 +31,6 @@ class RefusingRuns:
 
     async def state(self, session_id: str) -> SessionState | None:
         return None
+
+    async def taken(self, session_id: str) -> bool:
+        return False

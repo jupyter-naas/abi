@@ -71,7 +71,11 @@ def session_to_pb(session: Session) -> pb.AgentSession:
         state=session.state.value,
         title=session.title,
         open_requests=[
-            pb.RequestRef(request_id=request_id, kind=kind)
+            pb.RequestRef(
+                request_id=request_id,
+                kind=kind,
+                taken=request_id in session.taken_requests,
+            )
             for request_id, kind in session.open_requests
         ],
         last_seq=session.last_seq,
@@ -158,6 +162,7 @@ def pb_to_session(message: pb.AgentSession) -> Session:
         mode=_optional(message, "mode"),
         current_turn_id=_optional(message, "current_turn_id"),
         open_requests=tuple((r.request_id, r.kind) for r in message.open_requests),
+        taken_requests=tuple(r.request_id for r in message.open_requests if r.taken),
         last_seq=message.last_seq,
         runner=_optional(message, "runner"),
         version=message.version,

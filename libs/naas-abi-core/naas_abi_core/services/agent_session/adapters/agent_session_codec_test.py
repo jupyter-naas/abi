@@ -58,6 +58,24 @@ def test_a_session_round_trips():
     assert pb_to_session(session_to_pb(bare)) == bare
 
 
+def test_the_requests_another_service_took_round_trip_with_their_request():
+    session = Session(
+        id="s-1",
+        owner="usr_1",
+        workspace_id="ws-1",
+        profile_id="fake",
+        state=SessionState.WAITING,
+        created_at=T0,
+        updated_at=T0,
+        last_activity_at=T0,
+        open_requests=(("r-1", "permission"), ("r-2", "question")),
+        taken_requests=("r-2",),
+    )
+    message = session_to_pb(session)
+    assert [r.taken for r in message.open_requests] == [False, True]
+    assert pb_to_session(message) == session
+
+
 def test_a_taken_over_session_carries_its_lease_and_never_its_import_mark():
     lease = TerminalLease(holder="usr_1", since=T0, writer="tab-2", browser_at=T0)
     session = Session(

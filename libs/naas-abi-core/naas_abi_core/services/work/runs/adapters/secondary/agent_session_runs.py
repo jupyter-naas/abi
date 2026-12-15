@@ -207,6 +207,18 @@ class AgentSessionRuns:
             raise SessionUnavailable(str(failed)) from failed.__cause__
         return run_state(session.state)
 
+    async def taken(self, session_id: str) -> bool:
+        try:
+            session = await _as_account(lambda: self._sessions.get(session_id))
+        except SessionUnavailable:
+            raise
+        except SessionFailed as failed:
+            if isinstance(failed.__cause__, SessionNotFoundError):
+                return False
+            raise SessionUnavailable(str(failed)) from failed.__cause__
+        open_ids = set(session.open_request_ids)
+        return bool(open_ids) and open_ids <= set(session.taken_requests)
+
     def events(self, session_id: str, after_seq: int = 0) -> SessionEventStream:
         """The session's events after `after_seq`, stored then live, opened as the work service's account (a
         blocking stream: read it in a thread of its own). `SessionFailed` for a session it may not read or that is

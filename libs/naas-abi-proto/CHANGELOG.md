@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Next release: the waits another service takes
+
+- **agent_session**: `RequestRef.taken` (field 3): the work service took the
+  wait of that open request as it opened, and the session opened no "Needs you"
+  item for it. A new field only: no field number changes, and `contract_major`
+  stays 1.
+
 ## Next release: terminal takeover of an agent session
 
 - **agent_session**: `TakeOverRequest`/`Response`, `GiveBackRequest`/`Response`

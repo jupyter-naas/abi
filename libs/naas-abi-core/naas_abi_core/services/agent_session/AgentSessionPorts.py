@@ -8,11 +8,12 @@ no gap). This module imports no adapter and no ACP code.
 
 from __future__ import annotations
 
+import asyncio
 import builtins
 import hmac
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -244,6 +245,11 @@ class Session:
     current_turn_id: str | None = None
     # (request id, kind): the open permissions and questions of the turn
     open_requests: tuple[tuple[str, str], ...] = ()
+    # The open requests whose wait another service took to its owner's inbox
+    # as they opened (the work service's, ``WaitNotifier.taken``): no item of
+    # this service's is open for them. Stored with the request
+    # (``RequestRef.taken``): the one record of whose item the wait is.
+    taken_requests: tuple[str, ...] = ()
     last_seq: int = 0
     runner: str | None = None  # the engine instance that runs its agent
     version: int = 0  # the store's compare-and-set version (0: not stored)
@@ -1261,10 +1267,14 @@ class LivePublisher(ABC):
     ) -> Subscription: ...
 
 
-WaitTaker = Callable[[Session], bool]
+WaitTaker = Callable[[Session], Awaitable[bool]]
 """Whether another service takes a session's wait to its owner's inbox now (the
 work service, when a coordinator of the owner holds it): asked for a session
 under a ``work:project`` only, when one of its requests opens."""
+
+TAKE_SECONDS = 2.0
+"""How long the runner waits for a ``WaitTaker``'s answer (its loop is free
+meanwhile): past it, the request's wait is this service's item."""
 
 WORK_PROJECT_STEP = "/work:project/"
 
@@ -1278,23 +1288,26 @@ def under_work_project(container: str | None) -> bool:
 class WaitNotifier(ABC):
     """A permission request or a question waits for the owner ("Needs you").
 
-    ``take_with`` binds a ``WaitTaker``: ``taken(session)`` asks it for a
-    session under a ``work:project`` only. A taker that fails, or none, takes
-    nothing: the owner gets the session's own item."""
+    ``take_with`` binds a ``WaitTaker``. As a request of a session under a
+    ``work:project`` opens, the runner awaits ``taken(session)`` and records the
+    answer with the request (``Session.taken_requests``), before its event and
+    ``open``: a request recorded there opens no item. A taker that is not bound,
+    fails, or does not answer in ``TAKE_SECONDS`` takes nothing: the owner gets
+    the session's own item."""
 
     _taker: WaitTaker | None = None
 
     def take_with(self, taker: WaitTaker | None) -> None:
         self._taker = taker
 
-    def taken(self, session: Session) -> bool:
-        """Whether the taker takes the session's wait now: then this notifier
-        opens no item of its own for it."""
+    async def taken(self, session: Session) -> bool:
+        """Whether the taker takes the wait of a request that opens now on
+        ``session``. Awaited on the runner's loop, which stays free."""
         taker = self._taker
         if taker is None or not under_work_project(session.container):
             return False
         try:
-            return bool(taker(session))
+            return bool(await asyncio.wait_for(taker(session), TAKE_SECONDS))
         except Exception:  # noqa: BLE001 - the owner gets the session's own item
             return False
 

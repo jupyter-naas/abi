@@ -54,6 +54,9 @@ class AgentFact:
     owner: str | None = (
         None  # the person the session belongs to: its wait is on them (None: not known)
     )
+    # Blocked: the work service took the wait of each of its open requests as it opened (`Runs.taken`), so the agent
+    # session service opened no "Needs you" item for them.
+    taken: bool = False
 
     @property
     def key(self) -> str:
@@ -238,6 +241,9 @@ class Wait:
     opened: datetime | None = None
     person: str | None = None
     task_owner: str | None = None
+    # An agent's wait at open requests, each taken by the work service as it opened (`AgentFact.taken`): its "Needs
+    # you" item is the work service's. Else it is the agent session service's own.
+    taken: bool = False
 
     @property
     def began(self) -> datetime:

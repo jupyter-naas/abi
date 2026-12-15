@@ -1533,8 +1533,9 @@ class AcpRunner:
         title: str,
     ) -> tuple[Answer | None, str]:
         """Open a request, wait for its answer (no limit), write the answer."""
+        taken = await self.waits.taken(live.session)
         request_id, future = self._request_now(
-            live, kind, data, option_ids=option_ids, title=title
+            live, kind, data, option_ids=option_ids, title=title, taken=taken
         )
         answer, by = await future  # cancelled with the turn or the connection
         self._answered(live, request_id, kind, answer, by)
@@ -1544,6 +1545,7 @@ class AcpRunner:
         """The question of the MCP tool ``ask``: written and waiting now; its
         answer is written when it comes, by a task of the live session (a
         close or an interruption cancels it, and the requests close then)."""
+        taken = await self.waits.taken(live.session)
         if live.stopping or live.turn_id is None:
             raise NoTurnError(f"No turn runs in session {live.session.id}")
         try:
@@ -1553,6 +1555,7 @@ class AcpRunner:
                 data,
                 title=str(data.get("message") or "Question"),
                 asked=True,
+                taken=taken,
             )
         except _Fenced:
             asyncio.ensure_future(self._drop(live))
@@ -1584,15 +1587,22 @@ class AcpRunner:
         option_ids: tuple[str, ...] = (),
         title: str,
         asked: bool = False,
+        taken: bool = False,
     ) -> tuple[str, asyncio.Future[tuple[Answer | None, str]]]:
         """Write a request's event, move the session to ``waiting`` and open
-        its wait; the request id and the future of its answer."""
+        its wait; the request id and the future of its answer. ``taken``:
+        another service took its wait (``WaitNotifier.taken``), recorded with
+        the request (``Session.taken_requests``)."""
         request_id = self.ids.new("request")
         future: asyncio.Future[tuple[Answer | None, str]] = (
             asyncio.get_running_loop().create_future()
         )
         request = _Request(request_id, kind, future, option_ids, asked)
         open_requests = (*live.session.open_requests, (request_id, kind.value))
+        still_open = live.session.open_request_ids
+        taken_requests = tuple(
+            r for r in live.session.taken_requests if r in still_open
+        ) + ((request_id,) if taken else ())
         with self._lock:
             live.requests[request_id] = request
         try:
@@ -1602,6 +1612,7 @@ class AcpRunner:
                 {"request_id": request_id, **data},
                 turn_id=live.active_turn,
                 open_requests=open_requests,
+                taken_requests=taken_requests,
             )
             if live.session.state == SessionState.RUNNING:
                 self._status(live, SessionState.WAITING)
@@ -1624,6 +1635,7 @@ class AcpRunner:
         if all(r[0] != request_id for r in live.session.open_requests):
             return  # closed already (a cancel, the turn's end)
         remaining = tuple(r for r in live.session.open_requests if r[0] != request_id)
+        taken = tuple(r for r in live.session.taken_requests if r != request_id)
         if kind == EventKind.PERMISSION:
             data: dict[str, Any] = (
                 {
@@ -1643,7 +1655,12 @@ class AcpRunner:
                 data["content"] = answer.content or {}
             answer_kind = EventKind.QUESTION_ANSWER
         self._emit(
-            live, answer_kind, data, turn_id=live.active_turn, open_requests=remaining
+            live,
+            answer_kind,
+            data,
+            turn_id=live.active_turn,
+            open_requests=remaining,
+            taken_requests=taken,
         )
         self.waits.close(live.session, request_id)
         if not remaining and live.session.state == SessionState.WAITING:
@@ -1723,7 +1740,9 @@ class AcpRunner:
             left = session.current_turn_id
             if left is not None and self._turn_end_stored(session, left):
                 with self._waits_closed_after(session):
-                    self._save(live, current_turn_id=None, open_requests=())
+                    self._save(
+                        live, current_turn_id=None, open_requests=(), taken_requests=()
+                    )
             elif left is not None:
                 self._end_turn(
                     live,
@@ -3062,6 +3081,7 @@ class AcpRunner:
                     runner=None,
                     current_turn_id=None,
                     open_requests=(),
+                    taken_requests=(),
                 )
             return live.session
         try:
@@ -3242,6 +3262,7 @@ class AcpRunner:
                             runner=None,
                             current_turn_id=None,
                             open_requests=(),
+                            taken_requests=(),
                             **lease_end,
                         )
                 elif left is not None:
@@ -4026,6 +4047,7 @@ class AcpRunner:
                 runner=self.instance_id,
                 current_turn_id=None,
                 open_requests=(),
+                taken_requests=(),
                 mcp_key=None,
                 lease=TerminalLease(holder=by, since=now, browser_at=now),
             )

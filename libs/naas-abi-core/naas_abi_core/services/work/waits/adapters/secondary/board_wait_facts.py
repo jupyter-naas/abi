@@ -114,10 +114,11 @@ def agent_fact(
     coordinator: bool = False,
     background: str | None = None,
     owner: str | None = None,
+    taken: bool = False,
 ) -> AgentFact | None:
     """A live agent session as the rules read it; None for one that ended. `coordinator_of`: a coordinator's session,
     with its coordinator's place, ("project", id), ("workspace", id) or ("organisation", id). `owner`: the person the
-    session belongs to, whom its wait is on."""
+    session belongs to, whom its wait is on. `taken`: the work service took the wait of each of its open requests."""
     status = STATUS.get(state)
     if status is None:
         return None
@@ -131,6 +132,7 @@ def agent_fact(
         background,
         coordinator_of,
         owner,
+        taken,
     )
 
 

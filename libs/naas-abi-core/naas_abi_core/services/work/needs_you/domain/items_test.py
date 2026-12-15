@@ -56,9 +56,6 @@ class Places:
     async def workspace(self, workspace_id: str) -> ItemPlace | None:
         return ItemPlace(workspace_id, "Acme", f".../nexus:workspace/{workspace_id}")
 
-    async def first_workspace(self) -> str | None:
-        return "w1"
-
 
 class Requests:
     def __init__(self, approvers: InMemoryRequestApprovers) -> None:
@@ -102,7 +99,6 @@ def world():
     store = InMemoryNeedsYouStore()
     requests = Requests(approvers)
     masters = Masters()
-    taken: dict[str, bool] = {}
     needs_you = NeedsYou(
         "o1",
         inbox,
@@ -111,12 +107,11 @@ def world():
         approvers=approvers,
         requests=requests,
         master=masters,
-        taken=taken.get,
         clock=lambda: NOW,
     )
     return dataclasses.make_dataclass(
-        "World", ["needs_you", "inbox", "store", "requests", "masters", "taken"]
-    )(needs_you, inbox, store, requests, masters, taken)
+        "World", ["needs_you", "inbox", "store", "requests", "masters", "approvers"]
+    )(needs_you, inbox, store, requests, masters, approvers)
 
 
 def wait(
@@ -207,26 +202,28 @@ async def test_an_open_request_s_wait_is_the_agent_sessions_item_unless_the_work
 ):
     await world.needs_you.adopt()
     blocked = wait(kind=WaitKind.BLOCKED)
-    await synced(world, [blocked])  # no coordinator held it, no answer: agent_session's
+    await synced(world, [blocked])  # its request has the agent session service's item
     assert world.inbox.items == {}
 
-    world.taken["s1"] = True  # a coordinator of Ann's was on when it opened
-    await synced(world, [blocked])
+    took = dataclasses.replace(blocked, taken=True)  # recorded as it opened
+    await synced(world, [took])
     [item] = world.inbox.of(ANN)
     assert item.body == "web: its agent waits at an open request."
 
-    world.taken["s1"] = (
-        False  # asked again: agent_session's item, even once a coordinator held it
-    )
+    # A second request opened that the work service did not take: its item is the agent session service's now.
     await synced(world, [dataclasses.replace(blocked, holder=HELD)])
     assert world.inbox.items == {}
 
 
-async def test_with_no_answer_a_held_request_wait_is_the_work_services(world):
+async def test_a_held_request_wait_the_agent_sessions_kept_is_never_a_second_item(
+    world,
+):
+    """After a restart, or on an engine with no work lease, the hook said no and the agent sessions opened their
+    item: the wait that a coordinator held then reaches the person with no item of the work service's."""
     await world.needs_you.adopt()
     await synced(world, [wait(kind=WaitKind.BLOCKED, holder=HELD, escalated_by="x")])
 
-    assert len(world.inbox.of(ANN)) == 1
+    assert world.inbox.items == {}
 
 
 async def test_a_coordinators_own_wait_and_a_wait_on_no_task_are_no_item(world):
@@ -358,6 +355,9 @@ async def test_a_coordinators_master_request_and_a_masters_write_request(world):
     assert master.title == "Master request 3 waits for an answer"
     assert master.body == "A Master asks to make an API call."
     assert SECRET not in master.body + master.link
+    assert (
+        master.link == "/"
+    )  # no workspace of its own: the home page, which every recipient opens
 
 
 async def test_a_restart_closes_the_items_whose_wait_ended_while_it_was_down(world):
@@ -408,3 +408,87 @@ async def test_nothing_is_synced_before_the_adoption(world):
     await synced(world, [wait()])
 
     assert world.inbox.sent == []
+
+
+class Failing(Requests):
+    """Its approvers' read fails for the requests in `failing`."""
+
+    def __init__(self, approvers: InMemoryRequestApprovers) -> None:
+        super().__init__(approvers)
+        self.failing = {7}
+
+    async def approvers(self, request: CoordinatorRequest) -> Approvers:
+        if request.id in self.failing:
+            raise RuntimeError("IAM did not answer")
+        return await super().approvers(request)
+
+
+async def test_an_item_that_fails_stops_none_of_the_others(world, caplog):
+    failing = Failing(world.approvers)
+    needs_you = NeedsYou(
+        "o1", world.inbox, world.store, Places(), requests=failing, clock=lambda: NOW
+    )
+    await needs_you.adopt()
+    moves = (Step(StepKind.MOVE, "done", "Done"),)
+    failing.open_ones = [request(7, moves), request(8, moves)]
+
+    await needs_you.sync()
+
+    assert [item.key for item in world.inbox.of(ANN)] == ["work/o1/request/8"]
+    assert "request:7" in caplog.text and "IAM did not answer" not in caplog.text
+
+    failing.failing = set()  # it answers again: the next sync opens it
+    await needs_you.sync()
+    assert sorted(item.key for item in world.inbox.of(ANN)) == [
+        "work/o1/request/7",
+        "work/o1/request/8",
+    ]
+
+
+async def test_the_recipients_of_a_request_are_read_again_at_each_sync(world):
+    await world.needs_you.adopt()
+    world.requests.open_ones = [request()]  # land: Ann, and the project's approver Ada
+    await world.needs_you.sync()
+    [first] = world.inbox.items.values()
+    assert first.recipients == (ADA, ANN)
+
+    # An approver more: the same key, now in Bob's inbox too.
+    world.approvers.approvers = {3: {ADA, BOB}}
+    await world.needs_you.sync()
+    [item] = world.inbox.items.values()
+    assert (item.key, item.recipients) == (first.key, (ADA, ANN, BOB))
+
+    # Ada no longer approves: the key closes for all, and the item opens again for the others, under a new key.
+    world.approvers.approvers = {3: {BOB}}
+    await world.needs_you.sync()
+    [again] = world.inbox.items.values()
+    assert first.key in world.inbox.closed
+    assert again.key.startswith("work/o1/request/7/") and again.recipients == (ANN, BOB)
+    assert world.inbox.of(ADA) == []
+    [kept] = await world.store.all()
+    assert kept.key == again.key and kept.notified
+
+
+async def test_without_a_change_a_sync_sends_nothing_again(world):
+    await world.needs_you.adopt()
+    world.requests.open_ones = [request()]
+    await world.needs_you.sync()
+    sent = list(world.inbox.sent)
+
+    await world.needs_you.sync()
+
+    assert world.inbox.sent == sent
+
+
+async def test_after_its_close_nothing_starts_a_sync(world):
+    await world.needs_you.adopt()
+    await world.needs_you.start()
+    await world.needs_you.close()
+
+    world.needs_you.requests_changed()
+    world.needs_you.masters_changed()
+    world.needs_you.waits_changed([wait()])
+
+    assert world.needs_you._worker is None
+    await world.needs_you.sync()  # what a sync would have sent, had one started
+    assert any(key == "work/o1/wait/1" for _, key in world.inbox.sent)

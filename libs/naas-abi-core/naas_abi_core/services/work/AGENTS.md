@@ -474,9 +474,11 @@ composed (the host tests that need none).
 - **Needs you.** Each organisation's `NeedsYou` (`needs_you/domain/items.py`) hears its open waits
   (`OrganisationWork.waits_changed`), its requests (`Requests.on_change`) and its Masters' requests
   (`Master.on_change`), and keeps the items of its people's inbox in step (see "The waits' documents"). It is adopted
-  with the coordinators and started with their loops. `WorkHost.takes_session_wait` answers the `agent_session`
-  service when a request of a run's session opens (`OrganisationWork.takes_wait`, `WaitRouting.would_take`), and
-  keeps the answer for the items.
+  with the coordinators and started with their loops. `WorkHost.takes_session_wait` (async: the caller's loop
+  waits on the host's loop with `asyncio.wrap_future`, never blocked) answers the `agent_session` service when a
+  request of a run's session opens (`OrganisationWork.takes_wait`, `WaitRouting.would_take`). The host keeps no
+  answer: the agent sessions record it with the request, and the host reads it with the session's state
+  (`Runs.taken`, `AgentFact.taken`, `Wait.taken`).
 - **Reports.** The host gives each report of the `agent_session` bus topic (`session_reported`) for a coordinator's or
   a Master's session to its organisation (`Coordinators.sessions_changed`, `MasterAgent.sessions_changed`).
 - **History.** Each start, stop and prompt of a coordinator, a thread's agent or a Master is recorded
@@ -967,14 +969,17 @@ in a worker thread. It never raises: a failure is a warning with the key alone, 
   in the organisation. A coordinator's request and a Master's write request go to its person. They also go to the
   request approvers of the project when a step needs a right that the person does not hold. The recipients are the
   ids that `call_subject()` gives. The first answer settles a request, and its key closes every recipient's item.
-- **One item per wait.** The wait of an open request of a run's session has one item. When the request opens, the
-  `agent_session` service asks the host (`WaitNotifier.taken`, bound by `WorkService.organisation_binding` to
-  `WorkHost.takes_session_wait`). If a coordinator or a thread of the owner holds the wait or takes it now
-  (`WaitRouting.would_take`), the work service takes it: `agent_session` opens no item, and `NeedsYou` opens one when
-  the wait reaches the owner. Else, the wait keeps `agent_session`'s own item, and `NeedsYou` opens none for it. With
-  no answer kept (after a restart), a wait that a coordinator held is the work service's. A coordinator switched on
-  after a request opened does not take that request's item. A wait of one request after another on the same session
-  is one wait while the session stays waiting: it keeps its one item.
+- **One item per wait.** The wait of the open requests of a run's session has one item. When a request opens, the
+  `agent_session` runner asks the host (`WaitNotifier.taken`, bound by `WorkService.organisation_binding` to
+  `WorkHost.takes_session_wait`; async, at most 2 s). If a coordinator or a thread of the owner holds the wait or
+  takes it now (`WaitRouting.would_take`), the work service takes it. The runner records the answer with the request
+  (`Session.taken_requests`): that record is the one answer, which both services read. `agent_session` opens no item
+  for a request recorded as taken. The host reads the record with the session's state (`Runs.taken`: each open
+  request recorded as taken), into `Wait.taken`, and `NeedsYou` opens an item for a `blocked` wait only when it is
+  taken, once the wait reaches the owner. Else the wait keeps `agent_session`'s own item, and `NeedsYou` opens none
+  for it: also after a restart, on another engine, when the answer came too late (recorded as no), and when one open
+  request of the session was not taken (a coordinator switched on between two requests). A wait of one request after
+  another on the same session is one wait while the session stays waiting.
 - **Keys.** `work/<organisation>/wait/<n>`, `work/<organisation>/request/<id>` and
   `work/<organisation>/master-request/<id>`. `n` comes from the organisation's counter `needs_you_items`; request ids
   are never used again either. So a key is never used again: a wait that is open again, or that goes to another
@@ -984,14 +989,24 @@ in a worker thread. It never raises: a failure is a warning with the key alone, 
   `Your coordinator could not hold it.`); `Request <id> on task <n> waits for an answer` and the steps as the rules
   say them (`move it to Done`); `Master request <id> waits for an answer`. Never a reason, a title or a path that an
   agent wrote.
-- **Link and container.** The link opens the task's page (`/workspace/<ws>/work/tasks/<n>`), or the board
-  (`/workspace/<ws>/work`) for a request on no task; it moves to the coordinators panel when that panel has its
-  routes. The container is the project's, else the workspace's (`CatalogItemPlaces`).
+- **Link and container.** The link opens the task's page (`/workspace/<ws>/work/tasks/<n>`), or the board of its
+  own workspace (`/workspace/<ws>/work`) for a request on no task, or the web app's home page (`/`) for an item of no
+  workspace (an organisation coordinator's request, a Master's): never another workspace, which a recipient may not
+  be a member of. It moves to the coordinators panel when that panel has its routes. The container is the project's,
+  else the workspace's (`CatalogItemPlaces`).
 - **Closed by key** at the answer, at the wait's end, when a request goes stale or expires, and at a switch-off that
   hands the wait to the person (the person's item then opens). Each sync computes what is due now (at each change of
   the waits, the requests and the Masters' requests, and every 30 s), closes what is no longer due and opens what is
   new. The items open are kept, so a restart closes the items whose wait or request ended while it was down. An item
-  is kept before it is sent.
+  is kept before it is sent; without the notification service it stays unsent, and the next sync sends it.
+- **Each item alone.** A sync brings each item up to date alone: one that fails (its approvers, its place, the
+  store, the inbox) is a warning with its ref only, and the next sync tries it again; the others go on. After
+  `NeedsYou.close`, nothing starts a sync.
+- **Recipients change.** Each sync reads a request's recipients again. New ones get the open item: a `notify` of
+  the same key, which adds them and sends nothing again to the others. When one no longer answers it (no longer an
+  approver), its key closes for everyone and the item opens again for the others, with the key
+  `work/<organisation>/request/<id>/<n>` (`n` from the counter): the notification service takes no recipient away
+  from an open key.
 
 | Collection | Partition | What |
 |---|---|---|
@@ -1168,12 +1183,16 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   `service:work` cap at `read` on each write), `tests/work_nats_test.py` (their refusal codes; a Member who switches on
   their own coordinator alone, the settings of an organisation admin, the cap over NATS) and `tests/work_sdk_test.py`.
 - The "Needs you" items: `needs_you/domain/items_test.py` (in memory: who gets which item, their keys and fixed text,
-  the closes, a key never used twice, a send or a close that failed and is tried again, a restart),
+  the closes, a key never used twice, a send or a close that failed and is tried again, a restart, an item that
+  fails and stops none of the others, recipients read again, no sync after the close),
   `needs_you/adapters/secondary/*_store_test.py` (the store's contract, its partition and counter),
   `tests/work_needs_you_test.py` (with `work_coordinators_test.py`'s world and a real notification service
   (`NEEDS_YOU_INBOX = True`): one item for the wait a coordinator escalates and none while it holds it, the chain to
-  the timeout, a request that needs an approver's right, a task with no owner), `agent_session`'s
-  `tests/agent_session_waits_test.py` (a wait the work service takes) and, over ABI's MCP route on SQLite and
+  the timeout, a request that needs an approver's right, a task with no owner, a request not taken that stays one
+  item after a restart, an answer past the time), `runs/adapters/secondary/agent_session_runs_test.py`
+  (`Runs.taken`: two requests, one taken), `agent_session`'s `tests/agent_session_waits_test.py` (a wait the work
+  service takes, recorded with its request; a taker that fails or is late; the runner's loop free while it waits;
+  two requests of one session with the coordinator switched on between them) and, over ABI's MCP route on SQLite and
   PostgreSQL, Nexus's `agent_sessions__primary_adapter__MCP_work_test.py` (the escalation of the wait, its one item
   and its close; a Workspace Admin's coordinator that does not list another person's task, and is refused on it).
 - A run's events: `host/run_events_test.py` (the rules of a run's stay, the replay before a start point) and
@@ -1225,7 +1244,7 @@ The bindings of the coordinators, waits and Masters (`host/organisation.py`, `Wo
 | `coordinators.CoordinatorSecretRights` | `IamCoordinatorSecretRights`: the person may read the secret (`secret:Get`) |
 | `approvers.RequestApprovers` | `IamRequestApprovers`: the person's right for each step, and the holders of `work:ApproveRequest` on the project (None: in the organisation), among the members of the project, its workspace and the organisation |
 | `waits.WaitFacts`, `waits.ProjectPlaces` | `HostWaitFacts`, `HostProjectPlaces`: every composed workspace, the runs' live sessions and the organisations' agents |
-| `needs_you.Notifications` | `NotificationServiceNotifications`: the engine's notification service (`OrganisationBinding.notifications`), called as `engine`; without the service, nothing is sent |
+| `needs_you.Notifications` | `NotificationServiceNotifications`: the engine's notification service (`OrganisationBinding.notifications`), called as `engine`; without the service, nothing is sent and the item stays unsent |
 | `needs_you.NeedsYouStore`, `needs_you.ItemPlaces` | `DocumentNeedsYouStore`; `CatalogItemPlaces` over `CatalogCoordinatorPlaces` and IAM's containers (`project_container`, `workspace_container`) |
 | `needs_you.CoordinatorRequestSource`, `needs_you.MasterRequestSource` | The organisation's `Requests` and `Master` |
 | `agent_session`'s `WaitTaker` | `WorkService._takes_session_wait` → `WorkHost.takes_session_wait` (`AgentSessionService.take_waits_with`) |

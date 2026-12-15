@@ -335,6 +335,7 @@ class AgentInfo:
 class RequestRef:
     request_id: str = ""
     kind: str = ""
+    taken: bool = False
 
 
 @dataclass

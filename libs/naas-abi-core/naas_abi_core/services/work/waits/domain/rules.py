@@ -129,6 +129,7 @@ def _agent_wait(agent: AgentFact, facts: Facts, now: datetime) -> Wait | None:
         # An agent's wait is on its session's owner, whoever's task it works on.
         person=agent.owner,
         task_owner=task.owner_id if task else None,
+        taken=agent.taken and kind is WaitKind.BLOCKED,
     )
 
 

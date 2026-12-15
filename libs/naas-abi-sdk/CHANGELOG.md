@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Next release: the waits another service takes
+
+- **agent_session**: `RequestRef.taken`: the work service took the wait of that
+  open request as it opened, and the session opened no "Needs you" item for it.
+
 ## Next release: terminal takeover of an agent session
 
 - **agent_session**: `take_over`, `give_back` and `attach_terminal` (a

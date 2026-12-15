@@ -52,10 +52,6 @@ class ItemPlaces(Protocol):
 
     async def workspace(self, workspace_id: str) -> ItemPlace | None: ...
 
-    async def first_workspace(self) -> str | None:
-        """A workspace of the organisation, for the link of an item that names none."""
-        ...
-
 
 @runtime_checkable
 class CoordinatorRequestSource(Protocol):

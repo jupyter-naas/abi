@@ -2566,14 +2566,23 @@ item in the session owner's "Needs you" inbox (the notification service,
   when the wait reaches the owner (its `AGENTS.md`, "The waits' documents"),
   and this service opens none: one item per wait. `WaitNotifier.take_with`
   binds a `WaitTaker` (`AgentSessionService.take_waits_with`, which the work
-  service calls with its host's answer). `WaitNotifier.taken(session)` asks it
-  for a session under a `work:project` only, on the runner's thread, as the
-  request opens. A taker that is not bound, that raises, or that says no (no
-  coordinator of the owner is on, this process does not hold the work lease,
-  or the answer took more than 2 s) gives the owner this service's item, as
-  before. The close of a taken wait is still sent: it closes nothing. A
-  coordinator switched on after a request opened does not take its item away:
-  that wait keeps this service's item.
+  service calls with its host's answer). As a request of a session under a
+  `work:project` opens, the runner awaits `WaitNotifier.taken(session)`: an
+  async call, on the runner's loop, which stays free for its other sessions
+  (at most `TAKE_SECONDS`, 2 s). The runner then records the answer with the
+  request, before its event and the item: `Session.taken_requests` in the
+  store (`"taken"` in each entry of `open_requests`), `RequestRef.taken` on
+  the wire. That record is the one answer: this service opens no item for a
+  request recorded there, and the work service reads it from the session
+  (`Runs.taken`), the same on every engine and after a restart. A taker that
+  is not bound, that raises, that says no (no coordinator of the owner is on,
+  this process does not hold the work lease) or that does not answer in time
+  records no: the owner gets this service's item, as before, and the work
+  service opens none for that wait. Each request is recorded alone: a
+  coordinator switched on after a request opened does not take that request's
+  item away, and the session's wait stays this service's item while that
+  request is open. The close of a taken wait is still sent: it closes
+  nothing.
 
 ## Engine configuration
 

@@ -129,3 +129,14 @@ def test_a_session_keeps_its_credential_never_a_value():
     data = session_to_data(replace(a_session("s1"), credential="login-1"))
     assert data["credential"] == "login-1"
     assert session_from_data(data, 1).credential == "login-1"
+
+
+def test_a_request_keeps_whether_another_service_took_its_wait():
+    session = replace(
+        a_session("s1"),
+        open_requests=(("r-1", "permission"), ("r-2", "question")),
+        taken_requests=("r-2",),
+    )
+    data = session_to_data(session)
+    assert [request["taken"] for request in data["open_requests"]] == [False, True]
+    assert session_from_data(data, data["_schema"]).taken_requests == ("r-2",)

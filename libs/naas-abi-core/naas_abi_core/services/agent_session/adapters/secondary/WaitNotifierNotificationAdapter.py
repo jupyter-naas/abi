@@ -69,10 +69,10 @@ class WaitNotifierNotificationAdapter(WaitNotifier):
     before the runner lets the sessions go. They never raise into the runner:
     a failure is a warning (session and request ids, never text).
 
-    A wait that the work service takes (``take_with``: a coordinator of the
-    owner holds the wait of a session under a ``work:project``) opens no item
-    here. Its close is sent all the same: a close of a key with no open item
-    does nothing.
+    A request whose wait the work service took (``session.taken_requests``,
+    recorded by the runner as it opened: a coordinator of the owner holds the
+    wait of a session under a ``work:project``) opens no item here. Its close
+    is sent all the same: a close of a key with no open item does nothing.
     """
 
     def __init__(self, profiles: ProfileResolver) -> None:
@@ -91,8 +91,8 @@ class WaitNotifierNotificationAdapter(WaitNotifier):
         notification = self._notification
         if notification is None:
             return
-        if self.taken(session):
-            # A coordinator of the owner holds this wait: the work service opens one item when it reaches them.
+        if request_id in session.taken_requests:
+            # The work service took this wait: it opens the one item when the wait reaches the owner.
             return
         try:
             with as_service_account(ENGINE):

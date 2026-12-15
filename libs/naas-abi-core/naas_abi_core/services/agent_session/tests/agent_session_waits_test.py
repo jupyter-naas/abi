@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -23,6 +24,7 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration_AgentSessionS
     AgentSessionServiceConfiguration,
 )
 from naas_abi_core.engine.IEngine import IEngine
+from naas_abi_core.services.agent_session import AgentSessionPorts as ports
 from naas_abi_core.services.agent_session.acp_transport import ByteStreamTransport
 from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportInMemoryAdapter import (
     AgentTransportInMemoryAdapter,
@@ -739,52 +741,207 @@ def test_ids_in_the_link_are_quoted():
 UNDER_PROJECT = "nexus:workspace/ws-1/work:project/3"
 
 
-def _wired_adapter(taker: Any) -> tuple[WaitNotifierNotificationAdapter, _Recording]:
+@pytest.fixture
+def under_a_project(monkeypatch):
+    """Every session is under a `work:project` (no IAM here to place it)."""
+    monkeypatch.setattr(ports, "under_work_project", lambda container: True)
+
+
+class Taker:
+    """A work service's answer, asked on the runner's loop."""
+
+    def __init__(self, answer: Any = True) -> None:
+        self.answer = answer
+        self.asked: list[str] = []
+        self.release = threading.Event()  # for a slow answer
+        self.slow = False
+
+    async def __call__(self, session: Session) -> bool:
+        self.asked.append(session.id)
+        while self.slow and not self.release.is_set():
+            await asyncio.sleep(0.01)
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return bool(self.answer)
+
+
+def test_a_wait_the_work_service_takes_is_recorded_and_opens_no_item_here(
+    service, notifications, under_a_project
+):
+    taker = Taker(True)
+    service.take_waits_with(taker)
+    session = start(service, "permission")
+    request = wait_request(service, session.id, EventKind.PERMISSION)
+
+    request_id = request.data["request_id"]
+    stored = service.store.get_session(session.id)
+    assert taker.asked == [session.id]
+    assert stored.taken_requests == (request_id,)
+    assert needs_you(notifications) == [] and pushes(notifications) == []
+
+    service.answer(session.id, request_id, Answer(option_id="allow"))
+    wait_turn_end(service, session.id, request.turn_id)
+    assert service.store.get_session(session.id).taken_requests == ()
+
+
+@pytest.mark.parametrize("answer", [False, RuntimeError("down")])
+def test_a_wait_the_work_service_does_not_take_or_fails_on_is_the_owners_item(
+    service, notifications, under_a_project, answer
+):
+    service.take_waits_with(Taker(answer))
+    session = start(service, "permission")
+    request = wait_request(service, session.id, EventKind.PERMISSION)
+
+    [item] = wait_open_items(notifications)
+    assert item.key == key(session.id, request)
+    assert service.store.get_session(session.id).taken_requests == ()
+    service.cancel(session.id)
+
+
+def test_an_answer_past_the_time_takes_nothing(
+    service, notifications, under_a_project, monkeypatch
+):
+    monkeypatch.setattr(ports, "TAKE_SECONDS", 0.2)
+    taker = Taker(True)
+    taker.slow = True  # answers only once released: never, here
+    service.take_waits_with(taker)
+    session = start(service, "permission")
+    request = wait_request(service, session.id, EventKind.PERMISSION)
+
+    [item] = wait_open_items(notifications)
+    assert item.key == key(session.id, request)
+    assert service.store.get_session(session.id).taken_requests == ()
+    taker.release.set()
+    service.cancel(session.id)
+
+
+def test_the_runner_s_loop_runs_its_other_sessions_while_it_waits_for_the_answer(
+    service, notifications, under_a_project, monkeypatch
+):
+    monkeypatch.setattr(ports, "TAKE_SECONDS", 60.0)
+    taker = Taker(True)
+    taker.slow = True
+    service.take_waits_with(taker)
+    asking = start(service, "permission")
+    wait_for(lambda: taker.asked, what="the work service to be asked")
+
+    other = start(service, "text", title="Other")  # the same runner, the same loop
+    wait_for(
+        lambda: of_kind(service, other.id, EventKind.TURN_END),
+        what="the other session's turn to end",
+    )
+
+    taker.release.set()
+    request = wait_request(service, asking.id, EventKind.PERMISSION)
+    assert service.store.get_session(asking.id).taken_requests == (
+        request.data["request_id"],
+    )
+    assert needs_you(notifications) == []
+    service.cancel(asking.id)
+
+
+class _AsksTwice(FakeAcpAgent):
+    """Asks for permission, then again once the file `next` is in its state
+    folder, with the first request still open; then holds."""
+
+    async def _do_twice(self, session_id: str, cancelled: asyncio.Event) -> Any:
+        assert self.client is not None
+        for n, tool in enumerate(("t1", "t2")):
+            if n:
+                while not (self.state / "next").exists():
+                    await asyncio.sleep(0.01)
+            asyncio.ensure_future(
+                self.client.request_permission(
+                    session_id=session_id,
+                    tool_call=ToolCallUpdate(tool_call_id=tool, title="Run make"),
+                    options=[
+                        PermissionOption(
+                            option_id="allow", name="Allow", kind="allow_once"
+                        )
+                    ],
+                )
+            )
+        return await self._do_hold(session_id, cancelled)
+
+
+def test_a_second_request_taken_after_a_first_that_was_not_records_each_alone(
+    tmp_path, notifications, under_a_project
+):
+    """The coordinator is switched on between two requests of one session: the
+    first stays the owner's item, the second opens none here, and the work
+    service sees a session with a request it did not take."""
+    agents = tmp_path / "agents"
+
+    async def agent(spec, end):
+        state = agents / spec.owner / spec.session_id
+        conn = AgentSideConnection(
+            cast(Any, _AsksTwice(str(state), in_process=True)),
+            ByteStreamTransport(end),
+            listening=False,
+        )
+        await conn.listen()
+
+    service = wired(
+        tmp_path, notifications, transport=AgentTransportInMemoryAdapter(agent)
+    )
+    taker = Taker(False)
+    service.take_waits_with(taker)
+    service.start_runner("engine-1")
+    try:
+        session = start(service, "twice")
+        first = wait_request(service, session.id, EventKind.PERMISSION)
+        [item] = wait_open_items(notifications)
+        assert item.key == key(session.id, first)
+
+        taker.answer = True  # the coordinator is switched on
+        (agents / OWNER / session.id / "next").write_text("")
+        wait_for(
+            lambda: len(service.store.get_session(session.id).open_requests) == 2,
+            what="the second request",
+        )
+
+        stored = service.store.get_session(session.id)
+        [(first_id, _), (second_id, _)] = stored.open_requests
+        assert first_id == first.data["request_id"]
+        assert stored.taken_requests == (second_id,)
+        assert [i.key for i in needs_you(notifications)] == [item.key]
+        service.cancel(session.id)
+    finally:
+        service.stop_runner()
+
+
+def _wired_adapter() -> tuple[WaitNotifierNotificationAdapter, _Recording]:
     adapter = WaitNotifierNotificationAdapter(cast(Any, catalog(FAKE)))
     recording = _Recording()
     adapter.wire_services(IEngine.Services(notification=cast(Any, recording)))
-    adapter.take_with(taker)
     return adapter, recording
 
 
-def test_a_wait_the_work_service_takes_opens_no_item_here():
-    asked: list[str] = []
+def test_a_request_recorded_as_taken_opens_no_item_here():
+    adapter, recording = _wired_adapter()
+    session = a_session(
+        open_requests=(("r1", "permission"), ("r2", "permission")),
+        taken_requests=("r2",),
+    )
+    adapter.open(session, "r2", EventKind.PERMISSION, "t")
+    adapter.open(session, "r1", EventKind.PERMISSION, "t")
 
-    def taker(session: Session) -> bool:
-        asked.append(session.id)
-        return True
-
-    adapter, recording = _wired_adapter(taker)
-    adapter.open(a_session(container=UNDER_PROJECT), "r1", EventKind.PERMISSION, "t")
-
-    assert asked == ["s1"] and recording.calls == []
-
-
-def test_a_wait_the_work_service_does_not_take_or_fails_on_is_the_owners_item():
-    for taker in (lambda session: False, lambda session: 1 / 0):
-        adapter, recording = _wired_adapter(taker)
-        adapter.open(
-            a_session(container=UNDER_PROJECT), "r1", EventKind.PERMISSION, "t"
-        )
-        assert [recipients for recipients, _ in recording.calls] == [[OWNER]]
+    assert [values["key"] for _, values in recording.calls] == ["agent_session/s1/r1"]
 
 
 def test_a_session_under_no_work_project_never_asks_the_work_service():
-    asked: list[str] = []
+    taker = Taker(True)
+    adapter, _ = _wired_adapter()
+    adapter.take_with(taker)
 
-    def taker(session: Session) -> bool:
-        asked.append(session.id)
-        return True
-
-    adapter, recording = _wired_adapter(taker)
-    adapter.open(a_session(), "r1", EventKind.PERMISSION, "t")
-
-    assert asked == [] and len(recording.calls) == 1
+    assert not asyncio.run(adapter.taken(a_session()))
+    assert asyncio.run(adapter.taken(a_session(container=UNDER_PROJECT)))
+    assert taker.asked == ["s1"]
 
 
 def test_the_service_binds_its_waits_to_the_work_service(tmp_path, notifications):
     service = wired(tmp_path, notifications)
-    service.take_waits_with(lambda session: True)
-    assert service.waits.taken(a_session(container=UNDER_PROJECT))
+    service.take_waits_with(Taker(True))
+    assert asyncio.run(service.waits.taken(a_session(container=UNDER_PROJECT)))
     service.take_waits_with(None)
-    assert not service.waits.taken(a_session(container=UNDER_PROJECT))
+    assert not asyncio.run(service.waits.taken(a_session(container=UNDER_PROJECT)))

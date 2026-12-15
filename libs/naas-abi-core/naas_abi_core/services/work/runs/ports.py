@@ -91,6 +91,12 @@ class Runs(Protocol):
         cannot tell (the service does not answer, or refuses the read)."""
         ...
 
+    async def taken(self, session_id: str) -> bool:
+        """Whether the work service took the wait of every open request of the session as it opened: the agent session
+        service recorded it with each request, and opened no "Needs you" item for any (`Session.taken_requests`).
+        False with no open request, or for a session it doesn't know. Raises SessionUnavailable as `state` does."""
+        ...
+
 
 class RunRepository(Protocol):
     """The runs of tasks, read by task or by project: never every run of the platform."""

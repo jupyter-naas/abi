@@ -52,16 +52,6 @@ class CatalogItemPlaces:
         container = await self._container(self._workspace_container, workspace_id)
         return ItemPlace(workspace_id, place.workspace, container)
 
-    async def first_workspace(self) -> str | None:
-        ids = sorted(
-            {
-                place.workspace_id
-                for place in await self._places.places(ANYONE)
-                if place.workspace_id is not None
-            }
-        )
-        return ids[0] if ids else None
-
     @staticmethod
     async def _container(
         read: Callable[..., str | None] | None, *args: object

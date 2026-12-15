@@ -4,8 +4,9 @@ the engine (`as_service_account("engine")`), in a worker thread, awaited. The re
 (`closable_by_recipient`): that answers nothing, and the request stays open where it is.
 
 Never raises: a failure is a warning with the key alone, never the text, and the sync tries it again. Without the
-service (`resolve()` gives None), or with the feature not offered (`notify` keeps nothing), nothing is sent and each
-call succeeds."""
+service (`resolve()` gives None), a `notify` sends nothing and fails, so the next sync sends it once the service is
+there; a `close` succeeds (nothing was sent). With the feature not offered (`notify` keeps nothing), the call
+succeeds."""
 
 from __future__ import annotations
 
@@ -39,7 +40,7 @@ class NotificationServiceNotifications:
     async def notify(self, item: Item) -> bool:
         notification = self._resolve()
         if notification is None:
-            return True
+            return False  # not sent: the next sync sends it, once the service is there
 
         def send() -> None:
             with as_service_account(ENGINE):

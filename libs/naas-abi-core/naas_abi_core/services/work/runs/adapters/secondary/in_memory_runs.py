@@ -26,6 +26,8 @@ class Session:
 class InMemoryRuns:
     def __init__(self) -> None:
         self.sessions: dict[str, Session] = {}
+        # The sessions whose open requests the work service took (`Runs.taken`).
+        self.taken_sessions: set[str] = set()
         self.started: list[SessionStart] = []
         self.resumed: list[tuple[str, str]] = []
         self.prompted: list[tuple[str, str]] = []
@@ -136,3 +138,6 @@ class InMemoryRuns:
     async def state(self, session_id: str) -> SessionState | None:
         session = self.sessions.get(session_id)
         return session.state if session is not None else None
+
+    async def taken(self, session_id: str) -> bool:
+        return session_id in self.taken_sessions

@@ -535,12 +535,10 @@ def compose_organisation(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     working: Callable[[], Iterable[tuple[int, str]]] = lambda: (),
     worked: Callable[[], Mapping[tuple[int, str], datetime]] = dict,
-    taken: Callable[[str], bool | None] = lambda session_id: None,
 ) -> OrganisationWork:
     """The organisation's domains on `store`, their ports bound by `binding` and over its boards (`scope`).
     `working` and `worked`: the platform's people working on each project now, and when each last worked
-    (`Waits.working_people`, `Waits.last_worked_people`), for the quiet projects. `taken(session_id)`: whether the
-    host took the wait of a run session's open request from the `agent_session` service (None: not asked)."""
+    (`Waits.working_people`, `Waits.last_worked_people`), for the quiet projects."""
     timings = binding.timings
 
     def epoch() -> float:
@@ -760,7 +758,6 @@ def compose_organisation(
         approvers=approvers,
         requests=requests,
         master=master,
-        taken=taken,
         clock=clock,
         every=timings.needs_you_every,
     )

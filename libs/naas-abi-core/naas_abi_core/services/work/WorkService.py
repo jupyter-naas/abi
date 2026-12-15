@@ -601,13 +601,13 @@ class WorkService(CoordinatorOperations, ServiceBase):
         except WorkNotFound:
             return None
 
-    def _takes_session_wait(self, session: Any) -> bool:
-        """`agent_session`'s `WaitTaker`: whether the host takes the wait of the session's open request
-        (`WorkHost.takes_session_wait`). False when this process has no host."""
+    async def _takes_session_wait(self, session: Any) -> bool:
+        """`agent_session`'s `WaitTaker`: whether the host takes the wait of the request that opens on the session
+        (`WorkHost.takes_session_wait`), awaited on the runner's loop. False when this process has no host."""
         host = self._host
         if host is None:
             return False
-        return host.takes_session_wait(session.id, session.owner)
+        return await host.takes_session_wait(session.id, session.owner)
 
     def owner_access(self) -> IAMOwnerAccess | None:
         """Whether a schedule's owner works on a project: `work:CreateTask` there, asked of IAM's authorizer for the

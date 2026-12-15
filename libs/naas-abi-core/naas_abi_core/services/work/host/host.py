@@ -141,9 +141,6 @@ FAILED_RETRY_MAX = timedelta(hours=1)
 # When IAM gives no revision, or a check failed, the schedules paused for their owner are checked again this often.
 OWNER_CHECK_SECONDS = 600.0
 OWNER_SCAN_SECONDS = 120.0  # a check of the owners that takes longer is given up on, and tried again later
-# How long the agent sessions' runner waits for the host's answer when a request of a run session opens: past it, the
-# owner gets the session's own "Needs you" item.
-TAKE_SECONDS = 2.0
 UNAVAILABLE = "The work service is not served by this process now: try again shortly."
 NOT_KNOWN_LATE = "The work service did not answer in time: the call may be done. Read what it changes before you try again."
 NOT_KNOWN_FENCED = (
@@ -262,11 +259,9 @@ class WorkHost:
         # Organisations being composed: each one's composition, awaited by `organisation`.
         self._organising: dict[str, asyncio.Future[OrganisationWork]] = {}
         self._waits: Waits | None = None
-        # The last state of each run's agent session it follows, since when, and its owner: the waits' facts.
-        self._run_seen: dict[str, tuple[SessionState, datetime, str | None]] = {}
-        # Whether the host took the wait of each run session's open request from the agent sessions' inbox, as it
-        # last answered (`takes_session_wait`): who opens the "Needs you" item of that wait.
-        self._taken: dict[str, bool] = {}
+        # The last state of each run's agent session it follows, since when, its owner, and whether the work service
+        # took the waits of its open requests (`Runs.taken`): the waits' facts.
+        self._run_seen: dict[str, tuple[SessionState, datetime, str | None, bool]] = {}
 
     # Life
 
@@ -495,7 +490,6 @@ class WorkHost:
                 self._clock,
                 working=lambda: self._waits.working_people() if self._waits else (),
                 worked=lambda: self._waits.last_worked_people() if self._waits else {},
-                taken=self._taken.get,
             )
             for work in self._workspaces_of(organisation):
                 org.attach(work)
@@ -574,13 +568,11 @@ class WorkHost:
     async def _agent_facts(self) -> list[AgentFact]:
         now = self._clock()
         facts: list[AgentFact] = []
-        for session_id in [s for s in self._taken if s not in self._following]:
-            del self._taken[session_id]
-        for session_id, (state, since, owner) in list(self._run_seen.items()):
+        for session_id, (state, since, owner, taken) in list(self._run_seen.items()):
             if session_id not in self._following:
                 del self._run_seen[session_id]
                 continue
-            fact = agent_fact(session_id, state, since, owner=owner)
+            fact = agent_fact(session_id, state, since, owner=owner, taken=taken)
             if fact is not None:
                 facts.append(fact)
         for org in list(self._organisations.values()):
@@ -615,7 +607,26 @@ class WorkHost:
             if before is not None
             else await self._run_owner(session_id, task_id)
         )
-        self._run_seen[session_id] = (state, since, owner)
+        # Read with each report while it waits: each request that opens is reported.
+        taken = (
+            await self._run_taken(session_id, before)
+            if state is SessionState.WAITING
+            else False
+        )
+        self._run_seen[session_id] = (state, since, owner, taken)
+
+    async def _run_taken(
+        self,
+        session_id: str,
+        before: tuple[SessionState, datetime, str | None, bool] | None,
+    ) -> bool:
+        """Whether the work service took the waits of the session's open requests, as the agent session service
+        recorded each one. A read that fails keeps the last one read."""
+        try:
+            return await self._sessions.taken(session_id)
+        except Exception:  # noqa: BLE001 - the last one read
+            log.warning("work host: the taken requests of %s were not read", session_id)
+            return before[3] if before is not None else False
 
     async def _run_owner(self, session_id: str, task_id: int) -> str | None:
         """Whom a run's agent session belongs to: as the agent session service says, else its task's owner."""
@@ -629,23 +640,26 @@ class WorkHost:
         card = await self.task(task_id)
         return card.owner_id if card is not None else None
 
-    def takes_session_wait(self, session_id: str, owner: str | None) -> bool:
-        """Whether the work service takes the wait of a request that a run session of `owner`'s opens now, from any
-        thread (the agent sessions' runner, `WaitNotifier.taken`): a coordinator or a thread of the owner holds it or
-        takes it (`OrganisationWork.takes_wait`). Then the agent sessions open no "Needs you" item for it, and the
-        organisation opens one when the wait reaches the owner. False when this process does not serve, for a
-        session that no run of it follows, and when the answer takes more than `TAKE_SECONDS`: the owner then gets the
-        session's own item."""
-        if self._binding is None or not self.serving:
+    async def takes_session_wait(self, session_id: str, owner: str | None) -> bool:
+        """Whether the work service takes the wait of a request that a run session of `owner`'s opens now: a
+        coordinator or a thread of the owner holds it or takes it (`OrganisationWork.takes_wait`). Awaited on any loop
+        (the agent sessions' runner, `WaitNotifier.taken`, which gives up after its own limit and records its answer
+        with the request): the caller's loop stays free while the host's loop answers. The host keeps nothing of it:
+        the waits read the answer the agent sessions recorded (`Runs.taken`). False when this process does not serve,
+        and for a session that no run of it follows."""
+        loop = self._loop
+        if self._binding is None or loop is None or not self.serving:
             return False
         try:
-            if asyncio.get_running_loop() is self._loop:
-                return False  # never blocks the host's own loop: the session's own item then
-        except RuntimeError:
-            pass  # no loop runs in this thread
-        try:
             with as_service_account("engine"):
-                return self.run(lambda: self._takes(session_id, owner), TAKE_SECONDS)
+                if asyncio.get_running_loop() is loop:
+                    return await self._takes(session_id, owner)
+                future = asyncio.run_coroutine_threadsafe(
+                    self._takes(session_id, owner), loop
+                )
+            return await asyncio.wrap_future(future)
+        except asyncio.CancelledError:
+            raise
         except Exception:  # noqa: BLE001 - the session's own item then
             log.warning(
                 "work host: whether a coordinator takes the wait of %s was not read",
@@ -654,25 +668,20 @@ class WorkHost:
             return False
 
     async def _takes(self, session_id: str, owner: str | None) -> bool:
+        if not self.serving:
+            return False
         followed = self._following.get(session_id)
         if followed is None:
             return False
         workspace, task_id = followed
         organisation = self._organisation_of_workspace.get(workspace)
         org = self._organisations.get(organisation) if organisation else None
+        if org is None:
+            return False
         card = await self.task(task_id)
-        taken = (
-            org is not None
-            and card is not None
-            and org.takes_wait(
-                session_id, task_id, card.project_id, owner, card.owner_id
-            )
+        return card is not None and org.takes_wait(
+            session_id, task_id, card.project_id, owner, card.owner_id
         )
-        self._taken[session_id] = taken
-        if org is not None:
-            # The wait may be read before this answer: its item follows the answer.
-            org.needs_you.taken_changed()
-        return taken
 
     def _route_wait(self, wait: Wait) -> Route:
         organisation = (
@@ -1380,6 +1389,9 @@ class _Followed:
 
     async def state(self, session_id: str) -> SessionState | None:
         return await self._sessions.state(session_id)
+
+    async def taken(self, session_id: str) -> bool:
+        return await self._sessions.taken(session_id)
 
 
 class _HostLabels:

@@ -77,8 +77,14 @@ async def test_a_failure_is_a_warning_with_the_key_alone(caplog):
     assert "Secret title" not in caplog.text
 
 
-async def test_without_the_service_nothing_is_sent_and_each_call_succeeds():
-    notifications = NotificationServiceNotifications(lambda: None)
+async def test_without_the_service_an_item_is_not_sent_and_is_sent_once_it_is_there():
+    service: list[Recording] = []
+    notifications = NotificationServiceNotifications(
+        lambda: service[0] if service else None
+    )
 
+    assert not await notifications.notify(item())  # kept unsent: the next sync sends it
+    assert await notifications.close("work/o1/request/7")  # nothing was sent
+    service.append(Recording())
     assert await notifications.notify(item())
-    assert await notifications.close("work/o1/request/7")
+    assert [call[0] for call in service[0].calls] == ["notify"]

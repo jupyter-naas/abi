@@ -568,8 +568,10 @@ def test_a_wait_its_coordinator_escalates_is_its_persons_one_item(world: World):
         what="the open request's wait at the coordinator",
     )
     [request] = world.events(run, EventKind.PERMISSION)
-    # The agent sessions asked the work service as the request opened: no item of theirs.
-    wait_for(lambda: world.host._taken.get(run) is True, what="the wait taken")
+    # The agent sessions asked the work service as the request opened, and recorded its answer: no item of theirs.
+    assert world.agent.store.get_session(run).taken_requests == (
+        request.data["request_id"],
+    )
     assert world.items("mia") == []
 
     read = _data(world.call(session, "coordinator_session", task=task.id))

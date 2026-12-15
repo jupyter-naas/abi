@@ -819,8 +819,10 @@ class AgentSessionService(ServiceBase, AgentSessions):
 
     def take_waits_with(self, taker: WaitTaker | None) -> None:
         """The work service, which takes the waits of sessions under a
-        ``work:project`` that a coordinator of their owner holds: those open
-        no "Needs you" item here (`WaitNotifier.taken`). None: it takes none."""
+        ``work:project`` that a coordinator of their owner holds: the runner
+        asks it as a request opens (async, at most ``TAKE_SECONDS``) and
+        records the answer with the request (``Session.taken_requests``); such
+        a request opens no "Needs you" item here. None: it takes none."""
         self.waits.take_with(taker)
 
     def start_runner(self, instance_id: str, *, reconcile: bool = False) -> None:

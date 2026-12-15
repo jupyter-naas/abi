@@ -58,7 +58,11 @@ def session_to_data(session: Session) -> dict[str, Any]:
         "mode": session.mode,
         "current_turn_id": session.current_turn_id,
         "open_requests": [
-            {"id": request_id, "kind": kind}
+            {
+                "id": request_id,
+                "kind": kind,
+                "taken": request_id in session.taken_requests,
+            }
             for request_id, kind in session.open_requests
         ],
         "last_seq": session.last_seq,
@@ -186,6 +190,9 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         current_turn_id=data.get("current_turn_id"),
         open_requests=tuple(
             (str(r["id"]), str(r["kind"])) for r in data.get("open_requests") or ()
+        ),
+        taken_requests=tuple(
+            str(r["id"]) for r in data.get("open_requests") or () if r.get("taken")
         ),
         last_seq=int(data.get("last_seq") or 0),
         runner=data.get("runner"),
