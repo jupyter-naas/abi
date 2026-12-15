@@ -39,6 +39,7 @@ adoption ends. The lease is renewed while it waits.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import threading
 import time
@@ -255,7 +256,8 @@ class WorkHost:
         # organisation of each composed workspace; the platform's waits, once the organisations are adopted.
         self._organisations: dict[str, OrganisationWork] = {}
         self._organisation_of_workspace: dict[str, str] = {}
-        self._organising: set[str] = set()  # organisations being composed
+        # Organisations being composed: each one's composition, awaited by `organisation`.
+        self._organising: dict[str, asyncio.Future[OrganisationWork]] = {}
         self._waits: Waits | None = None
         # The last state of each run's agent session it follows, since when, and its owner: the waits' facts.
         self._run_seen: dict[str, tuple[SessionState, datetime, str | None]] = {}
@@ -446,14 +448,17 @@ class WorkHost:
         return self._waits
 
     async def organisation(self, organisation: str) -> OrganisationWork:
-        """The organisation's coordinators, waits routing and Masters, composed and adopted at its first use. On the
-        loop. KeyError without organisations (`OrganisationBinding`)."""
+        """The organisation's coordinators, waits routing and Masters, composed and adopted at its first use; a call
+        during its composition waits for it. On the loop. KeyError without organisations (`OrganisationBinding`);
+        `WorkUnavailable` when its composition failed, or this host no longer serves it (a fence meanwhile)."""
         if self._binding is None:
             raise KeyError(organisation)
         if (found := self._organisations.get(organisation)) is not None:
             return found
         await self._organise(organisation)
-        return self._organisations[organisation]
+        if (found := self._organisations.get(organisation)) is None:
+            raise WorkUnavailable(UNAVAILABLE)
+        return found
 
     async def _organise(self, organisation: str) -> None:
         """Composes the organisation once, attaches its composed workspaces, adopts what a stopped process left of it,
@@ -465,9 +470,16 @@ class WorkHost:
             for work in self._workspaces_of(organisation):
                 found.attach(work)
             return
-        if organisation in self._organising:
-            return  # its composition attaches every workspace at its end
-        self._organising.add(organisation)
+        if (composing := self._organising.get(organisation)) is not None:
+            # Its composition attaches every workspace at its end: this waits for it, its failure is its own.
+            with contextlib.suppress(Exception):
+                await asyncio.shield(composing)
+            return
+        composed: asyncio.Future[OrganisationWork] = (
+            asyncio.get_running_loop().create_future()
+        )
+        self._organising[organisation] = composed
+        org: OrganisationWork | None = None
         try:
             org = compose_organisation(
                 self._store,
@@ -485,11 +497,31 @@ class WorkHost:
             self._organisations[organisation] = org
             for work in self._workspaces_of(organisation):
                 org.attach(work)
-            if self._waits is not None:
+            composed.set_result(org)
+        except BaseException as failed:
+            composed.set_exception(
+                failed
+                if isinstance(failed, Exception)
+                else WorkUnavailable(UNAVAILABLE)
+            )
+            composed.exception()  # retrieved: a failure nobody waited for is not logged twice
+            if org is not None and isinstance(failed, Exception):
+                # What its adoption started stops: the next use composes it again.
+                with contextlib.suppress(Exception):
+                    await org.close()
+            raise
+        finally:
+            if self._organising.get(organisation) is composed:
+                del self._organising[organisation]
+        if self._waits is not None:
+            try:
                 org.waits_changed(self._waits.open())
                 await org.start()
-        finally:
-            self._organising.discard(organisation)
+            except Exception:
+                log.exception(
+                    "work host: organisation %s did not start: tried again at the next sweep",
+                    organisation,
+                )
 
     def _workspaces_of(self, organisation: str) -> list[WorkspaceWork]:
         return [
@@ -545,14 +577,20 @@ class WorkHost:
 
     async def _see_run(self, session_id: str, task_id: int) -> None:
         """The state of a run's agent session now, for the waits: read once per report, as the work service's
-        account reads it."""
+        account reads it. It never fails: the waits' facts never stop a run's report or the follow-up."""
         if self._binding is None:
             return
         try:
-            state = await self._sessions.state(session_id)
-        except Exception:  # noqa: BLE001 - the next report reads it again
-            log.debug("work host: the state of %s was not read", session_id)
-            return
+            await self._read_run(session_id, task_id)
+        except Exception:
+            log.warning(
+                "work host: agent session %s was not read for the waits",
+                session_id,
+                exc_info=True,
+            )
+
+    async def _read_run(self, session_id: str, task_id: int) -> None:
+        state = await self._sessions.state(session_id)
         if state is None:
             self._run_seen.pop(session_id, None)
             return
@@ -989,7 +1027,7 @@ class WorkHost:
         # keep running, for the next holder of the lease to adopt.
         self._organisations = {}
         self._organisation_of_workspace = {}
-        self._organising = set()
+        self._organising = {}
         self._waits = None
         self._run_seen = {}
         self._composing = None
@@ -1066,12 +1104,25 @@ class WorkHost:
                 )
         if not self._holds(term):
             return
-        await self._start_waits()
-        for org in list(self._organisations.values()):
-            if not self._holds(term):
-                return
-            org.waits_changed(self._waits.open() if self._waits else ())
-            await org.start()
+        try:
+            await self._start_waits()
+        except Exception:
+            # Without the waits the host still serves: the organisations run, no wait is routed until the next
+            # adoption.
+            log.exception("work host: the waits did not start")
+        await self._start_organisations(term)
+
+    async def _start_organisations(self, term: int) -> None:
+        """The loops of each organisation not started yet; one that fails is logged and tried again at the next
+        sweep, the others start."""
+        for organisation, org in list(self._organisations.items()):
+            if not self._holds(term) or org.started:
+                continue
+            try:
+                org.waits_changed(self._waits.open() if self._waits else ())
+                await org.start()
+            except Exception:
+                log.exception("work host: organisation %s did not start", organisation)
 
     async def _known_workspaces(self) -> list[str]:
         await self._store.ensure(PROJECTS)
@@ -1083,9 +1134,12 @@ class WorkHost:
         )
 
     async def _sweep(self, term: int) -> None:
-        """The sweep rules of each workspace; it ends early when the lease is lost."""
+        """The sweep rules of each workspace, and the start of an organisation whose start failed; it ends early when
+        the lease is lost."""
         try:
             await self._sweep_workspaces(term)
+            if self._binding is not None and self._ready:
+                await self._start_organisations(term)
         finally:
             self._sweeps += 1
 

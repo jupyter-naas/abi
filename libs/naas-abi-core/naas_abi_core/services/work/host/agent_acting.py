@@ -3,12 +3,14 @@
 
 - **A coordinator** acts as `coordinator/<org>/<person>/<kind>:<id>`, from the consent its person gave at its switch-on
   (stored on its config). **A thread's agent** as `thread/<org>/<person>/<org>:<thread>`, opened at its start from its
-  coordinator's consent, its reach the projects of its thread. **A Master** as `master/<org>/<person>`, its reach the
+  coordinator's consent, its reach the projects of its thread (as the thread store gives them to the launch); its
+  other calls (a stop, a prompt, a read) only mint a delegation and never change the account. **A Master** as `master/<org>/<person>`, its reach the
   organisation: a coordinator's Master from its coordinator's consent; a person's own Master from its start by its
   person (`MasterSession.by`, the person themselves). `AgentAccounts.acting` mints the delegation of each call in
   process (in a worker thread: IAM is sync); it is never stored.
-- **No delegation** (no consent, the account switched off or deleted, the person suspended or deleted): a start is
-  refused with the reason (`StartRefused`, which the coordinator's state shows); a prompt is not delivered. A stop that
+- **No delegation** (no consent, the account switched off or deleted, the person suspended or deleted, its place or
+  project gone: `CANT_MINT`): a start is refused with the reason (`StartRefused`, which the coordinator's state
+  shows); a prompt is not delivered. A stop that
   the agent's account can no longer make (its consent was just revoked by a switch-off, its person lost the right) is
   the system's: it is made as the work service's account, which cancels the turns of the sessions placed under a
   `work:project` (a project coordinator's, an organisation coordinator's and a Master's, in the home project). A
@@ -36,7 +38,7 @@ from naas_abi_core.engine.call_context import (
     user,
 )
 from naas_abi_core.services.iam import agent_accounts
-from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam.IAMPorts import IAMError, PermissionDeniedError
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.work.coordinators.domain.models import (
     ChatKey,
@@ -72,11 +74,20 @@ from naas_abi_core.services.work.runs.domain.models import (
     SessionFailed,
     SessionUnavailable,
 )
-from naas_abi_core.services.work.WorkPorts import History
+from naas_abi_core.services.work.WorkPorts import History, WorkError
 
 log = logging.getLogger(__name__)
 
 CANT_ACT = "It doesn't act: {why}."
+# What making an agent's delegation can raise besides `NotActing`: a person suspended or deleted at IAM, a container
+# gone, a project gone (`WorkNotFound`), a right refused.
+CANT_MINT: tuple[type[Exception], ...] = (
+    PermissionDeniedError,
+    IAMError,
+    ValueError,
+    LookupError,
+    WorkError,
+)
 
 
 @dataclass(frozen=True)
@@ -133,13 +144,18 @@ class AgentActing:
         )
 
     async def thread(
-        self, key: CoordinatorKey, thread: int, projects: tuple[int, ...]
+        self,
+        key: CoordinatorKey,
+        thread: int,
+        projects: tuple[int, ...] = (),
+        open_account: bool = False,
     ) -> CallContext:
-        """A thread's agent's call: its account opened (or made active again) from its coordinator's consent, its reach
-        the thread's projects (its coordinator's project when it follows none yet)."""
+        """A thread's agent's call, from its coordinator's consent. `open_account` (at its start): its account opened
+        (or made active again) first, its reach the thread's `projects` (its coordinator's project when it follows none
+        yet). Its other calls only mint: the account and its reach stay as its start made them."""
         consent = await self._consent(key)
         name = thread_account(self.organisation, key, thread)
-        if self._accounts is not None:
+        if open_account and self._accounts is not None:
             reach = await self._reach_of(projects)
             accounts = self._accounts
             await asyncio.to_thread(
@@ -281,7 +297,6 @@ class ActingCoordinatorLauncher:
         self._inner = inner
         self._acting = acting
         self._sessions = _Sessions(resolve)
-        self._threads: dict[ChatKey, tuple[int, ...]] = {}
 
     def reported(self, session_id: str, state: Any) -> SeenAgent:
         result: SeenAgent = self._inner.reported(session_id, state)
@@ -300,13 +315,12 @@ class ActingCoordinatorLauncher:
                 projects = tuple(p.id for p in launch.thread.projects) or (
                     (key.project_id,) if key.kind is Kind.PROJECT else ()
                 )
-                self._threads[chat] = projects
                 context = await self._acting.thread(
-                    key, launch.thread.thread.id, projects
+                    key, launch.thread.thread.id, projects, open_account=True
                 )
             else:
                 context = await self._acting.coordinator(key)
-        except NotActing as refused:
+        except CANT_MINT as refused:
             raise StartRefused(CANT_ACT.format(why=_why(refused))) from None
         with use_call_context(context):
             launched: Launched = await self._inner.launch(launch)
@@ -327,9 +341,14 @@ class ActingCoordinatorLauncher:
         if chat is not None:
             try:
                 context = await self._context(chat)
-            except NotActing as refused:
+            except CANT_MINT as refused:
                 log.info("work: %s stops as the system: %s", chat, _why(refused))
-        await _stop_as(self._inner, session_id, context)
+        try:
+            await _stop_as(self._inner, session_id, context)
+        except (PermissionDeniedError, SessionFailed, SessionUnavailable) as failed:
+            # Neither its account nor the system may stop it (a workspace coordinator's session): its state says so,
+            # and a halt or a switch-off goes on with the other sessions.
+            raise StartRefused(f"It couldn't be stopped: {failed}") from None
         if context is not None and chat is not None:
             self._acting.record(
                 "coordinator_stopped" if chat.thread is None else "thread_stopped",
@@ -347,7 +366,7 @@ class ActingCoordinatorLauncher:
             )
         try:
             context = await self._context(chat)
-        except NotActing as refused:
+        except CANT_MINT as refused:
             raise NotDelivered(CANT_ACT.format(why=_why(refused))) from None
         with use_call_context(context):
             taken: bool = await self._inner.brief(session_id, text)
@@ -367,21 +386,17 @@ class ActingCoordinatorLauncher:
         if chat is not None:
             try:
                 context = await self._context(chat)
-            except NotActing:
+            except CANT_MINT:
                 context = None
         with use_call_context(context or _system()):
             result: SeenAgent | None = await self._inner.seen(session_id)
         return result
 
     async def _context(self, chat: ChatKey) -> CallContext:
+        """The delegation of a call after the start: minted only, the account unchanged."""
         if chat.thread is None:
             return await self._acting.coordinator(chat.coordinator)
-        projects = self._threads.get(chat) or (
-            (chat.coordinator.project_id,)
-            if chat.coordinator.kind is Kind.PROJECT
-            else ()
-        )
-        return await self._acting.thread(chat.coordinator, chat.thread, projects)
+        return await self._acting.thread(chat.coordinator, chat.thread)
 
 
 class ActingAgentLauncher:
@@ -416,7 +431,7 @@ class ActingAgentLauncher:
         by = launch.by.id if launch.by is not None else None
         try:
             context = await self._acting.master(key, by, open_account=True)
-        except NotActing as refused:
+        except CANT_MINT as refused:
             raise MasterRefused(CANT_ACT.format(why=_why(refused))) from None
         with use_call_context(context):
             launched: MasterLaunched = await self._inner.launch(launch)
@@ -437,7 +452,7 @@ class ActingAgentLauncher:
         if found is not None:
             try:
                 context = await self._acting.master(found[0], found[1], False)
-            except NotActing as refused:
+            except CANT_MINT as refused:
                 log.info("work: a Master stops as the system: %s", _why(refused))
         await _stop_as(self._inner, session_id, context)
         if context is not None and found is not None:
@@ -453,7 +468,7 @@ class ActingAgentLauncher:
             )
         try:
             context = await self._acting.master(found[0], found[1], False)
-        except NotActing as refused:
+        except CANT_MINT as refused:
             raise MasterRefused(CANT_ACT.format(why=_why(refused))) from None
         with use_call_context(context):
             taken: bool = await self._inner.brief(session_id, text)
@@ -469,12 +484,14 @@ class ActingAgentLauncher:
         if found is not None:
             try:
                 context = await self._acting.master(found[0], found[1], False)
-            except NotActing:
+            except CANT_MINT:
                 context = None
         with use_call_context(context or _system()):
             result: MasterSeen | None = await self._inner.seen(session_id)
         return result
 
 
-def _why(refused: NotActing) -> str:
-    return WHY.get(refused.reason, refused.reason)
+def _why(refused: Exception) -> str:
+    if isinstance(refused, NotActing):
+        return WHY.get(refused.reason, refused.reason)
+    return str(refused) or type(refused).__name__

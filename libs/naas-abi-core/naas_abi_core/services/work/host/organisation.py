@@ -189,6 +189,8 @@ class OrganisationContext:
     coordinators: Coordinators | None = None
     master_agent: MasterAgent | None = None
     routing: WaitRouting | None = None
+    # The organisation's open waits (`OrganisationWork.open_waits`): none until it is built.
+    open_waits: Callable[[], list[Wait]] = list
 
 
 Rights = Callable[[CoordinatorKey], Awaitable[str | None]]
@@ -262,6 +264,11 @@ class OrganisationWork:
 
     # Life
 
+    @property
+    def started(self) -> bool:
+        """Its loops started (`start`)."""
+        return self._started
+
     def attach(self, work: WorkspaceWork) -> None:
         """A workspace of the organisation, composed: its board hands its owner changes and its agents' new tasks to
         the coordinators, and its changes reach the news and the quiet projects."""
@@ -276,7 +283,9 @@ class OrganisationWork:
     async def adopt(self) -> None:
         """What a stopped process left: live coordinators and Masters stay live until the service says their sessions
         ended, starts a restart cut are asked again with their run ids, the Masters' requests that expired meanwhile
-        expire, and the routed waits kept are read, those never handed handed now. Before the waits start."""
+        expire, and the routed waits kept are read, those never handed handed now. Before the waits start. Each
+        coordinator's right is checked first: one halted then is neither started again nor left running."""
+        await self.check_rights()
         await self.coordinators.adopt()
         await self.master_agent.adopt()
         await self.master.adopt()
@@ -288,18 +297,19 @@ class OrganisationWork:
         for its person. On the host's loop, until `close`."""
         if self._started:
             return
-        self._started = True
         await self.coordinators.start()
         await self.requests.start()
         await self.proposals.start()
         await self.quiet.start()
         await self.master_agent.watch()
         loop = asyncio.get_running_loop()
-        self._loops.append(
-            loop.create_task(self.master.keep_expiring(self.timings.expire_every))
-        )
-        if self.rights is not None:
-            self._loops.append(loop.create_task(self._check_rights_every()))
+        if not self._loops:
+            self._loops.append(
+                loop.create_task(self.master.keep_expiring(self.timings.expire_every))
+            )
+            if self.rights is not None:
+                self._loops.append(loop.create_task(self._check_rights_every()))
+        self._started = True  # after each start: a start that failed is tried again
 
     async def close(self) -> None:
         """Stops the loops and the work under way; saves under way finish. The agent sessions keep running: the next
@@ -450,17 +460,24 @@ class OrganisationWork:
         the reason."""
         if self.rights is None:
             return
-        for key in sorted(await self.coordinators.switched_on(), key=str):
+        configs = await self.coordinators.switched_on_configs()
+        for config in sorted(configs, key=lambda c: str(c.key)):
+            key = config.key
+            if self.coordinators.halted(key) is not None:
+                continue
             try:
                 why = await self.rights(key)
             except Exception:
                 log.exception("work host: the right of %s was not read", key)
                 continue
-            if why is not None and self.coordinators.halted(key) is None:
+            # Halted only if it is still the switch-on read here: one its person switched again meanwhile runs.
+            if why is not None and await self.coordinators.halt(
+                key, NOT_ACTING.format(why=why), config
+            ):
                 log.info("work host: %s stops: %s", key, why)
-                await self.coordinators.halt(key, NOT_ACTING.format(why=why))
 
     async def _check_rights_every(self) -> None:
+        """Checked at the adoption (`adopt`), then each `rights_every`."""
         while True:
             await asyncio.sleep(self.timings.rights_every)
             try:
@@ -727,6 +744,7 @@ def compose_organisation(
         timings,
     )
     waits_cell.append(work.open_waits)
+    context.open_waits = work.open_waits
     return work
 
 

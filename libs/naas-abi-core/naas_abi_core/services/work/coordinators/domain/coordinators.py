@@ -179,6 +179,10 @@ class Coordinators:
         """The coordinators switched on, every person's, from their settings alone: lighter than `states`."""
         return {config.key for config in await self._store.configs() if config.enabled}
 
+    async def switched_on_configs(self) -> list[CoordinatorConfig]:
+        """The configs of the coordinators switched on, each with the consent its person gave at its switch-on."""
+        return [config for config in await self._store.configs() if config.enabled]
+
     def on_change(self, listener: Callable[[], None]) -> None:
         """Hears a coordinator start, stop, fail to start, take a reason, or its settings change."""
         self._listeners.append(listener)
@@ -335,28 +339,42 @@ class Coordinators:
                 self._changed()
         return await self.state(key)
 
-    async def halt(self, key: CoordinatorKey, why: str) -> None:
+    async def halt(
+        self, key: CoordinatorKey, why: str, read: CoordinatorConfig | None = None
+    ) -> bool:
         """Stops a coordinator that may no longer act for its person (its person lost the right to it, its account
-        can't act), and its threads' agents, with `why` as its state's error. Nothing starts it again, a wake included,
-        until its person switches it again (`configure`): what woke it waits. Halting a halted one changes nothing."""
-        if self._halted.get(key) == why:
-            return
-        self._halted[key] = why
+        can't act), and its threads' agents, with `why` as its state's error. Nothing starts it again, a wake or an
+        adoption included, until its person switches it again (`configure`): what woke it waits. `read`: its config
+        as the caller read it before it found `why`; a coordinator switched again since (a newer version, or off) is
+        not halted. Halting a halted one changes nothing. True when it halts it."""
+        main = self._runtime(ChatKey(key))
+        async with main.lock:
+            if self._halted.get(key) == why:
+                return False
+            if read is not None:
+                config = await self._store.config(key)
+                if not config.enabled or config.version != read.version:
+                    return False
+            self._halted[key] = why
         for chat in (ChatKey(key), *self._thread_chats(key)):
-            await self._retire(chat)
+            if self._halted.get(key) != why:
+                break  # switched again meanwhile: what is left runs
+            await self._retire(chat, drop=False)
             self._runtime(chat).error = why
         self._changed()
+        return True
 
     def halted(self, key: CoordinatorKey) -> str | None:
         """Why the coordinator is halted (`halt`); None when it isn't."""
         return self._halted.get(key)
 
-    async def _retire(self, chat: ChatKey) -> None:
+    async def _retire(self, chat: ChatKey, drop: bool = True) -> None:
         """Stops a coordinator whose project or workspace is gone, or a thread's agent whose coordinator went off or
-        whose thread ended, and drops what was waiting to go in."""
+        whose thread ended, and drops what was waiting to go in (`drop`; a halt keeps it)."""
         runtime = self._runtime(chat)
         async with runtime.lock:
-            await self._reasons.clear(chat.coordinator, chat.thread)
+            if drop:
+                await self._reasons.clear(chat.coordinator, chat.thread)
             runtime.ended = False
             await self._stop_quietly(chat, runtime)
         self._changed()
@@ -1000,7 +1018,14 @@ class Coordinators:
             self._saved[session.chat] = session
             runtime = self._runtime(session.chat)
             runtime.clear_since = now
-            if session.launching:
+            if (why := self._halted.get(session.chat.coordinator)) is not None:
+                # Halted before its adoption: never started again, a live one stopped.
+                runtime.error = why
+                if session.launching:
+                    self._spawn(self._unstart(session.chat))
+                if session.live:
+                    self._spawn(self._retire(session.chat, drop=False))
+            elif session.launching:
                 runtime.starting = True
                 self._spawn(self._relaunch(session.chat))
         if self.live_sessions():
@@ -1013,6 +1038,16 @@ class Coordinators:
                 self._spawn(self._reconcile(session.chat))
                 self._spawn(self._deliver(session.chat))
 
+    async def _unstart(self, chat: ChatKey) -> None:
+        """A start a restart cut whose coordinator is halted: no longer starting."""
+        runtime = self._runtime(chat)
+        async with runtime.lock:
+            current = await self._sessions.get(chat.coordinator, chat.thread)
+            if current is not None and current.launching:
+                await self._save(replace(current, launching=False))
+            runtime.starting = False
+        self._changed()
+
     async def _relaunch(self, chat: ChatKey) -> None:
         """A start a restart cut: asked again with its run id, which gives the session the first ask made, if any. When
         it can't be asked again (its place is gone), it is no longer starting, and its state says why."""
@@ -1020,6 +1055,11 @@ class Coordinators:
         async with runtime.lock:
             current = await self._sessions.get(chat.coordinator, chat.thread)
             if current is None or not current.launching or runtime.launching:
+                return
+            if (why := self._halted.get(chat.coordinator)) is not None:
+                await self._save(replace(current, launching=False))
+                runtime.starting, runtime.error = False, why
+                self._changed()
                 return
             try:
                 launch = await self._launch_of(

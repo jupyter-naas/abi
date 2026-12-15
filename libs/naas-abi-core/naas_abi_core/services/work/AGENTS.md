@@ -390,11 +390,19 @@ composed (the host tests that need none).
   attached to its organisation (composed then if it is new). A fence drops them with the workspaces and cancels their
   tasks; a stop closes them (`OrganisationWork.close`, `Waits.stop`) before the lease goes. So two processes never run
   them at the same time, in a handover too: their agent sessions keep running, and the next holder adopts them.
+  `WorkHost.organisation(org)` composes one at its first use; a call during its composition waits for it, and gets
+  `WorkUnavailable` if it failed (what its adoption started is closed: the next use composes it again). Nothing the
+  composition calls goes through `organisation()`: each organisation's agents read its home project from their own
+  composition. One organisation never stops the host: its composition, the waits' start and each organisation's
+  start fail alone (logged); an organisation whose start failed is started at a later sweep.
 - **The waits are the platform's.** The wait history is platform-wide (`DocumentWaitHistory.open_waits` reads every
   open span), so the host keeps one `Waits`: its facts are every composed workspace's (`HostWaitFacts` over each
   `BoardWaitFacts`), the live agent sessions of the runs it follows (their state read once per report), and each
   organisation's live coordinators and Masters. Each open wait is routed by its workspace's organisation
-  (`OrganisationWork.route`); each organisation's routing observes only its own waits.
+  (`OrganisationWork.route`); each organisation's routing observes only its own waits. A workspace whose facts fail
+  to read gives its last facts read (none before its first read), so it neither stops the others' waits nor closes
+  its own. A run session whose state or owner fails to read is left out of the facts until the next report: the
+  waits never stop a run's report or the host's follow-up of the sessions.
 - **The boards of an organisation.** Its ports read the boards of its workspaces through `Scope`
   (`host/organisation_adapters.py`): each call goes to the board of the task, the project or the run's session it
   names, in that organisation alone (another organisation's task is no task here), and a call that spans boards reads
@@ -407,9 +415,12 @@ composed (the host tests that need none).
 - **Who acts.** Each call of a coordinator, a thread's agent or a Master on the `agent_session` service runs as its
   account on behalf of its person (`host/agent_acting.py`: `ActingCoordinatorLauncher`, `ActingAgentLauncher`, with
   `AgentAccounts.acting`): a coordinator from the consent its person gave at its switch-on; a thread's agent and a
-  coordinator's Master from their coordinator's consent; a person's own Master from its start by that person. No
-  delegation (`NotActing`): a start is refused with the reason. A stop the account can no longer make is the work
-  service's account's (it cancels the turns of sessions under a `work:project`). A person's switch is
+  coordinator's Master from their coordinator's consent; a person's own Master from its start by that person. A
+  thread's account and a Master's are opened (made, or made active again, with their reach) at their start only:
+  their other calls mint a delegation and never change the account. No delegation (`NotActing`, or IAM refusing it:
+  the person suspended or deleted, a place gone): a start is refused with the reason, a prompt not delivered. A stop
+  the account can no longer make is the work service's account's (it cancels the turns of sessions under a
+  `work:project`). A stop of an agent cancels its turn; the `agent_session` service stops its idle agent later. A person's switch is
   `OrganisationWork.switch` (in their own call: the account made with its reach, the consent stored); the operations
   of `Work` that call it come with the routes.
 - **Reports.** The host gives each report of the `agent_session` bus topic (`session_reported`) for a coordinator's or
@@ -417,10 +428,13 @@ composed (the host tests that need none).
 - **History.** Each start, stop and prompt of a coordinator, a thread's agent or a Master is recorded
   (`coordinator_started`, `coordinator_stopped`, `coordinator_prompted`, `thread_*`, `master_*`) with its account and
   its person, beside the accounts' own records.
-- **A right lost.** Each minute, and on demand (`OrganisationWork.check_rights`), each coordinator switched on is
-  checked: its account acts for its person, and its person holds `work:ConfigureCoordinator` on it. If not, it is
-  halted (`Coordinators.halt`): its session and its threads' stop, its state's error says why, and no wake starts it
-  again until its person switches it again.
+- **A right lost.** At each adoption (before the coordinators adopt), each minute, and on demand
+  (`OrganisationWork.check_rights`), each coordinator switched on is checked: its account acts for its person, and its
+  person holds `work:ConfigureCoordinator` on it. If not, it is halted (`Coordinators.halt`): its session and its
+  threads' stop, its state's error says why, and nothing starts it again (a wake, a look, an adoption's restart of a
+  cut start) until its person switches it again; what woke it waits. A halt is in memory: each adoption checks the
+  rights again before anything starts. It halts only the config it read (`halt(..., read)`): one its person switched
+  again meanwhile runs on.
 
 **Not composed yet**, each with what binds it later:
 
@@ -1027,11 +1041,16 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   `tests/agent_session_agent_accounts_test.py`.
 - The organisations: `host/organisation_test.py` (in memory: a wait on a person's run wakes their coordinator, in
   their chain alone; an adoption after a restart that neither wakes it again nor drops the wait it holds; a fence
-  that stops the coordinators; a handover where two hosts never run them at once; a coordinator whose person lost
-  the right stops with the reason), `tests/work_coordinators_test.py` (IAM and the `agent_session` service with the
-  fake ACP agent: a switch-on in the person's call, a wait on their run routed to their project coordinator, whose
-  session is theirs, started by its account, in the project; a person who left the workspace: their coordinator stops
-  with the reason), `host/work_api_test.py`, `host/coordinator_bindings_test.py`.
+  that stops the coordinators; a handover where the coordinators' loops of two hosts never run at once; a coordinator
+  whose person lost the right stops with the reason, and stays halted after a restart; an organisation whose start
+  fails, started at a later sweep; a run session the waits cannot read, whose report still reaches its run),
+  `tests/work_coordinators_test.py` (IAM and the `agent_session` service with the fake ACP agent: a switch-on in the
+  person's call, a wait on their run routed to their project coordinator, whose session is theirs, started by its
+  account, in the project; a person who left the workspace: their coordinator stops with the reason; a person
+  suspended: their coordinator and its thread's agent both stop, as the work service's account; an organisation
+  coordinator whose start a restart cut starts again at the adoption, in the home project), `host/work_api_test.py`
+  (another organisation's task named in a body, the waits on the board), `host/organisation_adapters_test.py` (a
+  workspace whose wait facts fail), `host/coordinator_bindings_test.py`.
 - A run's events: `host/run_events_test.py` (the rules of a run's stay, the replay before a start point) and
   `tests/work_run_events_test.py` (with `work_runs_test.py`'s world: in process, and over a local `nats-server` from a
   client: a reader of the task, a start point, `GetTask` refused, the owner's later use not given, a drain that moves
@@ -1074,7 +1093,7 @@ The bindings of the coordinators, waits and Masters (`host/organisation.py`, `Wo
 | `coordinators.CoordinatorModels`, `master.MasterModels` | `OfferCoordinatorModels`, `OfferMasterModels`: the offers of the organisation's workspaces (`ProfileOfferedModels`, as agent_session's `OfferCheck` reads them) |
 | `coordinators.CoordinatorLauncher`, `master.AgentLauncher` | `ActingCoordinatorLauncher` on `RunsCoordinatorLauncher`, `ActingAgentLauncher` on `RunsAgentLauncher`, both on `AgentSessionAgents`; each call as the agent's account for its person |
 | `coordinators.TaskAgents`, `RequestTasks`, `ProposalTasks`, `QuietTasks`, `TaskProgress` | `OrganisationTaskAgents`, ... over each workspace's `BoardTaskAgents`, `BoardRequestTasks`, `BoardProposalTasks`, `BoardQuietTasks`, `BoardTaskProgress`; a run session read and answered as the caller (`AgentSessionRequests`), its owner from the service (`AgentSessionOwners`) |
-| `coordinators.CoordinatorBoard`, `master.MasterBoard`, `master.ApiDispatcher` | `RouteCoordinatorBoard`, `RouteMasterBoard` on `WorkApiDispatcher`: the `Work` service in process, for the organisation's workspaces, a write as its approver |
+| `coordinators.CoordinatorBoard`, `master.MasterBoard`, `master.ApiDispatcher` | `RouteCoordinatorBoard`, `RouteMasterBoard` on `WorkApiDispatcher`: the `Work` service in process, for the organisation's workspaces (a task of another one is 404, also when the body names it: a link's `other_id`, a move's `before`), its open waits on the board, a write as its approver |
 | `coordinators.CoordinatorMasters`, `master.MasterCoordinators`, `master.MasterEvents`, `master.MasterProjects` | `AgentCoordinatorMasters`, `ConversationsMasterCoordinators`, `CoordinatorMasterEvents`, `RunsMasterProjects` over the organisation's projects |
 | `coordinators.OpenItems` | `LogOpenItems` on the conversation log, the proposals and what routing holds |
 | `coordinators.CoordinatorSecrets` | `NamedCoordinatorSecrets`: names, levels, descriptions, never a value (none listed until the secret service has levels) |

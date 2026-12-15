@@ -42,6 +42,7 @@ from naas_abi_core.services.work.host.organisation import (
     OrganisationBinding,
     OrganisationContext,
     OrganisationTimings,
+    OrganisationWork,
 )
 from naas_abi_core.services.work.host.organisation_adapters import (
     AgentSessionsBinding,
@@ -91,15 +92,18 @@ class Service:
         self.runs = InMemoryRuns()
         self.coordinators = InMemoryCoordinatorLauncher()
         self.masters = InMemoryAgentLauncher()
-        self.lost: dict[
-            str, str
-        ] = {}  # person: why they may no longer have a coordinator act for them
-        self.live: dict[
-            str, int
-        ] = {}  # the hosts that run the organisations now, by owner
+        # person: why they may no longer have a coordinator act for them
+        self.lost: dict[str, str] = {}
+        # Each host's compositions, by owner: what runs of them is read from their domains.
+        self.composed: dict[str, list[OrganisationContext]] = {}
 
 
-def binding(service: Service, host_of: Callable[[], WorkHost]) -> OrganisationBinding:
+def binding(
+    service: Service,
+    host_of: Callable[[], WorkHost],
+    owner: str = "",
+    timings: OrganisationTimings = TIMINGS,
+) -> OrganisationBinding:
     async def rights(key: CoordinatorKey) -> str | None:
         return service.lost.get(key.person)
 
@@ -108,8 +112,12 @@ def binding(service: Service, host_of: Callable[[], WorkHost]) -> OrganisationBi
             WorkService(host_of()), ctx.organisation, ctx.scope.composed
         )
 
+    def launcher(ctx: OrganisationContext) -> Any:
+        service.composed.setdefault(owner, []).append(ctx)
+        return service.coordinators
+
     return OrganisationBinding(
-        coordinator_launcher=lambda ctx: service.coordinators,
+        coordinator_launcher=launcher,
         agent_launcher=lambda ctx: service.masters,
         coordinator_models=lambda ctx: InMemoryCoordinatorModels(),
         master_models=lambda ctx: InMemoryMasterModels(),
@@ -118,11 +126,18 @@ def binding(service: Service, host_of: Callable[[], WorkHost]) -> OrganisationBi
         secret_rights=lambda ctx: AllowEverySecretRight(),
         task_sessions=AgentSessionsBinding(service.runs),
         rights=lambda ctx: rights,
-        timings=TIMINGS,
+        timings=timings,
     )
 
 
-def new_host(document_root, object_storage, service: Service, owner: str) -> WorkHost:
+def new_host(
+    document_root,
+    object_storage,
+    service: Service,
+    owner: str,
+    timings: OrganisationTimings = TIMINGS,
+    **options: Any,
+) -> WorkHost:
     store = WorkStore(document_root.for_namespace(NAMESPACE), OutboxChangeEvents())
     host: WorkHost | None = None
     host = WorkHost(
@@ -131,7 +146,8 @@ def new_host(document_root, object_storage, service: Service, owner: str) -> Wor
         sessions=service.runs,
         owner=owner,
         lease_seconds=LEASE,
-        organisations=binding(service, lambda: host),  # type: ignore[arg-type,return-value]
+        organisations=binding(service, lambda: host, owner, timings),  # type: ignore[arg-type,return-value]
+        **options,
     )
     return host
 
@@ -141,12 +157,24 @@ def service() -> Service:
     return Service()
 
 
+# Host b checks the rights each hour: only its adoption checks them.
+SLOW_RIGHTS = OrganisationTimings(
+    coordinators_every=0.2,
+    requests_every=0.2,
+    proposals_every=0.2,
+    masters_every=0.2,
+    expire_every=0.2,
+    rights_every=3600.0,
+)
+
+
 @pytest.fixture
 def hosts(
     document_root, object_storage, service
 ) -> Iterator[tuple[WorkHost, WorkHost]]:
     made = [
-        new_host(document_root, object_storage, service, owner) for owner in ("a", "b")
+        new_host(document_root, object_storage, service, "a"),
+        new_host(document_root, object_storage, service, "b", SLOW_RIGHTS),
     ]
     try:
         yield made[0], made[1]
@@ -283,15 +311,28 @@ def test_a_fence_stops_the_coordinators(hosts, service):
     assert coordinator_launches(service, key) == []
 
 
+def running(service: Service, owner: str) -> bool:
+    """Whether a composition of the host runs now: its coordinators' loop, which only its close ends (after the loop
+    task ended)."""
+    return any(
+        ctx.coordinators is not None and ctx.coordinators._loop is not None
+        for ctx in list(service.composed.get(owner, ()))
+    )
+
+
 def test_in_a_handover_two_hosts_never_run_the_coordinators_at_once(hosts, service):
     a, b = hosts
     both: list[float] = []
+    seen = {"a": False, "b": False}
     watching = threading.Event()
     watching.set()
 
     def watch() -> None:
         while watching.is_set():
-            if a._organisations and b._organisations:
+            in_a, in_b = running(service, "a"), running(service, "b")
+            seen["a"] |= in_a
+            seen["b"] |= in_b
+            if in_a and in_b:
                 both.append(time.monotonic())
             time.sleep(0.002)
 
@@ -302,15 +343,17 @@ def test_in_a_handover_two_hosts_never_run_the_coordinators_at_once(hosts, servi
         wait_for(lambda: a.serving)
         project_id, _, _ = mias_run(a, service)
         switch_on(a, project_key(project_id, MIA))
+        wait_for(lambda: running(service, "a"))
         b.start()
         time.sleep(3 * LEASE)  # b waits for the lease
-        assert not b.organisations
+        assert not running(service, "b")
         a.stop()
-        wait_for(lambda: b.serving and bool(b.organisations))
-        assert a.organisations == {}
+        assert not running(service, "a")  # stopped before its lease went
+        wait_for(lambda: b.serving and running(service, "b"))
     finally:
         watching.clear()
         watcher.join(5)
+    assert seen == {"a": True, "b": True}
     assert both == []
 
 
@@ -344,3 +387,80 @@ def test_a_coordinator_whose_person_lost_the_right_stops_with_the_reason(
     # Nothing wakes it again while the reason stands.
     with pytest.raises(StartRefused, match="no longer a member"):
         on_loop(a, org.coordinators.wake(key, "Something to look at"))
+
+
+def test_a_halted_coordinator_stays_halted_after_a_restart(hosts, service):
+    a, b = hosts
+    a.start()
+    wait_for(lambda: a.serving)
+    project_id, _, session_id = mias_run(a, service)
+    key = project_key(project_id, MIA)
+    switch_on(a, key)
+    asks(a, service, session_id)
+    wait_for(lambda: len(coordinator_launches(service, key)) == 1)
+    a.run_settled()
+    service.lost[MIA] = "Mia is no longer a member of the workspace"
+    wait_for(lambda: a.organisations[WORKSPACE].coordinators.halted(key) is not None)
+    a.run_settled()
+
+    # b checks the rights each hour: its adoption alone keeps it halted, and what woke it (kept) starts nothing.
+    b.start()
+    a.stop()
+    wait_for(lambda: b.serving)
+    org = b.organisations[WORKSPACE]
+    assert org.coordinators.halted(key) is not None
+    time.sleep(1.0)  # many looks of b's coordinators
+    b.run_settled()
+    assert len(coordinator_launches(service, key)) == 1
+    state = on_loop(b, org.coordinators.state(key))
+    assert not state.live
+    assert state.error is not None and "no longer a member" in state.error
+
+
+def test_an_organisation_whose_start_fails_neither_stops_the_host_nor_stays_unstarted(
+    document_root, object_storage, service, monkeypatch
+):
+    start = OrganisationWork.start
+    failures = [RuntimeError("the requests' store does not answer")]
+
+    async def failing_once(self: OrganisationWork) -> None:
+        if failures:
+            raise failures.pop()
+        await start(self)
+
+    monkeypatch.setattr(OrganisationWork, "start", failing_once)
+    a = new_host(document_root, object_storage, service, "a", sweep_seconds=0.3)
+    try:
+        a.start()
+        wait_for(lambda: a.serving)
+        mias_run(a, service)  # composes the organisation: its start fails once
+        # The host serves, and a later sweep starts it.
+        org = a.organisations[WORKSPACE]
+        wait_for(lambda: org.started)
+        assert failures == []
+        assert org.coordinators._loop is not None
+    finally:
+        a.stop()
+
+
+def test_a_run_session_the_waits_cannot_read_still_reaches_its_run(hosts, service):
+    a, _ = hosts
+    a.start()
+    wait_for(lambda: a.serving)
+    _, _, session_id = mias_run(a, service)
+    reports: list[str] = []
+
+    async def unreadable(session_id: str, task_id: int) -> None:
+        raise RuntimeError("the task does not read")
+
+    work = a._workspaces[WORKSPACE]
+    report = work.runs.report
+
+    async def reported(task: int, session: str) -> Any:
+        reports.append(session)
+        return await report(task, session)
+
+    a._read_run = unreadable  # type: ignore[method-assign]
+    work.runs.report = reported  # type: ignore[method-assign]
+    asks(a, service, session_id)
+    wait_for(lambda: session_id in reports)

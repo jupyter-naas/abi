@@ -5,7 +5,9 @@ adapters.
 In workspace `ws-1` of organisation `org-1`: `mia` and `max` are members. Mia switches her coordinator of a project on,
 in her own call: its account is made, with her consent. Her task's build asks her a permission: the wait on her is
 routed to her project coordinator, whose agent session starts as its account on her behalf (hers, started by the
-account), in the project. Max's chain takes nothing of it.
+account), in the project. Max's chain takes nothing of it. A coordinator whose person left the workspace, or was
+suspended, stops with the reason, its threads' agents too. An organisation coordinator whose start a restart cut starts
+again at the adoption, in the home project.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.engine.call_context import as_service_account, current_call_context
 from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapters import (
     LivePublisherBusAdapter,
@@ -27,6 +29,9 @@ from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapte
 from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
     FakeClock,
     OfferCheckStaticAdapter,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    LIVE_STATES,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.AgentSessionService import (
@@ -39,9 +44,16 @@ from naas_abi_core.services.agent_session.tests.support import FAKE, build
 from naas_abi_core.services.iam import agent_accounts
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
 from naas_abi_core.services.iam.IAMService import IAMService
+from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness
+from naas_abi_core.services.work.coordinators.adapters.secondary.document_coordinator_sessions import (
+    DocumentCoordinatorSessions,
+)
 from naas_abi_core.services.work.coordinators.domain.models import (
     CoordinatorKey,
+    CoordinatorSession,
+    Opener,
+    organisation_key,
     project_key,
 )
 from naas_abi_core.services.work.host.history import InMemoryHistory
@@ -162,7 +174,8 @@ def world(work_store, object_storage, tmp_path) -> Iterator[World]:
         work_store,
         object_storage,
         sessions=runs,
-        lease_seconds=1.0,
+        # Long enough for a loaded test machine: a lease that runs out fences the host in the middle of a test.
+        lease_seconds=5.0,
         organisation_of=lambda w: holder[0].organisation_of(w),
     )
     history = InMemoryHistory()
@@ -180,14 +193,18 @@ def world(work_store, object_storage, tmp_path) -> Iterator[World]:
         agent.stop_runner()
 
 
-def _switch_on(world: World, key: CoordinatorKey, who: str) -> None:
-    """`who` switches their own coordinator on, in their own call: reach, its project."""
-    reach = world.h.iam.container("work", "project", str(key.id))
-    assert reach is not None
+def _switch_on(
+    world: World, key: CoordinatorKey, who: str, reach: list[str] | None = None
+) -> None:
+    """`who` switches their own coordinator on, in their own call: reach, its project (or `reach`)."""
+    if reach is None:
+        found = world.h.iam.container("work", "project", str(key.id))
+        assert found is not None
+        reach = [found]
 
     async def switch() -> Any:
         org = await world.host.organisation(ORG)
-        return await org.switch(key, True, by=key.person, reach=[reach])
+        return await org.switch(key, True, by=key.person, reach=reach)
 
     world.on_loop(switch, who)
 
@@ -291,3 +308,112 @@ def test_a_coordinator_whose_person_left_the_workspace_stops_with_the_reason(wor
     state = world.on_loop(lambda: org.coordinators.state(key))
     assert not state.live
     assert state.error is not None and "ConfigureCoordinator" in state.error
+
+
+def _live(world: World, session_ids: set[str]) -> set[str]:
+    """Those of the sessions whose agent is live at the service."""
+    return {
+        s.id
+        for s in world.agent.store.list_sessions(limit=200).items
+        if s.id in session_ids and s.state in LIVE_STATES
+    }
+
+
+def test_a_suspended_persons_coordinator_and_its_threads_agents_all_stop(world):
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("web"))
+    mia = world.people["mia"].id
+    key = project_key(project.id, mia)
+    _switch_on(world, key, "mia")
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def wake() -> Any:
+        return await org.coordinators.wake(key, "Look at the board")
+
+    async def open_thread() -> Any:
+        return await org.threads.open(key, "The login", "Fix it.", Opener("Mia", mia))
+
+    world.on_loop(wake)
+    world.on_loop(open_thread)
+    sessions = wait_for(
+        lambda: (
+            len(_coordinator_sessions(world, project.id)) >= 2
+            and _coordinator_sessions(world, project.id)
+        ),
+        what="the coordinator's and its thread's sessions",
+    )
+    ids = {s.id for s in sessions}
+    wait_for(lambda: _live(world, ids) == ids, what="both sessions live")
+
+    # A stop cancels the agent's turn (the service stops the idle agent later): who cancels each one, as whom.
+    cancelled: dict[str, str] = {}
+    cancel = world.agent.cancel
+
+    def cancelling(session_id: str, *args: Any, **kwargs: Any) -> Any:
+        cancelled[session_id] = current_call_context().principal.id
+        return cancel(session_id, *args, **kwargs)
+
+    world.agent.cancel = cancelling  # type: ignore[method-assign]
+    with as_service_account("engine"):
+        world.h.iam.suspend_principal(mia)
+    world.on_loop(org.check_rights)
+
+    # Halted with the reason, and every session of it stopped: its account could no longer act, the system did.
+    assert org.coordinators.halted(key) is not None
+    assert set(cancelled) == ids
+    assert set(cancelled.values()) == {WORK_ACCOUNT}
+    assert not ids & set(org.coordinators.live_sessions())
+    state = world.on_loop(lambda: org.coordinators.state(key))
+    assert not state.live
+    assert state.error is not None and "suspended" in state.error
+
+
+def test_an_organisation_coordinator_whose_start_a_restart_cut_starts_again_at_adoption(
+    world,
+):
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("home"))
+    mia = world.people["mia"].id
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def home() -> Any:
+        settings = await org.coordinators.settings()
+        return await org.coordinators.configure_settings(
+            dataclasses.replace(settings, home_project=project.id)
+        )
+
+    world.on_loop(home)
+    key = organisation_key(ORG, mia)
+    organisation = world.h.iam.container("nexus", "organization", ORG)
+    assert organisation is not None
+    # Her organisation coordinator is hers to configure as a member of the organisation.
+    with as_service_account("engine"):
+        world.h.attach("builtin.member", mia, organisation)
+    home_container = world.h.iam.container("work", "project", str(project.id))
+    assert home_container is not None
+    _switch_on(world, key, "mia", [organisation, home_container])
+
+    # A start the stop cut: saved launching, with its run id, never asked.
+    async def cut() -> None:
+        await DocumentCoordinatorSessions(world.host._store, ORG).save(
+            CoordinatorSession(key, "claude", run_id="cut-1", launching=True)
+        )
+
+    world.on_loop(cut)
+    world.host.stop()
+    world.host.start()
+    wait_for(lambda: world.host.serving, what="the work lease again")
+
+    # Adopted: asked again, in the home project, as Mia's organisation coordinator.
+    sessions = wait_for(
+        lambda: _coordinator_sessions(world, project.id),
+        what="the organisation coordinator's session",
+    )
+    assert sessions[0].owner == mia
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+    state = world.on_loop(lambda: org.coordinators.state(key))
+    wait_for(
+        lambda: world.on_loop(lambda: org.coordinators.state(key)).live,
+        what="it live",
+    )
+    assert state.error is None

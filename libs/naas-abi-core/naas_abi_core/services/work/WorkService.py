@@ -348,17 +348,24 @@ class WorkService(ServiceBase):
 
         service_accounts = frozenset(SERVICE_ACCOUNTS)
 
-        async def home(organisation: str) -> tuple[str, int] | None:
-            return await (await self.host.organisation(organisation)).context.home()
+        def agents_of(ctx: OrganisationContext) -> Any:
+            """The organisation's agents' sessions: their home project read from its own composition (never through
+            the host, which may still compose it)."""
+            if agent_sessions is None:
+                return RefusingRuns()
 
-        if agent_sessions is not None:
-            agents: Any = AgentSessionAgents(
+            async def home(organisation: str) -> tuple[str, int] | None:
+                return await ctx.home()
+
+            return AgentSessionAgents(
                 agent_sessions,
                 self._project_container,
                 self._workspace_name,
                 home,
                 self._profiles,
             )
+
+        if agent_sessions is not None:
             offered: Any = ProfileOfferedModels(
                 lambda workspace: AgentSessionProfiles(
                     agent_sessions, workspace, self._workspace_name
@@ -373,7 +380,6 @@ class WorkService(ServiceBase):
                 owners.owner,
             )
         else:
-            agents = RefusingRuns()
             offered = InMemoryOfferedModels()
             task_sessions = AgentSessionsBinding(
                 runs if runs is not None else RefusingRuns()
@@ -390,7 +396,7 @@ class WorkService(ServiceBase):
                 return session.chat if session is not None else None
 
             return ActingCoordinatorLauncher(
-                RunsCoordinatorLauncher(agents), ctx.acting, resolve
+                RunsCoordinatorLauncher(agents_of(ctx)), ctx.acting, resolve
             )
 
         def agent_launcher(ctx: OrganisationContext) -> Any:
@@ -411,7 +417,7 @@ class WorkService(ServiceBase):
                 return None
 
             return ActingAgentLauncher(
-                RunsAgentLauncher(agents, OrganisationProjects(ctx.scope)),
+                RunsAgentLauncher(agents_of(ctx), OrganisationProjects(ctx.scope)),
                 ctx.acting,
                 resolve,
                 key_of,
@@ -522,7 +528,10 @@ class WorkService(ServiceBase):
             ),
             master_models=lambda ctx: OfferMasterModels(offered, ctx.workspaces),
             api=lambda ctx: WorkApiDispatcher(
-                self, ctx.organisation, ctx.scope.composed
+                self,
+                ctx.organisation,
+                ctx.scope.composed,
+                lambda: ctx.open_waits(),
             ),
             secrets=lambda ctx: NamedCoordinatorSecrets(),
             secret_rights=lambda ctx: (

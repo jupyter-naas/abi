@@ -499,7 +499,8 @@ def wait_facts(work: WorkspaceWork) -> BoardWaitFacts:
 
 class HostWaitFacts:
     """`waits.WaitFacts` of the platform: the facts of every composed workspace, and the live agent sessions
-    (`agents`) once."""
+    (`agents`) once. A workspace whose facts fail to read gives its last ones read (none before its first read): one
+    workspace never stops the waits of the others, nor closes its own open waits."""
 
     def __init__(
         self,
@@ -508,24 +509,32 @@ class HostWaitFacts:
     ) -> None:
         self._workspaces = workspaces
         self._agents = agents
+        self._last: dict[str, Facts] = {}
 
     async def facts(self) -> Facts:
         tasks: list[Any] = []
         sessions: dict[int, Any] = {}
         landings: dict[int, Any] = {}
         projects: list[Any] = []
-        for work in self._workspaces():
+        composed = self._workspaces()
+        for work in composed:
             try:
                 facts = await wait_facts(work).facts()
+                self._last[work.workspace] = facts
             except Exception:
                 log.exception(
-                    "work: the waits of workspace %s were not read", work.workspace
+                    "work: the waits of workspace %s were not read: its last ones count",
+                    work.workspace,
                 )
-                raise
+                if (last := self._last.get(work.workspace)) is None:
+                    continue
+                facts = last
             tasks.extend(facts.tasks)
             sessions.update(facts.sessions)
             landings.update(facts.landings)
             projects.extend(facts.projects)
+        for gone in set(self._last) - {work.workspace for work in composed}:
+            del self._last[gone]
         return Facts(
             tuple(await self._agents()),
             tuple(tasks),

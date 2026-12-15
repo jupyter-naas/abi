@@ -10,7 +10,8 @@ tasks, the projects, the agent sessions of each task, the open waits), `GET /api
 `GET /api/work/tasks/{id}`. The task writes the web app makes: `POST /api/work/projects/{id}/tasks`,
 `PATCH /api/work/tasks/{id}`, `POST /api/work/tasks/{id}/notes`, `.../move`, `.../approve`, `.../archive`,
 `.../unarchive`, `.../links`, `DELETE .../links/{other}`, `POST .../runs`, `POST .../runs/{run}/stop`. Any other route
-is 404. A task or a project of another organisation is 404 too.
+is 404. A task or a project of another organisation is 404 too, also when the body names it (a link's `other_id`, a
+move's `before`): nothing is written then. A task's `links` are URLs, not tasks.
 
 The `Work` service is sync and runs its operations on the host's loop: each call here runs in a worker thread, so the
 loop that awaits it keeps serving.
@@ -24,6 +25,7 @@ import dataclasses
 import re
 from collections.abc import Callable, Sequence
 from datetime import datetime
+from enum import Enum
 from typing import Any
 
 from naas_abi_core.engine.call_context import (
@@ -54,7 +56,7 @@ NOT_HERE = "No such route of the work API here."
 
 class WorkApiDispatcher:
     """`master.ApiDispatcher` over `work` (the `Work` service) for one organisation. `workspaces()`: the organisation's
-    workspaces (sync, read in the worker thread). `waits()`: the open waits as the board shows them (sync); none
+    workspaces (sync, read in the worker thread). `waits()`: the organisation's open waits (`waits.Wait`, sync); none
     without it."""
 
     def __init__(
@@ -62,7 +64,7 @@ class WorkApiDispatcher:
         work: Any,
         organisation: str,
         workspaces: Callable[[], Sequence[str]],
-        waits: Callable[[], list[dict[str, Any]]] | None = None,
+        waits: Callable[[], Sequence[Any]] | None = None,
     ) -> None:
         self._work = work
         self._organisation = organisation
@@ -155,8 +157,12 @@ class WorkApiDispatcher:
         if what == "notes" and other is None:
             return work.add_note(task_id, str(body["body"]))
         if what == "move" and other is None:
+            before = body.get("before")
+            if before is not None:
+                before = int(before)
+                self._task_in_organisation(before)
             return work.move_task(
-                task_id, str(body.get("stage") or body["column"]), body.get("before")
+                task_id, str(body.get("stage") or body["column"]), before
             )
         if what == "approve" and other is None:
             return work.approve_stage(task_id, body.get("stage"))
@@ -165,10 +171,11 @@ class WorkApiDispatcher:
         if what == "unarchive" and other is None:
             return work.unarchive_task(task_id)
         if what == "links" and method == "POST" and other is None:
-            return work.link_tasks(
-                task_id, int(body["other_id"]), str(body.get("kind") or "starts")
-            )
+            other_id = int(body["other_id"])
+            self._task_in_organisation(other_id)
+            return work.link_tasks(task_id, other_id, str(body.get("kind") or "starts"))
         if what == "links" and method == "DELETE" and other is not None:
+            self._task_in_organisation(int(other))
             work.unlink_tasks(task_id, int(other))
             return None
         if what == "runs" and other is None:
@@ -180,6 +187,10 @@ class WorkApiDispatcher:
     def _in_organisation(self, workspace_id: str) -> None:
         if workspace_id not in self._workspaces():
             raise WorkNotFound(NOT_HERE)
+
+    def _task_in_organisation(self, task_id: int) -> None:
+        """WorkNotFound for a task of another organisation, or one the caller may not read."""
+        self._in_organisation(self._work.get_task(task_id).task.workspace_id)
 
     def _projects(self) -> list[dict[str, Any]]:
         projects: list[dict[str, Any]] = []
@@ -213,7 +224,9 @@ class WorkApiDispatcher:
             "tasks": tasks,
             "projects": self._projects(),
             "sessions": sessions,
-            "waits": self._waits() if self._waits is not None else [],
+            "waits": [_json(wait) for wait in self._waits()]
+            if self._waits is not None
+            else [],
         }
 
 
@@ -228,4 +241,6 @@ def _json(value: Any) -> Any:
         return [_json(v) for v in value]
     if isinstance(value, datetime):
         return value.isoformat()
+    if isinstance(value, Enum):
+        return value.value
     return value

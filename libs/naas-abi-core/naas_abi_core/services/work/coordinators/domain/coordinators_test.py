@@ -552,8 +552,9 @@ async def test_a_halted_coordinator_stops_and_nothing_wakes_it_until_its_person_
 ):
     coordinators = parts.coordinators()
     await woken(coordinators, "first")
+    await woken(coordinators, "second")  # working on its brief: queued
 
-    await coordinators.halt(WEB, "It stopped: its person left the workspace.")
+    assert await coordinators.halt(WEB, "It stopped: its person left the workspace.")
     await coordinators.tick()
 
     assert parts.launcher.stops == [FIRST]
@@ -561,16 +562,48 @@ async def test_a_halted_coordinator_stops_and_nothing_wakes_it_until_its_person_
     assert (state.enabled, state.live) == (True, False)
     assert state.error == "It stopped: its person left the workspace."
     assert coordinators.halted(WEB) == "It stopped: its person left the workspace."
+    # What woke it waits.
+    assert state.queued == 2
     with pytest.raises(StartRefused, match="left the workspace"):
-        await coordinators.wake(WEB, "second")
+        await coordinators.wake(WEB, "third")
     assert len(parts.launcher.launches) == 1
+    assert not await coordinators.halt(
+        WEB, "It stopped: its person left the workspace."
+    )
 
     # Switched again by its person: the halt no longer stands.
-    await coordinators.configure(replace(ON, enabled=False), by="ann")
     await coordinators.configure(ON, by="ann")
     assert coordinators.halted(WEB) is None
-    await woken(coordinators, "third")
+    await woken(coordinators, "fourth")
     assert len(parts.launcher.launches) == 2
+
+
+async def test_a_halt_found_before_its_person_switched_it_again_halts_nothing(parts):
+    coordinators = parts.coordinators()
+    await coordinators.configure(ON, by="ann")
+    (read,) = await coordinators.switched_on_configs()
+    await coordinators.configure(ON, by="ann")  # switched again: a newer config
+
+    assert not await coordinators.halt(WEB, "It stopped: stale.", read)
+    assert coordinators.halted(WEB) is None
+    (now,) = await coordinators.switched_on_configs()
+    assert await coordinators.halt(WEB, "It stopped: current.", now)
+    assert coordinators.halted(WEB) == "It stopped: current."
+
+
+async def test_an_adoption_starts_no_halted_coordinator_again():
+    launching = replace(LIVE, live=False, launching=True)
+    parts = Parts(sessions=(launching,))
+    coordinators = parts.coordinators()
+    await coordinators.halt(WEB, "It stopped: its person was suspended.")
+
+    await coordinators.adopt()
+    await coordinators.settled()
+
+    assert parts.launcher.launches == []
+    state = await coordinators.state(WEB)
+    assert (state.live, state.starting) == (False, False)
+    assert state.error == "It stopped: its person was suspended."
 
 
 async def test_the_owner_s_stop_stops_it_until_the_next_wake_which_resumes_it(parts):
