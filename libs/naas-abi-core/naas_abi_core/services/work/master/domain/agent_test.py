@@ -1505,3 +1505,27 @@ async def test_a_coordinator_s_master_that_starts_then_fails_waits_longer_each_t
         await started_for(agent)
         assert len(runs.started) == starts + 1, wait
     await agent.close()
+
+
+async def test_a_person_s_approval_starts_a_coordinator_s_master_after_a_failed_start(
+    parts,
+):
+    """A coordinator's Master has no Start of its own: the approval of its request is its person's act, and starts it
+    again at once, after a lasting refusal too. A start with no approver still waits for a change."""
+    agent = parts.agent()
+    await started_for(agent)
+    parts.launcher.report(
+        "session-5",
+        AgentState.FAILED,
+        error="No login of yours can run this profile",
+        lasting=True,
+    )
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+    with pytest.raises(StartRefused):
+        await started_for(agent)
+
+    await agent.start_for(ACME, 13, WHY, by=ADA)
+    await agent.settled()
+    assert (await agent.coordinator(ACME.key)).live
+    await agent.close()

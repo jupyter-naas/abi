@@ -347,7 +347,8 @@ class MasterAgent:
         with the request it was started for and the coordinator's reason. It acts for the coordinator's person. It starts
         in the background: listeners hear when it runs, or why it couldn't. Raises StartRefused before anything starts,
         as a person's Start does, and when that coordinator has a Master live or starting; InvalidRequest for a reason
-        that is empty or too long. `by`: who approved its request."""
+        that is empty or too long. `by`: who approved its request; an approval, a person's own act, starts it even after
+        a failed start (a lasting refusal, the wait after a failure), which a start with no approver waits for."""
         key = coordinator.key
         if key.personal:
             raise InvalidRequest(
@@ -363,6 +364,9 @@ class MasterAgent:
             )
         runtime = self._runtime(key)
         async with runtime.lock:
+            if by is not None:
+                # A person approved its request: their own act, as their Start of their own Master.
+                _clear_failures(runtime)
             if runtime.lasting or self._clock() < runtime.retry_at:
                 # Its last start failed: never again at once, or it would fail again, over and over.
                 raise StartRefused(
