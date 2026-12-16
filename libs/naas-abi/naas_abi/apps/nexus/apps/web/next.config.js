@@ -16,9 +16,16 @@ const nextConfig = {
   experimental: {
     optimizePackageImports: ['lucide-react'],
   },
+  // pnpm's strict package isolation stops the bundler from resolving this
+  // ESM-only package through normal module lookup; point it directly to the
+  // bundle file. Next 16 builds with Turbopack, Next 15 with webpack: both
+  // carry the alias.
+  turbopack: {
+    resolveAlias: {
+      '@embedpdf/snippet': './node_modules/@embedpdf/snippet/dist/embedpdf.js',
+    },
+  },
   webpack(config) {
-    // pnpm's strict package isolation stops webpack from resolving this ESM-only
-    // package through normal module lookup; point it directly to the bundle file.
     config.resolve.alias['@embedpdf/snippet'] = path.resolve(
       __dirname,
       'node_modules/@embedpdf/snippet/dist/embedpdf.js'
