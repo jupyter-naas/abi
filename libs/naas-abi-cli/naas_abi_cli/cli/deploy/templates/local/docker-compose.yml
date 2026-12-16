@@ -461,6 +461,8 @@ services:
 {% endif %}
     networks:
       - abi-network
+      # Dagster runs the engine too (telemetry.otlp_endpoint).
+      - tracing
 {% endif %}
 
   # -----------------------------------------------------------------------------
@@ -642,8 +644,9 @@ services:
   # Nothing waits for it: the engine sends spans in the background and drops
   # them while Jaeger is down.
   # OTLP and the query API have no login: Jaeger is on the `tracing` network
-  # only, which the engine (abi) joins and nothing else. Remote modules, the
-  # IdP and mcp-server cannot read or write traces.
+  # only, which the engines join and nothing else: abi, and dagster (legacy),
+  # which loads the same config. Remote modules, the IdP and mcp-server
+  # cannot read or write traces.
   # The UI has no login: it is on this machine only, http://localhost:16686.
   # The image runs as uid 10001 and a new volume belongs to root: this one-shot
   # step gives the volume to the Jaeger user.
@@ -1054,7 +1057,7 @@ networks:
   nats-monitor:
     driver: bridge
     internal: true
-  # Jaeger and the engine only: OTLP and the query API have no login. Not
-  # internal, so Docker can publish the UI on 127.0.0.1:16686.
+  # Jaeger and the engines (abi, dagster) only: OTLP and the query API have
+  # no login. Not internal, so Docker can publish the UI on 127.0.0.1:16686.
   tracing:
     driver: bridge
