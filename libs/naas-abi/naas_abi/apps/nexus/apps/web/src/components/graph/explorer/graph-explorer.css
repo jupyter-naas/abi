@@ -528,3 +528,6 @@
 .graph-composition-detail-page { flex-shrink:0; }
 .graph-composition-detail-pick { flex-shrink:0; margin:0 4px; accent-color:var(--workspace-accent, var(--color-primary)); }
 .graph-mode-planned { margin-left:4px; padding:0 5px; border:1px solid var(--border-hex); font-size:10px; line-height:16px; color:var(--muted-foreground-hex); text-transform:uppercase; letter-spacing:0.02em; }
+.graph-picked-row { display:flex; align-items:center; gap:6px; width:100%; text-align:left; }
+.graph-picked-row[aria-current="true"] { font-weight:600; color:var(--workspace-accent, var(--color-primary)); }
+.graph-workspace-layout-section { margin-top:auto; padding-top:10px; border-top:1px solid var(--border-hex); }

@@ -158,6 +158,13 @@ export function GraphExploreMode({
   }, [seed, seeded, graphUri]);
 
   const selected = state.selected ? state.nodes[state.selected] ?? null : null;
+  // What the exploration is about, kept in view: the individuals of the seed, then the one selected.
+  const picked = useMemo(() => {
+    const [kind, ...rest] = seed.split(':');
+    const seeded = kind === 'individual' ? [rest.join(':')] : kind === 'individuals' ? rest.join(':').split(' ') : [];
+    const ids = seeded.filter((id) => state.nodes[id]);
+    return state.selected && !ids.includes(state.selected) ? [...ids, state.selected] : ids;
+  }, [seed, state.nodes, state.selected]);
 
   /** The first neighbours of an individual: all of them when few, else its groups first. */
   const expand = useCallback(
@@ -338,22 +345,28 @@ export function GraphExploreMode({
               <X size={14} aria-hidden />
             </button>
           </div>
-          <section className="graph-workspace-section">
-            <h4>Layout</h4>
-            <div className="ontology-hierarchy-gap-quick graph-workspace-layouts" role="group" aria-label="Layout">
-              {EXPLORE_LAYOUTS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="ontology-quick-filter"
-                  title={item.title}
-                  aria-pressed={state.layout === item.id}
-                  onClick={() => setState((current) => ({ ...current, layout: item.id as ExploreLayout }))}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
+          <section className="graph-workspace-section" aria-label="Instances">
+            <h4>Instances</h4>
+            {picked.length ? (
+              picked.map((id) => {
+                const node = state.nodes[id];
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    className="graph-link-row graph-picked-row"
+                    aria-current={state.selected === id ? 'true' : undefined}
+                    title={id}
+                    onClick={() => select(id)}
+                  >
+                    <span className="graph-check-swatch" style={{ background: bucketOf(node?.classUri ?? '').color }} />
+                    <span className="graph-check-label">{node?.label || id.split(/[#/]/).filter(Boolean).pop() || id}</span>
+                  </button>
+                );
+              })
+            ) : (
+              <p className="graph-browser-muted">Click an individual on the canvas to select it.</p>
+            )}
           </section>
           <section className="graph-workspace-section">
             <h4>Scope</h4>
@@ -436,6 +449,23 @@ export function GraphExploreMode({
               </button>
             </section>
           ) : null}
+          <section className="graph-workspace-section graph-workspace-layout-section">
+            <h4>Layout</h4>
+            <div className="ontology-hierarchy-gap-quick graph-workspace-layouts" role="group" aria-label="Layout">
+              {EXPLORE_LAYOUTS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="ontology-quick-filter"
+                  title={item.title}
+                  aria-pressed={state.layout === item.id}
+                  onClick={() => setState((current) => ({ ...current, layout: item.id as ExploreLayout }))}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </section>
         </aside>
       ) : null}
 
