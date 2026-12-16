@@ -23,6 +23,7 @@ from naas_abi_core.engine.call_context import (
     CallContext,
     Principal,
     current_call_context,
+    vouched_by_first_party,
 )
 from naas_abi_core.engine.nats_auth import (
     InvalidServiceTokenError,
@@ -300,6 +301,22 @@ class _CurrentUser:
 CURRENT_USER = _CurrentUser()
 
 
+def _may_be_agent_account(context: CallContext) -> bool:
+    """Whether the call's actor is, or may be, a work agent's account: its name
+    has an agent account's form. A service account that is not first party and
+    acts for a person, whose context carries no name (its id only), may be one:
+    it counts as one, so a call without its delegation is refused, never sent
+    with the engine's token (the rule of the work service's own check)."""
+    principal = context.principal
+    if principal.kind != "service_account":
+        return is_agent_account(principal.name)
+    if vouched_by_first_party(context):
+        return False
+    if principal.name is None:
+        return context.on_behalf_of is not None
+    return is_agent_account(principal.name)
+
+
 class _Acting:
     """Who acts in a call, read with its user (a stream reads it once, when it
     opens, as its frames may be read in another thread or after the caller's
@@ -313,7 +330,7 @@ class _Acting:
         user = context.user
         self.token = context.delegated_token if user is not None else None
         self.user_id = user.id if user is not None else None
-        self.agent = is_agent_account(context.principal.name)
+        self.agent = _may_be_agent_account(context)
 
     def __repr__(self) -> str:
         return f"_Acting(agent={self.agent}, user_id={self.user_id!r})"

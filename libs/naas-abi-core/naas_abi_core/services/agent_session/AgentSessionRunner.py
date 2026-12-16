@@ -110,6 +110,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Clock,
     EventKind,
     EventWriteUnknown,
+    FileReadError,
     FileTarget,
     FileTooBigError,
     FileWriteError,
@@ -166,6 +167,7 @@ from naas_abi_core.services.agent_session.paste_files import (
     DEFAULT_MAX_PROMPT_FILES,
 )
 from naas_abi_core.services.agent_session.ProfilePorts import CredentialDelivery
+from naas_abi_core.services.agent_session.sandbox_files import SessionFile, spool
 from naas_abi_core.services.agent_session.SessionCredentials import (
     Credential,
     SessionCredentials,
@@ -1030,6 +1032,29 @@ class AcpRunner:
         except TimeoutError:
             future.cancel()
             raise FileWriteError("The sandbox did not take the file in time") from None
+
+    def read_file(self, session: Session, path: str, max_bytes: int) -> SessionFile:
+        """Read a file of the session's sandbox at ``path`` (its sandbox made
+        ready first, as ``put_file`` does), to its end, on the engine."""
+        loop = self._require_loop()
+        context = _current_context()
+
+        async def run() -> SessionFile:
+            with use_call_context(context):
+                try:
+                    target = await self._file_target(session)
+                except FileWriteError as exc:
+                    raise FileReadError(str(exc)) from None
+                return await spool(
+                    lambda: self.transport.get_file(target, path, max_bytes=max_bytes)
+                )
+
+        future = asyncio.run_coroutine_threadsafe(run(), loop)
+        try:
+            return future.result(FILE_CALL_TIMEOUT)
+        except TimeoutError:
+            future.cancel()
+            raise FileReadError("The sandbox did not give the file in time") from None
 
     def file_target(self, session: Session) -> FileTarget:
         """The session as its transport finds its files, with no sandbox

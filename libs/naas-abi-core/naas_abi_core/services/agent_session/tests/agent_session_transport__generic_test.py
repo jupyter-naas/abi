@@ -15,7 +15,11 @@ An adapter's test subclasses ``GenericAgentTransportTest`` and gives:
 * ``file_target(owner, session_id)``: the session whose files a test writes
   (its placement, for a transport whose agents run in a sandbox);
 * ``local_path(path)``: where the test reads a path that the agent sees (the
-  same path, unless the sandbox's root is a folder of the test).
+  same path, unless the sandbox's root is a folder of the test);
+* ``readable(transport, target, relative)``: for a transport that takes
+  files, the path that the agent gives for ``relative`` in the folder that
+  ``get_file`` reads, and where the test writes it. A file of ``tmp_path``
+  itself is outside that folder.
 
 Each test runs one event loop (``asyncio.run``): the adapter's streams belong
 to the loop that opened them.
@@ -41,6 +45,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentConnection,
     AgentTransport,
     FileTarget,
+    FileTooBigError,
     FileWriteError,
     InvalidContentError,
     LaunchSpec,
@@ -189,6 +194,91 @@ class GenericAgentTransportTest:
 
     def local_path(self, path: str) -> Path:
         return Path(path)
+
+    def readable(
+        self, transport: AgentTransport, target: FileTarget, relative: str
+    ) -> tuple[str, Path]:
+        raise NotImplementedError
+
+    @staticmethod
+    async def _get(
+        transport: AgentTransport, target: FileTarget, path: str, max_bytes: int
+    ) -> tuple[str, int, bytes]:
+        async with transport.get_file(target, path, max_bytes=max_bytes) as file:
+            data = b"".join([chunk async for chunk in file.chunks])
+            return file.name, file.size, data
+
+    def _write(
+        self, transport: AgentTransport, target: FileTarget, relative: str, data: bytes
+    ) -> str:
+        path, local = self.readable(transport, target, relative)
+        local.parent.mkdir(parents=True, exist_ok=True)
+        local.write_bytes(data)
+        return path
+
+    # -- a file that ABI reads ----------------------------------------------------------
+
+    def test_get_file_gives_a_file_whole(self, transport):
+        target = self.file_target(session_id="s9")
+        if not self.TAKES_FILES:
+            with pytest.raises(InvalidContentError):
+                asyncio.run(self._get(transport, target, "/sandbox/a.txt", 10))
+            return
+        data = os.urandom(1024 * 1024 + 17)
+        path = self._write(transport, target, "work/report.bin", data)
+        empty = self._write(transport, target, "work/empty.txt", b"")
+        link, local_link = self.readable(transport, target, "work/link.bin")
+        local_link.symlink_to(local_link.parent / "report.bin")
+
+        async def run() -> list[tuple[str, int, bytes]]:
+            return [
+                await self._get(transport, target, path, len(data)),
+                await self._get(transport, target, link, len(data)),
+                await self._get(transport, target, empty, 0),
+            ]
+
+        whole, linked, nothing = asyncio.run(run())
+        sha = hashlib.sha256(data).hexdigest()
+        assert whole[:2] == ("report.bin", len(data))
+        assert hashlib.sha256(whole[2]).hexdigest() == sha
+        # A symlink in the folder to a file of the folder: its target's bytes.
+        assert linked[:2] == ("link.bin", len(data))
+        assert hashlib.sha256(linked[2]).hexdigest() == sha
+        assert nothing == ("empty.txt", 0, b"")
+
+    def test_get_file_refuses_what_is_not_a_file_of_its_folder(
+        self, transport, tmp_path
+    ):
+        if not self.TAKES_FILES:
+            return
+        target = self.file_target(session_id="s10")
+        path = self._write(transport, target, "work/report.txt", b"twelve bytes")
+        outside = tmp_path / "outside.txt"
+        outside.write_bytes(b"not the agent's")
+        out, local_out = self.readable(transport, target, "work/out.txt")
+        local_out.symlink_to(outside)
+        folder = path.rsplit("/", 1)[0]
+        refused = {
+            "relative": "work/report.txt",
+            "with ..": f"{folder}/../work/report.txt",
+            "a folder's form": f"{folder}/",
+            "outside": str(outside),
+            "a symlink out": out,
+            "a folder": folder,
+            "missing": f"{folder}/missing.txt",
+        }
+        for what, refused_path in refused.items():
+            with pytest.raises(InvalidContentError) as caught:
+                asyncio.run(self._get(transport, target, refused_path, 100))
+            assert refused_path not in str(caught.value), what
+            assert "agent's" not in str(caught.value), what
+        with pytest.raises(FileTooBigError):
+            asyncio.run(self._get(transport, target, path, 11))
+        assert asyncio.run(self._get(transport, target, path, 12)) == (
+            "report.txt",
+            12,
+            b"twelve bytes",
+        )
 
     # -- a person's files ---------------------------------------------------------------
 

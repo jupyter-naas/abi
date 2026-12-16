@@ -98,6 +98,11 @@ as:AgentSessionFileAdded a owl:Class ;
     rdfs:label "Agent Session File Added"@en ;
     rdfs:comment "A person added a file to the sandbox of an agent session: its name and size, never its content."@en .
 
+as:AgentSessionFileRead a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Agent Session File Read"@en ;
+    rdfs:comment "ABI read a file of the sandbox of an agent session, at a path its agent gave: its name and size, never its content."@en .
+
 #################################################################
 #    Data properties
 #################################################################

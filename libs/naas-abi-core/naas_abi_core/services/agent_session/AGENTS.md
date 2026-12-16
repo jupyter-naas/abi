@@ -64,6 +64,7 @@ agent_session/
 ├── acp_transport.py            # ACP's Transport seam over the port's byte stream (NDJSON)
 ├── terminal.py                 # terminal takeover: one PTY's hub, its tabs, the ring buffer
 ├── paste_files.py              # a person's files: clean names, the paste folder, resource_link blocks
+├── sandbox_files.py            # files that ABI reads from a sandbox: the path's form, SessionFile, spool
 ├── iam_catalog.py              # the agent_session:* actions
 ├── ontologies/modules/AgentSessionEventOntology.{ttl,py}   # audit events
 ├── adapters/agent_session_nats_contract.py  # subjects, auth header, error codes (both NATS sides)
@@ -198,6 +199,7 @@ import of the TUI's turns. Neither holds a terminal byte.
 | `start(workspace_id, profile_id, title?, prompt?, machine_id?, direct?, repository?, branch?, credential?)` | Checks `StartSession`, the machine ("Sessions on a machine"), the `repository` and `branch` names ([Sandboxes](#sandboxes); `INVALID_REQUEST`), `UseProfile` on the profile, the profile itself, a named `credential` ([The credential of a session](#the-credential-of-a-session)) and the workspace's offer (the feature and the profile's model: a refusal is a 403 at once, no session, no agent), and the live-agent limit; writes the session (`starting`) with its profile copy and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, then the first prompt if given. |
 | `prompt(session, content)` | Returns the turn id at once; the turn runs in the background. On `stopped`, it resumes first. A turn running: `TURN_RUNNING`. `content`: text blocks, and `resource_link` blocks to the session's own files ([Files](#files)); links only are a prompt too. |
 | `add_file(session, name, content_type, data, size?)` | Checks `AddFile` (the owner only) and the state (not `closed` or `failed`), writes the file into the session's sandbox, outside its clone, and returns its `resource_link` block, for a next prompt. See [Files](#files). |
+| `read_file(session, path, max_bytes)` | In process only. Checks `ReadFile` (the owner only), the state (not `closed` or `failed`) and the path's form, reads the regular file at `path` in the session's sandbox (under `/sandbox` or `/tmp` on OpenShell) and returns a `SessionFile` (name, size, sha256, bytes on the engine). See [Files that ABI reads](#files-that-abi-reads). |
 | `answer(session, request_id, Answer)` | A permission takes an offered `option_id`; a question takes `action` (`accept` with `content`, `decline`, `cancel`). Not open: `REQUEST_NOT_OPEN`; an option not offered: `INVALID_ANSWER`. |
 | `cancel(session)` | Sends `session/cancel` and answers each open request with `cancelled`, as ACP requires. The turn ends with the agent's `cancelled`. A turn not sent to the agent yet ends at once with `cancelled`. No turn: nothing (returns False, no audit event). A process that does not run the runner: `UNAVAILABLE`. |
 | `resume(session, credential?)` | A named `credential` is checked first, as at a start. On `stopped`: open the transport, `initialize`, `session/load`. The updates that `session/load` sends again are dropped (they are stored). No `loadSession`: `RESUME_UNSUPPORTED`, the session stays `stopped` and readable. A live agent: nothing. |
@@ -437,6 +439,14 @@ A sandbox adapter builds to this, and runs
   size checked by a second command). `remove_files(FileTarget)` removes the
   paste folder; it can be called again. `FileTarget`: the owner, the session
   id, the session's placement (its sandbox), its container and its machine.
+  `get_file(FileTarget, path, max_bytes=)` opens, for the time of an
+  `async with`, the regular file at `path` (absolute, as the agent sees it):
+  a `SandboxFile` with its name, its size and async `chunks` that give
+  exactly that many bytes. It refuses (`INVALID_REQUEST`, no path in the
+  text) a path that is not absolute or has `..`, one outside the folders it
+  reads (also once its symlinks are resolved), a folder and a missing file;
+  over `max_bytes`, `FILE_TOO_BIG`; a read that fails is `FILE_READ_FAILED`.
+  See [Files that ABI reads](#files-that-abi-reads).
 
 **Local process** (`local_process`): refuses to start without
 `single_user_development: true` (the constructor and the engine configuration),
@@ -1258,6 +1268,63 @@ serving engine's own callers.
 a document of the workspace. Keeping it only in the sandbox gives one copy,
 deleted with the session, and no new storage to secure or to clean. The cost:
 no download, no preview, and a file is gone when its session closes.
+
+### Files that ABI reads
+
+The other way: ABI reads a file **from** the session's sandbox, at a path its
+agent gives, so that a tool of the agent can attach the file somewhere (Work's
+`task_attach` puts it on the agent's task). `AgentSessionService.read_file(
+session_id, path, max_bytes=)` is in process only: the MCP route calls it
+with the session's key (no NATS operation).
+
+**Checks.** `ReadFile` on the session (write; only its owner, as `AddFile`:
+another user gets not found, a platform admin permission denied), the use of
+the feature, the state (every state but `closed` and `failed`:
+`SESSION_CLOSED`), no machine (`INVALID_REQUEST`: `node/v1` has no file
+operation), `max_bytes` an integer of 0 or more, and the path's form
+(`sandbox_files.checked_read_path`): absolute, no `..` part, no NUL, not
+ending in `/`, at most 4096 bytes. On `stopped` or `starting`, the sandbox is
+made ready as for `add_file`, and no agent starts.
+
+**Where a file is read** (`get_file`), the path as given and once its
+symlinks are resolved:
+
+| Transport | Folders |
+|---|---|
+| OpenShell | `/sandbox` and `/tmp` of the session's sandbox |
+| Local process | the session's folder `<root>/<owner>/<session>` (its working folder, `.home` and `TMPDIR`) |
+| In memory (tests) | `<files_root>/<owner>/<session>` |
+| Machine | none: `INVALID_REQUEST` |
+
+A symlink to a file in those folders is read (its name is the name of the
+path given); one that leads out is `INVALID_REQUEST`, as a folder, a FIFO or
+a missing file is. Over `max_bytes`: `FILE_TOO_BIG`, before any byte.
+
+**The file** (`SessionFile`): the runner reads it to its end, within 15
+minutes, into a temporary file of the engine (in memory up to 1 MiB), with
+its sha256: the caller reads it at its own pace (`chunks()`, `read()`) and
+closes it; no sandbox process waits for it. A file that gives more or fewer
+bytes than its size (it changed while it was read), a sandbox that cannot be
+made ready, or a read that fails is `FILE_READ_FAILED`, with the error's type
+only. It emits `AgentSessionFileRead` (the file's name and size, never its
+content or its path).
+
+**On OpenShell.** One fixed `sh` command (`FILE_READ_SCRIPT`), with the path,
+`max_bytes` and the folders as arguments, run as the agent's own processes
+are: it checks the path, resolves it (`realpath -e`), checks it again, checks
+that it is a regular file within `max_bytes`, then writes its size on a line
+and `head -c <size>` of it on stdout. Its refusals are exit codes 70 to 73.
+Each next piece of output has 60 s. The command reads with the agent's own
+rights in its own sandbox: the folders keep ABI to the agent's work, they
+keep no secret from the agent, which can read the same files itself (a
+symlink swapped between the check and the read reaches nothing more).
+
+**On this host (local process, tests).** The path is resolved and checked to
+be in the session's folder, then opened from the folder one part at a time
+with `O_NOFOLLOW` (and `O_NONBLOCK`, so a FIFO is refused, not waited on): a
+symlink that the agent puts in place after the check is refused. Here the
+agent runs as the engine's own OS user, so the folder is the only boundary:
+a file outside it (the engine's `.env`) is never read.
 ## OpenShell's records
 
 OpenShell's gateway and its sandbox supervisors export their audit records
@@ -1794,7 +1861,7 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 |---|---|
 | list | `ListSessions`: each of the caller's sessions (`list`) |
 | read | `GetSession` (`get`), `ReadEvents` (`events`, `stream`): `session` |
-| write | `StartSession`: `session/<the call's principal>/-` (creates, `start`); `Prompt`, `Answer` (`answer`, and `answer_access` for an owner's rejection), `Cancel`, `Resume`, `CloseSession`: `session`; `AddFile` (the `add_file` upload, on `transfer.open`): `session`; `AskUser` (`ask`, in process only): `session`; `TakeOver` (`take_over`, `give_back`, `attach_terminal`): `session` |
+| write | `StartSession`: `session/<the call's principal>/-` (creates, `start`); `Prompt`, `Answer` (`answer`, and `answer_access` for an owner's rejection), `Cancel`, `Resume`, `CloseSession`: `session`; `AddFile` (the `add_file` upload, on `transfer.open`): `session`; `ReadFile` (`read_file`, in process only): `session`; `AskUser` (`ask`, in process only): `session`; `TakeOver` (`take_over`, `give_back`, `attach_terminal`): `session` |
 | admin | `ListAllSessions`: each session (`list_all`), read only |
 | list | `ListMachines`: each of the caller's machines (`list_machines`); and `direct_mode` (whether the workspace's organisation allows direct mode; the service also asks the workspace's offer) |
 | read | `GetMachine` (`get_machine`): `machine` |
@@ -1874,8 +1941,8 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 - Audit events go through `EventService.emit` (each with `user`, whose act
   it is, and `actor`, the account that acted for them, when one did): `AgentSessionStarted`,
   `AgentSessionPrompted`, `AgentSessionAnswered`, `AgentSessionCancelled`,
-  `AgentSessionClosed`, `AgentSessionFileAdded` (the file's name and size:
-  never its content), `MachineEnrolled`, `MachineRemoved`,
+  `AgentSessionClosed`, `AgentSessionFileAdded` and `AgentSessionFileRead`
+  (the file's name and size: never its content), `MachineEnrolled`, `MachineRemoved`,
   `AgentSessionStartedDirectly` for each start in direct mode,
   `AgentSessionProfileCreated`, `AgentSessionProfileUpdated`,
   `AgentSessionProfileDeleted` (the program, the model and the version: no

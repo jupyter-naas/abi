@@ -140,7 +140,13 @@ class AgentSessionAgents(AgentSessionRuns):
     async def _gone(self, session_id: str) -> bool:
         """A work agent's session may be in a workspace's container (a workspace coordinator's), which the work
         service's account does not read: it is gone only when the account and the caller (the agent's account, which
-        reads its own sessions in its reach) both find no such session. Any other answer keeps the conversation."""
+        reads its own sessions in its reach) both find no such session. Any other answer keeps the conversation.
+
+        The caller's read is made in the same context as the resume that failed: it tells a transient "not found"
+        from a lasting one, not a missing right from a missing session. A caller that lacks the read right for longer
+        (its account's reach narrowed, its person's rights gone) gets "gone", and its next start is a fresh
+        conversation. That case is accepted: the rights check halts such a coordinator (`check_rights`), so nothing
+        starts it until its person switches it on again."""
         read = lambda: self._sessions.get(session_id)
         return await _not_found(_as_account, read) and await _not_found(
             _as_caller, read

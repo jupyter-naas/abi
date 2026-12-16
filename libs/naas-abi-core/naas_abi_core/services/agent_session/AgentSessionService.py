@@ -107,12 +107,14 @@ from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOn
     AgentSessionCancelled,
     AgentSessionClosed,
     AgentSessionFileAdded,
+    AgentSessionFileRead,
     AgentSessionOfferRefused,
     AgentSessionPrompted,
     AgentSessionStarted,
     AgentSessionStartedDirectly,
 )
 from naas_abi_core.services.agent_session.paste_files import (
+    NO_FILES_ON_MACHINES,
     clean_name,
     content_type_ok,
     link_in_folder,
@@ -133,6 +135,10 @@ from naas_abi_core.services.agent_session.ProfileService import (
 from naas_abi_core.services.agent_session.sandbox_audit.SandboxAuditReceiver import (
     SandboxAuditReceiver,
     SandboxAuditSettings,
+)
+from naas_abi_core.services.agent_session.sandbox_files import (
+    SessionFile,
+    checked_read_path,
 )
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
     EffectiveSandboxPolicy,
@@ -1401,9 +1407,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         if session.state in FINAL_STATES:
             raise SessionClosedError(f"Session {session_id} is {session.state.value}")
         if session.machine_id:
-            raise InvalidContentError(
-                "A session on an enrolled machine takes no file yet"
-            )
+            raise InvalidContentError(NO_FILES_ON_MACHINES)
         if size is not None and size < 0:
             raise InvalidContentError("A file's size is 0 or more bytes")
         if size is not None and size > self.max_file_bytes:
@@ -1453,6 +1457,39 @@ class AgentSessionService(ServiceBase, AgentSessions):
             )
         )
         return resource_link(path, clean, content_type_ok(content_type), written)
+
+    def read_file(self, session_id: str, path: str, *, max_bytes: int) -> SessionFile:
+        """Read the regular file at ``path`` in the session's sandbox: an
+        absolute path, as its agent sees it (see ``AGENTS.md``, "Files that ABI
+        reads"). The owner only (``ReadFile``), in every state but ``closed``
+        and ``failed`` (on ``stopped``, the sandbox is made ready; no agent
+        starts); a session on an enrolled machine gives no file. Over
+        ``max_bytes``: ``FILE_TOO_BIG``; a path refused: ``INVALID_REQUEST``;
+        a read that fails: ``FILE_READ_FAILED``. The file is on the engine:
+        close it once read. Audited by name and size, never content."""
+        session, principal = self._act("ReadFile", session_id)
+        self._require_use(session.container)
+        if session.state in FINAL_STATES:
+            raise SessionClosedError(f"Session {session_id} is {session.state.value}")
+        if session.machine_id:
+            raise InvalidContentError(NO_FILES_ON_MACHINES)
+        if (
+            not isinstance(max_bytes, int)
+            or isinstance(max_bytes, bool)
+            or max_bytes < 0
+        ):
+            raise InvalidContentError("A file's most bytes is 0 or more")
+        checked_read_path(path)
+        file = self.runner.read_file(session, path, max_bytes)
+        self._emit(
+            AgentSessionFileRead(
+                user=principal,
+                session_id=session_id,
+                file_name=file.name,
+                size=file.size,
+            )
+        )
+        return file
 
     def answer(self, session_id: str, request_id: str, answer: Answer) -> None:
         """Answer an open permission (an option id) or question (accept with

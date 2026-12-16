@@ -27,6 +27,10 @@ class TestInMemoryTransport(GenericAgentTransportTest):
     def spec(self, owner: str = "alice", session_id: str = "s1") -> LaunchSpec:
         return LaunchSpec(command="fake-acp-agent", owner=owner, session_id=session_id)
 
+    def readable(self, transport, target, relative):
+        local = transport.session_folder(target) / relative
+        return str(local), local
+
 
 def test_it_needs_an_agent_or_a_state_root():
     with pytest.raises(ValueError):

@@ -22,6 +22,11 @@ What it checks:
   file is in the paste folder (outside any clone), its mode is 0600;
 - a name with spaces and ``../`` lands cleaned, in the paste folder;
 - ``remove_files`` removes the paste folder, and a second call does no harm;
+- ``read_file`` on a stopped session makes its sandbox ready, with no agent,
+  and gives back a 3 MB file of ``/sandbox`` and one of ``/tmp`` whole (the
+  sha256 in the sandbox), and a symlink to one of them; it refuses a relative
+  path, a path outside ``/sandbox`` and ``/tmp``, a symlink that leads out, a
+  folder, a missing file and a file over its most bytes;
 - with a model key: Claude Code and OpenCode each answer with a word that only
   a linked file holds.
 
@@ -365,6 +370,97 @@ def test_live_files_in_a_sandbox() -> None:
         )
         _say(f"remove_files, twice: the paste folder is {out.strip()}")
         assert out.strip() == "gone"
+
+        with use_call_context(world.as_alice):
+            assert service.close(session_id).state == SessionState.CLOSED
+    finally:
+        service.stop_runner()
+        left = world.clean_up()
+        _say(f"sandboxes left after the close: {left}")
+    assert not left
+
+
+def test_live_read_a_file_from_a_sandbox() -> None:
+    from naas_abi_core.engine.call_context import use_call_context
+    from naas_abi_core.services.agent_session.AgentSessionPorts import (
+        FileTooBigError,
+        InvalidContentError,
+        Session,
+        SessionState,
+    )
+
+    world = _World()
+    service = world.service
+    session_id = "r" + secrets.token_hex(8)
+    service.store.create_session(
+        Session(
+            id=session_id,
+            owner=world.alice.id,
+            workspace_id="ws-1",
+            profile_id="claude-code",
+            state=SessionState.STOPPED,
+            created_at=T0,
+            updated_at=T0,
+            last_activity_at=T0,
+        )
+    )
+    service.start_runner("live-engine")
+    left: list[str] = ["(not run)"]
+    try:
+        # The first read makes the sandbox ready: no file there yet.
+        with use_call_context(world.as_alice), pytest.raises(InvalidContentError):
+            service.read_file(session_id, "/sandbox/work/report.bin", max_bytes=MB)
+        assert not service.runner.is_live(session_id)  # no agent started
+        assert service.store.get_session(session_id).state == SessionState.STOPPED
+        environment_id = world.environment_of(session_id)
+        status, out = world.run(
+            environment_id,
+            "mkdir -p /sandbox/work && "
+            "head -c 3145728 /dev/urandom > /sandbox/work/report.bin && "
+            "printf 'in tmp' > /tmp/note.txt && "
+            "ln -s report.bin /sandbox/work/in && "
+            "ln -s /etc/hostname /sandbox/work/out && "
+            "sha256sum /sandbox/work/report.bin",
+        )
+        assert status == 0, out
+        in_sandbox = out.split()[0]
+
+        def read(path: str, most: int = 4 * MB) -> tuple[str, int, str, bytes]:
+            with (
+                use_call_context(world.as_alice),
+                service.read_file(session_id, path, max_bytes=most) as file,
+            ):
+                return file.name, file.size, file.sha256, file.read()
+
+        started = time.monotonic()
+        name, size, sha, data = read("/sandbox/work/report.bin")
+        _say(
+            f"read_file: 3 MB in {time.monotonic() - started:.1f} s, sha256 {sha[:16]}…"
+        )
+        assert (name, size) == ("report.bin", 3 * MB)
+        assert sha == in_sandbox == hashlib.sha256(data).hexdigest()
+        assert read("/sandbox/work/in")[1:3] == (3 * MB, in_sandbox)
+        assert read("/tmp/note.txt") == (  # nosec B108 - in the sandbox
+            "note.txt",
+            6,
+            hashlib.sha256(b"in tmp").hexdigest(),
+            b"in tmp",
+        )
+        refused = {
+            "relative": "work/report.bin",
+            "outside": "/etc/hostname",
+            "a symlink out": "/sandbox/work/out",
+            "a folder": "/sandbox/work",
+            "missing": "/sandbox/work/none.bin",
+            "with ..": "/sandbox/work/../work/report.bin",
+        }
+        for what, path in refused.items():
+            with pytest.raises(InvalidContentError):
+                read(path)
+            _say(f"read_file refuses {what}")
+        with pytest.raises(FileTooBigError):
+            read("/sandbox/work/report.bin", 3 * MB - 1)
+        _say("read_file refuses a file over its most bytes")
 
         with use_call_context(world.as_alice):
             assert service.close(session_id).state == SessionState.CLOSED

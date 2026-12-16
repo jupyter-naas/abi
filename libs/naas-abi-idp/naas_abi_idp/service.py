@@ -22,6 +22,7 @@ from naas_abi_idp.configuration import (
     GRANT_TYPES,
     ClientConfiguration,
     IdPConfiguration,
+    redirect_uri_problem,
 )
 from naas_abi_idp.keys import KeyRing
 from naas_abi_idp.limits import RateLimiter
@@ -350,6 +351,7 @@ class IdPService:
                 name=wanted.name or wanted.client_id,
                 created_at=existing.created_at if existing else self.clock(),
                 redirect_uris=list(wanted.redirect_uris),
+                post_logout_redirect_uris=list(wanted.post_logout_redirect_uris),
                 grant_types=list(wanted.grant_types),
                 scopes=list(wanted.scopes),
                 secret_hash=secret_hash,
@@ -370,6 +372,7 @@ class IdPService:
         grant_types: Iterable[str] = ("client_credentials",),
         scopes: Iterable[str] = (),
         confidential: bool = True,
+        post_logout_redirect_uris: Iterable[str] = (),
     ) -> tuple[Client, str | None]:
         """A client for a service account (or a relying party). Its secret is
         returned once and never stored in clear."""
@@ -383,7 +386,8 @@ class IdPService:
             raise InvalidArgument("authorization_code needs redirect_uris")
         if "client_credentials" in grants and not confidential:
             raise InvalidArgument("client_credentials needs a confidential client")
-        for uri in uris:
+        logout_uris = list(post_logout_redirect_uris)
+        for uri in uris + logout_uris:
             _check_redirect_uri(uri)
         secret = new_token(32) if confidential else None
         client = Client(
@@ -391,6 +395,7 @@ class IdPService:
             name=(name or "").strip()[:128] or "client",
             created_at=self.clock(),
             redirect_uris=uris,
+            post_logout_redirect_uris=logout_uris,
             grant_types=grants,
             scopes=list(dict.fromkeys(scopes)),
             secret_hash=hash_secret(secret) if secret else None,
@@ -1022,11 +1027,6 @@ def _set(obj: User, field: str, value: object) -> User:
 
 
 def _check_redirect_uri(uri: str) -> None:
-    from urllib.parse import urlsplit
-
-    parts = urlsplit(uri)
-    local = parts.hostname in ("localhost", "127.0.0.1", "::1")
-    if parts.scheme not in ("https", "http") or not parts.netloc or parts.fragment:
-        raise InvalidArgument(f"Invalid redirect URI {uri!r}")
-    if parts.scheme == "http" and not local:
-        raise InvalidArgument("A redirect URI is https (http on localhost only)")
+    problem = redirect_uri_problem(uri)
+    if problem:
+        raise InvalidArgument(problem)

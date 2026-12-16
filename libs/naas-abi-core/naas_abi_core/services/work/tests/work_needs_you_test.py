@@ -421,3 +421,85 @@ def test_a_wait_on_a_task_with_no_owner_goes_to_the_request_approvers(world):
     assert item.title == f"Task {task.id} waits on you"
     assert item.key.startswith(f"work/{ORG}/wait/")
     assert _items(world, "mia") == [] and _items(world, "max") == []
+
+
+def _held_follow(monkeypatch: Any, until: Any) -> None:
+    """The host follows a run's session only once `until(session_id)` is true (at most 20 s): its start returns late,
+    as on a busy loop, while the session's agent goes on."""
+    import asyncio
+
+    from naas_abi_core.services.work.host import host as host_module
+
+    original = host_module._Followed.start
+
+    async def start(self: Any, spec: Any) -> Any:
+        inner = self._sessions
+
+        class Held:
+            def __getattr__(self, name: str) -> Any:
+                return getattr(inner, name)
+
+            async def start(self, spec: Any) -> Any:
+                started = await inner.start(spec)
+                for _ in range(400):
+                    if await asyncio.to_thread(until, started.session_id):
+                        break
+                    await asyncio.sleep(0.05)
+                await asyncio.sleep(0.2)
+                return started
+
+        self._sessions = Held()
+        try:
+            return await original(self, spec)
+        finally:
+            self._sessions = inner
+
+    monkeypatch.setattr(host_module._Followed, "start", start)
+
+
+def test_a_request_that_opens_before_the_host_follows_its_session_is_still_its_coordinator_s(
+    world, monkeypatch
+):
+    """The build asks before its start returns to the host: the answer whether the work service takes the wait waits
+    for that start, so the wait is the coordinator's and Mia gets no item of the session's own."""
+    asked: list[str] = []
+    takes = world.host.takes_session_wait
+
+    async def recording(session_id: str, owner: str | None) -> bool:
+        asked.append(session_id)
+        return await takes(session_id, owner)
+
+    monkeypatch.setattr(world.host, "takes_session_wait", recording)
+    _held_follow(monkeypatch, lambda session_id: session_id in asked)
+    project = _project(world)
+    _asking(world.work)
+    key = project_key(project.id, world.people["mia"].id)
+    _switch(world, "mia", f"project:{project.id}")
+    _task, run, request_id = _run_asking(world, "mia", project)
+    _held_by(world, key)
+    _taken(world, run, (request_id,))
+    assert _items(world, "mia") == []
+
+
+def test_a_report_that_came_before_the_host_followed_its_session_is_not_lost(
+    world, monkeypatch
+):
+    """The build's request opened, and its report came, before the host followed its session: the host reads the
+    session as it follows it, so the wait reaches the coordinator at once, not at the next sweep (300 s)."""
+    asked = {"request": False}
+
+    def requested(session_id: str) -> bool:
+        asked["request"] = any(
+            e.kind == EventKind.PERMISSION
+            for e in world.agent.store.read_events(session_id, limit=1000)
+        )
+        return asked["request"]
+
+    _held_follow(monkeypatch, requested)
+    project = _project(world)
+    _asking(world.work)
+    key = project_key(project.id, world.people["mia"].id)
+    _switch(world, "mia", f"project:{project.id}")
+    _run_asking(world, "mia", project)
+    assert asked["request"]
+    _held_by(world, key)
