@@ -6,7 +6,7 @@
  * graph in the browser tab, so a change of mode, an individual's page and the way back find
  * the canvas as it was left.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { BfoBucketDef } from '@/lib/bfo-buckets';
 import { explorerQuery, type ExplorerOverview, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import { EXPLORATION_MODES, loadExploration, saveExploration, type ExplorationMode, type ExplorationState } from '@/lib/graph-exploration';
@@ -59,6 +59,18 @@ export function GraphNetworkWorkspace({
     [onNavigate, query],
   );
   const exploreBucket = (bucketType: string) => onNavigate(explorerQuery(query, { mode: null, seedClass: null, seedBucket: bucketType, focus: null }));
+  // The graph's BFO categories, by individuals: Explore lists those not drawn, unticked.
+  const graphBuckets = useMemo(() => {
+    const found = new Map<string, { bucket: BfoBucketDef; count: number }>();
+    for (const item of overview?.classes ?? []) {
+      if (item.count <= 0) continue;
+      const bucket = bucketOf(item.uri);
+      const entry = found.get(bucket.type) ?? { bucket, count: 0 };
+      entry.count += item.count;
+      found.set(bucket.type, entry);
+    }
+    return [...found.values()].sort((a, b) => b.count - a.count);
+  }, [overview, bucketOf]);
   const bucketClasses = useCallback(
     (bucketType: string) => (overview?.classes ?? []).filter((item) => item.count > 0 && bucketOf(item.uri).type === bucketType).map((item) => item.uri),
     [overview, bucketOf],
@@ -128,6 +140,7 @@ export function GraphNetworkWorkspace({
         setState={setState}
         seed={seed}
         bucketClasses={bucketClasses}
+        graphBuckets={graphBuckets}
         onOpenIndividual={onOpenIndividual}
       />
     );

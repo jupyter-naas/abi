@@ -177,6 +177,8 @@ class TermQuery:
     kinds: frozenset[str] = frozenset()
     types: frozenset[str] = frozenset()
     limit: int = 30
+    #: Terms skipped first: a listing (no text, ``kinds`` given) pages A-Z.
+    offset: int = 0
 
 
 # ── Driven ports: where the read model is kept ─────────────────────────────────────

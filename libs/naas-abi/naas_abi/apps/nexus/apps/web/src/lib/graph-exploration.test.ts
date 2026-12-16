@@ -37,11 +37,11 @@ describe('exploration state', () => {
     const before = { ...emptyExploration(G), hiddenPredicates: ['urn:knows'], hiddenBuckets: ['Realizable'] };
     const seeded = seedExploration(before, 'class:urn:Person', [person(1), person(2)], [], [firm, mandate]);
     expect([seeded.hiddenPredicates, seeded.hiddenBuckets]).toEqual([[], []]);
-    expect(seedFilters(seeded, 'class:urn:Person', bucketOf).hiddenClasses.sort()).toEqual(['urn:Firm', 'urn:Mandate']);
-    // A category keeps its classes (Person and Firm are both material entities).
-    expect(seedFilters(seeded, 'bucket:Material Entity', bucketOf).hiddenBuckets).toEqual(['Realizable']);
-    expect(seedFilters(seeded, 'individual:urn:p1', bucketOf)).toBe(seeded);
-    const reset = resetFilters({ ...seedFilters(seeded, 'class:urn:Person', bucketOf), hidden: ['urn:p2'], hiddenPredicates: ['urn:x'] });
+    expect(seedFilters(seeded, 'class:urn:Person').hiddenClasses.sort()).toEqual(['urn:Firm', 'urn:Mandate']);
+    // A category shows itself with its neighbours.
+    expect(seedFilters(seeded, 'bucket:Material Entity')).toBe(seeded);
+    expect(seedFilters(seeded, 'individual:urn:p1')).toBe(seeded);
+    const reset = resetFilters({ ...seedFilters(seeded, 'class:urn:Person'), hidden: ['urn:p2'], hiddenPredicates: ['urn:x'] });
     expect([reset.hiddenBuckets, reset.hiddenClasses, reset.hiddenPredicates, reset.hidden]).toEqual([[], [], [], []]);
   });
 

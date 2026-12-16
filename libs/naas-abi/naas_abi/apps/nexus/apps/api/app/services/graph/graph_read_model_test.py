@@ -183,6 +183,25 @@ async def test_search_finds_only_what_the_caller_reads(wired):
 
 
 @pytest.mark.asyncio
+async def test_lists_individuals_a_to_z_by_page(wired):
+    mine = await wired.create("member", "ws-1", "Sales")
+    for name in ("Carol Petit", "alice Martin", "Bob Durand"):
+        await wired.person("member", "ws-1", mine.uri, name)
+    await wired.settle()
+
+    member = await wired.service("member", "ws-1")
+    with wired.world.acting("member"):
+        first = await member.search_terms("ws-1", [], [], "", 2, kinds=["individual"])
+        rest = await member.search_terms("ws-1", [], [], "", 2, kinds=["individual"], offset=2)
+        nothing = await member.search_terms("ws-1", [], [], "", 2)
+    assert [h["label"] for h in first or []] == ["alice Martin", "Bob Durand"]
+    assert [h["label"] for h in rest or []] == ["Carol Petit"]
+    assert all(h["kind"] == "individual" for h in (first or []) + (rest or []))
+    # No text and no kind: no listing of every term.
+    assert nothing == []
+
+
+@pytest.mark.asyncio
 async def test_search_says_when_a_graph_is_not_indexed_yet(wired):
     created = await wired.create("member", "ws-1", "Sales")
     wired.read_model.debouncer.cancel(f"graph:{created.uri}")

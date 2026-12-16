@@ -229,20 +229,17 @@ export function seedExploration(
 }
 
 /**
- * A seed opened on one class or one BFO category (from Clusters) shows only that: the other
- * classes, or categories, of the canvas start filtered out. "Reset all filters" brings them back.
+ * A seed opened on one class (from Clusters) shows only that class: the other classes of the
+ * canvas start filtered out. A BFO category shows itself with its neighbours. "Reset all
+ * filters" brings everything back.
  */
-export function seedFilters(state: ExplorationState, seed: string, bucketOf: (classUri: string) => { type: string }): ExplorationState {
+export function seedFilters(state: ExplorationState, seed: string): ExplorationState {
   const [kind, ...rest] = seed.split(':');
   const uri = rest.join(':');
   const nodes = Object.values(state.nodes);
   if (kind === 'class') {
     const others = [...new Set(nodes.map((node) => node.classUri))].filter((item) => item !== uri);
     return { ...state, hiddenClasses: others };
-  }
-  if (kind === 'bucket') {
-    const others = [...new Set(nodes.map((node) => bucketOf(node.classUri).type))].filter((item) => item !== uri);
-    return { ...state, hiddenBuckets: others };
   }
   return state;
 }

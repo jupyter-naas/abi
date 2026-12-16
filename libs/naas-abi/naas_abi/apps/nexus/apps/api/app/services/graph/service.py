@@ -2377,11 +2377,14 @@ class GraphService:
         class_uris: list[str],
         text: str,
         limit: int,
+        kinds: list[str] | None = None,
+        offset: int = 0,
     ) -> list[dict[str, Any]] | None:
         """Classes and individuals whose label or IRI holds ``text``, from the read
         model's term index (#1737), in the graphs the caller reads here (those asked
-        for, else all). ``None`` when the index cannot answer (no read model, or a graph
-        not indexed yet): the caller searches the store instead."""
+        for, else all). With ``kinds`` and no text, those terms A-Z from ``offset``.
+        ``None`` when the index cannot answer (no read model, or a graph not indexed
+        yet): the caller searches the store instead."""
         from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import resolve_graphs
         from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
             CLASS,
@@ -2402,7 +2405,9 @@ class GraphService:
                 text=text,
                 graphs=frozenset(graphs),
                 types=frozenset(class_uris),
+                kinds=frozenset(kinds or []),
                 limit=limit,
+                offset=offset,
             )
         )
         hits: dict[tuple[str, str], dict[str, Any]] = {}

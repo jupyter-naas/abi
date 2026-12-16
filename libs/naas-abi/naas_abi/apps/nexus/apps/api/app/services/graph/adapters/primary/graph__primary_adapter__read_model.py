@@ -2,7 +2,7 @@
 
 | Route | Answer |
 |---|---|
-| ``GET /terms/search`` | ``{query, results}`` as ``/search``: classes and individuals from the term index, in the graphs the caller reads in the workspace (``graph_uri`` narrows them, ``class_uri`` filters by class). A graph not indexed yet: the store is searched, as ``/search`` does. |
+| ``GET /terms/search`` | ``{query, results}`` as ``/search``: classes and individuals from the term index, in the graphs the caller reads in the workspace (``graph_uri`` narrows them, ``class_uri`` filters by class). With ``kind`` and no ``q``: those terms A-Z (``offset``, ``limit``), the index only. A graph not indexed yet: the store is searched, as ``/search`` does. |
 | ``GET /admin/read-model`` | Platform administrators: ``{kind, jobs_available, job, schedule, status, runs}`` |
 | ``POST /admin/read-model/rebuild`` | Platform administrators: ``{full}`` → 202 ``{run_id, job, inline}``: the reconciliation job started, or run in this process when no jobs host runs it (``run_id`` null). 409 when one already runs here. |
 
@@ -66,22 +66,29 @@ class RebuildRequest(BaseModel):
 @router.get("/terms/search", dependencies=READ)
 async def search_terms(
     workspace_id: str = Query(..., description="Workspace ID"),
-    q: str = Query(..., min_length=1, max_length=500),
+    q: str = Query(default="", max_length=500),
     class_uri: list[str] = Query(default=[]),
     graph_uri: list[str] = Query(default=[]),
     limit: int = Query(default=30, ge=1, le=100),
+    kind: list[str] = Query(default=[], description="class | individual: only those"),
+    offset: int = Query(default=0, ge=0, le=100_000),
     current_user: User = Depends(get_current_user_required),
     graph_service: GraphService = Depends(get_graph_service),
 ) -> dict[str, Any]:
     scoped = await graph_section_service(graph_service, current_user.id, workspace_id)
     try:
-        hits = await scoped.search_terms(workspace_id, graph_uri, class_uri, q, limit)
+        hits = await scoped.search_terms(
+            workspace_id, graph_uri, class_uri, q, limit, kinds=kind, offset=offset
+        )
     except GraphAccessError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except GraphQuerySpecError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if hits is not None:
         return {"query": q, "results": hits, "source": "index"}
+    if not q.strip():
+        # A listing needs the index: the store is only searched for a text.
+        return {"query": q, "results": [], "source": "unindexed"}
     # Not indexed yet: the store, as /search reads it (it scopes the service itself).
     from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.primary.graph__primary_adapter__FastAPI import (  # noqa: E501
         graph_search,

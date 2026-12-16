@@ -21,8 +21,9 @@ import {
   toggleValue,
 } from '@/lib/graph-explorer';
 import { useGraphExplorer, useGraphExplorerStore, useWorkspaceGraphList } from '@/stores/graph-explorer';
-import { useGraphSearch } from '@/hooks/use-graph-search';
+import { useGraphSearch, useIndividualsListing } from '@/hooks/use-graph-search';
 import { useWorkspaceDictionary } from '@/hooks/use-class-buckets';
+import { useGraphKpis } from '@/hooks/use-graph-kpis';
 import { bfoBucketName } from '@/lib/bfo-buckets';
 import { graphClassBuckets, individualPageQuery } from '@/lib/graph-explorer-page';
 import { ExplorerClassInstances } from './explorer-class-instances';
@@ -45,6 +46,11 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
   const [openClasses, setOpenClasses] = useState<Set<string>>(new Set());
   const list = useWorkspaceGraphList(workspaceId);
   const request = useGraphExplorer(workspaceId, scope.graphs);
+  // The count under the list: the graphs' Individuals KPI, as the Knowledge graph page shows it.
+  const kpis = useGraphKpis(workspaceId, scope.graphs);
+  // A-Z previews the individuals themselves (Hierarchy and BFO 7B keep the classes).
+  const az = !scope.hierarchy && !scope.bfo;
+  const listing = useIndividualsListing(workspaceId, scope.graphs, scope.classes, az && !searching);
   const workspaceGraphs = useMemo(() => {
     const seen = new Set<string>();
     const merged: typeof list.graphs = [];
@@ -529,7 +535,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
       <p className="graph-explorer-list-count">
         {request.loading
           ? 'Loading classes…'
-          : `${classes.filter((c) => c.count > 0).length.toLocaleString()} classes${
+          : `${kpis?.named_individuals != null ? `${kpis.named_individuals.toLocaleString()} individuals` : 'Counting individuals…'}${
               request.data?.pending?.length
                 ? ` · counting ${request.data.pending.length} more graph${request.data.pending.length > 1 ? 's' : ''}…`
                 : ''
@@ -545,6 +551,40 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
             renderBuckets()
           ) : scope.hierarchy ? (
             <ul>{tree.map((node) => renderNode(node, ''))}</ul>
+          ) : !listing.unindexed ? (
+            <>
+              <ul aria-label="Individuals A-Z">
+                {listing.items.map((hit) => (
+                  <li key={`${hit.graph_uri}:${hit.uri}`} data-ontology-tree-row>
+                    <div className="graph-explorer-tree-row">
+                      <span className="graph-explorer-disclosure" />
+                      <button
+                        type="button"
+                        data-ontology-tree-item={`${hit.graph_uri}:${hit.uri}`}
+                        data-ontology-tree-select
+                        aria-current={selectedUri === hit.uri ? 'page' : undefined}
+                        title={`${hit.label}\n${hit.class_label} · ${graphLabels[hit.graph_uri] || hit.graph_uri}`}
+                        onClick={() => openInstance(hit)}
+                      >
+                        <OntologyTopicIcon subject={{ id: hit.class_uri, name: hit.class_label, type: 'entity' }} />
+                        <span>{hit.label}</span>
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              {listing.error ? (
+                <p className="graph-explorer-message" role="alert">{listing.error}</p>
+              ) : listing.loading ? (
+                <p className="graph-explorer-message" role="status">Loading individuals…</p>
+              ) : listing.more ? (
+                <button type="button" className="graph-explorer-more" onClick={listing.loadMore}>
+                  Show more individuals
+                </button>
+              ) : !listing.items.length ? (
+                <p className="graph-explorer-message">No individuals in the selected graphs.</p>
+              ) : null}
+            </>
           ) : (
             <ul>
               {alphabetical.map((c) => {
@@ -590,6 +630,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
           )}
           {!request.loading &&
             !scope.bfo &&
+            (scope.hierarchy || listing.unindexed) &&
             (scope.hierarchy ? tree.length === 0 : alphabetical.length === 0) && (
               <p className="graph-explorer-message">
                 <Box size={14} />

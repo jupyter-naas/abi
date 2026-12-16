@@ -413,7 +413,7 @@ class SqlGraphTermIndex(IGraphTermIndex):
             func.lower(_T.c.label),
             _T.c.iri,
             _T.c.graph,
-        ).limit(query.limit)
+        ).limit(query.limit).offset(query.offset)
         async with self._engine().connect() as conn:
             rows = (await conn.execute(statement)).all()
         return [_term(row) for row in rows]

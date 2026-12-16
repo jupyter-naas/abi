@@ -257,7 +257,8 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
         return found
 
     async def search(self, query: TermQuery) -> list[GraphTerm]:
-        if not query.graphs or not query.text.strip():
+        # No text: a listing, of given kinds only (never every term of every kind).
+        if not query.graphs or (not query.text.strip() and not query.kinds):
             return []
         return await self.terms.search(query)
 

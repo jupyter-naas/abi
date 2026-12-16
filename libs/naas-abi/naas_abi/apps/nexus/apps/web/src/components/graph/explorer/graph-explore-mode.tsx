@@ -91,8 +91,11 @@ export function GraphExploreMode({
   setState,
   seed,
   bucketClasses,
+  graphBuckets = [],
   onOpenIndividual,
 }: {
+  /** The graph's BFO categories, by individuals: those not drawn are listed unticked. */
+  graphBuckets?: { bucket: BfoBucketDef; count: number }[];
   /** The classes of the graph in a BFO category (a `bucket:` seed reads their individuals). */
   bucketClasses: (bucketType: string) => string[];
   bar: (slots?: NetworkBarSlots) => ReactNode;
@@ -152,7 +155,7 @@ export function GraphExploreMode({
         }
         setTruncated(!!page.relations_truncated);
         setState((current) => {
-          let next = seedFilters(seedExploration(current, seed, items, relations, page.neighbors ?? []), seed, bucketOf);
+          let next = seedFilters(seedExploration(current, seed, items, relations, page.neighbors ?? []), seed);
           if (kind === 'individual') next = { ...next, selected: uri, focus: uri };
           if (kind === 'individual' && next.nodes[uri]) next.nodes[uri] = { ...next.nodes[uri], expanded: true };
           return next;
@@ -235,6 +238,31 @@ export function GraphExploreMode({
 
   const visible = useMemo(() => visibleExploration(state, bucketOf), [state, bucketOf]);
   const facets = useMemo(() => explorationFacets(state, bucketOf), [state, bucketOf]);
+  // Every category of the graph: those drawn, then those not drawn yet (unticked; ticking draws some).
+  const bucketChoices = useMemo(() => {
+    const drawn = facets.buckets.map((item) => ({ ...item, drawn: true, total: item.count }));
+    const absent = graphBuckets
+      .filter((item) => !facets.buckets.some((shown) => shown.bucket.type === item.bucket.type))
+      .map((item) => ({ bucket: item.bucket, count: 0, drawn: false, total: item.count }));
+    return [...drawn, ...absent];
+  }, [facets.buckets, graphBuckets]);
+  // Draw a page of a category's individuals that the canvas does not hold yet.
+  const drawBucket = (bucketType: string) => {
+    const classUris = bucketClasses(bucketType);
+    if (!classUris.length) return;
+    const controller = new AbortController();
+    setLoading('Loading the category…');
+    read<NetworkPage>('network', { class_uris: classUris, search: '', offset: 0, limit: EXPLORE_BUDGET.seed }, controller.signal)
+      .then((page) => {
+        setState((current) => ({
+          ...addToExploration(current, page.items, page.relations ?? []),
+          hiddenBuckets: current.hiddenBuckets.filter((type) => type !== bucketType),
+        }));
+        setFitKey((value) => value + 1);
+      })
+      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Could not load the category.'))
+      .finally(() => setLoading(null));
+  };
   const [allClasses, setAllClasses] = useState(false);
   const ids = useMemo(() => visible.nodes.map((node) => node.id).sort(), [visible.nodes]);
   const links = visible.edges;
@@ -427,13 +455,18 @@ export function GraphExploreMode({
               onAll={() => setState((current) => ({ ...current, hiddenBuckets: [] }))}
               onNone={() => setState((current) => ({ ...current, hiddenBuckets: facets.buckets.map(({ bucket }) => bucket.type) }))}
             />
-            {facets.buckets.length ? (
-              facets.buckets.map(({ bucket, count }) => (
-                <label key={bucket.type} className="graph-check">
+            {bucketChoices.length ? (
+              bucketChoices.map(({ bucket, count, drawn, total }) => (
+                <label
+                  key={bucket.type}
+                  className={drawn ? 'graph-check' : 'graph-check is-absent'}
+                  title={drawn ? undefined : `${total.toLocaleString()} in the graph: tick to draw some`}
+                >
                   <input
                     type="checkbox"
-                    checked={!state.hiddenBuckets.includes(bucket.type)}
-                    onChange={() => setState((current) => ({ ...current, hiddenBuckets: toggleIn(current.hiddenBuckets, bucket.type) }))}
+                    checked={drawn && !state.hiddenBuckets.includes(bucket.type)}
+                    disabled={loading !== null}
+                    onChange={() => (drawn ? setState((current) => ({ ...current, hiddenBuckets: toggleIn(current.hiddenBuckets, bucket.type) })) : drawBucket(bucket.type))}
                   />
                   <span className="graph-check-swatch" style={{ background: bucket.color }} />
                   <span className="graph-check-label">{bfoBucketName(bucket)}</span>
