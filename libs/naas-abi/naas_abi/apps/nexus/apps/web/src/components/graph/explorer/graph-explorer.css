@@ -548,3 +548,6 @@
 .knowledge-graph-page .data-card-facts { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 .knowledge-graph-page .data-card-facts > div { min-width: 0; }
 .knowledge-graph-page .data-card-facts dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The Knowledge tab: the graphs' IRIs on two lines at most (all of them on hover). */
+.graphs-knowledge { padding-top: 12px; }
+.graphs-knowledge-uris { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-all; }

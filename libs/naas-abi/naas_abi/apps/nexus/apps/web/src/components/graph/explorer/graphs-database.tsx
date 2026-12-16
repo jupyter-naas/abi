@@ -6,8 +6,8 @@
  * shown, saved per workspace. Gallery shows the platform's data cards (`DataCard`,
  * as Vectors and Datasets).
  */
-import { useMemo, useState } from 'react';
-import { GraphStar, LayoutGrid, Table2 } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { GraphStar, LayoutGrid, Table2, type LucideIcon } from 'lucide-react';
 import { DataCard } from '@/components/data-card';
 import { Badge } from '@/components/ui/badge';
 import { createSchema, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
@@ -117,6 +117,8 @@ const PROPERTIES: PropertyDef<GraphRecord, GraphKey>[] = [
 export const GRAPHS_SCHEMA = createSchema<GraphRecord, GraphKey>(PROPERTIES);
 
 const VIEW_TYPE_LABELS: Record<GraphViewType, string> = { gallery: 'Gallery', table: 'Table' };
+/** The default views' names: the table lists the graphs (the Instances tab lists their instances). */
+const DEFAULT_VIEW_NAMES: Record<GraphViewType, string> = { gallery: 'Gallery', table: 'Graphs' };
 
 const DEFAULT_VISIBLE: Record<GraphViewType, GraphKey[]> = {
   // A card: the role and access as badges, then triples, individuals and classes.
@@ -132,8 +134,8 @@ export function graphViews(scope: KnowledgeGraphTarget['scope']): DatabaseViewsO
   const visible = (type: GraphViewType) =>
     DEFAULT_VISIBLE[type].filter((key) => scope === 'workspace' || key !== 'access');
   const options: DatabaseViewsOptions<GraphKey, GraphViewType> = {
-    // v3 drops Board. Views saved before, including a Board, are not read back.
-    storagePrefix: 'nexus.graph.graphs.views.v3',
+    // v3 dropped Board; v4 names the table "Graphs". Views saved before are not read back.
+    storagePrefix: 'nexus.graph.graphs.views.v4',
     viewTypeLabels: VIEW_TYPE_LABELS,
     propertyKeys: PROPERTIES.map((p) => p.key),
     titleKey: 'name',
@@ -145,7 +147,7 @@ export function graphViews(scope: KnowledgeGraphTarget['scope']): DatabaseViewsO
       sort: null,
       groupBy: null,
     }),
-    defaultViews: () => (['gallery', 'table'] as const).map((type) => options.createView(type, VIEW_TYPE_LABELS[type])),
+    defaultViews: () => (['gallery', 'table'] as const).map((type) => options.createView(type, DEFAULT_VIEW_NAMES[type])),
   };
   return options;
 }
@@ -230,11 +232,28 @@ export function GraphCard({
   );
 }
 
+/** A tab among the views that is not a saved view (Knowledge, Instances): the page fills it. */
+export interface GraphsPageTab {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  /** After the first view (Gallery) or the last (Graphs). */
+  at: 'first' | 'last';
+  active: boolean;
+  onSelect: () => void;
+  onLeave: () => void;
+  /** What the tab shows under the bar. */
+  content: ReactNode;
+  /** The bar's tools on the tab (Export). */
+  actions?: ReactNode;
+}
+
 export function GraphsDatabase({
   target,
   workspaceId,
   records,
   onOpen,
+  tabs = [],
 }: {
   target: KnowledgeGraphTarget;
   /** A workspace's views are saved for it; without one the default views show. */
@@ -242,6 +261,7 @@ export function GraphsDatabase({
   /** The graphs, after the sidebar's filters. */
   records: GraphRecord[];
   onOpen: (uri: string) => void;
+  tabs?: GraphsPageTab[];
 }) {
   const options = useMemo(() => graphViews(target.scope), [target.scope]);
   const api = useDatabaseViews(workspaceId, options);
@@ -249,6 +269,7 @@ export function GraphsDatabase({
   const view = api.activeView;
   const shown = useMemo(() => graphGroups(records, view, search), [records, view, search]);
   const count = shown.reduce((n, group) => n + group.records.length, 0);
+  const pageTab = tabs.find((tab) => tab.active);
 
   return (
     <div className="graph-database">
@@ -265,8 +286,13 @@ export function GraphsDatabase({
         iconOnly
         singleRow
         flush
+        pinnedTab={tabs.map(({ id, label, icon, at, active, onSelect, onLeave }) => ({ id, label, icon, at, active, onSelect, onLeave }))}
+        toolsHidden={!!pageTab}
+        actions={pageTab?.actions}
       />
-      {api.hydrated || !workspaceId ? (
+      {pageTab ? (
+        pageTab.content
+      ) : api.hydrated || !workspaceId ? (
         count === 0 ? (
           <p className="graph-database-empty">No graph matches this view. Change the search or the filters.</p>
         ) : (

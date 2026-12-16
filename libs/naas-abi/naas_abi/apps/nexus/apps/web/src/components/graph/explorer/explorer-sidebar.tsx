@@ -358,11 +358,11 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
           label={graphLabel}
           onClear={() => navigate({ graph: null, class: null, page: null })}
           onToggle={(uri) =>
-            navigate((current) => ({
-              graph: toggleValue(explorerScope(current).graphs, uri),
-              class: null,
-              page: null,
-            }))
+            navigate((current) => {
+              const graph = toggleValue(explorerScope(current).graphs, uri);
+              // One graph opens its page; several (or none) list them, narrowed.
+              return { graph, class: null, page: null, ...(graph.length === 1 ? {} : { view: null }) };
+            })
           }
         />
         <SearchPicker

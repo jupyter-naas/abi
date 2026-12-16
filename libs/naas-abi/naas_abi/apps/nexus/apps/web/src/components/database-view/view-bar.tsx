@@ -57,6 +57,8 @@ export interface PinnedTab {
   onSelect: () => void;
   /** A saved view was picked: the pinned tab gives way. */
   onLeave: () => void;
+  /** After the first view (default) or after the last one. */
+  at?: 'first' | 'last';
 }
 
 function ViewTabs<K extends string, T extends string>({
@@ -64,15 +66,15 @@ function ViewTabs<K extends string, T extends string>({
   viewTypes,
   groupByForType,
   flush = false,
-  pinned,
+  pinned = [],
   leading,
 }: {
   /** Drawn before the views (tabs that lead to other views of the page). */
   leading?: ReactNode;
   /** No space before the first tab (a flush bar). */
   flush?: boolean;
-  /** Shown right after the first view. */
-  pinned?: PinnedTab;
+  /** Shown right after the first view, or the last (`at`). */
+  pinned?: PinnedTab[];
   api: DatabaseViewsApi<K, T>;
   viewTypes: ViewTypeDef<T>[];
   groupByForType: (type: T, current: K | null) => K | null;
@@ -91,27 +93,30 @@ function ViewTabs<K extends string, T extends string>({
       {leading}
       {api.views.map((view, index) => {
         const Icon = iconFor(view.type);
-        const isActive = !pinned?.active && view.id === api.activeViewId;
-        const PinnedIcon = pinned?.icon;
-        const pinnedTab =
-          pinned && PinnedIcon && index === 0 ? (
-            <button
-              key={`pinned-${pinned.id}`}
-              type="button"
-              data-testid={`view-tab-${pinned.id}`}
-              aria-pressed={pinned.active}
-              onClick={pinned.onSelect}
-              className={cn(
-                'flex h-8 items-center gap-1.5 whitespace-nowrap px-2 text-sm transition-colors',
-                pinned.active
-                  ? 'border-b-2 border-foreground font-medium text-foreground'
-                  : 'border-b-2 border-transparent text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <PinnedIcon size={13} />
-              {pinned.label}
-            </button>
-          ) : null;
+        const isActive = !pinned.some((tab) => tab.active) && view.id === api.activeViewId;
+        const pinnedTab = pinned
+          .filter((tab) => index === (tab.at === 'last' ? api.views.length - 1 : 0))
+          .map((tab) => {
+            const PinnedIcon = tab.icon;
+            return (
+              <button
+                key={`pinned-${tab.id}`}
+                type="button"
+                data-testid={`view-tab-${tab.id}`}
+                aria-pressed={tab.active}
+                onClick={tab.onSelect}
+                className={cn(
+                  'flex h-8 items-center gap-1.5 whitespace-nowrap px-2 text-sm transition-colors',
+                  tab.active
+                    ? 'border-b-2 border-foreground font-medium text-foreground'
+                    : 'border-b-2 border-transparent text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <PinnedIcon size={13} />
+                {tab.label}
+              </button>
+            );
+          });
 
         if (renaming === view.id) {
           return (
@@ -135,7 +140,7 @@ function ViewTabs<K extends string, T extends string>({
           <div className="flex items-center">
             <button
               onClick={() => {
-                pinned?.onLeave();
+                pinned.filter((tab) => tab.active).forEach((tab) => tab.onLeave());
                 api.selectView(view.id);
               }}
               onDoubleClick={() => {
@@ -407,6 +412,7 @@ export function ViewBar<R, K extends string, T extends string>({
   tabs,
   pinnedTab,
   leadingTabs,
+  toolsHidden = false,
   iconOnly = false,
   singleRow = false,
   flush = false,
@@ -439,7 +445,9 @@ export function ViewBar<R, K extends string, T extends string>({
   /** Replaces the saved-view tabs (the page picks what the tabs mean). */
   tabs?: ReactNode;
   /** A tab that is not a saved view, right after the first one (e.g. "Templates"). */
-  pinnedTab?: PinnedTab;
+  pinnedTab?: PinnedTab | PinnedTab[];
+  /** Only the count and the actions: the page shows something else than the views (a pinned tab). */
+  toolsHidden?: boolean;
   /** Tabs drawn before the views. */
   leadingTabs?: ReactNode;
   /** Filter, Sort, Group and Properties as icons only (name in the tooltip). */
@@ -496,13 +504,13 @@ export function ViewBar<R, K extends string, T extends string>({
       {singleRow ? (
         <div className="flex min-w-0 flex-1 items-center">
           <div className="min-w-0">
-            {tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} flush={flush} pinned={pinnedTab} leading={leadingTabs} />}
+            {tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} flush={flush} pinned={pinnedTab === undefined ? undefined : ([] as PinnedTab[]).concat(pinnedTab)} leading={leadingTabs} />}
           </div>
           {afterViews}
         </div>
       ) : (
         <>
-          {tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} flush={flush} pinned={pinnedTab} leading={leadingTabs} />}
+          {tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} flush={flush} pinned={pinnedTab === undefined ? undefined : ([] as PinnedTab[]).concat(pinnedTab)} leading={leadingTabs} />}
           {afterViews}
         </>
       )}
@@ -512,6 +520,8 @@ export function ViewBar<R, K extends string, T extends string>({
           <span className="hidden pr-1 text-xs text-muted-foreground sm:inline">{countLabel(count)}</span>
         )}
 
+        {toolsHidden ? null : (
+        <>
         <div className="relative">
           <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <input
@@ -780,6 +790,8 @@ export function ViewBar<R, K extends string, T extends string>({
               </div>
             </Popover>}
 
+        </>
+        )}
         {actions}
       </div>
     </div>

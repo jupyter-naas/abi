@@ -34,8 +34,8 @@ export interface CompositionDetail {
 }
 
 /** The instances read of a detail's page of individuals, narrowed by a search on the server. */
-export function compositionDetailBody(graphUri: string, detail: CompositionDetail, offset: number, search = ''): Record<string, unknown> {
-  return { graph_uris: [graphUri], class_uris: detail.classUris, search, offset, limit: PAGE, ...(detail.predicate ? { predicate: detail.predicate } : {}) };
+export function compositionDetailBody(graphUri: string | string[], detail: CompositionDetail, offset: number, search = ''): Record<string, unknown> {
+  return { graph_uris: ([] as string[]).concat(graphUri), class_uris: detail.classUris, search, offset, limit: PAGE, ...(detail.predicate ? { predicate: detail.predicate } : {}) };
 }
 
 export function GraphCompositionDetail({
@@ -47,7 +47,8 @@ export function GraphCompositionDetail({
   onOpenIndividual,
 }: {
   target: KnowledgeGraphTarget;
-  graphUri: string;
+  /** One graph, or several (none: every graph). */
+  graphUri: string | string[];
   detail: CompositionDetail;
   onClose: () => void;
   /** Explore seeded with individuals: the one of a row, or those picked. */
@@ -64,6 +65,8 @@ export function GraphCompositionDetail({
   const [picked, setPicked] = useState<string[]>([]);
   const pick = (uri: string) => setPicked((current) => (current.includes(uri) ? current.filter((item) => item !== uri) : [...current, uri]));
   const [search, setSearch] = useState('');
+  // The graphs as one value: a new array of the same graphs reads nothing again.
+  const graphKey = ([] as string[]).concat(graphUri).join('\n');
   // The search reads the server (all the individuals, not only those listed), once typing pauses.
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -77,7 +80,7 @@ export function GraphCompositionDetail({
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-    const read = explorerRequest(target, 'instances', compositionDetailBody(graphUri, detail, offset, search));
+    const read = explorerRequest(target, 'instances', compositionDetailBody(graphKey.split('\n').filter(Boolean), detail, offset, search));
     readGraph<{ items: ExplorerInstanceHit[]; has_more: boolean }>(read.endpoint, JSON.stringify(read.body), controller.signal)
       .then((page) => {
         if (controller.signal.aborted) return;
@@ -91,7 +94,7 @@ export function GraphCompositionDetail({
         setLoading(false);
       });
     return () => controller.abort();
-  }, [target, graphUri, detail, offset, search]);
+  }, [target, graphKey, detail, offset, search]);
 
   const shown = items.length.toLocaleString();
   return (

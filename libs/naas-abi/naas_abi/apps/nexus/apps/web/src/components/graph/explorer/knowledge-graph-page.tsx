@@ -10,7 +10,9 @@
  *   graph=<one>&view=…               → that graph's tabs, as an ontology's (`graph-tabs-page.tsx`):
  *                                      instances (Overview) · network · individuals · details
  *   view=individual&selected=<iri>   → an individual's page, as a term's (`graph-individual-page.tsx`)
- *   view=instances with 0 or 2+ graphs → the instances across them, without KPIs
+ *   0 or 2+ graphs, no class         → the graphs as a database too, narrowed to them; its tabs:
+ *                                      Gallery · Knowledge (`tab=knowledge`, their overview as
+ *                                      one) · Graphs (the table) · Instances (`tab=instances`)
  *   class= / classFilter=            → the instances of those classes (the sidebar's picks)
  *
  * The instances are a settings table (`instances-table.tsx`, as the Datasets table) the
@@ -19,7 +21,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowUpRight, GraphStar, Plus, Rows3, SearchX } from 'lucide-react';
+import { ArrowUpRight, GraphStar, Orbit, Plus, Rows3, SearchX } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { KpiCard } from '@/components/ui/kpi-card';
@@ -50,7 +52,8 @@ import type { ApiDiscoveryInstance } from '../individuals-table';
 import { InstanceInspector } from '../instance-inspector';
 import { GraphIndividualPage } from './graph-individual-page';
 import { GraphTabsPage } from './graph-tabs-page';
-import { GraphsDatabase, formatCount, graphRecords, graphsBadge, type GraphRecord } from './graphs-database';
+import { GraphsDatabase, formatCount, graphRecords, graphsBadge, type GraphRecord, type GraphsPageTab } from './graphs-database';
+import { GraphsKnowledge } from './graphs-knowledge';
 import { InstancesTable, type InstancesExporter } from './instances-table';
 import '../instance-browser.css';
 import './graph-explorer.css';
@@ -95,7 +98,21 @@ export interface KnowledgeGraphListProps {
   onNewGraph?: () => void;
   /** More controls at the top right (the platform: Browse and edit, Refresh). */
   actions?: ReactNode;
+  /** The tab beside the views (`tab=`): Knowledge or Instances; none shows the views. */
+  tab?: GraphsListTab | null;
+  onTab?: (tab: GraphsListTab | null) => void;
+  /** The catalog's classes: the Knowledge tab's labels and buckets, the Instances tab's. */
+  classes?: ExplorerClass[];
+  revision?: number;
+  /** A class of the Knowledge tab: its instances across the graphs listed. */
+  onOpenClass?: (classUri: string) => void;
 }
+
+export type GraphsListTab = 'knowledge' | 'instances';
+export const graphsListTab = (query: string): GraphsListTab | null => {
+  const tab = new URLSearchParams(query).get('tab');
+  return tab === 'knowledge' || tab === 'instances' ? tab : null;
+};
 
 export function KnowledgeGraphList({
   target,
@@ -108,8 +125,63 @@ export function KnowledgeGraphList({
   onOpen,
   onNewGraph,
   actions,
+  tab = null,
+  onTab,
+  classes = [],
+  revision = 0,
+  onOpenClass,
 }: KnowledgeGraphListProps) {
   const records = useMemo(() => graphRecords(overview?.graph_metrics ?? [], target), [overview, target]);
+  const [exporter, setExporter] = useState<InstancesExporter | null>(null);
+  const { bucketOf } = useClassBuckets(target.scope === 'workspace' ? target.workspaceId : null, classes);
+  const pageTabs: GraphsPageTab[] = onTab
+    ? [
+        {
+          id: 'knowledge',
+          label: 'Knowledge',
+          icon: Orbit,
+          at: 'first',
+          active: tab === 'knowledge',
+          onSelect: () => onTab('knowledge'),
+          onLeave: () => onTab(null),
+          content: (
+            <GraphsKnowledge
+              target={target}
+              graphs={filters}
+              records={records}
+              overview={overview}
+              overviewError={error}
+              classes={classes}
+              onOpenClass={(uri) => onOpenClass?.(uri)}
+              onOpenInstances={() => onTab('instances')}
+            />
+          ),
+        },
+        {
+          id: 'instances',
+          label: 'Instances',
+          icon: Rows3,
+          at: 'last',
+          active: tab === 'instances',
+          onSelect: () => onTab('instances'),
+          onLeave: () => onTab(null),
+          content: (
+            <InstancePanel
+              key={JSON.stringify([target, filters])}
+              target={target}
+              graphs={filters}
+              classes={[]}
+              catalog={overview?.graphs ?? []}
+              allClasses={classes}
+              revision={revision}
+              onExporter={setExporter}
+              bucketOf={bucketOf}
+            />
+          ),
+          actions: <UsersExportMenu onExport={(format) => exporter?.run(format)} disabled={!exporter?.rows} iconOnly />,
+        },
+      ]
+    : [];
   const labels = new Map((overview?.graphs ?? []).map((g) => [g.uri, g.label]));
   const canCreate = !!onNewGraph && overview?.permissions?.can_create_graph === true;
   const kpis = graphsKpis(records, overview?.kpis.classes, overview?.kpis.named_individuals);
@@ -147,6 +219,7 @@ export function KnowledgeGraphList({
         workspaceId={target.scope === 'workspace' ? target.workspaceId : null}
         records={records}
         onOpen={onOpen}
+        tabs={pageTabs}
       />
     );
 
@@ -553,12 +626,14 @@ export function KnowledgeGraphPage({
   // KPIs describe one graph: the list has none, nor the instances across several graphs, nor
   // a class's instances (the page is then their table alone).
   const kpisShown = single !== null && classes.length === 0;
-  const overview = useOverview(target, scope.graphs, scope.dashboard || kpisShown);
+  // Several graphs (or none) without a class: the graphs' database, narrowed to them.
+  const listed = scope.dashboard || (single === null && classes.length === 0);
+  const overview = useOverview(target, scope.graphs, listed || kpisShown);
   // Export of the rows the table shows, in the header's top-right corner.
   const [exporter, setExporter] = useState<InstancesExporter | null>(null);
   const go = (next: string) => router.push(next ? `${basePath}?${next}` : basePath, { scroll: false });
   const navigate = (changes: Record<string, string | string[] | null>) => go(explorerQuery(query, changes));
-  const toList = () => navigate({ graph: null, class: null, classFilter: null, view: null, selected: null, selectedGraph: null, from: null });
+  const toList = () => navigate({ graph: null, class: null, classFilter: null, view: null, selected: null, selectedGraph: null, from: null, tab: null });
   const graphsCatalog = catalog.data?.graphs ?? overview.data?.graphs ?? [];
   const individual = individualPage(query);
 
@@ -583,7 +658,7 @@ export function KnowledgeGraphPage({
     );
   }
 
-  if (scope.dashboard)
+  if (listed)
     return (
       <KnowledgeGraphList
         target={target}
@@ -593,9 +668,14 @@ export function KnowledgeGraphPage({
         onRetry={overview.retry}
         filters={scope.graphs}
         onClearFilters={() => navigate({ graph: null })}
-        onOpen={(uri) => navigate({ graph: [uri], class: null, classFilter: null, view: 'instances' })}
+        onOpen={(uri) => navigate({ graph: [uri], class: null, classFilter: null, view: 'instances', tab: null })}
         onNewGraph={onNewGraph}
         actions={actions}
+        tab={graphsListTab(query)}
+        onTab={(next) => navigate({ tab: next })}
+        classes={catalog.data?.classes ?? []}
+        revision={catalog.revision}
+        onOpenClass={(uri) => navigate({ classFilter: [uri], class: null, view: 'instances', tab: null })}
       />
     );
 

@@ -120,7 +120,8 @@ export function GraphKnowledgeComposition({
   onOpenIndividual,
 }: {
   target: KnowledgeGraphTarget;
-  graphUri: string;
+  /** One graph, or several (the Knowledge graph's Knowledge tab; none: every graph). */
+  graphUri: string | string[];
   overview: ExplorerOverview;
   labels: Map<string, string>;
   bucketOf: (classUri: string) => BfoBucketDef;
