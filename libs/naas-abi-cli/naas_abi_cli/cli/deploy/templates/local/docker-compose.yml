@@ -630,6 +630,50 @@ services:
       - abi-network
 
 {% endif %}  # -----------------------------------------------------------------------------
+  # Jaeger - traces (OpenTelemetry), kept on disk for 7 days
+  # -----------------------------------------------------------------------------
+  # The engine and the Nexus API (abi) send their spans to it over OTLP/HTTP
+  # (jaeger:4318, telemetry.otlp_endpoint), and the Nexus System app reads
+  # them through the API from its query API (jaeger:16686, telemetry.query_url).
+  # Badger keeps the spans on the jaeger_data volume, so a restart loses none,
+  # and deletes them after 7 days (.deploy/docker/jaeger/jaeger.yaml).
+  # Nothing waits for it: the engine sends spans in the background and drops
+  # them while Jaeger is down.
+  # The UI has no login: it is on this machine only, http://localhost:16686.
+  # The image runs as uid 10001 and a new volume belongs to root: this one-shot
+  # step gives the volume to the Jaeger user.
+  jaeger-init:
+    image: jaegertracing/jaeger:2.23.0
+    user: "0:0"
+    entrypoint: ["chown", "10001:10001", "/badger"]
+    restart: "no"
+    volumes:
+      - jaeger_data:/badger
+    networks:
+      - abi-network
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    restart: unless-stopped
+    command: ["--config", "/etc/jaeger/jaeger.yaml"]
+    depends_on:
+      jaeger-init:
+        condition: service_completed_successfully
+    ports:
+      - 127.0.0.1:16686:16686 # UI and query API, from this machine only (OTLP stays internal)
+    volumes:
+      - jaeger_data:/badger
+      - ./.deploy/docker/jaeger/jaeger.yaml:/etc/jaeger/jaeger.yaml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:13133/status"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 10
+    networks:
+      - abi-network
+
+  # -----------------------------------------------------------------------------
   # Redis - In-memory Cache / Message Broker
   # -----------------------------------------------------------------------------
   redis:
@@ -975,6 +1019,7 @@ volumes:
   rabbitmq_data:  # RabbitMQ message bus data
   nats_data:      # NATS JetStream persistence (streams, KV, module registry)
   redis_data:     # Redis persistence data
+  jaeger_data:    # Jaeger traces (Badger), kept 7 days
   caddy_data:     # Caddy certificates and ACME data
   caddy_config:   # Caddy runtime configuration
 

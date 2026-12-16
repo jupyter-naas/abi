@@ -269,6 +269,21 @@ Writes the project's Docker Compose stack (`docker-compose.yml`, `.deploy/`).
 - It stops before writing anything when `.env` is not writable, and prints the
   `chown` to run.
 - `docker-compose.override.yml` (remote modules) is never rewritten.
+- The stack runs Jaeger (`jaeger`), on by default: the engine and the Nexus API
+  send their spans to it, and it keeps them on disk (Badger, `jaeger_data`
+  volume) for 7 days, so a restart of Jaeger loses none. Read them in Nexus,
+  System > Traces. The Jaeger UI has no login: it is on `127.0.0.1:16686` only.
+  A project made before this adds the `telemetry:` block to its
+  `config.local.yaml` (new projects have it), then runs
+  `abi deploy local --regenerate`:
+
+  ```yaml
+  telemetry:
+    enabled: true
+    otlp_endpoint: "http://jaeger:4318"
+    query_url: "http://jaeger:16686"
+    ui_url: "http://localhost:16686"
+  ```
 
 `abi deploy local-up [-d]`, `local-down` and `local-logs` run Docker Compose
 with the override file.
@@ -323,6 +338,9 @@ replaces the local Caddy edge.
   without it, no wildcard certificate is requested
 - Calls between services use stack-unique aliases (`<ABI_STACK_NAME>-abi`,
   ...), so several stacks can share a server
+- Runs Jaeger with traces on disk for 7 days, as `abi deploy local` does, with
+  no host port and no Traefik route: `config.dokploy.yaml` has no
+  `telemetry.ui_url`, and Nexus (System > Traces) reads the traces
 - `--headscale` is not supported on Dokploy yet
 
 **Example:**

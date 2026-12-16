@@ -76,6 +76,7 @@ _LOCAL_FILES = (
     "docker/postgres/initdb/005-create-ducklake-db.sql",
     "docker/nats/nats.conf",
     "docker/dagster/dagster.yaml",
+    "docker/jaeger/jaeger.yaml",
 )
 _CODING_FILES = (
     "docker/postgres/initdb/003-create-coder-db.sql",
@@ -260,17 +261,22 @@ def _secret_adapters_block(lines: list[str]) -> _AdaptersBlock:
     return _AdaptersBlock(start, end, items, item_indent)
 
 
-def _rendered_adapters(config: str, project_path: str) -> list:
-    """The secret adapters the engine reads from ``config``, rendered with
-    empty secrets (Jinja tags and includes resolved)."""
+def _rendered(config: str, project_path: str) -> object:
+    """``config`` as the engine reads it, rendered with empty secrets (Jinja
+    tags and includes resolved)."""
     from naas_abi_core.engine.engine_configuration.EngineConfiguration import (
         EngineConfiguration,
     )
 
     try:
-        data = EngineConfiguration.render_without_secrets(config, base_dir=project_path)
+        return EngineConfiguration.render_without_secrets(config, base_dir=project_path)
     except (jinja2.TemplateError, yaml.YAMLError) as error:
         raise DokployDeployError(f"Cannot read config.local.yaml: {error!r}") from error
+
+
+def _rendered_adapters(config: str, project_path: str) -> list:
+    """The secret adapters the engine reads from ``config``."""
+    data = _rendered(config, project_path)
     services = data.get("services") if isinstance(data, dict) else None
     secret = services.get("secret") if isinstance(services, dict) else None
     if not isinstance(secret, dict) or "secret_adapters" not in secret:
@@ -327,8 +333,45 @@ def _check_dotenv_paths(adapters: list) -> None:
                 )
 
 
+_TELEMETRY_KEY = re.compile(r"telemetry[ \t]*:")
+_UI_URL_KEY = re.compile(r"[ \t]+ui_url[ \t]*:")
+_INDENTED_COMMENT = re.compile(r"[ \t]+#")
+
+
+def _without_trace_ui(config: str, project_path: str) -> str:
+    """``config`` without ``telemetry.ui_url`` and the comment lines above it.
+
+    The Jaeger UI has no host port and no route on Dokploy, so no link to it:
+    the Nexus System app reads traces through the API (``query_url``). The
+    rest of the file is kept as is.
+    """
+    kept: list[str] = []
+    in_telemetry = False
+    for line in config.splitlines(keepends=True):
+        # A top-level key starts or ends the telemetry block.
+        if line[:1] not in ("", " ", "\t", "#", "\n", "{"):
+            in_telemetry = bool(_TELEMETRY_KEY.match(line))
+        if in_telemetry and _UI_URL_KEY.match(line):
+            while kept and _INDENTED_COMMENT.match(kept[-1]):
+                kept.pop()
+            continue
+        kept.append(line)
+    result = "".join(kept)
+
+    data = _rendered(result, project_path)
+    telemetry = data.get("telemetry") if isinstance(data, dict) else None
+    if isinstance(telemetry, dict) and telemetry.get("ui_url"):
+        raise DokployDeployError(
+            "Cannot remove telemetry.ui_url from config.local.yaml for Dokploy, "
+            "where the Jaeger UI is not reachable. Write the telemetry block as "
+            "a block mapping, one key per line, and rerun."
+        )
+    return result
+
+
 def _dokploy_config(local_config: str, include_coding: bool, project_path: str) -> str:
-    """config.dokploy.yaml: config.local.yaml with Dokploy's secret adapters.
+    """config.dokploy.yaml: config.local.yaml with Dokploy's secret adapters,
+    and without ``telemetry.ui_url``.
 
     The project's adapters are kept line for line. A dotenv on the abi_secrets
     volume goes where the project's `.env` dotenv is (or after its first
@@ -346,6 +389,7 @@ def _dokploy_config(local_config: str, include_coding: bool, project_path: str) 
     local_config = upgrade_data_service_config(local_config.replace("\r\n", "\n"))
     if not local_config.endswith("\n"):
         local_config += "\n"
+    local_config = _without_trace_ui(local_config, project_path)
     adapters = _rendered_adapters(local_config, project_path)
     _check_dotenv_paths(adapters)
 

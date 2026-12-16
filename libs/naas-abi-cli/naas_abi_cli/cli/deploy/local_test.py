@@ -597,6 +597,27 @@ def test_setup_local_deploy_ships_a_nats_config_raising_max_payload_to_8mb(
     assert "./.deploy/docker/nats/nats.conf:/etc/nats/nats.conf:ro" in nats_block
 
 
+def test_setup_local_deploy_ships_the_jaeger_config_of_the_repository(
+    tmp_path: Path,
+) -> None:
+    """The local stack's Jaeger reads the same config as the repository's:
+    Badger on the jaeger_data volume, spans kept 7 days."""
+    setup_local_deploy(str(tmp_path), base_domain="localhost")
+    repo_root = Path(__file__).resolve().parents[5]
+
+    shipped = tmp_path / ".deploy/docker/jaeger/jaeger.yaml"
+    assert shipped.read_text(encoding="utf-8") == (
+        repo_root / ".deploy/docker/jaeger/jaeger.yaml"
+    ).read_text(encoding="utf-8")
+    compose = yaml.safe_load((tmp_path / "docker-compose.yml").read_text())
+    jaeger = compose["services"]["jaeger"]
+    assert (
+        "./.deploy/docker/jaeger/jaeger.yaml:/etc/jaeger/jaeger.yaml:ro"
+        in (jaeger["volumes"])
+    )
+    assert "jaeger_data" in compose["volumes"]
+
+
 # The retired shared deployment key, spelled in two parts so that
 # `git grep -i` for its name finds only the decision text (libs/naas-abi-cli/AGENTS.md).
 RETIRED_KEY = "ABI_API" + "_KEY"

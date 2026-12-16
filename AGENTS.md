@@ -270,7 +270,8 @@ Dagster and the RabbitMQ bus are legacy, to be removed in the next major. In
 default stack depends on them.
 
 ```bash
-# Start the Docker stack on NATS (Postgres, Fuseki, Qdrant, Redis, MinIO, NATS, ...)
+# Start the Docker stack on NATS (Postgres, Fuseki, Qdrant, Redis, MinIO, NATS,
+# Jaeger with traces on disk for 7 days, UI on 127.0.0.1:16686, ...)
 abi stack start
 
 # Legacy: also Dagster and RabbitMQ, the engine without NATS, its bus on RabbitMQ
