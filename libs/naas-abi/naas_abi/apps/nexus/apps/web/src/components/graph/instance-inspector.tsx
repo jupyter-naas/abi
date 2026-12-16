@@ -64,8 +64,10 @@ export function InstanceInspector({ instance, graphUri, graphLabel, workspaceId,
     </header>}
     <div className="graph-inspector-content">
       <section className="graph-inspector-section graph-inspector-graph"><h3>Graph</h3>
-        <p className="graph-inspector-graph-name">{graphLabel || compactUri(graphUri)}</p>
-        <p className="graph-inspector-uri" title={graphUri}>{graphUri}</p>
+        <dl className="graph-inspector-properties">
+          <div><dt>label</dt><dd>{graphLabel || compactUri(graphUri)}</dd></div>
+          <div><dt>uri</dt><dd className="graph-inspector-graph-uri">{graphUri}</dd></div>
+        </dl>
       </section>
       {loading ? <p className="graph-browser-message" role="status">Loading details…</p> : error ? <p className="graph-browser-message" role="alert">{error} <button type="button" onClick={retry}>Retry</button></p> : detail && <>
         <section className="graph-inspector-section"><h3>Properties <small>{detail.data_properties.length}</small></h3>
