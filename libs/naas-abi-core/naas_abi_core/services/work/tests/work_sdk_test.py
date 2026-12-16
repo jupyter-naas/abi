@@ -14,7 +14,7 @@ import pytest
 from naas_abi_sdk.client import ABIClient
 from naas_abi_sdk.module import ModuleDependencies, ServicesProxy
 from naas_abi_sdk.services.errors import NotFound
-from naas_abi_sdk.services.models import CoordinatorRecipe, ScheduleChoice
+from naas_abi_sdk.services.models import CoordinatorRecipe, LineComment, ScheduleChoice
 from naas_abi_sdk.services.work import (
     AGENT_OPERATION_SECONDS,
     WorkBusy,
@@ -236,8 +236,43 @@ async def _agent_tools(url: str) -> None:
         await client.close()
 
 
+async def _send_back(url: str) -> None:
+    """A comment with no side is on the new side, as the routes' default says."""
+    client = ABIClient(url, TEST_TOKENS.token(MODULE))
+    work: WorkService = ServicesProxy(
+        client, ModuleDependencies(services=("work",)), MODULE
+    ).work
+    try:
+        project = await work.create_project(WS, "review")
+        task = await work.create_task(project.id, "Fix the login", stage="review")
+        comment = LineComment(
+            path="login.py", line=3, commit="c0ffee1", text="return 1", body="A bool."
+        )
+        note, moved, repeated = await work.send_back(
+            task.id, "One fix.", comments=[comment], idempotency_key="round-1"
+        )
+        assert (moved.stage, repeated) == ("in_progress", False)
+        [kept] = note.comments
+        assert (kept.side, kept.line, kept.end_line) == ("new", 3, 3)
+        again, _, repeated = await work.send_back(
+            task.id, "One fix.", comments=[comment], idempotency_key="round-1"
+        )
+        assert again.id == note.id and repeated
+        [round_] = await work.list_rounds(task.id)
+        assert round_.number == 1 and round_.note is not None
+        assert round_.note.id == note.id
+        changes = await work.get_changes(task.id)
+        assert changes.nothing == "nothing" and changes.files == []
+    finally:
+        await client.close()
+
+
 def test_a_module_reaches_the_agents_tools_through_the_sdk(remote: Served):
     asyncio.run(_agent_tools(remote.nats_url))
+
+
+def test_a_module_sends_a_task_back_with_a_comment_through_the_sdk(remote: Served):
+    asyncio.run(_send_back(remote.nats_url))
 
 
 def test_a_module_uses_the_work_service_through_the_sdk(remote: Served):

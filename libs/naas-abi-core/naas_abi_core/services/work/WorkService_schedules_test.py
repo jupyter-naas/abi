@@ -78,8 +78,9 @@ def clock() -> Clock:
 
 @pytest.fixture
 def work(h, work_store, object_storage, clock) -> Iterator[WorkService]:
+    # One host: a short lease is lost on a loaded machine, and nothing here takes it over
     host = WorkHost(
-        work_store, object_storage, lease_seconds=1.0, clock=clock, tick_seconds=None
+        work_store, object_storage, lease_seconds=10.0, clock=clock, tick_seconds=None
     )
     service = WorkService(host, InMemoryHistory())
     service.set_services(IEngine.Services(iam=h.iam))

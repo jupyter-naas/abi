@@ -17,6 +17,7 @@
  */
 import type {
   Board,
+  Landing,
   NewProjectInput,
   NewScheduleInput,
   NewTaskInput,
@@ -24,16 +25,21 @@ import type {
   Project,
   ProjectChanges,
   ProjectList,
+  Round,
   Run,
   Schedule,
   ScheduleChanges,
   ScheduleFile,
   ScheduleList,
+  SendBackInput,
+  SentBack,
   Task,
   TaskChanges,
   TaskDetail,
+  TaskDiff,
   TaskEvent,
   TaskFile,
+  TaskLandingState,
   TaskLink,
   Workflow,
   WorkflowDefinition,
@@ -299,6 +305,19 @@ export function createWorkApi(fetchFn: FetchFn) {
     runs: (taskId: number, signal?: AbortSignal) => c.get<{ items: Run[] }>(`${task(taskId)}/runs`, signal),
     startRun: (taskId: number, agent: string) => c.post<Run>(`${task(taskId)}/runs`, { agent }),
     stopRun: (taskId: number, runId: string) => c.post<Run>(`${task(taskId)}/runs/${seg(runId)}/stop`),
+    // changes, review rounds and the landing
+    /** The task's changes on the forge, or since round `since` (a 422 when that round's head is gone: read them all). */
+    changes: (taskId: number, since: number | null = null, signal?: AbortSignal) =>
+      c.get<TaskDiff>(`${task(taskId)}/changes${query({ since })}`, signal),
+    rounds: (taskId: number, signal?: AbortSignal) => c.get<{ items: Round[] }>(`${task(taskId)}/rounds`, signal),
+    /** One note with its line comments, then the task back to its build column. */
+    sendBack: (taskId: number, input: SendBackInput) => c.post<SentBack>(`${task(taskId)}/send-back`, input),
+    landing: (taskId: number, signal?: AbortSignal) => c.get<TaskLandingState>(`${task(taskId)}/landing`, signal),
+    /** Land, Retry, or (`reopen`) Reopen and retry. */
+    land: (taskId: number, reopen = false) => c.post<Landing>(`${task(taskId)}/land`, reopen ? { reopen: true } : undefined),
+    discardLanding: (taskId: number) => c.post<Landing>(`${task(taskId)}/landing/discard`),
+    /** Open, or update, its pull request again. */
+    openPullRequest: (taskId: number) => c.post<TaskLandingState>(`${task(taskId)}/pull-request`),
     /** The path of a run's events (SSE), under the API's host. */
     runEventsPath: (taskId: number, runId: string) => `${WORK_API}${task(taskId)}/runs/${seg(runId)}/events`,
     // workflows

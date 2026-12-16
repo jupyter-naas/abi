@@ -382,6 +382,18 @@ def since_round(head: str | None) -> str:
     )
 
 
+def round_head(head: str | None) -> str:
+    """For a builder whose task was sent back: the head of its branch then, where the next round's review starts.
+    Nothing when that round's head wasn't recorded."""
+    if not head:
+        return ""
+    return (
+        f" This round starts at `{head}`, the head of the branch when the task was sent back: its reviewers read "
+        f"`git diff {head}..HEAD` first, so add your fixes as new commits on top of it. After a rebase they read the "
+        "whole diff."
+    )
+
+
 # For a reviewer resumed on work it sent back: the note it wrote then doesn't count for this round.
 NEW_FINDINGS = "If it still needs changes, add a new note with this round's findings before sending it back."
 
@@ -490,14 +502,16 @@ def build_brief(
     notes: Sequence[NoteInfo] = (),
     prompt: str = "",
     family: str = "",
+    head: str | None = None,
 ) -> str:
-    """`family` is what a subtask, or a parent, is told about the rest of its family."""
+    """`family` is what a subtask, or a parent, is told about the rest of its family. `head`: the head of its branch
+    when the task was last sent back (`round_head`)."""
     description = task.description.strip() or "(no description: ask me what to do)"
     return f"""You're working on task #{task.task_id} "{task.title}" for {_where(task)}. This checkout, in the task's own sandbox, is on branch {branch}.{_flow(task, stay)}
 
 {description}{_attached(task)}{_secrets(task)}{_context(family)}{_then(notes)}
 
-Commit your work on this branch.{_context(late_subtasks(stay))}
+Commit your work on this branch.{round_head(head)}{_context(late_subtasks(stay))}
 
 {_summary_ask(task)}{_new_tasks(Role.BUILDS)}{_prompt(prompt)}
 

@@ -355,6 +355,9 @@ WRITES: list[tuple[str, str, dict[str, Any]]] = [
     ),
     ("POST", "/workspaces/{workspace_id}/workflows/{workflow_id}/default", {}),
     ("DELETE", "/workspaces/{workspace_id}/workflows/{workflow_id}", {}),
+    ("POST", "/tasks/{task_id}/land", {"json": {"reopen": False}}),
+    ("POST", "/tasks/{task_id}/landing/discard", {}),
+    ("POST", "/tasks/{task_id}/pull-request", {}),
     ("DELETE", "/tasks/{task_id}/files/{file_id}", {}),
 ]
 READS: list[str] = [
@@ -368,6 +371,7 @@ READS: list[str] = [
     "/tasks/{task_id}/links",
     "/tasks/{task_id}/history",
     "/tasks/{task_id}/runs",
+    "/tasks/{task_id}/landing",
     "/workspaces/{workspace_id}/workflows",
     "/workspaces/{workspace_id}/workflows/{workflow_id}",
     "/workspaces/{workspace_id}/workflow-options",
@@ -868,6 +872,12 @@ def test_the_routes_have_typed_request_and_response_models(world):
     workflow = paths[f"{work}/workspaces/{{workspace_id}}/workflows/{{workflow_id}}"]
     assert ref(workflow["put"]["requestBody"]) == "WorkflowChangesRequest"
     assert ref(workflow["put"]["responses"]["409"]) == "ErrorResponse"
+    task_changes = paths[f"{work}/tasks/{{task_id}}/changes"]["get"]
+    assert ref(task_changes["responses"]["200"]) == "ChangesResponse"
+    assert ref(paths[f"{work}/tasks/{{task_id}}/rounds"]["get"]["responses"]["200"]) == "RoundList"
+    sent_back = paths[f"{work}/tasks/{{task_id}}/send-back"]["post"]
+    assert ref(sent_back["requestBody"]) == "SendBackRequest"
+    assert ref(sent_back["responses"]["200"]) == "SentBackResponse"
     # A 422 is the work service's (an object) or FastAPI's own (a list of faults).
     assert ref(created["responses"]["422"]) == "ErrorResponse"
     detail = schema["components"]["schemas"]["ErrorResponse"]["properties"]["detail"]["anyOf"]
@@ -881,7 +891,8 @@ def test_the_routes_have_typed_request_and_response_models(world):
     for path, operations in paths.items():
         for method, operation in operations.items():
             ok = next(code for code in operation["responses"] if code.startswith("2"))
-            if path.endswith(("/changes", "/events")):
+            # The board's live changes are a stream; a task's changes (its diff) are a model.
+            if path.endswith("/events") or path == f"{work}/workspaces/{{workspace_id}}/changes":
                 assert list(operation["responses"][ok]["content"]) == ["text/event-stream"]
             elif ok != "204" and not path.endswith("/files/{file_id}"):
                 assert ref(operation["responses"][ok]), (method, path)

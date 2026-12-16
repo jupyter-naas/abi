@@ -94,7 +94,7 @@ class TaskOrder:
         self._sessions = sessions
         self._lock = asyncio.Lock()
         self._pending: set[asyncio.Task] = set()
-        self._lift_listeners: list[Callable[[Task, AfterKind], None]] = []
+        self._lift_listeners: list[Callable[[Task, AfterKind, TaskLink], None]] = []
         self._listeners: list[Callable[[], None]] = []
         if follow:
             board.on_move(self.task_moved)
@@ -102,9 +102,10 @@ class TaskOrder:
             board.on_archive(self.task_archived)
             board.on_landing_choice(self.landing_chosen)
 
-    def on_lift(self, listener: Callable[[Task, AfterKind], None]) -> None:
+    def on_lift(self, listener: Callable[[Task, AfterKind, TaskLink], None]) -> None:
         """Hears each task its links no longer hold where it is: its build may start (`starts`), or it may land (`lands`).
-        The task as it is now."""
+        The task as it is now, and the link whose change let it go (landed, cut, removed, or of another kind now), with
+        when it was made (`TaskLink.created_at`)."""
         self._lift_listeners.append(listener)
 
     def on_change(self, listener: Callable[[], None]) -> None:
@@ -332,7 +333,7 @@ class TaskOrder:
             await self._links.put(link, task.project_id, other.project_id)
             if by != YOU:
                 await self._note(task.id, link_note(by, task.id, other.id, kind))
-            await self._let_go(task.id, before)
+            await self._let_go(task.id, before, link)
         self._changed()
         return True
 
@@ -346,7 +347,7 @@ class TaskOrder:
             if removed is not None:
                 if by != YOU:
                     await self._note(task.id, unlink_note(by, task.id, other_id))
-                await self._let_go(task.id, before)
+                await self._let_go(task.id, before, removed)
         if removed is not None:
             self._changed()
         return removed is not None
@@ -456,13 +457,15 @@ class TaskOrder:
         lifted = before.kind if after is None or after.kind is not before.kind else None
         await self._note(task_id, lift_note(other_id, why, lifted))
         if lifted is not None:
-            await self._tell(task_id, lifted)
+            await self._tell(task_id, lifted, link)
 
-    async def _let_go(self, task_id: int, before: AfterHold | None) -> None:
-        """After a link of `task_id` was added, removed or changed: let go of what no longer holds it."""
+    async def _let_go(
+        self, task_id: int, before: AfterHold | None, link: TaskLink
+    ) -> None:
+        """After `link` of `task_id` was added, removed or changed: let go of what no longer holds it."""
         after = await self.hold(task_id)
         if before is not None and (after is None or after.kind is not before.kind):
-            await self._tell(task_id, before.kind)
+            await self._tell(task_id, before.kind, link)
 
     async def _check_running(
         self, task: Task, before: AfterHold | None, link: TaskLink
@@ -502,12 +505,12 @@ class TaskOrder:
             (await self._sessions.started(task)).values()
         )
 
-    async def _tell(self, task_id: int, lifted: AfterKind) -> None:
+    async def _tell(self, task_id: int, lifted: AfterKind, link: TaskLink) -> None:
         task = await self._task(task_id)
         if task is None:
             return
         for listener in self._lift_listeners:
-            listener(task, lifted)
+            listener(task, lifted, link)
 
     async def _hold_now(
         self, task_id: int, waiting: TaskLink | None = None

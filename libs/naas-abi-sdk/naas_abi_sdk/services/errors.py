@@ -126,6 +126,7 @@ ERRORS = {
     "KV_NOT_FOUND": KVNotFoundError,
     "SECRET_AUTH_FAILED": SecretAuthenticationError,
     "PERMISSION_DENIED": PermissionDenied,
+    "WORK_REFUSED": PermissionDenied,
     "GRANT_NOT_HELD": GrantNotHeld,
     "NOT_FOUND": NotFound,
     "CONFLICT": Conflict,

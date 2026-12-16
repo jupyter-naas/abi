@@ -12,6 +12,11 @@ each workspace that has projects and adopts what a stopped process left (`Worksp
 `RunService.adopt`, the links); only then does it serve. A workspace it meets later is composed and adopted at its
 first call. While it serves, it runs the sweep rules (`WorkspaceWork.sweep`) every `sweep_seconds`.
 
+With a `LandingBinding`, each workspace it composes lands its tasks: its adoption adopts the landings
+(`LandingService.adopt`), and its open pull requests are read every `refresh_every` seconds, project by project
+(`PullRequestService.start`), as the work service's own account (`work`), which may only read the forge
+(`builtin.work`). Only here, in the holder of the work lease: a fence cancels the loop, and `stop` ends it first.
+
 The host follows the agent sessions of its runs (`RunEvents`): the `agent_session` service reports a change of a
 session's state (`session_reported`, from its bus topic), and the host reads that state and gives it to the stage
 engine (`RunService.session_changed`). The sessions it follows are those its workspaces' stage engines started, and
@@ -51,6 +56,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, TypeVar
 
 from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.object_storage.ObjectStorageService import (
     ObjectStorageService,
 )
@@ -59,6 +65,7 @@ from naas_abi_core.services.work.board.adapters.secondary.document_task_reposito
 )
 from naas_abi_core.services.work.board.domain.models import Task
 from naas_abi_core.services.work.host.composition import (
+    LandingBinding,
     RecipeBinding,
     WorkspaceWork,
     compose,
@@ -85,7 +92,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     SessionState,
     SessionUnavailable,
 )
-from naas_abi_core.services.work.runs.ports import Runs
+from naas_abi_core.services.work.runs.ports import BranchHeads, Runs
 from naas_abi_core.services.work.schedules.adapters.secondary.document_schedule_jobs import (
     SCHEDULE_JOBS,
     DocumentScheduleJobs,
@@ -201,8 +208,13 @@ class WorkHost:
         revision: Callable[[], int] | None = None,
         recipes: RecipeBinding | None = None,
         organisations: OrganisationBinding | None = None,
+        landing: LandingBinding | None = None,
+        heads: BranchHeads | None = None,
     ) -> None:
-        """`sessions`: the agent sessions of runs (`RefusingRuns` by default). `organisation_of`: a workspace's
+        """`landing`: how tasks land (`source_control`); None: no task lands.
+        `sessions`: the agent sessions of runs (`RefusingRuns` by default). `heads`: the branches of projects'
+        repositories on the forge (`SourceControlBranchHeads`), read for the head of each review round (None: rounds
+        record no head). `organisation_of`: a workspace's
         organisation, read in a worker thread (IAM's container of the workspace). `owner`: this process's id in the
         lease. `tick_seconds`: how often its own loop ticks the schedules; None: never (the kernel job does).
         `owners`: whether a schedule's owner works on its project (None: they always do); `revision`: IAM's
@@ -212,6 +224,8 @@ class WorkHost:
         (`OrganisationBinding`); None: none is composed."""
         self.recipes = recipes or RecipeBinding()
         self._binding = organisations
+        self.landing = landing
+        self._heads = heads
         self._store = store
         self._objects = objects
         self._sessions = sessions or RefusingRuns()
@@ -429,11 +443,22 @@ class WorkHost:
                     owners=self._owners.in_workspace(workspace)
                     if isinstance(self._owners, IAMOwnerAccess)
                     else self._owners,
+                    landing=self.landing,
+                    heads=self._heads,
                 )
                 await work.adopt()
                 self._workspaces[workspace] = work
                 self._organisation_of_workspace[workspace] = organisation
                 self._watch_board(work)
+                if self._closing:
+                    # Composed while the host stops (`_close` stopped the workspaces it knew): no refresh, and its
+                    # landings that wait for checks stop at their wait.
+                    await work.stop_refresh()
+                else:
+                    # The refresh reads the forge as the work service's account: never as the caller that composed
+                    # it. Its start makes its task at once: `_close`, which sets `_closing` first, stops it.
+                    with as_service_account(WORK_ACCOUNT):
+                        await work.start_refresh()
                 try:
                     await self._follow_up(workspace, work)
                 except Exception:
@@ -1362,6 +1387,8 @@ class WorkHost:
         self._ready = False  # no new call
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
+        for work in list(self._workspaces.values()):
+            await work.stop_refresh()
         ongoing = [*self._calls, *([self._job] if self._job is not None else [])]
         if ongoing:
             _, late = await asyncio.wait(ongoing, timeout=timeout)

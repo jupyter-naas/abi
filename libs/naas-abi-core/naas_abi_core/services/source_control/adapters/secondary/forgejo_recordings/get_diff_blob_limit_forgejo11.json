@@ -1,0 +1,138 @@
+{
+ "answers": {
+  "GET /repos/alice/proj/compare/main...task": {
+   "body": {
+    "commits": [
+     {
+      "files": [
+       {
+        "filename": "big.txt",
+        "status": "modified"
+       },
+       {
+        "filename": "s.txt",
+        "status": "modified"
+       }
+      ],
+      "parents": [
+       {
+        "sha": "17abf03d5cd0d47d5703f2a6f5e57a433e5c48ea"
+       }
+      ],
+      "sha": "0699948c4c3cff4d79b0ef048a6034b778eaf761",
+      "stats": {
+       "additions": 2,
+       "deletions": 1,
+       "total": 3
+      }
+     }
+    ],
+    "files": [
+     {
+      "filename": "big.txt",
+      "status": "modified"
+     },
+     {
+      "filename": "s.txt",
+      "status": "modified"
+     }
+    ],
+    "total_commits": 1
+   },
+   "status": 200
+  },
+  "GET /repos/alice/proj/git/blobs/5626abf0f72e58d7a153368ba57db4c673c0e171": {
+   "body": {
+    "content": "b25lCg==",
+    "encoding": "base64",
+    "sha": "5626abf0f72e58d7a153368ba57db4c673c0e171",
+    "size": 4
+   },
+   "status": 200
+  },
+  "GET /repos/alice/proj/git/blobs/de4553bca0c12bb8b82da1ea13f2e4c2313ad6a8": {
+   "body": {
+    "content": "",
+    "encoding": "base64",
+    "sha": "de4553bca0c12bb8b82da1ea13f2e4c2313ad6a8",
+    "size": 29
+   },
+   "status": 200
+  },
+  "GET /repos/alice/proj/git/blobs/f719efd430d52bcfc8566a43b2eb655688d38871": {
+   "body": {
+    "content": "dHdvCg==",
+    "encoding": "base64",
+    "sha": "f719efd430d52bcfc8566a43b2eb655688d38871",
+    "size": 4
+   },
+   "status": 200
+  },
+  "GET /repos/alice/proj/git/trees/0699948c4c3cff4d79b0ef048a6034b778eaf761?page=1": {
+   "body": {
+    "page": 1,
+    "sha": "0699948c4c3cff4d79b0ef048a6034b778eaf761",
+    "total_count": 3,
+    "tree": [
+     {
+      "mode": "100644",
+      "path": "README.md",
+      "sha": "bd7b957133cf6b0db8fd4061d79413e5a330db03",
+      "size": 8,
+      "type": "blob"
+     },
+     {
+      "mode": "100644",
+      "path": "big.txt",
+      "sha": "8d102cd4c5b99c2a50850b7d662ddaf6e14e2106",
+      "size": 49,
+      "type": "blob"
+     },
+     {
+      "mode": "100644",
+      "path": "s.txt",
+      "sha": "f719efd430d52bcfc8566a43b2eb655688d38871",
+      "size": 4,
+      "type": "blob"
+     }
+    ],
+    "truncated": false
+   },
+   "status": 200
+  },
+  "GET /repos/alice/proj/git/trees/17abf03d5cd0d47d5703f2a6f5e57a433e5c48ea?page=1": {
+   "body": {
+    "page": 1,
+    "sha": "17abf03d5cd0d47d5703f2a6f5e57a433e5c48ea",
+    "total_count": 3,
+    "tree": [
+     {
+      "mode": "100644",
+      "path": "README.md",
+      "sha": "bd7b957133cf6b0db8fd4061d79413e5a330db03",
+      "size": 8,
+      "type": "blob"
+     },
+     {
+      "mode": "100644",
+      "path": "big.txt",
+      "sha": "de4553bca0c12bb8b82da1ea13f2e4c2313ad6a8",
+      "size": 29,
+      "type": "blob"
+     },
+     {
+      "mode": "100644",
+      "path": "s.txt",
+      "sha": "5626abf0f72e58d7a153368ba57db4c673c0e171",
+      "size": 4,
+      "type": "blob"
+     }
+    ],
+    "truncated": false
+   },
+   "status": 200
+  }
+ },
+ "api_default_max_blob_size": 16,
+ "forgejo": "11.0.16+gitea-1.22.0"
+}

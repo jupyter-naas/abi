@@ -177,10 +177,10 @@ def test_a_part_of_one_service_holds_the_resources_of_another():
     assert not any(r.endswith("chat:thread/*") for r in resources_of(member))
 
 
-def test_the_work_account_reads_and_cancels_the_sessions_of_runs_only():
+def test_the_work_account_reads_and_cancels_the_sessions_of_runs_and_reads_pull_requests_only():
     policy = roles.work_policy()
     assert roles.SERVICE_ACCOUNTS[roles.WORK_ACCOUNT] == roles.WORK == policy.id
-    sessions, accounts = policy.document.statements
+    sessions, accounts, forge = policy.document.statements
     assert (sessions.effect, set(sessions.actions), sessions.resources) == (
         "Allow",
         {
@@ -204,6 +204,16 @@ def test_the_work_account_reads_and_cancels_the_sessions_of_runs_only():
         "abi:iam:agent_account/coordinator/*",
         "abi:iam:agent_account/thread/*",
         "abi:iam:agent_account/master/*",
+    )
+    # The pull request refresh reads the forge, and writes nothing there.
+    assert (forge.effect, set(forge.actions)) == (
+        "Allow",
+        {
+            "source_control:GetProposal",
+            "source_control:ListChecks",
+            "source_control:ListBranches",
+            "source_control:GetDiff",
+        },
     )
     assert roles.WORK in {p.id for p in roles.builtin_policies(registry())}
 

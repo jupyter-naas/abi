@@ -491,7 +491,15 @@ agent session's: the engine on behalf of the session's owner):
   `idle_check_seconds`). A sandbox taken again (`provision` of an existing
   one: a resumed session) renews its token when it is due, or when this
   process does not hold it (a restart: the old token is not known, and runs
-  to its end).
+  to its end). A renewal that IAM refuses (`PermissionDeniedError`) is not
+  tried again: the token runs to its end and is still revoked with the
+  sandbox. A token past its end is forgotten. Another failure (a forge that
+  does not answer) is tried again at the next check.
+- **One at a time for each sandbox.** A renewal, a renewal on adopt and the
+  revocation at `delete` hold the sandbox's lock, and read the held token
+  again under it. So a delete during a renewal revokes the new token, and two
+  renewals at once mint one token: the second finds the token replaced and
+  does nothing.
 - **Limits.** After a restart the engine does not know a `repo` token's
   value: it cannot revoke it, and the token ends at its expiry (GitHub one
   hour, GitLab the next day). A delete revokes the token as the call that

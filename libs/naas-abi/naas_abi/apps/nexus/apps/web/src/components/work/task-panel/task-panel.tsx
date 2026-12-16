@@ -9,14 +9,22 @@
  * not do; the API still decides each write, and a 403 shows as a notice), and reads it again
  * when the workspace's changes name it. A draft being written stays through those reads.
  *
- * Keys (`over` the board's while it is open): `e` edit the description, `m` Move to…, `[` and
- * `]` the previous and next task of the board's order, Esc back to the board.
+ * Two tabs: Task (the description, runs, notes, files, links, history) and Changes (the task's
+ * diff, its line comments and review rounds, and its pull request and landing: `TaskChanges`).
+ * The tab stays when another task opens. A tab, once opened, stays mounted (hidden when the other
+ * shows): a note or a line comment half written in it stays through a change of tab. Changes is
+ * read only when it first opens.
+ *
+ * Keys (`over` the board's while it is open): `e` edit the description (on the Task tab, which it
+ * opens), `m` Move to…, `[` and `]` the previous and next task of the board's order, Esc back to
+ * the board.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FileQuestion } from 'lucide-react';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
+import { Tabs } from '@/components/ui/tabs';
 import { toast } from '@/components/ui/toast';
 import { useShortcuts } from '@/components/work/work-shortcuts';
 import { useWorkEvents, useWorkspaceWork } from '@/components/work/workspace-work';
@@ -28,6 +36,7 @@ import { mergeTask, workflowIndex, workflowOfTask, type TaskMap } from '@/lib/wo
 import { columnOrder, neighbours, readBoardOrder } from '@/lib/work/board-order';
 import { panelActions } from '@/lib/work/task-panel';
 import { may, type Task } from '@/lib/work/types';
+import { TaskChanges } from './task-changes';
 import { TaskComesAfter } from './task-comes-after';
 import { TaskDescription } from './task-description';
 import { TaskFiles, type DownloadFetch } from './task-files';
@@ -42,6 +51,9 @@ import type { PanelState } from './panel-state';
 import './task-panel.css';
 
 export type TaskPanelSize = 'side' | 'full';
+
+/** The panel's tabs: the task itself, and its changes. */
+export type TaskPanelTab = 'task' | 'changes';
 
 /** Changes of tasks within this time share one read of the workspace's tasks (when the panel reads them). */
 export const LOOKUP_READ_DELAY_MS = 1000;
@@ -61,9 +73,21 @@ export interface TaskPanelProps {
   sessionsApi?: AgentSessionsApi;
   /** For tests: the fetch of a file's bytes. */
   fetchFile?: DownloadFetch;
+  /** The tab it opens on (Task by default). */
+  initialTab?: TaskPanelTab;
 }
 
-export function TaskPanel({ taskId, size, onClose, onOpen, order, tasks: boardTasks, sessionsApi, fetchFile }: TaskPanelProps) {
+export function TaskPanel({
+  taskId,
+  size,
+  onClose,
+  onOpen,
+  order,
+  tasks: boardTasks,
+  sessionsApi,
+  fetchFile,
+  initialTab = 'task',
+}: TaskPanelProps) {
   const shared = useWorkspaceWork();
   const api = shared?.api ?? null;
   const workspaceId = shared?.workspaceId ?? '';
@@ -73,6 +97,13 @@ export function TaskPanel({ taskId, size, onClose, onOpen, order, tasks: boardTa
   const [written, setWritten] = useState<Task | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [moveOpen, setMoveOpen] = useState(false);
+  const [tab, setTab] = useState<TaskPanelTab>(initialTab);
+  // The tabs opened once: each stays mounted from then on.
+  const [opened, setOpened] = useState<ReadonlySet<TaskPanelTab>>(() => new Set([initialTab]));
+  const show = useCallback((next: TaskPanelTab) => {
+    setTab(next);
+    setOpened((was) => (was.has(next) ? was : new Set([...was, next])));
+  }, []);
 
   // The workspace's tasks, for subtasks and "comes after": the board's, else read once on demand.
   const [lookup, setLookup] = useState<TaskMap | null>(null);
@@ -184,7 +215,17 @@ export function TaskPanel({ taskId, size, onClose, onOpen, order, tasks: boardTa
   useShortcuts(
     [
       ...(canEdit
-        ? [{ keys: ['e'], label: 'Edit the description', group: 'Task', run: () => description.editing || description.start() }]
+        ? [
+            {
+              keys: ['e'],
+              label: 'Edit the description',
+              group: 'Task',
+              run: () => {
+                show('task');
+                if (!description.editing) description.start();
+              },
+            },
+          ]
         : []),
       ...(canMove ? [{ keys: ['m'], label: 'Move to…', group: 'Task', run: () => setMoveOpen(true) }] : []),
       { keys: ['['], label: 'Previous task', group: 'Task', run: () => steps.previous !== null && onOpen(steps.previous) },
@@ -241,6 +282,16 @@ export function TaskPanel({ taskId, size, onClose, onOpen, order, tasks: boardTa
         onClose={onClose}
         onDeleted={onClose}
       />
+      <Tabs
+        className="work-panel-tabs"
+        label="Task panel"
+        value={tab}
+        onChange={show}
+        items={[
+          { id: 'task', label: 'Task' },
+          { id: 'changes', label: 'Changes' },
+        ]}
+      />
       <div className="work-panel-body">
         {error && <Notice tone="error">{error.text}</Notice>}
         {refusal && (
@@ -248,13 +299,22 @@ export function TaskPanel({ taskId, size, onClose, onOpen, order, tasks: boardTa
             {refusal}
           </Notice>
         )}
-        <TaskDescription panel={panel} edit={description} />
-        <TaskRuns panel={panel} sessionsApi={sessions} />
-        <TaskNotes panel={panel} />
-        <TaskFiles panel={panel} fetchFile={fetchFile} />
-        <TaskComesAfter panel={panel} definitionOf={definitionOf} />
-        <TaskSubtasks panel={panel} definitionOf={definitionOf} />
-        <TaskHistory panel={panel} />
+        {(opened.has('task') || tab === 'task') && (
+          <div className="work-panel-tab" role="tabpanel" aria-label="Task" hidden={tab !== 'task'} data-testid="work-tab-task">
+            <TaskDescription panel={panel} edit={description} />
+            <TaskRuns panel={panel} sessionsApi={sessions} />
+            <TaskNotes panel={panel} />
+            <TaskFiles panel={panel} fetchFile={fetchFile} />
+            <TaskComesAfter panel={panel} definitionOf={definitionOf} />
+            <TaskSubtasks panel={panel} definitionOf={definitionOf} />
+            <TaskHistory panel={panel} />
+          </div>
+        )}
+        {(opened.has('changes') || tab === 'changes') && (
+          <div className="work-panel-tab" role="tabpanel" aria-label="Changes" hidden={tab !== 'changes'} data-testid="work-tab-changes">
+            <TaskChanges key={task.id} panel={panel} />
+          </div>
+        )}
       </div>
     </>,
   );

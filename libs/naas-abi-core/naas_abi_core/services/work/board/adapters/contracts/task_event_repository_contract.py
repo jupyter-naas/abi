@@ -222,3 +222,37 @@ class TaskEventRepositoryContract:
         await repository.delete(12, [orphan.id])
 
         assert await repository.of_task(12) == [kept]
+
+    async def test_a_round_s_fields_are_kept_and_its_head_is_recorded_once(
+        self, repository
+    ):
+        op = new_op_id()
+        [sent] = await repository.add_many(
+            [
+                change(
+                    12,
+                    EventKind.MOVED,
+                    op,
+                    3,
+                    source="review",
+                    target="in_progress",
+                    sent_back=True,
+                    note_id=4,
+                )
+            ]
+        )
+        assert (sent.sent_back, sent.head, sent.note_id) == (True, None, 4)
+
+        assert await repository.set_head(12, sent.id, "a" * 40) is True
+        assert await repository.set_head(12, sent.id, "b" * 40) is False
+        assert await repository.set_head(13, sent.id, "b" * 40) is False
+        assert await repository.set_head(12, "gone", "b" * 40) is False
+        await repository.mark_real(12, [stage_op(op, 3)])
+
+        [stored] = await repository.of_task(12)
+        assert (stored.sent_back, stored.head, stored.note_id, stored.real) == (
+            True,
+            "a" * 40,
+            4,
+            True,
+        )

@@ -43,11 +43,20 @@ class NewProjectRequest(_Request):
     use_organisation: bool = True
     pull_requests: bool = True
     default_branch: str | None = Field(default=None, min_length=1, max_length=SHORT)
+    repository: str | None = Field(
+        default=None,
+        max_length=SHORT,
+        description="The source_control id of the repository its tasks land in "
+        "(acme/app, github:acme/app): you must read it there.",
+    )
 
 
 class ProjectChangesRequest(_Request):
     """The fields to change; a field left out (or null) is kept. ``workflow_id`` puts
-    the project's new tasks on that workflow of its workspace."""
+    the project's new tasks on that workflow of its workspace. ``repository``: the
+    ``source_control`` id of the repository its tasks land in, which the caller must
+    read there (a repository of a named forge must be placed in the workspace); ``""``
+    clears it."""
 
     name: str | None = Field(default=None, min_length=1, max_length=SHORT)
     instructions: str | None = Field(default=None, max_length=LONG)
@@ -58,6 +67,7 @@ class ProjectChangesRequest(_Request):
     pull_requests: bool | None = None
     issues: bool | None = None
     default_branch: str | None = Field(default=None, min_length=1, max_length=SHORT)
+    repository: str | None = Field(default=None, max_length=SHORT)
 
 
 class ProjectResponse(_Response):
@@ -73,6 +83,7 @@ class ProjectResponse(_Response):
     issues: bool
     default_branch: str | None
     version: int
+    repository: str | None = None
     allowed: list[str] = Field(
         default_factory=list,
         description="The caller's actions on the project (GetProject, UpdateProject, "
@@ -135,6 +146,30 @@ class NoteRequest(_Request):
     body: str = Field(min_length=1, max_length=LONG)
 
 
+class LineCommentRequest(_Request):
+    """A comment on lines of a file of the task's changes. The service checks it with
+    the board's rules (a path inside the repository, at most 500 lines, ``text`` with
+    one text line for each line it covers)."""
+
+    path: str = Field(min_length=1, max_length=1_000)
+    side: Literal["new", "old"] = "new"
+    line: int = Field(ge=1, le=10_000_000)
+    end_line: int | None = Field(default=None, ge=1, le=10_000_000)
+    commit: str = Field(min_length=7, max_length=64, description="The branch head it is made on.")
+    text: str = Field(max_length=20_000)
+    body: str = Field(min_length=1, max_length=20_000)
+
+
+class SendBackRequest(_Request):
+    """One note (``body``, which may be empty with comments, and ``comments``), then a
+    move of the task back to its build column. ``idempotency_key``: a repeat writes no
+    second note and moves the task at most once."""
+
+    body: str = Field(default="", max_length=LONG)
+    comments: list[LineCommentRequest] = Field(default_factory=list, max_length=100)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=SHORT)
+
+
 class LinkRequest(_Request):
     """The task comes after ``other_id``: it starts (``starts``) or lands (``lands``)
     after it."""
@@ -177,6 +212,18 @@ class TaskResponse(_Response):
     )
 
 
+class LineCommentResponse(_Response):
+    path: str
+    side: str = Field(
+        description="new: lines of the branch; old: removed lines, numbered as in the base."
+    )
+    line: int
+    end_line: int | None
+    commit: str = Field(description="The branch head it was made on.")
+    text: str = Field(description="The lines it quotes, one text line for each.")
+    body: str
+
+
 class NoteResponse(_Response):
     id: int
     task_id: int
@@ -190,6 +237,9 @@ class NoteResponse(_Response):
         "see (one who left, one of another workspace)."
     )
     by_you: bool = Field(default=False, description="Whether the caller did it.")
+    comments: list[LineCommentResponse] = Field(
+        default_factory=list, description="Comments pinned to lines of the task's changes."
+    )
 
 
 class FileResponse(_Response):
@@ -243,6 +293,76 @@ class RunResponse(_Response):
     asked_at: datetime | None = None  # its last start or resume: its current stay began then
 
 
+class LandingResponse(_Response):
+    """A task's latest landing: ``status`` is landing, landed, failed, conflict,
+    not_landed, discarding or discarded."""
+
+    task_id: int
+    status: str
+    branch: str
+    started_at: datetime
+    base: str | None = None
+    commit: str | None = None
+    error: str | None = None
+    ended_at: datetime | None = None
+    git_refused: bool = False
+    pull_request: str | None = None
+    pull_number: int | None = None
+    waiting: str | None = None
+    branch_note: str | None = None
+    version: int = 0
+
+
+class PullRequestCheckResponse(_Response):
+    name: str
+    state: str
+    link: str | None = None
+
+
+class PullRequestResponse(_Response):
+    """A task's pull request as the forge last answered; ``number`` null: none, and
+    ``reason`` says why."""
+
+    task_id: int
+    number: int | None = None
+    url: str | None = None
+    state: str | None = None
+    repository: str | None = None
+    head: str | None = None
+    base: str | None = None
+    head_commit: str | None = None
+    mergeable: bool | None = None
+    checks: list[PullRequestCheckResponse] = Field(default_factory=list)
+    reason: str | None = None
+    failed: bool = False
+    read_at: datetime | None = None
+    updated_at: datetime | None = None
+    held_reason: str | None = None
+    version: int = 0
+
+
+class TaskLandingResponse(_Response):
+    """A task's landing and its pull request, each null when it has none."""
+
+    task_id: int
+    landing: LandingResponse | None = None
+    pull_request: PullRequestResponse | None = None
+    opening: bool = False
+    starting: bool = False
+    lands: bool | None = Field(
+        default=None,
+        description="Whether its landing is on: its work lands in the column that lands. "
+        "Off, that column keeps its work until it is discarded. Null: the engine does not say.",
+    )
+
+
+class LandRequest(_Request):
+    reopen: bool = Field(
+        default=False,
+        description="Reopen its pull request, closed on the forge without a merge, first.",
+    )
+
+
 class TaskDetailResponse(_Response):
     """The task panel: the task with its notes, files, links, history and runs. ``you``:
     the caller's id as a task's ``owner_id`` and a run's agent session owner give it."""
@@ -291,6 +411,73 @@ class BoardResponse(_Response):
 
 class NoteList(BaseModel):
     items: list[NoteResponse]
+
+
+class ChangedFileResponse(_Response):
+    path: str
+    status: str = Field(description="As the forge says: added, modified, removed, renamed...")
+    additions: int
+    deletions: int
+    patch: str | None = Field(
+        description="The unified diff of the file; null for a binary file, a file over a "
+        "limit, or a file the forge gave none for."
+    )
+    old_path: str | None
+    binary: bool = Field(
+        description="The forge's patch says the file is binary (Forgejo, GitLab). GitHub gives "
+        "no patch for a binary file: there it is false, and the patch is null."
+    )
+    too_large: bool = Field(description="Its patch is over a limit, so it is left out.")
+
+
+class ChangesResponse(_Response):
+    """The task's branch (at ``head``) against ``base`` (at its head now, ``base_commit``,
+    compared from their merge base), or since round ``since``. ``truncated``: files are missing. With nothing to show, ``nothing``
+    says why (``nothing``, ``landed`` with its ``commit``, ``gone``, ``no_repository``,
+    ``unpushed``) and ``reason`` says it to a reader."""
+
+    task_id: int
+    files: list[ChangedFileResponse]
+    branch: str | None
+    base: str | None
+    head: str | None
+    base_commit: str | None
+    since: int | None
+    truncated: bool
+    nothing: str | None
+    reason: str | None
+    commit: str | None
+
+
+class RoundResponse(_Response):
+    number: int
+    task_id: int
+    author: str = Field(description="Who sent the task back: an agent's id, you or work.")
+    at: datetime
+    source: str = Field(description="The column it was sent back from.")
+    target: str = Field(description="Its build column.")
+    by_id: str | None
+    by_name: str | None
+    by_you: bool = False
+    head: str | None = Field(
+        description="The head commit of the task's branch when it was sent back; null when "
+        "it was not read."
+    )
+    note: NoteResponse | None
+
+
+class RoundList(BaseModel):
+    items: list[RoundResponse]
+
+
+class SentBackResponse(BaseModel):
+    note: NoteResponse
+    task: TaskResponse
+    repeated: bool = Field(
+        default=False,
+        description="An earlier call with the same idempotency_key did it all: this one wrote "
+        "nothing and moved nothing.",
+    )
 
 
 class FileList(BaseModel):

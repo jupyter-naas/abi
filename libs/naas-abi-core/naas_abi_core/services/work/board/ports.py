@@ -139,9 +139,14 @@ class TaskNoteRepository(Protocol):
         from_task_id: int | None = None,
         comments: Sequence[LineComment] = (),
         by: Actor | None = None,
+        key: str | None = None,
     ) -> TaskNote:
         """The note with its `comments`, kept in the order given, or none of them. `by`: the person who wrote a note
-        signed "you"."""
+        signed "you". `key`: the idempotency key of the call that writes it (`of_key` finds it)."""
+        ...
+
+    async def of_key(self, task_id: int, key: str) -> TaskNote | None:
+        """The task's note written with this idempotency key, if any."""
         ...
 
     async def of_task(self, task_id: int) -> list[TaskNote]:
@@ -199,6 +204,11 @@ class TaskEventRepository(Protocol):
 
     async def of_op(self, task_id: int, op: str) -> list[TaskEvent]:
         """The task's events written for the change `op`, at any task version, oldest first."""
+        ...
+
+    async def set_head(self, task_id: int, event_id: str, head: str) -> bool:
+        """Records the head commit of the round the event opened (`TaskEvent.head`), once: False, and nothing
+        changes, for an event that is gone, of another task, or that has a head already."""
         ...
 
     async def unsettled(self, project_id: int) -> list[TaskEvent]:

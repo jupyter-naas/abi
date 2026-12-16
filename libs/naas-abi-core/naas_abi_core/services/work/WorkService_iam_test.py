@@ -47,7 +47,8 @@ def h() -> IAMHarness:
 
 @pytest.fixture
 def work(h, work_store, object_storage) -> Iterator[WorkService]:
-    host = WorkHost(work_store, object_storage, lease_seconds=1.0)
+    # One host: a short lease is lost on a loaded machine, and nothing here takes it over
+    host = WorkHost(work_store, object_storage, lease_seconds=10.0)
     service = WorkService(host, InMemoryHistory())
     service.set_services(IEngine.Services(iam=h.iam))
     host.start()

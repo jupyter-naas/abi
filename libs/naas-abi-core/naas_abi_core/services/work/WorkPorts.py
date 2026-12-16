@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+
 if TYPE_CHECKING:
     from naas_abi_core.services.agent_session.AgentSessionPorts import (
         SessionEventStream,
@@ -72,6 +74,15 @@ class WorkConflict(WorkError):
         self.version = version
 
 
+class WorkRefused(WorkError, PermissionDeniedError):
+    """A refusal of IAM whose reason the caller may read: the work service wrote it, and it names only what the caller
+    asked about (the repository a task lands in, and the right it lacks there). Wire code `WORK_REFUSED`; a 403 with
+    its message in Nexus."""
+
+    def __init__(self, message: str, *, action: str = "", resource: str = "") -> None:
+        PermissionDeniedError.__init__(self, action, resource, message=message)
+
+
 class WorkBusy(WorkError):
     """A schedule's run now, refused: the task its last run made is still open (`task_id`). Run it again once that
     task is in its final column or archived."""
@@ -98,10 +109,15 @@ class Project:
     issues: bool = False
     default_branch: str | None = None
     version: int = 0
+    # The `source_control` id of the repository its tasks land in (`acme/app` on the default forge, `github:acme/app`
+    # on a named forge); None: it names none, and nothing of it lands.
+    repository: str | None = None
 
 
 @dataclass(frozen=True)
 class NewProject:
+    """`repository`: as `ProjectChanges.repository` (None or empty: none)."""
+
     name: str
     instructions: str = ""
     setup: str = ""
@@ -109,11 +125,15 @@ class NewProject:
     use_organisation: bool = True
     pull_requests: bool = True
     default_branch: str | None = None
+    repository: str | None = None
 
 
 @dataclass(frozen=True)
 class ProjectChanges:
-    """The fields to change; None keeps a field. `workflow_id` puts the project's new tasks on that workflow."""
+    """The fields to change; None keeps a field. `workflow_id` puts the project's new tasks on that workflow.
+    `repository`: the `source_control` id of the repository its tasks land in; empty clears it. The caller must read
+    the repository in `source_control` (its branches), and a repository of a named forge must be placed in the
+    project's workspace."""
 
     name: str | None = None
     instructions: str | None = None
@@ -124,6 +144,7 @@ class ProjectChanges:
     pull_requests: bool | None = None
     issues: bool | None = None
     default_branch: str | None = None
+    repository: str | None = None
 
 
 # Tasks
@@ -180,6 +201,21 @@ class TaskChanges:
 
 
 @dataclass(frozen=True)
+class LineComment:
+    """A comment pinned to lines of a file of the task's changes, part of a note. `side`: `new` (lines numbered as in
+    the branch) or `old` (removed lines, numbered as in the base). `end_line`: the last line (`line` for one). `commit`:
+    the branch head it was made on. `text`: the lines it quotes, one text line for each."""
+
+    path: str
+    line: int
+    commit: str
+    text: str
+    body: str
+    side: str = "new"
+    end_line: int | None = None
+
+
+@dataclass(frozen=True)
 class Note:
     id: int
     task_id: int
@@ -189,6 +225,9 @@ class Note:
     created_at: datetime
     by_id: str | None = None  # who wrote one signed "you"
     by_name: str | None = None
+    comments: tuple[
+        LineComment, ...
+    ] = ()  # pinned to code lines, in the order they were written
 
 
 @dataclass(frozen=True)
@@ -282,6 +321,83 @@ class TaskState:
 
 
 @dataclass(frozen=True)
+class ChangedFile:
+    """A file of a task's changes. `status`: as the forge says (`added`, `modified`, `removed`, `renamed`...). `patch`
+    is None for a binary file, a file over a limit (`too_large`), and a file the forge gave no patch for. `binary`: the
+    forge's patch says the file is binary (Forgejo, GitLab); GitHub gives no patch for a binary file, so there it is
+    False."""
+
+    path: str
+    status: str
+    additions: int
+    deletions: int
+    patch: str | None = None
+    old_path: str | None = None
+    binary: bool = False
+    too_large: bool = False
+
+
+@dataclass(frozen=True)
+class TaskDiff:
+    """A task's changes on the forge: its branch (`branch`, at commit `head`) against the branch it was cut from
+    (`base`, from commit `base_commit`); with `since`, from that round's head instead. `truncated`: files are missing
+    (the forge cut its list, or the service's limit). With no changes to show, `files` is empty and `nothing` says why
+    (`nothing`: no build yet; `landed`, with the commit it landed as in `commit`; `gone`: its work was discarded;
+    `no_repository`; `unpushed`: the forge has no such branch), with `reason` for a reader."""
+
+    task_id: int
+    files: tuple[ChangedFile, ...] = ()
+    branch: str | None = None
+    base: str | None = None
+    head: str | None = None
+    base_commit: str | None = None
+    since: int | None = None
+    truncated: bool = False
+    nothing: str | None = None
+    reason: str | None = None
+    commit: str | None = None
+
+
+@dataclass(frozen=True)
+class ReviewRound:
+    """A review round: the move that sent the task back into its build column (`source` to `target`), who made it and
+    when, the head commit of the task's branch then (None when it was not read), and the round's note."""
+
+    number: int
+    task_id: int
+    author: str
+    at: datetime
+    source: str
+    target: str
+    by_id: str | None = None
+    by_name: str | None = None
+    head: str | None = None
+    note: Note | None = None
+
+
+@dataclass(frozen=True)
+class SendBack:
+    """A review that sends the task back to its build column: one note with `body` (Markdown, may be empty with
+    comments) and its `comments`. `idempotency_key`: a repeat with the same key writes no second note and moves the task
+    at most once."""
+
+    body: str = ""
+    comments: tuple[LineComment, ...] = ()
+    idempotency_key: str | None = None
+
+
+@dataclass(frozen=True)
+class SentBack:
+    """What `send_back` did: its note and the task after it. `repeated`: an earlier call with the same idempotency key
+    did it all (this one wrote nothing, moved nothing and recorded nothing), or the task changed since that call and
+    its lost move was not made again."""
+
+    note: Note
+    task: Task
+    repeated: bool = False
+
+
+@dataclass(frozen=True)
 class Board:
     """The tasks the caller may see, in column then in-column order (archived ones newest first), and the state of
     each (`states`, in the same order)."""
@@ -292,6 +408,87 @@ class Board:
 
 # A board read that names tasks (`Work.board(task_ids=...)`) names this many at most.
 MAX_BOARD_TASK_IDS = 100
+
+
+# Landing
+
+
+@dataclass(frozen=True)
+class Landing:
+    """A task's latest landing, or what became of its work with its landing off.
+
+    `status`: `landing`, `landed`, `failed`, `conflict` (sent back to its builder), `not_landed` (its work kept for
+    you, landing off), `discarding`, `discarded`. `branch` lands onto `base`; once landed, `commit` is the base's new
+    head. `error` says why it failed or was sent back; `git_refused`: the forge refused the branch in a way its landing
+    agent can clear (a branch the agent did not push). `pull_request` and `pull_number` name the pull request it lands
+    through; `waiting` says what it waits for (its checks); `branch_note`, what became of the task's branch when the
+    forge kept it."""
+
+    task_id: int
+    status: str
+    branch: str
+    started_at: datetime
+    base: str | None = None
+    commit: str | None = None
+    error: str | None = None
+    ended_at: datetime | None = None
+    git_refused: bool = False
+    pull_request: str | None = None
+    pull_number: int | None = None
+    waiting: str | None = None
+    branch_note: str | None = None
+    version: int = 0
+
+
+@dataclass(frozen=True)
+class PullRequestCheck:
+    """A check of a pull request's head, as the forge last answered: `state` is `pending`, `success`, `failure`,
+    `skipped` or `neutral`."""
+
+    name: str
+    state: str
+    link: str | None = None
+
+
+@dataclass(frozen=True)
+class PullRequest:
+    """A task's pull request as the forge last answered (the refresh reads it every 30 seconds), or why it has none.
+
+    `number` None: none opened (`reason` says why; `failed`: opening it failed, for a retry). `state`: `open`,
+    `merged` or `closed`. `repository`: the `source_control` id it is in; `head` merges into `base`, at `head_commit`.
+    `mergeable`: True when the forge says it merges, None when it does not say (never a conflict by itself).
+    `held_reason`: why the work service holds the task on it."""
+
+    task_id: int
+    number: int | None = None
+    url: str | None = None
+    state: str | None = None
+    repository: str | None = None
+    head: str | None = None
+    base: str | None = None
+    head_commit: str | None = None
+    mergeable: bool | None = None
+    checks: tuple[PullRequestCheck, ...] = ()
+    reason: str | None = None
+    failed: bool = False
+    read_at: datetime | None = None
+    updated_at: datetime | None = None
+    held_reason: str | None = None
+    version: int = 0
+
+
+@dataclass(frozen=True)
+class TaskLanding:
+    """A task's landing and its pull request, each None when it has none. `opening`: its pull request is being opened
+    or updated now; `starting`: a landing is on its way and not recorded yet. `lands`: whether its landing is on (its
+    work lands in the column that lands); None from an engine that does not say."""
+
+    task_id: int
+    landing: Landing | None = None
+    pull_request: PullRequest | None = None
+    opening: bool = False
+    starting: bool = False
+    lands: bool | None = None
 
 
 # Workflows
@@ -473,6 +670,19 @@ class Work(Protocol):
     def unarchive_task(self, task_id: int) -> Task: ...
     def delete_task(self, task_id: int) -> None: ...
     def add_note(self, task_id: int, body: str) -> Note: ...
+    def get_changes(self, task_id: int, since: int | None = None) -> TaskDiff:
+        """The task's changes on the forge (`GetTask`, and `source_control:GetDiff` as the caller); with `since`, from
+        that round's head. `WorkInvalid` for a round that is not there or has no head."""
+        ...
+
+    def list_rounds(self, task_id: int) -> list[ReviewRound]:
+        """The task's review rounds, oldest first (`GetTask`)."""
+        ...
+
+    def send_back(self, task_id: int, review: SendBack) -> SentBack:
+        """One note with line comments, then a move to the task's build column (`AddNote` and `MoveTask`)."""
+        ...
+
     def add_file(
         self, task_id: int, name: str, content_type: str, data: bytes
     ) -> File: ...
@@ -488,6 +698,28 @@ class Work(Protocol):
     def unlink_tasks(self, task_id: int, other_id: int) -> None: ...
     def approve_stage(self, task_id: int, stage: str | None = None) -> Task:
         """Moves the task over the edge of its column that waits for you: to `stage`, or the only one."""
+        ...
+
+    # Landing
+    def get_landing(self, task_id: int) -> TaskLanding:
+        """The task's landing and its pull request (`GetTask`)."""
+        ...
+
+    def land_task(self, task_id: int, reopen: bool = False) -> Landing:
+        """Land, or retry a landing, now (`LandTask`): it starts here and goes on in the background; `get_landing`
+        and the change events follow it. `reopen` (Reopen and retry): the task's pull request, closed on the forge
+        without being merged, is reopened first. The caller needs `source_control:Merge` on the project's
+        repository; each forge call is theirs."""
+        ...
+
+    def discard_landing(self, task_id: int) -> Landing:
+        """Throws the work of a task whose landing is off away (`LandTask`): its branch, and its pull request is
+        closed."""
+        ...
+
+    def open_pull_request(self, task_id: int) -> TaskLanding:
+        """Opens, or updates, the task's pull request again, in the column that opens it (`LandTask`): it starts here
+        and goes on in the background (`opening`)."""
         ...
 
     # Runs

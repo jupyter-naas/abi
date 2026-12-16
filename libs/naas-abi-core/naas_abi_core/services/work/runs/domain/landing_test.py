@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import dataclasses
 import logging
 from datetime import UTC, datetime, timedelta
@@ -17,9 +18,12 @@ from naas_abi_core.services.work.runs.domain.builds import has_landed
 from naas_abi_core.services.work.runs.domain.landing import (
     DISCARD_BROKE,
     LAND_BROKE,
+    LINKED_AFTER_MOVE,
+    NO_PERSON_LIFTED,
     SAVED_ELSEWHERE,
     LandingService,
     family_work,
+    held_lifted,
     nothing_landed,
 )
 from naas_abi_core.services.work.runs.domain.models import (
@@ -31,6 +35,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     LandingStatus,
     LandResult,
     LandSpec,
+    MovedIn,
     NoteInfo,
     Origin,
     Phase,
@@ -118,6 +123,13 @@ class Tasks:
             None  # task 12's parent, task 31, once it is a subtask
         )
         self.others: list[TaskInfo] = []  # the project's other tasks on the board
+        # The newest move of task 12 into its column: when, and the person who made it.
+        self.moved: MovedIn | None = None
+
+    async def moved_in(self, task_id):
+        if task_id != 12:
+            raise LookupError(task_id)
+        return self.moved
 
     async def project_ids(self):
         return [10]
@@ -243,6 +255,7 @@ async def setup(
     projects=None,
     target=None,
     lands=True,
+    acting=None,
 ):
     lander = lander or Lander()
     repository = InMemoryRunRepository()
@@ -253,6 +266,7 @@ async def setup(
     landings = InMemoryLandingRepository()
     service = LandingService(
         tasks, projects or Projects(), lander, repository, landings, clock=lambda: T0, stop_wait=stop_wait, poll=0.001,
+        acting=acting,
     )  # fmt: skip
     heard = SimpleNamespace(starts=[], failures=[], landed=[])
     service.on_start(heard.starts.append)
@@ -1580,10 +1594,14 @@ async def test_a_secret_in_a_commit_sends_the_task_back_to_its_builder_with_a_no
     [note] = w.tasks.written
     assert note == (
         "Landing work/12-fix-login onto main stopped: commit c0ffee000001 holds the value of STRIPE_KEY in "
-        "`config.py`; commit be4e00000002 holds the value of STRIPE_KEY in its message, so nothing landed. Rewrite the "
-        "branch so that no commit holds the value, and refer to the secret by name instead: "
-        "`git reset --soft $(git merge-base main HEAD)`, take the value out of the files, commit again, and check with "
-        "`git log -p main..` that the value is gone, then run `task.move review`."
+        "`config.py`; commit be4e00000002 holds the value of STRIPE_KEY in its message, so nothing merged. The value "
+        "is on the forge already, in branch work/12-fix-login: the agent pushed it before the scan, and a rewrite of "
+        "the branch does not take the old commits off the forge. Rotate STRIPE_KEY first: give it a new value where "
+        "it is issued, and in the secret service. In your sandbox, rewrite the branch so that no commit holds the "
+        "value, and refer to the secret by name instead: `git fetch`, then "
+        "`git reset --soft $(git merge-base origin/main HEAD)`, take the value out of the files, commit again, check "
+        "with `git log -p origin/main..` that the value is gone, and push the branch (`git push --force-with-lease`), "
+        "then run `task.move review`."
     )
     assert landing.error.startswith(
         "Landing work/12-fix-login onto main stopped: commit c0ffee000001"
@@ -1724,8 +1742,9 @@ async def test_a_parent_whose_whole_job_holds_a_secret_goes_back_to_its_builder_
     assert note.startswith(
         f"Landing {FAMILY} onto main stopped: commit c0ffee000001 holds the value of STRIPE_KEY in `config.py`"
     )
-    assert "`git reset --soft $(git merge-base main HEAD)`" in note
-    assert "`git log -p main..`" in note
+    assert "`git reset --soft $(git merge-base origin/main HEAD)`" in note
+    assert "`git log -p origin/main..`" in note
+    assert f"The value is on the forge already, in branch {FAMILY}:" in note
     assert "work/12-fix-login" not in note and STRIPE_VALUE not in note
     assert (w.tasks.sent_back, w.tasks.task_info.stage) == (1, "in_progress")
 
@@ -2098,6 +2117,163 @@ async def test_once_its_last_link_lifts_it_lands_by_itself():
 
     assert (await w.landings.get(12)).status is LandingStatus.LANDED
     assert w.heard.landed == [12]
+
+
+class Acting:
+    """`runs.Acting` as a call's person: `who` is the caller, `acting_for` makes a person the caller while it holds.
+    Each landing records whom its lander acted for (`for_whom`)."""
+
+    def __init__(self, caller: str | None) -> None:
+        self.caller = caller
+
+    def who(self):
+        return self.caller
+
+    @contextlib.contextmanager
+    def acting_for(self, person):
+        before, self.caller = self.caller, person
+        try:
+            yield
+        finally:
+            self.caller = before
+
+
+class ActingLander(Lander):
+    def __init__(self, acting: Acting) -> None:
+        super().__init__()
+        self.acting = acting
+        self.for_whom: list[str | None] = []
+
+    async def land(self, spec):
+        self.for_whom.append(self.acting.who())
+        return await super().land(spec)
+
+
+MOVED_AT = T0 - timedelta(minutes=1)  # Ada moved task 12 into Done then
+
+
+async def lifted_by(
+    caller: str | None,
+    moved_in: str | None,
+    *,
+    linked_at: datetime | None = MOVED_AT - timedelta(hours=1),
+    before=None,
+    held: str | None = None,
+):
+    """Task 12 entered Done held by a link, moved in by `moved_in` at MOVED_AT; `caller` lifts the link, made at
+    `linked_at`. `before(w)` runs first, on the world: a landing stored before the lift."""
+    acting = Acting("user:ada")
+    w = await setup(lander=ActingLander(acting), acting=acting)
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, lands_after=LANDS_AFTER)
+    await entered_done(w)
+    if before is not None:
+        await before(w)
+    w.tasks.moved = MovedIn(MOVED_AT, moved_in)
+    w.tasks.task_info = dataclasses.replace(
+        w.tasks.task_info, lands_after=None, held=held
+    )
+    acting.caller = caller
+    w.service.links_lifted(12, linked_at=linked_at)
+    acting.caller = (
+        "user:nobody"  # what runs in the background copies nothing from here on
+    )
+    await w.service.settled()
+    return w
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        "service:work",  # the refresh moved the task it waited for into Done: its pull request merged by hand
+        "user:quinn",  # another person landed the task it waited for
+    ],
+)
+async def test_a_task_that_lands_once_its_link_lifts_lands_for_the_person_who_moved_it_into_done(
+    caller,
+):
+    w = await lifted_by(caller, moved_in="user:ada")
+
+    landing = await w.landings.get(12)
+    assert landing.status is LandingStatus.LANDED
+    assert landing.acting_for == "user:ada"
+    assert w.lander.for_whom == ["user:ada"]
+
+
+async def test_a_task_that_no_person_moved_into_done_fails_for_a_retry_once_its_link_lifts():
+    w = await lifted_by("service:work", moved_in=None)
+
+    landing = await w.landings.get(12)
+    assert landing.status is LandingStatus.FAILED
+    assert landing.error == NO_PERSON_LIFTED
+    assert landing.acting_for is None
+    assert w.lander.for_whom == []
+    assert w.heard.landed == []
+
+
+def failed_at(started_at: datetime):
+    """A landing of task 12 that failed, started at `started_at`."""
+
+    async def store(w) -> None:
+        await put(
+            w,
+            TaskLanding(
+                12,
+                10,
+                LandingStatus.FAILED,
+                BRANCH,
+                started_at,
+                "main",
+                ended_at=started_at,
+                error="The forge did not answer.",
+            ),
+        )
+
+    return store
+
+
+async def test_a_lift_after_a_landing_that_ran_since_the_move_leaves_it_for_a_retry():
+    # Someone with only LinkTasks adds a link to a task whose landing failed, then removes it: nothing lands for Ada.
+    w = await lifted_by("user:mallory", "user:ada", linked_at=T0, before=failed_at(T0))
+
+    landing = await w.landings.get(12)
+    assert (landing.status, landing.error) == (
+        LandingStatus.FAILED,
+        "The forge did not answer.",
+    )
+    assert landing.acting_for is None
+    assert w.lander.for_whom == []
+    assert w.heard.starts == [] and w.heard.landed == []
+
+
+async def test_a_landing_from_before_the_move_does_not_stop_the_lift():
+    w = await lifted_by(
+        "service:work", "user:ada", before=failed_at(MOVED_AT - timedelta(hours=2))
+    )
+
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED
+    assert w.lander.for_whom == ["user:ada"]
+
+
+async def test_a_link_made_after_the_move_lends_no_one_s_rights():
+    w = await lifted_by(
+        "user:mallory", "user:ada", linked_at=MOVED_AT + timedelta(seconds=1)
+    )
+
+    landing = await w.landings.get(12)
+    assert (landing.status, landing.error) == (LandingStatus.FAILED, LINKED_AFTER_MOVE)
+    assert landing.acting_for is None
+    assert w.lander.for_whom == []
+
+
+async def test_a_held_task_does_not_land_once_its_link_lifts():
+    w = await lifted_by("service:work", "user:ada", held="Waits for the owner.")
+
+    landing = await w.landings.get(12)
+    assert (landing.status, landing.error) == (
+        LandingStatus.FAILED,
+        held_lifted("Waits for the owner."),
+    )
+    assert w.lander.for_whom == []
 
 
 async def test_a_lift_on_a_task_that_left_the_column_that_lands_lands_nothing():

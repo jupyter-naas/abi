@@ -27,7 +27,8 @@ WS = "ws-1"
 
 @pytest.fixture
 def served(work_store, object_storage) -> Iterator[tuple[WorkService, WorkHost]]:
-    host = WorkHost(work_store, object_storage, lease_seconds=1.0, tick_seconds=None)
+    # One host: a short lease is lost on a loaded machine, and nothing here takes it over
+    host = WorkHost(work_store, object_storage, lease_seconds=10.0, tick_seconds=None)
     service = WorkService(host, InMemoryHistory())
     host.start()
     wait_for(lambda: host.serving)

@@ -12,6 +12,7 @@ import pytest
 from naas_abi_core.services.work.runs.domain.models import (
     DiscardSpec,
     GitRefused,
+    HeadNotReviewed,
     LandingFailed,
     LandSpec,
     MergedSpec,
@@ -193,12 +194,41 @@ class LandsContract:
 
         assert pushed.commit == first
         assert again.head == "feat/new" and again.commit == world.head("feat/new")
+        # The new branch took the work as a merge: the head of the task's branch that it read is apart.
+        assert again.branch_commit == world.head(BRANCH) != again.commit
         assert world.pull_state(number) == "open"
         assert world.file("feat/new", "two.py") == "two\n"
         assert world.file("feat/new", "one.py") == "one\n"
         # Once there, the same push moves nothing.
         same = await lands.push(dataclasses.replace(spec, lease=again.commit))
         assert same.commit == again.commit
+
+    async def test_a_new_branch_takes_nothing_from_a_branch_that_moved_past_the_pin(
+        self, lands, world
+    ):
+        reviewed = world.push(BRANCH, files={"one.py": "one\n"})
+        spec = PushSpec(
+            12, WEB, BRANCH, "main", head="feat/new", repository=world.repository
+        )
+        pushed = await lands.push(spec)
+        assert pushed.branch_commit == reviewed
+        moved = world.push(BRANCH, files={"two.py": "two\n"})
+
+        with pytest.raises(HeadNotReviewed) as refused:
+            await lands.push(
+                dataclasses.replace(spec, lease=pushed.commit, pin=reviewed)
+            )
+
+        assert (refused.value.reviewed, refused.value.head) == (reviewed, moved)
+        assert world.head("feat/new") == pushed.commit
+        assert world.file("feat/new", "two.py") is None
+        assert world.pull_requests() == []
+        # Pinned to the head the branch is at, the push goes through.
+        same = await lands.push(
+            dataclasses.replace(spec, lease=pushed.commit, pin=moved)
+        )
+        assert (same.commit, same.branch_commit) == (world.head("feat/new"), moved)
+        assert world.file("feat/new", "two.py") == "two\n"
 
     async def test_a_new_branch_that_conflicts_with_new_work_is_git_s_refusal(
         self, lands, world
@@ -353,6 +383,87 @@ class LandsContract:
         assert landed.onto == first and landed.commit == world.head("feat/new")
         assert world.file("feat/new", "more.py") == "more = 1\n"
         assert world.pull_requests() == [(BRANCH, "feat/new", "merged")]
+
+    async def test_a_pinned_landing_merges_only_the_pinned_head(self, lands, world):
+        reviewed = world.push(BRANCH)
+        await lands.push(
+            PushSpec(
+                12, WEB, BRANCH, "main", head="feat/new", repository=world.repository
+            )
+        )
+        world.push(BRANCH, files={"more.py": "more = 1\n"})
+        spec = LandSpec(
+            12,
+            WEB,
+            BRANCH,
+            "feat/new",
+            repository=world.repository,
+            new_branch=True,
+            made_from="main",
+            lease=reviewed,
+            create_from="main",
+            pin=reviewed,
+        )
+
+        with pytest.raises(HeadNotReviewed) as refused:
+            await lands.land(spec)
+
+        assert refused.value.reviewed == reviewed
+        assert refused.value.head == world.head(BRANCH)
+        assert world.head("feat/new") == reviewed
+        assert world.pull_requests() == [] and BRANCH in world.branches()
+
+        landed = await lands.land(dataclasses.replace(spec, pin=world.head(BRANCH)))
+
+        assert landed.commit == world.head("feat/new")
+        assert world.file("feat/new", "more.py") == "more = 1\n"
+        assert world.pull_requests() == [(BRANCH, "feat/new", "merged")]
+
+    async def test_a_pinned_landing_of_a_branch_with_nothing_to_land_lands_nothing_and_keeps_it(
+        self, lands, world
+    ):
+        world.make_branch("feat/new")
+        world.make_branch(BRANCH)  # put back onto its base after the review
+        spec = LandSpec(
+            12,
+            WEB,
+            BRANCH,
+            "feat/new",
+            repository=world.repository,
+            new_branch=True,
+            made_from="main",
+            create_from="main",
+            pin="0" * 40,  # the head that was reviewed
+        )
+
+        with pytest.raises(HeadNotReviewed) as refused:
+            await lands.land(spec)
+
+        assert refused.value.head == world.head(BRANCH)
+        assert BRANCH in world.branches() and world.pull_requests() == []
+
+    async def test_a_pinned_landing_of_a_branch_that_is_gone_lands_nothing(
+        self, lands, world
+    ):
+        world.make_branch("feat/new")
+
+        with pytest.raises(HeadNotReviewed) as refused:
+            await lands.land(
+                LandSpec(
+                    12,
+                    WEB,
+                    BRANCH,
+                    "feat/new",
+                    repository=world.repository,
+                    new_branch=True,
+                    made_from="main",
+                    pin="0" * 40,
+                )
+            )
+
+        # Not git's refusal of a branch the agent did not push, which would start the landing agent.
+        assert (refused.value.reviewed, refused.value.head) == ("0" * 40, None)
+        assert world.pull_requests() == []
 
     async def test_a_base_the_forge_lacks_with_nothing_to_make_it_from_lands_nothing(
         self, lands, world

@@ -13,7 +13,16 @@ from nats.errors import NoRespondersError
 from naas_abi_sdk.permissions import default_manifest
 from naas_abi_sdk.services import FACTORIES
 from naas_abi_sdk.services.errors import NotFound, PermissionDenied
-from naas_abi_sdk.services.models import BoardWorkflow, Project, Task, TaskDetail
+from naas_abi_sdk.services.models import (
+    BoardWorkflow,
+    Landing,
+    Project,
+    PullRequest,
+    PullRequestCheck,
+    Task,
+    TaskDetail,
+    TaskLanding,
+)
 from naas_abi_sdk.services.work import (
     MAX_FILE_SIZE,
     WorkBusy,
@@ -147,6 +156,69 @@ def test_a_project_and_a_task_are_models():
     assert detail.notes[0].body == "n"
 
 
+def test_a_task_s_landing_and_its_pull_request_are_models():
+    started = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+    landing = pb.Landing(
+        task_id=7,
+        status="landing",
+        branch="work/7-fix",
+        pull_number=41,
+        waiting="Checks",
+    )
+    landing.started_at.FromDatetime(started)
+    pull = pb.PullRequestInfo(
+        task_id=7,
+        number=41,
+        state="open",
+        repository="github:acme/app",
+        checks=[pb.PullRequestCheck(name="ci", state="pending")],
+    )
+    engine = Engine(
+        get_landing=[
+            pb.GetLandingResponse(
+                landing=pb.TaskLanding(
+                    task_id=7, landing=landing, pull_request=pull, lands=False
+                )
+            )
+        ],
+        land_task=[pb.LandTaskResponse(landing=landing)],
+        discard_landing=[pb.DiscardLandingResponse(landing=landing)],
+        open_pull_request=[
+            pb.OpenPullRequestResponse(landing=pb.TaskLanding(task_id=7, opening=True))
+        ],
+    )
+    work = _work(engine)
+    found = asyncio.run(work.get_landing(7))
+    assert isinstance(found, TaskLanding) and isinstance(found.landing, Landing)
+    assert found.lands is False
+    assert found.landing.started_at == started and found.landing.ended_at is None
+    assert found.landing.pull_number == 41 and found.landing.commit is None
+    assert isinstance(found.pull_request, PullRequest)
+    assert found.pull_request.mergeable is None
+    assert found.pull_request.checks == [
+        PullRequestCheck(name="ci", state="pending", link=None)
+    ]
+    assert asyncio.run(work.land_task(7, reopen=True)).status == "landing"
+    assert engine.requests["land_task"][0].reopen
+    assert asyncio.run(work.discard_landing(7)).task_id == 7
+    again = asyncio.run(work.open_pull_request(7))
+    assert again.opening and again.landing is None and again.pull_request is None
+    assert again.lands is None  # an engine that does not say
+
+
+def test_a_project_names_its_repository():
+    engine = Engine(
+        update_project=[
+            pb.UpdateProjectResponse(project=_project(repository="github:acme/app"))
+        ]
+    )
+    project = asyncio.run(_work(engine).update_project(1, repository=""))
+    assert project.repository == "github:acme/app"
+    request = engine.requests["update_project"][0]
+    assert request.changes.HasField("repository") and request.changes.repository == ""
+    assert not request.changes.HasField("name")
+
+
 def test_a_task_change_keeps_what_is_none_and_clears_an_empty_list():
     engine = Engine(update_task=[pb.UpdateTaskResponse(task=_task())])
     work = _work(engine)
@@ -213,6 +285,7 @@ def test_a_busy_refusal_is_work_busy_with_or_without_its_detail():
     [
         ("NOT_FOUND", NotFound),
         ("PERMISSION_DENIED", PermissionDenied),
+        ("WORK_REFUSED", PermissionDenied),
         ("INVALID_ARGUMENT", WorkInvalid),
         ("PAYLOAD_TOO_LARGE", WorkInvalid),
         ("RESULT_UNKNOWN", WorkResultUnknown),

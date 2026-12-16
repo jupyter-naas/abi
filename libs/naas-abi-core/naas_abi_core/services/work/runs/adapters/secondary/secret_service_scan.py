@@ -36,12 +36,12 @@ class SecretServiceScan:
     def __init__(
         self,
         secrets: Scanning,
-        keys: Callable[[int], Awaitable[Sequence[str]]],
+        keys: Callable[[int, str | None], Awaitable[Sequence[str]]],
         chunk: int = CHUNK,
         overlap: int = OVERLAP,
     ) -> None:
-        """`keys`: the keys of the secrets given to a project's agents, by project id. Their keys are the names a
-        finding gives."""
+        """`keys(project_id, branch)`: the keys of the secrets given to the agents of a project that worked on that
+        branch (`RunSecretKeys`). Their keys are the names a finding gives."""
         if not 0 <= overlap < chunk <= MAX_SCAN_CHARACTERS:
             raise ValueError("A scan's pieces are longer than their overlap.")
         self._secrets = secrets
@@ -49,8 +49,10 @@ class SecretServiceScan:
         self._chunk = chunk
         self._overlap = overlap
 
-    async def held(self, project_id: int, texts: Sequence[str]) -> tuple[str, ...]:
-        keys = tuple(dict.fromkeys(await self._keys(project_id)))
+    async def held(
+        self, project_id: int, texts: Sequence[str], branch: str | None = None
+    ) -> tuple[str, ...]:
+        keys = tuple(dict.fromkeys(await self._keys(project_id, branch)))
         written = [text for text in texts if text]
         if not keys or not written:
             return ()

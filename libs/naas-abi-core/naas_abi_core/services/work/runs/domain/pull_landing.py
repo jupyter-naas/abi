@@ -1,4 +1,5 @@
-"""Lands a task through its pull request: the forge merges it, pinned to the head that was read, then its branch goes."""
+"""Lands a task through its pull request: the forge merges it, pinned to the head that was reviewed, then its branch
+goes."""
 
 import asyncio
 import dataclasses
@@ -9,6 +10,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     CheckState,
     Ending,
     GitRefused,
+    HeadNotReviewed,
     LandingFailed,
     MergedSpec,
     NothingToLand,
@@ -36,6 +38,7 @@ from naas_abi_core.services.work.runs.domain.pull_requests import (
     PullRequestService,
     base_moved,
     closed_empty,
+    in_review,
     merged_elsewhere,
     opening_label,
     pull_expected,
@@ -69,12 +72,16 @@ class PullLanding:
     conflict sends the task back to its builder, who rebases the branch in its sandbox and pushes it again. A pull
     request merged by hand on the forge only runs what is left after a merge; one closed by hand fails with the reason.
     It never merges into a branch other than the task's: a base changed on the forge fails the landing, and so does one
-    merged by hand into another branch. The merge is pinned to the head commit that was read: a head that moved since
-    merges nothing and fails the landing, for a Retry. Each forge call is the caller's.
+    merged by hand into another branch. It merges only the head that was reviewed: the head the pull request was
+    opened or updated at when the task last entered the column that opens it (`pushed` on its record). A branch at
+    another head when Done reads it merges nothing and fails the landing, and so does a head that moves between that
+    read and the merge, which is pinned to it (the forge refuses it). A Retry refuses again, since the record keeps the
+    head that was reviewed: the task goes back through that column first. Each forge call is the caller's.
 
     A task that has a pull request keeps it until it lands, whatever the project's switch says now; a task that lands
     on a new branch, a subtask, and a task whose project has pull requests off land through `Lands.land`, which opens a
-    pull request and merges it at once."""
+    pull request and merges it at once. A task that lands on a new branch and started a review there lands only the
+    head of its own branch that was reviewed (`reviewed`): its pull request, from the new branch, stays open."""
 
     def __init__(
         self,
@@ -101,6 +108,30 @@ class PullLanding:
             return None
         return record.pushed
 
+    async def reviewed(self, task: TaskInfo) -> str | None:
+        """The head of a new-branch task's own branch that was reviewed in the column that opens its pull request:
+        `Lands.land` lands its branch on the new branch only at that head (`LandSpec.pin`). None when no review started
+        there (no entry, or one that gave the task no pull request): the branch lands at its head now, as it always
+        did. Raises HeadNotReviewed when a review started and read no head of the branch."""
+        record = await self._pulls.pull_request(task.id)
+        if record is None or not in_review(record):
+            return None
+        if record.reviewed_from is None:
+            raise HeadNotReviewed(
+                record.number if _followed(record) else None, None, None
+            )
+        return record.reviewed_from
+
+    def unreviewed(
+        self,
+        task: TaskInfo,
+        moved: HeadNotReviewed,
+        project: ProjectInfo | None = None,
+        record: PullRequestRecord | None = None,
+    ) -> str:
+        """Why a landing merged nothing: the branch is not at the head that was reviewed. A Retry refuses again."""
+        return f"{moved}, so nothing merged. {_review_again(task, project, record)}"
+
     async def left_open(self, task_id: int) -> tuple[str | None, int | None]:
         """A new-branch task landed: its pull request stays open for others, and its record says so. Its link and its
         number, if it has one."""
@@ -124,19 +155,26 @@ class PullLanding:
         if task.parent_id is not None or lands_on_new_branch(task, build.base):
             return False
         record = await self._pulls.pull_request(task.id)
-        if _followed(record):
-            return True
+        if _followed(record) or in_review(record):
+            return True  # a review started: only the pull request of its head lands it, never the branch as it is now
         return pull_expected(task, project, build)
 
     async def land(
         self, task: TaskInfo, project: ProjectInfo, build: Run, wait: LandingWait
     ) -> PullOutcome | None:
         """None when the task lands through `Lands.land` after all: the project names no repository, or its target has
-        no branch to open a pull request into."""
+        no branch to open a pull request into, and no review started in the column that opens it."""
         record = await self._pulls.pull_request(task.id)
         has = _followed(record)
         forge = record.forge if has and record is not None else project.forge
         if forge is None:
+            if in_review(record):
+                return _failed(
+                    f"{project.name} names no repository now, so nothing merged: the work service merges only the "
+                    f"head that was reviewed, through its pull request. Name the repository again, then Retry, or "
+                    f"move the task to {opening_label(task)} again.",
+                    record,
+                )
             return None
         return await self._land(task, project, build, record if has else None, wait)
 
@@ -170,9 +208,18 @@ class PullLanding:
         try:
             opened = await self._pulls.open_for_landing(task)
         except SecretsInPush as stop:
-            return PullOutcome(Ending.SECRETS, found=stop.found)
+            # An open pull request of an earlier stay holds the value too: the note names it.
+            shown = record is not None and record.state is PullState.OPEN
+            return PullOutcome(
+                Ending.SECRETS,
+                found=stop.found,
+                number=record.number if shown and record is not None else None,
+                url=record.url if shown and record is not None else None,
+            )
         except NothingToLand as nothing:
             return await self._nothing(task, project, build, nothing)
+        except HeadNotReviewed as moved:
+            return _failed(self.unreviewed(task, moved, project, record), record)
         except GitRefused as refusal:
             return PullOutcome(
                 Ending.REFUSED,
@@ -188,6 +235,15 @@ class PullLanding:
             if opened is not None and opened.failed:
                 return _failed(
                     opened.reason or "The pull request could not be opened.", opened
+                )
+            if opened is not None and in_review(opened):
+                # A review started there: only the pull request of its head lands it, never a merge of the branch as it
+                # is now.
+                why = opened.reason or "No pull request could be opened."
+                return _failed(
+                    f"{why} The work service merges only the head that was reviewed, through its pull request: fix "
+                    f"that, then Retry, or move the task to {opening_label(task)} again.",
+                    opened,
                 )
             return None  # the remote has no branch to open one into: this lands with git, as it always did
         if opened.failed:
@@ -217,6 +273,12 @@ class PullLanding:
         number, pushed, shown, unlisted, unknown = record.number, record.pushed, 0, 0, 0
         base = record.opened_base or build.base
         assert number is not None
+        if pushed is None:
+            # Done pushed nothing it can pin the merge to: never merge what the forge shows unchecked.
+            return _failed(
+                f"PR #{number} has no head that the work service pushed, so nothing merged. {_review_again(task)}",
+                record,
+            )
         while True:
             try:
                 status = await self._pulls.read_for_landing(task, project, record)
@@ -230,13 +292,14 @@ class PullLanding:
                 return await self._local(task, project, build, record, status, base)
             if base and status.base != base:
                 return _failed(base_moved(number, status.base, base), record)
-            if pushed is not None and status.head_commit != pushed:
+            if status.head_commit != pushed:
                 # The forge hasn't seen the push yet: merging would pin a commit it doesn't show.
                 shown += 1
                 if shown > self._head_tries:
                     return _failed(
-                        f"PR #{number} still shows {status.head_commit[:8]}, not the {pushed[:8]} that was pushed: "
-                        "Retry.",
+                        f"PR #{number} still shows {status.head_commit[:8]}, not the {pushed[:8]} that was reviewed, "
+                        f"so nothing merged. If the branch moved: {_review_again(task)} If the forge is only slow to "
+                        "show it: Retry.",
                         record,
                     )
                 await asyncio.sleep(self._head_every)
@@ -276,12 +339,12 @@ class PullLanding:
             merged = await self._pulls.merge_for_landing(
                 task, project, record, status.head_commit
             )
-        except PullConflict:
-            return _conflict(record, status.base)
+        except PullConflict as conflict:
+            return _conflict(record, status.base, conflict.detail)
         except PullHeadChanged:
             return _failed(
-                f"PR #{number}'s head moved after it was read at {status.head_commit[:8]}, so nothing merged: the "
-                "work service merges only the head it read. Retry to land the new head.",
+                f"PR #{number}'s head moved after it was read at {status.head_commit[:8]}, so nothing merged. "
+                f"{_review_again(task)}",
                 record,
             )
         except PullChecksFailed as failure:
@@ -472,10 +535,42 @@ def _gone(task: TaskInfo, record: PullRequestRecord) -> PullOutcome:
     )
 
 
-def _conflict(record: PullRequestRecord, base: str) -> PullOutcome:
-    """The forge can't merge it: the task goes back to its builder, who rebases the branch in its sandbox."""
+def _conflict(
+    record: PullRequestRecord, base: str, detail: str | None = None
+) -> PullOutcome:
+    """The forge can't merge it: the task goes back to its builder, who rebases the branch in its sandbox. `detail`:
+    what the forge said of it."""
     error = f"PR #{record.number} conflicts with {base}, so the forge can't merge it."
-    return PullOutcome(Ending.CONFLICT, error, record.number, record.url)
+    return PullOutcome(
+        Ending.CONFLICT, error, record.number, record.url, conflict_detail=detail
+    )
+
+
+def _review_again(
+    task: TaskInfo,
+    project: ProjectInfo | None = None,
+    record: PullRequestRecord | None = None,
+) -> str:
+    """What a person does once the head that was reviewed is not the branch's: a Retry would refuse again. A task with
+    a pull request whose project turned pull requests off, or names no repository, gets no new review in the column
+    that opens it until they are back."""
+    landing = task.workflow.landing
+    done = landing.label if landing else "the column that lands it"
+    if (
+        project is not None
+        and _followed(record)
+        and (not project.pull_requests or project.forge is None)
+    ):
+        return (
+            "The work service merges only the head that was reviewed, and the task gets no new review while "
+            f"{project.name} has pull requests off or names no repository. Turn pull requests on again (or name the "
+            f"repository again), move the task back to {opening_label(task)} for a review of the new head, then move "
+            f"it to {done} again."
+        )
+    return (
+        "The work service merges only the head that was reviewed. Move the task back to "
+        f"{opening_label(task)} (or send it back) for a review of the new head, then move it to {done} again."
+    )
 
 
 def _checks(number: int, failing: list[str]) -> str:
