@@ -1,21 +1,21 @@
 import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_BY_URI, type BfoBucketDef } from './bfo-buckets';
 import { bfoBucketResolver } from './detail-network';
 import { classTerms, explorerQuery, type ExplorerClass } from './graph-explorer';
+import { EXPLORATION_MODES, type ExplorationMode } from './graph-exploration';
 import { groupClassesByBfoBucket, type BfoBucketGroup } from './ontology-bfo-groups';
 import type { DictionaryTerm } from './ontology-dictionary-tree';
 import type { GraphEdge, GraphNode } from '@/stores/knowledge-graph';
 
 /**
  * One graph's page in the Knowledge graph, laid out as an ontology's (`ontology-detail-page`):
- * Overview · Network · Individuals · Details, then an individual's own page. The URL's
- * `view` is the tab; `view=individual&selected=<iri>` is an individual's page, `from` the
+ * Overview · Individuals · Details, then an individual's own page. The URL's
+ * `view` is the tab, `mode` the Individuals tab's view; `view=individual&selected=<iri>` is an individual's page, `from` the
  * tab it was opened from and `selectedGraph` its graph when the sidebar spans several.
  */
-export type GraphTab = 'overview' | 'network' | 'individuals' | 'details';
+export type GraphTab = 'overview' | 'individuals' | 'details';
 
 export const GRAPH_TABS: Array<{ id: GraphTab; label: string }> = [
   { id: 'overview', label: 'Overview' },
-  { id: 'network', label: 'Graphs' },
   { id: 'individuals', label: 'Individuals' },
   { id: 'details', label: 'Details' },
 ];
@@ -23,7 +23,6 @@ export const GRAPH_TABS: Array<{ id: GraphTab; label: string }> = [
 /** Overview keeps `view=instances`, the view every link to a graph already opens. */
 const TAB_VIEW: Record<GraphTab, string> = {
   overview: 'instances',
-  network: 'network',
   individuals: 'individuals',
   details: 'details',
 };
@@ -34,7 +33,20 @@ const isTab = (value: string | null): value is GraphTab => GRAPH_TABS.some((tab)
 
 export function graphTab(query: string): GraphTab {
   const view = new URLSearchParams(query).get('view');
-  return view === 'network' || view === 'individuals' || view === 'details' ? view : 'overview';
+  // The Graphs tab became the Individuals tab's graph views: its links open there.
+  if (view === 'network' || view === 'individuals') return 'individuals';
+  return view === 'details' ? 'details' : 'overview';
+}
+
+/** The views of the Individuals tab: the graph's (Explore, Clusters, Paths, Timeline), then its database's. */
+export type IndividualsView = ExplorationMode | 'table' | 'gallery';
+export const DATABASE_VIEWS = ['table', 'gallery'] as const;
+
+/** The Individuals tab's view, from `mode`: Explore unless another is asked for. */
+export function individualsView(query: string): IndividualsView {
+  const mode = new URLSearchParams(query).get('mode');
+  if ((DATABASE_VIEWS as readonly string[]).includes(mode ?? '')) return mode as IndividualsView;
+  return EXPLORATION_MODES.some((item) => item.id === mode) ? (mode as ExplorationMode) : 'explore';
 }
 
 /** The query of a tab: an individual's page, its origin and the network's pick are left behind. */

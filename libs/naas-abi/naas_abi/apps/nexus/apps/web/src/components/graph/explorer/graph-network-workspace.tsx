@@ -12,7 +12,7 @@ import { explorerQuery, type ExplorerOverview, type KnowledgeGraphTarget } from 
 import { EXPLORATION_MODES, loadExploration, saveExploration, type ExplorationMode, type ExplorationState } from '@/lib/graph-exploration';
 import { GraphClustersMode, GraphModePending } from './graph-clusters-mode';
 import { GraphExploreMode, exploreSeed } from './graph-explore-mode';
-import { NetworkBar, type NetworkBarSlots } from './graph-network-bar';
+import { NetworkBar, type BarTab, type NetworkBarSlots } from './graph-network-bar';
 
 /** When Paths and Timeline are planned. */
 const PLANNED = 'January 2027';
@@ -32,7 +32,10 @@ export function GraphNetworkWorkspace({
   query,
   onNavigate,
   onOpenIndividual,
+  extraTabs,
 }: {
+  /** Tabs after the modes (the Individuals tab's database views). */
+  extraTabs?: BarTab[];
   target: KnowledgeGraphTarget;
   graphUri: string;
   graphLabel: string;
@@ -50,7 +53,7 @@ export function GraphNetworkWorkspace({
   const mode = networkMode(query);
   const seed = exploreSeed(query);
   const setMode = (next: ExplorationMode) => onNavigate(explorerQuery(query, { mode: next === 'explore' ? null : next }));
-  const bar = (slots: NetworkBarSlots = {}) => <NetworkBar mode={mode} onMode={setMode} {...slots} />;
+  const bar = (slots: NetworkBarSlots = {}) => <NetworkBar mode={mode} onMode={setMode} extraTabs={extraTabs} {...slots} />;
   const exploreClass = useCallback(
     (classUri: string) => onNavigate(explorerQuery(query, { mode: null, seedClass: classUri, focus: null })),
     [onNavigate, query],

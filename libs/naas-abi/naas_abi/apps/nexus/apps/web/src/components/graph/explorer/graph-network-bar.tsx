@@ -10,7 +10,10 @@ import { CalendarClock, Compass, Network, Route, type LucideIcon } from 'lucide-
 import { cn } from '@/lib/utils';
 import { EXPLORATION_MODES, type ExplorationMode } from '@/lib/graph-exploration';
 
-const ICONS: Record<ExplorationMode, LucideIcon> = { explore: Compass, clusters: Network, paths: Route, timeline: CalendarClock };
+export const MODE_ICONS: Record<ExplorationMode, LucideIcon> = { explore: Compass, clusters: Network, paths: Route, timeline: CalendarClock };
+
+/** A tab of the bar that is not a graph mode (the Individuals tab's Table, Gallery). */
+export type BarTab = { id: string; label: string; icon: LucideIcon; onSelect: () => void; badge?: string; title?: string };
 
 export type NetworkBarSlots = {
   /** Right after the tabs: the mode's own choices (a layout, a grouping). */
@@ -20,13 +23,21 @@ export type NetworkBarSlots = {
   tools?: ReactNode;
 };
 
-export function NetworkBar({ mode, onMode, afterModes, count, search, tools }: NetworkBarSlots & { mode: ExplorationMode; onMode: (mode: ExplorationMode) => void }) {
+export function NetworkBar({
+  mode,
+  onMode,
+  extraTabs = [],
+  afterModes,
+  count,
+  search,
+  tools,
+}: NetworkBarSlots & { mode: ExplorationMode; onMode: (mode: ExplorationMode) => void; extraTabs?: BarTab[] }) {
   return (
     <div className="graph-network-bar flex flex-nowrap items-center gap-2 border-b border-border/50 px-0">
       <div className="flex min-w-0 flex-1 items-center">
         <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto" role="tablist" aria-label="Network modes">
           {EXPLORATION_MODES.map((item, index) => {
-            const Icon = ICONS[item.id];
+            const Icon = MODE_ICONS[item.id];
             const active = item.id === mode;
             return (
               <button
@@ -52,6 +63,9 @@ export function NetworkBar({ mode, onMode, afterModes, count, search, tools }: N
               </button>
             );
           })}
+          {extraTabs.map((item) => (
+            <BarTabButton key={item.id} tab={item} />
+          ))}
         </div>
         {afterModes ? <div className="ml-2 flex shrink-0 items-center gap-1">{afterModes}</div> : null}
       </div>
@@ -61,6 +75,33 @@ export function NetworkBar({ mode, onMode, afterModes, count, search, tools }: N
         {tools}
       </div>
     </div>
+  );
+}
+
+/** A tab that leads elsewhere (never the active one where it is drawn). */
+export function BarTabButton({ tab, first = false }: { tab: BarTab; first?: boolean }) {
+  const Icon = tab.icon;
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={false}
+      title={tab.title}
+      onClick={tab.onSelect}
+      data-testid={`view-tab-${tab.id}`}
+      className={cn(
+        'flex h-8 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-2 text-sm text-muted-foreground transition-colors hover:text-foreground',
+        first && 'pl-0',
+      )}
+    >
+      <Icon size={13} aria-hidden />
+      {tab.label}
+      {tab.badge ? (
+        <span className="graph-mode-planned" title={`Planned for ${tab.badge}`}>
+          {tab.badge}
+        </span>
+      ) : null}
+    </button>
   );
 }
 

@@ -6,15 +6,15 @@
  *
  *   Overview     its title, its Triples · Individuals · Relationships · Classes, its knowledge universe
  *                and its composition (BFO buckets, classes, relation types)
- *   Network      the exploration workspace (Explore · Clusters · Paths · Timeline)
- *   Individuals  its individuals as a database (Table · Gallery), as an ontology's Terms, with Export
+ *   Individuals  one bar of views over its individuals: the graph's (Explore · Clusters · Paths ·
+ *                Timeline), then the database's (Table · Gallery, as an ontology's Terms, with Export)
  *   Details      the graph's own fields, as an ontology's Details
  *
  * An individual opens its own page (`graph-individual-page`).
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowLeft, GraphStar, X } from 'lucide-react';
+import { ArrowLeft, GraphStar, LayoutGrid, Table2, X } from 'lucide-react';
 import { InstanceHeader } from '@/components/access/instance-header';
 import { Card } from '@/components/ui/card';
 import { Notice } from '@/components/ui/notice';
@@ -22,9 +22,20 @@ import { Tabs, type TabItem } from '@/components/ui/tabs';
 import { useClassBuckets } from '@/hooks/use-class-buckets';
 import type { BfoBucketDef } from '@/lib/bfo-buckets';
 import { explorerQuery, type ExplorerClass, type ExplorerGraph, type ExplorerOverview, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
-import { GRAPH_TABS, graphTab, graphTabQuery, individualPageQuery, individualRecords, type GraphTab } from '@/lib/graph-explorer-page';
+import {
+  GRAPH_TABS,
+  graphTab,
+  graphTabQuery,
+  individualPageQuery,
+  individualRecords,
+  individualsView,
+  type GraphTab,
+  type IndividualsView,
+} from '@/lib/graph-explorer-page';
+import { EXPLORATION_MODES } from '@/lib/graph-exploration';
 import { GraphIndividualsDatabase, useGraphIndividuals } from './graph-individuals-database';
 import { GraphKnowledgeComposition } from './graph-knowledge-composition';
+import { BarTabButton, MODE_ICONS, type BarTab } from './graph-network-bar';
 import { GraphNetworkWorkspace } from './graph-network-workspace';
 import { formatCount } from './graphs-database';
 import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
@@ -137,12 +148,18 @@ function IndividualsTab({
   graphLabel,
   bucketOf,
   onOpen,
+  leadingTabs,
+  viewType,
+  onViewType,
 }: {
   target: KnowledgeGraphTarget;
   graphUri: string;
   graphLabel: string;
   bucketOf: (classUri: string) => BfoBucketDef;
   onOpen?: (uri: string) => void;
+  leadingTabs?: ReactNode;
+  viewType: 'table' | 'gallery';
+  onViewType: (type: 'table' | 'gallery') => void;
 }) {
   const all = useGraphIndividuals(target, graphUri);
   // Past the first individuals, the search reads the whole graph on the server.
@@ -167,6 +184,9 @@ function IndividualsTab({
       onRetry={individuals.retry}
       exportName={`${graphLabel.replace(/[^\w-]+/g, '_')}_individuals`}
       onOpen={onOpen ? (record) => onOpen(record.uri) : undefined}
+      leadingTabs={leadingTabs}
+      viewType={viewType}
+      onViewType={onViewType}
     />
   );
 }
@@ -205,13 +225,28 @@ export function GraphTabsPage({
   const openIndividual = workspaceId ? (uri: string, from: GraphTab) => onNavigate(individualPageQuery(query, uri, { from, graph: null })) : undefined;
   const labels = useMemo(() => new Map(classes.map((item) => [item.uri, item.label])), [classes]);
   // A class opens Explore seeded with its individuals; a BFO category its clusters.
-  const exploreClass = (classUri: string) => onNavigate(explorerQuery(graphTabQuery(query, 'network'), { seedClass: classUri }));
+  const exploreClass = (classUri: string) => onNavigate(explorerQuery(graphTabQuery(query, 'individuals'), { seedClass: classUri }));
   // Individuals open Explore seeded with them: one is centred, with its neighbours.
-  const exploreIndividuals = (uris: string[]) => onNavigate(explorerQuery(graphTabQuery(query, 'network'), { focus: uris, seedClass: null, mode: null }));
-  const openBucket = (bucketType: string) => onNavigate(explorerQuery(graphTabQuery(query, 'network'), { mode: 'clusters', within: bucketType }));
+  const exploreIndividuals = (uris: string[]) => onNavigate(explorerQuery(graphTabQuery(query, 'individuals'), { focus: uris, seedClass: null, mode: null }));
+  const openBucket = (bucketType: string) => onNavigate(explorerQuery(graphTabQuery(query, 'individuals'), { mode: 'clusters', within: bucketType }));
+  // The Individuals tab's views: the graph's, then the database's, in one bar.
+  const view: IndividualsView = individualsView(query);
+  const showView = (next: IndividualsView) =>
+    onNavigate(explorerQuery(query, { mode: next === 'explore' ? null : next, seedClass: null, focus: null, within: null }));
+  const graphTabs = EXPLORATION_MODES.map((item, index) => (
+    <BarTabButton
+      key={item.id}
+      first={index === 0}
+      tab={{ id: item.id, label: item.label, icon: MODE_ICONS[item.id], title: item.description, badge: item.planned, onSelect: () => showView(item.id) }}
+    />
+  ));
+  const databaseTabs: BarTab[] = [
+    { id: 'table', label: 'Table', icon: Table2, onSelect: () => showView('table') },
+    { id: 'gallery', label: 'Gallery', icon: LayoutGrid, onSelect: () => showView('gallery') },
+  ];
 
   let panel: ReactNode;
-  if (tab === 'network')
+  if (tab === 'individuals' && view !== 'table' && view !== 'gallery')
     panel = (
       <GraphNetworkWorkspace
         key={graphUri}
@@ -223,7 +258,8 @@ export function GraphTabsPage({
         labels={labels}
         query={query}
         onNavigate={onNavigate}
-        onOpenIndividual={openIndividual ? (uri) => openIndividual(uri, 'network') : undefined}
+        onOpenIndividual={openIndividual ? (uri) => openIndividual(uri, 'individuals') : undefined}
+        extraTabs={databaseTabs}
       />
     );
   else if (tab === 'individuals')
@@ -234,6 +270,9 @@ export function GraphTabsPage({
         graphLabel={label}
         bucketOf={bucketOf}
         onOpen={openIndividual ? (uri) => openIndividual(uri, 'individuals') : undefined}
+        leadingTabs={graphTabs}
+        viewType={view === 'gallery' ? 'gallery' : 'table'}
+        onViewType={showView}
       />
     );
   else if (tab === 'details') panel = <GraphDetails target={target} graphUri={graphUri} graph={graph} overview={overview} />;
@@ -273,9 +312,9 @@ export function GraphTabsPage({
               bucketOf={bucketOf}
               onOpenBucket={openBucket}
               onOpenClass={exploreClass}
-              onOpenClusters={() => onNavigate(explorerQuery(graphTabQuery(query, 'network'), { mode: 'clusters' }))}
-              onOpenIndividuals={() => open('individuals')}
-              onOpenNetwork={() => open('network')}
+              onOpenClusters={() => onNavigate(explorerQuery(graphTabQuery(query, 'individuals'), { mode: 'clusters' }))}
+              onOpenIndividuals={() => onNavigate(explorerQuery(graphTabQuery(query, 'individuals'), { mode: 'table' }))}
+              onOpenNetwork={() => open('individuals')}
               onExploreIndividuals={exploreIndividuals}
               onOpenIndividual={openIndividual ? (uri) => openIndividual(uri, 'overview') : undefined}
             />

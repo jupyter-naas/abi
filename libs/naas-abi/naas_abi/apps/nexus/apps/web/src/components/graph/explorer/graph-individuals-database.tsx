@@ -6,7 +6,7 @@
  * saved per workspace, and Export of the view's rows. A tile takes its class's BFO bucket colour; opening one shows the
  * individual's page.
  */
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowUpRight, LayoutGrid, Table2 } from 'lucide-react';
 import { createSchema, type PropertyDef, type RecordGroup, type ViewConfig } from '@/components/database-view/model';
 import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/database-view/use-database-views';
@@ -30,7 +30,7 @@ const PAGE = 100;
 const SHOWN = 48;
 
 export type IndividualKey = 'name' | 'class' | 'bucket' | 'iri' | 'outgoing' | 'incoming' | 'properties';
-type IndividualViewType = 'gallery' | 'table';
+export type IndividualViewType = 'gallery' | 'table';
 
 const numberKey = (value: number | null): string => (value === null ? '' : String(value).padStart(16, '0'));
 const count = (value: number | null) => (value === null ? [] : [value.toLocaleString()]);
@@ -180,7 +180,16 @@ export function GraphIndividualsDatabase({
   onRetry,
   exportName = 'individuals',
   onOpen,
+  leadingTabs,
+  viewType,
+  onViewType,
 }: {
+  /** Tabs before the views (the graph's views, in the Individuals tab). */
+  leadingTabs?: ReactNode;
+  /** The view type the page asks for (its URL): the first view of that type is shown. */
+  viewType?: IndividualViewType;
+  /** A view was picked in the bar: the page keeps its type (its URL). */
+  onViewType?: (type: IndividualViewType) => void;
   workspaceId: string | null;
   records: IndividualRecord[];
   loading: boolean;
@@ -196,7 +205,25 @@ export function GraphIndividualsDatabase({
   exportName?: string;
   onOpen?: (record: IndividualRecord) => void;
 }) {
-  const api = useDatabaseViews(workspaceId, OPTIONS);
+  const views = useDatabaseViews(workspaceId, OPTIONS);
+  // The page's URL says which type of view shows; a view picked in the bar tells it back.
+  const { hydrated, activeView: current, views: saved, selectView } = views;
+  useEffect(() => {
+    if (!viewType || !hydrated || current.type === viewType) return;
+    const match = saved.find((item) => item.type === viewType);
+    if (match) selectView(match.id);
+  }, [viewType, hydrated, current.type, saved, selectView]);
+  const api = useMemo(
+    () => ({
+      ...views,
+      selectView: (id: string) => {
+        views.selectView(id);
+        const picked = views.views.find((item) => item.id === id);
+        if (picked) onViewType?.(picked.type);
+      },
+    }),
+    [views, onViewType],
+  );
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(SHOWN);
   const view = api.activeView;
@@ -208,7 +235,7 @@ export function GraphIndividualsDatabase({
 
   /** The rows of the view, every one of them (not only those shown), with its columns. */
   const exportRows = (format: UsersExportFormat) => {
-    const columns = PROPERTIES.filter((property) => property.key === 'name' || view.type === 'gallery' || view.visible.includes(property.key));
+    const columns = PROPERTIES.filter((property) => property.key === 'name' || view.visible.includes(property.key));
     downloadTableExport(
       columns.map((property) => property.label),
       shown.flatMap((group) => group.records).map((record) => columns.map((property) => property.values(record).join(', '))),
@@ -231,7 +258,7 @@ export function GraphIndividualsDatabase({
           setLimit(SHOWN);
           onSearch?.(value);
         }}
-        actions={<UsersExportMenu onExport={exportRows} disabled={total === 0} />}
+        actions={view.type === 'table' ? <UsersExportMenu onExport={exportRows} disabled={total === 0} iconOnly /> : undefined}
         count={total}
         countLabel={(n) => `${n.toLocaleString()} ${n === 1 ? 'individual' : 'individuals'}`}
         defaultFilterProperty="class"
@@ -239,6 +266,7 @@ export function GraphIndividualsDatabase({
         iconOnly
         singleRow
         flush
+        leadingTabs={leadingTabs}
       />
       {truncated ? (
         <p className="text-xs text-muted-foreground" role="status">
@@ -290,6 +318,7 @@ export function GraphIndividualsDatabase({
               onViewChange={api.updateActiveView}
               getId={(record) => record.key}
               onOpen={open}
+              titleWidth="25%"
               renderCard={(record, visible) => <IndividualTile record={record} index={0} visible={visible} onOpen={() => open(record)} />}
               renderLeading={(record) => (
                 <OntologyTopicIcon subject={{ id: record.classUri, name: record.classLabel || record.label, type: 'entity' }} className="ontology-page-row-icon" />

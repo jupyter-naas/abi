@@ -30,6 +30,8 @@ export interface DatabaseBodyProps<R, K extends string, T extends ViewLayout> {
   renderLeading?: (record: R) => ReactNode;
   /** Last table cell (e.g. an "open" hint). */
   renderTableTrailing?: (record: R) => ReactNode;
+  /** The table's title column at most this wide (e.g. '25%'); the rest share what is left. */
+  titleWidth?: string;
   /** Given, the table's headers sort on a click and filter from a funnel (as Settings' tables),
    *  saved in the view: ``sort`` and ``columnFilters``. */
   onViewChange?: (patch: Partial<Pick<ViewConfig<K, T>, 'sort' | 'columnFilters'>>) => void;
@@ -242,11 +244,16 @@ function HeaderCell<R, K extends string, T extends ViewLayout>({
 
 function TableRows<R, K extends string, T extends ViewLayout>({
   records, view, schema, getId, onOpen, renderValue, renderLeading, renderTableTrailing, draggableRows,
-  onViewChange, facetRecords,
+  onViewChange, facetRecords, titleWidth,
 }: RowsProps<R, K, T>) {
   return (
     <div className="database-view-table overflow-x-auto border border-border/50">
       <table className="w-full min-w-[640px] border-collapse text-sm">
+        {titleWidth ? (
+          <colgroup>
+            <col style={{ width: titleWidth }} />
+          </colgroup>
+        ) : null}
         <thead>
           <tr className="border-b border-border/50 bg-muted/30 text-left">
             {[schema.titleKey, ...view.visible].map((key) => (
@@ -274,8 +281,8 @@ function TableRows<R, K extends string, T extends ViewLayout>({
               onKeyDown={(e) => e.key === 'Enter' && onOpen(record)}
               className="cursor-pointer border-b border-border/30 transition-colors last:border-0 hover:bg-muted/40 focus:bg-muted/40 focus:outline-none"
             >
-              <td className="px-3 py-2">
-                <div className="flex items-center gap-2">
+              <td className="px-3 py-2" style={titleWidth ? { maxWidth: 0 } : undefined}>
+                <div className="flex min-w-0 items-center gap-2" title={titleWidth ? schema.propertyText(record, schema.titleKey) : undefined}>
                   {renderLeading?.(record)}
                   <span className="truncate font-medium">{schema.propertyText(record, schema.titleKey)}</span>
                 </div>

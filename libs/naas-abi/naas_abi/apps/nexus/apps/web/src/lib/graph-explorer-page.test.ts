@@ -10,6 +10,7 @@ import {
   individualReturn,
   individualsNetwork,
   keptNetworkData,
+  individualsView,
   presentIndividualsNetwork,
 } from './graph-explorer-page';
 import type { ExplorerClass } from './graph-explorer';
@@ -26,10 +27,19 @@ const classes: ExplorerClass[] = [
 describe('graph tabs', () => {
   it('reads the tab from the view, Overview by default', () => {
     expect(graphTab(`graph=${G}&view=instances`)).toBe('overview');
-    expect(graphTab('view=network')).toBe('network');
+    // The Graphs tab became the Individuals tab's graph views: its old links open there.
+    expect(graphTab('view=network')).toBe('individuals');
     expect(graphTab('view=individuals')).toBe('individuals');
     expect(graphTab('view=details')).toBe('details');
     expect(graphTab('')).toBe('overview');
+  });
+
+  it('opens the Individuals tab on Explore; the database views by their mode', () => {
+    expect(individualsView('view=individuals')).toBe('explore');
+    expect(individualsView('view=individuals&mode=clusters')).toBe('clusters');
+    expect(individualsView('view=individuals&mode=table')).toBe('table');
+    expect(individualsView('view=individuals&mode=gallery')).toBe('gallery');
+    expect(individualsView('view=individuals&mode=nonsense')).toBe('explore');
   });
 
   it('opens a tab and leaves an individual behind', () => {
@@ -51,10 +61,12 @@ describe('individual page', () => {
   });
 
   it('keeps the first origin from one individual to the next', () => {
-    const first = individualPageQuery(`graph=${G}&view=network`, 'urn:a', { from: 'network' });
+    const first = individualPageQuery(`graph=${G}&view=individuals&mode=clusters`, 'urn:a', { from: 'individuals' });
     const second = individualPageQuery(first, 'urn:b');
     expect(individualPage(second)?.uri).toBe('urn:b');
-    expect(individualReturn(second).label).toBe('Graphs');
+    expect(individualReturn(second).label).toBe('Individuals');
+    // Back where it was opened from: the same view of the Individuals tab.
+    expect(individualsView(individualReturn(second).query)).toBe('clusters');
   });
 
   it('opened from the sidebar across graphs, carries its graph and goes back to the instances', () => {
