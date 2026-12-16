@@ -170,6 +170,21 @@ class ExplorerProjectionTest(unittest.TestCase):
         self.assertEqual(classes[str(PERSON)]["count"], 2)
         self.assertEqual(classes[str(PERSON)]["label"], "Person")
 
+    def test_the_hierarchy_goes_through_equivalent_classes_either_way(self) -> None:
+        schema = self.store.graph(URIRef(SCHEMA))
+        quality, bfo_quality, skill = map(
+            URIRef, ["urn:Quality", "http://purl.obolibrary.org/obo/BFO_0000019", "urn:Skill"]
+        )
+        schema.add((skill, RDFS.subClassOf, quality))
+        schema.add((quality, OWL.equivalentClass, bfo_quality))
+        # Stated from the other side: the equivalence holds both ways.
+        schema.add((bfo_quality, OWL.equivalentClass, PERSON))
+        self.g1.add((URIRef("urn:Java"), RDF.type, skill))
+        classes = {c["uri"]: c for c in catalog(self.store, self.packs, [G1], SCHEMA)["classes"]}
+        self.assertEqual(classes[str(skill)]["parents"], [str(quality)])
+        self.assertEqual(classes[str(quality)]["equivalents"], [str(bfo_quality)])
+        self.assertEqual(classes[str(PERSON)]["equivalents"], [str(bfo_quality)])
+
     def test_pagination_has_one_row_per_membership_not_per_type(self) -> None:
         first = self.page(limit=1)
         second = self.page(offset=1, limit=1)

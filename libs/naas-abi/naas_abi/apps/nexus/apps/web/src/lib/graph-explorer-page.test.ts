@@ -86,6 +86,17 @@ describe('BFO buckets of a graph', () => {
     expect(bucketOf('urn:Loose').type).toBe('Process');
   });
 
+  it('resolves through the catalog equivalent classes of the schema graph', () => {
+    const bucketOf = classBucketResolver(
+      [
+        { uri: 'urn:Skill', label: 'Skill', count: 3, parents: ['urn:Quality'] },
+        { uri: 'urn:Quality', label: 'Quality', count: 0, parents: [], equivalents: [`${BFO}BFO_0000019`] },
+      ],
+      [],
+    );
+    expect(bucketOf('urn:Skill').type).toBe('Quality');
+  });
+
   it('groups the sidebar classes by bucket, nested under their superclasses', () => {
     const shown = classes.filter((item) => item.count > 0);
     const groups = graphClassBuckets(shown, classes, []);

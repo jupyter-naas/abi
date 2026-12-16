@@ -95,4 +95,11 @@ describe('bfoBucketResolver', () => {
       parents: [{ id: 'http://purl.obolibrary.org/obo/BFO_0000147', name: 'fiat point' }], bfoBucket: 'http://purl.obolibrary.org/obo/BFO_0000001' };
     expect(bfoBucketResolver([position], { entityFallback: true })(position.id)).toBe('http://purl.obolibrary.org/obo/BFO_0000029');
   });
+
+  it('reaches a bucket through an equivalent class (abi:Quality ≡ bfo:Quality)', () => {
+    const quality: DictionaryTerm = { id: 'abi:Quality', name: 'Quality', type: 'entity',
+      equivalents: [{ id: 'http://purl.obolibrary.org/obo/BFO_0000019', name: 'quality' }] };
+    const skill: DictionaryTerm = { id: 'abi:Skill', name: 'Skill', type: 'entity', parents: [{ id: 'abi:Quality', name: 'Quality' }] };
+    expect(bfoBucketResolver([quality, skill])(skill.id)).toBe('http://purl.obolibrary.org/obo/BFO_0000019');
+  });
 });

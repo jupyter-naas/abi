@@ -19,6 +19,8 @@ export interface ExplorerClass {
   label: string;
   count: number;
   parents: string[];
+  /** Its `owl:equivalentClass`es in the schema graph, stated either way round. */
+  equivalents?: string[];
 }
 /** `null` = the metric could not be computed (e.g. a store read error), never 0. */
 export interface ExplorerKpis {
@@ -103,6 +105,7 @@ export function classTerms(classes: ExplorerClass[]): DictionaryTerm[] {
     name: item.label,
     type: 'entity',
     parents: item.parents.map((id) => ({ id, name: names.get(id) || id })),
+    equivalents: (item.equivalents ?? []).map((id) => ({ id, name: names.get(id) || id })),
   }));
 }
 export interface ExplorerInstanceHit {

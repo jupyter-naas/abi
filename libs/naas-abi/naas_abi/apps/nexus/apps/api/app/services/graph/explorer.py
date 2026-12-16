@@ -161,14 +161,19 @@ def _enrich_catalog_classes(
         return
     class_values = " ".join(map(sparql_iri, (c["uri"] for c in ranked)))
     schema_scope = values([schema_uri])
+    # Up the hierarchy through superclasses and equivalent classes alike (either way
+    # round): `abi:Quality owl:equivalentClass bfo:BFO_0000019` is how many reach BFO.
+    step = "(rdfs:subClassOf|owl:equivalentClass|^owl:equivalentClass)"
     for row in _try_rows(
         store,
         f"""
-          SELECT DISTINCT ?child ?parent WHERE {{
+          SELECT DISTINCT ?child ?kind ?parent WHERE {{
             VALUES ?cls {{ {class_values} }} {schema_scope}
-            GRAPH ?g {{ ?cls rdfs:subClassOf* ?child .
-              ?child rdfs:subClassOf ?parent .
-              FILTER(isIRI(?child) && isIRI(?parent)) }}
+            GRAPH ?g {{ ?cls {step}* ?child .
+              {{ ?child rdfs:subClassOf ?parent . BIND("sub" AS ?kind) }}
+              UNION {{ ?child owl:equivalentClass ?parent . BIND("eq" AS ?kind) }}
+              UNION {{ ?parent owl:equivalentClass ?child . BIND("eq" AS ?kind) }}
+              FILTER(isIRI(?child) && isIRI(?parent) && ?child != ?parent) }}
           }}
         """,
     ):
@@ -178,8 +183,10 @@ def _enrich_catalog_classes(
                 uri,
                 {"uri": uri, "label": local_name(uri), "count": 0, "parents": []},
             )
-        if parent not in classes[child]["parents"]:
-            classes[child]["parents"].append(parent)
+        key = "equivalents" if str(row["kind"]) == "eq" else "parents"
+        linked = classes[child].setdefault(key, [])
+        if parent not in linked:
+            linked.append(parent)
     label_scope = values(sorted(set(graphs + [schema_uri])))
     uris = [c["uri"] for c in classes.values()]
     for offset in range(0, len(uris), _CATALOG_LABEL_BATCH):
