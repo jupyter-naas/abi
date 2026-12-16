@@ -600,6 +600,9 @@ export interface UniverseLink {
  * heaviest `budget` of them, and the aggregated relations between those classes (the
  * read model's class links; a class's links to itself are left out of the drawing).
  */
+/** How much a universe of `classes` grows its small spheres and its links. */
+export const universeScale = (classes: number) => Math.max(1, Math.cbrt(classes / 30));
+
 export function universeModel(
   classes: ExplorerClass[],
   links: ClassLink[] | null | undefined,
@@ -621,15 +624,18 @@ export function universeModel(
   }
   // Sizes relative to the largest class: a graph of millions draws like a graph of dozens.
   const heaviest = kept[0]?.count ?? 1;
+  // Many classes spread the drawing out: the small spheres and the links grow with it, so
+  // each still shows once the camera frames them all (x1 up to 30 classes, x2 at 240).
+  const scale = universeScale(kept.length);
   return {
     nodes: kept.map((item) => ({
       id: item.uri,
       label: labels.get(item.uri) || item.label || localName(item.uri),
       count: item.count,
       bucket: bucketOf(item.uri),
-      radius: Math.round((3 + Math.cbrt(item.count / heaviest) * 11) * 10) / 10,
+      radius: Math.round((3 * scale + Math.cbrt(item.count / heaviest) * 11) * 10) / 10,
     })),
-    links: [...pairs.values()].map((link) => ({ ...link, width: Math.round((0.15 + Math.log10(1 + link.count) * 0.35) * 100) / 100 })),
+    links: [...pairs.values()].map((link) => ({ ...link, width: Math.round((0.25 + Math.log10(1 + link.count) * 0.35) * scale * 100) / 100 })),
     leftOut: counted.length - kept.length,
   };
 }

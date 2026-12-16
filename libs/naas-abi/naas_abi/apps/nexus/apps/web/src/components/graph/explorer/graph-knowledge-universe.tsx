@@ -67,8 +67,15 @@ export default function GraphKnowledgeUniverse({
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(50, width / height, 1, 20000);
+    // A round drawing in a wide stage leaves its sides empty: spread it sideways to the
+    // stage's shape (twice at most), so the classes and their links take the room.
+    const before = universeFrame(model.nodes, positions);
+    const stretch = Math.min(2, Math.max(1, ((width / height) * before.up) / before.across));
+    const placed: Record<string, Point3> = Object.fromEntries(
+      Object.entries(positions).map(([id, p]) => [id, { ...p, x: before.centre.x + (p.x - before.centre.x) * stretch }]),
+    );
     // Frame the classes: the camera stands far enough for all of them to fit.
-    const { centre, reach, across, up: rise, depth } = universeFrame(model.nodes, positions);
+    const { centre, reach, across, up: rise, depth } = universeFrame(model.nodes, placed);
     const target = new THREE.Vector3(centre.x, centre.y, centre.z);
     // Far enough for the classes to fill the width or the height, whichever binds first.
     const half = Math.tan((camera.fov / 2) * (Math.PI / 180));
@@ -83,10 +90,6 @@ export default function GraphKnowledgeUniverse({
     controls.update();
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    scene.add(new THREE.AmbientLight(0xffffff, 0.75));
-    const light = new THREE.DirectionalLight(0xffffff, 0.9);
-    light.position.set(1, 1.5, 1);
-    scene.add(light);
 
     const sphere = new THREE.SphereGeometry(1, 24, 16);
     const meshes: THREE.Mesh[] = [];
@@ -95,8 +98,9 @@ export default function GraphKnowledgeUniverse({
     const rank = new Map(ordered.map((node, index) => [node.id, index]));
     const tags: Array<{ tag: HTMLSpanElement; label: CSS2DObject; rank: number; width: number }> = [];
     for (const node of model.nodes) {
-      const p: Point3 = positions[node.id];
-      const material = new THREE.MeshStandardMaterial({ color: node.bucket.color, roughness: 0.55, metalness: 0.05, emissive: node.bucket.color, emissiveIntensity: 0.12 });
+      const p: Point3 = placed[node.id];
+      // Flat colour: no light, no shade, each sphere its bucket's colour as the legend shows it.
+      const material = new THREE.MeshBasicMaterial({ color: node.bucket.color, transparent: true, opacity: 1 });
       const mesh = new THREE.Mesh(sphere, material);
       mesh.position.set(p.x, p.y, p.z);
       mesh.scale.setScalar(node.radius);
@@ -129,12 +133,12 @@ export default function GraphKnowledgeUniverse({
         tags[index].tag.style.visibility = shown ? 'visible' : 'hidden';
       });
     };
-    const linkMaterial = new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.45 });
+    const linkMaterial = new THREE.MeshBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.7 });
     const cylinder = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true);
     const up = new THREE.Vector3(0, 1, 0);
     for (const link of model.links) {
-      const a = positions[link.source];
-      const b = positions[link.target];
+      const a = placed[link.source];
+      const b = placed[link.target];
       const from = new THREE.Vector3(a.x, a.y, a.z);
       const to = new THREE.Vector3(b.x, b.y, b.z);
       const direction = to.clone().sub(from);
@@ -170,10 +174,10 @@ export default function GraphKnowledgeUniverse({
       if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4) return;
       const node = pick(event);
       setSelected(node);
+      // A selection fades the other classes.
       for (const mesh of meshes) {
-        const material = mesh.material as THREE.MeshStandardMaterial;
-        material.emissiveIntensity = node && mesh.userData.id === node.id ? 0.6 : node ? 0.04 : 0.12;
-        material.opacity = 1;
+        const material = mesh.material as THREE.MeshBasicMaterial;
+        material.opacity = !node || mesh.userData.id === node.id ? 1 : 0.3;
       }
     };
     renderer.domElement.addEventListener('pointermove', onMove);
