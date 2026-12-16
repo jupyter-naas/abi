@@ -38,7 +38,7 @@ const bucketName = (record: IndividualRecord) =>
   bfoBucketName(record.bucket);
 
 const PROPERTIES: PropertyDef<IndividualRecord, IndividualKey>[] = [
-  { key: 'name', label: 'Individual', type: 'title', values: (r) => [r.label] },
+  { key: 'name', label: 'Instance', type: 'title', values: (r) => [r.label] },
   { key: 'class', label: 'Class', type: 'select', values: (r) => (r.classLabel ? [r.classLabel] : []) },
   { key: 'bucket', label: 'BFO 7 buckets', type: 'select', values: (r) => [bucketName(r)] },
   { key: 'iri', label: 'IRI', type: 'text', values: (r) => [r.uri] },
@@ -123,7 +123,7 @@ function IndividualTile({ record, index, visible, onOpen }: { record: Individual
           ) : null;
         })}
       <span className="ontology-dashboard-tile-meta">
-        {record.classLabel || 'Individual'}
+        {record.classLabel || 'Instance'}
         <ArrowUpRight size={12} />
       </span>
     </button>
@@ -163,7 +163,7 @@ export function useGraphIndividuals(target: KnowledgeGraphTarget, graphUri: stri
       if (!controller.signal.aborted) setState({ key, items, truncated: more, error: null, loading: false });
     })().catch((error: unknown) => {
       if (!controller.signal.aborted)
-        setState({ key, items: [], truncated: false, error: error instanceof Error ? error.message : 'Could not load the individuals.', loading: false });
+        setState({ key, items: [], truncated: false, error: error instanceof Error ? error.message : 'Could not load the instances.', loading: false });
     });
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the target, the graph and the attempt
@@ -181,7 +181,7 @@ export function GraphIndividualsDatabase({
   searchedServer = false,
   onSearch,
   onRetry,
-  exportName = 'individuals',
+  exportName = 'instances',
   onOpen,
   leadingTabs,
   viewType,
@@ -244,7 +244,7 @@ export function GraphIndividualsDatabase({
       shown.flatMap((group) => group.records).map((record) => columns.map((property) => property.values(record).join(', '))),
       format,
       `${exportName}_${new Date().toISOString().slice(0, 10)}`,
-      'Individuals',
+      'Instances',
     );
   };
 
@@ -263,7 +263,7 @@ export function GraphIndividualsDatabase({
         }}
         actions={view.type === 'table' ? <UsersExportMenu onExport={exportRows} disabled={total === 0} iconOnly /> : undefined}
         count={total}
-        countLabel={(n) => `${n.toLocaleString()} ${n === 1 ? 'individual' : 'individuals'}`}
+        countLabel={(n) => `${n.toLocaleString()} ${n === 1 ? 'instance' : 'instances'}`}
         defaultFilterProperty="class"
         groupedTypes={[]}
         iconOnly
@@ -274,8 +274,8 @@ export function GraphIndividualsDatabase({
       {truncated ? (
         <p className="text-xs text-muted-foreground" role="status">
           {searchedServer
-            ? `The individuals of the whole graph whose name or IRI holds the search${records.length >= INDIVIDUALS_LIMIT ? ` (the first ${INDIVIDUALS_LIMIT.toLocaleString()})` : ''}.`
-            : `The first ${INDIVIDUALS_LIMIT.toLocaleString()} individuals of this graph: the search reads all of them.`}
+            ? `The instances of the whole graph whose name or IRI holds the search${records.length >= INDIVIDUALS_LIMIT ? ` (the first ${INDIVIDUALS_LIMIT.toLocaleString()})` : ''}.`
+            : `The first ${INDIVIDUALS_LIMIT.toLocaleString()} instances of this graph: the search reads all of them.`}
         </p>
       ) : null}
       {error ? (
@@ -286,15 +286,15 @@ export function GraphIndividualsDatabase({
           </button>
         </Notice>
       ) : (loading && records.length === 0) || !(api.hydrated || !workspaceId) ? (
-        <Loading label="Loading individuals…" />
+        <Loading label="Loading instances…" />
       ) : total === 0 ? (
-        <p className="ontology-dashboard-empty">{records.length ? 'No individual matches this view. Change the search or the filters.' : 'This graph holds no individuals.'}</p>
+        <p className="ontology-dashboard-empty">{records.length ? 'No instance matches this view. Change the search or the filters.' : 'This graph holds no instances.'}</p>
       ) : (
         <>
           {view.type === 'gallery' ? (
             visibleGroups.map((group) => {
               const grid = (
-                <div className="ontology-dashboard-grid" aria-label={group.key === '__all__' ? 'Individuals' : group.label}>
+                <div className="ontology-dashboard-grid" aria-label={group.key === '__all__' ? 'Instances' : group.label}>
                   {group.records.map((record) => (
                     <IndividualTile key={record.key} record={record} index={index++} visible={view.visible} onOpen={() => open(record)} />
                   ))}
@@ -331,7 +331,7 @@ export function GraphIndividualsDatabase({
           )}
           {total > limit ? (
             <button type="button" className="ontology-dashboard-more" onClick={() => setLimit(limit + SHOWN)}>
-              Show more individuals ({limit} of {total})
+              Show more instances ({limit} of {total})
             </button>
           ) : null}
         </>

@@ -91,7 +91,7 @@ const PROPERTIES: PropertyDef<GraphRecord, GraphKey>[] = [
   },
   {
     key: 'instances',
-    label: 'Individuals',
+    label: 'Instances',
     type: 'text',
     values: (r) => (r.instances === null ? [] : [r.instances.toLocaleString()]),
     sortValue: (r) => numberKey(r.instances),

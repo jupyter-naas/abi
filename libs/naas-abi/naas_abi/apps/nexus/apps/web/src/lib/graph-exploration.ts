@@ -16,32 +16,34 @@ export const EXPLORATION_MODES: Array<{ id: ExplorationMode; label: string; desc
     id: 'explore',
     label: 'Explore',
     description:
-      'Build a subgraph of real individuals step by step, from a class, an individual or a page of the graph: open an individual to add its neighbours, keep or hide categories and relation types in the filters.',
+      'Build a subgraph of real instances step by step, from a class, an instance or a page of the graph: open an instance to add its neighbours, keep or hide categories and relation types in the filters.',
   },
   {
     id: 'clusters',
     label: 'Clusters',
     description:
-      'See the structure of the graph without its individuals: its classes grouped by BFO category (or one cluster per class), sized by their individuals and linked by the relations counted between them.',
+      'See the structure of the graph without its instances: its classes grouped by BFO category (or one cluster per class), sized by their instances and linked by the relations counted between them.',
   },
   {
     id: 'paths',
     label: 'Paths',
     planned: 'Jan 2027',
-    description: 'Find how two individuals are connected: the chains of relations that lead from one to the other.',
+    description: 'Find how two instances are connected: the chains of relations that lead from one to the other.',
   },
   {
     id: 'timeline',
     label: 'Timeline',
     planned: 'Jan 2027',
-    description: 'Place the individuals of the graph in time, from the dates they carry.',
+    description: 'Place the instances of the graph in time, from the dates they carry.',
   },
 ];
+/** The modes a graph offers today: the planned ones (Paths, Timeline) stay hidden until they land. */
+export const SHOWN_EXPLORATION_MODES = EXPLORATION_MODES.filter((mode) => !mode.planned);
 export type ExploreLayout = 'zones' | 'force' | 'radial';
 export const EXPLORE_LAYOUTS: Array<{ id: ExploreLayout; label: string; title: string }> = [
-  { id: 'force', label: 'Force', title: 'Positions follow the links: linked individuals pull together' },
-  { id: 'radial', label: 'Radial', title: 'Rings of hops around the focused individual' },
-  { id: 'zones', label: 'BFO zones', title: 'Each individual in the zone of its BFO category' },
+  { id: 'force', label: 'Force', title: 'Positions follow the links: linked instances pull together' },
+  { id: 'radial', label: 'Radial', title: 'Rings of hops around the focused instance' },
+  { id: 'zones', label: 'BFO zones', title: 'Each instance in the zone of its BFO category' },
 ];
 
 /** Budgets (#2025): what one step loads, what the canvas holds. */
@@ -196,7 +198,7 @@ export function addToExploration(
     nodes,
     edges,
     hidden,
-    notice: left ? `${left.toLocaleString()} more individuals were left out: the canvas holds ${budget.toLocaleString()}. Hide or reset to explore further.` : null,
+    notice: left ? `${left.toLocaleString()} more instances were left out: the canvas holds ${budget.toLocaleString()}. Hide or reset to explore further.` : null,
   };
 }
 

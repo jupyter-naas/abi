@@ -106,13 +106,13 @@ function IndividualNetworkBlock({
           <div className="flex min-w-0 items-center gap-2">
             <h2>Network</h2>
             <span className={badge}>
-              {graph.nodes.length.toLocaleString()} {graph.nodes.length === 1 ? 'individual' : 'individuals'}
+              {graph.nodes.length.toLocaleString()} {graph.nodes.length === 1 ? 'instance' : 'instances'}
             </span>
             <span className={badge}>
               {graph.edges.length.toLocaleString()} {graph.edges.length === 1 ? 'relationship' : 'relationships'}
             </span>
           </div>
-          <p className="mt-0.5 text-sm text-muted-foreground">This individual and the individuals its relationships connect it to, placed in the BFO 7 buckets.</p>
+          <p className="mt-0.5 text-sm text-muted-foreground">This instance and the instances its relationships connect it to, placed in the BFO 7 buckets.</p>
         </div>
         {graph.edges.length > 0 && (
           <button type="button" className="ontology-quick-filter" aria-pressed={zones} onClick={() => setZones((on) => !on)}>
@@ -238,11 +238,11 @@ export function GraphIndividualPage({
   const relations = data?.relations ?? [];
 
   let body: ReactNode;
-  if (detail.loading) body = <Loading label="Loading individual…" />;
+  if (detail.loading) body = <Loading label="Loading instance…" />;
   else if (detail.error || !data)
     body = (
       <Notice tone="error">
-        {detail.error || 'This individual could not be read.'}{' '}
+        {detail.error || 'This instance could not be read.'}{' '}
         <button type="button" className="underline" onClick={detail.retry}>
           Retry
         </button>
@@ -252,11 +252,11 @@ export function GraphIndividualPage({
     body = (
       <article className="min-w-0 flex-1" aria-label={title}>
         <div className="access-policy-page access-instance-page ontology-term-page" data-individual-page={uri}>
-          <section className="access-policy-editor access-policy-editor-sections" aria-label={`Individual ${title}`}>
+          <section className="access-policy-editor access-policy-editor-sections" aria-label={`Instance ${title}`}>
             <InstanceHeader
               name={title}
               id={uri}
-              badge={<span className="platform-users-badge access-policy-badge">Individual</span>}
+              badge={<span className="platform-users-badge access-policy-badge">Instance</span>}
               avatar={
                 <div className="account-profile-avatar-wrapper ontology-term-avatar">
                   <OntologyTopicIcon subject={{ id: classUri, name: classLabel || title, type: 'entity' }} />
@@ -313,7 +313,7 @@ export function GraphIndividualPage({
               bucketOf={bucketOf}
               onOpenIndividual={onOpenIndividual}
             />
-            <Card flush title="Relationships" description={`${relations.length} ${relations.length === 1 ? 'link' : 'links'} to other individuals of this graph.`}>
+            <Card flush title="Relationships" description={`${relations.length} ${relations.length === 1 ? 'link' : 'links'} to other instances of this graph.`}>
               {relations.length ? (
                 <div className="overflow-x-auto">
                   <table className="access-policy-table ontology-term-table">
@@ -321,7 +321,7 @@ export function GraphIndividualPage({
                       <tr>
                         <th>Direction</th>
                         <th>Property</th>
-                        <th>Individual</th>
+                        <th>Instance</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -346,7 +346,7 @@ export function GraphIndividualPage({
                   </table>
                 </div>
               ) : (
-                <p className="access-policy-muted p-4">No relationships recorded for this individual.</p>
+                <p className="access-policy-muted p-4">No relationships recorded for this instance.</p>
               )}
             </Card>
           </section>

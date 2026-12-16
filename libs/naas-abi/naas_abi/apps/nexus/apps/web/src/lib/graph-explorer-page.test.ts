@@ -55,7 +55,7 @@ describe('individual page', () => {
     const query = individualPageQuery(`graph=${G}&view=individuals`, 'urn:a', { from: 'individuals' });
     expect(individualPage(query)).toEqual({ uri: 'urn:a', graph: G });
     const back = individualReturn(query);
-    expect(back.label).toBe('Individuals');
+    expect(back.label).toBe('Instances');
     expect(new URLSearchParams(back.query).get('view')).toBe('individuals');
     expect(new URLSearchParams(back.query).has('selected')).toBe(false);
   });
@@ -64,7 +64,7 @@ describe('individual page', () => {
     const first = individualPageQuery(`graph=${G}&view=individuals&mode=clusters`, 'urn:a', { from: 'individuals' });
     const second = individualPageQuery(first, 'urn:b');
     expect(individualPage(second)?.uri).toBe('urn:b');
-    expect(individualReturn(second).label).toBe('Individuals');
+    expect(individualReturn(second).label).toBe('Instances');
     // Back where it was opened from: the same view of the Individuals tab.
     expect(individualsView(individualReturn(second).query)).toBe('clusters');
   });

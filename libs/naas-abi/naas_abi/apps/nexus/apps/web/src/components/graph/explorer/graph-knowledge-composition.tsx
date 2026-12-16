@@ -185,7 +185,7 @@ export function GraphKnowledgeComposition({
             open={onOpenClusters}
             openLabel="Open Clusters"
             total={individuals}
-            noun="individuals"
+            noun="instances"
             bars={buckets.map(({ bucket, count }) => ({
               key: bucket.type,
               name: bfoBucketName(bucket),
@@ -199,7 +199,7 @@ export function GraphKnowledgeComposition({
                       key: bucket.type,
                       name: bfoBucketName(bucket),
                       count,
-                      noun: 'individuals',
+                      noun: 'instances',
                       color: bucket.color,
                       border: bucket.border,
                       classUris: overview.classes
@@ -210,7 +210,7 @@ export function GraphKnowledgeComposition({
                       onOpenGraph: () => onOpenBucket(bucket.type),
                     })
                 : undefined,
-              action: 'Show its individuals',
+              action: 'Show its instances',
             }))}
             empty={<p className="graph-browser-muted">Counting…</p>}
           />
@@ -220,9 +220,9 @@ export function GraphKnowledgeComposition({
             id="graph-composition-classes"
             title="Classes"
             open={onOpenIndividuals}
-            openLabel="Open Individuals"
+            openLabel="Open Instances"
             total={individuals}
-            noun="individuals"
+            noun="instances"
             bars={classes.map((item) => {
               const bucket = bucketOf(item.uri);
               return {
@@ -237,14 +237,14 @@ export function GraphKnowledgeComposition({
                     key: item.uri,
                     name: labels.get(item.uri) || item.label,
                     count: item.count,
-                    noun: 'individuals',
+                    noun: 'instances',
                     color: bucket.color,
                     border: bucket.border,
                     classUris: [item.uri],
                     openLabel: 'Explore in the graph',
                     onOpenGraph: () => onOpenClass(item.uri),
                   }),
-                action: 'Show its individuals',
+                action: 'Show its instances',
               };
             })}
             empty={<p className="graph-browser-muted">Counting…</p>}
@@ -278,10 +278,10 @@ export function GraphKnowledgeComposition({
                   openLabel: 'Open in Graphs',
                   onOpenGraph: onOpenNetwork,
                 }),
-              action: 'Show the individuals it links from',
+              action: 'Show the instances it links from',
             }))}
             empty={
-              <p className="graph-browser-muted">{relations === null ? 'Computed with this graph’s next count refresh.' : 'No relation between individuals.'}</p>
+              <p className="graph-browser-muted">{relations === null ? 'Computed with this graph’s next count refresh.' : 'No relation between instances.'}</p>
             }
           />
         ) : null}

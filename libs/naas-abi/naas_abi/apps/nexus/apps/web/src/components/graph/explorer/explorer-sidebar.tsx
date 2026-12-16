@@ -33,9 +33,9 @@ import './graph-explorer.css';
 
 /** "N individuals", or "n of N individuals" when graphs or classes are picked. */
 export function individualsCount(total: number | null | undefined, selected: number | null | undefined): string {
-  if (total == null) return 'Counting individuals…';
-  if (selected == null) return `${total.toLocaleString()} individuals`;
-  return `${selected.toLocaleString()} of ${total.toLocaleString()} individuals`;
+  if (total == null) return 'Counting instances…';
+  if (selected == null) return `${total.toLocaleString()} instances`;
+  return `${selected.toLocaleString()} of ${total.toLocaleString()} instances`;
 }
 
 export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
@@ -586,7 +586,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
             <ul>{tree.map((node) => renderNode(node, ''))}</ul>
           ) : !listing.unindexed ? (
             <>
-              <ul aria-label="Individuals A-Z">
+              <ul aria-label="Instances A-Z">
                 {listing.items.map((hit) => (
                   <li key={`${hit.graph_uri}:${hit.uri}`} data-ontology-tree-row>
                     <div className="graph-explorer-tree-row graph-explorer-flat-row">
@@ -608,13 +608,13 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
               {listing.error ? (
                 <p className="graph-explorer-message" role="alert">{listing.error}</p>
               ) : listing.loading ? (
-                <p className="graph-explorer-message" role="status">Loading individuals…</p>
+                <p className="graph-explorer-message" role="status">Loading instances…</p>
               ) : listing.more ? (
                 <button type="button" className="graph-explorer-more" onClick={listing.loadMore}>
-                  Show more individuals
+                  Show more instances
                 </button>
               ) : !listing.items.length ? (
-                <p className="graph-explorer-message">No individuals in the selected graphs.</p>
+                <p className="graph-explorer-message">No instances in the selected graphs.</p>
               ) : null}
             </>
           ) : (

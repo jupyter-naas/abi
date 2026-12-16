@@ -82,7 +82,7 @@ export function useIndividualsListing(workspaceId: string, graphs: string[], cla
     types.forEach((uri) => params.append('class_uri', uri));
     void authFetch(`${getApiUrl()}${GRAPH_SEARCH_PATH}?${params}`, { signal: controller.signal })
       .then(async (response) => {
-        if (!response.ok) throw new Error('The individuals could not load.');
+        if (!response.ok) throw new Error('The instances could not load.');
         const data = (await response.json()) as { results: GraphSearchHit[]; source?: string };
         if (controller.signal.aborted) return;
         setState((current) => ({
@@ -96,7 +96,7 @@ export function useIndividualsListing(workspaceId: string, graphs: string[], cla
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted)
-          setState((current) => ({ ...current, key, loading: false, error: error instanceof Error ? error.message : 'The individuals could not load.' }));
+          setState((current) => ({ ...current, key, loading: false, error: error instanceof Error ? error.message : 'The instances could not load.' }));
       });
     return () => controller.abort();
   }, [key, count, enabled, workspaceId]);

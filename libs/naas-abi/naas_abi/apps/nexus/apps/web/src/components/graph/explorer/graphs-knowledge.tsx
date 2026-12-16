@@ -29,7 +29,7 @@ export function graphsKnowledgeBadges(records: GraphRecord[]) {
     records.reduce<number | null>((sum, record) => (pick(record) == null ? sum : (sum ?? 0) + (pick(record) ?? 0)), null);
   return [
     { key: 'triples', value: total((r) => r.triples), unit: 'triples', title: "The graphs' stored triples, added up." },
-    { key: 'instances', value: total((r) => r.instances), unit: 'individuals', title: "Each graph's individuals, added up: one in two graphs counts twice." },
+    { key: 'instances', value: total((r) => r.instances), unit: 'instances', title: "Each graph's instances, added up: one in two graphs counts twice." },
   ].filter((badge): badge is { key: string; value: number; unit: string; title: string } => badge.value != null);
 }
 

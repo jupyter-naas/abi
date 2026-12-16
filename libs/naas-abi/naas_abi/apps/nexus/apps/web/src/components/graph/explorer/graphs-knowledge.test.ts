@@ -23,7 +23,7 @@ describe('the Knowledge tab of several graphs', () => {
     const badges = graphsKnowledgeBadges([record('a', 10, 2), record('b', 5, 3), record('c', null, null)]);
     expect(badges.map((b) => [b.unit, b.value])).toEqual([
       ['triples', 15],
-      ['individuals', 5],
+      ['instances', 5],
     ]);
     expect(graphsKnowledgeBadges([record('c', null, null)])).toEqual([]);
   });

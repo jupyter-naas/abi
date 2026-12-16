@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { BfoBucketDef } from '@/lib/bfo-buckets';
 import { explorerQuery, type ExplorerOverview, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
-import { EXPLORATION_MODES, loadExploration, saveExploration, type ExplorationMode, type ExplorationState } from '@/lib/graph-exploration';
+import { SHOWN_EXPLORATION_MODES, loadExploration, saveExploration, type ExplorationMode, type ExplorationState } from '@/lib/graph-exploration';
 import { GraphClustersMode, GraphModePending } from './graph-clusters-mode';
 import { GraphExploreMode, exploreSeed } from './graph-explore-mode';
 import { NetworkBar, type BarTab, type NetworkBarSlots } from './graph-network-bar';
@@ -19,7 +19,7 @@ const PLANNED = 'January 2027';
 
 export function networkMode(query: string): ExplorationMode {
   const mode = new URLSearchParams(query).get('mode');
-  return EXPLORATION_MODES.some((item) => item.id === mode) ? (mode as ExplorationMode) : 'explore';
+  return SHOWN_EXPLORATION_MODES.some((item) => item.id === mode) ? (mode as ExplorationMode) : 'explore';
 }
 
 export function GraphNetworkWorkspace({
@@ -100,13 +100,13 @@ export function GraphNetworkWorkspace({
         issue={2027}
         planned={PLANNED}
         shows={[
-          'The chains of asserted relations between a source and a target individual, as a graph and as a list',
-          'Their intermediate individuals, predicates, hops and the graph each triple comes from',
+          'The chains of asserted relations between a source and a target instance, as a graph and as a list',
+          'Their intermediate instances, predicates, hops and the graph each triple comes from',
           'Depth (3 by default), direction, predicates allowed or excluded, generic hubs left out',
         ]}
         needs={[
           'A bounded path search on the server (depth, neighbour cap per step, timeout, at most 10 paths), limited to the graphs you may read',
-          'Today the server reads one individual\'s neighbours at a time (Explore): a path search built on it in the browser would be unbounded',
+          'Today the server reads one instance\'s neighbours at a time (Explore): a path search built on it in the browser would be unbounded',
         ]}
       />
     );

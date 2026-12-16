@@ -272,14 +272,14 @@ export default function GraphKnowledgeUniverse({
         {hover ? (
           <div className="graph-universe-tooltip" style={{ left: hover.x + 12, top: hover.y + 12 }}>
             <strong>{hover.node.label}</strong>
-            <span>{`${hover.node.count.toLocaleString()} individuals · ${bfoBucketName(hover.node.bucket)}`}</span>
+            <span>{`${hover.node.count.toLocaleString()} instances · ${bfoBucketName(hover.node.bucket)}`}</span>
           </div>
         ) : null}
         {selected ? (
           <div className="graph-universe-selection">
             <strong>{selected.label}</strong>
             <span>
-              {selected.count.toLocaleString()} individuals · {bfoBucketName(selected.bucket)}
+              {selected.count.toLocaleString()} instances · {bfoBucketName(selected.bucket)}
             </span>
             <button type="button" className="ontology-quick-filter" onClick={() => onOpenClass(selected.id)}>
               Explore in Graphs
@@ -289,7 +289,7 @@ export default function GraphKnowledgeUniverse({
       </div>
       <ul className="graph-workspace-legend graph-universe-legend" aria-label="How to read it">
         <li className="graph-workspace-legend-note">
-          Size: individuals of the class. Thickness: relations between classes. Positions: a force layout over the links, not a measure of
+          Size: instances of the class. Thickness: relations between classes. Positions: a force layout over the links, not a measure of
           meaning.
           {overview.class_links == null ? ' The links appear with the next count refresh of this graph.' : ''}
         </li>
@@ -333,7 +333,7 @@ function UniverseFlat({
       ))}
       {nodes.map((node) => (
         <circle key={node.id} cx={positions[node.id].x} cy={positions[node.id].y} r={node.radius} fill={node.bucket.color} onClick={() => onSelect(node)}>
-          <title>{`${node.label}: ${node.count.toLocaleString()} individuals`}</title>
+          <title>{`${node.label}: ${node.count.toLocaleString()} instances`}</title>
         </circle>
       ))}
     </svg>

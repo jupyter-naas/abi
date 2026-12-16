@@ -91,7 +91,7 @@ export function GraphCompositionDetail({
       })
       .catch((reason: unknown) => {
         if (controller.signal.aborted) return;
-        setError(reason instanceof Error ? reason.message : 'Could not read the individuals.');
+        setError(reason instanceof Error ? reason.message : 'Could not read the instances.');
         setLoading(false);
       });
     return () => controller.abort();
@@ -122,7 +122,7 @@ export function GraphCompositionDetail({
           {detail.name}
         </span>
       }
-      description={`${detail.count.toLocaleString()} ${detail.noun}${items.length ? ` · ${shown}${hasMore ? '+' : ''} ${items.length === 1 && !hasMore ? 'individual' : 'individuals'} listed` : ''}`}
+      description={`${detail.count.toLocaleString()} ${detail.noun}${items.length ? ` · ${shown}${hasMore ? '+' : ''} ${items.length === 1 && !hasMore ? 'instance' : 'instances'} listed` : ''}`}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
@@ -158,8 +158,8 @@ export function GraphCompositionDetail({
           type="search"
           data-autofocus=""
           value={typed}
-          placeholder="Search the individuals…"
-          aria-label={`Search the individuals of ${detail.name}`}
+          placeholder="Search the instances…"
+          aria-label={`Search the instances of ${detail.name}`}
           onChange={(event) => setTyped(event.target.value)}
         />
       </label>
@@ -168,9 +168,9 @@ export function GraphCompositionDetail({
           {error}
         </p>
       ) : !items.length && !loading ? (
-        <p className="text-muted-foreground">{search ? `No individual matches “${search}”.` : 'No individual to list.'}</p>
+        <p className="text-muted-foreground">{search ? `No instance matches “${search}”.` : 'No instance to list.'}</p>
       ) : (
-        <ul className="ontology-bfo-bucket-detail-list graph-composition-detail-list" aria-label={`Individuals of ${detail.name}`}>
+        <ul className="ontology-bfo-bucket-detail-list graph-composition-detail-list" aria-label={`Instances of ${detail.name}`}>
           {items.map((item) => {
             const text = (
               <span className="ontology-bfo-bucket-detail-text">
@@ -222,7 +222,7 @@ export function GraphCompositionDetail({
       )}
       {loading ? (
         <p className="graph-browser-muted inline-flex items-center gap-2">
-          <Loader2 size={14} className="animate-spin" aria-hidden="true" /> Reading the individuals…
+          <Loader2 size={14} className="animate-spin" aria-hidden="true" /> Reading the instances…
         </p>
       ) : hasMore && !error ? (
         <Button variant="ghost" size="sm" className="mt-2" onClick={() => setOffset(items.length)}>

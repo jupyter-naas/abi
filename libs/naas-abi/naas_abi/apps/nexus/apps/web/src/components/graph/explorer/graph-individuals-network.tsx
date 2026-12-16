@@ -105,7 +105,7 @@ export function GraphIndividualsNetwork({
   const selected = network.nodes.find((node) => node.id === selectedId) ?? null;
   const shown = kept ? kept.size : records.length;
   const countLabel = (n: number) =>
-    `${n.toLocaleString()} ${n === 1 ? 'individual' : 'individuals'}${
+    `${n.toLocaleString()} ${n === 1 ? 'instance' : 'instances'}${
       relations ? ` · ${network.edges.length.toLocaleString()} ${network.edges.length === 1 ? 'relation' : 'relations'}` : ''
     }${request.data?.has_more ? ` · the first ${records.length} of the graph` : ''}${
       relations && request.data?.relations_truncated ? ' · some relations left out' : ''
@@ -125,7 +125,7 @@ export function GraphIndividualsNetwork({
   else if (!network.nodes.length)
     canvas = (
       <p className="ontology-dashboard-empty">
-        {records.length ? 'No individual matches the search.' : 'This graph holds no individuals to draw.'}
+        {records.length ? 'No instance matches the search.' : 'This graph holds no instances to draw.'}
       </p>
     );
   else
@@ -174,7 +174,7 @@ export function GraphIndividualsNetwork({
         <div className="ontology-dashboard-network-stage">
           <div className="ontology-dashboard-network-canvas">{canvas}</div>
           {selected && workspaceId ? (
-            <aside className="graph-instance-panel graph-network-inspector" aria-label="Individual">
+            <aside className="graph-instance-panel graph-network-inspector" aria-label="Instance">
               <InstanceInspector
                 key={selected.id}
                 instance={{

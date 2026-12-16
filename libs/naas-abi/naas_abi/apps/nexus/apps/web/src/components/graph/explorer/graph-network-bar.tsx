@@ -8,7 +8,7 @@
 import type { ReactNode } from 'react';
 import { CalendarClock, Compass, Network, Route, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { EXPLORATION_MODES, type ExplorationMode } from '@/lib/graph-exploration';
+import { SHOWN_EXPLORATION_MODES, type ExplorationMode } from '@/lib/graph-exploration';
 
 export const MODE_ICONS: Record<ExplorationMode, LucideIcon> = { explore: Compass, clusters: Network, paths: Route, timeline: CalendarClock };
 
@@ -36,7 +36,7 @@ export function NetworkBar({
     <div className="graph-network-bar flex flex-nowrap items-center gap-2 border-b border-border/50 px-0">
       <div className="flex min-w-0 flex-1 items-center">
         <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto" role="tablist" aria-label="Network modes">
-          {EXPLORATION_MODES.map((item, index) => {
+          {SHOWN_EXPLORATION_MODES.map((item, index) => {
             const Icon = MODE_ICONS[item.id];
             const active = item.id === mode;
             return (

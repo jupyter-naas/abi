@@ -179,7 +179,7 @@ export function GraphClustersMode({
     readGraph<InstancePage>(request.endpoint, JSON.stringify(request.body), controller.signal)
       .then((page) => setInstancePage({ page, error: null }))
       .catch((reason: unknown) => {
-        if (!controller.signal.aborted) setInstancePage({ page: null, error: reason instanceof Error ? reason.message : 'Could not load the individuals.' });
+        if (!controller.signal.aborted) setInstancePage({ page: null, error: reason instanceof Error ? reason.message : 'Could not load the instances.' });
       });
     return () => controller.abort();
   }, [showInstances, instancePage.page, target, graphUri]);
@@ -221,13 +221,13 @@ export function GraphClustersMode({
   const slots: NetworkBarSlots = {
     count: showInstances
       ? instanceModel
-        ? `${instanceModel.nodes.length} individuals · ${instanceModel.relations.length} relations`
+        ? `${instanceModel.nodes.length} instances · ${instanceModel.relations.length} relations`
         : ''
       : `${model.clusters.length} ${model.clusters.length === 1 ? 'cluster' : 'clusters'} · ${shownLinks.length} ${shownLinks.length === 1 ? 'link' : 'links'}`,
     search: (
       <div className="relative">
         <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
-        <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search" aria-label={showInstances ? 'Search the individuals' : 'Search the clusters'} className={NETWORK_SEARCH_INPUT} />
+        <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search" aria-label={showInstances ? 'Search the instances' : 'Search the clusters'} className={NETWORK_SEARCH_INPUT} />
       </div>
     ),
     tools: (
@@ -303,16 +303,16 @@ export function GraphClustersMode({
       </section>
       {showInstances ? (
         <section className="graph-workspace-section">
-          <h4>Individuals</h4>
+          <h4>Instances</h4>
           <p className="graph-workspace-hint">
-            The graph&apos;s first {EXPLORE_BUDGET.seed} individuals with their neighbours and relations (200 at most), coloured by BFO category. Select one to see its links; open it in
+            The graph&apos;s first {EXPLORE_BUDGET.seed} instances with their neighbours and relations (200 at most), coloured by BFO category. Select one to see its links; open it in
             Explore to follow them further.
           </p>
         </section>
       ) : (
       <section className="graph-workspace-section">
         <h4>Relations between groups</h4>
-        <p className="graph-workspace-hint">A line joins two groups when their individuals are related; its number is how many relations. At 1 every line shows; raise it to hide the lines with fewer relations.</p>
+        <p className="graph-workspace-hint">A line joins two groups when their instances are related; its number is how many relations. At 1 every line shows; raise it to hide the lines with fewer relations.</p>
         <label className="graph-workspace-weight" title="Hide the lines between groups with fewer relations than this">
           At least
           <input type="range" min={1} max={Math.max(1, maxLink)} value={Math.min(minWeight, Math.max(1, maxLink))} onChange={(event) => setMinWeight(Number(event.target.value))} />
@@ -335,7 +335,7 @@ export function GraphClustersMode({
           {filters}
           <section className="graph-workspace-centre" aria-label="Instances">
             {instancePage.page?.relations_truncated ? (
-              <p className="graph-workspace-notice" role="status">Some relations were left out (200 at most): open an individual in Explore to page through its own.</p>
+              <p className="graph-workspace-notice" role="status">Some relations were left out (200 at most): open an instance in Explore to page through its own.</p>
             ) : null}
             <div className="graph-workspace-canvas">
               {instanceModel ? (
@@ -354,18 +354,18 @@ export function GraphClustersMode({
                   fitKey={`instances:${instanceModel.nodes.length}`}
                   onSelect={setSelected}
                   onOpen={onExploreIndividual}
-                  ariaLabel="Individuals canvas"
+                  ariaLabel="Instances canvas"
                 />
               ) : instancePage.error ? (
                 <p className="ontology-dashboard-empty" role="alert">{instancePage.error}</p>
               ) : (
-                <p className="ontology-dashboard-empty" role="status">Loading the individuals…</p>
+                <p className="ontology-dashboard-empty" role="status">Loading the instances…</p>
               )}
             </div>
-            <p className="graph-workspace-legend-note">Double click an individual to explore it.</p>
+            <p className="graph-workspace-legend-note">Double click an instance to explore it.</p>
           </section>
           {instance ? (
-            <aside className="graph-workspace-panel graph-workspace-right" aria-label="Selected individual">
+            <aside className="graph-workspace-panel graph-workspace-right" aria-label="Selected instance">
               <div className="graph-workspace-panel-head">
                 <strong className="truncate" title={instance.label}>{instance.label}</strong>
                 {onOpenIndividual ? (
@@ -427,7 +427,7 @@ export function GraphClustersMode({
             nodes={model.clusters.map((item) => ({
               id: item.id,
               label: item.label,
-              detail: `${item.count.toLocaleString()} individuals`,
+              detail: `${item.count.toLocaleString()} instances`,
               color: item.color,
               border: item.border,
               size: Math.round(56 + Math.sqrt(item.count / heaviest) * 120),
@@ -456,7 +456,7 @@ export function GraphClustersMode({
         </div>
         <p className="graph-workspace-legend-note">
           Positions come from a force layout over the links between clusters: closeness says they are linked, not that they mean the same. Double click a category to
-          open its classes, a class to explore its individuals.
+          open its classes, a class to explore its instances.
         </p>
       </section>
       {cluster ? (
@@ -466,7 +466,7 @@ export function GraphClustersMode({
           </div>
           <dl className="graph-cluster-figures">
             <div>
-              <dt>Individuals</dt>
+              <dt>Instances</dt>
               <dd>{cluster.count.toLocaleString()}</dd>
             </div>
             <div>

@@ -59,7 +59,7 @@ import '../instance-browser.css';
 import './graph-explorer.css';
 
 const DESCRIPTION: Record<KnowledgeGraphTarget['scope'], string> = {
-  workspace: 'The named graphs this workspace reads: open one to explore its individuals',
+  workspace: 'The named graphs this workspace reads: open one to explore its instances',
   platform: 'Every named graph of the triple store, by role',
 };
 
@@ -160,7 +160,7 @@ export function KnowledgeGraphList({
         },
         {
           id: 'instances',
-          label: 'Individuals',
+          label: 'Instances',
           icon: Rows3,
           at: 'last',
           active: tab === 'instances',
@@ -263,19 +263,19 @@ export function KnowledgeGraphList({
             hint={<span title="How many named graphs this view lists, after the sidebar filters.">Named graphs in this view</span>}
           />
           <KpiCard
-            label="Triples"
-            value={formatCount(kpis.triples)}
-            hint={<span title="Triples stored in the listed graphs, added together.">Statements stored in them</span>}
+            label="Classes"
+            value={formatCount(kpis.classes)}
+            hint={<span title="Distinct classes used as rdf:type, excluding owl:NamedIndividual. A class shared by several graphs counts once.">Types other than NamedIndividual</span>}
           />
           <KpiCard
-            label="Individuals"
+            label="Instances"
             value={formatCount(kpis.instances)}
             hint={<span title="Resources typed owl:NamedIndividual. The same resource in several graphs counts once.">owl:NamedIndividual, once each</span>}
           />
           <KpiCard
-            label="Classes"
-            value={formatCount(kpis.classes)}
-            hint={<span title="Distinct classes used as rdf:type, excluding owl:NamedIndividual. A class shared by several graphs counts once.">Types other than NamedIndividual</span>}
+            label="Triples"
+            value={formatCount(kpis.triples)}
+            hint={<span title="Triples stored in the listed graphs, added together.">Statements stored in them</span>}
           />
         </div>
       ) : null}
@@ -329,7 +329,7 @@ export function graphKpis(data: ExplorerOverview): { summary: GraphKpi[]; breakd
   const breakdown: GraphKpi[] = (
     [
       ['Classes', 'classes', 'Distinct classes used by instances.'],
-      ['Named individuals', 'named_individuals', 'Instances explicitly declared owl:NamedIndividual.'],
+      ['Named instances', 'named_individuals', 'Instances explicitly declared owl:NamedIndividual.'],
       ['Predicates', 'predicates', 'Distinct predicates used in this graph.'],
       ['Relationships', 'relations', 'Triples with an IRI object, excluding rdf:type.'],
       ['Literal values', 'literal_values', 'Triples with a literal object.'],

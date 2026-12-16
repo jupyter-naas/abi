@@ -15,7 +15,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import { ArrowLeft, GraphStar, LayoutGrid, Table2, X } from 'lucide-react';
-import { InstanceHeader } from '@/components/access/instance-header';
 import { Card } from '@/components/ui/card';
 import { Notice } from '@/components/ui/notice';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
@@ -32,7 +31,7 @@ import {
   type GraphTab,
   type IndividualsView,
 } from '@/lib/graph-explorer-page';
-import { EXPLORATION_MODES } from '@/lib/graph-exploration';
+import { SHOWN_EXPLORATION_MODES } from '@/lib/graph-exploration';
 import { GraphIndividualsDatabase, useGraphIndividuals } from './graph-individuals-database';
 import { GraphKnowledgeComposition } from './graph-knowledge-composition';
 import { BarTabButton, MODE_ICONS, type BarTab } from './graph-network-bar';
@@ -40,7 +39,6 @@ import { GraphNetworkWorkspace } from './graph-network-workspace';
 import { formatCount } from './graphs-database';
 import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
 import '@/app/account/profile/profile.css';
-import '@/components/access/instance-header.css';
 import '@/components/access/policies/policies.css';
 import '@/components/ontology/ontology-dashboard.css';
 import '@/components/ontology/ontology-page.css';
@@ -61,7 +59,7 @@ export function graphHeadingBadges(data: ExplorerOverview | null) {
   const k = data?.kpis;
   return [
     { key: 'triples', value: k?.triples, unit: 'triples', title: 'Stored triples of this named graph.' },
-    { key: 'instances', value: k?.instances, unit: 'individuals', title: 'Distinct typed IRIs in this graph, each counted once. Schema declarations and blank nodes are excluded.' },
+    { key: 'instances', value: k?.instances, unit: 'instances', title: 'Distinct typed IRIs in this graph, each counted once. Schema declarations and blank nodes are excluded.' },
   ].filter((badge): badge is { key: string; value: number; unit: string; title: string } => badge.value != null);
 }
 
@@ -84,7 +82,7 @@ function readOnlyText(id: string, label: string, value: string, multiline = fals
   );
 }
 
-/** The graph's Details, as an ontology's: its header, then its fields, read only. */
+/** The graph's Details, as an ontology's: its fields, read only (the heading above the tabs names it). */
 function GraphDetails({ target, graphUri, graph, overview }: { target: KnowledgeGraphTarget; graphUri: string; graph?: ExplorerGraph; overview: ExplorerOverview | null }) {
   const metrics = overview?.graph_metrics?.find((item) => item.uri === graphUri);
   const k = overview?.kpis;
@@ -102,21 +100,6 @@ function GraphDetails({ target, graphUri, graph, overview }: { target: Knowledge
     <article className="min-w-0 flex-1" aria-label={label}>
       <div className="access-policy-page access-instance-page ontology-term-page" data-graph-details={graphUri}>
         <section className="access-policy-editor access-policy-editor-sections" aria-label={`Graph ${label}`}>
-          <InstanceHeader
-            name={label}
-            id={graphUri}
-            badge={
-              <>
-                <span className="platform-users-badge access-policy-badge">Graph</span>
-                {role && role !== 'unknown' ? <span className="platform-users-badge access-policy-badge">{role}</span> : null}
-              </>
-            }
-            avatar={
-              <div className="account-profile-avatar-wrapper ontology-term-avatar graph-details-avatar">
-                <GraphStar size={28} aria-hidden />
-              </div>
-            }
-          />
           <Card>
             <div className="account-profile-form-grid">
               {readOnlyText('graph-iri', 'IRI', graphUri)}
@@ -124,8 +107,8 @@ function GraphDetails({ target, graphUri, graph, overview }: { target: Knowledge
               {readOnlyText('graph-owner', 'Owner workspace', owner)}
               {target.scope === 'workspace' ? readOnlyText('graph-access', 'Access', access) : null}
               {readOnlyText('graph-triples', 'Triples', figure(k?.triples))}
-              {readOnlyText('graph-individuals', 'Individuals', figure(k?.instances))}
-              {readOnlyText('graph-named', 'Named individuals', figure(k?.named_individuals))}
+              {readOnlyText('graph-individuals', 'Instances', figure(k?.instances))}
+              {readOnlyText('graph-named', 'Named instances', figure(k?.named_individuals))}
               {readOnlyText('graph-classes', 'Classes', figure(k?.classes))}
               {readOnlyText('graph-predicates', 'Predicates', figure(k?.predicates))}
               {readOnlyText('graph-relations', 'Relationships', figure(k?.relations))}
@@ -182,7 +165,7 @@ function IndividualsTab({
       searchedServer={all.truncated && !!needle}
       onSearch={setTyped}
       onRetry={individuals.retry}
-      exportName={`${graphLabel.replace(/[^\w-]+/g, '_')}_individuals`}
+      exportName={`${graphLabel.replace(/[^\w-]+/g, '_')}_instances`}
       onOpen={onOpen ? (record) => onOpen(record.uri) : undefined}
       leadingTabs={leadingTabs}
       viewType={viewType}
@@ -233,7 +216,7 @@ export function GraphTabsPage({
   const view: IndividualsView = individualsView(query);
   const showView = (next: IndividualsView) =>
     onNavigate(explorerQuery(query, { mode: next === 'explore' ? null : next, seedClass: null, seedBucket: null, focus: null, within: null }));
-  const graphTabs = EXPLORATION_MODES.map((item, index) => (
+  const graphTabs = SHOWN_EXPLORATION_MODES.map((item, index) => (
     <BarTabButton
       key={item.id}
       first={index === 0}
@@ -244,6 +227,27 @@ export function GraphTabsPage({
     { id: 'table', label: 'Table', icon: Table2, onSelect: () => showView('table') },
     { id: 'gallery', label: 'Gallery', icon: LayoutGrid, onSelect: () => showView('gallery') },
   ];
+
+  // The graph's heading, above the tabs on every tab (as an ontology's).
+  const heading = (
+    <div className="ontology-page-heading">
+      <div className="ontology-page-heading-top">
+        <GraphStar size={28} className="ontology-page-title-icon" aria-hidden />
+        <h2 className="min-w-0 truncate text-lg font-semibold text-foreground">{label}</h2>
+        {graphHeadingBadges(overview).map((badge) => (
+          <span key={badge.key} className="graph-composition-sum graph-heading-badge" title={badge.title}>
+            {badge.value.toLocaleString()} {badge.unit}
+          </span>
+        ))}
+        <span className="flex-1" />
+        {graph?.role_label && graph.role_label !== 'unknown' ? (
+          <span className="inline-flex shrink-0 items-center bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">{graph.role_label}</span>
+        ) : null}
+        {actions}
+      </div>
+      <p className="ontology-page-heading-description">{graphUri}</p>
+    </div>
+  );
 
   let panel: ReactNode;
   if (tab === 'individuals' && view !== 'table' && view !== 'gallery')
@@ -279,23 +283,6 @@ export function GraphTabsPage({
   else
     panel = (
       <div className="ontology-page-panel graph-overview-panel">
-        <div className="ontology-page-heading">
-          <div className="ontology-page-heading-top">
-            <GraphStar size={28} className="ontology-page-title-icon" aria-hidden />
-            <h2 className="min-w-0 truncate text-lg font-semibold text-foreground">{label}</h2>
-            {graphHeadingBadges(overview).map((badge) => (
-              <span key={badge.key} className="graph-composition-sum graph-heading-badge" title={badge.title}>
-                {badge.value.toLocaleString()} {badge.unit}
-              </span>
-            ))}
-            <span className="flex-1" />
-            {graph?.role_label && graph.role_label !== 'unknown' ? (
-              <span className="inline-flex shrink-0 items-center bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">{graph.role_label}</span>
-            ) : null}
-            {actions}
-          </div>
-          <p className="ontology-page-heading-description">{graphUri}</p>
-        </div>
         {overviewError ? <Notice tone="error">{overviewError}</Notice> : null}
         {overview ? (
           <>
@@ -336,6 +323,7 @@ export function GraphTabsPage({
             <X size={18} aria-hidden />
           </button>
         </div>
+        {heading}
         <Tabs label="Graph views" items={TABS} value={tab} onChange={open} className="ontology-detail-tabs w-full min-w-0" />
       </div>
       <main className="ontology-page-body ontology-page-body--detail" aria-label={`Graph ${label}`}>

@@ -588,7 +588,7 @@ export default function IndividualsPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <Header title="Individuals" />
+      <Header title="Instances" />
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
 
@@ -623,7 +623,7 @@ export default function IndividualsPage() {
                   <div className="border-b p-4">
                     <div className="mb-3 flex items-center gap-2">
                       <Users size={18} className="text-orange-500 dark:text-orange-400" />
-                      <h2 className="font-semibold">Individuals</h2>
+                      <h2 className="font-semibold">Instances</h2>
                       {hasActiveFilter && (
                         <span className="text-xs text-muted-foreground">
                           ({filteredInstances.length.toLocaleString()})
@@ -637,7 +637,7 @@ export default function IndividualsPage() {
                             checked={allFilteredChecked}
                             onChange={toggleAllFiltered}
                             className="h-4 w-4 cursor-pointer rounded accent-workspace-accent"
-                            title="Select all visible individuals"
+                            title="Select all visible instances"
                           />
                           {checkedUris.size > 0 && (
                             <span className="text-xs text-muted-foreground">
@@ -662,7 +662,7 @@ export default function IndividualsPage() {
                             handleSubmitSearch(search);
                           }
                         }}
-                        placeholder="Search individuals — press Enter"
+                        placeholder="Search instances — press Enter"
                         className="w-full rounded-md border bg-background py-1.5 pl-8 pr-8 text-sm outline-none focus:ring-2 focus:ring-primary"
                       />
                       {(search || submittedSearch) && (
@@ -756,7 +756,7 @@ export default function IndividualsPage() {
                       </div>
                     ) : instancesByClass.size === 0 ? (
                       <p className="px-2 py-4 text-center text-sm text-muted-foreground">
-                        No individuals found.
+                        No instances found.
                       </p>
                     ) : (
                       Array.from(instancesByClass.entries()).map(([cls, classInstances]) => {
@@ -873,10 +873,10 @@ export default function IndividualsPage() {
                             <Users size={32} className="text-orange-500 dark:text-orange-400" />
                           </div>
                         </div>
-                        <h2 className="mb-2 text-lg font-semibold">Individuals</h2>
+                        <h2 className="mb-2 text-lg font-semibold">Instances</h2>
                         <p className="mb-6 max-w-md text-muted-foreground">
-                          Select an individual from the left panel to view its data and object
-                          properties, or create a new individual.
+                          Select an instance from the left panel to view its data and object
+                          properties, or create a new instance.
                         </p>
                         <div className="flex justify-center">
                           <button
@@ -888,7 +888,7 @@ export default function IndividualsPage() {
                             )}
                           >
                             <UserPlus size={16} />
-                            New Individual
+                            New Instance
                           </button>
                         </div>
                       </div>

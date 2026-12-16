@@ -312,7 +312,7 @@ export function GraphExploreMode({
   if (error && !visible.nodes.length) canvas = <Notice tone="error">{error}</Notice>;
   else if (!seeded && loading) canvas = <Loading label={loading} />;
   else if (!visible.nodes.length)
-    canvas = <p className="ontology-dashboard-empty">{Object.keys(state.nodes).length ? 'Every individual is hidden or filtered out.' : 'Nothing to explore in this graph yet.'}</p>;
+    canvas = <p className="ontology-dashboard-empty">{Object.keys(state.nodes).length ? 'Every instance is hidden or filtered out.' : 'Nothing to explore in this graph yet.'}</p>;
   else if (state.layout === 'zones')
     canvas = (
       <OntologyFileNetworkFlow
@@ -348,7 +348,7 @@ export function GraphExploreMode({
     );
 
   const slots: NetworkBarSlots = {
-    count: `${visible.nodes.length.toLocaleString()} ${visible.nodes.length === 1 ? 'individual' : 'individuals'} · ${visible.edges.length.toLocaleString()} ${visible.edges.length === 1 ? 'relation' : 'relations'}`,
+    count: `${visible.nodes.length.toLocaleString()} ${visible.nodes.length === 1 ? 'instance' : 'instances'} · ${visible.edges.length.toLocaleString()} ${visible.edges.length === 1 ? 'relation' : 'relations'}`,
     search: (
       <IndividualSearch
         read={read}
@@ -366,7 +366,7 @@ export function GraphExploreMode({
         </ToolbarButton>
         <ToolbarButton
           active={!!selected && right}
-          title={selected ? 'Inspector' : 'Select an individual to inspect it'}
+          title={selected ? 'Inspector' : 'Select an instance to inspect it'}
           aria-label="Inspector"
           aria-pressed={!!selected && right}
           disabled={!selected}
@@ -402,7 +402,7 @@ export function GraphExploreMode({
               type="button"
               disabled={!filtered}
               onClick={() => setState(resetFilters)}
-              title="Show every category, class, relationship and hidden individual again"
+              title="Show every category, class, relationship and hidden instance again"
             >
               Reset all filters
             </button>
@@ -427,7 +427,7 @@ export function GraphExploreMode({
                 );
               })
             ) : (
-              <p className="graph-browser-muted">Click an individual on the canvas to select it.</p>
+              <p className="graph-browser-muted">Click an instance on the canvas to select it.</p>
             )}
             {picked.length ? (
               <button type="button" className="graph-link-row graph-clear-picked" onClick={clearPicked}>
@@ -598,19 +598,19 @@ export function GraphExploreMode({
           <p className="graph-workspace-notice" role="status">
             {loading ? `${loading} ` : ''}
             {state.notice ? `${state.notice} ` : ''}
-            {truncated ? 'Some relations of the seed were left out (200 at most): expand an individual to page through its own. ' : ''}
+            {truncated ? 'Some relations of the seed were left out (200 at most): expand an instance to page through its own. ' : ''}
             {error && visible.nodes.length ? error : ''}
           </p>
         ) : null}
         <div className="graph-workspace-canvas">{canvas}</div>
         {/* The BFO categories show, with their colours, in the filters on the left. */}
         <ul className="graph-workspace-legend" aria-label="Legend">
-          <li className="graph-workspace-legend-note">Double click an individual to load its neighbours.</li>
+          <li className="graph-workspace-legend-note">Double click an instance to load its neighbours.</li>
         </ul>
       </section>
 
       {selected && right ? (
-        <aside className="graph-workspace-panel graph-workspace-right" aria-label="Selected individual">
+        <aside className="graph-workspace-panel graph-workspace-right" aria-label="Selected instance">
           <div className="graph-workspace-panel-head">
             <strong className="truncate" title={selected.label}>{selected.label}</strong>
             {onOpenIndividual ? (
@@ -745,11 +745,11 @@ function IndividualSearch({
   return (
     <div className="graph-workspace-search relative">
       <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
-      <input value={text} onChange={(event) => setText(event.target.value)} placeholder="Find an individual" aria-label="Find an individual" className={NETWORK_SEARCH_INPUT} />
+      <input value={text} onChange={(event) => setText(event.target.value)} placeholder="Find an instance" aria-label="Find an instance" className={NETWORK_SEARCH_INPUT} />
       {hits ? (
-        <ul className="graph-workspace-hits" role="listbox" aria-label="Individuals found">
+        <ul className="graph-workspace-hits" role="listbox" aria-label="Instances found">
           {busy && !hits.length ? <li className="graph-browser-muted">Searching…</li> : null}
-          {!busy && !hits.length ? <li className="graph-browser-muted">No individual matches.</li> : null}
+          {!busy && !hits.length ? <li className="graph-browser-muted">No instance matches.</li> : null}
           {hits.map((item) => (
             <li key={item.uri}>
               <button

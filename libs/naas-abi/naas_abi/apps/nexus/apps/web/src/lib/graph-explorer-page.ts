@@ -1,7 +1,7 @@
 import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_BY_URI, type BfoBucketDef } from './bfo-buckets';
 import { bfoBucketResolver } from './detail-network';
 import { classTerms, explorerQuery, type ExplorerClass } from './graph-explorer';
-import { EXPLORATION_MODES, type ExplorationMode } from './graph-exploration';
+import { SHOWN_EXPLORATION_MODES, type ExplorationMode } from './graph-exploration';
 import { groupClassesByBfoBucket, type BfoBucketGroup } from './ontology-bfo-groups';
 import type { DictionaryTerm } from './ontology-dictionary-tree';
 import type { GraphEdge, GraphNode } from '@/stores/knowledge-graph';
@@ -16,7 +16,7 @@ export type GraphTab = 'overview' | 'individuals' | 'details';
 
 export const GRAPH_TABS: Array<{ id: GraphTab; label: string }> = [
   { id: 'overview', label: 'Overview' },
-  { id: 'individuals', label: 'Individuals' },
+  { id: 'individuals', label: 'Instances' },
   { id: 'details', label: 'Details' },
 ];
 
@@ -46,7 +46,7 @@ export const DATABASE_VIEWS = ['table', 'gallery'] as const;
 export function individualsView(query: string): IndividualsView {
   const mode = new URLSearchParams(query).get('mode');
   if ((DATABASE_VIEWS as readonly string[]).includes(mode ?? '')) return mode as IndividualsView;
-  return EXPLORATION_MODES.some((item) => item.id === mode) ? (mode as ExplorationMode) : 'explore';
+  return SHOWN_EXPLORATION_MODES.some((item) => item.id === mode) ? (mode as ExplorationMode) : 'explore';
 }
 
 /** The query of a tab: an individual's page, its origin and the network's pick are left behind. */

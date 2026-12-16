@@ -54,7 +54,7 @@ describe('exploration state', () => {
   it('keeps to the subgraph budget and says what it left out', () => {
     const state = addToExploration(emptyExploration(G), [person(1), person(2), person(3)], [], { budget: 2 });
     expect(Object.keys(state.nodes)).toHaveLength(2);
-    expect(state.notice).toMatch(/1 more individuals were left out/);
+    expect(state.notice).toMatch(/1 more instances were left out/);
   });
 
   it('marks the expanded individual and keeps what an individual already had', () => {
