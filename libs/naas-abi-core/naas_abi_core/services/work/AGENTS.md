@@ -387,7 +387,9 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   loop), and then reports nothing more while it waits. While a run start or resume is in flight, the answer whether
   the work service takes a request's wait (`takes_session_wait`) waits for it, at most `FOLLOW_SECONDS` (1.5 s,
   under the agent sessions' own `TAKE_SECONDS`), so that the wait is its coordinator's. A sweep that reads a session
-  for the first time reads the waits again too. Delivery is at least once, in no set order, and a message can be lost, so each handler acts
+  for the first time reads the waits again too. Once it took a request's wait, the host reads the session itself until it sees it wait with
+  its requests taken (`_see_taken`: at most `TAKEN_READS` reads, `TAKEN_READ_SECONDS` apart): its coordinator is
+  woken then even when the bus's report of the request is lost or late. Delivery is at least once, in no set order, and a message can be lost, so each handler acts
   on the state it reads then and is idempotent: a report of a state the run has already changes nothing, and a run
   still `starting` is left to its start. `report` reads and changes one session at a time, so that a change is never
   made from a state older than the last one read. `RunService._catch_up` reads the state once after a start or a

@@ -122,6 +122,10 @@ SWEEP_SECONDS = 300.0
 # How long the answer whether the work service takes a request's wait waits for the run starts in flight: a request may
 # open before the start that follows its session returns. Under the agent sessions' own limit (`TAKE_SECONDS`, 2 s).
 FOLLOW_SECONDS = 1.5
+# A request whose wait the host took: the host reads its session again until it sees it wait, at most TAKEN_READS
+# times, TAKEN_READ_SECONDS apart (5 s), not only through the bus's report of it, which can be lost or late.
+TAKEN_READS = 20
+TAKEN_READ_SECONDS = 0.25
 CALL_SECONDS = 120.0  # an operation that takes longer is given up on
 CANCEL_SECONDS = (
     5.0  # at stop, how long cancelled work has to end before the lease goes
@@ -696,9 +700,26 @@ class WorkHost:
         if org is None:
             return False
         card = await self.task(task_id)
-        return card is not None and org.takes_wait(
+        takes = card is not None and org.takes_wait(
             session_id, task_id, card.project_id, owner, card.owner_id
         )
+        if takes:
+            self._background(self._see_taken(session_id))
+        return takes
+
+    async def _see_taken(self, session_id: str) -> None:
+        """The host took the wait of a request that opens now: it reads the session (as a report) until it sees it
+        wait with its requests taken, so that its coordinator is woken now, even when the bus's report of the request
+        is lost or late (else: at the next sweep). At most `TAKEN_READS` reads; a later report reads it as before."""
+        for _ in range(TAKEN_READS):
+            await asyncio.sleep(TAKEN_READ_SECONDS)
+            if not self.serving or session_id not in self._following:
+                return
+            with as_service_account("engine"):
+                await self._reported(session_id)
+            seen = self._run_seen.get(session_id)
+            if seen is not None and seen[0] is SessionState.WAITING and seen[3]:
+                return
 
     def _route_wait(self, wait: Wait) -> Route:
         organisation = (

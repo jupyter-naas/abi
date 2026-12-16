@@ -503,3 +503,39 @@ def test_a_report_that_came_before_the_host_followed_its_session_is_not_lost(
     _run_asking(world, "mia", project)
     assert asked["request"]
     _held_by(world, key)
+
+
+def test_a_taken_wait_reaches_its_coordinator_when_the_bus_loses_the_request_s_report(
+    world, monkeypatch
+):
+    """The work service took the wait of the build's request: the host reads the session itself until it sees it
+    wait, so the coordinator is woken at once although the bus lost every report of the run's session (else: at the
+    next sweep, 300 s)."""
+    from naas_abi_core.services.work.runs.adapters.secondary import agent_session_runs
+
+    host = world.host
+
+    def lossy(self: Any, topic: str, routing_key: str, payload: bytes) -> None:
+        with self._lock:
+            subscribers = [cb for t, cb in self._subscribers if t == topic]
+        for callback in subscribers:
+            if isinstance(
+                getattr(callback, "__self__", None),
+                agent_session_runs.AgentSessionRunEvents,
+            ):
+                session_id = agent_session_runs.decode_event(payload).session_id
+                if not any(
+                    org.knows(session_id) for org in list(host._organisations.values())
+                ):
+                    continue  # a run's report, lost on its way to the work service
+            callback(payload)
+
+    monkeypatch.setattr(coordinators.LocalBus, "publish", lossy)
+    project = _project(world)
+    _asking(world.work)
+    key = project_key(project.id, world.people["mia"].id)
+    _switch(world, "mia", f"project:{project.id}")
+    _task, run, request_id = _run_asking(world, "mia", project)
+    _held_by(world, key)
+    _taken(world, run, (request_id,))
+    assert _items(world, "mia") == []
