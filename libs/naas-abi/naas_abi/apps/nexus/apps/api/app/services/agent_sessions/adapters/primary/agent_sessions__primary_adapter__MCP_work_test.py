@@ -476,19 +476,21 @@ def _coordinator_session(world: World, key: CoordinatorKey, run: str | None = No
 
 
 def _run_seen(world: World, run: str) -> str:
-    """What the host saw of a run's session: whether it follows it, its last read state and whether it took its
-    requests' waits, the session's state and taken requests, and the open waits."""
+    """Whether the host serves, and its lease's term. What it saw of a run's session: whether it follows it, its last
+    read state and whether it took its requests' waits, the session's state and taken requests, and the open waits."""
     host = world.host
+    # A lease lost under load drops what the host followed, until it adopts again.
+    serving = f"; host: serving={host.serving} term={host._lease.term}"
     try:
         stored = world.agent.store.get_session(run)
         waits = host._waits.open() if host._waits is not None else None
         return (
-            f"; run: followed={run in host._following} seen={host._run_seen.get(run)!r} "
+            f"{serving}; run: followed={run in host._following} seen={host._run_seen.get(run)!r} "
             f"state={stored.state.value} taken={stored.taken_requests!r} "
             f"open_waits={[(w.kind.value, w.task_id) for w in waits] if waits is not None else None}"
         )
     except Exception as failed:  # noqa: BLE001 - what was seen, whatever it is
-        return f"; run: unread ({failed!r})"
+        return f"{serving}; run: unread ({failed!r})"
 
 
 def _coordinator_seen(world: World, key: CoordinatorKey) -> str:
