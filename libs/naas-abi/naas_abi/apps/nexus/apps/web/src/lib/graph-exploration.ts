@@ -639,6 +639,49 @@ export function universeModel(
  * `gravity` pulls each sphere to the centre: weak for a few linked classes, stronger for many
  * individuals with few links, which would else spread far apart and shrink to dots on screen.
  */
+/** Classes linked to none of the main group's are pushed far out by it, and the camera,
+ *  framing them all, shrinks the main group to a dot: each smaller group (a class alone, or
+ *  a few linked together) is moved in, to just outside the main group, on its own side. */
+export function packComponents(pos: Point3[], radii: number[], links: Array<[number, number]>, spacing: number): void {
+  const parent = pos.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (const [a, b] of links) parent[find(a)] = find(b);
+  const groups = new Map<number, number[]>();
+  pos.forEach((_, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), i]));
+  const components = [...groups.values()].sort((a, b) => b.length - a.length);
+  if (components.length < 2) return;
+  const centreOf = (members: number[]): Point3 => ({
+    x: members.reduce((s, i) => s + pos[i].x, 0) / members.length,
+    y: members.reduce((s, i) => s + pos[i].y, 0) / members.length,
+    z: members.reduce((s, i) => s + pos[i].z, 0) / members.length,
+  });
+  const reachOf = (members: number[], c: Point3) =>
+    Math.max(...members.map((i) => Math.hypot(pos[i].x - c.x, pos[i].y - c.y, pos[i].z - c.z) + radii[i]));
+  const main = components[0];
+  const centre = centreOf(main);
+  const reach = reachOf(main, centre);
+  components.slice(1).forEach((members, order) => {
+    const c = centreOf(members);
+    let dx = c.x - centre.x;
+    let dy = c.y - centre.y;
+    let dz = c.z - centre.z;
+    let dist = Math.hypot(dx, dy, dz);
+    if (dist < 1e-6) {
+      // Right on the centre: a side of its own, by its rank.
+      const angle = order * 2.399963;
+      [dx, dy, dz, dist] = [Math.cos(angle), Math.sin(angle), 0, 1];
+    }
+    const wanted = reach + reachOf(members, c) + spacing / 2;
+    if (dist <= wanted) return;
+    const shift = wanted / dist - 1;
+    for (const i of members) {
+      pos[i].x += dx * shift;
+      pos[i].y += dy * shift;
+      pos[i].z += dz * shift;
+    }
+  });
+}
+
 export function forceLayout3d(nodes: UniverseNode[], links: UniverseLink[], iterations = 140, spacing = 60, gravity = 0.05): Record<string, Point3> {
   const n = nodes.length;
   if (!n) return {};
@@ -691,6 +734,11 @@ export function forceLayout3d(nodes: UniverseNode[], links: UniverseLink[], iter
     }
     temperature = Math.max(temperature * 0.95, 0.5);
   }
+  packComponents(pos, nodes.map((node) => node.radius), links.flatMap((link) => {
+    const a = index.get(link.source);
+    const b = index.get(link.target);
+    return a === undefined || b === undefined ? [] : [[a, b] as [number, number]];
+  }), spacing);
   // Seen from the front: depth flattened, and no sphere covering another on the screen.
   for (const p of pos) p.z *= 0.45;
   separateSpheres(pos, nodes.map((node) => node.radius), Math.min(14, spacing / 4), 60, true);
@@ -884,4 +932,28 @@ export function saveExploration(key: string, state: ExplorationState): void {
   } catch {
     // A full session storage only loses the way back, never the canvas.
   }
+}
+
+/** A label on screen: its centre and size, in pixels. */
+export interface LabelBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Which labels show, in their order (the heaviest first): each one that overlaps none
+ *  shown before it, with a gap of `gap` pixels; null (behind the camera) never shows. */
+export function declutterLabels(boxes: Array<LabelBox | null>, gap = 2): boolean[] {
+  const shown: LabelBox[] = [];
+  return boxes.map((box) => {
+    if (!box) return false;
+    const clear = shown.every(
+      (other) =>
+        Math.abs(box.x - other.x) * 2 >= box.width + other.width + gap * 2 ||
+        Math.abs(box.y - other.y) * 2 >= box.height + other.height + gap * 2,
+    );
+    if (clear) shown.push(box);
+    return clear;
+  });
 }

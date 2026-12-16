@@ -211,6 +211,35 @@ async def test_search_says_when_a_graph_is_not_indexed_yet(wired):
         assert await service.search_terms("ws-1", [], [], "alice", 30) is None
 
 
+@pytest.mark.asyncio
+async def test_the_knowledge_graph_page_never_lists_the_technical_graphs():
+    from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
+        GraphInfoData,
+        GraphPackData,
+    )
+
+    service = GraphService.__new__(GraphService)
+
+    async def list_graphs(_workspace_id: str) -> list[GraphPackData]:
+        technical = ["http://ontology.naas.ai/graph/schema", "http://ontology.naas.ai/graph/nexus"]
+        return [
+            GraphPackData(
+                role_label="unknown",
+                graphs=[GraphInfoData(id=uri, uri=uri, label=uri) for uri in technical],
+            ),
+            GraphPackData(
+                role_label="market",
+                graphs=[
+                    GraphInfoData(id="acme", uri="http://example.org/graph/acme", label="Acme")
+                ],
+            ),
+        ]
+
+    service.list_graphs = list_graphs  # type: ignore[method-assign]
+    packs = await service._explorer_packs("ws-1")
+    assert [(p.role_label, [g.label for g in p.graphs]) for p in packs] == [("market", ["Acme"])]
+
+
 class Broken(GraphReadModelService):
     async def graph_written(self, iri: str) -> None:
         raise ConnectionError("read model down")

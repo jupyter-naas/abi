@@ -350,7 +350,8 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
             value: g.uri,
             label: g.label,
             title: g.uri,
-            detail: g.role_label,
+            // The graph's IRI under its name (its role is the gallery's).
+            detail: g.uri,
           }))}
           value={scope.graphs}
           noun="graphs"

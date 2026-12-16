@@ -2292,7 +2292,7 @@ class GraphService:
             snapshot_class_counts,
         )
 
-        packs = await self.list_graphs(workspace_id)
+        packs = await self._explorer_packs(workspace_id)
         # Empty client selection = all readable graphs.
         graphs_for_catalog = resolve_graphs(packs, graph_uris)
         # Class counts come from the same per-graph snapshots as the dashboard
@@ -2330,7 +2330,7 @@ class GraphService:
             resolve_graphs,
         )
 
-        packs = await self.list_graphs(workspace_id)
+        packs = await self._explorer_packs(workspace_id)
         # Empty client selection = every readable graph, consolidated from
         # per-graph snapshots. Graphs are pack-scoped here, so snapshots query
         # the raw store with an explicit GRAPH IRI (as the catalog does).
@@ -2393,7 +2393,7 @@ class GraphService:
 
         if self.read_model is None:
             return None
-        packs = await self.list_graphs(workspace_id)
+        packs = await self._explorer_packs(workspace_id)
         graphs = resolve_graphs(packs, graph_uris)
         if not graphs:
             return []
@@ -2455,7 +2455,7 @@ class GraphService:
             resolve_graphs,
         )
 
-        packs = await self.list_graphs(workspace_id)
+        packs = await self._explorer_packs(workspace_id)
         pack_uris = sorted({g.uri for pack in packs for g in pack.graphs})
         if graph_uris:
             selected = resolve_graphs(packs, graph_uris)
@@ -2492,7 +2492,7 @@ class GraphService:
             resolve_graphs,
         )
 
-        packs = await self.list_graphs(workspace_id)
+        packs = await self._explorer_packs(workspace_id)
         selected = resolve_graphs(packs, graph_uris) if graph_uris else []
         return await asyncio.to_thread(
             lambda: network(
@@ -2524,7 +2524,7 @@ class GraphService:
             resolve_graphs,
         )
 
-        packs = await self.list_graphs(workspace_id)
+        packs = await self._explorer_packs(workspace_id)
         selected = resolve_graphs(packs, graph_uris) if graph_uris else []
         return await asyncio.to_thread(
             lambda: neighbors(
@@ -2565,6 +2565,16 @@ class GraphService:
                     if g.uri in self.access_scope.readable
                 ]
             )
+        ]
+
+    async def _explorer_packs(self, workspace_id: str) -> list[GraphPackData]:
+        """The graphs the Knowledge graph page shows: the caller's, less the technical
+        ones (the schema graph the ontologies are loaded into, Nexus's own graph)."""
+        packs = await self.list_graphs(workspace_id)
+        return [
+            GraphPackData(role_label=pack.role_label, graphs=shown)
+            for pack in packs
+            if (shown := [g for g in pack.graphs if URIRef(g.uri) not in _PROTECTED_URIS])
         ]
 
     def _list_graphs_sync(self, records: list[GraphRecord] | None = None) -> list[GraphPackData]:

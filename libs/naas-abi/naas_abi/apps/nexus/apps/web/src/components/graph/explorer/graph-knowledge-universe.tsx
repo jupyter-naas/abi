@@ -14,10 +14,12 @@ import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRe
 import { Maximize2, RotateCcw } from 'lucide-react';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
 import type { ExplorerOverview } from '@/lib/graph-explorer';
-import { forceLayout3d, universeFrame, universeModel, type Point3, type UniverseNode } from '@/lib/graph-exploration';
+import { declutterLabels, forceLayout3d, universeFrame, universeModel, type LabelBox, type Point3, type UniverseNode } from '@/lib/graph-exploration';
 
 /** The super-nodes drawn at most (the heaviest classes). */
 export const UNIVERSE_BUDGET = 300;
+/** The heaviest classes' names are bold; every other class is named too, smaller, where its
+ *  name overlaps no heavier one (zooming in shows more of them). */
 const LABELLED = 14;
 
 function webglAvailable(): boolean {
@@ -90,6 +92,8 @@ export default function GraphKnowledgeUniverse({
     const meshes: THREE.Mesh[] = [];
     const byId = new Map<string, UniverseNode>();
     const ordered = [...model.nodes].sort((a, b) => b.count - a.count);
+    const rank = new Map(ordered.map((node, index) => [node.id, index]));
+    const tags: Array<{ tag: HTMLSpanElement; label: CSS2DObject; rank: number; width: number }> = [];
     for (const node of model.nodes) {
       const p: Point3 = positions[node.id];
       const material = new THREE.MeshStandardMaterial({ color: node.bucket.color, roughness: 0.55, metalness: 0.05, emissive: node.bucket.color, emissiveIntensity: 0.12 });
@@ -100,15 +104,31 @@ export default function GraphKnowledgeUniverse({
       scene.add(mesh);
       meshes.push(mesh);
       byId.set(node.id, node);
-      if (ordered.indexOf(node) < LABELLED) {
-        const tag = document.createElement('span');
-        tag.className = 'graph-universe-tag';
-        tag.textContent = node.label;
-        const label = new CSS2DObject(tag);
-        label.position.set(0, 1.4, 0);
-        mesh.add(label);
-      }
+      const tag = document.createElement('span');
+      const order = rank.get(node.id) ?? 0;
+      tag.className = order < LABELLED ? 'graph-universe-tag' : 'graph-universe-tag is-minor';
+      tag.textContent = node.label;
+      const label = new CSS2DObject(tag);
+      label.position.set(0, 1.4, 0);
+      mesh.add(label);
+      tags.push({ tag, label, rank: order, width: 0 });
     }
+    tags.sort((a, b) => a.rank - b.rank);
+    // Each label's place on screen, heaviest first: one that would overlap a heavier one hides.
+    const spot = new THREE.Vector3();
+    const declutter = () => {
+      const w = element.clientWidth || width;
+      const h = element.clientHeight || height;
+      const boxes = tags.map((item): LabelBox | null => {
+        item.label.getWorldPosition(spot).project(camera);
+        if (spot.z > 1) return null;
+        if (!item.width) item.width = item.tag.offsetWidth;
+        return { x: ((spot.x + 1) / 2) * w, y: ((1 - spot.y) / 2) * h, width: item.width || item.tag.textContent!.length * 6, height: item.tag.offsetHeight || 13 };
+      });
+      declutterLabels(boxes).forEach((shown, index) => {
+        tags[index].tag.style.visibility = shown ? 'visible' : 'hidden';
+      });
+    };
     const linkMaterial = new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.45 });
     const cylinder = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true);
     const up = new THREE.Vector3(0, 1, 0);
@@ -174,11 +194,14 @@ export default function GraphKnowledgeUniverse({
       controls.update();
     };
     let raf = 0;
+    let frame = 0;
     const loop = () => {
       raf = requestAnimationFrame(loop);
       controls.update();
       renderer.render(scene, camera);
       labelsRenderer.render(scene, camera);
+      // A few times a second: enough to follow the camera, light on the page.
+      if (frame++ % 8 === 0) declutter();
     };
     loop();
     return () => {

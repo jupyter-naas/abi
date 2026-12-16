@@ -280,8 +280,6 @@ export function GraphsDatabase({
         records={records}
         search={search}
         onSearchChange={setSearch}
-        count={count}
-        countLabel={graphsBadge}
         defaultFilterProperty="role"
         iconOnly
         singleRow

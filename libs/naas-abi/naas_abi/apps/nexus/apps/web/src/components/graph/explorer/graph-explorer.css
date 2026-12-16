@@ -497,6 +497,7 @@
 /* The labels' layer holds the z-index three.js sets on each label, so none rises over a hover. */
 .graph-universe-labels { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
 .graph-universe-tag { font-size: 11px; font-weight: 600; color: var(--foreground-hex); text-shadow: 0 0 3px var(--background-hex), 0 0 3px var(--background-hex); white-space: nowrap; }
+.graph-universe-tag.is-minor { font-size: 9px; font-weight: 400; color: var(--muted-foreground-hex); }
 .graph-universe-tooltip { position: absolute; z-index: 20; pointer-events: none; display: flex; flex-direction: column; padding: 6px 8px; font-size: 12px; background: var(--background-hex); border: 1px solid var(--border-hex); box-shadow: 0 4px 12px rgb(0 0 0 / .12); }
 .graph-universe-tooltip span { color: var(--muted-foreground-hex); }
 .graph-universe-selection { position: absolute; z-index: 10; top: 8px; right: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 12px; font-size: 12px; background: var(--background-hex); border: 1px solid var(--border-hex); max-width: 260px; }

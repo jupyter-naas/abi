@@ -20,8 +20,7 @@ import {
   toggleClassFilter,
   universeFrame,
   universeModel,
-  visibleExploration,
-} from './graph-exploration';
+  visibleExploration, declutterLabels, packComponents } from './graph-exploration';
 import type { ExplorerClass } from './graph-explorer';
 
 const G = 'urn:graph';
@@ -253,5 +252,28 @@ describe('class filter of an exploration', () => {
 
   it('leaves the individuals of a hidden class out of the drawing', () => {
     expect(visibleExploration({ ...state, hiddenClasses: ['Person'] }, bucketOf).nodes.map((node) => node.id).sort()).toEqual(['a', 'o']);
+  });
+});
+
+describe('declutterLabels', () => {
+  it('shows the heaviest label of those that overlap, and every label clear of the others', () => {
+    const box = (x: number, y: number, width = 40) => ({ x, y, width, height: 12 });
+    expect(declutterLabels([box(100, 100), box(110, 104), box(300, 100), null, box(100, 130)])).toEqual([true, false, true, false, true]);
+  });
+});
+
+describe('packComponents', () => {
+  it('moves a class linked to none of the main group in, to just outside it', () => {
+    const pos = [
+      { x: 0, y: 0, z: 0 },
+      { x: 10, y: 0, z: 0 },
+      { x: 0, y: 10, z: 0 },
+      { x: 1000, y: 0, z: 0 },
+    ];
+    packComponents(pos, [2, 2, 2, 2], [[0, 1], [1, 2]], 20);
+    expect(pos[3].x).toBeLessThan(60);
+    expect(pos[3].x).toBeGreaterThan(10);
+    // The main group stays where it was.
+    expect(pos[0]).toEqual({ x: 0, y: 0, z: 0 });
   });
 });
