@@ -121,6 +121,19 @@
 
 <!-- version list -->
 
+## v8.1.1 (2026-12-16)
+
+### Bug Fixes
+
+- **feature_access**: A PUT answers no state before the caller is checked
+  ([`900fa1e`](https://github.com/jupyter-naas/abi/commit/900fa1e918f2c5dd3a2ecbaa93bcb212222c513e))
+
+### Testing
+
+- **feature_access**: A PUT answers no state to a caller who may not read its target
+  ([`d7d64fd`](https://github.com/jupyter-naas/abi/commit/d7d64fd6a052c835ef0658b6b95d84e2a888dcbe))
+
+
 ## v8.1.0 (2026-12-16)
 
 ### Features
