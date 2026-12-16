@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v8.1.0 (2026-12-16)
+
+### Features
+
+- **nexus**: Refuse accent colors too light to read on white
+  ([#2033](https://github.com/jupyter-naas/abi/pull/2033),
+  [`a46191c`](https://github.com/jupyter-naas/abi/commit/a46191cdbd4de9d3d75106e53da83956b0ed8201))
+
+
 ## v8.0.0 (2026-12-16)
 
 ### Bug Fixes
