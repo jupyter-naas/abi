@@ -298,6 +298,35 @@ async def test_a_resumed_conversation_is_the_coordinator_s_before_the_service_an
     assert set(coordinators.live_sessions()) == {"session-1"}
 
 
+@pytest.mark.parametrize("how", ["halt", "off"])
+async def test_a_resume_halted_or_switched_off_before_the_service_answers_is_no_longer_the_coordinator_s(
+    parts, how
+):
+    """A resumed session counts as its coordinator's from the start, but not once the coordinator is halted or switched
+    off: its agent gets no work tools, before or after the service answers."""
+    parts.sessions = InMemoryCoordinatorSessions(
+        replace(LIVE, live=False, session_id="session-1")
+    )
+    coordinators = parts.coordinators()
+    seen: list[set[str]] = []
+    launch = parts.launcher.launch
+
+    async def slow(asked):
+        seen.append(set(coordinators.live_sessions()))
+        if how == "halt":
+            await coordinators.halt(WEB, "It stopped: its person left the workspace.")
+        else:
+            await coordinators.configure(replace(ON, enabled=False), by="ann")
+        seen.append(set(coordinators.live_sessions()))
+        return await launch(asked)
+
+    parts.launcher.launch = slow
+    await woken(coordinators)
+
+    assert seen == [{"session-1"}, set()]
+    assert coordinators.live_sessions() == {}
+
+
 @pytest.mark.parametrize(
     "before",
     [

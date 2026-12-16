@@ -530,6 +530,8 @@ class MasterAgent:
         await self._save(session)
         runtime.starting, runtime.launching, runtime.error = True, True, None
         runtime.leftover = False  # the earlier Master's session is stopped, or no longer this key's to stop
+        # Under its lock: the session it resumes is its Master's from now on, until the service answers or it stops.
+        runtime.resuming = launch.resume
         self._spawn(self._launch(key, launch, current))
         self._changed()
         self._tell_event(session, MasterLife.STARTING)
@@ -572,14 +574,14 @@ class MasterAgent:
             reason=session.reason,
             by=session.by,
         )
-        self._runtime(key).launching = True
+        runtime = self._runtime(key)
+        runtime.launching, runtime.resuming = True, launch.resume
         await self._launch(key, launch, None)
 
     async def _launch(
         self, key: MasterKey, launch: MasterLaunch, before: MasterSession | None
     ) -> None:
         runtime = self._runtime(key)
-        runtime.resuming = launch.resume
         try:
             launched = await self._launcher.launch(launch)
         except Exception as error:
@@ -639,6 +641,11 @@ class MasterAgent:
 
     async def _stop(self, key: MasterKey, ended: MasterEnd | None = None) -> None:
         """Under its lock. `ended`: how a coordinator's Master ends, told to listeners."""
+        self._runtime(
+            key
+        ).resuming = (
+            None  # a resume still asked for is no longer its: no work tools for it
+        )
         current = await self._sessions.get(key)
         if current is None or not current.live:
             return

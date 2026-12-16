@@ -1552,3 +1552,27 @@ async def test_a_person_s_approval_starts_a_coordinator_s_master_after_a_failed_
     await agent.settled()
     assert (await agent.coordinator(ACME.key)).live
     await agent.close()
+
+
+async def test_a_resume_stopped_before_the_service_answers_is_no_longer_the_master_s():
+    """A resumed session counts as its Master's from the start, but not once it is stopped (its person's Stop waits
+    for the start; a stop inside the service may not): its agent gets no work tools."""
+    parts = Parts(SETTINGS, replace(LIVE, live=False, session_id="session-3"))
+    agent = parts.agent()
+    seen: list[set[str]] = []
+    launch = parts.launcher.launch
+
+    async def slow(asked):
+        seen.append(set(agent.sessions()))
+        key = agent.person("usr_ada")
+        async with agent._runtime(key).lock:
+            await agent._stop(key)
+        seen.append(set(agent.sessions()))
+        return await launch(asked)
+
+    parts.launcher.launch = slow
+    await agent.start(by=ADA)
+    await agent.settled()
+
+    assert seen == [{"session-3"}, set()]
+    await agent.close()

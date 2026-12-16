@@ -224,9 +224,15 @@ class Coordinators:
         live = {
             s.session_id: s for s in self._saved.values() if s.live and s.session_id
         }
-        for runtime in self._runtimes.values():
+        for chat, runtime in self._runtimes.items():
             resuming = runtime.resuming
-            if resuming is not None and resuming.session_id:
+            # A resume still asked for: its coordinator's, but not once halted (a switch-off or a thread's end clears
+            # it, as a halt does: `_stop`).
+            if (
+                resuming is not None
+                and resuming.session_id
+                and chat.coordinator not in self._halted
+            ):
                 live.setdefault(resuming.session_id, resuming)
         return live
 
@@ -712,6 +718,7 @@ class Coordinators:
             False,
         )
         runtime.stop_error = None
+        runtime.resuming = self._resuming(chat, launch)
         self._spawn(self._launch(chat, launch, before))
         self._changed()
 
@@ -798,6 +805,15 @@ class Coordinators:
             thread_id=chat.thread,
         )
 
+    def _resuming(
+        self, chat: ChatKey, launch: CoordinatorLaunch
+    ) -> CoordinatorSession | None:
+        """Under its lock, as the start is decided: the session the start resumes, its coordinator's from then on, until
+        the service answers, or the chat is stopped (`_stop`: a switch-off, a halt, a thread's end)."""
+        if launch.resume is None:
+            return None
+        return self._session_of(chat, launch, launch.resume)
+
     async def _launch(
         self,
         chat: ChatKey,
@@ -805,11 +821,6 @@ class Coordinators:
         before: CoordinatorSession | None,
     ) -> None:
         runtime = self._runtime(chat)
-        runtime.resuming = (
-            None
-            if launch.resume is None
-            else self._session_of(chat, launch, launch.resume)
-        )
         try:
             launched = await self._launcher.launch(launch)
         except Exception as error:
@@ -1097,6 +1108,9 @@ class Coordinators:
         named, for the next start to resume."""
         current = await self._sessions.get(chat.coordinator, chat.thread)
         runtime.sent_at, runtime.ended, runtime.brief_pending = None, False, False
+        runtime.resuming = (
+            None  # a resume still asked for is no longer its: no work tools for it
+        )
         if current is None or not current.live:
             return
         await self._save(replace(current, live=False))
@@ -1195,6 +1209,7 @@ class Coordinators:
                 self._changed()
                 return
             runtime.starting = runtime.launching = True
+            runtime.resuming = self._resuming(chat, launch)
         await self._launch(chat, launch, None)
 
     async def _reconcile(self, chat: ChatKey) -> None:
