@@ -153,6 +153,21 @@ export const PRESET_COLORS = [
   { name: 'Yellow', value: '#eab308' },
 ];
 
+/**
+ * The accent presets: the same hues, dark enough to read on white (WCAG AA 4.5:1), which
+ * the API asks of a new accent (`lib/accent-contrast.ts`).
+ */
+export const ACCENT_PRESET_COLORS = [
+  { name: 'Green', value: '#15803d' },
+  { name: 'Blue', value: '#2563eb' },
+  { name: 'Purple', value: '#9333ea' },
+  { name: 'Pink', value: '#db2777' },
+  { name: 'Orange', value: '#c2410c' },
+  { name: 'Red', value: '#dc2626' },
+  { name: 'Cyan', value: '#0e7490' },
+  { name: 'Yellow', value: '#a16207' },
+];
+
 export interface Workspace {
   id: string;
   name: string;

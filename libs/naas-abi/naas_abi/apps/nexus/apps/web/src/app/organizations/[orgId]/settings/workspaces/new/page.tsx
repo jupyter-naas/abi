@@ -9,7 +9,12 @@ import { Notice } from '@/components/ui/notice';
 import { Card } from '@/components/ui/card';
 import { authFetch } from '@/stores/auth';
 import { readOrganization } from '@/lib/organization-resource';
-import { DEFAULT_THEME, PRESET_COLORS } from '@/stores/workspace';
+import { ACCENT_PRESET_COLORS, DEFAULT_THEME, PRESET_COLORS } from '@/stores/workspace';
+import { readableAccent } from '@/lib/accent-contrast';
+
+// The accent a new workspace starts with: the default one, made readable on white (the API
+// refuses a new accent that is not).
+const DEFAULT_ACCENT = readableAccent(DEFAULT_THEME.accentColor ?? '') ?? '';
 import { AccountPageHeader } from '@/app/account/components/account-page-header';
 import { AccountSectionCard } from '@/app/account/components/account-section-card';
 import { orgSettingsSectionPath } from '../../lib/nav';
@@ -72,7 +77,7 @@ export default function OrgCreateWorkspacePage() {
   const [slugEdited, setSlugEdited] = useState(false);
   const [description, setDescription] = useState('');
   const [primaryColor, setPrimaryColor] = useState(DEFAULT_THEME.primaryColor);
-  const [accentColor, setAccentColor] = useState(DEFAULT_THEME.accentColor ?? '');
+  const [accentColor, setAccentColor] = useState(DEFAULT_ACCENT);
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [logoPreview, setLogoPreview] = useState('');
   const [adminId, setAdminId] = useState('');
@@ -118,10 +123,9 @@ export default function OrgCreateWorkspacePage() {
           current === DEFAULT_THEME.primaryColor && orgPrimary ? orgPrimary : current
         );
         setAccentColor((current) => {
-          const defaultAccent = DEFAULT_THEME.accentColor ?? '';
-          if (current !== defaultAccent) return current;
-          if (orgAccent) return orgAccent;
-          if (orgPrimary) return orgPrimary;
+          if (current !== DEFAULT_ACCENT) return current;
+          const fromOrg = orgAccent || orgPrimary;
+          if (fromOrg) return readableAccent(fromOrg) ?? fromOrg;
           return current;
         });
       })
@@ -474,7 +478,7 @@ export default function OrgCreateWorkspacePage() {
 
           <Field label="Accent Color" hint={`Current: ${accentColor || 'Not set'}`}>
             <div className="flex flex-wrap gap-3">
-              {PRESET_COLORS.map((color) => (
+              {ACCENT_PRESET_COLORS.map((color) => (
                 <button
                   key={color.value}
                   type="button"
