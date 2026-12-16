@@ -98,6 +98,9 @@ class _Runtime:
     lasting: bool = False
     failures: int = 0  # a coordinator's Master's starts that failed in a row
     retry_at: float = 0.0  # in epoch seconds: no coordinator's request starts it before
+    # The session a start resumes, until the service answers: its agent may start and list its tools before that answer
+    # comes back, and it is this Master's from the start (`sessions`).
+    resuming: str | None = None
 
 
 class MasterAgent:
@@ -191,9 +194,17 @@ class MasterAgent:
 
     def sessions(self) -> dict[str, MasterSession]:
         """Every live Master by its agent session, for the waits and the board: that session is a Master's, no task's."""
-        return {
+        live = {
             s.session_id: s for s in self._saved.values() if s.live and s.session_id
         }
+        for key, runtime in self._runtimes.items():
+            saved = self._saved.get(key)
+            if runtime.resuming and saved is not None:
+                live.setdefault(
+                    runtime.resuming,
+                    replace(saved, session_id=runtime.resuming, live=True),
+                )
+        return live
 
     # Settings
 
@@ -559,9 +570,11 @@ class MasterAgent:
         self, key: MasterKey, launch: MasterLaunch, before: MasterSession | None
     ) -> None:
         runtime = self._runtime(key)
+        runtime.resuming = launch.resume
         try:
             launched = await self._launcher.launch(launch)
         except Exception as error:
+            runtime.resuming = None
             if not isinstance(error, StartRefused):
                 log.exception("could not start the Master (%s)", key)
             said = (
@@ -596,6 +609,7 @@ class MasterAgent:
             current = await self._sessions.get(key)
             if current is None:  # it can't be: saved before the start
                 runtime.starting = runtime.launching = False
+                runtime.resuming = None
                 return
             session = replace(
                 current,
@@ -604,7 +618,10 @@ class MasterAgent:
                 launching=False,
                 resume=False,
             )
-            await self._save(session)
+            try:
+                await self._save(session)
+            finally:
+                runtime.resuming = None
             runtime.starting = runtime.launching = False
         self._changed()
         self._tell_event(session, MasterLife.STARTED)

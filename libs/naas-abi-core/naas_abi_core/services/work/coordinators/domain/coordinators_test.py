@@ -275,6 +275,29 @@ async def test_a_coordinator_resumes_its_last_conversation(parts):
     assert parts.launcher.briefs == [("session-1", "a task is blocked")]
 
 
+async def test_a_resumed_conversation_is_the_coordinator_s_before_the_service_answers(
+    parts,
+):
+    """Its agent may start and list its work tools before the service's answer to the resume comes back: its session
+    is this coordinator's from the start, or its tool list is empty and stays so."""
+    parts.sessions = InMemoryCoordinatorSessions(
+        replace(LIVE, live=False, session_id="session-1")
+    )
+    coordinators = parts.coordinators()
+    seen: list[set[str]] = []
+    launch = parts.launcher.launch
+
+    async def slow(asked):
+        seen.append(set(coordinators.live_sessions()))
+        return await launch(asked)
+
+    parts.launcher.launch = slow
+    await woken(coordinators)
+
+    assert seen == [{"session-1"}]
+    assert set(coordinators.live_sessions()) == {"session-1"}
+
+
 @pytest.mark.parametrize(
     "before",
     [

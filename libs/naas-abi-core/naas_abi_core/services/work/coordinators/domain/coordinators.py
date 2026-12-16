@@ -132,6 +132,9 @@ class _Runtime:
     lasting: bool = False
     failures: int = 0  # starts that failed in a row: each waits longer before the next start by itself
     retry_at: float = 0.0  # in the clock's time: nothing starts it by itself before
+    # The session a start resumes, as it is saved once the service answers: its agent may start and list its tools
+    # before that answer comes back, and it is this coordinator's from the start (`live_sessions`).
+    resuming: CoordinatorSession | None = None
 
 
 class Coordinators:
@@ -215,9 +218,14 @@ class Coordinators:
     def live_sessions(self) -> dict[str, CoordinatorSession]:
         """Each live coordinator by its agent session id: that session is a coordinator's, no task's. A thread's agent
         is its coordinator's too, its session naming the thread."""
-        return {
+        live = {
             s.session_id: s for s in self._saved.values() if s.live and s.session_id
         }
+        for runtime in self._runtimes.values():
+            resuming = runtime.resuming
+            if resuming is not None and resuming.session_id:
+                live.setdefault(resuming.session_id, resuming)
+        return live
 
     # Settings
 
@@ -769,6 +777,23 @@ class Coordinators:
             ),
         )
 
+    @staticmethod
+    def _session_of(
+        chat: ChatKey, launch: CoordinatorLaunch, session_id: str
+    ) -> CoordinatorSession:
+        """Its live session, as a start saves it."""
+        return CoordinatorSession(
+            chat.coordinator,
+            launch.provider,
+            launch.model,
+            launch.effort,
+            session_id=session_id,
+            live=True,
+            run_id=launch.run_id,
+            label=launch.label,
+            thread_id=chat.thread,
+        )
+
     async def _launch(
         self,
         chat: ChatKey,
@@ -776,9 +801,15 @@ class Coordinators:
         before: CoordinatorSession | None,
     ) -> None:
         runtime = self._runtime(chat)
+        runtime.resuming = (
+            None
+            if launch.resume is None
+            else self._session_of(chat, launch, launch.resume)
+        )
         try:
             launched = await self._launcher.launch(launch)
         except Exception as error:
+            runtime.resuming = None
             if not isinstance(error, StartRefused):
                 log.exception("could not start %s", launch.label)
             gone = isinstance(error, ResumeRefused) and launch.resume is not None
@@ -839,19 +870,10 @@ class Coordinators:
                 None,
             )
             runtime.clear_since = now
-            await self._save(
-                CoordinatorSession(
-                    chat.coordinator,
-                    launch.provider,
-                    launch.model,
-                    launch.effort,
-                    session_id=launched.session_id,
-                    live=True,
-                    run_id=launch.run_id,
-                    label=launch.label,
-                    thread_id=chat.thread,
-                )
-            )
+            try:
+                await self._save(self._session_of(chat, launch, launched.session_id))
+            finally:
+                runtime.resuming = None
             runtime.starting = runtime.launching = False
             if not await self._wanted(chat):
                 await self._stop_quietly(

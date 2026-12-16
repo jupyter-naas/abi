@@ -229,6 +229,32 @@ async def test_starting_resumes_the_last_conversation():
     assert await parts.sessions.get(OWNER) == replace(LIVE, session_id="session-3")
 
 
+async def test_a_resumed_conversation_is_the_master_s_before_the_service_answers():
+    """Its agent may start and list its work tools before the service's answer to the resume comes back: its session
+    is this Master's from the start, or its tool list is empty and stays so. A resume that fails gives it up."""
+    parts = Parts(SETTINGS, replace(LIVE, live=False, session_id="session-3"))
+    agent = parts.agent()
+    seen: list[set[str]] = []
+    launch = parts.launcher.launch
+
+    async def slow(asked):
+        seen.append(set(agent.sessions()))
+        return await launch(asked)
+
+    parts.launcher.launch = slow
+    await started(agent)
+    assert seen == [{"session-3"}]
+    assert set(agent.sessions()) == {"session-3"}
+
+    await agent.stop("usr_ada")
+    await agent.settled()
+    parts.launcher.failure = "The agent session service did not answer."
+    await agent.start(by=ADA)
+    await agent.settled()
+    assert seen[-1] == {"session-3"} and agent.sessions() == {}
+    await agent.close()
+
+
 @pytest.mark.parametrize(
     "before",
     [
