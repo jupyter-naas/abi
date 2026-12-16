@@ -152,6 +152,7 @@ API_ACTIONS = (
     ("POST", "/notes", "work:AddNote"),
     ("POST", "/move", "work:MoveTask"),
     ("POST", "/approve", "work:ApproveStage"),
+    ("POST", "/land", "work:LandTask"),
     ("POST", "/archive", "work:ArchiveTask"),
     ("POST", "/unarchive", "work:ArchiveTask"),
     ("POST", "/links", "work:LinkTasks"),

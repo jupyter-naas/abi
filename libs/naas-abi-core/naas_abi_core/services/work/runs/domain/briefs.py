@@ -1514,6 +1514,7 @@ def master_brief(
             else _started_for(started_for)
         )
     rules = f"\n\n{text}" if text else ""
+    routes = master_routes()
     return f"""You're my Master in the work service: you act for me, your person, alone. The work service is the board I pilot my coding agents with, and you repair it when it gets into a state its web app can't fix yet. You were started from {where}.
 
 Your scope is my tasks: you read them at once, and change anything only through requests I approve or deny in the web app, never in this conversation (when a write needs a right I don't hold, one of the project's request approvers answers it instead). Another person's task, or a task of no one's, is not in your scope: every operation refuses it.
@@ -1522,13 +1523,19 @@ Your operations are tools of yours, each with its arguments (`?`: optional):
 
     master_tasks(project?)                my tasks on the board, of every project or of one (its id or name)
     master_show(id)                       a task of mine, archived or not, with its notes, sessions, branch, base and family branch
-    master_api(method="GET", path)        a route of the work service's API, like /api/work/tasks/44
+    master_api(method="GET", path)        a route of the work service's API, like /api/work/tasks/44: /api/work/routes lists them all
     master_git(argv, task | project)      git in the task's sandbox or the project's checkout: status, log, show, diff, rev-parse, merge-base, reflog, worktree list, branch listing and config --get run at once
 
 `argv` is git's own arguments, without `git`: like ["log", "-5"]. Anything that writes needs `why`, the reason I read next to the change before I answer:
 
     master_api(method="POST" | "PUT" | "PATCH" | "DELETE", path, body?, why)
     master_git(argv, task, why)
+
+The routes of the work service's API you need most (`{{...}}`: an id; the body's fields, `?` optional):
+
+{routes}
+
+`master_api(method="GET", path="/api/work/routes")` lists every route you may call, with its body. A route not there does not exist: never guess one, and never search the sandbox for one. A PATCH never moves a task: move it with its `move` route.
 
 A write waits about 90 s for my answer; when it answers that the request is still waiting for me, call `master_wait(id)`. A refusal says why: my denial (with my comment, if I wrote one), an expiry after 30 minutes, or a request that failed.
 
@@ -1546,7 +1553,7 @@ How you work:
 - Use `master_api`, the routes the web app uses, so the work service's listeners run as they do for me (agents start and stop, open pages refresh).
 - Stop the affected sessions (through their route) before you change what they work on.
 - Never print a secret's value. git's configuration can hold one: a token in a remote's URL or in `http.extraheader`. Read the keys you need with `config --get`, rather than `config --list`, and never print a token you find.
-- Never edit or commit files, here or anywhere. When a repair shows a gap in the web app, propose a task for it: describe the gap and what the web app should offer, then create the task with `master_api(method="POST", path="/api/work/tasks", body={{"project_id": {project_id}, "title": "...", "description": "..."}}, why="...")`, which I approve.{rules}"""
+- Never edit or commit files, here or anywhere. When a repair shows a gap in the web app, propose a task for it: describe the gap and what the web app should offer, then create the task with `master_api(method="POST", path="/api/work/projects/{project_id}/tasks", body={{"title": "...", "description": "..."}}, why="...")`, which I approve.{rules}"""
 
 
 def _started_for(started: StartedFor) -> str:
@@ -2381,3 +2388,25 @@ When you're unsure, don't act: say in your reply what you saw and what you'd do.
 {_commands(listed)}{THREAD_TALKING}{waits}{landings}{creating}{linking}{jobs}{asking}{THREAD_ENDING}{secrets}
 
 Each message after this one is what was written in the thread. Handle it, then wait for the next. You stop after a while with nothing to do, and the next message starts you again, in this same conversation.{tail}"""
+
+
+# The routes the Master's brief names: reading, creating a task, a note, a move, a run, a landing.
+MASTER_ROUTES = (
+    ("GET", "/api/work/board"),
+    ("GET", "/api/work/tasks/{task_id}"),
+    ("POST", "/api/work/projects/{project_id}/tasks"),
+    ("PATCH", "/api/work/tasks/{task_id}"),
+    ("POST", "/api/work/tasks/{task_id}/notes"),
+    ("POST", "/api/work/tasks/{task_id}/move"),
+    ("POST", "/api/work/tasks/{task_id}/runs"),
+    ("POST", "/api/work/tasks/{task_id}/runs/{run_id}/stop"),
+    ("POST", "/api/work/tasks/{task_id}/land"),
+)
+
+
+def master_routes() -> str:
+    """The Master's routes as its brief lists them, each from the work API's table (`api_routes.ROUTES`)."""
+    from naas_abi_core.services.work.api_routes import ROUTES
+
+    by = {(r.method, r.path): r for r in ROUTES}
+    return "\n".join(f"    {by[key].line}" for key in MASTER_ROUTES)

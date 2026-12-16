@@ -1829,7 +1829,7 @@ def test_the_master_s_brief_holds_its_rules():
     assert "Never edit or commit files" in brief
     # A gap in the web app becomes a task, created through a request the owner approves.
     assert (
-        """master_api(method="POST", path="/api/work/tasks", body={"project_id": 4,"""
+        """master_api(method="POST", path="/api/work/projects/4/tasks", body={"title": "...","""
         in brief
     )
 
