@@ -274,7 +274,8 @@ def test_membership_tools_pass_the_asking_user_and_report_iams_refusals(
             return SimpleNamespace(id=user_id, email="me@b.co", name="Me")
 
     async def _with_db(fn):
-        return await fn(object())
+        # The invite counts its limits on the session's engine (``db.bind``, #2040).
+        return await fn(SimpleNamespace(bind=None))
 
     monkeypatch.setattr(
         nexus_admin_tools, "_workspace_service", lambda db: _Workspaces()
