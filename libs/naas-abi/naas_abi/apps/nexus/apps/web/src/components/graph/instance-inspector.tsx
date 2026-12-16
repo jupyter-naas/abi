@@ -27,7 +27,7 @@ function compactUri(uri: string): string {
   return uri.split(/[#/]/).filter(Boolean).pop() || uri;
 }
 
-export function InstanceInspector({ instance, graphUri, graphLabel, workspaceId, onClose, onSelectInstance, onOpenPage }: {
+export function InstanceInspector({ instance, graphUri, graphLabel, workspaceId, onClose, onSelectInstance, onOpenPage, headless = false }: {
   instance: DiscoveryInstance;
   graphUri: string;
   graphLabel?: string;
@@ -36,6 +36,8 @@ export function InstanceInspector({ instance, graphUri, graphLabel, workspaceId,
   onSelectInstance?: (instance: DiscoveryInstance) => void;
   /** The Knowledge graph opens the individual's own page there; elsewhere the full page is the editor. */
   onOpenPage?: () => void;
+  /** Without its own heading (name, IRI, class): a panel that already shows them. */
+  headless?: boolean;
 }) {
   const [roleFilter, setRoleFilter] = useState<'domain' | 'range'>('domain');
   const loadIcons = useOntologyIconsStore(state => state.load);
@@ -53,13 +55,13 @@ export function InstanceInspector({ instance, graphUri, graphLabel, workspaceId,
   const relations = (detail?.relations ?? []).filter(relation => relation.role === roleFilter);
 
   return <section className="graph-instance-inspector" aria-label="Instance details">
-    <header className="graph-browser-heading">
+    {headless ? null : <header className="graph-browser-heading">
       <div><OntologyTopicIcon subject={{ id: classUri, name: classLabel || label, type: 'entity' }} /><h2>{label}</h2>
         {instance.uri ? <p className="graph-inspector-uri">{instance.uri}</p> : null}
         {classUri && <Link className="graph-browser-class-link" href={classDefinitionHref(workspaceId, classUri)}>{classLabel}<ArrowUpRight size={13} /></Link>}
       </div>
       <button className="graph-browser-icon-button" type="button" aria-label="Close inspector" onClick={onClose}><X size={16} /></button>
-    </header>
+    </header>}
     <div className="graph-inspector-content">
       <p className="graph-browser-scope" title={graphUri}>Graph · {graphLabel || compactUri(graphUri)}</p>
       {loading ? <p className="graph-browser-message" role="status">Loading details…</p> : error ? <p className="graph-browser-message" role="alert">{error} <button type="button" onClick={retry}>Retry</button></p> : detail && <>

@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import dynamic from 'next/dynamic';
 import type { ReactNode } from 'react';
-import { ChevronRight, Crosshair, EyeOff, Maximize2, PanelRight, Pin, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, Crosshair, EyeOff, Maximize2, PanelRight, Pin, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
 import { ToolbarButton } from '@/components/database-view/primitives';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
@@ -282,7 +282,7 @@ export function GraphExploreMode({
         edges={visible.edges.map((edge) => ({ id: edge.id, source: edge.source, target: edge.target, type: edge.predicate, label: showLabels ? edge.label : '' }))}
         zones={state.zones}
         selectedNodeId={state.selected}
-        focusOnSelect={false}
+        focusOnSelect={!!state.selected}
         onSelect={select}
       />
     );
@@ -293,6 +293,7 @@ export function GraphExploreMode({
         edges={canvasEdges}
         positions={positions}
         selectedId={state.selected}
+        frameSelection
         focusId={state.layout === 'radial' ? centre : null}
         showEdgeLabels={showLabels}
         fitKey={`${state.layout}:${fitKey}:${state.layout === 'radial' ? centre : ''}`}
@@ -501,13 +502,22 @@ export function GraphExploreMode({
         <aside className="graph-workspace-panel graph-workspace-right" aria-label="Selected individual">
           <div className="graph-workspace-panel-head">
             <strong className="truncate" title={selected.label}>{selected.label}</strong>
+            {onOpenIndividual ? (
+              <button type="button" className="graph-icon-button" aria-label={`Open the page of ${selected.label}`} title="Open its page" onClick={() => onOpenIndividual(selected.id)}>
+                <ArrowUpRight size={14} aria-hidden />
+              </button>
+            ) : null}
+            <span className="flex-1" />
             <button type="button" className="graph-icon-button" aria-label="Close the inspector" onClick={() => setRight(false)}>
               <X size={14} aria-hidden />
             </button>
           </div>
           <p className="graph-workspace-meta">
             <span className="graph-check-swatch" style={{ background: bucketOf(selected.classUri).color }} />
-            {selected.classLabel || 'No class'} · {bucketOf(selected.classUri).type}
+            {selected.classLabel || 'No class'} · {bfoBucketName(bucketOf(selected.classUri))}
+          </p>
+          <p className="graph-inspector-uri" title={selected.id}>
+            {selected.id}
           </p>
           <div className="graph-workspace-actions">
             {selected.expanded ? (
@@ -527,11 +537,6 @@ export function GraphExploreMode({
             <button type="button" className="ontology-quick-filter" onClick={() => setState((current) => hideIndividual(current, selected.id))}>
               <EyeOff size={12} aria-hidden /> Hide
             </button>
-            {onOpenIndividual ? (
-              <button type="button" className="ontology-quick-filter" onClick={() => onOpenIndividual(selected.id)}>
-                Open page
-              </button>
-            ) : null}
           </div>
           {hood && hood.uri === selected.id ? (
             <section className="graph-workspace-section" aria-label="Neighbours">
@@ -570,6 +575,7 @@ export function GraphExploreMode({
             <div className="graph-workspace-inspector">
               <InstanceInspector
                 key={selected.id}
+                headless
                 instance={{ uri: selected.id, label: selected.label, class_uri: selected.classUri, class_label: selected.classLabel }}
                 graphUri={graphUri}
                 graphLabel={graphLabel}
@@ -581,7 +587,6 @@ export function GraphExploreMode({
                     selected: instance.uri,
                   }));
                 }}
-                onOpenPage={onOpenIndividual ? () => onOpenIndividual(selected.id) : undefined}
               />
             </div>
           ) : null}

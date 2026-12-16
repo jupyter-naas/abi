@@ -96,6 +96,7 @@ export function GraphFlowCanvas({
   focusId = null,
   showEdgeLabels,
   fitKey,
+  frameSelection = false,
   onSelect,
   onOpen,
   ariaLabel,
@@ -108,6 +109,8 @@ export function GraphFlowCanvas({
   showEdgeLabels: boolean;
   /** Fits the view again when it changes (a new layout, a new seed). */
   fitKey: string;
+  /** A selected node is framed with its neighbours only, not left far in the whole graph. */
+  frameSelection?: boolean;
   onSelect: (id: string | null) => void;
   /** Double click: expand an individual, drill into a cluster. */
   onOpen?: (id: string) => void;
@@ -171,6 +174,16 @@ export function GraphFlowCanvas({
     const id = window.setTimeout(() => void flow.current?.fitView({ padding: 0.12, duration: 250, maxZoom: FIT_MAX_ZOOM }), 30);
     return () => window.clearTimeout(id);
   }, [fitKey]);
+  // Framed again when its neighbours arrive (an expansion adds them after the click).
+  const linkedKey = linked ? [...linked].sort().join('|') : '';
+  useEffect(() => {
+    if (!frameSelection || !linkedKey) return;
+    const id = window.setTimeout(
+      () => void flow.current?.fitView({ nodes: linkedKey.split('|').map((node) => ({ id: node })), padding: 0.3, duration: 300, maxZoom: FIT_MAX_ZOOM }),
+      60,
+    );
+    return () => window.clearTimeout(id);
+  }, [frameSelection, linkedKey]);
 
   return (
     <div className="graph-flow-canvas" aria-label={ariaLabel}>
