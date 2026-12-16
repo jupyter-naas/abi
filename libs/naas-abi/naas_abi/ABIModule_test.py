@@ -334,6 +334,33 @@ def test_a_nexus_config_without_the_deployment_key_loads(
     assert "deployment-key" not in settings.model_dump_json()
 
 
+def test_a_nexus_config_that_still_sets_the_deployment_key_loads_and_ignores_it() -> (
+    None
+):
+    """A project config written before the key was removed still loads: the
+    setting is dropped with one warning that names it, never its value. An
+    empty value (old templates) is dropped without a word."""
+    from naas_abi_core import logger
+
+    from naas_abi import nexus_settings_kwargs
+
+    field = "abi_api" + "_key"
+    said: list[str] = []
+    sink = logger.add(lambda message: said.append(str(message)), level="WARNING")
+    try:
+        config = NexusConfig.model_validate({field: "old-deployment-key"})
+        for empty in ("", "  ", None):
+            quiet = NexusConfig.model_validate({field: empty})
+            assert field not in nexus_settings_kwargs(quiet)
+    finally:
+        logger.remove(sink)
+    assert field not in nexus_settings_kwargs(config)
+    warnings = [line for line in said if field in line]
+    assert len(warnings) == 1, said
+    assert "ignored" in warnings[0]
+    assert not any("old-deployment-key" in line for line in said)
+
+
 def test_the_shared_pages_sso_secret_loads_and_is_ignored() -> None:
     """``pages_sso_secret`` signed every portal's token; a project that still
     sets it loads (``NexusConfig`` forbids unknown keys), and nothing signs with it."""
