@@ -28,14 +28,14 @@ describe('the ontologies database', () => {
     workspaceId: null, records, total: 2, onOpen: () => {},
   }));
 
-  it('opens on the Gallery: logo, title, description and the three figures', () => {
+  it('opens on the Gallery: logo, title, description, classes and properties', () => {
     expect(html).toContain('class="data-card');
     expect(html).toContain(`data-ontology="${people.path}"`);
     expect(html).toContain(`aria-label="Open ${people.name}"`);
     expect(html).toContain('ontology-card-description');
     expect(html).toContain('>Classes<');
     expect(html).toContain('>Properties<');
-    expect(html).toContain('>Individuals<');
+    expect(html).not.toContain('>Individuals<');
     expect(html).not.toContain('>Types<');
     expect(html).not.toContain('>Coverage<');
     expect(html).not.toContain('>Board<');

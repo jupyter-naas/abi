@@ -8,6 +8,7 @@ import {
   importName,
   limitGroups,
   ontologiesBadge,
+  ontologiesKpis,
   ontologyDetailTab,
   ontologyGroups,
   ontologyKpis,
@@ -114,7 +115,7 @@ describe('the ontologies database', () => {
   it('starts on a Gallery, then a Table', () => {
     const views = ONTOLOGY_VIEWS.defaultViews();
     expect(views.map((v) => [v.type, v.name])).toEqual([['gallery', 'Gallery'], ['table', 'Table']]);
-    expect(views[0].visible).toEqual(['classes', 'properties', 'individuals']);
+    expect(views[0].visible).toEqual(['classes', 'properties']);
     expect(views[0].groupBy).toBeNull();
     expect(views[1].visible).toEqual(['module', 'source', 'types', 'coverage', 'imports']);
     expect(ONTOLOGY_VIEWS.storagePrefix).toBe('nexus.ontology.ontologies.views.v4');
@@ -176,6 +177,15 @@ describe('the ontologies database', () => {
     expect(ontologiesBadge(1)).toBe('1 ontology');
     expect(ontologiesBadge(12)).toBe('12 ontologies');
   });
+
+  it('breaks the properties of the ontologies listed down by kind and counts their restrictions', () => {
+    const records = ontologyRecords(tiles(), TERMS, ONTOLOGIES).filter((record) => record.path === people.path);
+    expect(ontologiesKpis(records, TERMS)).toMatchObject({
+      ontologies: 1, classes: 1, objectProperties: 1, dataProperties: 1, annotationProperties: 0, properties: 2, restrictions: 1, individuals: 1,
+    });
+    // Without the workspace's terms, no restriction is known.
+    expect(ontologiesKpis(records).restrictions).toBe(0);
+  });
 });
 
 describe('the ontology detail', () => {
@@ -189,10 +199,10 @@ describe('the ontology detail', () => {
       ['entity', 1], ['relationship', 1], ['attribute', 1], ['annotation', 0], ['individual', 1], ['restriction', 1],
     ]);
     expect(kpis.figures.map((figure) => [figure.label, figure.count, figure.labelRatio, figure.definitionRatio, figure.exampleRatio])).toEqual([
-      ['Class', 1, 1, 1, 0],
-      ['Object Property', 1, 1, 0, 0],
-      ['Data Property', 1, 1, 1, 1],
-      ['Annotation Property', 0, null, null, null],
+      ['Classes', 1, 1, 1, 0],
+      ['Object Properties', 1, 1, 0, 0],
+      ['Data Properties', 1, 1, 1, 1],
+      ['Annotation Properties', 0, null, null, null],
       ['Restrictions', 1, 0, 0, 0],
     ]);
     // Places' terms are not counted.
@@ -210,10 +220,10 @@ describe('the ontology detail', () => {
     // Weighted over Class, properties and annotations only; restrictions are excluded.
     expect(cards.map((card) => card.average)).toEqual([1, 2 / 3, 1 / 3]);
     expect(cards[1].byKind.map((row) => [row.label, row.ratio])).toEqual([
-      ['Class', 1],
-      ['Object Property', 0],
-      ['Data Property', 1],
-      ['Annotation Property', null],
+      ['Classes', 1],
+      ['Object Properties', 0],
+      ['Data Properties', 1],
+      ['Annotation Properties', null],
     ]);
   });
 

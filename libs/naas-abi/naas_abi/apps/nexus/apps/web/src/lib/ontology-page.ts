@@ -196,10 +196,10 @@ export function appliedFilterLabel(filter: Filter<OntologyKey>): string {
 
 const VIEW_TYPE_LABELS: Record<OntologyViewType, string> = { gallery: 'Gallery', table: 'Table' };
 
-const CARD_FIGURES: OntologyKey[] = ['classes', 'properties', 'individuals'];
+const CARD_FIGURES: OntologyKey[] = ['classes', 'properties'];
 
 const ONTOLOGY_VISIBLE: Record<OntologyViewType, OntologyKey[]> = {
-  // A card: its description, then classes, properties and individuals.
+  // A card: its description, then its classes and properties (every kind, one total).
   gallery: [...CARD_FIGURES],
   table: ['module', 'source', 'types', 'coverage', 'imports'],
 };
@@ -219,20 +219,26 @@ export const ONTOLOGY_VIEWS: DatabaseViewsOptions<OntologyKey, OntologyViewType>
 /** The figures over the ontologies the page lists (after the sidebar's filters): how many and
  *  in how many modules, then their classes, properties (object, data, annotation) and
  *  individuals, each counted once however many of the listed files declare it. */
-export function ontologiesKpis(records: OntologyRecord[]) {
-  const seen = { entity: new Set<string>(), property: new Set<string>(), individual: new Set<string>() };
+export function ontologiesKpis(records: OntologyRecord[], terms: DictionaryTerm[] = []) {
+  const seen = {
+    entity: new Set<string>(), relationship: new Set<string>(), attribute: new Set<string>(),
+    annotation: new Set<string>(), individual: new Set<string>(),
+  };
   for (const record of records) {
     for (const term of record.tile.terms) {
-      if (term.type === 'entity') seen.entity.add(term.id);
-      else if (term.type === 'relationship' || term.type === 'attribute' || term.type === 'annotation') seen.property.add(`${term.type}:${term.id}`);
-      else if (term.type === 'individual') seen.individual.add(term.id);
+      if (term.type in seen) seen[term.type as keyof typeof seen].add(term.id);
     }
   }
   return {
     ontologies: records.length,
     modules: new Set(records.map((record) => record.module)).size,
     classes: seen.entity.size,
-    properties: seen.property.size,
+    objectProperties: seen.relationship.size,
+    dataProperties: seen.attribute.size,
+    annotationProperties: seen.annotation.size,
+    properties: seen.relationship.size + seen.attribute.size + seen.annotation.size,
+    // Restrictions made in the listed ontologies, on the workspace's terms (their subjects may be declared elsewhere).
+    restrictions: dashboardRestrictions(terms, records.map((record) => record.path)).length,
     individuals: seen.individual.size,
   };
 }
@@ -251,10 +257,10 @@ export type OntologyBreakdown = { type: (typeof DASHBOARD_KINDS)[number]['type']
 
 /** The five figures of one ontology, in the order the detail page shows them. */
 const KIND_FIGURES = [
-  { type: 'entity', label: 'Class' },
-  { type: 'relationship', label: 'Object Property' },
-  { type: 'attribute', label: 'Data Property' },
-  { type: 'annotation', label: 'Annotation Property' },
+  { type: 'entity', label: 'Classes' },
+  { type: 'relationship', label: 'Object Properties' },
+  { type: 'attribute', label: 'Data Properties' },
+  { type: 'annotation', label: 'Annotation Properties' },
   { type: 'restriction', label: 'Restrictions' },
 ] as const;
 
