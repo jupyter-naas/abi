@@ -423,9 +423,12 @@ def test_a_wait_on_a_task_with_no_owner_goes_to_the_request_approvers(world):
     assert _items(world, "mia") == [] and _items(world, "max") == []
 
 
-def _held_follow(monkeypatch: Any, until: Any) -> None:
-    """The host follows a run's session only once `until(session_id)` is true (at most 20 s): its start returns late,
-    as on a busy loop, while the session's agent goes on."""
+def _held_follow(
+    monkeypatch: Any, until: Any, reads: bool = True, then: float = 0.2
+) -> None:
+    """The host follows a run's session only once `until(session_id)` is true (at most 20 s), and `then` seconds
+    after: its start returns late, as on a busy loop, while the session's agent goes on. `reads`: `until` reads the
+    store (in a thread); else it is asked on the loop, so the start returns as soon as it is true."""
     import asyncio
 
     from naas_abi_core.services.work.host import host as host_module
@@ -441,11 +444,15 @@ def _held_follow(monkeypatch: Any, until: Any) -> None:
 
             async def start(self, spec: Any) -> Any:
                 started = await inner.start(spec)
-                for _ in range(400):
-                    if await asyncio.to_thread(until, started.session_id):
+                for _ in range(2000):
+                    if (
+                        await asyncio.to_thread(until, started.session_id)
+                        if reads
+                        else until(started.session_id)
+                    ):
                         break
-                    await asyncio.sleep(0.05)
-                await asyncio.sleep(0.2)
+                    await asyncio.sleep(0.01)
+                await asyncio.sleep(then)
                 return started
 
         self._sessions = Held()
@@ -470,7 +477,10 @@ def test_a_request_that_opens_before_the_host_follows_its_session_is_still_its_c
         return await takes(session_id, owner)
 
     monkeypatch.setattr(world.host, "takes_session_wait", recording)
-    _held_follow(monkeypatch, lambda session_id: session_id in asked)
+    # The start returns once the work service was asked: well within the time the answer waits for it.
+    _held_follow(
+        monkeypatch, lambda session_id: session_id in asked, reads=False, then=0.0
+    )
     project = _project(world)
     _asking(world.work)
     key = project_key(project.id, world.people["mia"].id)
