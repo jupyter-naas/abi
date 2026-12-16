@@ -122,6 +122,22 @@ async def test_the_list_reads_the_read_model_once_built_and_stays_scoped(wired):
 
 
 @pytest.mark.asyncio
+async def test_the_list_carries_each_graphs_description_from_the_catalog_and_the_read_model(wired):
+    created = await wired.create("member", "ws-1", "Sales")
+    service = await wired.service("member", "ws-1")
+    with wired.world.acting("member"):
+        await service.update_graph("ws-1", created.uri, "Sales", "Orders and invoices")
+    scope = await wired.world.view("member", "ws-1")
+    from_catalog = GraphService(lambda: wired.world.store, access_scope=scope)
+    await wired.read_model.rebuild()
+    for reader in (from_catalog, await wired.service("member", "ws-1")):
+        with wired.world.acting("member"):
+            packs = await reader.list_graphs("ws-1")
+        listed = {g.uri: g for pack in packs for g in pack.graphs}
+        assert listed[created.uri].description == "Orders and invoices"
+
+
+@pytest.mark.asyncio
 async def test_the_overview_never_counts_while_the_page_waits(wired):
     created = await wired.create("member", "ws-1", "Sales")
     await wired.person("member", "ws-1", created.uri, "Alice Martin")

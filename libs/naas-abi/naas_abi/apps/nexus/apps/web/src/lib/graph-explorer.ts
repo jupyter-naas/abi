@@ -8,6 +8,8 @@ export interface ExplorerGraph {
   can_write?: boolean;
   /** The catalog's last change of the graph (ISO), when it records one. */
   updated_at?: string | null;
+  /** What the graph holds, as typed when it was created or edited. */
+  description?: string | null;
   /** The workspace IAM placed the graph in (its owner), none when placed nowhere. */
   owner_workspace_id?: string | null;
   owner_workspace_name?: string | null;

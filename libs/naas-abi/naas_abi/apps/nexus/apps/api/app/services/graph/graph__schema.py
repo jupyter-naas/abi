@@ -69,6 +69,8 @@ class GraphInfoData:
     can_write: bool = False
     # The catalog's last change of the graph (``dcterms:modified``, else ``created``), ISO.
     updated_at: str | None = None
+    # What the graph holds, as typed when it was created or edited (``nexus:description``).
+    description: str | None = None
 
 
 @dataclass(frozen=True)

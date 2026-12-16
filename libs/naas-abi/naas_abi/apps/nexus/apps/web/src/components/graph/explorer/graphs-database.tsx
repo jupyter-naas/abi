@@ -32,12 +32,14 @@ export interface GraphRecord {
   access: 'Read and write' | 'Read only' | null;
   /** The catalog's last change (ISO), null when it records none. */
   updatedAt: string | null;
+  /** What the graph holds, as typed when it was created or edited. */
+  description: string | null;
   pending: boolean;
   /** Metrics the store could not read for this graph. */
   unavailable: string[];
 }
 
-export type GraphKey = 'name' | 'role' | 'iri' | 'triples' | 'instances' | 'classes' | 'owner' | 'access' | 'updated';
+export type GraphKey = 'name' | 'description' | 'role' | 'iri' | 'triples' | 'instances' | 'classes' | 'owner' | 'access' | 'updated';
 export type GraphViewType = 'gallery' | 'table';
 
 export const THIS_WORKSPACE = 'This workspace';
@@ -61,6 +63,7 @@ export function graphRecords(metrics: ExplorerGraphMetrics[], target: KnowledgeG
       owner,
       access: target.scope === 'platform' ? null : graph.can_write ? 'Read and write' : 'Read only',
       updatedAt: graph.updated_at ?? null,
+      description: graph.description?.trim() || null,
       pending: !!graph.pending,
       unavailable: graph.unavailable ?? [],
     };
@@ -76,6 +79,7 @@ const numberKey = (value: number | null): string => (value === null ? '' : Strin
 
 const PROPERTIES: PropertyDef<GraphRecord, GraphKey>[] = [
   { key: 'name', label: 'Graph', type: 'title', values: (r) => [r.label] },
+  { key: 'description', label: 'Description', type: 'text', values: (r) => one(r.description) },
   { key: 'role', label: 'Role', type: 'select', values: (r) => [r.role] },
   { key: 'iri', label: 'IRI', type: 'text', values: (r) => [r.uri] },
   {
@@ -201,7 +205,7 @@ export function GraphCard({
     );
   }
   const facts = visible
-    .filter((key) => !BADGE_KEYS.includes(key) && key !== 'name')
+    .filter((key) => !BADGE_KEYS.includes(key) && key !== 'name' && key !== 'description')
     .map((key) => ({ id: key, label: GRAPHS_SCHEMA.propertyByKey[key].label, value: figure(record, key) }));
   return (
     <DataCard
@@ -209,6 +213,7 @@ export function GraphCard({
       title={record.label}
       titleHint={record.uri}
       badges={badges.length > 0 ? badges : undefined}
+      summary={record.description ?? undefined}
       facts={facts}
       data-graph={record.uri}
       aria-label={`Open ${record.label}`}

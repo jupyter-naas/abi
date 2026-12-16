@@ -32,6 +32,7 @@ const METRICS = [
     owner_workspace_id: 'ws-1',
     owner_workspace_name: 'Acme',
     updated_at: '2026-11-30T10:00:00+00:00',
+    description: '  Orders and invoices of the sales team.  ',
   }),
   graph('https://ontology.example.org/graph/leads', 'Leads', {
     role_label: 'crm',
@@ -68,9 +69,10 @@ describe('the graphs database', () => {
       owner: 'This workspace',
       access: 'Read and write',
       updatedAt: '2026-11-30T10:00:00+00:00',
+      description: 'Orders and invoices of the sales team.',
     });
     // Another workspace's graph shows its name; what the caller may do is read.
-    expect(leads).toMatchObject({ owner: 'Demo', access: 'Read only', updatedAt: null });
+    expect(leads).toMatchObject({ owner: 'Demo', access: 'Read only', updatedAt: null, description: null });
     // A graph still being counted has no figures yet, not zero.
     expect(schema).toMatchObject({ owner: null, instances: null, pending: true });
   });

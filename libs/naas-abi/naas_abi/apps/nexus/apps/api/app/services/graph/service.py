@@ -809,19 +809,20 @@ _CATALOG = _CatalogCache(CATALOG_TTL_SECONDS)
 
 
 def _read_catalog(store: Any) -> tuple[GraphInfoData, ...]:
-    """Every ``KnowledgeGraph`` of Nexus's catalog, one per row (label, role, last
-    change: ``dcterms:modified``, else ``created``), as ``api``."""
+    """Every ``KnowledgeGraph`` of Nexus's catalog, one per row (label, role, description,
+    last change: ``dcterms:modified``, else ``created``), as ``api``."""
     from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import catalog_update_dates
 
     query = f"""
     PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
     PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
     PREFIX nexus: <http://ontology.naas.ai/nexus/>
-    SELECT DISTINCT ?uri ?label ?role_label
+    SELECT DISTINCT ?uri ?label ?role_label ?description
     WHERE {{
         GRAPH <{NEXUS_GRAPH_URI}> {{
             ?uri rdf:type <{KnowledgeGraph._class_uri}> .
             OPTIONAL {{ ?uri rdfs:label ?label . }}
+            OPTIONAL {{ ?uri nexus:description ?description . }}
             OPTIONAL {{
                 ?uri nexus:hasKnowledgeGraphRole ?role_uri .
                 ?role_uri rdfs:label ?role_label .
@@ -846,6 +847,7 @@ def _read_catalog(store: Any) -> tuple[GraphInfoData, ...]:
                 )
                 or "unknown",
                 updated_at=dates.get(graph_uri),
+                description=str(row.description) if row.description else None,
             )
         )
     return tuple(rows)
@@ -2605,6 +2607,7 @@ class GraphService:
                     label=record.label,
                     role_label=role_label,
                     updated_at=record.updated_at.isoformat() if record.updated_at else None,
+                    description=record.description or None,
                 )
             )
         extra_uris = self.access_scope.readable if self.access_scope is not None else set()

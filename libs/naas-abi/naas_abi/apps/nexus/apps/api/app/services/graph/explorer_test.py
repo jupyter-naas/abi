@@ -546,20 +546,23 @@ class GraphListingTest(unittest.TestCase):
                         role_label="data",
                         can_write=True,
                         updated_at="2026-11-30T10:00:00+00:00",
+                        description="Orders and invoices",
                     ),
                     GraphInfoData(id=G2, uri=G2, label="Leads", role_label="data"),
                 ],
             )
         ]
 
-    def test_overview_tiles_carry_the_write_access_and_the_update_date(self) -> None:
+    def test_overview_tiles_carry_access_update_date_and_description(self) -> None:
         for graphs in ([G1, G2], []):
             data = overview(self.store, self.packs, graphs, SCHEMA)
             tiles = {g["uri"]: g for g in data["graph_metrics"]}
             self.assertIs(tiles[G1]["can_write"], True)
             self.assertEqual(tiles[G1]["updated_at"], "2026-11-30T10:00:00+00:00")
+            self.assertEqual(tiles[G1]["description"], "Orders and invoices")
             self.assertIs(tiles[G2]["can_write"], False)
             self.assertIsNone(tiles[G2]["updated_at"])
+            self.assertIsNone(tiles[G2]["description"])
 
     def test_owners_name_the_workspace_of_each_graph(self) -> None:
         data = overview(self.store, self.packs, [G1, G2], SCHEMA)

@@ -629,6 +629,7 @@ def overview(
             "role_label": pack.role_label,
             "can_write": g.can_write,
             "updated_at": g.updated_at,
+            "description": g.description,
         }
         for pack in packs
         for g in pack.graphs
