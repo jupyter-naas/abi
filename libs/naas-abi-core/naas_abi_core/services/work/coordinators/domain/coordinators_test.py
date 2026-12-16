@@ -345,7 +345,7 @@ async def test_a_conversation_whose_session_failed_or_was_closed_starts_fresh(
     assert all(launch.resume != "session-1" for launch in parts.launcher.launches[2:])
 
 
-@pytest.mark.parametrize("by", ["message", "again", "logins"])
+@pytest.mark.parametrize("by", ["again", "logins"])
 async def test_a_coordinator_whose_agent_never_starts_says_why_and_waits_for_a_change(
     parts, by
 ):
@@ -353,7 +353,7 @@ async def test_a_coordinator_whose_agent_never_starts_says_why_and_waits_for_a_c
     program): the first failure ends it, its state says why, and nothing starts it again by itself, neither the
     service's reports, the sweep (however long it waits), nor a wake of the work service: else each failure starts a
     fresh session at once, over and over. A change starts it again, fresh: its person adds a login, or writes to it,
-    or wakes it."""
+    or wakes it (`again`; their message passes it too: `conversations_test`)."""
     why = "No login of yours can run this profile"
     parts.launcher.refusing = why
     coordinators = parts.coordinators()
@@ -420,6 +420,47 @@ async def test_a_coordinator_whose_session_failed_otherwise_waits_longer_each_ti
         await coordinators.settled()
         assert len(parts.launcher.launches) == starts + 1
         assert parts.launcher.launches[-1].resume is None
+
+
+async def test_a_session_that_starts_then_fails_waits_longer_each_time_on_the_runs_launcher(
+    parts,
+):
+    """On the real launcher, a new session reports `starting` first: that is no start yet. Each one that then fails
+    waits twice as long as the one before (30 s, 60 s, 120 s), never 30 s again and again."""
+    from naas_abi_core.services.work.coordinators.adapters.secondary.runs_coordinator_launcher import (
+        RunsCoordinatorLauncher,
+    )
+    from naas_abi_core.services.work.runs.adapters.secondary.in_memory_runs import (
+        InMemoryRuns,
+    )
+
+    runs = InMemoryRuns()
+    runs.start_state = SessionState.STARTING
+    parts.launcher = RunsCoordinatorLauncher(runs, parts.clock)
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    await coordinators.settled()
+
+    for wait in (30, 60, 120):
+        session = list(runs.sessions)[-1]
+        assert runs.sessions[session].state is SessionState.STARTING
+        coordinators.sessions_changed({session})  # the service reports it starting
+        await coordinators.settled()
+        runs.fail_session(session, "The sandbox broke")
+        coordinators.sessions_changed({session})
+        await coordinators.settled()
+        starts = len(runs.started)
+
+        await woken(coordinators, "news")  # too early: it waits
+        parts.clock.now += wait - 1
+        await coordinators.tick()
+        await coordinators.settled()
+        assert len(runs.started) == starts, wait
+
+        parts.clock.now += 1
+        await coordinators.tick()
+        await coordinators.settled()
+        assert len(runs.started) == starts + 1, wait
 
 
 async def test_a_conversation_gone_with_no_reason_waiting_sleeps_and_is_not_refused(

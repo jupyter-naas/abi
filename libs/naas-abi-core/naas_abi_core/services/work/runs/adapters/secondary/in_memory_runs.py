@@ -41,6 +41,9 @@ class InMemoryRuns:
         # Why a session failed, as the agent session service says it (`fail_session`).
         self.reasons: dict[str, SessionFailure] = {}
         self.waiting = False
+        # The state a new session reports first, when not RUNNING (or WAITING with `waiting`): STARTING, as the
+        # service reports an agent still coming up.
+        self.start_state: SessionState | None = None
         # What a build's sandbox says it cut the task's branch from, when not what it was asked for.
         self.cut: SessionStarted | None = None
         self._ids = itertools.count(1)
@@ -78,6 +81,8 @@ class InMemoryRuns:
         self._raise("start")
         session_id = f"session-{next(self._ids)}"
         state = SessionState.WAITING if self.waiting else SessionState.RUNNING
+        if self.start_state is not None:
+            state = self.start_state
         self.sessions[session_id] = Session(session_id, spec, state, [spec.brief])
         self._by_run[spec.run_id] = session_id
         self.started.append(spec)

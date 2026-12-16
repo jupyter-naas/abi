@@ -543,9 +543,10 @@ class Coordinators:
         again: bool = False,
     ) -> CoordinatorState:
         """Starts the coordinator unless it is live or starting, and queues `reason` to go in once it takes input: about
-        `task_id`, or a `message` someone wrote, which order what goes in (`next_reason`). After a failed start, a `message`
-        or its person's own wake (`again`) starts it at once; any other wake queues its reason alone until a change
-        clears a lasting refusal, or the wait after another failure is over. Raises
+        `task_id`, or a `message` someone wrote, which order what goes in (`next_reason`). After a failed start, only its
+        person's own act (`again`: their message, their Wake) starts it at once; any other wake, a message of another
+        agent too (its Master, a coordinator above it), queues its reason alone until a change clears a lasting
+        refusal, or the wait after another failure is over. Raises
         StartRefused before anything starts (off), which its state's `error` says too; a failure of the agent session
         service shows in its state's `error` alone. Raises InvalidRequest or CoordinatorNotFound."""
         text = reason.strip()
@@ -599,7 +600,7 @@ class Coordinators:
                 runtime.error = str(refused)
                 self._changed()
                 raise
-            if again or message:
+            if again:
                 _clear_failures(runtime)  # its person's own act: it tries at once
             if (
                 not runtime.starting
@@ -1223,9 +1224,10 @@ class Coordinators:
                 return
             if seen is not None:
                 self._observe(runtime, seen)
-                runtime.failures = (
-                    0  # its agent started: the next failure waits the least again
-                )
+                if seen.up:
+                    # Its agent really started: the next failure waits the least again. Not one still starting,
+                    # which may fail yet: the wait after each failure grows.
+                    runtime.failures = 0
                 if not seen.ended:
                     return
             runtime.sent_at, runtime.brief_pending, runtime.ended = None, False, True

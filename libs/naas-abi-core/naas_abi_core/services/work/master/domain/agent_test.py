@@ -1458,3 +1458,50 @@ async def test_after_a_restart_an_ended_master_whose_session_is_gone_stops_nothi
     await agent.settled()
 
     assert parts.launcher.stops == []
+
+
+async def test_a_coordinator_s_master_that_starts_then_fails_waits_longer_each_time_on_the_runs_launcher(
+    parts,
+):
+    """On the real launcher, a new session reports `starting` first: that is no start yet. Each Master of the
+    coordinator that then fails waits twice as long as the one before (30 s, 60 s, 120 s) before its coordinator's
+    next request starts one, never 30 s again and again."""
+    from naas_abi_core.services.work.master.adapters.secondary.runs_agent_launcher import (
+        RunsAgentLauncher,
+    )
+    from naas_abi_core.services.work.runs.adapters.secondary.in_memory_runs import (
+        InMemoryRuns,
+    )
+    from naas_abi_core.services.work.runs.domain.models import (
+        ProjectInfo,
+        SessionState,
+    )
+
+    class Projects:
+        async def project(self, project_id: int) -> ProjectInfo:
+            return ProjectInfo(project_id, "web", "acme", (), workspace_id="w1")
+
+    runs = InMemoryRuns()
+    runs.start_state = SessionState.STARTING
+    parts.launcher = RunsAgentLauncher(runs, Projects(), clock=lambda: parts.now)
+    agent = parts.agent()
+    await started_for(agent)
+
+    for wait in (30, 60, 120):
+        session = list(runs.sessions)[-1]
+        agent.sessions_changed({session})  # the service reports it starting
+        await agent.settled()
+        runs.fail_session(session, "The sandbox broke")
+        agent.sessions_changed({session})
+        await agent.settled()
+        assert not (await agent.coordinator(ACME.key)).live
+        starts = len(runs.started)
+
+        parts.now += wait - 1
+        with pytest.raises(StartRefused):
+            await started_for(agent)
+        assert len(runs.started) == starts, wait
+        parts.now += 1
+        await started_for(agent)
+        assert len(runs.started) == starts + 1, wait
+    await agent.close()

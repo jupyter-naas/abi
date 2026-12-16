@@ -300,7 +300,9 @@ class Conversations:
             raise OutOfScope(NOT_YOUR_COORDINATOR)
         text = message_text(text)
         author = author_name(author)
-        await self._coordinators.wake(key, from_sender(author, text), message=True)
+        await self._coordinators.wake(
+            key, from_sender(author, text), message=True, again=True
+        )
         return await self.add(
             NewEntry(key, EntryKind.YOU, text, self._clock(), author=author)
         )

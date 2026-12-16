@@ -105,6 +105,36 @@ async def test_its_person_s_message_wakes_a_sleeping_coordinator_with_it_typed_i
     assert await chat.entries() == [entry]
 
 
+async def test_only_its_person_s_message_starts_again_a_coordinator_refused_for_good(
+    chat,
+):
+    """Its agent never starts, in a way a retry cannot clear (no login of its person can run its program). A message
+    of another agent (its person's Master, the workspace's coordinator, a notice of the organisation's) queues its
+    text and starts nothing: else each one starts a fresh session that fails again. Its person's own message starts
+    it again."""
+    chat.parts.launcher.refusing = "No login of yours can run this profile"
+    await chat.conversations.message(WEB, "Ada", "Look at #44.", by="ann")
+    await chat.settled()
+    chat.coordinators.sessions_changed({"session-5"})
+    await chat.settled()
+    assert len(chat.parts.launcher.launches) == 1
+    assert "No login of yours" in ((await chat.coordinators.state(WEB)).error or "")
+
+    await chat.conversations.from_master(WEB, "Stop #45's reviewer.", person="ann")
+    await chat.conversations.send(ACME_PLACE, "web", "Hold #44 until api lands.")
+    await chat.conversations.notify(
+        ORG_PLACE, WEB, "the organisation coordinator", "Added #12 in Incoming.", 12
+    )
+    await chat.settled()
+    assert len(chat.parts.launcher.launches) == 1
+    assert (await chat.coordinators.state(WEB)).queued == 4
+
+    chat.parts.launcher.refusing = None
+    await chat.conversations.message(WEB, "Ada", "Try again.", by="ann")
+    await chat.settled()
+    assert len(chat.parts.launcher.launches) == 2
+
+
 async def test_a_person_writes_to_their_own_coordinators_alone(chat):
     """bob writes to none of ann's coordinators, nor finds one; his own chain is his, all off until he switches it on."""
     with pytest.raises(OutOfScope, match="their own coordinators alone"):

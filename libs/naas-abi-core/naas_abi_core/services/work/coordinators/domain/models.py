@@ -424,6 +424,16 @@ class SeenAgent:
         """Its agent never started: it never runs again, and a new start is a fresh one."""
         return self.state is SessionState.FAILED
 
+    @property
+    def up(self) -> bool:
+        """Its agent really started (ready, at work, waiting or idle): not one still starting, nor one that failed."""
+        return self.state in (
+            SessionState.READY,
+            SessionState.RUNNING,
+            SessionState.WAITING,
+            SessionState.IDLE,
+        )
+
 
 @dataclass(frozen=True)
 class CoordinatorLaunch:

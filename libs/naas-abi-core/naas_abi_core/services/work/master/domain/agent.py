@@ -783,9 +783,10 @@ class MasterAgent:
                 return
             seen = await self._launcher.seen(current.session_id)
             if seen is not None and not seen.ended:
-                runtime.failures = (
-                    0  # its agent started: the next failure waits the least again
-                )
+                if seen.up:
+                    # Its agent really started: the next failure waits the least again. Not one still starting,
+                    # which may fail yet: the wait after each failure grows.
+                    runtime.failures = 0
                 return
             if (
                 seen is None
