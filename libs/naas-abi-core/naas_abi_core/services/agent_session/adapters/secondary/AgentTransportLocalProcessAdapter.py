@@ -20,6 +20,8 @@ empty, as a terminal's bytes are never kept.
 
 A person's files go to ``<root>/<owner>/<session>/.pastes/<file id>/<name>``
 (``local_paste_files``: no symlink below the session's folder is followed).
+``get_file`` reads a regular file anywhere in the session's folder (the
+agent's working folder, its home and its ``TMPDIR``), never outside it.
 """
 
 from __future__ import annotations
@@ -34,10 +36,12 @@ import struct
 import sys
 from collections import deque
 from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 
 from naas_abi_core.services.agent_session.adapters.secondary.local_paste_files import (
     put_local_file,
+    read_local_file,
     remove_local_files,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
@@ -45,6 +49,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentTransport,
     FileTarget,
     LaunchSpec,
+    SandboxFile,
     TerminalSize,
 )
 from naas_abi_core.services.agent_session.paste_files import PASTES_FOLDER
@@ -425,3 +430,9 @@ class AgentTransportLocalProcessAdapter(AgentTransport):
     async def remove_files(self, target: FileTarget) -> None:
         folder = self.folder(target.owner, target.session_id)
         await asyncio.to_thread(remove_local_files, folder)
+
+    def get_file(
+        self, target: FileTarget, path: str, *, max_bytes: int
+    ) -> AbstractAsyncContextManager[SandboxFile]:
+        folder = self.folder(target.owner, target.session_id)
+        return read_local_file(folder, path, max_bytes=max_bytes)

@@ -94,6 +94,11 @@ class Client(ClientMixin):
     disabled: bool = False
     # "config" (seeded at start, follows the configuration) or "admin".
     source: str = "admin"
+    # Where /logout may send the browser after sign-out: exact matches only.
+    # Stored only when not empty (``to_doc``): an IdP older than this field
+    # cannot read a client that has it (its ``from_doc`` passes every key), so
+    # a client with a list must lose it before a downgrade; others need nothing.
+    post_logout_redirect_uris: list[str] = field(default_factory=list)
 
     # -- authlib's ClientMixin ----------------------------------------------
 
@@ -141,7 +146,12 @@ class Client(ClientMixin):
     # -- documents ----------------------------------------------------------
 
     def to_doc(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        # An empty list is not stored: a client without one stays readable by
+        # an older IdP, and seeding does not rewrite the clients it stored.
+        if not data["post_logout_redirect_uris"]:
+            del data["post_logout_redirect_uris"]
+        return data
 
     @classmethod
     def from_doc(cls, data: dict[str, Any]) -> Client:

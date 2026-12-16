@@ -1557,11 +1557,14 @@ def test_the_overlay_adds_the_builtin_idp_as_the_identity_provider(
 
 def test_only_the_idp_module_is_told_the_client_secret(monkeypatch, tmp_path) -> None:
     spawned: dict = {}
+    monkeypatch.delenv("ABI_IDP_POST_LOGOUT_REDIRECT_URIS", raising=False)
     monkeypatch.setattr(dev, "_dev_dir", lambda: tmp_path)
     monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
     monkeypatch.setattr(dev, "_read_pid", lambda spec: None)
     monkeypatch.setattr(
-        dev, "_load_or_create_instance", lambda: {"ports": {"api": 9942}}
+        dev,
+        "_load_or_create_instance",
+        lambda: {"ports": {"api": 9942, "nexus-web": 9943}},
     )
     monkeypatch.setattr(
         dev,
@@ -1589,7 +1592,26 @@ def test_only_the_idp_module_is_told_the_client_secret(monkeypatch, tmp_path) ->
         spawned["idp"]["ABI_IDP_REDIRECT_URIS"]
         == "http://localhost:9942/api/auth/oidc/callback"
     )
+    # The exact login page Nexus sends after sign-out: its FRONTEND_URL plus
+    # /auth/login.
+    public: dict[str, str] = {}
+    dev._set_public_hosts(public, 9943, 9942)
+    assert (
+        spawned["idp"]["ABI_IDP_POST_LOGOUT_REDIRECT_URIS"]
+        == public["FRONTEND_URL"] + "/auth/login"
+        == "http://localhost:9943/auth/login"
+    )
     assert not any(k.startswith("ABI_IDP_") for k in spawned["researcher"])
+
+    # A value the project sets (its own frontend_url) is kept.
+    monkeypatch.setenv(
+        "ABI_IDP_POST_LOGOUT_REDIRECT_URIS", "https://app.example.com/auth/login"
+    )
+    dev._start_module(implicit_idp_module(), overlay)
+    assert (
+        spawned["idp"]["ABI_IDP_POST_LOGOUT_REDIRECT_URIS"]
+        == "https://app.example.com/auth/login"
+    )
 
 
 def test_nexus_web_keeps_its_open_key_next_to_nats() -> None:

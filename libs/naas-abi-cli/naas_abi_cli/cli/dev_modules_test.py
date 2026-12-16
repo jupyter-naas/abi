@@ -175,11 +175,18 @@ def test_the_identity_block_and_the_idp_environment_agree():
     provider = block["providers"][0]
     assert block["default_provider"] == provider["name"] == "builtin"
     assert provider["provisioning"] == "builtin"
-    env = idp_environment(origin, "s3cret-s3cret-s3cret-s3cret")
+    env = idp_environment(
+        origin, "s3cret-s3cret-s3cret-s3cret", web_origin="http://localhost:9943/"
+    )
     assert env["ABI_IDP_ISSUER"] == provider["issuer"] == f"{origin}/idp"
     assert env["ABI_IDP_CLIENT_ID"] == provider["client_id"]
     assert env["ABI_IDP_CLIENT_SECRET"] == provider["client_secret"]
     assert env["ABI_IDP_REDIRECT_URIS"] == f"{origin}/api/auth/oidc/callback"
+    # Where Nexus sends the browser after sign-out: its frontend_url without
+    # the trailing slash, plus /auth/login. Never a sign-in redirect URI.
+    assert (
+        env["ABI_IDP_POST_LOGOUT_REDIRECT_URIS"] == "http://localhost:9943/auth/login"
+    )
     # The block validates as the engine's configuration.
     from naas_abi_core.engine.engine_configuration.EngineConfiguration_Identity import (
         IdentityConfiguration,
@@ -195,7 +202,11 @@ def test_the_idp_module_gets_its_configuration_and_other_modules_do_not(tmp_path
         implicit_idp_module(),
         OVERLAY,
         tmp_path,
-        {**idp_environment("http://localhost:9942", "x" * 32)},
+        {
+            **idp_environment(
+                "http://localhost:9942", "x" * 32, web_origin="http://localhost:9943"
+            )
+        },
         service_key=KEY,
     )
     assert env["ABI_IDP_ISSUER"] == "http://localhost:9942/idp"

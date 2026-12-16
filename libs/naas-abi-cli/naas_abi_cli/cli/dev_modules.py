@@ -159,15 +159,21 @@ def builtin_identity(issuer: str, client_secret: str) -> dict:
     }
 
 
-def idp_environment(api_origin: str, client_secret: str) -> dict[str, str]:
+def idp_environment(
+    api_origin: str, client_secret: str, *, web_origin: str
+) -> dict[str, str]:
     """What the built-in IdP module is told: where it is served, the client ABI
     signs in as, and (dev only, the mail goes to a local file) that an address
-    may register itself. ``api_origin``: where the browser reaches the API."""
+    may register itself. ``api_origin``: where the browser reaches the API;
+    ``web_origin``: where it reaches the web app (Nexus's ``frontend_url``)."""
     return {
         IDP_ISSUER_ENV: f"{api_origin}/idp",
         "ABI_IDP_CLIENT_ID": IDP_CLIENT_ID,
         "ABI_IDP_CLIENT_SECRET": client_secret,
         "ABI_IDP_REDIRECT_URIS": f"{api_origin}/api/auth/oidc/callback",
+        # Nexus sends its login page as post_logout_redirect_uri after sign-out;
+        # the IdP redirects only to an exact entry of this list.
+        "ABI_IDP_POST_LOGOUT_REDIRECT_URIS": f"{web_origin.rstrip('/')}/auth/login",
         "ABI_IDP_SIGNUP": "1",
     }
 

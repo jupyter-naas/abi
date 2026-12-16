@@ -12,7 +12,8 @@ agent's TUI mode (``--tui <ACP session id>`` in the spec's arguments).
 
 A person's files go to ``<files_root>/<owner>/<session>/.pastes/<file id>/<name>``
 on this host's disk (``files_root``: a new temporary folder by default), where
-the fake agent reads them.
+the fake agent reads them. ``get_file`` reads a regular file of
+``<files_root>/<owner>/<session>``, as the local-process transport does.
 """
 
 from __future__ import annotations
@@ -22,10 +23,12 @@ import re
 import tempfile
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 
 from naas_abi_core.services.agent_session.adapters.secondary.local_paste_files import (
     put_local_file,
+    read_local_file,
     remove_local_files,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
@@ -33,6 +36,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentTransport,
     FileTarget,
     LaunchSpec,
+    SandboxFile,
     TerminalSize,
 )
 from naas_abi_core.services.agent_session.paste_files import PASTES_FOLDER
@@ -278,3 +282,12 @@ class AgentTransportInMemoryAdapter(AgentTransport):
 
     async def remove_files(self, target: FileTarget) -> None:
         await asyncio.to_thread(remove_local_files, self._folder(target))
+
+    def session_folder(self, target: FileTarget) -> Path:
+        """The session's folder on this host: where ``get_file`` reads."""
+        return self._folder(target)
+
+    def get_file(
+        self, target: FileTarget, path: str, *, max_bytes: int
+    ) -> AbstractAsyncContextManager[SandboxFile]:
+        return read_local_file(self._folder(target), path, max_bytes=max_bytes)

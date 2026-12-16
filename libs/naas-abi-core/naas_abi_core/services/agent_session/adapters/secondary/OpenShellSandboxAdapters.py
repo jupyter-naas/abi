@@ -10,8 +10,9 @@ Three adapters share one sandbox for each session:
   processes see placeholders only, and the sandbox's proxy puts the value in
   place at the provider's endpoints;
 * ``AgentTransportOpenShellAdapter`` (``AgentTransport``) starts the agent in
-  it (``coding_environment.open_process``), and writes a person's files to
-  ``/sandbox/.pastes/<session id>/<file id>/<name>``, outside the clone.
+  it (``coding_environment.open_process``), writes a person's files to
+  ``/sandbox/.pastes/<session id>/<file id>/<name>``, outside the clone, and
+  reads a file that the agent names under ``/sandbox`` or ``/tmp``.
 
 Each call to coding_environment acts for the session's owner: the engine's
 service account on behalf of the owner, in the container of the session's
@@ -26,7 +27,7 @@ import contextlib
 import secrets
 from collections import deque
 from collections.abc import AsyncIterator, Callable
-from typing import Any
+from typing import Any, NoReturn
 
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import (
@@ -41,10 +42,14 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     PLACEMENT_WORKDIR,
     AgentConnection,
     AgentTransport,
+    FileReadError,
     FileTarget,
+    FileTooBigError,
     FileWriteError,
+    InvalidContentError,
     LaunchSpec,
     Profile,
+    SandboxFile,
     Session,
     SessionSandbox,
     SessionSandboxes,
@@ -59,6 +64,14 @@ from naas_abi_core.services.agent_session.ProfilePorts import (
     CredentialDelivery,
     LoginLaunch,
     refuse_on_machine,
+)
+from naas_abi_core.services.agent_session.sandbox_files import (
+    NO_FILE,
+    NOT_REGULAR,
+    OUTSIDE,
+    checked_read_path,
+    file_name,
+    under,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     repository_folder,
@@ -88,8 +101,33 @@ FILE_COMMIT_SCRIPT = (
     'size=$(wc -c < "$1/$2") && [ "$size" -eq "$4" ] && mv -f -- "$1/$2" "$1/$3"'
 )
 FILE_REMOVE_SCRIPT = 'rm -rf -- "$1"'
-# How long a script that writes nothing waits for its end.
+# How long a script that writes nothing waits for its end, and a read for
+# each next piece of a file.
 FILE_SCRIPT_SECONDS = 60.0
+
+# A file that ABI reads (``get_file``): only under these folders of the
+# sandbox, the path as given and once resolved (``realpath -e``). The script
+# runs as the agent's own processes do, so it reads nothing that the agent
+# cannot read: the folders keep ABI to the agent's work, not a secret from it.
+READ_ROOTS = (SANDBOX_HOME, "/tmp")  # nosec B108 - the sandbox's /tmp, not this host's
+# ``$1``: the path, ``$2``: the most bytes, then the roots. On stdout: the
+# size and a line break, then exactly that many bytes. Its refusals are its
+# exit codes 70 to 73 (``READ_OUTSIDE``...).
+FILE_READ_SCRIPT = (
+    "p=$1; max=$2; shift 2; "
+    'under() { x=$1; shift; for r do case $x in "$r"/?*) return 0;; esac; done; '
+    "return 1; }; "
+    'under "$p" "$@" || exit 70; '
+    'real=$(realpath -e -- "$p" 2>/dev/null) || exit 71; '
+    'under "$real" "$@" || exit 70; '
+    '[ -f "$real" ] || exit 72; '
+    'n=$(wc -c < "$real") || exit 71; size=$((n)); '
+    '[ "$size" -le "$max" ] || exit 73; '
+    'printf "%s\\n" "$size" && exec head -c "$size" -- "$real"'
+)
+READ_OUTSIDE, READ_MISSING, READ_NOT_REGULAR, READ_TOO_BIG = 70, 71, 72, 73
+# The first line of the script's output: a size, at most this long.
+SIZE_LINE_BYTES = 24
 
 
 class SandboxUnavailableError(RuntimeError):
@@ -711,6 +749,100 @@ class AgentTransportOpenShellAdapter(_CodingEnvironment, AgentTransport):
                         f"removed from its sandbox ({type(exc).__name__})"
                     )
         return f"{SANDBOX_HOME}/{folder}/{name}"
+
+    # Where ``get_file`` reads (a test of the fake gateway gives its own).
+    read_roots: tuple[str, ...] = READ_ROOTS
+
+    def _refused(self, code: int, max_bytes: int) -> NoReturn:
+        """The error of the read script's exit ``code`` (before any byte)."""
+        if code == READ_OUTSIDE:
+            roots = " and ".join(self.read_roots)
+            raise InvalidContentError(OUTSIDE.format(roots=roots))
+        if code == READ_MISSING:
+            raise InvalidContentError(NO_FILE)
+        if code == READ_NOT_REGULAR:
+            raise InvalidContentError(NOT_REGULAR)
+        if code == READ_TOO_BIG:
+            raise FileTooBigError(f"A file has at most {max_bytes} bytes here")
+        raise FileReadError(f"The sandbox did not give the file (exit {code})")
+
+    @staticmethod
+    async def _next(process: Any) -> Any:
+        """The process's next item, in ``FILE_SCRIPT_SECONDS``; a stream that
+        is lost or late is ``FileReadError``, by its type only."""
+        try:
+            return await asyncio.wait_for(process.read(), FILE_SCRIPT_SECONDS)
+        except TimeoutError:
+            raise FileReadError("The sandbox did not give the file in time") from None
+        except Exception as exc:  # noqa: BLE001 - its type only: no data
+            raise FileReadError(
+                f"The sandbox did not give the file ({type(exc).__name__})"
+            ) from None
+
+    @contextlib.asynccontextmanager
+    async def get_file(
+        self, target: FileTarget, path: str, *, max_bytes: int
+    ) -> AsyncIterator[SandboxFile]:
+        checked_read_path(path)
+        if not under(path, self.read_roots):
+            self._refused(READ_OUTSIDE, max_bytes)
+        try:
+            process = await self._script(
+                target, FILE_READ_SCRIPT, path, str(max_bytes), *self.read_roots
+            )
+        except Exception as exc:  # noqa: BLE001 - its type only: no data
+            raise FileReadError(
+                f"The sandbox did not run the file script ({type(exc).__name__})"
+            ) from None
+        try:
+            with contextlib.suppress(Exception):
+                await process.close_stdin()
+            head = b""
+            while b"\n" not in head:
+                item = await self._next(process)
+                if item is None:
+                    raise FileReadError("The sandbox did not give the file")
+                if item.stream == "exit":
+                    self._refused(
+                        item.exit_code if item.exit_code is not None else -1,
+                        max_bytes,
+                    )
+                if item.stream == "stdout":
+                    head += item.data
+                    if len(head) > SIZE_LINE_BYTES and b"\n" not in head:
+                        raise FileReadError("The sandbox gave no size for the file")
+            line, _, first = head.partition(b"\n")
+            if not line.isdigit() or int(line) > max_bytes:
+                raise FileReadError("The sandbox gave no size for the file")
+            size = int(line)
+
+            async def chunks() -> AsyncIterator[bytes]:
+                got = 0
+                pending = first
+                while True:
+                    if pending:
+                        got += len(pending)
+                        if got > size:
+                            raise FileReadError("The sandbox gave more than the file")
+                        yield pending
+                        pending = b""
+                    item = await self._next(process)
+                    if item is None:
+                        raise FileReadError("The sandbox did not give the file")
+                    if item.stream == "stdout":
+                        pending = item.data
+                    elif item.stream == "exit":
+                        if item.exit_code != 0 or got != size:
+                            raise FileReadError(
+                                "The sandbox did not give the whole file "
+                                f"(exit {item.exit_code})"
+                            )
+                        return
+
+            yield SandboxFile(name=file_name(path), size=size, chunks=chunks())
+        finally:
+            with contextlib.suppress(Exception):
+                await process.kill()
 
     async def remove_files(self, target: FileTarget) -> None:
         if not target.placement.get(PLACEMENT_ENVIRONMENT):

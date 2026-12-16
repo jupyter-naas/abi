@@ -22,6 +22,9 @@ from urllib.parse import quote
 PASTES_FOLDER = ".pastes"
 # A file is written in pieces of at most this size (a sandbox's stdin message).
 FILE_CHUNK_BYTES = 512 * 1024
+# A session on an enrolled machine takes no file and gives none: ``node/v1``
+# has no file operation.
+NO_FILES_ON_MACHINES = "A session on an enrolled machine takes no file yet"
 # The defaults of the engine configuration.
 DEFAULT_MAX_FILE_BYTES = 25 * 1024 * 1024
 

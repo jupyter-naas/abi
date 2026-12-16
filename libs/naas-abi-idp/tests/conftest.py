@@ -14,6 +14,9 @@ from naas_abi_idp.service import IdPService
 
 ISSUER = "http://localhost:9879/idp"
 REDIRECT = "http://localhost:9879/api/auth/oidc/callback"
+# The web app's login page: another origin than the API's sign-in callback.
+LOGIN = "http://localhost:3000/auth/login"
+PUBLIC_APP_SIGNED_OUT = "http://localhost:3000/signed-out"
 
 
 class Clock:
@@ -49,11 +52,13 @@ def configuration() -> IdPConfiguration:
                 client_id="abi",
                 secret="abi-secret-abi-secret",
                 redirect_uris=[REDIRECT],
+                post_logout_redirect_uris=[LOGIN],
             ),
             ClientConfiguration(
                 client_id="public-app",
                 secret=None,
                 redirect_uris=["http://localhost:3000/callback"],
+                post_logout_redirect_uris=[PUBLIC_APP_SIGNED_OUT],
             ),
             ClientConfiguration(
                 client_id="robot",

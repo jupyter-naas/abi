@@ -355,6 +355,21 @@ class AgentSessionTerminalWriterChanged(_AgentSessionEvent):
     ) = None
 
 
+class AgentSessionFileRead(_AgentSessionEvent):
+    """ABI read a file of the sandbox of an agent session, at a path its agent
+    gave: the file's name and its size, never its content."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AgentSessionFileRead"
+    _name: ClassVar[str] = "AgentSessionFileRead"
+    _property_uris: ClassVar[dict] = _uris("file_name", "size")
+    _object_properties: ClassVar[set[str]] = set()
+
+    file_name: (
+        Annotated[str, Field(description="The file's name in the sandbox.")] | None
+    ) = None
+    size: Annotated[int, Field(description="The file's size in bytes.")] | None = None
+
+
 class AgentSessionFileAdded(_AgentSessionEvent):
     """A person added a file to the sandbox of an agent session (pasted,
     dropped or picked): its clean name and its size, never its content."""

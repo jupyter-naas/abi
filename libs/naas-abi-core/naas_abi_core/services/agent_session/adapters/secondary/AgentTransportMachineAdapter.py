@@ -41,6 +41,7 @@ import re
 import threading
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import AbstractAsyncContextManager
 from typing import Any, TypeVar
 
 from google.protobuf.message import DecodeError, Message
@@ -60,6 +61,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     FileTarget,
     InvalidContentError,
     LaunchSpec,
+    SandboxFile,
     TerminalSize,
 )
 from naas_abi_core.services.agent_session.MachinePorts import (
@@ -68,6 +70,7 @@ from naas_abi_core.services.agent_session.MachinePorts import (
     MachineState,
     StoredMachineNotFound,
 )
+from naas_abi_core.services.agent_session.paste_files import NO_FILES_ON_MACHINES
 from naas_abi_core.services.agent_session.ProfilePorts import (
     SECRET_NAME,
     SECRET_VALUE,
@@ -87,7 +90,6 @@ STATUS_SECONDS = 10.0
 # The largest ``input`` request: far below the broker's message limit.
 INPUT_BYTES = 256 * 1024
 STDERR_TAIL_BYTES = 4096
-NO_FILES_ON_MACHINES = "A session on an enrolled machine takes no file yet"
 # How long ``close`` waits for the node to report the end of a killed process.
 CLOSE_WAIT_SECONDS = 10.0
 # A call on the link's loop that gets no result in this time more than its own
@@ -643,8 +645,9 @@ class AgentTransportMachineAdapter(AgentTransport):
 
     # -- a person's files ---------------------------------------------------------------
 
-    # ``node/v1`` has no operation that writes a file: a session on a machine
-    # takes none. Its node removes the session's folder at ``close_session``.
+    # ``node/v1`` has no operation that writes or reads a file: a session on a
+    # machine takes none and gives none. Its node removes the session's folder
+    # at ``close_session``.
 
     def paste_folder(self, target: FileTarget) -> str | None:
         return None
@@ -656,6 +659,13 @@ class AgentTransportMachineAdapter(AgentTransport):
 
     async def remove_files(self, target: FileTarget) -> None:
         return None
+
+    @contextlib.asynccontextmanager
+    async def get_file(
+        self, target: FileTarget, path: str, *, max_bytes: int
+    ) -> AsyncIterator[SandboxFile]:
+        raise InvalidContentError(NO_FILES_ON_MACHINES)
+        yield  # an async generator: never reached
 
     # -- sessions on a node -------------------------------------------------------------
 
@@ -767,6 +777,11 @@ class AgentTransportRoutingAdapter(AgentTransport):
 
     async def remove_files(self, target: FileTarget) -> None:
         await self._for(target).remove_files(target)
+
+    def get_file(
+        self, target: FileTarget, path: str, *, max_bytes: int
+    ) -> AbstractAsyncContextManager[SandboxFile]:
+        return self._for(target).get_file(target, path, max_bytes=max_bytes)
 
     def wire_services(self, services: Any) -> None:
         wire = getattr(self.default, "wire_services", None)
