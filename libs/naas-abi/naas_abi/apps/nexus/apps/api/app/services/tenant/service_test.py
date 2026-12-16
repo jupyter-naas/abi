@@ -105,3 +105,24 @@ async def test_only_hex_colors_are_stored(service, store, color: str) -> None:
     with pytest.raises(InvalidColorError):
         await service.set_colors(PlatformColors(accent_color=color), user_id="root")
     assert await store.get() == PlatformColors()
+
+
+@pytest.mark.asyncio
+async def test_a_new_accent_too_light_to_read_is_refused(service, store) -> None:
+    with pytest.raises(InvalidColorError, match="too light"):
+        await service.set_colors(
+            PlatformColors(primary_color="#003366", accent_color="#FCE500"), user_id="u-1"
+        )
+    assert (await store.get()).accent_color is None
+
+
+@pytest.mark.asyncio
+async def test_the_accent_in_force_passes_unchanged(monkeypatch: pytest.MonkeyPatch, store) -> None:
+    # A configuration with a pale accent: changing only the primary still saves.
+    monkeypatch.setattr(
+        config.settings, "tenant", TenantConfig(primary_color="#003366", accent_color="#1FA574")
+    )
+    tenant = await TenantService(store).set_colors(
+        PlatformColors(primary_color="#112233", accent_color="#1FA574"), user_id="u-1"
+    )
+    assert (tenant.primary_color, tenant.accent_color) == ("#112233", "#1FA574")

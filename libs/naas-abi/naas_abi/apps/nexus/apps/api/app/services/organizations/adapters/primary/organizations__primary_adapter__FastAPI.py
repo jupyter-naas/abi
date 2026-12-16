@@ -8,6 +8,10 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import User, get_current_user_required
+from naas_abi.apps.nexus.apps.api.app.core.accent_contrast import (
+    AccentTooLightError,
+    check_new_accent,
+)
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
@@ -688,6 +692,10 @@ async def create_organization(
     ):
         raise HTTPException(status_code=404, detail="No organization to copy the offer from")
     try:
+        check_new_accent(org.accent_color)
+    except AccentTooLightError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
         row = await service.create_organization(
             org_id=org_id,
             name=org.name,
@@ -745,6 +753,13 @@ async def update_organization(
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
 ) -> Organization:
+    if updates.accent_color is not None:
+        # A new accent must read on white; the stored one passes unchanged.
+        stored = await service.get_organization(org_id)
+        try:
+            check_new_accent(updates.accent_color, stored.accent_color if stored else None)
+        except AccentTooLightError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
         row = await service.update_organization(
             org_id=org_id,
