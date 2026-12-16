@@ -11,14 +11,14 @@ export type SearchPickerOption = { value: string; label: string; detail?: string
 /** The picks a cumulative picker shows on top before "See more". */
 export const SELECTED_PREVIEW = 3;
 
-/** A cumulative picker's rows: those picked when it opened on top (the first
- *  `SELECTED_PREVIEW` unless expanded), then the others; ticking one while open moves
- *  nothing. A single choice keeps the items' order. */
-export function pickerRows(options: SearchPickerOption[], pinned: string[], expanded: boolean) {
-  if (!pinned.length) return { selected: [], hidden: 0, rest: options };
-  const picked = options.filter(item => pinned.includes(item.value));
+/** A cumulative picker's rows: those picked on top (the first `SELECTED_PREVIEW` unless
+ *  expanded), then the others. Unticking one moves it back down; none picked, no group.
+ *  A single choice keeps the items' order. */
+export function pickerRows(options: SearchPickerOption[], picks: string[], expanded: boolean) {
+  if (!picks.length) return { selected: [], hidden: 0, rest: options };
+  const picked = options.filter(item => picks.includes(item.value));
   const selected = expanded ? picked : picked.slice(0, SELECTED_PREVIEW);
-  return { selected, hidden: picked.length - selected.length, rest: options.filter(item => !pinned.includes(item.value)) };
+  return { selected, hidden: picked.length - selected.length, rest: options.filter(item => !picks.includes(item.value)) };
 }
 
 /**
@@ -52,8 +52,7 @@ export function SearchPicker({ items, value, onToggle, onClear, loading, error, 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
-  // The picks when it opened (a cumulative picker shows them on top), and whether all show.
-  const [pinned, setPinned] = useState<string[]>([]);
+  // Whether all the picks show on top, not only the first ones.
   const [expanded, setExpanded] = useState(false);
   // Below its trigger by its top; above it by its bottom, so a short list hugs the trigger.
   const [box, setBox] = useState<{ top?: number; bottom?: number; left: number; width: number; maxHeight: number } | null>(null);
@@ -65,7 +64,7 @@ export function SearchPicker({ items, value, onToggle, onClear, loading, error, 
   const listId = useId();
   const options = useMemo(() => items.filter(item => `${item.label} ${item.detail || ''}`.toLowerCase().includes(query.trim().toLowerCase())), [items, query]);
   const available = !error && items.length > 0;
-  const groups = pickerRows(options, single ? [] : pinned, expanded);
+  const groups = pickerRows(options, single ? [] : value, expanded);
   const rows = [...groups.selected, ...groups.rest];
   // The row index of the first item: after the All row, when there is one.
   const base = allLabel === undefined ? 0 : 1;
@@ -144,7 +143,7 @@ export function SearchPicker({ items, value, onToggle, onClear, loading, error, 
   };
 
   return <div ref={wrapRef} className={cn('search-picker', arrowOnly && 'search-picker--arrow')}>
-    <button ref={triggerRef} type="button" onClick={() => { if (open) close(); else { setQuery(''); setActiveIndex(0); setPinned(value); setExpanded(false); setOpen(true); } }}
+    <button ref={triggerRef} type="button" onClick={() => { if (open) close(); else { setQuery(''); setActiveIndex(0); setExpanded(false); setOpen(true); } }}
       className={cn('search-picker-trigger', size === 'sm' && 'search-picker-trigger--sm', value.length > 0 && 'is-filtered')}
       aria-label={`${ariaLabel ?? `Filter ${noun}`}: ${label}`} aria-expanded={open} aria-haspopup="listbox" aria-controls={open ? listId : undefined}
       title={nativeTitles ? label : undefined}>
