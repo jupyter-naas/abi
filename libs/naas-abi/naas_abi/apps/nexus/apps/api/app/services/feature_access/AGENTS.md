@@ -24,10 +24,13 @@ written as the caller, and IAM decides every call.
   listed with the other policies naming the feature until the access migration retires them.
 - **Only… is refused** (named in `errors`): a feature is offered to the workspace or not; a group
   holding a policy for it gives it to some people.
-- **Every write is IAM's, as the caller, audited first** (`run_audited`, operations
-  `feature-access.everyone|nobody`, `workspace-offer.update`): one `UpdatePolicy` of "<W> access", read
-  again first (its revision checked). Grant only what you hold; a row changes only for a caller who
-  holds the feature there and whom IAM lets update the policy. No role is checked.
+- **A save first asks the read guard of its page, then IAM decides the write as the caller.** Each
+  `PUT` has the guard of its `GET` (`GetWorkspaceConfiguration`, `READ_ORG`, `READ_PLATFORM`): a caller
+  who may not read the target gets 403 or 404 and no state of it. Then the write is IAM's, as the
+  caller, audited first (`run_audited`, operations `feature-access.everyone|nobody`,
+  `workspace-offer.update`): one `UpdatePolicy` of "<W> access", read again first (its revision
+  checked). Grant only what you hold; a row changes only for a caller who holds the feature there and
+  whom IAM lets update the policy. No role is checked.
 - **The bound is the organization's offer** ("<O> access", the parent): a feature it does not offer is
   refused ("not offered in this workspace's organization"); an item beyond it is refused by IAM (422).
 - **Written on the policy's page** (an Allow outside the sections, a ceiling of an older version): the
@@ -61,6 +64,39 @@ written as the caller, and IAM decides every call.
   `{changes: {collection: offered}}`) closes or reopens as the caller, as for datasets. A workspace's own
   collections are never rows: no offer closes them. Nexus applies the closure (`vectors/access.py`).
 
+## Decision: a save answers no state before the caller is checked
+
+Found in the security review of #904 (#1342). The `PUT` routes only declared `iam:UpdatePolicy` and
+left the check to IAM, inside the call. A change that wrote nothing (a feature already off, a row its
+own rules refuse, an ontology file not offered) never asked IAM, and the service answered the state,
+read as `api`. Any signed-in user read another organization's access policy, its groups and its offer,
+and the platform's, from a `PUT` whose `GET` gave 403.
+
+Decision:
+
+- Each of the 25 `PUT` routes has the read guard of its `GET`, first, and keeps its
+  `declares("iam:UpdatePolicy")` (the matrix needs a write action on a write method). The workspace
+  router's guard also refuses the platform's ids (`abi:`, `default-organization`): they are no
+  workspace. `route_matrix_test.py` lists each `PUT` as `(<read action>, "iam:UpdatePolicy")`, and
+  fails for a new `PUT` of these pages that it does not list.
+- The service asks IAM for `iam:UpdatePolicy` on the policy it writes, as the caller
+  (`_may_change`), before it reads anything of it: in `save()` (the policy `_target` finds), in
+  `save_ontologies()` for a workspace, and in `_save_org_ontologies()` (before the catalog and the
+  check of unknown files). A route that forgets its guard later still answers no state.
+- A refusal names nothing of the target: `CHANGE_REFUSED`, "IAM does not let you change this policy."
+
+Consequences:
+
+- A caller who may read but not write the target gets 403 from `save()`, not 200 with `errors`. The
+  pages show those rows as not editable, so they do not send them.
+- A caller who may write still gets 200 with `errors` for a row its rules or IAM refuse (Only…, not
+  offered, written on the policy's page).
+- A `PUT` to a workspace the guard does not find answers as its `GET` does (403, "You do not have
+  access to this workspace"), not the service's 404.
+- The other offer writes (`save_offer`, `save_search_sources`, `set_models`, `set_files`,
+  `set_datasets`, `set_vectors`, `save_levels`) rely on the route guard for their 422 and 404 texts
+  (a parent policy's name, a managed policy's name), and on IAM for the write itself.
+
 ## Tests
 
 `service_test.py` (real IAM, SQLite, the real organization and workspace creation): Everyone and
@@ -68,6 +104,9 @@ Nobody as the offer, Only… refused, a caller who does not hold the feature (an
 widening itself), the organization's bound, a Deny elsewhere winning and listed, a statement written on
 the policy's page, a newcomer, the mark of older policies, agents offered and withdrawn, the ontologies
 (`TestOntologies`: read with what the caller may assign, added by an organization's admin, removed by a
-workspace admin, refused outside the catalog). The routes: `adapters/primary/*_test.py`; the store and
+workspace admin, refused outside the catalog), and a save by a caller who may not change the policy,
+refused first. `cross_org_routes_test.py`: each of the 25 `PUT` routes, for a stranger and the owner of
+another organization, with a no-op body and a body the service refuses before IAM: 403 or 404, no state,
+no revision changed, no audit record. The routes: `adapters/primary/*_test.py`; the store and
 its migration: `adapters/secondary/postgres_test.py`; the routes' declarations:
 `services/iam/route_matrix_test.py` (`FEATURE_ACCESS_ROUTES`).
