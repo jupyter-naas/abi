@@ -1,0 +1,184 @@
+'use client';
+
+/**
+ * Overview › composition (#2024): a bar's detail. Clicking a bucket, a class or a relationship
+ * opens, in the middle of the page, the individuals it counts (a page at a time), each one
+ * opening its own page, and a way on to the graph's Explore seeded with that selection.
+ */
+import { useEffect, useState } from 'react';
+import { ArrowRight, Loader2, Search } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { readGraph } from '@/hooks/use-graph-request';
+import { explorerRequest, type ExplorerInstanceHit, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
+
+const PAGE = 50;
+const localName = (uri: string) => uri.split(/[#/]/).filter(Boolean).pop() || uri;
+
+/** What a bar counts: individuals of some classes, or the subjects of a relationship. */
+export interface CompositionDetail {
+  key: string;
+  name: string;
+  /** The bar's figure, and what it counts. */
+  count: number;
+  noun: string;
+  color: string;
+  border: string;
+  classUris: string[];
+  predicate?: string;
+  /** Where "Open in graph" leads. */
+  openLabel: string;
+  onOpenGraph: () => void;
+}
+
+/** The instances read of a detail's page of individuals, narrowed by a search on the server. */
+export function compositionDetailBody(graphUri: string, detail: CompositionDetail, offset: number, search = ''): Record<string, unknown> {
+  return { graph_uris: [graphUri], class_uris: detail.classUris, search, offset, limit: PAGE, ...(detail.predicate ? { predicate: detail.predicate } : {}) };
+}
+
+export function GraphCompositionDetail({
+  target,
+  graphUri,
+  detail,
+  onClose,
+  onOpenIndividual,
+}: {
+  target: KnowledgeGraphTarget;
+  graphUri: string;
+  detail: CompositionDetail;
+  onClose: () => void;
+  onOpenIndividual?: (uri: string) => void;
+}) {
+  const [items, setItems] = useState<ExplorerInstanceHit[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [typed, setTyped] = useState('');
+  const [search, setSearch] = useState('');
+  // The search reads the server (all the individuals, not only those listed), once typing pauses.
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      setSearch(typed.trim());
+      setOffset(0);
+    }, 300);
+    return () => window.clearTimeout(id);
+  }, [typed]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    const read = explorerRequest(target, 'instances', compositionDetailBody(graphUri, detail, offset, search));
+    readGraph<{ items: ExplorerInstanceHit[]; has_more: boolean }>(read.endpoint, JSON.stringify(read.body), controller.signal)
+      .then((page) => {
+        if (controller.signal.aborted) return;
+        setItems((current) => (offset ? [...current, ...page.items] : page.items));
+        setHasMore(page.has_more);
+        setLoading(false);
+      })
+      .catch((reason: unknown) => {
+        if (controller.signal.aborted) return;
+        setError(reason instanceof Error ? reason.message : 'Could not read the individuals.');
+        setLoading(false);
+      });
+    return () => controller.abort();
+  }, [target, graphUri, detail, offset, search]);
+
+  const shown = items.length.toLocaleString();
+  return (
+    <Dialog
+      open
+      size="lg"
+      onClose={onClose}
+      data-composition-detail=""
+      title={
+        <span className="inline-flex items-center gap-2">
+          <span className="ontology-bfo-bucket-swatch mt-0.5" style={{ backgroundColor: detail.color, borderColor: detail.border }} aria-hidden />
+          {detail.name}
+        </span>
+      }
+      description={`${detail.count.toLocaleString()} ${detail.noun}${items.length ? ` · ${shown}${hasMore ? '+' : ''} ${items.length === 1 && !hasMore ? 'individual' : 'individuals'} listed` : ''}`}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+          <Button
+            onClick={() => {
+              detail.onOpenGraph();
+              onClose();
+            }}
+          >
+            {detail.openLabel}
+            <ArrowRight size={14} aria-hidden="true" />
+          </Button>
+        </>
+      }
+    >
+      <label className="graph-composition-detail-search">
+        <Search size={14} aria-hidden="true" />
+        <Input
+          type="search"
+          data-autofocus=""
+          value={typed}
+          placeholder="Search the individuals…"
+          aria-label={`Search the individuals of ${detail.name}`}
+          onChange={(event) => setTyped(event.target.value)}
+        />
+      </label>
+      {error ? (
+        <p className="text-destructive" role="alert">
+          {error}
+        </p>
+      ) : !items.length && !loading ? (
+        <p className="text-muted-foreground">{search ? `No individual matches “${search}”.` : 'No individual to list.'}</p>
+      ) : (
+        <ul className="ontology-bfo-bucket-detail-list graph-composition-detail-list" aria-label={`Individuals of ${detail.name}`}>
+          {items.map((item) => {
+            const text = (
+              <span className="ontology-bfo-bucket-detail-text">
+                <span className="ontology-bfo-bucket-detail-name">{item.label || localName(item.uri)}</span>
+                <span className="ontology-bfo-bucket-detail-sub">
+                  {item.class_label ? `${item.class_label} · ` : ''}
+                  {item.uri}
+                </span>
+              </span>
+            );
+            return (
+              <li key={`${item.graph_uri}|${item.uri}`}>
+                {onOpenIndividual ? (
+                  <button
+                    type="button"
+                    className="ontology-bfo-bucket-detail-row"
+                    title={item.uri}
+                    onClick={() => {
+                      onOpenIndividual(item.uri);
+                      onClose();
+                    }}
+                  >
+                    {text}
+                  </button>
+                ) : (
+                  <div className="ontology-bfo-bucket-detail-row graph-composition-static" title={item.uri}>
+                    {text}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {loading ? (
+        <p className="graph-browser-muted inline-flex items-center gap-2">
+          <Loader2 size={14} className="animate-spin" aria-hidden="true" /> Reading the individuals…
+        </p>
+      ) : hasMore && !error ? (
+        <Button variant="ghost" size="sm" className="mt-2" onClick={() => setOffset(items.length)}>
+          Show more
+        </Button>
+      ) : null}
+    </Dialog>
+  );
+}

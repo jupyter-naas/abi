@@ -2443,6 +2443,7 @@ class GraphService:
         search: str,
         offset: int,
         limit: int,
+        predicate: str = "",
     ) -> dict[str, Any]:
         from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
             instances,
@@ -2453,7 +2454,7 @@ class GraphService:
         pack_uris = sorted({g.uri for pack in packs for g in pack.graphs})
         if graph_uris:
             selected = resolve_graphs(packs, graph_uris)
-        elif class_uris or search.strip():
+        elif class_uris or search.strip() or predicate:
             selected = pack_uris
         else:
             selected = []
@@ -2466,6 +2467,7 @@ class GraphService:
                 offset,
                 limit,
                 str(SCHEMA_GRAPH_URI),
+                predicate=predicate,
             ),
         )
 

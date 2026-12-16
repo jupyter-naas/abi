@@ -518,3 +518,6 @@
 .graph-universe-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .graph-universe-empty { display: flex; align-items: center; justify-content: center; margin: 0; }
 .graph-composition-static { cursor: default; }
+.graph-composition-detail-search { position:relative; display:flex; align-items:center; margin-bottom:8px; }
+.graph-composition-detail-search > svg { position:absolute; left:10px; color:var(--muted-foreground-hex); pointer-events:none; }
+.graph-composition-detail-search input { padding-left:30px; }

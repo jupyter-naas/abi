@@ -4,14 +4,19 @@
  * Overview › composition (#2024): what the graph is made of, from the counts the read model
  * already holds (no query on opening), in one chart beside the knowledge universe: BFO 7
  * buckets, classes and relation types, each in a group of its own down the chart. As an
- * ontology's "To complete", all show until a filter keeps some, drawn as the ontology's BFO 7 buckets bars. A bucket opens
- * its clusters, a class its individuals in Explore.
+ * ontology's "To complete", all show until a filter keeps some, drawn as the ontology's BFO 7 buckets bars. A bar opens
+ * its individuals in a dialog, and from there the graph (a bucket's clusters, a class or a
+ * relationship in Explore).
  */
 import { useMemo, useState, type ReactNode } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { BFO_BUCKET_DEFS, bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
-import type { ExplorerOverview } from '@/lib/graph-explorer';
+import type { ExplorerOverview, KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import { bucketDistribution } from '@/lib/graph-exploration';
+import { GraphCompositionDetail, type CompositionDetail } from './graph-composition-detail';
+
+/** A bucket's classes, as many as one read takes. */
+const CLASS_URIS_LIMIT = 500;
 
 const TOP = 50;
 const ACCENT = 'var(--workspace-accent, var(--color-primary))';
@@ -101,6 +106,8 @@ function BarsGroup({ id, title, open, openLabel, bars, total, noun, empty }: {
 }
 
 export function GraphKnowledgeComposition({
+  target,
+  graphUri,
   overview,
   labels,
   bucketOf,
@@ -109,7 +116,10 @@ export function GraphKnowledgeComposition({
   onOpenClusters,
   onOpenIndividuals,
   onOpenNetwork,
+  onOpenIndividual,
 }: {
+  target: KnowledgeGraphTarget;
+  graphUri: string;
   overview: ExplorerOverview;
   labels: Map<string, string>;
   bucketOf: (classUri: string) => BfoBucketDef;
@@ -118,7 +128,10 @@ export function GraphKnowledgeComposition({
   onOpenClusters: () => void;
   onOpenIndividuals: () => void;
   onOpenNetwork: () => void;
+  /** An individual's own page; none on the platform. */
+  onOpenIndividual?: (uri: string) => void;
 }) {
+  const [detail, setDetail] = useState<CompositionDetail | null>(null);
   // As an ontology's "To complete": every group shows while no filter is on; a filter keeps its groups.
   const [active, setActive] = useState<CompositionSet[]>([]);
   const toggle = (id: CompositionSet) => setActive((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
@@ -171,8 +184,24 @@ export function GraphKnowledgeComposition({
               count,
               color: bucket.color,
               border: bucket.border,
-              onOpen: count ? () => onOpenBucket(bucket.type) : undefined,
-              action: 'Open its clusters',
+              onOpen: count
+                ? () =>
+                    setDetail({
+                      key: bucket.type,
+                      name: bfoBucketName(bucket),
+                      count,
+                      noun: 'individuals',
+                      color: bucket.color,
+                      border: bucket.border,
+                      classUris: overview.classes
+                        .filter((item) => item.count > 0 && bucketOf(item.uri).type === bucket.type)
+                        .map((item) => item.uri)
+                        .slice(0, CLASS_URIS_LIMIT),
+                      openLabel: 'Open its clusters',
+                      onOpenGraph: () => onOpenBucket(bucket.type),
+                    })
+                : undefined,
+              action: 'Show its individuals',
             }))}
             empty={<p className="graph-browser-muted">Counting…</p>}
           />
@@ -194,8 +223,19 @@ export function GraphKnowledgeComposition({
                 count: item.count,
                 color: bucket.color,
                 border: bucket.border,
-                onOpen: () => onOpenClass(item.uri),
-                action: 'Explore its individuals',
+                onOpen: () =>
+                  setDetail({
+                    key: item.uri,
+                    name: labels.get(item.uri) || item.label,
+                    count: item.count,
+                    noun: 'individuals',
+                    color: bucket.color,
+                    border: bucket.border,
+                    classUris: [item.uri],
+                    openLabel: 'Explore in the graph',
+                    onOpenGraph: () => onOpenClass(item.uri),
+                  }),
+                action: 'Show its individuals',
               };
             })}
             empty={<p className="graph-browser-muted">Counting…</p>}
@@ -209,13 +249,37 @@ export function GraphKnowledgeComposition({
             openLabel="Open Graphs"
             total={relationTotal}
             noun="relations"
-            bars={(relations ?? []).slice(0, TOP).map((item) => ({ key: item.uri, name: item.label, title: item.uri, count: item.count, color: ACCENT, border: ACCENT }))}
+            bars={(relations ?? []).slice(0, TOP).map((item) => ({
+              key: item.uri,
+              name: item.label,
+              title: item.uri,
+              count: item.count,
+              color: ACCENT,
+              border: ACCENT,
+              onOpen: () =>
+                setDetail({
+                  key: item.uri,
+                  name: item.label,
+                  count: item.count,
+                  noun: 'relations',
+                  color: ACCENT,
+                  border: ACCENT,
+                  classUris: [],
+                  predicate: item.uri,
+                  openLabel: 'Open in Graphs',
+                  onOpenGraph: onOpenNetwork,
+                }),
+              action: 'Show the individuals it links from',
+            }))}
             empty={
               <p className="graph-browser-muted">{relations === null ? 'Computed with this graph’s next count refresh.' : 'No relation between individuals.'}</p>
             }
           />
         ) : null}
       </div>
+      {detail ? (
+        <GraphCompositionDetail target={target} graphUri={graphUri} detail={detail} onClose={() => setDetail(null)} onOpenIndividual={onOpenIndividual} />
+      ) : null}
     </article>
   );
 }

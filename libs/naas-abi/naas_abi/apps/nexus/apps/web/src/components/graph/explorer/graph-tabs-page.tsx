@@ -264,6 +264,8 @@ export function GraphTabsPage({
             </section>
             <section className="graph-overview-composition" aria-label="Knowledge composition">
             <GraphKnowledgeComposition
+              target={target}
+              graphUri={graphUri}
               overview={overview}
               labels={labels}
               bucketOf={bucketOf}
@@ -272,6 +274,7 @@ export function GraphTabsPage({
               onOpenClusters={() => onNavigate(explorerQuery(graphTabQuery(query, 'network'), { mode: 'clusters' }))}
               onOpenIndividuals={() => open('individuals')}
               onOpenNetwork={() => open('network')}
+              onOpenIndividual={openIndividual ? (uri) => openIndividual(uri, 'overview') : undefined}
             />
             </section>
           </div>

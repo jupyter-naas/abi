@@ -185,6 +185,13 @@ class ExplorerProjectionTest(unittest.TestCase):
         self.assertEqual(classes[str(quality)]["equivalents"], [str(bfo_quality)])
         self.assertEqual(classes[str(PERSON)]["equivalents"], [str(bfo_quality)])
 
+    def test_a_relationship_narrows_the_individuals_to_those_it_links_from(self) -> None:
+        page = instances(self.store, [G1], [], "", 0, 50, SCHEMA, predicate="urn:knows")
+        self.assertEqual([item["uri"] for item in page["items"]], [str(ALICE)])
+        self.assertEqual(
+            instances(self.store, [G2], [], "", 0, 50, SCHEMA, predicate="urn:knows")["items"], []
+        )
+
     def test_pagination_has_one_row_per_membership_not_per_type(self) -> None:
         first = self.page(limit=1)
         second = self.page(offset=1, limit=1)
