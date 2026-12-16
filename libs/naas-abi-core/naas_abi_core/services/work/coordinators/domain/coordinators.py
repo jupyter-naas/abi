@@ -6,7 +6,13 @@ switch-on records their consent that it acts for them (`CoordinatorConfig.consen
 `Coordinators` serves one organisation: no coordinator spans organisations. `wake(key, reason)` starts one that isn't live: it resumes its last agent session when there is one with
 the same provider, else it starts fresh and gets its brief as its first prompt. A session the service refuses to resume
 (closed on the agent sessions page, or failed: `ResumeRefused`) is forgotten, and a fresh one starts at once, as a
-Master's New does: a coordinator never stays stuck on a conversation that can't run again. The reason (what woke it) waits in its
+Master's New does: a coordinator never stays stuck on a conversation that can't run again. A session that failed (its
+agent never started) is forgotten too, and its state's `error` says why. A refusal that a retry cannot clear (no login
+of its person can run it, logins not offered: `SessionFailure.lasting`) stops every start by itself (a wake of the work
+service, a sweep), or it would fail again at once, over and over: only a change starts it again (its person's logins
+change: `logins_changed`; its profile or the settings change; a switch), or its person's own act (a message, a
+thread's message, their Wake). Any other failure, in the service or of its session, waits longer before each start by
+itself (`RETRY_FIRST` seconds, doubled each time up to `RETRY_LIMIT`). The reason (what woke it) waits in its
 queue and goes in as a prompt once its agent's turn ended, one at a time: a coordinator starting, or working on its
 brief or on the last reason, gets the next once its turn ended again. The next is a message first, then the reason about
 the task closest to Done, then the rest. It stops once it has had no open item, no reason waiting, and its agent has
@@ -86,6 +92,14 @@ OFF = "Its coordinator is off: switch it on first."
 NOT_YOURS = "Only its person switches a coordinator on or off, or sets its profile."
 NOT_YOURS_TO_STOP = "Only its person stops a coordinator."
 ANYONE = "anyone"  # a person in a key that only names a place, which is the same for everyone
+LASTING = (
+    "It couldn't start: {why} It starts again once that changes (your logins, its profile), or when you write to it "
+    "or wake it."
+)
+RETRY = "It couldn't start: {why} It tries again in {wait}, or when you write to it or wake it."
+RETRY_FIRST = 30.0  # seconds before the first start by itself after a failed one
+RETRY_LIMIT = 30 * 60.0  # the longest wait between two starts by itself
+FAILED_UNSAID = "its agent session failed."
 CUT = "Its start was cut by a restart of the work service, and could not be asked again: it starts again when next woken."
 NO_THREAD = "There is no thread {thread}."
 NOT_OPEN = "Thread {thread} is {status}: write in it to open it again."
@@ -114,6 +128,10 @@ class _Runtime:
     # Its session ended while it was live: with reasons waiting, the next look starts it again. A start that fails is
     # never retried this way: its `error` says why.
     ended: bool = False
+    # Its last start was refused in a way a retry cannot clear: only a change, or its person's own act, starts it again.
+    lasting: bool = False
+    failures: int = 0  # starts that failed in a row: each waits longer before the next start by itself
+    retry_at: float = 0.0  # in the clock's time: nothing starts it by itself before
 
 
 class Coordinators:
@@ -271,6 +289,7 @@ class Coordinators:
             runtime.error = runtime.stop_error = (
                 None  # a refusal of the last start no longer stands: the next one says again
             )
+            _clear_failures(runtime)
         self._changed()
         return settings
 
@@ -321,12 +340,14 @@ class Coordinators:
                 runtime.error = runtime.stop_error = (
                     None  # a refusal of the last start no longer stands: the next one says again
                 )
+                _clear_failures(runtime)
                 if not config.enabled:
                     await self._reasons.clear(key)
                     runtime.ended = False
                     await self._stop_quietly(main, runtime)
             for chat in self._thread_chats(key):
                 self._runtime(chat).error = None
+                _clear_failures(self._runtime(chat))
                 if not config.enabled:
                     # Its threads stay open, their agents stopped: nothing reaches them until it is on again.
                     await self._retire(chat)
@@ -511,11 +532,14 @@ class Coordinators:
         reason: str,
         task_id: int | None = None,
         message: bool = False,
+        again: bool = False,
     ) -> CoordinatorState:
         """Starts the coordinator unless it is live or starting, and queues `reason` to go in once it takes input: about
-        `task_id`, or a `message` someone wrote, which order what goes in (`next_reason`). Raises StartRefused before
-        anything starts (off), which its state's `error` says too; a failure of the agent session service shows in its
-        state's `error` alone. Raises InvalidRequest or CoordinatorNotFound."""
+        `task_id`, or a `message` someone wrote, which order what goes in (`next_reason`). After a failed start, a `message`
+        or its person's own wake (`again`) starts it at once; any other wake queues its reason alone until a change
+        clears a lasting refusal, or the wait after another failure is over. Raises
+        StartRefused before anything starts (off), which its state's `error` says too; a failure of the agent session
+        service shows in its state's `error` alone. Raises InvalidRequest or CoordinatorNotFound."""
         text = reason.strip()
         if not text:
             raise InvalidRequest("Say what woke it.")
@@ -524,7 +548,7 @@ class Coordinators:
                 f"What woke it is {len(text):,} characters: keep it under {MAX_REASON:,}."
             )
         await self._place(key)
-        await self._wake(ChatKey(key), text, task_id, message)
+        await self._wake(ChatKey(key), text, task_id, message, again)
         return await self.state(key)
 
     async def wake_thread(
@@ -547,11 +571,16 @@ class Coordinators:
                 f"What woke it is {len(text):,} characters: keep it under {MAX_REASON:,}."
             )
         await self._place(key)
-        await self._wake(ChatKey(key, thread_id), text, task_id, message)
+        await self._wake(ChatKey(key, thread_id), text, task_id, message, message)
         return self.thread_runs().get(thread_id, ThreadRun())
 
     async def _wake(
-        self, chat: ChatKey, text: str | None, task_id: int | None, message: bool
+        self,
+        chat: ChatKey,
+        text: str | None,
+        task_id: int | None,
+        message: bool,
+        again: bool = False,
     ) -> None:
         runtime = self._runtime(chat)
         async with runtime.lock:
@@ -562,8 +591,12 @@ class Coordinators:
                 runtime.error = str(refused)
                 self._changed()
                 raise
-            if not runtime.starting and not (
-                session is not None and (session.live or session.launching)
+            if again or message:
+                _clear_failures(runtime)  # its person's own act: it tries at once
+            if (
+                not runtime.starting
+                and not (session is not None and (session.live or session.launching))
+                and self._may_start_by_itself(runtime)
             ):
                 try:
                     await self._start(chat, runtime, session)
@@ -784,6 +817,10 @@ class Coordinators:
                     if isinstance(error, StartRefused)
                     else f"It couldn't start: {error}"
                 )
+                if not gone:
+                    self._failed_once(
+                        runtime
+                    )  # a wake of the work service waits before it starts it again
                 runtime.ended = runtime.ended or gone
             self._changed()
             if gone:
@@ -975,6 +1012,8 @@ class Coordinators:
                 or session.launching
             ):
                 return
+            if not self._may_start_by_itself(runtime):
+                return  # a lasting refusal waits for a change; another failure, for its wait to end
             if not await self._wanted(chat) or not await self._reasons.pending(
                 chat.coordinator, chat.thread
             ):
@@ -1038,6 +1077,31 @@ class Coordinators:
         self._changed()
         if current.session_id:
             await self._launcher.stop(current.session_id)
+
+    def _may_start_by_itself(self, runtime: _Runtime) -> bool:
+        """Whether a wake of the work service or a sweep may start it: no lasting refusal, and no wait after a failed
+        start still running."""
+        return not runtime.lasting and self._clock() >= runtime.retry_at
+
+    def _failed_once(self, runtime: _Runtime) -> float:
+        """One more failed start in a row: the wait before its next start by itself, in seconds."""
+        runtime.failures += 1
+        wait = min(RETRY_FIRST * 2 ** (runtime.failures - 1), RETRY_LIMIT)
+        runtime.retry_at = self._clock() + wait
+        return wait
+
+    def logins_changed(self, person: str) -> None:
+        """The person's logins changed (one added, replaced, back in, or their order): a refusal for want of a login no
+        longer stands. Each of their coordinators and threads' agents with a lasting refusal starts again, with reasons
+        waiting."""
+        for chat, runtime in list(self._runtimes.items()):
+            if chat.coordinator.person != person or not runtime.lasting:
+                continue
+            _clear_failures(runtime)
+            runtime.error = None
+            runtime.ended = True
+            self._spawn(self._revive(chat))
+        self._changed()
 
     # The service's reports
 
@@ -1116,8 +1180,30 @@ class Coordinators:
             if current is None or not current.live:
                 return
             seen = await self._seen(current)
+            if seen is not None and seen.failed:
+                # Its agent never started: that conversation never runs again. A lasting refusal (no login of its
+                # person can run it, …) waits for a change; any other failure waits longer each time. Never at once:
+                # it would fail again at once, over and over.
+                runtime.sent_at, runtime.brief_pending = None, False
+                why = _sentence(seen.error)
+                if seen.lasting:
+                    runtime.lasting, runtime.ended = True, False
+                    runtime.error = LASTING.format(why=why)
+                else:
+                    wait = self._failed_once(runtime)
+                    runtime.ended = True  # the sweep starts it again once its wait is over, with reasons waiting
+                    runtime.error = RETRY.format(why=why, wait=_duration(wait))
+                await self._save(
+                    replace(current, live=False, session_id=None, resume=False)
+                )
+                log.info("%s couldn't start: %s", current.label, runtime.error)
+                self._changed()
+                return
             if seen is not None:
                 self._observe(runtime, seen)
+                runtime.failures = (
+                    0  # its agent started: the next failure waits the least again
+                )
                 if not seen.ended:
                     return
             runtime.sent_at, runtime.brief_pending, runtime.ended = None, False, True
@@ -1222,3 +1308,21 @@ def _resumable(session: CoordinatorSession | None, recipe: Recipe) -> str | None
     if session.provider != recipe.provider:
         return None
     return session.session_id
+
+
+def _sentence(text: str | None) -> str:
+    """The service's reason as a sentence of its own."""
+    said = (text or "").strip() or FAILED_UNSAID
+    return said if said.endswith((".", "!", "?")) else f"{said}."
+
+
+def _clear_failures(runtime: _Runtime) -> None:
+    """A change, or its person's own act: the next start goes at once."""
+    runtime.lasting, runtime.failures, runtime.retry_at = False, 0, 0.0
+
+
+def _duration(seconds: float) -> str:
+    minutes = round(seconds / 60)
+    if minutes < 1:
+        return f"{round(seconds)} seconds"
+    return "1 minute" if minutes == 1 else f"{minutes} minutes"

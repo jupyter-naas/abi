@@ -551,13 +551,37 @@ async def test_a_session_that_ended_ends_the_master(parts):
     agent = parts.agent()
     await started(agent)
 
-    parts.launcher.report("session-5", AgentState.FAILED)
+    parts.launcher.report("session-5", AgentState.CLOSED)
     agent.sessions_changed({"session-5"})
     await agent.settled()
 
     assert (await agent.state("usr_ada")).live is False and (
         await agent.state("usr_ada")
     ).resumes
+
+
+async def test_a_session_that_failed_says_why_and_start_starts_a_fresh_one(parts):
+    """Its agent never started (no login of its person can run it): the panel says why, and Start does not try to
+    pick that conversation up again, which never runs: it starts a fresh one."""
+    agent = parts.agent()
+    await started(agent)
+
+    parts.launcher.report(
+        "session-5", AgentState.FAILED, error="No login of yours can run this profile"
+    )
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+
+    state = await agent.state("usr_ada")
+    assert (state.live, state.resumes) == (False, False)
+    assert state.error is not None
+    assert "No login of yours can run this profile." in state.error
+
+    state = await started(agent)
+
+    assert parts.launcher.launches[-1].resume is None
+    state = await agent.state("usr_ada")
+    assert state.live and state.error is None
 
 
 async def test_a_master_just_started_has_time_to_show_up(parts):
@@ -909,7 +933,47 @@ async def test_a_coordinator_s_master_the_service_refuses_says_why_and_is_told(p
         (MasterLife.STARTING, None),
         (MasterLife.FAILED, "It couldn't start: the provider is not logged in"),
     ]
-    # It can be asked for again.
+    # It can be asked for again, after a wait: never at once, or a start that keeps failing would loop.
+    with pytest.raises(StartRefused, match="not logged in"):
+        await started_for(agent)
+    parts.now += 30
+    await started_for(agent)
+    assert (await agent.coordinator(ACME.key)).live
+
+
+async def test_a_coordinator_s_master_refused_for_want_of_a_login_waits_for_a_change(
+    parts,
+):
+    """Its session failed in a way a retry cannot clear (no login of its person can run it): its coordinator's next
+    requests for a Master are refused at once, saying why, however long after, until a change: its person's logins
+    change, or the Master's settings."""
+    agent = parts.agent()
+    await started_for(agent)
+    parts.launcher.report(
+        "session-5",
+        AgentState.FAILED,
+        error="No login of yours can run this profile",
+        lasting=True,
+    )
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+
+    state = await agent.coordinator(ACME.key)
+    assert not state.live and state.ended is MasterEnd.FAILED
+    assert (
+        state.error is not None
+        and "No login of yours can run this profile." in state.error
+    )
+    starts = len(parts.launcher.launches)
+    parts.now += 24 * 3600
+    with pytest.raises(StartRefused, match="No login of yours"):
+        await started_for(agent)
+    agent.logins_changed("usr_bob")  # another person's logins: nothing changes
+    with pytest.raises(StartRefused, match="No login of yours"):
+        await started_for(agent)
+    assert len(parts.launcher.launches) == starts
+
+    agent.logins_changed(ACME.key.person)
     await started_for(agent)
     assert (await agent.coordinator(ACME.key)).live
 

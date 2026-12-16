@@ -3,6 +3,7 @@ and the stage engine records it on the run. No session exists, so there is nothi
 
 from naas_abi_core.services.work.runs.domain.models import (
     SessionFailed,
+    SessionFailure,
     SessionStart,
     SessionStarted,
     SessionState,
@@ -34,3 +35,6 @@ class RefusingRuns:
 
     async def taken(self, session_id: str) -> bool:
         return False
+
+    async def failure(self, session_id: str) -> SessionFailure | None:
+        return None

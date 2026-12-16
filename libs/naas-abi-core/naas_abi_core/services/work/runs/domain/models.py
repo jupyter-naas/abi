@@ -1359,6 +1359,26 @@ class SessionGone(SessionFailed):
     is not gone: IAM gives "not found" to a caller who may not read it too.)"""
 
 
+# The codes of a failed start that a retry cannot clear: only a change does (the person adds or fixes a login, a profile
+# change, the offer of logins). The agent session service names them in the session's `error` event.
+LASTING_FAILURES = frozenset(
+    {"no_credential", "login_not_offered", "login_not_in_person", "login_not_usable"}
+)
+
+
+@dataclass(frozen=True)
+class SessionFailure:
+    """Why an agent session failed, as the agent session service said it: its text and its code."""
+
+    reason: str | None = None
+    code: str | None = None
+
+    @property
+    def lasting(self) -> bool:
+        """A retry cannot clear it: only a change does."""
+        return self.code in LASTING_FAILURES
+
+
 class SessionUnavailable(SessionFailed):
     """The agent session service does not serve the call here now (this process runs no agent): nothing was done, and
     the same call may work shortly."""

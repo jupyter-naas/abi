@@ -1,6 +1,7 @@
 """The Masters started, stopped and prompted through the stage engine's `Runs` port: an agent session of its own kind
 (phase `master`), on no task, in its project's sandbox."""
 
+import dataclasses
 import time
 from collections.abc import Callable
 
@@ -22,11 +23,12 @@ from naas_abi_core.services.work.runs.domain.models import (
     Phase,
     SessionBlocked,
     SessionFailed,
+    SessionGone,
     SessionStart,
     SessionState,
 )
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
-from naas_abi_core.services.work.runs.ports import ProjectSource, Runs
+from naas_abi_core.services.work.runs.ports import ProjectSource, Runs, SessionFailures
 
 AGENT = "master"
 LABEL = "Master"
@@ -35,17 +37,21 @@ LABEL = "Master"
 class RunsAgentLauncher:
     """The `Runs` port tells a session's state, not since when: this adapter keeps when it first saw each state, and a
     prompt starts a turn (RUNNING, now). `reported` takes a state the agent session service pushed, with the time it
-    came."""
+    came. A failed session is seen with why it failed (`failures`; by default `runs`, when it tells it)."""
 
     def __init__(
         self,
         runs: Runs,
         projects: ProjectSource,
         clock: Callable[[], float] = time.time,
+        failures: SessionFailures | None = None,
     ) -> None:
         self._runs = runs
         self._projects = projects
         self._clock = clock
+        self._failures = failures or (
+            runs if isinstance(runs, SessionFailures) else None
+        )
         self._seen: dict[str, SeenAgent] = {}
 
     def reported(self, session_id: str, state: SessionState) -> SeenAgent:
@@ -60,10 +66,16 @@ class RunsAgentLauncher:
         """A fresh Master gets its brief as its first prompt, a coordinator's with who it is for and why, and the
         instructions of its project's organisation, workspace and project; a resumed one, nothing: its conversation has
         them. `Runs.resume` takes no actor: the agent asks for a resume only for the admin the conversation runs for
-        (`MasterSession.by`), and starts afresh for any other."""
+        (`MasterSession.by`), and starts afresh for any other. A conversation that never runs again (the service says
+        its session is closed or failed: `SessionGone`) is left: a fresh one starts in the same call."""
         try:
             if launch.resume is not None:
-                started = await self._runs.resume(launch.resume, "")
+                try:
+                    started = await self._runs.resume(launch.resume, "")
+                except SessionGone:
+                    started = await self._runs.start(
+                        await self._start(dataclasses.replace(launch, resume=None))
+                    )
             else:
                 started = await self._runs.start(await self._start(launch))
         except SessionFailed as failed:
@@ -136,4 +148,11 @@ class RunsAgentLauncher:
         if state is None:
             self._seen.pop(session_id, None)
             return None
-        return self.reported(session_id, state)
+        seen = self.reported(session_id, state)
+        if seen.failed and self._failures is not None:
+            failure = await self._failures.failure(session_id)
+            if failure is not None:
+                seen = dataclasses.replace(
+                    seen, error=failure.reason, lasting=failure.lasting
+                )
+        return seen

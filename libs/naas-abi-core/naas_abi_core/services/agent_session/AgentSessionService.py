@@ -12,7 +12,7 @@ import queue
 import threading
 import time
 from collections import deque
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -835,6 +835,13 @@ class AgentSessionService(ServiceBase, AgentSessions):
         records the answer with the request (``Session.taken_requests``); such
         a request opens no "Needs you" item here. None: it takes none."""
         self.waits.take_with(taker)
+
+    def on_logins_changed(self, listener: Callable[[str], object]) -> None:
+        """``listener`` is called with a person's principal id once their logins
+        may run more than before (a login added, a token replaced, a new order,
+        room again): the work service starts again their coordinators refused
+        for want of a login. In process only; it never raises into the write."""
+        self.logins.on_logins_changed(listener)
 
     def start_runner(self, instance_id: str, *, reconcile: bool = False) -> None:
         """This engine serves: run agents, and clean a crashed runner's

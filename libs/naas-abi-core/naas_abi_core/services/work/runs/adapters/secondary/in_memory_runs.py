@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from naas_abi_core.services.work.runs.domain.models import (
     SessionBlocked,
     SessionFailed,
+    SessionFailure,
+    SessionGone,
     SessionStart,
     SessionStarted,
     SessionState,
@@ -36,6 +38,8 @@ class InMemoryRuns:
         # What the next calls do instead: an error raised, by operation ("start", "resume", "prompt", "stop",
         # "cancel"), once each. A start or resume that stops at a request first (`waiting`).
         self.failures: dict[str, SessionFailed] = {}
+        # Why a session failed, as the agent session service says it (`fail_session`).
+        self.reasons: dict[str, SessionFailure] = {}
         self.waiting = False
         # What a build's sandbox says it cut the task's branch from, when not what it was asked for.
         self.cut: SessionStarted | None = None
@@ -45,6 +49,14 @@ class InMemoryRuns:
     def set_state(self, session_id: str, state: SessionState) -> None:
         """What the agent session service reports next: a turn ended (`IDLE`), a request opened (`WAITING`)…"""
         self.sessions[session_id].state = state
+
+    def fail_session(
+        self, session_id: str, reason: str | None = None, code: str | None = None
+    ) -> None:
+        """The session failed (its agent never started), saying `reason` with its `code`, as the service reports it."""
+        self.sessions[session_id].state = SessionState.FAILED
+        if reason is not None or code is not None:
+            self.reasons[session_id] = SessionFailure(reason, code)
 
     def fail(self, operation: str, error: SessionFailed | str) -> None:
         self.failures[operation] = (
@@ -99,6 +111,9 @@ class InMemoryRuns:
     ) -> SessionStarted:
         session = self._session(session_id)
         self._raise("resume")
+        if session.state is SessionState.FAILED:
+            # As the service says it: a failed session never runs again.
+            raise SessionGone(f"Session {session_id} is failed")
         session.state = (
             SessionState.WAITING
             if self.waiting
@@ -141,3 +156,6 @@ class InMemoryRuns:
 
     async def taken(self, session_id: str) -> bool:
         return session_id in self.taken_sessions
+
+    async def failure(self, session_id: str) -> SessionFailure | None:
+        return self.reasons.get(session_id)

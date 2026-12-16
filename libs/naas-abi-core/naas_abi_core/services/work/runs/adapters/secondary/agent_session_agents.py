@@ -40,6 +40,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs impo
 from naas_abi_core.services.work.runs.domain.models import (
     Phase,
     SessionFailed,
+    SessionFailure,
     SessionStart,
     SessionStarted,
     SessionState,
@@ -64,6 +65,7 @@ UNCLEAR = "The answer names none of the request's options: {options}."
 REQUESTS = (EventKind.PERMISSION, EventKind.QUESTION)
 # The events of a run session that `session` reads at most, newest last.
 MAX_EVENTS = 200
+FAILURE_EVENTS = 20  # the last events of a failed session, where its error is
 
 
 class AgentSessionAgents(AgentSessionRuns):
@@ -191,6 +193,31 @@ class AgentSessionAgents(AgentSessionRuns):
                 return None
             raise SessionUnavailable(str(failed)) from failed.__cause__
         return run_state(session.state)
+
+    async def failure(self, session_id: str) -> SessionFailure | None:
+        """Why the session failed: the message and the code of its last `error` event (a start refused for want of a
+        login says why), read as the caller. None when it has none, or when it can't be read."""
+
+        def read() -> SessionFailure | None:
+            session = self._sessions.get(session_id)
+            events = self._sessions.events(
+                session_id,
+                after_seq=max(0, session.last_seq - FAILURE_EVENTS),
+                limit=FAILURE_EVENTS,
+            )
+            for event in reversed(list(events)):
+                if event.kind is EventKind.ERROR:
+                    return SessionFailure(
+                        str(event.data.get("message") or "").strip() or None,
+                        str(event.data.get("code") or "") or None,
+                    )
+            return None
+
+        try:
+            return await _as_caller(read)
+        except (SessionFailed, SessionUnavailable):
+            log.warning("Why agent session %s failed was not read", session_id)
+            return None
 
 
 def _first_prompt(spec: SessionStart) -> str:

@@ -189,3 +189,34 @@ async def test_a_session_waiting_at_a_request_takes_no_prompt():
 
     assert await launcher.brief(launched.session_id, "Hello") is False
     assert runs.prompted == []
+
+
+async def test_a_conversation_that_never_runs_again_gives_way_to_a_fresh_one():
+    """Start on a Master whose last session failed (its agent never started): the service refuses to resume it, so a
+    fresh conversation starts, with its brief, in the same call."""
+    runs = InMemoryRuns()
+    launcher = RunsAgentLauncher(runs, Projects())
+    first = await launcher.launch(FRESH)
+    runs.fail_session(first.session_id, "No login of yours can run this profile")
+
+    launched = await launcher.launch(
+        MasterLaunch("r2", 4, "claude", resume=first.session_id)
+    )
+
+    assert launched.session_id != first.session_id
+    assert runs.resumed == [] and len(runs.started) == 2
+    assert "web" in runs.started[-1].brief
+
+
+async def test_a_failed_session_is_seen_with_why_it_failed():
+    runs = InMemoryRuns()
+    launcher = RunsAgentLauncher(runs, Projects())
+    launched = await launcher.launch(FRESH)
+    runs.fail_session(
+        launched.session_id, "No login of yours can run this profile", "no_credential"
+    )
+
+    seen = await launcher.seen(launched.session_id)
+
+    assert seen is not None and seen.failed and seen.lasting
+    assert seen.error == "No login of yours can run this profile"

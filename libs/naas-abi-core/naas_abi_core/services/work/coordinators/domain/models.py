@@ -396,6 +396,10 @@ class SeenAgent:
 
     state: SessionState = SessionState.STARTING
     since: float = 0.0
+    # A failed session (its agent never started): why, as the service said it; None when it said nothing.
+    error: str | None = None
+    # That failure is one a retry cannot clear (no login of its person can run it, …): only a change does.
+    lasting: bool = False
 
     @property
     def ready(self) -> bool:
@@ -414,6 +418,11 @@ class SeenAgent:
     @property
     def ended(self) -> bool:
         return self.state.ended
+
+    @property
+    def failed(self) -> bool:
+        """Its agent never started: it never runs again, and a new start is a fresh one."""
+        return self.state is SessionState.FAILED
 
 
 @dataclass(frozen=True)

@@ -322,6 +322,83 @@ async def test_a_conversation_whose_session_failed_or_was_closed_starts_fresh(
     assert all(launch.resume != "session-1" for launch in parts.launcher.launches[2:])
 
 
+@pytest.mark.parametrize("by", ["message", "again", "logins"])
+async def test_a_coordinator_whose_agent_never_starts_says_why_and_waits_for_a_change(
+    parts, by
+):
+    """Each of its agent sessions fails at once, in a way a retry cannot clear (no login of its person can run its
+    program): the first failure ends it, its state says why, and nothing starts it again by itself, neither the
+    service's reports, the sweep (however long it waits), nor a wake of the work service: else each failure starts a
+    fresh session at once, over and over. A change starts it again, fresh: its person adds a login, or writes to it,
+    or wakes it."""
+    why = "No login of yours can run this profile"
+    parts.launcher.refusing = why
+    coordinators = parts.coordinators()
+
+    await woken(coordinators)
+    coordinators.sessions_changed({FIRST})
+    await coordinators.settled()
+    for _ in range(3):
+        parts.clock.now += 3600
+        await coordinators.tick()
+        await coordinators.settled()
+    await woken(coordinators, "news of task 7")  # a wake of the work service
+
+    assert len(parts.launcher.launches) == 1
+    state = await coordinators.state(WEB)
+    assert not state.live and not state.starting
+    assert state.error is not None and f"{why}." in state.error
+    assert state.queued == 2  # what woke it waits for its next start
+
+    parts.launcher.refusing = None
+    if by == "logins":
+        coordinators.logins_changed("bob")  # another person's: nothing changes
+        await coordinators.settled()
+        assert len(parts.launcher.launches) == 1
+        coordinators.logins_changed("ann")
+        await coordinators.settled()
+    else:
+        await woken(coordinators, "Ann: try again", **{by: True})
+
+    assert len(parts.launcher.launches) == 2
+    assert (
+        parts.launcher.launches[-1].resume is None
+    )  # the failed conversation never runs again
+    state = await coordinators.state(WEB)
+    assert state.live and state.error is None
+
+
+async def test_a_coordinator_whose_session_failed_otherwise_waits_longer_each_time(
+    parts,
+):
+    """Its agent session failed for a reason a retry may clear: it starts again by itself, but only after a wait that
+    doubles each time, and its state says when."""
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+
+    for wait, session in ((30, FIRST), (60, "session-6")):
+        parts.launcher.report(session, SessionState.FAILED, error="The sandbox broke")
+        coordinators.sessions_changed({session})
+        await coordinators.settled()
+        starts = len(parts.launcher.launches)
+        state = await coordinators.state(WEB)
+        assert not state.live
+        assert state.error is not None and "The sandbox broke." in state.error
+        assert f"{wait} seconds" in state.error or "1 minute" in state.error
+
+        await woken(coordinators, "news")  # too early: it waits
+        parts.clock.now += wait - 1
+        await coordinators.tick()
+        await coordinators.settled()
+        assert len(parts.launcher.launches) == starts
+
+        parts.clock.now += 1
+        await coordinators.tick()
+        await coordinators.settled()
+        assert len(parts.launcher.launches) == starts + 1
+        assert parts.launcher.launches[-1].resume is None
+
+
 async def test_a_conversation_gone_with_no_reason_waiting_sleeps_and_is_not_refused(
     parts,
 ):
@@ -795,7 +872,11 @@ async def test_a_failed_start_says_why_and_keeps_what_woke_it(parts):
     # Back to its last conversation, which the next start resumes.
     assert await parts.sessions.get(WEB) == before
 
+    # A wake of the work service waits after a failed start, then starts it.
     await woken(coordinators, "second")
+    assert len(parts.launcher.launches) == 1
+    parts.clock.now += 30
+    await woken(coordinators, "third")
 
     assert parts.launcher.launches[1].resume == "session-1"
     assert briefs(parts) == ["a task is blocked"]  # one at a time, oldest first

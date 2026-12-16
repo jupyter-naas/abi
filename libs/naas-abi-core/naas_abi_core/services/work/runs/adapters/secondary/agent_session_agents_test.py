@@ -183,3 +183,61 @@ def test_a_workspace_coordinator_s_session_not_found_is_gone_only_when_its_accou
         asyncio.run(agents.resume("s1", ""))
     assert isinstance(refused.value, SessionGone) is gone
     assert "agent" in sessions.readers
+
+
+class FailedSessions:
+    """A session whose agent never started: its last `error` event says why, as the agent session service writes it.
+    `readable` False: the caller may not read it."""
+
+    def __init__(self, events: list[Any], readable: bool = True) -> None:
+        self._events = events
+        self._readable = readable
+
+    def get(self, session_id: str) -> Any:
+        if not self._readable:
+            from naas_abi_core.services.agent_session.AgentSessionPorts import (
+                SessionNotFoundError,
+            )
+
+            raise SessionNotFoundError(session_id)
+        return SimpleNamespace(id=session_id, last_seq=len(self._events))
+
+    def events(self, session_id: str, after_seq: int = 0, limit: int = 0) -> Any:
+        return [e for e in self._events if e.seq > after_seq][:limit]
+
+
+def _event(seq: int, kind: Any, **data: Any) -> Any:
+    from datetime import UTC, datetime
+
+    from naas_abi_core.services.agent_session.AgentSessionPorts import SessionEvent
+
+    return SessionEvent("s1", seq, datetime.now(UTC), kind, data)
+
+
+def test_why_a_work_agent_s_session_failed_is_its_last_error():
+    """A coordinator or a Master that cannot start shows why: the message of its session's last `error` event (a
+    start refused for want of a login names it). None with no error, or for a session the caller can't read."""
+    from naas_abi_core.services.agent_session.AgentSessionPorts import EventKind
+
+    why = "No login of yours can run this profile."
+    events = [
+        _event(1, EventKind.STATUS, state="starting"),
+        _event(2, EventKind.ERROR, code="no_credential", message=why),
+        _event(3, EventKind.STATUS, state="failed"),
+    ]
+    failure = asyncio.run(_agents(FailedSessions(events)).failure("s1"))  # type: ignore[arg-type]
+    assert failure is not None
+    assert (failure.reason, failure.code, failure.lasting) == (
+        why,
+        "no_credential",
+        True,
+    )
+    assert (
+        asyncio.run(_agents(FailedSessions(events[:1])).failure("s1")) is None  # type: ignore[arg-type]
+    )
+    assert (
+        asyncio.run(
+            _agents(FailedSessions(events, readable=False)).failure("s1")  # type: ignore[arg-type]
+        )
+        is None
+    )

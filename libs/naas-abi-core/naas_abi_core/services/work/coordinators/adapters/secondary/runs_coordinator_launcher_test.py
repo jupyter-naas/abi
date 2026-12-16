@@ -216,3 +216,18 @@ async def test_a_resume_of_a_session_that_is_gone_is_refused_as_such():
         await launcher.launch(
             CoordinatorLaunch("r2", PLACE, "claude", resume=first.session_id)
         )
+
+
+async def test_a_failed_session_is_seen_with_why_it_failed():
+    """Its agent never started (no login of its person can run it): the coordinator's state says why."""
+    runs = InMemoryRuns()
+    launcher = RunsCoordinatorLauncher(runs)
+    launched = await launcher.launch(FRESH)
+    runs.fail_session(
+        launched.session_id, "No login of yours can run this profile", "no_credential"
+    )
+
+    seen = await launcher.seen(launched.session_id)
+
+    assert seen is not None and seen.failed and seen.lasting
+    assert seen.error == "No login of yours can run this profile"

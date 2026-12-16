@@ -379,6 +379,69 @@ def test_a_coordinator_whose_person_left_the_workspace_stops_with_the_reason(wor
     assert state.error is not None and "ConfigureCoordinator" in state.error
 
 
+def test_a_coordinator_with_no_login_of_its_person_fails_once_and_starts_again_with_one(
+    world,
+):
+    """Its person has no login its program can run on: its session is refused (`no_credential`), and that is the
+    only one: the coordinator does not start again by itself, its state says why, and a wake of the work service
+    starts nothing. Its person adds a login: it starts again at once, and runs."""
+    from naas_abi_core.services.agent_session.AgentSessionPorts import (
+        SessionState as AgentState,
+    )
+    from naas_abi_core.services.agent_session.tests.machine_support import as_user
+
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("web"))
+    mia = world.people["mia"]
+    with as_user(mia):
+        for login in world.agent.logins.list_logins().logins:
+            world.agent.logins.remove_login(login.id)
+    key = project_key(project.id, mia.id)
+    _switch_on(world, key, "mia")
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def wake(reason: str) -> Any:
+        return await org.coordinators.wake(key, reason)
+
+    world.on_loop(lambda: wake("Look at the board"))
+    [failed] = wait_for(
+        lambda: [
+            s
+            for s in _coordinator_sessions(world, project.id)
+            if s.state is AgentState.FAILED
+        ],
+        what="the refused session",
+    )
+    state = wait_for(
+        lambda: (
+            st
+            if (st := world.on_loop(lambda: org.coordinators.state(key))).error
+            and not st.live
+            else None
+        ),
+        what="the reason in its state",
+    )
+    assert "login" in state.error
+    world.on_loop(lambda: wake("News of a task"))
+    for _ in range(3):
+        world.on_loop(org.coordinators.tick)
+    time.sleep(1.0)
+    assert [s.id for s in _coordinator_sessions(world, project.id)] == [failed.id]
+
+    own_login(world.agent, mia)
+
+    running = wait_for(
+        lambda: [
+            s
+            for s in _coordinator_sessions(world, project.id)
+            if s.id != failed.id and s.state is not AgentState.FAILED
+        ],
+        what="a new session once she has a login",
+    )
+    assert len(running) == 1
+    wait_for(lambda: world.on_loop(lambda: org.coordinators.state(key)).live)
+
+
 def _live(world: World, session_ids: set[str]) -> set[str]:
     """Those of the sessions whose agent is live at the service."""
     return {

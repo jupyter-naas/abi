@@ -33,11 +33,17 @@ class InMemoryAgentLauncher:
         self._clock = clock or (lambda: 0.0)
 
     def report(
-        self, session_id: str, state: AgentState, since: float | None = None
+        self,
+        session_id: str,
+        state: AgentState,
+        since: float | None = None,
+        error: str | None = None,
+        lasting: bool = False,
     ) -> None:
-        """What the agent session service reports next: a turn ended (`IDLE`), a request opened (`WAITING`)..."""
+        """What the agent session service reports next: a turn ended (`IDLE`), a request opened (`WAITING`), a failure
+        and why (`FAILED`, `error`)..."""
         self.states[session_id] = SeenAgent(
-            state, self._clock() if since is None else since
+            state, self._clock() if since is None else since, error, lasting
         )
 
     def forget(self, session_id: str) -> None:

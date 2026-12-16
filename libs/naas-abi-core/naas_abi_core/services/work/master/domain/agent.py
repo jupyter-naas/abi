@@ -64,6 +64,16 @@ OWNERS_FINISH = "Only a coordinator's Master finishes: a person stops their own 
 NOT_A_COORDINATOR = "That is a person's own Master: Stop it from its panel."
 NOT_YOURS = "Only its person stops a coordinator's Master."
 NONE_LIVE = "No Master of yours is live."
+FAILED = (
+    "It couldn't start: {why} Start starts a fresh conversation, once that is fixed."
+)
+# A coordinator's Master that couldn't start: a refusal a retry cannot clear waits for a change; any other, for a wait
+# that doubles each time. Its coordinator's next request for a Master is refused until then, saying why.
+LASTING_FOR = "It couldn't start: {why} Nothing starts it again until that changes (its person's logins, the Master's settings)."
+RETRY_FOR = "It couldn't start: {why} Ask again in {wait} or later."
+RETRY_FIRST = 30.0
+RETRY_LIMIT = 30 * 60.0
+FAILED_UNSAID = "its agent session failed."
 
 
 @dataclass
@@ -84,6 +94,10 @@ class _Runtime:
     # A coordinator's Master saved ended whose agent session may still run: its stop was refused or failed, or a restart
     # cut it. The next look stops that session again.
     leftover: bool = False
+    # A coordinator's Master's last start was refused in a way a retry cannot clear: only a change starts it again.
+    lasting: bool = False
+    failures: int = 0  # a coordinator's Master's starts that failed in a row
+    retry_at: float = 0.0  # in epoch seconds: no coordinator's request starts it before
 
 
 class MasterAgent:
@@ -188,9 +202,12 @@ class MasterAgent:
 
     async def configure(self, settings: MasterSettings) -> MasterSettings:
         """Checks the recipe against what the project's workspace offers, as stage recipes are (`check`). Live Masters
-        keep running as they were: the next start follows the new settings. Raises InvalidRequest."""
+        keep running as they were: the next start follows the new settings, and a refusal of the last start no longer
+        stands. Raises InvalidRequest."""
         settings = await self.check(settings)
         await self._settings.save(settings)
+        for runtime in self._runtimes.values():
+            _clear_failures(runtime)
         self._changed()
         return settings
 
@@ -333,7 +350,13 @@ class MasterAgent:
             raise InvalidRequest(
                 f"That is {len(reason):,} characters: keep the reason under {MAX_REASON:,}."
             )
-        async with self._runtime(key).lock:
+        runtime = self._runtime(key)
+        async with runtime.lock:
+            if runtime.lasting or self._clock() < runtime.retry_at:
+                # Its last start failed: never again at once, or it would fail again, over and over.
+                raise StartRefused(
+                    runtime.error or f"{coordinator.label}'s Master couldn't start."
+                )
             await self._start(
                 key,
                 fresh=True,
@@ -561,6 +584,8 @@ class MasterAgent:
                     await self._save(current)
                 runtime.starting = runtime.launching = False
                 runtime.error = said
+                if not key.personal:
+                    self._failed_once(runtime)  # its coordinator's next request waits
             self._changed()
             if current is not None:
                 self._tell_event(current, MasterLife.FAILED, said)
@@ -733,13 +758,17 @@ class MasterAgent:
     async def _reconcile(self, key: MasterKey) -> None:
         """What the service says of its session now: it ended, or it runs on. A start the restart cut is asked again."""
         runtime = self._runtime(key)
-        gone = None
+        gone = failed = None
+        said = ""
         async with runtime.lock:
             current = await self._sessions.get(key)
             if current is None or not current.live or not current.session_id:
                 return
             seen = await self._launcher.seen(current.session_id)
             if seen is not None and not seen.ended:
+                runtime.failures = (
+                    0  # its agent started: the next failure waits the least again
+                )
                 return
             if (
                 seen is None
@@ -749,14 +778,59 @@ class MasterAgent:
                 if runtime.recheck is None:
                     runtime.recheck = self._spawn(self._reconcile_later(key, left))
                 return
-            gone = (
-                replace(current, live=False)
-                if key.personal
-                else replace(current, live=False, ended=MasterEnd.GONE)
-            )
-            await self._save(gone)
+            if seen is not None and seen.failed:
+                # Its agent never started (no login of its person can run it, …): that conversation never runs again,
+                # so Start starts a fresh one, and the panel says why.
+                why = _sentence(seen.error)
+                if key.personal:
+                    said = FAILED.format(why=why)  # its person's Start always tries
+                elif seen.lasting:
+                    runtime.lasting = True
+                    said = LASTING_FOR.format(why=why)
+                else:
+                    said = RETRY_FOR.format(
+                        why=why, wait=_duration(self._failed_once(runtime))
+                    )
+                runtime.error = said
+                failed = replace(
+                    current,
+                    live=False,
+                    session_id=None,
+                    resume=False,
+                    ended=None if key.personal else MasterEnd.FAILED,
+                )
+                await self._save(failed)
+                log.info("the Master of %s couldn't start: %s", failed.label, said)
+            else:
+                gone = (
+                    replace(current, live=False)
+                    if key.personal
+                    else replace(current, live=False, ended=MasterEnd.GONE)
+                )
+                await self._save(gone)
         self._changed()
-        self._tell_event(gone, MasterLife.GONE)
+        if failed is not None:
+            self._tell_event(failed, MasterLife.FAILED, said)
+        elif gone is not None:
+            self._tell_event(gone, MasterLife.GONE)
+
+    def logins_changed(self, person: str) -> None:
+        """The person's logins changed: a refusal of their coordinators' Masters for want of a login no longer stands."""
+        changed = False
+        for key, runtime in self._runtimes.items():
+            if key.person == person and runtime.lasting:
+                _clear_failures(runtime)
+                runtime.error = None
+                changed = True
+        if changed:
+            self._changed()
+
+    def _failed_once(self, runtime: _Runtime) -> float:
+        """One more failed start in a row: the wait before the next, in seconds."""
+        runtime.failures += 1
+        wait = min(RETRY_FIRST * 2 ** (runtime.failures - 1), RETRY_LIMIT)
+        runtime.retry_at = self._clock() + wait
+        return wait
 
     # Helpers
 
@@ -860,3 +934,20 @@ def _stop_error(error: Exception) -> str:
         if isinstance(error, StartRefused)
         else f"Its agent session couldn't be stopped: {error}"
     )
+
+
+def _sentence(text: str | None) -> str:
+    """The service's reason as a sentence of its own."""
+    said = (text or "").strip() or FAILED_UNSAID
+    return said if said.endswith((".", "!", "?")) else f"{said}."
+
+
+def _clear_failures(runtime: _Runtime) -> None:
+    runtime.lasting, runtime.failures, runtime.retry_at = False, 0, 0.0
+
+
+def _duration(seconds: float) -> str:
+    minutes = round(seconds / 60)
+    if minutes < 1:
+        return f"{round(seconds)} seconds"
+    return "1 minute" if minutes == 1 else f"{minutes} minutes"

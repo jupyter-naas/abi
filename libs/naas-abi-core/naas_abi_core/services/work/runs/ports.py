@@ -8,7 +8,7 @@ which nothing binds: landing is forge only."""
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from contextlib import AbstractContextManager
 from datetime import datetime
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.runs.domain.models import (
@@ -39,6 +39,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     RetargetSpec,
     Run,
     SecretInfo,
+    SessionFailure,
     SessionStart,
     SessionStarted,
     SessionState,
@@ -97,6 +98,17 @@ class Runs(Protocol):
         """Whether the work service took the wait of every open request of the session as it opened: the agent session
         service recorded it with each request, and opened no "Needs you" item for any (`Session.taken_requests`).
         False with no open request, or for a session it doesn't know. Raises SessionUnavailable as `state` does."""
+        ...
+
+
+@runtime_checkable
+class SessionFailures(Protocol):
+    """Why an agent session failed (`SessionState.FAILED`: its agent never started, for example no login of its person
+    can run it), as the agent session service said it. The work agents' launchers read it, so a coordinator or a Master
+    that cannot start shows why."""
+
+    async def failure(self, session_id: str) -> SessionFailure | None:
+        """Its last error, with its code; None when it gave none, or when it can't be read."""
         ...
 
 

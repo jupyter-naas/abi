@@ -311,12 +311,14 @@ class Conversations:
         reason: str,
         task_id: int | None = None,
         message: bool = False,
+        again: bool = False,
     ) -> CoordinatorState:
         """The work service's wake: a wait (about `task_id`), a quiet project, what routing hands it. What woke it goes
         in its log too. It checks no person, as no person calls it: its callers wake the coordinator a wait or a project
-        of its person's chain goes to. A person wakes their coordinator by writing to it (`message`, which checks them).
-        Raises as `Coordinators.wake`."""
-        state = await self._coordinators.wake(key, reason, task_id, message)
+        of its person's chain goes to. A person wakes their coordinator by writing to it (`message`, which checks them),
+        or with its Wake (`again`, checked by its caller): either starts it again after a failed session. Raises as
+        `Coordinators.wake`."""
+        state = await self._coordinators.wake(key, reason, task_id, message, again)
         await self.add(
             NewEntry(
                 key, EntryKind.WOKE, reason.strip(), self._clock(), task_id=task_id

@@ -305,7 +305,7 @@ class CoordinatorOperations:
 
         async def wake() -> tuple[Any, LogCounts]:
             org = await self._organisation(organisation, place[1])
-            state = await org.conversations.wake(key, why)
+            state = await org.conversations.wake(key, why, again=True)
             return state, await org.conversations.counts(key)
 
         state, counts = self._coordinators_run(wake)

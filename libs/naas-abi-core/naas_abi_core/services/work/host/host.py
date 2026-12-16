@@ -1039,6 +1039,24 @@ class WorkHost:
         with as_service_account("engine"):
             loop.call_soon_threadsafe(self._report, session_id)
 
+    def logins_changed(self, person: str) -> None:
+        """The person's logins may run more than before (one added, a token replaced, room again): from any thread.
+        Their coordinators, threads' agents and coordinators' Masters refused for want of a login may start again."""
+        loop = self._loop
+        if loop is None or not self.serving:
+            return
+        with as_service_account("engine"):
+            loop.call_soon_threadsafe(self._logins_changed, person)
+
+    def _logins_changed(self, person: str) -> None:
+        if not self.serving:
+            return
+        for org in list(self._organisations.values()):
+            try:
+                org.logins_changed(person)
+            except Exception:
+                log.exception("work host: a change of logins was not told")
+
     def _report(self, session_id: str) -> None:
         """A report, read in the host's background on its loop: `settled` and `stop` wait for it."""
         if self.serving:

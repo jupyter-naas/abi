@@ -459,6 +459,9 @@ class WorkService(CoordinatorOperations, ServiceBase):
         take = getattr(agent_sessions, "take_waits_with", None)
         if callable(take):
             take(self._takes_session_wait)
+        told = getattr(agent_sessions, "on_logins_changed", None)
+        if callable(told):
+            told(self._logins_changed)
         if agent_sessions is not None:
             offered: Any = ProfileOfferedModels(
                 lambda workspace: AgentSessionProfiles(
@@ -704,6 +707,13 @@ class WorkService(CoordinatorOperations, ServiceBase):
             return self._workspace_name(workspace_id)
         except WorkNotFound:
             return None
+
+    def _logins_changed(self, person: str) -> None:
+        """`agent_session`'s listener of login changes: the host starts again the person's work agents refused for want
+        of a login. Nothing without a host here."""
+        host = self._host
+        if host is not None:
+            host.logins_changed(person)
 
     async def _takes_session_wait(self, session: Any) -> bool:
         """`agent_session`'s `WaitTaker`: whether the host takes the wait of the request that opens on the session

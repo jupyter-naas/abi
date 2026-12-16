@@ -14,12 +14,14 @@ from naas_abi_core.services.work.runs.domain.models import SessionState
 class InMemoryCoordinatorLauncher:
     """Starts coordinators' agent sessions `session-<n>`, from `first`, each RUNNING its brief once started (IDLE once
     resumed). A test moves a session's state on as the agent session service would report it (`report`). A session
-    that failed (`FAILED`), or that someone closed (`close`), is never resumed: ResumeRefused."""
+    that failed (`FAILED`), or that someone closed (`close`), is never resumed: ResumeRefused. With `refusing`, each new
+    session fails at once, saying it, in a way a retry cannot clear (no login of its person can run it)."""
 
     def __init__(self, first: int = 5, waiting: bool = False, clock=None) -> None:
         self.waiting = waiting  # a start stops at a request before it takes its brief
         self.answers = True  # False: the service doesn't answer
         self.failure: str | None = None  # what the service answers to the next start
+        self.refusing: str | None = None  # why each new session fails at once
         self.sends = True  # False: prompts wait at a request and take nothing
         self.launches: list[CoordinatorLaunch] = []
         self.stops: list[str] = []
@@ -31,11 +33,17 @@ class InMemoryCoordinatorLauncher:
         self._clock = clock or (lambda: 0.0)
 
     def report(
-        self, session_id: str, state: SessionState, since: float | None = None
+        self,
+        session_id: str,
+        state: SessionState,
+        since: float | None = None,
+        error: str | None = None,
+        lasting: bool = False,
     ) -> None:
-        """What the agent session service reports next: a turn ended (`IDLE`), a request opened (`WAITING`)..."""
+        """What the agent session service reports next: a turn ended (`IDLE`), a request opened (`WAITING`), a failure
+        and why (`FAILED`, `error`)..."""
         self.states[session_id] = SeenAgent(
-            state, self._clock() if since is None else since
+            state, self._clock() if since is None else since, error, lasting
         )
 
     async def launch(self, launch: CoordinatorLaunch) -> Launched:
@@ -59,6 +67,11 @@ class InMemoryCoordinatorLauncher:
             return Launched(known, self.states[known].blocked)
         session_id = f"session-{next(self._ids)}"
         self._by_run[launch.run_id] = session_id
+        if self.refusing is not None:
+            self.report(
+                session_id, SessionState.FAILED, error=self.refusing, lasting=True
+            )
+            return Launched(session_id, False)
         self.report(
             session_id, SessionState.WAITING if self.waiting else SessionState.RUNNING
         )

@@ -420,6 +420,11 @@ class OrganisationWork:
         self.coordinators.sessions_changed({session_id})
         self.master_agent.sessions_changed([session_id])
 
+    def logins_changed(self, person: str) -> None:
+        """The person's logins may run more than before: their refusals for want of a login no longer stand."""
+        self.coordinators.logins_changed(person)
+        self.master_agent.logins_changed(person)
+
     def agent_facts(self, since: datetime) -> list[AgentFact]:
         """Its live coordinators' and Masters' sessions, as the waits read them: each one's last known state."""
         facts: list[AgentFact] = []
