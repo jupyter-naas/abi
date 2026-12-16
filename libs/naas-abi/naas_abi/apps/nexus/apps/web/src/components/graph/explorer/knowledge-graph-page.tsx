@@ -59,7 +59,7 @@ import '../instance-browser.css';
 import './graph-explorer.css';
 
 const DESCRIPTION: Record<KnowledgeGraphTarget['scope'], string> = {
-  workspace: 'The named graphs this workspace reads: open one to explore its instances',
+  workspace: 'The named graphs this workspace reads: open one to explore its individuals',
   platform: 'Every named graph of the triple store, by role',
 };
 
@@ -160,7 +160,7 @@ export function KnowledgeGraphList({
         },
         {
           id: 'instances',
-          label: 'Instances',
+          label: 'Individuals',
           icon: Rows3,
           at: 'last',
           active: tab === 'instances',
