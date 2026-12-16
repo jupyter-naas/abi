@@ -965,6 +965,196 @@ def test_jaeger_runs_from_a_generated_config_on_its_dev_ports(
     assert captured["env"]["OTEL_TRACES_EXPORTER"] == "none"  # no self-tracing
 
 
+def _jaeger_backend(config: dict) -> tuple[str, dict]:
+    backends = config["extensions"]["jaeger_storage"]["backends"]
+    assert len(backends) == 1
+    return next(iter(backends.items()))
+
+
+def test_jaeger_keeps_traces_on_disk_with_badger_for_7_days(tmp_path) -> None:
+    import yaml
+
+    data_dir = tmp_path / "storage" / "jaeger" / "data"
+    text = dev._jaeger_config(dev._jaeger_ports(15042), data_dir)
+    config = yaml.safe_load(text)
+
+    assert "memstore" not in text
+    assert "memory" not in text
+    store, backend = _jaeger_backend(config)
+    badger = backend["badger"]
+    assert badger["ephemeral"] is False
+    assert badger["ttl"]["spans"] == "168h"
+    assert badger["directories"] == {
+        "keys": str(data_dir / "keys"),
+        "values": str(data_dir / "values"),
+    }
+    # The query API reads and the pipeline writes the same Badger store.
+    assert config["extensions"]["jaeger_query"]["storage"]["traces"] == store
+    assert config["exporters"]["jaeger_storage_exporter"]["trace_storage"] == store
+
+
+def test_jaeger_keeps_its_data_apart_from_its_config_under_storage(
+    monkeypatch, tmp_path
+) -> None:
+    import yaml
+
+    captured: dict = {}
+    monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
+    monkeypatch.setattr(dev.shutil, "which", lambda name: "/usr/local/bin/jaeger")
+    monkeypatch.setattr(
+        dev,
+        "_spawn",
+        lambda spec, cmd, cwd, env: captured.update(cmd=cmd) or 1234,
+    )
+
+    dev._launch_jaeger(_spec("jaeger", 15042))
+
+    cmd = captured["cmd"]
+    config_path = Path(cmd[cmd.index("--config") + 1])
+    assert config_path == tmp_path / "storage" / "jaeger" / "config.yaml"
+    _, backend = _jaeger_backend(yaml.safe_load(config_path.read_text()))
+    keys = Path(backend["badger"]["directories"]["keys"])
+    values = Path(backend["badger"]["directories"]["values"])
+    data_dir = tmp_path / "storage" / "jaeger" / "data"
+    assert (keys, values) == (data_dir / "keys", data_dir / "values")
+    # Made before Jaeger starts, and its owner's only like the rest of storage/.
+    for folder in (tmp_path / "storage" / "jaeger", data_dir, keys, values):
+        assert folder.is_dir()
+        assert folder.stat().st_mode & 0o777 == 0o700
+
+
+def test_dev_nuke_deletes_the_stored_traces(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
+    monkeypatch.setattr(dev, "_instance_path", lambda: tmp_path / "instance.json")
+    traces = tmp_path / "storage" / "jaeger" / "data" / "values"
+    traces.mkdir(parents=True)
+    (traces / "000001.vlog").write_bytes(b"span")
+
+    result = _abi("nuke", "--yes")
+
+    assert result.exit_code == 0, result.output
+    assert not (tmp_path / "storage" / "jaeger").exists()
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(shutil.which("jaeger") is None, reason="jaeger not installed")
+def test_jaeger_keeps_a_trace_across_a_restart(tmp_path) -> None:
+    import json
+    import subprocess
+    import time
+    import urllib.error
+    import urllib.request
+
+    ports = {"query": _free_port(), "otlp": _free_port(), "grpc": _free_port()}
+    config = tmp_path / "config.yaml"
+    config.write_text(dev._jaeger_config(ports, tmp_path / "data"))
+    env = {**os.environ, "OTEL_TRACES_EXPORTER": "none"}
+    trace_id = secrets.token_hex(16)
+    now = time.time_ns()
+    span = {
+        "resourceSpans": [
+            {
+                "resource": {
+                    "attributes": [
+                        {"key": "service.name", "value": {"stringValue": "restart"}}
+                    ]
+                },
+                "scopeSpans": [
+                    {
+                        "spans": [
+                            {
+                                "traceId": trace_id,
+                                "spanId": secrets.token_hex(8),
+                                "name": "kept-on-disk",
+                                "kind": 1,
+                                "startTimeUnixNano": str(now - 1_000_000),
+                                "endTimeUnixNano": str(now),
+                            }
+                        ]
+                    }
+                ],
+            }
+        ]
+    }
+    trace_url = f"http://127.0.0.1:{ports['query']}/api/v3/traces/{trace_id}"
+
+    def start() -> subprocess.Popen:
+        return subprocess.Popen(
+            [str(shutil.which("jaeger")), "--config", str(config)],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    def stop(process: subprocess.Popen) -> None:
+        process.terminate()
+        try:
+            process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+    def until(check, what: str):
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                result = check()
+                if result:
+                    return result
+            except (urllib.error.URLError, ConnectionError):
+                pass
+            if time.monotonic() > deadline:
+                raise AssertionError(f"Jaeger: {what} in 30s")
+            time.sleep(0.2)
+
+    def read_trace() -> dict | None:
+        try:
+            with urllib.request.urlopen(trace_url, timeout=5) as response:  # nosec B310 - http://127.0.0.1
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return None
+            raise
+
+    def send_span() -> bool:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{ports['otlp']}/v1/traces",
+            data=json.dumps(span).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:  # nosec B310 - http://127.0.0.1
+            return response.status == 200
+
+    jaeger = start()
+    try:
+        until(send_span, "did not take the span")
+        until(read_trace, "did not store the span")
+    finally:
+        stop(jaeger)
+
+    jaeger = start()
+    try:
+        trace = until(read_trace, "lost the trace after a restart")
+    finally:
+        stop(jaeger)
+
+    spans = [
+        span
+        for resource in trace["result"]["resourceSpans"]
+        for scope in resource["scopeSpans"]
+        for span in scope["spans"]
+    ]
+    assert [span["name"] for span in spans] == ["kept-on-disk"]
+
+
 def test_jaeger_raises_a_helpful_error_when_the_binary_is_missing(monkeypatch) -> None:
     import click
 
