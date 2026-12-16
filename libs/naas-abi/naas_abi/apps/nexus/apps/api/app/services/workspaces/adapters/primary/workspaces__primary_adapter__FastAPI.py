@@ -355,7 +355,8 @@ class InferenceServer(BaseModel):
 
 class InferenceServerCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
-    type: str = Field(..., pattern=r"^(ollama|abi|vllm|llamacpp|custom)$")
+    # No ``abi``: the ABI server path is removed (#1458). A row saved before still lists.
+    type: str = Field(..., pattern=r"^(ollama|vllm|llamacpp|custom)$")
     endpoint: str = Field(..., min_length=1)
     description: str | None = None
     enabled: bool = True

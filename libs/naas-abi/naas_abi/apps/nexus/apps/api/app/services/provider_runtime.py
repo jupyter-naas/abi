@@ -108,22 +108,6 @@ def client_error_message(exc: BaseException) -> str:
     return "The provider could not complete the request."
 
 
-_AGENT_NAME_MAX = 200
-
-
-def agent_path_segment(name: str | None) -> str:
-    """An agent name as one percent-encoded segment of an ABI server URL."""
-    value = (name or "").strip()
-    if (
-        not value
-        or value in {".", ".."}
-        or len(value) > _AGENT_NAME_MAX
-        or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
-    ):
-        raise ValueError("The agent name is not valid for an ABI server")
-    return quote(value, safe="")
-
-
 _OFFICIAL_ENDPOINTS: dict[str, str] = {
     "xai": "https://api.x.ai/v1",
     "openai": "https://api.openai.com/v1",
@@ -209,14 +193,12 @@ def validated_provider_endpoint(config: ProviderConfig) -> str | None:
         )
 
     if config.type == "abi":
-        if config.endpoint and config.endpoint.startswith("inprocess://"):
+        # An ``abi`` agent runs in process only: the ABI server path is removed (#1458).
+        if not config.endpoint:
+            return None
+        if config.endpoint.startswith("inprocess://"):
             return config.endpoint
-        if config.endpoint:
-            # A workspace's ABI server on the deployment's own network must be
-            # listed in provider_allowed_origins.
-            return _validate_endpoint_url(
-                config.endpoint, require_https=False, allowed_origins=listed
-            )
+        raise UnsafeProviderEndpointError("An ABI agent runs in process only")
     return config.endpoint.rstrip("/") if config.endpoint else None
 
 
@@ -779,63 +761,43 @@ async def complete_with_abi(
     thread_id: str | None = None,
     injection_preamble: str | None,
 ) -> str:
+    """An agent of the provider ``abi``, run in process (``inprocess://abi``, or no
+    endpoint). Any other endpoint is refused before any request: the ABI server
+    path is removed (#1458)."""
     del system_prompt
 
-    endpoint = (config.endpoint or "").rstrip("/")
-    if endpoint.startswith("inprocess://"):
-        template_agent = _resolve_inprocess_abi_agent(config.model)
-        if template_agent is None:
-            raise ValueError(f"In-process ABI agent not found: {config.model}")
+    validated_provider_endpoint(config)
+    template_agent = _resolve_inprocess_abi_agent(config.model)
+    if template_agent is None:
+        raise ValueError(f"In-process ABI agent not found: {config.model}")
 
-        latest_user_message = next((m.content for m in reversed(messages) if m.role == "user"), "")
-        if not latest_user_message:
-            return ""
-
-        if injection_preamble:
-            latest_user_message = f"{injection_preamble.strip()}\n\n{latest_user_message}"
-
-        # Per-request isolation: never execute against the cached singleton.
-        llm_model = resolve_inprocess_llm_model_for_turn(
-            config.model,
-            (getattr(config, "llm_model", None) or "").strip() or None,
-        )
-        import asyncio
-
-        agent = await asyncio.to_thread(_turn_copy, template_agent, thread_id)
-        if agent is None:
-            raise PermissionError(f"You may not use the agent {config.model} here")
-        models, llm_model = await _workspace_models_for_turn(agent, llm_model)
-        with agents_own_models(agent, models):
-            if llm_model:
-                _retarget_inprocess_chat_model(agent, llm_model)
-
-            if hasattr(agent, "ainvoke"):
-                return await agent.ainvoke(latest_user_message, thread_id=thread_id)
-            if hasattr(agent, "invoke"):
-                return agent.invoke(latest_user_message)
-        raise ValueError(f"In-process ABI agent '{config.model}' cannot be invoked")
-
-    if not endpoint:
-        raise ValueError("ABI endpoint is required")
-
-    endpoint = validated_provider_endpoint(config) or endpoint
     latest_user_message = next((m.content for m in reversed(messages) if m.role == "user"), "")
-    payload = {
-        "prompt": latest_user_message,
-        "thread_id": thread_id or str(hash(tuple(m.content for m in messages[-5:]))),
-    }
-    url = f"{endpoint}/agents/{agent_path_segment(config.model)}/completion"
-    headers = {"Content-Type": "application/json"}
-    if config.api_key:
-        headers["Authorization"] = f"Bearer {config.api_key}"
+    if not latest_user_message:
+        return ""
 
-    async with provider_client(120.0) as client:
-        response = await client.post(url, json=payload, headers=headers)
-        response.raise_for_status()
-        data = response.json()
-        if isinstance(data, dict) and isinstance(data.get("completion"), str):
-            return data["completion"]
-        return str(data)
+    if injection_preamble:
+        latest_user_message = f"{injection_preamble.strip()}\n\n{latest_user_message}"
+
+    # Per-request isolation: never execute against the cached singleton.
+    llm_model = resolve_inprocess_llm_model_for_turn(
+        config.model,
+        (getattr(config, "llm_model", None) or "").strip() or None,
+    )
+    import asyncio
+
+    agent = await asyncio.to_thread(_turn_copy, template_agent, thread_id)
+    if agent is None:
+        raise PermissionError(f"You may not use the agent {config.model} here")
+    models, llm_model = await _workspace_models_for_turn(agent, llm_model)
+    with agents_own_models(agent, models):
+        if llm_model:
+            _retarget_inprocess_chat_model(agent, llm_model)
+
+        if hasattr(agent, "ainvoke"):
+            return await agent.ainvoke(latest_user_message, thread_id=thread_id)
+        if hasattr(agent, "invoke"):
+            return agent.invoke(latest_user_message)
+    raise ValueError(f"In-process ABI agent '{config.model}' cannot be invoked")
 
 
 # Known multimodal (vision) model patterns
@@ -1060,129 +1022,6 @@ async def check_ollama_status(endpoint: str | None = None) -> dict:
             }
     except Exception as e:
         return {"status": "offline", "error": str(e), "models": [], "multimodal_models": []}
-
-
-async def stream_with_abi(
-    messages: list[Message],
-    config: ProviderConfig,
-    system_prompt: str | None = None,
-) -> AsyncGenerator[str | dict[str, Any], None]:
-    """Stream chat completion from ABI server (custom API).
-
-    ABI uses a custom endpoint format:
-    POST {endpoint}/agents/{agent_name}/stream-completion?token={token}
-
-    Body format (expected):
-    {
-        "prompt": "user message here",
-        "thread_id": "conversation_id"
-    }
-    """
-    import logging
-
-    logger = logging.getLogger(__name__)
-
-    endpoint = validated_provider_endpoint(config) or ""
-    agent_name = config.model  # e.g., "ForvisMazars_Corporate"
-    token = config.api_key
-
-    # ABI expects a single "prompt" field with the latest user message
-    # and a thread_id for conversation continuity
-    latest_user_message = None
-    for msg in reversed(messages):
-        if msg.role == "user":
-            latest_user_message = msg.content
-            break
-
-    if not latest_user_message:
-        logger.warning("No user message found in conversation")
-        yield "Error: No user message to send"
-        return
-
-    # The agent name is one encoded path segment; the token travels in a header.
-    url = f"{endpoint}/agents/{agent_path_segment(agent_name)}/stream-completion"
-    headers = {"Content-Type": "application/json"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-
-    logger.info("🔌 Streaming from ABI: %s (agent: %s)", url, agent_name)
-
-    # Use conversation ID as thread_id (or generate one from messages hash)
-    thread_id = str(
-        hash(tuple(m.content for m in messages[-5:]))
-    )  # Last 5 messages as thread context
-
-    request_body = {
-        "prompt": latest_user_message,
-        "thread_id": thread_id,
-    }
-
-    try:
-        async with provider_client(120.0) as client:
-            async with client.stream(
-                "POST",
-                url,
-                json=request_body,
-                headers=headers,
-            ) as response:
-                response.raise_for_status()
-
-                # ABI returns SSE events. Depending on the agent/runtime, content can
-                # arrive under either:
-                # - event: ai_message
-                # - event: message
-                # Some runtimes emit both (duplicate content), others only one.
-                # We therefore:
-                # 1) prefer ai_message when present,
-                # 2) fallback to message when ai_message is absent,
-                # 3) skip duplicate consecutive chunks.
-                current_event = None
-                saw_ai_message = False
-                last_emitted_chunk = None
-                async for line in response.aiter_lines():
-                    if not line or not line.strip():
-                        continue
-
-                    # Parse SSE format
-                    if line.startswith("event: "):
-                        current_event = line[7:].strip()  # Extract event name
-                    elif line.startswith("data: "):
-                        content = line[6:]  # Remove "data: " prefix
-
-                        # Skip [DONE] marker
-                        if content == "[DONE]":
-                            break
-
-                        if not content.strip():
-                            continue
-
-                        should_emit = False
-                        if current_event == "ai_message":
-                            saw_ai_message = True
-                            should_emit = True
-                        elif current_event == "message" and not saw_ai_message:
-                            # Fallback path when no ai_message events are emitted.
-                            should_emit = True
-
-                        if should_emit and content != last_emitted_chunk:
-                            logger.debug(f"📨 ABI chunk ({current_event}): {content[:100]}...")
-                            yield content
-                            last_emitted_chunk = content
-                        elif current_event == "tool_usage" and content.strip():
-                            yield {"event": "tool_usage", "tool": content.strip()}
-                        elif current_event == "tool_response" and content.strip():
-                            yield {"event": "tool_response", "output": content.strip()}
-                        elif current_event == "call_model" and content.strip():
-                            yield {"event": "call_model", "agent": content.strip()}
-                        elif current_event == "agent_routing" and content.strip():
-                            yield {"event": "agent_routing", "agent": content.strip()}
-
-    except httpx.HTTPStatusError as e:
-        logger.error("ABI API error: status=%s endpoint=%s", e.response.status_code, endpoint)
-        yield f"\n\n**Error:** ABI server returned {e.response.status_code}"
-    except Exception as e:
-        logger.error("ABI streaming error: %s", e)
-        yield f"\n\n**Error:** {client_error_message(e)}"
 
 
 def _normalize_agent_key(value: str) -> str:

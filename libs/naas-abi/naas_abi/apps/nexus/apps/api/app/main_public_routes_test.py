@@ -168,3 +168,21 @@ def test_workflow_routes_are_superadmin_only(routes) -> None:
 def test_the_trace_viewer_is_mounted_under_sysadmin(routes) -> None:
     for path in ("", "/services", "/operations", "/{trace_id}"):
         assert ("GET", f"/api/admin/system/traces{path}") in routes, path
+
+
+@pytest.mark.asyncio
+async def test_the_abi_server_routes_are_gone(routes) -> None:
+    """``/api/abi/.../abi-servers`` is removed (#1458): nothing is mounted there."""
+    from httpx import ASGITransport, AsyncClient
+
+    assert [key for key in routes if key[1].startswith("/api/abi/")] == []
+    config = SimpleNamespace(configuration=SimpleNamespace(nexus_config=NexusConfig()))
+    with patch.object(ABIModule, "get_instance", return_value=config):
+        from naas_abi.apps.nexus.apps.api.app import main
+
+        app = FastAPI()
+        main._register_routes(app)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as http:
+        for method in ("GET", "POST"):
+            answer = await http.request(method, "/api/abi/workspaces/ws-1/abi-servers")
+            assert answer.status_code == 404, method

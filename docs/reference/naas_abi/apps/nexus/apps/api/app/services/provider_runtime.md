@@ -8,7 +8,7 @@ Provider runtime/service utilities for routing chat completion and streaming req
 - OpenAI-compatible HTTP APIs (XAI, Mistral, OpenRouter, etc.)
 - Ollama (local HTTP API; supports images; optional tool-calls loop)
 - Cloudflare Workers AI
-- ABI server (HTTP) and ABI in-process agents (`inprocess://...`)
+- ABI in-process agents (`inprocess://...`). There is no ABI server (HTTP) path: an `abi` agent always runs in process
 - Remote, module-published agents (`type="remote"`)
 
 Every provider HTTP call goes through `provider_client()`, the guarded outbound client of `naas_abi_core.utils.outbound`: each host is resolved once, non-public addresses are refused unless the origin (host and port) is listed in `provider_allowed_origins`, or, for Ollama calls only, is the platform Ollama's origin; the connection goes to the checked address. Keys come from the resolved configuration only, never from the platform's settings.
@@ -40,11 +40,10 @@ Every provider HTTP call goes through `provider_client()`, the guarded outbound 
   - The guarded client every provider call uses; `ollama=True` for the Ollama calls only.
 - `client_error_message(exc) -> str`
   - What a chat client is told when a provider call fails; the exception text stays in the log.
-- `agent_path_segment(name) -> str`
-  - An agent name as one percent-encoded URL path segment; refuses empty, `.`, `..` and control characters.
 - `validated_provider_endpoint(config: ProviderConfig) -> str | None`
   - Validates/normalizes `config.endpoint` based on `config.type`.
   - Returns a sanitized endpoint (no trailing `/`) or `None`.
+  - For `abi`: `None` or an `inprocess://` endpoint only; any other endpoint raises `UnsafeProviderEndpointError`.
 - `is_multimodal_model(model_name: str) -> bool`
   - Returns `True` if `model_name` matches known multimodal/vision patterns.
 
@@ -59,7 +58,7 @@ Every provider HTTP call goes through `provider_client()`, the guarded outbound 
   - `complete_with_cloudflare(messages, config, system_prompt) -> str`
   - `complete_with_custom(messages, config, system_prompt) -> str` (POSTs to `.../v1/chat/completions`)
   - `complete_with_abi(messages, config, system_prompt, *, thread_id=None, injection_preamble) -> str`
-    - Supports `inprocess://` endpoints (local in-process agent) or remote ABI HTTP endpoint.
+    - Runs the in-process agent (`inprocess://` endpoint, or none); any other endpoint is refused before any request.
   - `complete_with_remote_agent(messages, config, *, thread_id, injection_preamble) -> str`
     - Joins streamed chunks from a remote agent, ignoring step events.
 
@@ -71,9 +70,6 @@ Every provider HTTP call goes through `provider_client()`, the guarded outbound 
   - Adds OpenRouter attribution headers when endpoint contains `"openrouter"`.
 - `stream_with_cloudflare(messages, config, system_prompt) -> AsyncGenerator[str, None]`
   - Streams SSE from Cloudflare Workers AI.
-- `stream_with_abi(messages, config, system_prompt=None) -> AsyncGenerator[str | dict[str, Any], None]`
-  - Streams SSE from ABI server `POST {endpoint}/agents/{agent}/stream-completion`, the agent name encoded as one path segment and the token in `Authorization: Bearer`.
-  - May also yield dict step events (tool usage/response, routing, model calls).
 - `stream_with_abi_inprocess(messages, config, thread_id, *, user_context_preamble) -> AsyncGenerator[str | dict[str, Any], None]`
   - Streams from an in-process ABI agent.
   - May yield text deltas (`str`) and structured UI/tool events (`dict`).
@@ -174,5 +170,5 @@ asyncio.run(main())
 - Custom endpoint paths differ:
   - `complete_with_custom`: `POST {endpoint}/v1/chat/completions`
   - `stream_with_openai_compatible`: `POST {endpoint}/chat/completions`
-- `stream_with_abi(...)` and `stream_with_abi_inprocess(...)` may yield structured dict events in addition to text; consumers must handle both types.
+- `stream_with_abi_inprocess(...)` may yield structured dict events in addition to text; consumers must handle both types.
 - `execute_tool("search_web", ...)` calls a local Nexus API at `http://localhost:8000/...`; it will fail if that service is not available.

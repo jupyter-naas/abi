@@ -1,8 +1,9 @@
 """A chat request picks a provider type and model; the workspace configures the rest.
 
 Endpoints, keys and account ids in a request are ignored: a turn reaches only
-the providers the workspace (its agent rows, secrets and ABI server) or the
-platform's Ollama configure, and never spends the platform's own keys.
+the providers the workspace (its agent rows and secrets) or the platform's
+Ollama configure, and never spends the platform's own keys. An agent of the
+provider ``abi`` always runs in process: a saved ``abi`` server row is ignored.
 """
 
 from __future__ import annotations
@@ -326,3 +327,54 @@ async def test_chat_providers_keep_to_workspace_secrets(
             agent_id="agent-1",
             workspace_id="ws-1",
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("row", [_agent_row("abi"), None])
+async def test_an_abi_agent_runs_in_process_whatever_server_the_workspace_saved(
+    listener: _Listener, ollama_offline: None, monkeypatch: pytest.MonkeyPatch, row
+) -> None:
+    """The ABI server path is removed: an enabled ``abi`` server row of the
+    workspace is not read, and no request goes to its endpoint."""
+    saved = SimpleNamespace(
+        id="srv-1",
+        workspace_id="ws-1",
+        name="Old ABI server",
+        type="abi",
+        endpoint=listener.url,
+        api_key="stored-key",
+    )
+
+    class _Agent:
+        prompts: list[str] = []
+
+        async def ainvoke(self, prompt: str, thread_id: str | None = None) -> str:
+            self.prompts.append(prompt)
+            return "in-process answer"
+
+    agent = _Agent()
+    monkeypatch.setattr(provider_runtime, "_resolve_inprocess_abi_agent", lambda _name: agent)
+    monkeypatch.setattr(provider_runtime, "_turn_copy", lambda template, _thread: template)
+    service = _service()
+    service.adapter.get_agent_by_id = AsyncMock(return_value=row)
+    service.adapter.get_enabled_workspace_abi_server = AsyncMock(return_value=saved)
+
+    resolved = await service.resolve_provider(
+        provider=None, has_images=False, agent_id="agent-1", workspace_id="ws-1"
+    )
+    assert resolved is not None
+    assert (resolved.type, resolved.endpoint, resolved.api_key) == ("abi", "inprocess://abi", None)
+
+    result = await service.complete_chat_request(
+        user_id="u-1",
+        request=to_complete_chat_input(
+            ChatRequest.model_validate(
+                {"workspace_id": "ws-1", "message": "hi", "agent": "agent-1"}
+            )
+        ),
+        now=datetime.now(),
+    )
+    assert result.assistant_content == "in-process answer"
+    assert agent.prompts
+    assert listener.hits == []
+    service.adapter.get_enabled_workspace_abi_server.assert_not_called()
