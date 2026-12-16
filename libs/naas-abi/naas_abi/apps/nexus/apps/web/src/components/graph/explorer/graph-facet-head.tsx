@@ -1,6 +1,6 @@
 'use client';
 
-/** A filter section's title with "Select all" and "Deselect all": every choice of the section on or off at once. */
+/** A filter section's title, with "Select all | Deselect all" under it: every choice of the section on or off at once. */
 export function FacetHead({ title, onAll, onNone, all, none }: { title: string; onAll: () => void; onNone: () => void; all: boolean; none: boolean }) {
   return (
     <div className="graph-facet-head">

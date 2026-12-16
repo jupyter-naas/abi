@@ -39,9 +39,9 @@ export const EXPLORATION_MODES: Array<{ id: ExplorationMode; label: string; desc
 ];
 export type ExploreLayout = 'zones' | 'force' | 'radial';
 export const EXPLORE_LAYOUTS: Array<{ id: ExploreLayout; label: string; title: string }> = [
-  { id: 'zones', label: 'BFO zones', title: 'Each individual in the zone of its BFO category' },
   { id: 'force', label: 'Force', title: 'Positions follow the links: linked individuals pull together' },
   { id: 'radial', label: 'Radial', title: 'Rings of hops around the focused individual' },
+  { id: 'zones', label: 'BFO zones', title: 'Each individual in the zone of its BFO category' },
 ];
 
 /** Budgets (#2025): what one step loads, what the canvas holds. */
@@ -203,8 +203,10 @@ export function seedExploration(
   relations: ReadRelation[],
   neighbors: ReadIndividual[] = [],
 ): ExplorationState {
+  // Every new seed starts in the force layout, whatever the last one was left in.
   const fresh: ExplorationState = {
     ...state,
+    layout: 'force',
     nodes: {},
     edges: {},
     selected: null,

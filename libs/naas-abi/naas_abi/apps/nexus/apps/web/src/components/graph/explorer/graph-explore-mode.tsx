@@ -144,7 +144,7 @@ export function GraphExploreMode({
         setTruncated(!!page.relations_truncated);
         setState((current) => {
           let next = seedExploration(current, seed, items, relations, page.neighbors ?? []);
-          if (kind === 'individual') next = { ...next, selected: uri, focus: uri, layout: next.layout === 'zones' ? 'radial' : next.layout };
+          if (kind === 'individual') next = { ...next, selected: uri, focus: uri };
           if (kind === 'individual' && next.nodes[uri]) next.nodes[uri] = { ...next.nodes[uri], expanded: true };
           return next;
         });
@@ -455,7 +455,13 @@ export function GraphExploreMode({
             )}
           </section>
           <section className="graph-workspace-section">
-            <h4>Relation types</h4>
+            <FacetHead
+              title="Relationships"
+              all={!state.hiddenPredicates.length}
+              none={!!facets.predicates.length && facets.predicates.every((item) => state.hiddenPredicates.includes(item.predicate))}
+              onAll={() => setState((current) => ({ ...current, hiddenPredicates: [] }))}
+              onNone={() => setState((current) => ({ ...current, hiddenPredicates: facets.predicates.map((item) => item.predicate) }))}
+            />
             {facets.predicates.length ? (
               facets.predicates.map((item) => (
                 <label key={item.predicate} className="graph-check" title={item.predicate}>
