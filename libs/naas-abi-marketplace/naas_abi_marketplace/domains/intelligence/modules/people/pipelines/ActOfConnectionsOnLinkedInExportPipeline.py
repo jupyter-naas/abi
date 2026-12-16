@@ -4,7 +4,12 @@ One row is one connection of the export owner. It becomes:
 
 - the connection, an ``abi:Person`` keyed on their LinkedIn profile URL, so the
   same profile in a re-import, a newer export or a colleague's export is the
-  same node; a URL already known to the people graphs reuses that person;
+  same node; a URL already known to the people graphs reuses that person, and
+  a person a curator merged into another (``merged_people``) is the person
+  they were merged into;
+- the name the export gives them, as ``linkedin:profile_name``. Their
+  ``rdfs:label`` starts as that name too; a label a curator edits later lives
+  in the directory's curation graph, which an import never writes;
 - one ``linkedin:ActOfConnection`` between the owner and the connection, dated
   from ``Connected On`` and sourced from the export file;
 - one ``abi:ActOfWorking`` from ``Company`` and ``Position``, built by the people
@@ -48,8 +53,8 @@ from naas_abi_marketplace.domains.intelligence.modules.people.pipelines.utils.gr
     utc_now,
 )
 from pydantic import BaseModel, Field
-from rdflib import Graph, Namespace, URIRef
-from rdflib.namespace import RDF
+from rdflib import Graph, Literal, Namespace, URIRef
+from rdflib.namespace import RDF, XSD
 
 LINKEDIN = Namespace("http://ontology.naas.ai/abi/linkedin/")
 CREATOR = "linkedin_connections_export"
@@ -158,6 +163,24 @@ class KnownPerson(BaseModel):
     slug: str | None = None
 
 
+def canonical_person(
+    person: KnownPerson, merged_people: dict[str, KnownPerson]
+) -> KnownPerson:
+    """The person *person* was merged into, following merges of merges.
+
+    A cycle (which a curator cannot create, but a hand-edited graph could)
+    stops where it would come back, rather than looping.
+    """
+    seen = {person.uri}
+    while person.uri in merged_people:
+        target = merged_people[person.uri]
+        if target.uri in seen:
+            break
+        seen.add(target.uri)
+        person = target
+    return person
+
+
 @dataclass
 class ConnectionsImportStats:
     rows: int = 0
@@ -225,6 +248,15 @@ class ActOfConnectionsOnLinkedInExportPipelineParameters(PipelineParameters):
             description="People already in the people graphs, keyed on their normalized LinkedIn URL"
         ),
     ] = {}
+    merged_people: Annotated[
+        dict[str, KnownPerson],
+        Field(
+            description=(
+                "People a curator merged into another, keyed on the merged "
+                "person's IRI: the person kept (curation.import_redirects)"
+            )
+        ),
+    ] = {}
 
 
 class ActOfConnectionsOnLinkedInExportPipeline(Pipeline):
@@ -243,11 +275,15 @@ class ActOfConnectionsOnLinkedInExportPipeline(Pipeline):
         context = PeopleGraphContext(creator=CREATOR)
         stats = ConnectionsImportStats(rows=len(parameters.rows))
 
+        merged = parameters.merged_people
         first, _, last = parameters.owner_name.strip().partition(" ")
-        owner = context.ensure_person(first, last, uri=parameters.owner_uri)
-        if parameters.owner_slug:
-            context.set_profile_slug(owner, parameters.owner_slug)
-        owner_key = parameters.owner_uri.rstrip("/").rsplit("/", 1)[-1]
+        owner_known = canonical_person(
+            KnownPerson(uri=parameters.owner_uri, slug=parameters.owner_slug), merged
+        )
+        owner = context.ensure_person(first, last, uri=owner_known.uri)
+        if owner_known.slug:
+            context.set_profile_slug(owner, owner_known.slug)
+        owner_key = owner._uri.rstrip("/").rsplit("/", 1)[-1]
         owner_url = normalize_linkedin_url(parameters.owner_linkedin_url)
         if owner_url:
             context.set_contact_details(owner, linkedin_url=owner_url)
@@ -285,11 +321,29 @@ class ActOfConnectionsOnLinkedInExportPipeline(Pipeline):
             seen.add(url)
 
             known = parameters.known_people.get(url)
+            minted = KnownPerson(
+                uri=linkedin_person_uri(url), slug=linkedin_profile_slug(url)
+            )
+            # A person merged into another is that other person, whether the
+            # graphs know them by this URL or this import would mint them.
+            redirected = canonical_person(known or minted, merged)
+            if redirected.uri != (known or minted).uri:
+                known = redirected
             if url == owner_url or (known is not None and known.uri == owner._uri):
                 stats.skip("owner")
                 continue
-            uri = known.uri if known else linkedin_person_uri(url)
+            uri = known.uri if known else minted.uri
             person = context.ensure_person(given, family, uri=uri)
+            # The name as the export states it, whatever the person is shown as.
+            context.graph.add(
+                (
+                    URIRef(person._uri),
+                    LINKEDIN.profile_name,
+                    Literal(
+                        " ".join(p for p in (given, family) if p), datatype=XSD.string
+                    ),
+                )
+            )
             person_key = f"li-{linkedin_key(url)}"
             if known:
                 stats.matched += 1

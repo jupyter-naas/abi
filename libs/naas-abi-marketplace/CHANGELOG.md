@@ -2,6 +2,19 @@
 
 <!-- version list -->
 
+## v6.1.0 (2026-12-16)
+
+### Bug Fixes
+
+- **people**: A chosen source name finds the person kept, and only them
+  ([`3c41ddc`](https://github.com/jupyter-naas/abi/commit/3c41ddce41fb186a1c48510b7601ea5780962861))
+
+### Features
+
+- **people**: Keep LinkedIn names apart from edited labels, merge duplicates
+  ([`62d9fdc`](https://github.com/jupyter-naas/abi/commit/62d9fdc6b0c3bc1f22f9d7b5d6cabfead330a3a1))
+
+
 ## v6.0.0 (2026-12-16)
 
 ### Documentation
