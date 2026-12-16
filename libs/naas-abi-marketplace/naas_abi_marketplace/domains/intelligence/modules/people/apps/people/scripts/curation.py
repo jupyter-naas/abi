@@ -394,7 +394,7 @@ def apply_curation(
         if named is None:
             continue
         named["profile_name"] = name
-        row["search_text"] = _with_words(row.get("search_text"), name)
+        named["search_text"] = _with_words(named.get("search_text"), name)
     for slug, sources in merged_from.items():
         if slug in result:
             result[slug]["merged_from"] = sorted(sources)

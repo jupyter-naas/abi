@@ -6,6 +6,7 @@ they do in a workspace, so a test reads what a directory would show.
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 import pytest
@@ -258,6 +259,21 @@ def test_conflicting_values_are_the_ones_chosen(repo):
     assert profile["full_name"] == "Jane Doe-Martin"
     assert profile["profile_name"] == "Jane D."
     assert _search(store, "martin") == ["li_jane_doe"]
+
+
+def test_a_chosen_source_name_finds_the_person_kept_and_no_one_else(repo):
+    # Several merges, so the duplicates are not the last people in the table.
+    tables = _tables(_import())
+    before = copy.deepcopy(tables)
+    base = _store(tables)
+    _merge(tables, "li_jane_doe", "li_jane_doe_axa", profile_name="Janet Doherty")
+    curation = _label(tables, "li_john_smith", "Johnny")
+    store = cur.curated_store(base, CONFIG, curation)
+    assert _search(store, "doherty") == ["li_jane_doe"]
+    # Curating a view never changes the tables it reads: another workspace
+    # reading the same datasets does not see this one's decisions.
+    assert tables == before
+    assert _search(base, "doherty") == []
 
 
 def test_the_merge_is_recorded_as_same_as_and_merged_into(repo):
