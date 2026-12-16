@@ -423,7 +423,7 @@ def _switch_on(world: World, key: CoordinatorKey, who: str) -> None:
     world.on_loop(switch, who)
 
 
-def _coordinator_session(world: World, key: CoordinatorKey) -> str:
+def _coordinator_session(world: World, key: CoordinatorKey, run: str | None = None) -> str:
     """The coordinator's live session. On a time-out, the failure says what was seen: the coordinator's state (live,
     starting, its session, the reason of a refused or failed start), whether it is halted, and its agent session's
     state, so that a failure in CI explains itself."""
@@ -441,7 +441,24 @@ def _coordinator_session(world: World, key: CoordinatorKey) -> str:
             what="the coordinator's live session",
         )
     except AssertionError as timed_out:
-        raise AssertionError(f"{timed_out}; seen: {_coordinator_seen(world, key)}") from None
+        seen = _coordinator_seen(world, key) + (_run_seen(world, run) if run else "")
+        raise AssertionError(f"{timed_out}; seen: {seen}") from None
+
+
+def _run_seen(world: World, run: str) -> str:
+    """What the host saw of a run's session: whether it follows it, its last read state and whether it took its
+    requests' waits, the session's state and taken requests, and the open waits."""
+    host = world.host
+    try:
+        stored = world.agent.store.get_session(run)
+        waits = host._waits.open() if host._waits is not None else None
+        return (
+            f"; run: followed={run in host._following} seen={host._run_seen.get(run)!r} "
+            f"state={stored.state.value} taken={stored.taken_requests!r} "
+            f"open_waits={[(w.kind.value, w.task_id) for w in waits] if waits is not None else None}"
+        )
+    except Exception as failed:  # noqa: BLE001 - what was seen, whatever it is
+        return f"; run: unread ({failed!r})"
 
 
 def _coordinator_seen(world: World, key: CoordinatorKey) -> str:
@@ -585,7 +602,7 @@ def test_a_wait_its_coordinator_escalates_is_its_persons_one_item(world: World):
     # The build asks first: a time-out here is the run's, not the coordinator's.
     wait_for(lambda: world.events(run, EventKind.PERMISSION), what="the build's permission request")
     org = world.organisation()
-    session = _coordinator_session(world, key)
+    session = _coordinator_session(world, key, run)
     wait_for(
         lambda: (
             org.routing.held().get(key) == 1
