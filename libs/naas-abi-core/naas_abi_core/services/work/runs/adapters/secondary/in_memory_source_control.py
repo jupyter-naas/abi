@@ -88,6 +88,8 @@ class ForgeDouble(InMemoryAdapter):
         self.patches = patches
         self.checks: dict[tuple[str, int], list[Check]] = {}
         self.conflicting: set[tuple[str, str]] = set()  # repo id, source branch
+        # The paths a conflict names, as Forgejo's merge does: repo id, source branch.
+        self.conflict_paths: dict[tuple[str, str], tuple[str, ...]] = {}
         self.refusal: str | None = None
         self.pins: dict[tuple[str, int], str | None] = {}
         self.max_files: int | None = None
@@ -243,7 +245,11 @@ class ForgeDouble(InMemoryAdapter):
             head = self._heads(repo_id, record)[1]
             if head_sha is not None and head_sha != head:
                 raise ProposalHeadChangedError(f"{repo_id}#{number}: head moved")
-            if (repo_id, record["source_branch"]) in self.conflicting:
+            if (key := (repo_id, record["source_branch"])) in self.conflicting:
+                if paths := self.conflict_paths.get(key):
+                    raise MergeConflictError(
+                        f"merge conflict: changed on both sides: {', '.join(paths)}"
+                    )
                 raise MergeConflictError(f"{repo_id}#{number} conflicts")
             if self.refusal:
                 raise MergeBlockedError(self.refusal)
@@ -399,9 +405,16 @@ class SourceControlWorld:
         double, repo = self.double(repository)
         double.kept[(repo, branch)] = reason
 
-    def conflict(self, repository: str, branch: str, on: bool = True) -> None:
+    def conflict(
+        self, repository: str, branch: str, on: bool = True, paths: tuple[str, ...] = ()
+    ) -> None:
+        """`branch`'s merge conflicts (`on`), naming `paths` as Forgejo does when given."""
         double, path = self.double(repository)
         (double.conflicting.add if on else double.conflicting.discard)((path, branch))
+        if on and paths:
+            double.conflict_paths[(path, branch)] = paths
+        else:
+            double.conflict_paths.pop((path, branch), None)
 
     def change_by_hand(self, repository: str, number: int, state: PullState) -> None:
         double, path = self.double(repository)

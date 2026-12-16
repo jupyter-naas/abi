@@ -1594,10 +1594,14 @@ async def test_a_secret_in_a_commit_sends_the_task_back_to_its_builder_with_a_no
     [note] = w.tasks.written
     assert note == (
         "Landing work/12-fix-login onto main stopped: commit c0ffee000001 holds the value of STRIPE_KEY in "
-        "`config.py`; commit be4e00000002 holds the value of STRIPE_KEY in its message, so nothing landed. Rewrite the "
-        "branch so that no commit holds the value, and refer to the secret by name instead: "
-        "`git reset --soft $(git merge-base main HEAD)`, take the value out of the files, commit again, and check with "
-        "`git log -p main..` that the value is gone, then run `task.move review`."
+        "`config.py`; commit be4e00000002 holds the value of STRIPE_KEY in its message, so nothing merged. The value "
+        "is on the forge already, in branch work/12-fix-login: the agent pushed it before the scan, and a rewrite of "
+        "the branch does not take the old commits off the forge. Rotate STRIPE_KEY first: give it a new value where "
+        "it is issued, and in the secret service. In your sandbox, rewrite the branch so that no commit holds the "
+        "value, and refer to the secret by name instead: `git fetch`, then "
+        "`git reset --soft $(git merge-base origin/main HEAD)`, take the value out of the files, commit again, check "
+        "with `git log -p origin/main..` that the value is gone, and push the branch (`git push --force-with-lease`), "
+        "then run `task.move review`."
     )
     assert landing.error.startswith(
         "Landing work/12-fix-login onto main stopped: commit c0ffee000001"
@@ -1738,8 +1742,9 @@ async def test_a_parent_whose_whole_job_holds_a_secret_goes_back_to_its_builder_
     assert note.startswith(
         f"Landing {FAMILY} onto main stopped: commit c0ffee000001 holds the value of STRIPE_KEY in `config.py`"
     )
-    assert "`git reset --soft $(git merge-base main HEAD)`" in note
-    assert "`git log -p main..`" in note
+    assert "`git reset --soft $(git merge-base origin/main HEAD)`" in note
+    assert "`git log -p origin/main..`" in note
+    assert f"The value is on the forge already, in branch {FAMILY}:" in note
     assert "work/12-fix-login" not in note and STRIPE_VALUE not in note
     assert (w.tasks.sent_back, w.tasks.task_info.stage) == (1, "in_progress")
 

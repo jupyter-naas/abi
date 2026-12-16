@@ -292,11 +292,15 @@ async def test_a_value_of_a_secret_stops_the_pull_request_and_sends_the_task_bac
     assert w.tasks.sent_back == ["in_progress"]
     [note] = w.tasks.notes
     assert (
-        "commit c0ffee000001 holds the value of STRIPE_KEY in `app.py`, so nothing was pushed"
-        in note
+        "commit c0ffee000001 holds the value of STRIPE_KEY in `app.py`. The value is on the forge already, in "
+        "branch work/12-fix-login: the agent pushed it before the scan" in note
     )
+    assert "pull request #" not in note  # none was open
+    assert "Rotate STRIPE_KEY first: give it a new value where it is issued" in note
     assert (
-        "git reset --soft $(git merge-base main HEAD)" in note
+        "`git fetch`, then `git reset --soft $(git merge-base origin/main HEAD)`"
+        in note
+        and "push the branch (`git push --force-with-lease`)" in note
         and "`task.move review`" in note
     )
     assert "fake-stripe-value" not in note

@@ -77,6 +77,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     RetargetSpec,
     SecretFound,
     SecretsUnopened,
+    forge_says,
 )
 from naas_abi_core.services.work.runs.domain.scan import (
     added_lines,
@@ -334,9 +335,10 @@ class SourceControlForges:
                 raise PullHeadChanged(
                     f"Pull request #{number}'s head is not {head_commit[:SHORT]} any more: nothing merged."
                 ) from None
-            except MergeConflictError:
+            except MergeConflictError as conflict:
                 raise PullConflict(
-                    f"Pull request #{number} conflicts with {proposal.target_branch}."
+                    f"Pull request #{number} conflicts with {proposal.target_branch}.",
+                    str(conflict),
                 ) from None
             except MergeBlockedError as blocked:
                 raise PullFailed(str(blocked)) from None
@@ -548,8 +550,13 @@ class SourceControlLands:
                     method=self._method,
                     head_sha=head,
                 )
-            except MergeConflictError:
-                return LandResult(base, conflict=True, pull_number=proposal.number)
+            except MergeConflictError as conflict:
+                return LandResult(
+                    base,
+                    conflict=True,
+                    pull_number=proposal.number,
+                    conflict_detail=forge_says(str(conflict)),
+                )
             except ProposalHeadChangedError:
                 moved = f"{spec.branch} moved after it was read at {head[:SHORT]}, so nothing merged"
                 if spec.pin is None:
@@ -703,11 +710,13 @@ class SourceControlLands:
             self._source_control.merge(
                 repo_id=repo, number=proposal.number, method=self._method, head_sha=head
             )
-        except MergeConflictError:
+        except MergeConflictError as conflict:
             self._close(repo, proposal.number)
+            said = forge_says(str(conflict))
             raise GitRefused(
-                f"{branch} conflicts with {name} on the forge: merge origin/{name} into {branch}, resolve the conflict, "
-                "commit, and push the branch, then Retry."
+                f"{branch} conflicts with {name} on the forge"
+                + (f" ({said})" if said else "")
+                + f": merge origin/{name} into {branch}, resolve the conflict, commit, and push the branch, then Retry."
             ) from None
         except ProposalHeadChangedError:
             raise LandingFailed(

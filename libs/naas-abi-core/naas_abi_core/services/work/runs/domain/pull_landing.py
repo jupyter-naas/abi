@@ -208,7 +208,14 @@ class PullLanding:
         try:
             opened = await self._pulls.open_for_landing(task)
         except SecretsInPush as stop:
-            return PullOutcome(Ending.SECRETS, found=stop.found)
+            # An open pull request of an earlier stay holds the value too: the note names it.
+            shown = record is not None and record.state is PullState.OPEN
+            return PullOutcome(
+                Ending.SECRETS,
+                found=stop.found,
+                number=record.number if shown and record is not None else None,
+                url=record.url if shown and record is not None else None,
+            )
         except NothingToLand as nothing:
             return await self._nothing(task, project, build, nothing)
         except HeadNotReviewed as moved:
@@ -332,8 +339,8 @@ class PullLanding:
             merged = await self._pulls.merge_for_landing(
                 task, project, record, status.head_commit
             )
-        except PullConflict:
-            return _conflict(record, status.base)
+        except PullConflict as conflict:
+            return _conflict(record, status.base, conflict.detail)
         except PullHeadChanged:
             return _failed(
                 f"PR #{number}'s head moved after it was read at {status.head_commit[:8]}, so nothing merged. "
@@ -528,10 +535,15 @@ def _gone(task: TaskInfo, record: PullRequestRecord) -> PullOutcome:
     )
 
 
-def _conflict(record: PullRequestRecord, base: str) -> PullOutcome:
-    """The forge can't merge it: the task goes back to its builder, who rebases the branch in its sandbox."""
+def _conflict(
+    record: PullRequestRecord, base: str, detail: str | None = None
+) -> PullOutcome:
+    """The forge can't merge it: the task goes back to its builder, who rebases the branch in its sandbox. `detail`:
+    what the forge said of it."""
     error = f"PR #{record.number} conflicts with {base}, so the forge can't merge it."
-    return PullOutcome(Ending.CONFLICT, error, record.number, record.url)
+    return PullOutcome(
+        Ending.CONFLICT, error, record.number, record.url, conflict_detail=detail
+    )
 
 
 def _review_again(

@@ -881,6 +881,10 @@ repository or head still stops the landing. A file the forge gives with a size b
 scanned: it stops the landing, by its path. A file list the forge cut (`Diff.truncated`: GitHub at 300
 files, GitLab's overflow) stops it: nothing opens and nothing lands, as a file left out could hold a value. A
 found key stops it: the result names the secret and the file, never the value, and the task goes back to its builder.
+The agent pushed the branch before the scan, so the value is on the forge already, in the branch and in an open pull
+request of the task (a rewrite does not take old commits off the forge: GitHub keeps `refs/pull/N/head`). The note says
+so, names the pull request, asks for the secret to be rotated first, and tells the builder to rewrite the branch in its
+sandbox and push it again (`--force-with-lease`).
 No secret value enters the work service: the secret service compares. A key it cannot scan (gone, or not the caller's
 to scan) stops the landing too, by name (`SecretsUnopened`). The scan takes at most `MAX_SCAN_KEYS` keys and
 `MAX_SCAN_CHARACTERS` characters a call: the adapter sends the keys in batches, and the texts in pieces of half that
@@ -888,8 +892,10 @@ size, a long text in pieces that overlap. The secret service scans for a user on
 `CallContext` (the engine alone) scans nothing, and stops by name.
 
 **A conflict** on the forge merges nothing: the landing ends `CONFLICT` and the task goes back to its builder, with a
-note to rebase the branch onto the forge's target in its sandbox and push it again (`--force-with-lease`). It is not a
-git refusal: no landing agent starts.
+note to rebase the branch onto the forge's target in its sandbox and push it again (`--force-with-lease`). The note
+gives what the forge said of the conflict (`PullConflict.detail`, `LandResult.conflict_detail`, on one line and at most
+`CONFLICT_DETAIL` characters): Forgejo names the paths changed on both sides. It is not a git refusal: no landing agent
+starts.
 
 **Not bound** (forge-only landing does not use them): `runs.Landing`, `runs.BaseUpdates`, `runs.RetargetGit`, and the
 git steps `Lander` and `Retargeter` over them.

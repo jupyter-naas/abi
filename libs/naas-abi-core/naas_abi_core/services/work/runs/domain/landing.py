@@ -809,7 +809,7 @@ class LandingService:
         if result.conflict:
             # On the forge: it names no file. The builder rebases in its sandbox and pushes the branch again.
             await self._end(landing, LandingStatus.CONFLICT, base=result.base)
-            await self._conflict_back(landing, result.base)
+            await self._conflict_back(landing, result.base, result.conflict_detail)
             return
         if result.conflicts:
             await self._end(
@@ -871,10 +871,15 @@ class LandingService:
             return None
         return parent.base or parent.target
 
-    async def _conflict_back(self, landing: TaskLanding, base: str) -> None:
+    async def _conflict_back(
+        self, landing: TaskLanding, base: str, detail: str | None = None
+    ) -> None:
         """The forge can't merge the branch into `base`: it goes back to its builder, who rebases it in its sandbox and
-        pushes it again."""
+        pushes it again. `detail`: what the forge said of the conflict (Forgejo names the paths), which the note
+        gives."""
         stopped = f"Landing {landing.branch} onto {base} stopped: it conflicts with {base} on the forge, so nothing landed."
+        if detail:
+            stopped += f" The forge says: {detail.rstrip('.')}."
         fix = (
             f"In your sandbox, rebase the branch onto the forge's {base} (`git fetch`, then `git rebase origin/{base}`), "
             "resolve the conflict, commit, and push the branch (`git push --force-with-lease`)"
@@ -900,21 +905,33 @@ class LandingService:
         base: str,
         found: tuple[SecretFound, ...],
         against: str | None = None,
+        pull_number: int | None = None,
     ) -> None:
         """Not a git refusal: no landing agent can rewrite the branch. It goes back to its builder, as a conflict does.
-        `against`: the remote branch the commits were scanned against, which the recipe's range uses."""
+        `against`: the remote branch the commits were scanned against, which the recipe's range uses (git's landing,
+        which scans before it pushes). Without it, the landing is on the forge: the agent pushed the branch before the
+        scan, so the value is on the forge already (`pull_number`: the open pull request that holds it too), and the
+        note asks for the secret to be rotated."""
         scanned = against or base
-        stopped = f"Landing {landing.branch} onto {scanned} stopped: {_found(found)}, so nothing landed."
+        if against is None:
+            stopped = (
+                f"Landing {landing.branch} onto {scanned} stopped: {_found(found)}, so nothing merged. "
+                + on_the_forge(
+                    landing.branch, found, pull_number or landing.pull_number
+                )
+            )
+            fix = rewrite_on_the_forge(scanned)
+        else:
+            stopped = f"Landing {landing.branch} onto {scanned} stopped: {_found(found)}, so nothing landed."
+            # No editor: agents run git without a terminal, so no `rebase -i`. From where the branch left the base, so
+            # whatever the base gained since isn't undone; landing rebases onto it.
+            fix = (
+                "Rewrite the branch so that no commit holds the value, and refer to the secret by name instead: "
+                f"`git fetch`, then `git reset --soft $(git merge-base {scanned} HEAD)`, take the value out of the "
+                f"files, commit again, and check with `git log -p {scanned}..` that the value is gone"
+            )
         sent = f"{stopped} The work service sent the task back to its builder to rewrite the branch."
         await self._end(landing, LandingStatus.CONFLICT, base=base, error=sent)
-        # No editor: agents run git without a terminal, so no `rebase -i`. From where the branch left the base, so
-        # whatever the base gained since isn't undone; landing rebases onto it.
-        fetch = "`git fetch`, then " if against else ""
-        fix = (
-            "Rewrite the branch so that no commit holds the value, and refer to the secret by name instead: "
-            f"{fetch}`git reset --soft $(git merge-base {scanned} HEAD)`, take the value out of the files, commit "
-            f"again, and check with `git log -p {scanned}..` that the value is gone"
-        )
         await self._send_back(landing, stopped, fix)
 
     async def _by_pull(
@@ -933,12 +950,15 @@ class LandingService:
             return  # the task left the column while the landing waited: it ended already
         if outcome.ending is Ending.SECRETS:
             await self._stopped_by_secrets(
-                landing, build.base or "its target", outcome.found
+                landing,
+                build.base or "its target",
+                outcome.found,
+                pull_number=outcome.number,
             )
         elif outcome.ending is Ending.CONFLICT:
             base = build.base or "its target"
             await self._end(landing, LandingStatus.CONFLICT, base=base, **pull)
-            await self._conflict_back(landing, base)
+            await self._conflict_back(landing, base, outcome.conflict_detail)
         elif outcome.ending is Ending.REFUSED:
             # git refusing the push: the landing agent clears the way, as for git's other refusals.
             await self._count_refusal(landing.task_id)
@@ -1368,6 +1388,37 @@ _LEFT_DONE = {
 
 
 NAMED_SECRETS = 5  # places named in a note; the rest are counted
+
+
+def on_the_forge(
+    branch: str, found: tuple[SecretFound, ...], pull_number: int | None = None
+) -> str:
+    """Where a value the scan found is already, and what the person does first: on the forge, the agent pushed the
+    branch before the scan, and a rewrite does not take the old commits off the forge (GitHub keeps a pull request's
+    head, `refs/pull/N/head`, after a push over it). Names the secrets, never a value."""
+    names = sorted({f.name for f in found})
+    secrets = ", ".join(names)
+    where = f"in branch {branch}" + (
+        f" and in pull request #{pull_number}" if pull_number is not None else ""
+    )
+    return (
+        f"The value is on the forge already, {where}: the agent pushed it before the scan, and a rewrite of the "
+        f"branch does not take the old commits off the forge. Rotate {secrets} first: give "
+        + ("it" if len(names) == 1 else "each")
+        + " a new value where it is issued, and in the secret service."
+    )
+
+
+def rewrite_on_the_forge(base: str) -> str:
+    """How the builder takes a secret's value out of its branch on the forge, in its sandbox: from where the branch
+    left the forge's `base`, so whatever the base gained since isn't undone. No editor: agents run git without a
+    terminal, so no `rebase -i`."""
+    return (
+        "In your sandbox, rewrite the branch so that no commit holds the value, and refer to the secret by name "
+        f"instead: `git fetch`, then `git reset --soft $(git merge-base origin/{base} HEAD)`, take the value out of "
+        f"the files, commit again, check with `git log -p origin/{base}..` that the value is gone, and push the "
+        "branch (`git push --force-with-lease`)"
+    )
 
 
 def _found(found: tuple[SecretFound, ...]) -> str:

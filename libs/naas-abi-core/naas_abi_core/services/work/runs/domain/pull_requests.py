@@ -17,7 +17,9 @@ from naas_abi_core.services.work.runs.domain.landing import (
     _builders,
     _found,
     family_work,
+    on_the_forge,
     pull_body,
+    rewrite_on_the_forge,
 )
 from naas_abi_core.services.work.runs.domain.models import (
     By,
@@ -896,13 +898,19 @@ class PullRequestService:
         spec: PushSpec,
         found: tuple[SecretFound, ...],
     ) -> PullRequestRecord:
-        """Not a git refusal: no agent can rewrite the branch. It goes back to its builder, as a landing does."""
-        stopped = f"Pushing {build.branch} for its pull request stopped: {_found(found)}, so nothing was pushed."
-        fix = (
-            "Rewrite the branch so that no commit holds the value, and refer to the secret by name instead: "
-            f"`git reset --soft $(git merge-base {spec.base} HEAD)`, take the value out of the files, commit again, "
-            f"and check with `git log -p {spec.base}..` that the value is gone"
+        """Not a git refusal: no agent can rewrite the branch. It goes back to its builder, as a landing does. The agent
+        pushed the branch before the scan, so the value is on the forge already, and in the task's open pull request
+        when it has one: the note asks for the secret to be rotated first."""
+        open_pull = (
+            record.number
+            if record is not None and record.state is PullState.OPEN
+            else None
         )
+        stopped = (
+            f"The pull request of {build.branch} stopped: {_found(found)}. "
+            f"{on_the_forge(build.branch or spec.branch, found, open_pull)}"
+        )
+        fix = rewrite_on_the_forge(spec.base)
         lost: RunRefused | None = None
         try:
             saved = await self._none(
