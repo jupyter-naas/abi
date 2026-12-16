@@ -271,6 +271,10 @@ class WorkHost:
         # The last state of each run's agent session it follows, since when, its owner, and whether the work service
         # took the waits of its open requests (`Runs.taken`): the waits' facts.
         self._run_seen: dict[str, tuple[SessionState, datetime, str | None, bool]] = {}
+        # The reads of those sessions, numbered as each starts (`_read_run`), and the number of the read that last
+        # wrote each session's state: a read older than the last one written changes nothing.
+        self._run_reads = 0
+        self._run_written: dict[str, int] = {}
 
     # Life
 
@@ -586,6 +590,7 @@ class WorkHost:
         for session_id, (state, since, owner, taken) in list(self._run_seen.items()):
             if session_id not in self._following:
                 del self._run_seen[session_id]
+                self._run_written.pop(session_id, None)
                 continue
             fact = agent_fact(session_id, state, since, owner=owner, taken=taken)
             if fact is not None:
@@ -609,14 +614,19 @@ class WorkHost:
             )
 
     async def _read_run(self, session_id: str, task_id: int) -> None:
+        """Reads the session and records what it read, unless a read that started after this one recorded first: a
+        report and a sweep read the same session at the same time, and an older read never writes over a newer
+        one (a sweep's read of a request that an answer, reported meanwhile, closed)."""
+        self._run_reads += 1
+        read = self._run_reads
         state = await self._sessions.state(session_id)
         if state is None:
+            if self._run_written.get(session_id, 0) > read:
+                return  # a newer read recorded the session while this one read it
             self._run_seen.pop(session_id, None)
+            self._run_written[session_id] = read
             return
         before = self._run_seen.get(session_id)
-        since = (
-            before[1] if before is not None and before[0] is state else self._clock()
-        )
         owner = (
             before[2]
             if before is not None
@@ -629,7 +639,16 @@ class WorkHost:
             if state is SessionState.WAITING
             else False
         )
+        if self._run_written.get(session_id, 0) > read:
+            return  # a newer read recorded the session while this one read it
+        before = self._run_seen.get(session_id)  # as it is now
+        since = (
+            before[1] if before is not None and before[0] is state else self._clock()
+        )
+        if before is not None:
+            owner = before[2]
         self._run_seen[session_id] = (state, since, owner, taken)
+        self._run_written[session_id] = read
 
     async def _run_taken(
         self,
@@ -1188,6 +1207,7 @@ class WorkHost:
         self._organising = {}
         self._waits = None
         self._run_seen = {}
+        self._run_written = {}
         self._composing = None
         self._job = None
         self._looped_tick = None

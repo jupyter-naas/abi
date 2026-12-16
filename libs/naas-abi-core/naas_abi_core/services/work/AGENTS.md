@@ -391,7 +391,9 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   followed live session again for the waits (`_see_run`), also one it read before: a lost report (for example the
   one after the person answers a request) leaves the waits on the old state only until the next sweep. The waits read
   again when a state read differs from the last one, when a session is read for the first time, and when a session is
-  no longer followed (its wait closes). Once it took a request's wait, the host reads the session itself until it sees it wait with
+  no longer followed (its wait closes). A report and a sweep can read one session at the same time: each read takes a
+  number as it starts, and a read older than the last one written changes nothing (`_read_run`), so a sweep's slow
+  read of a request never writes over the report of its answer. Once it took a request's wait, the host reads the session itself until it sees it wait with
   its requests taken (`_see_taken`: at most `TAKEN_READS` reads, `TAKEN_READ_SECONDS` apart): its coordinator is
   woken then even when the bus's report of the request is lost or late. Delivery is at least once, in no set order, and a message can be lost, so each handler acts
   on the state it reads then and is idempotent: a report of a state the run has already changes nothing, and a run

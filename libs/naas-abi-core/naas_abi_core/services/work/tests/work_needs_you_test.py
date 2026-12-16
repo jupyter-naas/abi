@@ -240,6 +240,76 @@ def test_a_wait_whose_answer_s_report_is_lost_closes_at_the_sweep(world):
     _closed(world, "mia", item.key)
 
 
+def test_a_sweep_s_read_older_than_a_report_never_writes_over_it(world, monkeypatch):
+    """A sweep reads Mia's session while it waits at her request, and is slow to end its read: meanwhile she answers,
+    and the report of the answer closes the wait and its item. The sweep's read began before that report's: it
+    changes nothing, so the wait does not open again on a request that is answered."""
+    import asyncio
+    import threading
+
+    from naas_abi_core.services.work.waits.domain.models import WaitKind
+
+    project = _project(world)
+    _asking(world.work)
+    key = project_key(project.id, world.people["mia"].id)
+    _switch(world, "mia", f"project:{project.id}")
+    task, run, request_id = _run_asking(world, "mia", project)
+    _held_by(world, key)
+    _taken(world, run, (request_id,))
+    _escalate(world, _live(world, key), task.id)
+    [item] = wait_for(lambda: _items(world, "mia"), what="Mia's item")
+    world.host.run_settled()
+
+    # The sweep's read of whether the request was taken (it was: the request is open) ends only once told.
+    sessions = world.host._sessions
+    original = sessions.taken
+    entered, go = threading.Event(), threading.Event()
+    held = {"reads": 1}
+
+    async def slow(session_id: str) -> bool:
+        found = await original(session_id)
+        if session_id == run and held["reads"]:
+            held["reads"] -= 1
+            entered.set()
+            await asyncio.to_thread(go.wait, 20.0)
+        return found
+
+    monkeypatch.setattr(sessions, "taken", slow)
+
+    async def sweep() -> None:
+        host = world.host
+        await host._follow_up(WS, await host.workspace(WS))
+
+    sweeping = threading.Thread(target=world.on_loop, args=(sweep,))
+    sweeping.start()
+    try:
+        assert entered.wait(20.0), "the sweep's read of the waiting session"
+        _answer(world, run, request_id)
+        _closed(world, "mia", item.key)  # the report of the answer closed the wait
+        wait_for(
+            lambda: world.host._run_seen[run][0] is not SessionState.WAITING,
+            what="the report of the answer",
+        )
+    finally:
+        go.set()
+        sweeping.join(30.0)
+    assert not sweeping.is_alive()
+    world.host.run_settled()
+
+    assert world.host._run_seen[run][0] is not SessionState.WAITING
+
+    async def blocked() -> list[Any]:
+        assert world.host._waits is not None
+        return [
+            w
+            for w in world.host._waits.open()
+            if w.session_id == run and w.kind is WaitKind.BLOCKED
+        ]
+
+    assert world.on_loop(blocked) == []
+    assert _items(world, "mia") == []
+
+
 def _escalated_with_the_agent_sessions_item(
     world: World, project: Any
 ) -> tuple[Any, str, str, Any]:
