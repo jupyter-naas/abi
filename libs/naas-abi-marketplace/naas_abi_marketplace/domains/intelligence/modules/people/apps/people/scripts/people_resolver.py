@@ -21,6 +21,7 @@ import asyncio
 import threading
 import time
 from collections import OrderedDict
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -238,8 +239,33 @@ def _build_snapshot_sync(
     return _build_snapshot_from_graph(graph, config)
 
 
+# The access scopes asked for while serving one request. Loading the directory
+# and deciding whether its viewer may edit it ask Nexus the same question: one
+# request asks it once. Unset (None) outside a request: nothing is kept.
+_request_scopes: ContextVar[dict[tuple[str, str], Any] | None] = ContextVar(
+    "people_request_scopes", default=None
+)
+
+
+def begin_request() -> None:
+    """Keep the access scopes this request asks for, for the rest of it."""
+    _request_scopes.set({})
+
+
+async def access_scope(user_id: str, workspace_id: str) -> Any:
+    """``workspace_access_scope``, asked once per request."""
+    kept = _request_scopes.get()
+    key = (user_id, workspace_id)
+    if kept is not None and key in kept:
+        return kept[key]
+    scope = await workspace_access_scope(user_id, workspace_id)
+    if kept is not None:
+        kept[key] = scope
+    return scope
+
+
 async def workspace_readable_iris(user_id: str, workspace_id: str) -> frozenset[str]:
-    return (await workspace_access_scope(user_id, workspace_id)).readable
+    return (await access_scope(user_id, workspace_id)).readable
 
 
 async def may_curate(
@@ -258,7 +284,7 @@ async def may_curate(
         or not user_id
     ):
         return False
-    scope = await workspace_access_scope(user_id, workspace_id)
+    scope = await access_scope(user_id, workspace_id)
     people = {
         iri
         for iri in filter_graph_iris(scope.readable, config)
@@ -495,6 +521,15 @@ def _uses_workspace_dataset(
         config["data"].get("backend") == "workspace_dataset"
         and workspace_id
         and user_id
+    )
+
+
+async def find_person_iri(graph_iris: tuple[str, ...], slug: str) -> str | None:
+    """The IRI of *slug* in *graph_iris*, asked of the triple store in one query."""
+    if not graph_iris:
+        return None
+    return await asyncio.to_thread(
+        lambda: cur.find_person_iri(_triple_store(), graph_iris, slug)
     )
 
 
