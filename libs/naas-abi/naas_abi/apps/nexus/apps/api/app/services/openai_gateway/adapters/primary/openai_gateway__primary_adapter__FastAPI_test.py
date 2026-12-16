@@ -769,3 +769,22 @@ def test_an_engine_agent_wins_over_a_remote_agent_of_the_same_name(
     assert resp.status_code == 200, resp.text
     assert directory.runs == []
     assert STREAMED == [frozenset({_AIA_KEY})]
+
+
+def test_a_remote_agents_turn_counts_against_the_usage_limits(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#904, C10: the gateway counts a remote agent's turn as it counts an engine
+    agent's, per caller and per workspace."""
+    from naas_abi.apps.nexus.usage_limits_config import RequestRate
+
+    team.allow_scope("member", _RESEARCHER_SCOPE, WS1)
+    _limits(monkeypatch, model_turns_per_user=RequestRate(requests=1, window_seconds=60))
+    client, directory = _remote_client(monkeypatch)
+    turn = {"model": "Researcher", "messages": [{"role": "user", "content": "hi"}]}
+
+    assert client.post("/v1/chat/completions", json=turn).status_code == 200
+    refused = client.post("/v1/chat/completions", json=turn)
+
+    assert refused.status_code == 429
+    assert len(directory.runs) == 1  # the module ran the first turn only
