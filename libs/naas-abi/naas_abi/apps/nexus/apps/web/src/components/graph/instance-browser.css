@@ -24,7 +24,7 @@
 .graph-browser-icon-button { flex-shrink:0; padding:4px; color:var(--muted-foreground-hex); }
 .graph-browser-icon-button:hover { background:var(--muted-bg-hex); color:var(--foreground-hex); }
 .graph-browser-actions { display:flex; flex-wrap:wrap; gap:8px 16px; padding:10px 16px; font-size:12px; }
-.graph-browser-actions a, .graph-browser-class-link, .graph-inspector-footer a { display:inline-flex; align-items:center; gap:4px; color:var(--workspace-accent,var(--color-primary)); }
+.graph-browser-actions a, .graph-browser-class-link, .graph-inspector-footer a, .graph-inspector-footer button { display:inline-flex; align-items:center; gap:4px; color:var(--workspace-accent,var(--color-primary)); }
 .graph-browser-class-link { font-size:12px; }
 .graph-instance-search { margin:0 16px 12px; font-size:12px; flex-shrink:0; }
 .graph-instance-results { flex:1; min-height:0; overflow:auto; }

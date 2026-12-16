@@ -7,14 +7,14 @@
  * over the platform administrators' routes). The URL's query is the page's state:
  *
  *   (no view, no class)              → the graphs as a database (`graph=` narrows them)
- *   graph=<one>&view=instances       → that graph: its header and KPIs, then its instances
+ *   graph=<one>&view=…               → that graph's tabs, as an ontology's (`graph-tabs-page.tsx`):
+ *                                      instances (Overview) · network · individuals · details
+ *   view=individual&selected=<iri>   → an individual's page, as a term's (`graph-individual-page.tsx`)
  *   view=instances with 0 or 2+ graphs → the instances across them, without KPIs
  *   class= / classFilter=            → the instances of those classes (the sidebar's picks)
  *
  * The instances are a settings table (`instances-table.tsx`, as the Datasets table) the
- * server pages; a row opens the instance's inspector beside it (the workspace only). The
- * page had Network and Details tabs until #1799: `view=network` and `view=details` still
- * open the instances.
+ * server pages; a row opens the instance's inspector beside it (the workspace only).
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
@@ -31,19 +31,25 @@ import { SettingsBackButton } from '@/components/settings/settings-ui';
 import { ServerTablePager, type PageSize } from '@/components/settings/users-table/table-pager';
 import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { useGraphRequest } from '@/hooks/use-graph-request';
+import { useClassBuckets } from '@/hooks/use-class-buckets';
+import type { BfoBucketDef } from '@/lib/bfo-buckets';
 import { classDefinitionHref } from '@/lib/graph-instance-browser';
+import { individualPage, individualPageQuery, individualReturn } from '@/lib/graph-explorer-page';
 import {
   explorerQuery,
   explorerRequest,
   explorerScope,
   pendingPollDelay,
   type ExplorerCatalog,
+  type ExplorerClass,
   type ExplorerKpis,
   type ExplorerOverview,
   type KnowledgeGraphTarget,
 } from '@/lib/graph-explorer';
 import type { ApiDiscoveryInstance } from '../individuals-table';
 import { InstanceInspector } from '../instance-inspector';
+import { GraphIndividualPage } from './graph-individual-page';
+import { GraphTabsPage } from './graph-tabs-page';
 import { GraphsDatabase, formatCount, graphRecords, graphsBadge, type GraphRecord } from './graphs-database';
 import { InstancesTable, type InstancesExporter } from './instances-table';
 import '../instance-browser.css';
@@ -328,6 +334,8 @@ export function InstancePanel({
   allClasses,
   revision,
   onExporter,
+  onOpenIndividual,
+  bucketOf,
 }: {
   target: KnowledgeGraphTarget;
   graphs: string[];
@@ -337,6 +345,10 @@ export function InstancePanel({
   revision: number;
   /** The page's header shows Export: the table hands it the export of the rows shown. */
   onExporter?: (exporter: InstancesExporter | null) => void;
+  /** The inspector's Open page: the individual's own page (a graph's Overview). */
+  onOpenIndividual?: (uri: string) => void;
+  /** Fills the Bucket column the server leaves empty, from the class's superclasses. */
+  bucketOf?: (classUri: string) => BfoBucketDef;
 }) {
   const workspaceId = target.scope === 'workspace' ? target.workspaceId : '';
   // The table's pager drives the server's offset and limit: the table pages nothing itself.
@@ -368,7 +380,15 @@ export function InstancePanel({
         : 'All instances';
   const graphLabel =
     graphs.length === 1 ? labels[graphs[0]] || 'Selected graph' : graphs.length ? `${graphs.length} graphs` : 'All graphs';
-  const items = request.data?.items ?? [];
+  const items = useMemo(
+    () =>
+      (request.data?.items ?? []).map((item) => {
+        if (item.bfo_bucket_label || !bucketOf) return item;
+        const bucket = bucketOf(item.class_uri);
+        return { ...item, bfo_bucket_uri: bucket.uri, bfo_bucket_label: bucket.type === 'Unknown' || bucket.type === 'Entity' ? bucket.type : `${bucket.label} · ${bucket.type}` };
+      }),
+    [request.data, bucketOf],
+  );
   // The inspector reads and edits through the workspace's routes: not on the platform.
   const inspect = target.scope === 'workspace';
   const submit = (text: string) => {
@@ -475,6 +495,7 @@ export function InstancePanel({
               workspaceId={workspaceId}
               onClose={() => setSelected(null)}
               onSelectInstance={(instance) => setSelected({ ...instance, properties: {}, graph_uri: selected.graph_uri })}
+              onOpenPage={onOpenIndividual ? () => onOpenIndividual(selected.uri) : undefined}
             />
           </aside>
         ) : null}
@@ -484,6 +505,12 @@ export function InstancePanel({
 }
 
 // ── The page ─────────────────────────────────────────────────────────────────
+
+/** An individual's page, with the buckets of the graph's classes. */
+function IndividualRoute({ classes, workspaceId, ...props }: Omit<Parameters<typeof GraphIndividualPage>[0], 'bucketOf'> & { classes: ExplorerClass[] }) {
+  const { bucketOf } = useClassBuckets(workspaceId, classes);
+  return <GraphIndividualPage workspaceId={workspaceId} bucketOf={bucketOf} {...props} />;
+}
 
 /** The overview of `graphs`, polled quietly (backing off) while snapshots are computed. */
 function useOverview(target: KnowledgeGraphTarget, graphs: string[], enabled: boolean) {
@@ -529,10 +556,32 @@ export function KnowledgeGraphPage({
   const overview = useOverview(target, scope.graphs, scope.dashboard || kpisShown);
   // Export of the rows the table shows, in the header's top-right corner.
   const [exporter, setExporter] = useState<InstancesExporter | null>(null);
-  const navigate = (changes: Record<string, string | string[] | null>) => {
-    const next = explorerQuery(query, changes);
-    router.push(next ? `${basePath}?${next}` : basePath, { scroll: false });
-  };
+  const go = (next: string) => router.push(next ? `${basePath}?${next}` : basePath, { scroll: false });
+  const navigate = (changes: Record<string, string | string[] | null>) => go(explorerQuery(query, changes));
+  const toList = () => navigate({ graph: null, class: null, classFilter: null, view: null, selected: null, selectedGraph: null, from: null });
+  const graphsCatalog = catalog.data?.graphs ?? overview.data?.graphs ?? [];
+  const individual = individualPage(query);
+
+  // An individual's page, as a term's on the Ontology page (it reads the workspace's routes).
+  if (individual?.graph && target.scope === 'workspace') {
+    const back = individualReturn(query);
+    const meta = graphsCatalog.find((g) => g.uri === individual.graph);
+    return (
+      <IndividualRoute
+        key={`${individual.graph}|${individual.uri}`}
+        workspaceId={target.workspaceId}
+        graphUri={individual.graph}
+        graphLabel={meta?.label}
+        uri={individual.uri}
+        classes={catalog.data?.classes ?? []}
+        canWrite={meta?.can_write === true}
+        backLabel={back.label}
+        onBack={() => go(back.query)}
+        onClose={() => (single ? go(explorerQuery(back.query, { view: 'instances' })) : toList())}
+        onOpenIndividual={(uri) => go(individualPageQuery(query, uri))}
+      />
+    );
+  }
 
   if (scope.dashboard)
     return (
@@ -550,14 +599,44 @@ export function KnowledgeGraphPage({
       />
     );
 
-  const graphsCatalog = catalog.data?.graphs ?? overview.data?.graphs ?? [];
   const graph = single ? graphsCatalog.find((g) => g.uri === single) : undefined;
+  // One graph: its tabs, as an ontology's.
+  if (single && kpisShown)
+    return (
+      <GraphTabsPage
+        key={single}
+        target={target}
+        graphUri={single}
+        graph={graph}
+        classes={catalog.data?.classes ?? []}
+        overview={overview.data}
+        overviewError={overview.error}
+        actions={actions}
+        query={query}
+        onNavigate={go}
+        onBack={toList}
+        renderInstances={({ onExporter, onOpenIndividual, bucketOf }) => (
+          <InstancePanel
+            key={JSON.stringify([target, scope.graphs, classes])}
+            target={target}
+            graphs={scope.graphs}
+            classes={classes}
+            catalog={graphsCatalog}
+            allClasses={catalog.data?.classes ?? []}
+            revision={catalog.revision}
+            onExporter={onExporter}
+            onOpenIndividual={onOpenIndividual}
+            bucketOf={bucketOf}
+          />
+        )}
+      />
+    );
   return (
     <GraphDetail
       title={single ? graph?.label || single.split(/[/#]/).pop() || single : scope.graphs.length ? `${scope.graphs.length} graphs` : 'All graphs'}
       description={single ?? 'The instances across the selected graphs'}
       badge={graph?.role_label}
-      onBack={() => navigate({ graph: null, class: null, classFilter: null, view: null })}
+      onBack={toList}
       overview={kpisShown ? overview.data : null}
       overviewError={kpisShown ? overview.error : null}
       actions={

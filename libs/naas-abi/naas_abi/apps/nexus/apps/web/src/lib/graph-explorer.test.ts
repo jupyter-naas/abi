@@ -10,7 +10,9 @@ test('Explorer defaults to dashboard and supports direct instance links', () => 
 });
 test('URI filters accumulate, deduplicate and preserve layout', () => {
   const query = explorerQuery('list=hierarchy&graph=urn%3Aa&class=urn%3APerson',{graph:['urn:a','urn:b'],class:null});
-  assert.deepEqual(explorerScope(query),{graphs:['urn:a','urn:b'],classes:[],activeClass:'',hierarchy:true,dashboard:true});
+  assert.deepEqual(explorerScope(query),{graphs:['urn:a','urn:b'],classes:[],activeClass:'',hierarchy:true,bfo:false,dashboard:true});
+  assert.equal(explorerScope('list=bfo').bfo, true);
+  assert.equal(explorerScope('list=bfo').hierarchy, false);
   assert.deepEqual(toggleValue(['a','b'],'a'),['b']);
   assert.deepEqual(toggleValue(['a'],'b'),['a','b']);
   assert.deepEqual(explorerScope('graph=a&graph=a').graphs,['a']);

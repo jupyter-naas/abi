@@ -22,7 +22,8 @@ import {
 } from '@/lib/graph-explorer';
 import { useGraphExplorer, useGraphExplorerStore, useWorkspaceGraphList } from '@/stores/graph-explorer';
 import { useGraphSearch } from '@/hooks/use-graph-search';
-import { individualHref } from '@/lib/graph-instance-browser';
+import { useWorkspaceDictionary } from '@/hooks/use-class-buckets';
+import { graphClassBuckets, individualPageQuery } from '@/lib/graph-explorer-page';
 import { ExplorerClassInstances } from './explorer-class-instances';
 import './graph-explorer.css';
 
@@ -101,6 +102,13 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
       (!scope.classes.length || scope.classes.includes(c.uri)) &&
       `${c.label} ${c.uri}`.toLowerCase().includes(search.trim().toLowerCase()),
   );
+  // BFO 7B: the classes listed A-Z, by bucket, each nested under its superclasses of that bucket.
+  const dictionary = useWorkspaceDictionary(workspaceId, scope.bfo);
+  const bfoGroups = useMemo(
+    () => (scope.bfo ? graphClassBuckets(alphabetical, request.data?.classes || [], dictionary.terms) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `alphabetical` is derived from these
+    [scope.bfo, scopedClasses, search, classesKey, request.data, dictionary.terms],
+  );
   const root = `/workspace/${workspaceId}/graph/explorer`;
   const navigate = (
     changes:
@@ -116,14 +124,20 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
   const selectedUri = new URLSearchParams(query).get('selected');
   const graphLabels = Object.fromEntries(workspaceGraphs.map((g) => [g.uri, g.label]));
   const workspaceGraphCount = workspaceGraphs.length;
+  // An individual opens its own page, as a term does on the Ontology page.
   const openInstance = (instance: { uri: string; graph_uri: string; class_uri: string }) => {
-    router.push(
-      `${individualHref(workspaceId, instance.graph_uri, instance.class_uri, instance.uri)}${
-        searching ? `&find=${encodeURIComponent(search)}` : ''
-      }`,
-      { scroll: false },
-    );
+    const opened = individualPageQuery(latestQuery.current.value, instance.uri, { from: null, graph: instance.graph_uri });
+    const next = explorerQuery(opened, { find: searching ? search : null });
+    latestQuery.current.value = next;
+    router.push(`${root}?${next}`, { scroll: false });
   };
+  const toggleClosed = (key: string) =>
+    setClosed((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   const toggleClass = (uri: string) =>
     setOpenClasses((prev) => {
       const next = new Set(prev);
@@ -257,6 +271,47 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
         )}
         {instances(uri, node.name)}
       </li>
+    );
+  }
+  /** The BFO 7 buckets, every one shown so the gaps are seen, as the Ontology sidebar's BFO 7B. */
+  function renderBuckets() {
+    if (!alphabetical.length)
+      return (
+        <p className="graph-explorer-message">
+          <Box size={14} />
+          No matching classes.
+        </p>
+      );
+    return (
+      <ul>
+        {bfoGroups.map(({ bucket, terms: grouped, tree: bucketTree }) => {
+          const id = `bfo:${bucket.type}`;
+          const open = grouped.length > 0 && (search !== '' || !closed.has(id));
+          const label = bucket.type === 'Unknown' || bucket.type === 'Entity' ? bucket.type : `${bucket.label} · ${bucket.type}`;
+          return (
+            <li key={id} data-ontology-tree-row>
+              <div className="graph-explorer-tree-row">
+                <button
+                  type="button"
+                  className="graph-explorer-bucket"
+                  data-ontology-tree-item={id}
+                  data-ontology-tree-toggle
+                  aria-expanded={open}
+                  disabled={!grouped.length}
+                  title={bucket.uri ? `${bucket.type}\n${bucket.uri}` : bucket.description}
+                  onClick={() => toggleClosed(id)}
+                >
+                  <ChevronRight size={12} aria-hidden="true" style={{ transform: open ? 'rotate(90deg)' : undefined, visibility: grouped.length ? undefined : 'hidden' }} />
+                  <i className="graph-explorer-bucket-dot" style={{ backgroundColor: bucket.color, borderColor: bucket.border }} aria-hidden="true" />
+                  <span>{label}</span>
+                  <small>{grouped.length}</small>
+                </button>
+              </div>
+              {open && <ul>{bucketTree.map((node) => renderNode(node, id))}</ul>}
+            </li>
+          );
+        })}
+      </ul>
     );
   }
   return (
@@ -458,11 +513,12 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
         {[
           ['az', 'A-Z'],
           ['hierarchy', 'Hierarchy'],
+          ['bfo', 'BFO 7B'],
         ].map(([value, label]) => (
           <button
             type="button"
             key={value}
-            aria-pressed={scope.hierarchy === (value === 'hierarchy')}
+            aria-pressed={value === 'hierarchy' ? scope.hierarchy : value === 'bfo' ? scope.bfo : !scope.hierarchy && !scope.bfo}
             onClick={() => navigate({ list: value })}
           >
             {label}
@@ -484,7 +540,9 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
         </p>
       ) : (
         <section {...treeKeyboard} className="graph-explorer-class-list" aria-label="Classes and instances">
-          {scope.hierarchy ? (
+          {scope.bfo ? (
+            renderBuckets()
+          ) : scope.hierarchy ? (
             <ul>{tree.map((node) => renderNode(node, ''))}</ul>
           ) : (
             <ul>
@@ -530,6 +588,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
             </ul>
           )}
           {!request.loading &&
+            !scope.bfo &&
             (scope.hierarchy ? tree.length === 0 : alphabetical.length === 0) && (
               <p className="graph-explorer-message">
                 <Box size={14} />

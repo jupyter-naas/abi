@@ -61,10 +61,11 @@ export function graphMode(path: string): 'explorer' | 'composer' {
   return /\/graph\/(composer|explore-next|explore)(?:\/|$)/.test(path) ? 'composer' : 'explorer';
 }
 /**
- * The `view` values that open a graph's (or the selection's) instances. `network` and `details`
- * were tabs of that page (#1799 removed them): old links still land on the instances.
+ * The `view` values that open a graph (or the selection's instances): one graph's tabs
+ * (`instances` is its Overview, then `network`, `individuals`, `details`) and an individual's
+ * page (`individual`). See `graph-explorer-page.ts`.
  */
-const INSTANCE_VIEWS = ['instances', 'network', 'details'];
+const INSTANCE_VIEWS = ['instances', 'network', 'individuals', 'details', 'individual'];
 export function explorerScope(query: string) {
   const p = new URLSearchParams(query);
   return {
@@ -72,6 +73,8 @@ export function explorerScope(query: string) {
     classes: [...new Set(p.getAll('classFilter'))].sort(),
     activeClass: p.get('class') || '',
     hierarchy: p.get('list') === 'hierarchy',
+    /** The sidebar's classes grouped by BFO 7 bucket (`list=bfo`). */
+    bfo: p.get('list') === 'bfo',
     dashboard: !INSTANCE_VIEWS.includes(p.get('view') || '') && !p.get('class') && !p.has('classFilter'),
   };
 }
@@ -214,7 +217,7 @@ export function pendingPollDelay(attempt: number): number {
  */
 export type KnowledgeGraphTarget = { scope: 'workspace'; workspaceId: string } | { scope: 'platform' };
 
-export type ExplorerRead = 'catalog' | 'overview' | 'instances';
+export type ExplorerRead = 'catalog' | 'overview' | 'instances' | 'network';
 
 /** The Explorer route and body of a read: a workspace names itself, the platform reads the
  *  admin routes (`/api/graph/admin/explorer/…`). */

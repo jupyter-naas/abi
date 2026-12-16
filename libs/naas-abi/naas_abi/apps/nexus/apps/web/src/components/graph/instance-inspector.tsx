@@ -27,13 +27,15 @@ function compactUri(uri: string): string {
   return uri.split(/[#/]/).filter(Boolean).pop() || uri;
 }
 
-export function InstanceInspector({ instance, graphUri, graphLabel, workspaceId, onClose, onSelectInstance }: {
+export function InstanceInspector({ instance, graphUri, graphLabel, workspaceId, onClose, onSelectInstance, onOpenPage }: {
   instance: DiscoveryInstance;
   graphUri: string;
   graphLabel?: string;
   workspaceId: string;
   onClose: () => void;
   onSelectInstance?: (instance: DiscoveryInstance) => void;
+  /** The Knowledge graph opens the individual's own page there; elsewhere the full page is the editor. */
+  onOpenPage?: () => void;
 }) {
   const [roleFilter, setRoleFilter] = useState<'domain' | 'range'>('domain');
   const loadIcons = useOntologyIconsStore(state => state.load);
@@ -74,6 +76,8 @@ export function InstanceInspector({ instance, graphUri, graphLabel, workspaceId,
       </>}
       <details className="graph-inspector-identifiers"><summary>Identifiers</summary><dl>{classUri && <><dt>Class</dt><dd>{classUri}</dd></>}<dt>Graph</dt><dd>{graphUri}</dd></dl></details>
     </div>
-    <footer className="graph-inspector-footer"><Link href={individualHref(workspaceId, graphUri, classUri, instance.uri)}>Open full page <ArrowUpRight size={14} /></Link></footer>
+    <footer className="graph-inspector-footer">{onOpenPage
+      ? <button type="button" onClick={onOpenPage}>Open page <ArrowUpRight size={14} /></button>
+      : <Link href={individualHref(workspaceId, graphUri, classUri, instance.uri)}>Open full page <ArrowUpRight size={14} /></Link>}</footer>
   </section>;
 }

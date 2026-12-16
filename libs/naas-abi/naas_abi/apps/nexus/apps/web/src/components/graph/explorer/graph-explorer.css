@@ -90,6 +90,29 @@
   display: flex;
   min-width: 0;
 }
+/* BFO 7B: one row per bucket, its colour as on the Ontology sidebar, then its classes. */
+.graph-explorer-tree-row > .graph-explorer-bucket {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 24px;
+  padding: 4px 6px 4px 0;
+  text-align: left;
+  font-weight: 500;
+}
+.graph-explorer-bucket:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.graph-explorer-bucket-dot {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  border: 1px solid;
+  border-radius: 999px;
+}
 .graph-explorer-disclosure {
   width: 12px;
   display: flex;
@@ -173,6 +196,42 @@
   min-height: 0;
   overflow: auto;
   padding: 16px 24px 32px;
+}
+/* One graph (its tabs) and an individual's page are laid out as the Ontology page's: their
+ * chrome and body pad themselves, and the Network tab fills the height. */
+.graph-explorer-page > .knowledge-graph-scroll:has(> .ontology-page--detail) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.graph-page-kpis.ontology-page-kpis .ontology-overview-kpis {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@media (max-width: 960px) {
+  .graph-page-kpis.ontology-page-kpis .ontology-overview-kpis {
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  }
+}
+/* Outside a page that sets its height (the platform's settings), the canvas keeps one. */
+.graph-individuals-network .ontology-dashboard-network-canvas {
+  min-height: 480px;
+}
+/* An individual's network block: the inspector of a picked neighbour sits under the canvas. */
+.graph-individual-network-inspector {
+  display: flex;
+  max-height: 420px;
+  border-top: 1px solid var(--border-hex);
+}
+.graph-individual-network-inspector > .graph-instance-inspector {
+  flex: 1;
+  min-width: 0;
+}
+.graph-details-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--workspace-accent, var(--color-primary));
 }
 .knowledge-graph-page {
   display: flex;
