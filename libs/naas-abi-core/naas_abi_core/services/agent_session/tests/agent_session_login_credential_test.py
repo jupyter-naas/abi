@@ -322,12 +322,37 @@ def test_a_session_records_the_keys_its_launches_gave_never_one_a_login_replaced
     assert rig.service.store.get_session(session.id).keys_given == (ORG_KEY,)
 
 
+def test_a_key_its_owner_may_not_use_is_never_recorded_and_its_start_is_refused(rig):
+    """A profile slot names a key the session's owner may not ``Use``: it is
+    checked before the record, so the record never holds it, and the delivery
+    refuses the start before it gives anything. The secret scan of the work,
+    which the work service makes on its own authority, never scans for it."""
+    rig.delivery.unusable = {ORG_KEY}
+    session = rig.start(credential=ORGANISATION)
+    rig.wait(session.id, SessionState.FAILED)
+
+    assert rig.service.store.get_session(session.id).keys_given == ()
+    assert rig.held(session.id) == {}
+
+
+def test_a_restart_between_the_record_and_the_delivery_keeps_the_key(rig):
+    """The record is written before the delivery: a stop in the middle (here a
+    delivery that breaks once asked) leaves the key in the record, as it may
+    have been sent."""
+    rig.delivery.broken = True
+    session = rig.start(credential=ORGANISATION)
+    rig.wait(session.id, SessionState.FAILED)
+
+    assert rig.service.store.get_session(session.id).keys_given == (ORG_KEY,)
+
+
 def test_a_session_stored_before_the_keys_were_recorded_keeps_every_key_it_may_have_got(
     rig,
 ):
     """A session stored before ``keys_given`` (None) may have run on the
     organisation's key at a launch before: launched again on its owner's login,
-    it records every filled slot, so the scan of its work still checks that key."""
+    it records every filled slot its owner may use, so the scan of its work
+    still checks that key (and never one they may not use)."""
     login = rig.world.add(rig.world.alice)
     session = rig.started(credential=ORGANISATION)
     _stop(rig, session.id)

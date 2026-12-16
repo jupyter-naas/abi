@@ -1632,7 +1632,14 @@ tools, reach the agent through `CredentialDelivery`: `launch(session,
 profile)` gives the environment values for the slots (`LaunchSpec.secret_env`,
 never in a `repr`, never written), `mcp_headers(session, key)` the headers of
 ABI's MCP server, `rotate(session, key)` a renewed key, `revoke(session)` when
-the agent stops.
+the agent stops. `usable(session, profile)`: the slots' keys the session's
+owner may `Use` now (`Secret.usable`, no value read), as the delivery checks
+it; None when the adapter cannot tell. Each launch asks it first, then records
+on the session the usable keys it may give (`Session.keys_given`, added to
+earlier launches', but the slot a person's login replaces), then delivers. So a
+key the delivery refuses before it sends anything is never in the record, and a
+restart between the record and the delivery keeps a key that may have been
+sent. The work service's secret scan of the session's work reads that record.
 The local adapter reads the secret service by name, for single-user
 development only. **A shared deployment's adapter resolves each secret name
 in the session's workspace, for the session's owner**: a workspace admin

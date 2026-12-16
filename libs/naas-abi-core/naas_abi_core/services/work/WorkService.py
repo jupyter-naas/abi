@@ -765,6 +765,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 names.profile_of,
                 self._profile_secrets(sessions, workspace),
                 given=self._keys_given(sessions),
+                usable=self._usable_keys(secrets, sessions, workspace),
             )
             return SecretServiceScan(
                 secrets,
@@ -777,6 +778,64 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
         return LandingBinding(services.source_control, scan=scan, acting=CallActing())
 
+    def _usable_keys(
+        self, secrets: Any, sessions: Any | None, workspace: str
+    ) -> Callable[[str | None, Sequence[str]], tuple[tuple[str, ...], tuple[str, ...]]]:
+        """For keys a run's session did not record (`RunSecretKeys.usable`): those its starter may `Use`, checked for
+        them as their sandbox's delivery checks it (the engine for the session's owner, in its start's container); a
+        key they may not use was refused, never sent, and is not scanned. With no starter known (no session, or one not
+        read), the person who moves the task: a key they may not use stops the scan by its name. No value is read."""
+
+        def check(owner: str, container: str | None, keys: Sequence[str]) -> set[str]:
+            context = dataclasses.replace(
+                current_call_context(),
+                principal=service_account("engine"),
+                on_behalf_of=user(owner),
+                container=container,
+                audience=None,
+                token_id=None,
+                token_issued_at=None,
+                scope=None,
+                delegated_token=None,
+            )
+            with use_call_context(context):
+                return set(secrets.usable(list(keys)))
+
+        def usable(
+            session_id: str | None, keys: Sequence[str]
+        ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+            session = self._read_session(sessions, session_id)
+            if session is not None:
+                may = check(session.owner, getattr(session, "container", None), keys)
+                return tuple(key for key in keys if key in may), ()
+            person = call_subject()
+            may = (
+                check(person, self._workspace_name(workspace), keys)
+                if person is not None
+                else set()
+            )
+            return (
+                tuple(key for key in keys if key in may),
+                tuple(key for key in keys if key not in may),
+            )
+
+        return usable
+
+    @staticmethod
+    def _read_session(sessions: Any | None, session_id: str | None) -> Any | None:
+        """A run's session, read as the work service's account (it reads every session under a `work:project`); None
+        when there is none, or it is not read."""
+        if sessions is None or not session_id:
+            return None
+        from naas_abi_core.services.iam.roles import WORK_ACCOUNT
+
+        try:
+            with as_service_account(WORK_ACCOUNT):
+                return sessions.get(session_id)
+        except Exception:  # noqa: BLE001 - not read: the caller decides
+            log.warning("work: agent session %s was not read", session_id)
+            return None
+
     def _keys_given(
         self, sessions: Any | None
     ) -> Callable[[str], tuple[str, ...] | None] | None:
@@ -787,16 +846,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
             return None
 
         def read(session_id: str) -> tuple[str, ...] | None:
-            from naas_abi_core.services.iam.roles import WORK_ACCOUNT
-
-            try:
-                with as_service_account(WORK_ACCOUNT):
-                    session = sessions.get(session_id)
-            except Exception:  # noqa: BLE001 - not read: the keys the run recorded stand
-                log.warning(
-                    "work: the keys of agent session %s were not read", session_id
-                )
-                return None
+            # Not read: the keys the run recorded stand, for those its starter may use.
+            session = self._read_session(sessions, session_id)
             given = getattr(session, "keys_given", None)
             return None if given is None else tuple(given)
 

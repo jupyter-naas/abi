@@ -679,12 +679,17 @@ link only put it off.
 
 **Decision: the secret keys of a scan.** The scan's keys are the names of the secrets the agent sessions of the
 branch's runs got (`RunSecretKeys`): each launch of a session's agent records the names it gave on the session
-(`Session.keys_given`): on its person's own login, not the organisation's key that the login replaces. A new session
-starts with none; one stored before the names were recorded starts, at its first launch since, from every filled slot
-of its profile, as an earlier launch may have given any of them. Where the session records none (stored before and
-not launched since, on an enrolled machine, read over NATS, whose message does not carry the names, or not read), each
-run's names from its start stand (`Run.secret_keys`, from the
-session's copy of its profile, or the profile as its starter reads it). The runs of a branch: each task with a run on it, and the tasks
+(`Session.keys_given`): on its person's own login, not the organisation's key that the login replaces, and only keys
+the session's owner may `Use`, recorded before the delivery (a key the delivery refuses before it sends anything is
+never recorded; a restart in the middle keeps one that may have been sent). A new session starts with none; one stored
+before the names were recorded starts, at its first launch since, from every filled slot of its profile that its
+owner may use, as an earlier launch may have given any of them. Where the session records none (stored before and not
+launched since, on an enrolled machine, read over NATS, whose message does not carry the names, or not read), each
+run's names from its start (`Run.secret_keys`, from the session's copy of its profile, or the profile as its starter
+reads it) count only for the keys its starter (the session's owner) may `Use`, checked for them as the delivery checks
+it (`RunSecretKeys.usable`): a slot naming a key they may not use was refused, never sent, and the work service never
+scans it. With no starter known (no session, or one not read), the keys are checked for the person who moves the task,
+and a key they may not use stops the landing by its name. The runs of a branch: each task with a run on it, and the tasks
 cut from those (a subtask lands onto its family branch). So a profile deleted later, or a personal profile of another
 member, stops no landing: the lander reads no profile. A run with no keys recorded (started before they were, or a
 start that could not read them) has its profile's as the lander reads it now; a profile not read then stops the
@@ -1080,8 +1085,10 @@ token passes: `source_control` holds each forge's login, and IAM decides each st
 Done needs `source_control:Merge` on the repository). The scan is the one exception: it is the work service's own check,
 so each call of `Secret.scan` runs as the work service's account (`work`, which holds `secret:Scan` and no `Get` or
 `Use`), and the person who moves or lands the task needs no `secret:Scan`. Only the landing path asks it (before a pull
-request opens and before anything lands), over the files the branch brings, for the keys the task's runs got (never
-from the caller: no route, tool or request gives a scan its keys or its texts). Each scan is recorded with the person
+request opens and before anything lands), over the files the branch brings, for the keys the task's runs got: only
+keys their starters may `Use` (see "the secret keys of a scan"), never from the caller: no route, tool or request
+gives a scan its keys or its texts. So the work service never tests a branch for a key that the people involved could
+not hand to a sandbox. Each scan is recorded with the person
 who moved the task (`scan_branch`: the keys, those found, those not scannable; names only). A finding gives the key, the
 commit and the file, never the value. A scan that fails opens nothing and lands nothing. A person's direct call of
 `Secret.scan` still needs their own `secret:Scan`.

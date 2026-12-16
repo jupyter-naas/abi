@@ -337,6 +337,19 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
             )
         return session.environment_id
 
+    def usable(self, session: Session, profile: Profile) -> tuple[str, ...] | None:
+        """As ``grant_secret`` checks ``secret:Use``: for the session's owner,
+        in its start's container. None without the secret service."""
+        if not getattr(self.service, "services_wired", False):
+            return None  # grant_secret refuses the launch then
+        services = self.service.services
+        if not services.secret_available():
+            return None
+        with use_call_context(acting_for(session)):
+            return tuple(
+                services.secret.usable([key for _e, _p, key in profile.secrets])
+            )
+
     def launch(self, session: Session, profile: Profile) -> dict[str, str]:
         # Before anything: no grant_secret for a session on a machine.
         refuse_on_machine(session)

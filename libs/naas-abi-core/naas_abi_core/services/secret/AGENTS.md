@@ -122,6 +122,13 @@ Resource type: `secret/<key>` (`opaque`, so `/` is `%2F`), placed by key prefix.
   checked in process, and the person never needs `Get`. Tests:
   `Secret_use_test.py`, `agent_session/tests/agent_session_nats_wiring_test.py`.
 
+* **`usable` names the keys a first-party service may hand on for its user.**
+  `Secret.usable(keys)`: those `use` would give a value for now (the
+  first-party account and its user may `Use` them, and they hold a value), in
+  the order given. No value leaves the service. Another actor, or a call for no
+  user, gets none. `agent_session` asks it, as the session's owner, before a
+  launch records and delivers keys; the work service asks it for the starter of
+  a run whose session recorded none. Tests: `Secret_scan_test.py`.
 * **`Scan` finds a value in texts and gives keys only.**
   `Secret.scan(keys, texts)` returns the keys of `keys` whose value, or one of
   its masking strings, is in one of `texts`: each once, in the order given.
@@ -136,8 +143,9 @@ Resource type: `secret/<key>` (`opaque`, so `/` is `%2F`), placed by key prefix.
     acts for bounds it). The work service's account (`work`) holds `Scan` alone
     (no `Get`, no `Use`) on every key not sealed: the landing's check is the
     work service's own, so the person who moves a task needs no `Scan`. It
-    scans only the files a branch brings, for the keys its task's runs got; no
-    route gives it a key or a text. A person's direct call still needs their
+    scans only the files a branch brings, for the keys its task's runs got,
+    only those their starters may `Use` (`usable`); no route gives it a key or
+    a text. A person's direct call still needs their
     own `Scan`. A first-party account (`api`, `engine`) scans only
     for a user, as for `use`: with no user (`on_behalf_of`), each key is not
     scannable. Each key is checked before any value is read. A key
