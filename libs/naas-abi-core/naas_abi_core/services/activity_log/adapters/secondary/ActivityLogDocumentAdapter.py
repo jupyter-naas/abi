@@ -31,13 +31,18 @@ document first), nothing of it is stored: the writer reads each actor
 document of the batch again, probes ``events/<actor>#<n + 1>``,
 ``#<n + 2>``... by key up to the first free ``seq`` (an engine of an earlier
 version stores events before moving the actor document, which can lag), and
-tries again. An actor document written before ``newest_seq`` existed is read
+tries again, after a random pause that doubles at each conflict up to
+``CONFLICT_PAUSE_MAX`` (the writer that won keeps its version and writes
+again at once, the one that lost reads first: without the pause it can lose
+every attempt). An actor document written before ``newest_seq`` existed is read
 by the former query once; the batch then stores the field.
 """
 
 from __future__ import annotations
 
+import random
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Collection, Iterator
 from contextlib import ExitStack, contextmanager
@@ -78,6 +83,10 @@ EVENTS = "events"
 ACTORS = "actors"
 NEWEST_SEQ = "newest_seq"  # in the actor document
 MAX_ATTEMPTS = 20
+# After a conflict, a random pause up to FIRST * 2**attempt seconds, at most MAX:
+# about 1.5 s in all before a writer gives up.
+CONFLICT_PAUSE_FIRST = 0.002
+CONFLICT_PAUSE_MAX = 0.1
 REMEMBERED_ACTORS = 10_000  # newest seq kept in memory per actor
 # The events of one ``put_batch``, by their stored JSON: well within the NATS
 # broker's limit (8 MiB) once encoded, without RPC overflow.
@@ -91,6 +100,17 @@ EVENTS_SPEC = CollectionSpec(
         FieldSpec(name="timestamp", type="datetime", indexed=True),
     ),
 )
+
+
+_sleep = time.sleep  # tests replace it
+
+
+def _pause_after_conflict(attempt: int) -> None:
+    """Wait a random time before trying again: the writers of one actor do not
+    meet again at once, and the writer that lost gets a turn."""
+    _sleep(
+        random.uniform(0, min(CONFLICT_PAUSE_MAX, CONFLICT_PAUSE_FIRST * 2**attempt))
+    )
 
 
 def _event_id(actor_id: str, seq: int) -> str:
@@ -296,7 +316,7 @@ class ActivityLogDocumentAdapter(IActivityLogAdapter):
         actors = list(chunk)
         with self._locked(actors):
             states = {actor_id: self._known(documents, actor_id) for actor_id in actors}
-            for _ in range(MAX_ATTEMPTS):
+            for attempt in range(MAX_ATTEMPTS):
                 writes: list[DocumentWrite] = []
                 moved: list[DocumentWrite] = []  # the actor documents, after
                 newest_of: list[int] = []  # each one's new newest seq
@@ -327,6 +347,7 @@ class ActivityLogDocumentAdapter(IActivityLogAdapter):
                 try:
                     versions = documents.put_batch(writes)
                 except VersionConflict:  # another writer first: nothing stored
+                    _pause_after_conflict(attempt)
                     states = {
                         actor_id: self._catch_up(
                             documents, actor_id, states[actor_id][0]
