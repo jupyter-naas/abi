@@ -21,8 +21,9 @@ on a PTY in the same sandbox and on the same ACP session (``take_over``), and
 gives it back (``give_back``); the updates of the TUI's turns that the next
 ``session/load`` replays become events with ``source: terminal``.
 
-ABI tools: an agent whose profile has tools gets ABI's MCP server in
-``session/new`` and ``session/load``, with a session key minted at each start
+ABI tools: an agent whose profile has tools, or whose session is in a
+``work:project`` (the Work tools, ``McpKeyPorts.session_tools``), gets ABI's
+MCP server in ``session/new`` and ``session/load``, with a session key minted at each start
 of the agent (``McpSessionKey``), renewed at half its life and revoked when
 the agent stops.
 """
@@ -159,6 +160,7 @@ from naas_abi_core.services.agent_session.McpKeyPorts import (
     MCP_SERVER_NAME,
     McpKey,
     McpSessionKey,
+    session_tools,
 )
 from naas_abi_core.services.agent_session.paste_files import (
     DEFAULT_MAX_FILE_BYTES,
@@ -2280,24 +2282,26 @@ class AcpRunner:
             return True
 
     async def _mcp_servers(self, live: _Live, profile: Profile) -> list[Any]:
-        """ABI's MCP server for an agent whose profile has tools: a new
-        session key (its id and reference on the session), in the header that
-        ``CredentialDelivery`` gives (the real key from the local adapter, a
-        placeholder from a sandbox's). Made before the launch: a sandbox's
-        delivery needs the key before its process starts. None for a profile
-        without tools, a session on an enrolled machine (no ABI tools there
-        yet), or an engine with no MCP route, key adapter or credential
+        """ABI's MCP server for an agent with ABI tools (its profile's, and
+        the Work tools of a session in a ``work:project``: ``session_tools``):
+        a new session key (its id and reference on the session), in the
+        header that ``CredentialDelivery`` gives (the real key from the local
+        adapter, a placeholder from a sandbox's). Made before the launch: a
+        sandbox's delivery needs the key before its process starts. None for
+        an agent without tools, a session on an enrolled machine (no ABI tools
+        there yet), or an engine with no MCP route, key adapter or credential
         delivery. ``_bring_up`` drops it for an agent that does not declare
         HTTP MCP servers."""
-        if not profile.tools or live.session.machine_id:
+        tools = session_tools(live.session, profile)
+        if not tools or live.session.machine_id:
             return []
         if self.mcp_url is None or self.mcp_keys is None or self.credentials is None:
             logger.warning(
-                f"agent_session {live.session.id}: the profile has ABI tools, and "
+                f"agent_session {live.session.id}: the session has ABI tools, and "
                 "this engine gives no MCP server (mcp_url, credentials)"
             )
             return []
-        key = await self._mint_key(live, profile.tools)
+        key = await self._mint_key(live, tools)
         if key is None:
             return []
         # Before the call, as at the launch: a sandbox's delivery grants the
@@ -3553,7 +3557,9 @@ class AcpRunner:
         if delivery.rotates_live and not (
             live.mcp_failures and near_expiry and can_restart
         ):
-            return await self._rotate_key(live, old, profile.tools, delivery, now)
+            return await self._rotate_key(
+                live, old, session_tools(live.session, profile), delivery, now
+            )
         if can_restart:
             return await self._restart_for_key(live)
         # No rotation, and the agent cannot load its session: a restart would

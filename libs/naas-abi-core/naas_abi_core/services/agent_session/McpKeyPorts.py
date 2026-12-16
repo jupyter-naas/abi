@@ -1,8 +1,9 @@
 """The session key of an agent's ABI tools (MCP).
 
-A running agent calls ABI's tools (``list_agents``, ``ask_agent``, ``ask``, and
-a work agent the tools of its group, ``coordinator`` or ``master``) on ABI's MCP
-route with a **session key**: a personal key of the session's
+A running agent calls ABI's tools (``list_agents``, ``ask_agent``, ``ask``, a
+work agent the tools of its group, ``coordinator`` or ``master``, and the agent
+of a session in a ``work:project`` the Work tools on its own task,
+``WORK_TOOLS``) on ABI's MCP route with a **session key**: a personal key of the session's
 owner (audience ``abi:delegated:agent-session``), bound to the session by its
 ``resource`` and narrowed by its ``abi_scope`` to the session's workspace (also
 for a session in a project of that workspace) and to what the profile's tools
@@ -21,7 +22,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from naas_abi_core.services.agent_session.AgentSessionPorts import McpKeyRef, Session
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    McpKeyRef,
+    Profile,
+    Session,
+)
 from naas_abi_core.services.iam.names import (
     PLATFORM,
     ancestors,
@@ -41,6 +46,39 @@ LIST_AGENTS, ASK_AGENT, ASK = "list_agents", "ask_agent", "ask"
 # (``work_resources``), and runs each call as the agent's account.
 COORDINATOR, MASTER = "coordinator", "master"
 WORK_ACTIONS = ("work:GetCoordinator", "work:TalkToCoordinator")
+# The Work tools of a session in a ``work:project`` (a run's agent), in
+# addition to its profile's tools, also with a profile with no tools
+# (``session_tools``): the operations on the task linked to the session
+# (``WorkService.agent_task``). MCP names: a model API refuses a dot, so the
+# operation ``task.move`` is the tool ``task_move`` of the server ``abi``.
+WORK_TOOLS = (
+    "task_show",
+    "task_note",
+    "task_move",
+    "task_approve",
+    "task_describe",
+    "task_summary",
+    "task_family",
+    "task_files",
+    "task_attach",
+    "task_new",
+    "task_subtask",
+    "task_split",
+    "task_workflow",
+)
+# What the work service checks, as the session's owner, before a Work tool:
+# on the session's project and below it (its tasks, and a new task there).
+TASK_ACTIONS = (
+    "work:GetTask",
+    "work:AddNote",
+    "work:UpdateTask",
+    "work:MoveTask",
+    "work:AddFile",
+    "work:CreateTask",
+)
+# What a Work tool does on the session itself: ``task_files`` puts the task's
+# files into its sandbox, ``task_attach`` reads a file from it.
+SESSION_FILE_ACTIONS = ("agent_session:AddFile", "agent_session:ReadFile")
 # The name of ABI's MCP server in ``session/new`` and ``session/load``.
 MCP_SERVER_NAME = "abi"
 # A key's ``resource``: ``agent_session/<session id>/<reference>``. The
@@ -57,7 +95,10 @@ SESSION_ACTIONS = (
 # The route's check of the workspace's feature switch (Nexus's names).
 USE_FEATURE = "nexus:UseFeature"
 FEATURE = "agent_session"
+# The work service's check of the workspace's ``work`` feature, before a Work tool.
+WORK_FEATURE = "work"
 _WORKSPACE_STEP = ("nexus", "workspace")
+_PROJECT_STEP = ("work", "project")
 
 
 def mcp_resource(session_id: str, ref: str) -> str:
@@ -92,25 +133,49 @@ def workspace_of(container: str | None) -> str | None:
     one (``.../nexus:workspace/W/work:project/P`` is in workspace ``W``). None
     for a container in no workspace (the platform, an organization) and for a
     name that does not parse."""
+    return _nearest(container, _WORKSPACE_STEP)
+
+
+def project_of(container: str | None) -> str | None:
+    """The ``work:project`` container that is ``container`` or holds it, the
+    nearest one: where the work service starts the session of a run. None for a
+    container in no project and for a name that does not parse."""
+    return _nearest(container, _PROJECT_STEP)
+
+
+def _nearest(container: str | None, step: tuple[str, str]) -> str | None:
     if not container or container == PLATFORM:
         return None
     try:
         path = [container, *ancestors(container)]
+        for name in path:
+            if name == PLATFORM:
+                break
+            last = parse_container(name)[-1]
+            if (last.service, last.type) == step:
+                return name
     except ValueError:
         return None
-    for name in path:
-        if name == PLATFORM:
-            break
-        last = parse_container(name)[-1]
-        if (last.service, last.type) == _WORKSPACE_STEP:
-            return name
     return None
 
 
-def feature_switch(workspace: str) -> str:
-    """The IAM name of a workspace's ``agent_session`` feature switch, as Nexus
-    writes it: ``<workspace>/nexus:feature/agent_session``."""
-    return resource_name("nexus", "feature", FEATURE, container=workspace)
+def feature_switch(workspace: str, feature: str = FEATURE) -> str:
+    """The IAM name of a workspace's feature switch (``agent_session`` unless
+    named), as Nexus writes it: ``<workspace>/nexus:feature/agent_session``."""
+    return resource_name("nexus", "feature", feature, container=workspace)
+
+
+def session_tools(session: Session, profile: Profile | None) -> tuple[str, ...]:
+    """The ABI tools of a session's agent: its profile's, and ``WORK_TOOLS``
+    for a session in a ``work:project``, also with a profile with no tools. A
+    work agent (a profile with the ``coordinator`` or ``master`` group) has the
+    tools of its group only: it has no task of its own."""
+    tools = tuple(profile.tools) if profile is not None else ()
+    if project_of(session.container) is None or any(
+        group in tools for group in (COORDINATOR, MASTER)
+    ):
+        return tools
+    return (*tools, *(tool for tool in WORK_TOOLS if tool not in tools))
 
 
 def mcp_scope(session: Session, tools: Sequence[str]) -> tuple[dict[str, Any], ...]:
@@ -125,7 +190,12 @@ def mcp_scope(session: Session, tools: Sequence[str]) -> tuple[dict[str, Any], .
       service checks before a tool of the group;
     * the check of the ``agent_session`` feature switch of the session's
       workspace (``nexus:UseFeature`` on it only), which the MCP route makes
-      for every request, whatever the tools.
+      for every request, whatever the tools;
+    * with ``WORK_TOOLS``, for a session in a ``work:project``: ``TASK_ACTIONS``
+      on the project and below it, which the work service checks as the owner
+      before a Work tool; the check of the workspace's ``work`` feature switch
+      (``nexus:UseFeature`` on it only); and ``SESSION_FILE_ACTIONS`` on the
+      session itself (the task's files into its sandbox, a file from it).
 
     The session's workspace is its container, or the workspace that holds it:
     a session that the work service starts in a project
@@ -157,13 +227,29 @@ def mcp_scope(session: Session, tools: Sequence[str]) -> tuple[dict[str, Any], .
                 "resources": work_resources(session.owner, groups),
             }
         )
-    if workspace is not None:
+    project = project_of(container)
+    work = project is not None and any(tool in tools for tool in WORK_TOOLS)
+    if work and project is not None:
         statements.append(
             {
                 "effect": "Allow",
-                "actions": [USE_FEATURE],
-                "resources": [feature_switch(workspace)],
+                "actions": list(TASK_ACTIONS),
+                "resources": [project, below(project)],
             }
+        )
+        statements.append(
+            {
+                "effect": "Allow",
+                "actions": list(SESSION_FILE_ACTIONS),
+                "resources": [session_resource_name(session)],
+            }
+        )
+    if workspace is not None:
+        switches = [feature_switch(workspace)]
+        if work:
+            switches.append(feature_switch(workspace, WORK_FEATURE))
+        statements.append(
+            {"effect": "Allow", "actions": [USE_FEATURE], "resources": switches}
         )
     return tuple(statements)
 
@@ -223,14 +309,19 @@ __all__ = [
     "LIST_AGENTS",
     "MASTER",
     "MCP_SERVER_NAME",
+    "SESSION_FILE_ACTIONS",
+    "TASK_ACTIONS",
     "WORK_ACTIONS",
+    "WORK_TOOLS",
     "McpKey",
     "McpSessionKey",
     "feature_switch",
     "mcp_resource",
     "mcp_scope",
     "parse_mcp_resource",
+    "project_of",
     "session_resource_name",
+    "session_tools",
     "work_resources",
     "workspace_of",
 ]
