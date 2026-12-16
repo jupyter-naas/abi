@@ -128,6 +128,7 @@ export function CreateUserForm({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [creating, setCreating] = useState(false);
+  const [notify, setNotify] = useState(true);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -228,7 +229,10 @@ export function CreateUserForm({
       setError(built.error);
       return;
     }
-    const { request } = built;
+    const request: CreateUserRequest =
+      built.request.route === 'workspace'
+        ? { ...built.request, body: { ...built.request.body, notify } }
+        : { ...built.request, body: { ...built.request.body, notify } };
     setError('');
     setNotice('');
     setCreating(true);
@@ -532,6 +536,16 @@ export function CreateUserForm({
             {...(loadCapabilities ? { load: loadCapabilities } : {})}
           />
         )}
+        <div className="account-profile-field" data-field="notify">
+          <span className="account-profile-field-label">Invitation</span>
+          <Checkbox
+            label="Send them an invitation email now"
+            checked={notify}
+            onCheckedChange={setNotify}
+            disabled={creating}
+          />
+          <p className="org-settings-footnote">Unchecked: they are created and given access with no email; Resend on their row sends the invitation when they should sign in.</p>
+        </div>
       </AccountSectionCard>
 
     </div>

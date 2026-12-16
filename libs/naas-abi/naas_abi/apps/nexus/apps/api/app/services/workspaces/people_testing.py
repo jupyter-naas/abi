@@ -159,6 +159,7 @@ class FakePeopleService:
         by: Any,
         profile: Mapping[str, str] | None = None,
         organization_id: str | None = None,
+        notify: bool = True,
     ) -> CreateOrLinkResult:
         self.calls.append(
             (
@@ -171,6 +172,7 @@ class FakePeopleService:
                     "by": getattr(by, "id", by),
                     "profile": dict(profile or {}),
                     "organization_id": organization_id,
+                    "notify": notify,
                 },
             )
         )
@@ -183,7 +185,7 @@ class FakePeopleService:
             self.users[user.id] = user
         if grant is not None:
             try:
-                await self._real().add_existing(user_id=user.id, grant=grant, by=by)
+                await self._real().add_existing(user_id=user.id, grant=grant, by=by, notify=notify)
             except Exception:
                 if created:
                     self.users.pop(user.id, None)
@@ -192,7 +194,7 @@ class FakePeopleService:
             user=user,
             created=created,
             provisioned=created,
-            sign_in_email_sent=self.sent,
+            sign_in_email_sent=self.sent and notify,
             warning=None,
             provider=NEXUS,
         )

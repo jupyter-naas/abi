@@ -192,12 +192,15 @@ class PeopleService:
         by: Actor,
         profile: Mapping[str, str] | None = None,
         organization_id: str | None = None,
+        notify: bool = True,
     ) -> CreateOrLinkResult:
         """Make the person (``invited``) or link the account the email has, and give
         them ``grant`` (their level and groups) on behalf of ``by``. None: an
         account with no access (a platform invitation). ``organization_id``: the
         organization the profile is written in and the mail names (the grant's by
-        default)."""
+        default). ``notify`` False: no mail at all, neither the invitation nor the
+        notice; the person is made (or linked) and given access the same, and
+        ``resend`` mails them the invitation when the admin chooses."""
         email = _email(email)
         name = " ".join((name or "").split()) or None
         access = await self._plan(grant)
@@ -213,7 +216,12 @@ class PeopleService:
         existing = await self.store.by_email(email)
         if existing is not None:
             return await self._link(
-                existing, access, by, profile=kept_profile, organization_id=organization_id
+                existing,
+                access,
+                by,
+                profile=kept_profile,
+                organization_id=organization_id,
+                notify=notify,
             )
         choice = await self._choose(email, provider, organization_id)
         # 1. Authorized before anything exists: IAM accepts, as the inviting person,
@@ -252,15 +260,24 @@ class PeopleService:
                 )
                 await self.store.commit()
             return await self._link(
-                taken.user, access, by, profile=kept_profile, organization_id=organization_id
+                taken.user,
+                access,
+                by,
+                profile=kept_profile,
+                organization_id=organization_id,
+                notify=notify,
             )
-        sent = await self._invitation_mail(
-            user,
-            choice,
-            by,
-            access,
-            organization_id=organization_id,
-            account_made=not skipped,
+        sent = (
+            await self._invitation_mail(
+                user,
+                choice,
+                by,
+                access,
+                organization_id=organization_id,
+                account_made=not skipped,
+            )
+            if notify
+            else False
         )
         return CreateOrLinkResult(
             user=user,
@@ -412,6 +429,7 @@ class PeopleService:
         *,
         profile: Mapping[str, str],
         organization_id: str | None,
+        notify: bool = True,
     ) -> CreateOrLinkResult:
         if access is not None:
             await self._apply(user.id, access, by)
@@ -430,7 +448,11 @@ class PeopleService:
                 organization_id, user.id, profile, role=access.org_role if access else None
             )
             await self.store.commit()
-        sent = await self._notify(user, by, access, organization_id=organization_id)
+        sent = (
+            await self._notify(user, by, access, organization_id=organization_id)
+            if notify
+            else False
+        )
         return CreateOrLinkResult(
             user=user,
             created=False,
