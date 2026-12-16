@@ -7,9 +7,10 @@
  * class links. Every cluster is a real group: nothing is computed by a community algorithm.
  */
 import { useMemo, useState, type ReactNode } from 'react';
-import { ArrowLeft, Search } from 'lucide-react';
+import { ArrowLeft, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ToolbarButton } from '@/components/database-view/primitives';
 import { Notice } from '@/components/ui/notice';
-import type { BfoBucketDef } from '@/lib/bfo-buckets';
+import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
 import type { ExplorerOverview } from '@/lib/graph-explorer';
 import { bucketByType, clusterGraph, forceLayout, type ClusterGrouping } from '@/lib/graph-exploration';
 import { GraphFlowCanvas } from './graph-flow-canvas';
@@ -36,6 +37,7 @@ export function GraphClustersMode({
   const [selected, setSelected] = useState<string | null>(null);
   const [minWeight, setMinWeight] = useState(1);
   const [search, setSearch] = useState('');
+  const [left, setLeft] = useState(true);
   const classes = useMemo(() => overview?.classes ?? [], [overview]);
   const links = overview?.class_links;
   const grouped = useMemo(() => clusterGraph(classes, links, bucketOf, labels, within ? 'class' : grouping, within), [classes, links, bucketOf, labels, grouping, within]);
@@ -63,14 +65,14 @@ export function GraphClustersMode({
     : [];
 
   const choices = within ? (
-    <>
+    <div className="ontology-hierarchy-gap-quick graph-workspace-layouts">
       <button type="button" className="ontology-quick-filter inline-flex items-center gap-1" onClick={() => { setWithin(null); setSelected(within); }}>
         <ArrowLeft size={12} aria-hidden /> All buckets
       </button>
-      <span className="text-xs font-medium">{bucketByType(within).label}</span>
-    </>
+      <span className="text-xs font-medium">{bfoBucketName(bucketByType(within))}</span>
+    </div>
   ) : (
-    <div className="flex items-center gap-1" role="group" aria-label="Group by">
+    <div className="ontology-hierarchy-gap-quick graph-workspace-layouts" role="group" aria-label="Group by">
       {(['bucket', 'class'] as const).map((id) => (
         <button
           key={id}
@@ -88,16 +90,6 @@ export function GraphClustersMode({
     </div>
   );
   const slots: NetworkBarSlots = {
-    afterModes: (
-      <>
-        {choices}
-        <label className="graph-workspace-weight" title="Hide the links between clusters lighter than this">
-          Links ≥
-          <input type="range" min={1} max={Math.max(1, maxLink)} value={Math.min(minWeight, Math.max(1, maxLink))} onChange={(event) => setMinWeight(Number(event.target.value))} />
-          <span>{minWeight.toLocaleString()}</span>
-        </label>
-      </>
-    ),
     count: `${model.clusters.length} ${model.clusters.length === 1 ? 'cluster' : 'clusters'} · ${shownLinks.length} ${shownLinks.length === 1 ? 'link' : 'links'}`,
     search: (
       <div className="relative">
@@ -105,7 +97,35 @@ export function GraphClustersMode({
         <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search" aria-label="Search the clusters" className={NETWORK_SEARCH_INPUT} />
       </div>
     ),
+    tools: (
+      <ToolbarButton active={left} title="Filters" aria-label="Filters" aria-pressed={left} onClick={() => setLeft((open) => !open)}>
+        <SlidersHorizontal size={13} aria-hidden />
+      </ToolbarButton>
+    ),
   };
+  // As Explore's: the layout and the links' threshold in a panel on the left, open from the start.
+  const filters = left ? (
+    <aside className="graph-workspace-panel graph-workspace-left" aria-label="Cluster filters">
+      <div className="graph-workspace-panel-head">
+        <strong>Filters</strong>
+        <button type="button" className="graph-icon-button" aria-label="Close the filters" onClick={() => setLeft(false)}>
+          <X size={14} aria-hidden />
+        </button>
+      </div>
+      <section className="graph-workspace-section">
+        <h4>Layout</h4>
+        {choices}
+      </section>
+      <section className="graph-workspace-section">
+        <h4>Links</h4>
+        <label className="graph-workspace-weight" title="Hide the links between clusters lighter than this">
+          At least
+          <input type="range" min={1} max={Math.max(1, maxLink)} value={Math.min(minWeight, Math.max(1, maxLink))} onChange={(event) => setMinWeight(Number(event.target.value))} />
+          <span>{minWeight.toLocaleString()}</span>
+        </label>
+      </section>
+    </aside>
+  ) : null;
 
   if (!overview)
     return (
@@ -126,6 +146,7 @@ export function GraphClustersMode({
     <>
     {bar(slots)}
     <div className="graph-workspace-body" data-mode="clusters">
+      {filters}
       <section className="graph-workspace-centre" aria-label="Clusters">
         {links == null ? (
           <p className="graph-workspace-notice" role="status">

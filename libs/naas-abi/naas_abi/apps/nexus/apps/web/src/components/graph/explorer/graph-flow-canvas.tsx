@@ -72,7 +72,7 @@ const DiscNode = memo(function DiscNode({ data }: NodeProps<Node<CardData>>) {
   return (
     <div
       className={['graph-canvas-disc', data.selected && 'is-selected', data.dimmed && 'is-dimmed'].filter(Boolean).join(' ')}
-      style={{ width: size, height: size, background: `${data.color}26`, borderColor: data.border }}
+      style={{ width: size, height: size, background: `color-mix(in srgb, ${data.color} 15%, var(--background-hex, #fff))`, borderColor: data.border }}
       title={data.detail ? `${data.label}\n${data.detail}` : data.label}
     >
       <Handle type="target" position={Position.Top} style={CENTER} isConnectable={false} />
