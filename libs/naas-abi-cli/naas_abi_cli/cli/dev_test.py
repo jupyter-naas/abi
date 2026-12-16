@@ -993,6 +993,25 @@ def test_jaeger_keeps_traces_on_disk_with_badger_for_7_days(tmp_path) -> None:
     assert config["exporters"]["jaeger_storage_exporter"]["trace_storage"] == store
 
 
+def test_jaeger_config_keeps_a_path_outside_the_bmp_readable(tmp_path) -> None:
+    """go-yaml, Jaeger's config loader, refuses surrogate pair escapes such as
+    `\\ud83d\\ude80`: the path must be written as it is."""
+    import re
+
+    import yaml
+
+    data_dir = tmp_path / 'dev \U0001f680 "abi"' / "storage" / "jaeger" / "data"
+    text = dev._jaeger_config(dev._jaeger_ports(15042), data_dir)
+
+    assert "\U0001f680" in text
+    assert not re.search(r"\\ud[89a-f]", text, re.IGNORECASE)
+    _, backend = _jaeger_backend(yaml.safe_load(text))
+    assert backend["badger"]["directories"] == {
+        "keys": str(data_dir / "keys"),
+        "values": str(data_dir / "values"),
+    }
+
+
 def test_jaeger_keeps_its_data_apart_from_its_config_under_storage(
     monkeypatch, tmp_path
 ) -> None:
@@ -1036,12 +1055,16 @@ def test_dev_nuke_deletes_the_stored_traces(monkeypatch, tmp_path) -> None:
     assert not (tmp_path / "storage" / "jaeger").exists()
 
 
-def _free_port() -> int:
+def _free_ports(count: int) -> list[int]:
+    """``count`` different free ports: each socket stays open until all are known."""
+    import contextlib
     import socket
 
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+    with contextlib.ExitStack() as stack:
+        sockets = [stack.enter_context(socket.socket()) for _ in range(count)]
+        for sock in sockets:
+            sock.bind(("127.0.0.1", 0))
+        return [sock.getsockname()[1] for sock in sockets]
 
 
 @pytest.mark.integration
@@ -1053,7 +1076,7 @@ def test_jaeger_keeps_a_trace_across_a_restart(tmp_path) -> None:
     import urllib.error
     import urllib.request
 
-    ports = {"query": _free_port(), "otlp": _free_port(), "grpc": _free_port()}
+    ports = dict(zip(("query", "otlp", "grpc"), _free_ports(3)))
     config = tmp_path / "config.yaml"
     config.write_text(dev._jaeger_config(ports, tmp_path / "data"))
     env = {**os.environ, "OTEL_TRACES_EXPORTER": "none"}
@@ -1109,7 +1132,9 @@ def test_jaeger_keeps_a_trace_across_a_restart(tmp_path) -> None:
                 result = check()
                 if result:
                     return result
-            except (urllib.error.URLError, ConnectionError):
+            except OSError:
+                # URLError, a refused connection, or a read timeout while Badger
+                # is still opening: try again until the deadline.
                 pass
             if time.monotonic() > deadline:
                 raise AssertionError(f"Jaeger: {what} in 30s")

@@ -696,9 +696,11 @@ def _jaeger_config(ports: dict[str, int], data_dir: Path) -> str:
     """Jaeger v2 (an OpenTelemetry Collector build): OTLP/HTTP in, query API + UI,
     traces on disk in a Badger store under ``data_dir`` (`keys/` and `values/`).
     Traces stay when Jaeger stops; Badger deletes them after 7 days."""
-    # JSON strings are valid YAML double-quoted scalars: any path is safe here.
-    keys = json.dumps(str(data_dir / "keys"))
-    values = json.dumps(str(data_dir / "values"))
+    # A JSON string is a YAML double-quoted scalar. ensure_ascii=False: go-yaml
+    # (Jaeger's loader) refuses the surrogate pair escapes of a character
+    # outside the BMP; json still escapes quotes, backslashes and controls.
+    keys = json.dumps(str(data_dir / "keys"), ensure_ascii=False)
+    values = json.dumps(str(data_dir / "values"), ensure_ascii=False)
     return f"""service:
   extensions: [jaeger_storage, jaeger_query]
   pipelines:
@@ -2334,7 +2336,11 @@ def dev_up(
                 click.echo("jaeger: waiting for readiness...")
                 if not _wait_until_ready(spec.port, max_wait=30.0, path="/"):
                     raise click.ClickException(
-                        "jaeger did not become ready in 30s; see `.abi/dev/logs/jaeger.log`."
+                        "jaeger did not become ready in 30s; see `.abi/dev/logs/jaeger.log`. "
+                        "If the log names the trace store (a Badger lock held by "
+                        "another jaeger, or a store damaged by a kill), stop that "
+                        "jaeger or delete `storage/jaeger/data` (the traces only), "
+                        "not all of storage/ with `abi dev nuke`."
                     )
             # api & dagster connect to the oxigraph HTTP endpoint at engine
             # boot; block briefly until it answers so they don't race-crash.

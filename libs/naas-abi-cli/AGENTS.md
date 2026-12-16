@@ -345,6 +345,33 @@ Consequences:
   `deploy/dokploy_test.py`, `repository_stack_test.py`, `new/config_template_test.py`,
   `stack_services_test.py`.
 
+## Decision: `abi dev` Jaeger, traces on disk for 7 days
+
+Decision:
+
+- `abi dev up --with-tracing` runs the native `jaeger` (v2) from a config it writes on
+  every start, `storage/jaeger/config.yaml` (`_jaeger_config`, `_launch_jaeger` in
+  `dev.py`). The spans are in one Badger store, apart from the config:
+  `storage/jaeger/data/keys` and `storage/jaeger/data/values`, made owner-only (0700)
+  before Jaeger starts. `ephemeral: false`, `ttl.spans: 168h`. No `memstore`.
+- The query extension and the exporter use the same store, so the Nexus Traces tab
+  shows the traces sent before a restart of Jaeger.
+- The paths are written as JSON strings without ASCII escapes: Jaeger's YAML loader
+  refuses the surrogate pair escapes of a character outside the BMP in a folder name.
+
+Consequences:
+
+- Disk use has no size limit within the 7 days (`memstore` kept at most
+  `max_traces: 100000`). Badger deletes spans older than 7 days.
+- To reset only the traces, stop Jaeger (`abi dev down --service jaeger`) and delete
+  `storage/jaeger/data`. `abi dev nuke` deletes all of `storage/`, the traces too.
+- When Jaeger does not become ready, the error points to its log and to
+  `storage/jaeger/data` (a Badger lock held by another `jaeger`, or a store a kill
+  damaged), not to `abi dev nuke`.
+- Tests: `dev_test.py` (the Badger config, a path outside the BMP, the private
+  folders, `abi dev nuke`, and with a `jaeger` binary on `PATH`, a trace read back
+  after a restart).
+
 ## Decision: the coding stack's networks and Coder's owner
 
 Decision:
