@@ -135,7 +135,7 @@ describe('individuals', () => {
   it('are drawn in their bucket without relations, then with them on demand', () => {
     const data = {
       items,
-      neighbors: [{ uri: 'urn:fm', label: 'Forvis Mazars', graph_uri: G, class_uri: '', class_label: '' }],
+      neighbors: [{ uri: 'urn:fm', label: 'Example Org', graph_uri: G, class_uri: '', class_label: '' }],
       relations: [
         { source: 'urn:mandate', target: 'urn:icade', predicate: 'urn:for', label: 'for' },
         { source: 'urn:icade', target: 'urn:fm', predicate: 'urn:audited', label: 'audited by' },

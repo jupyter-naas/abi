@@ -79,7 +79,7 @@ const INSTANCE_VIEWS = ['instances', 'network', 'individuals', 'details', 'indiv
 export const TECHNICAL_GRAPHS: readonly string[] = ['http://ontology.naas.ai/graph/schema', 'http://ontology.naas.ai/graph/nexus'];
 
 /** What a graph's IRI says of where it comes from: the path before its own name, after
- *  `/graph/` ("people" for .../graph/people/forvismazars). A workspace's segment (`ws-…`)
+ *  `/graph/` ("people" for .../graph/people/example). A workspace's segment (`ws-…`)
  *  keeps its id, after its name when known (two workspaces' "market" graphs differ by it);
  *  a graph at the root says nothing (null). */
 export function graphModule(uri: string, workspaceName?: string | null): string | null {

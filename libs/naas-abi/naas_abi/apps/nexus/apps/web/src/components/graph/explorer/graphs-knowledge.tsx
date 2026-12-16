@@ -2,13 +2,11 @@
 
 /**
  * The Knowledge graph's Knowledge tab: the graphs the page lists (after the sidebar's
- * filters) as one, laid out as a graph's Overview (`graph-tabs-page.tsx`): their name
- * ("n Graphs"), their IRIs, the triples and individuals they hold added up, then their
- * knowledge universe on the left and their composition on the right.
+ * filters) as one: their names (five, then See more), then their knowledge universe on the
+ * left and their composition on the right.
  */
 import { useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { GraphStar } from 'lucide-react';
 import { Notice } from '@/components/ui/notice';
 import { useClassBuckets } from '@/hooks/use-class-buckets';
 import { graphModule, type ExplorerClass, type ExplorerOverview, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
@@ -22,17 +20,6 @@ const GraphKnowledgeUniverse = dynamic(() => import('./graph-knowledge-universe'
   loading: () => <p className="ontology-dashboard-empty">Loading the knowledge universe…</p>,
 });
 
-/** The heading's figures: each graph's triples and individuals, added up (a graph still
- *  counted adds nothing). */
-export function graphsKnowledgeBadges(records: GraphRecord[]) {
-  const total = (pick: (record: GraphRecord) => number | null) =>
-    records.reduce<number | null>((sum, record) => (pick(record) == null ? sum : (sum ?? 0) + (pick(record) ?? 0)), null);
-  return [
-    { key: 'triples', value: total((r) => r.triples), unit: 'triples', title: "The graphs' stored triples, added up." },
-    { key: 'instances', value: total((r) => r.instances), unit: 'instances', title: "Each graph's instances, added up: one in two graphs counts twice." },
-  ].filter((badge): badge is { key: string; value: number; unit: string; title: string } => badge.value != null);
-}
-
 /** The graphs named under the title before "See more", and how many more each click shows. */
 export const GRAPHS_SHOWN = 5;
 export const GRAPHS_MORE = 10;
@@ -42,8 +29,6 @@ export function graphHint(record: GraphRecord): string {
   const from = graphModule(record.uri, record.owner) ?? (record.role !== 'unknown' ? record.role : null);
   return from ? `${record.uri}\n${from}` : record.uri;
 }
-
-export const graphsTitle = (count: number) => `${count.toLocaleString()} ${count === 1 ? 'Graph' : 'Graphs'}`;
 
 export function GraphsKnowledge({
   target,
@@ -79,15 +64,6 @@ export function GraphsKnowledge({
   return (
     <div className="ontology-page-panel graph-overview-panel graphs-knowledge" data-graphs-knowledge="">
       <div className="ontology-page-heading">
-        <div className="ontology-page-heading-top">
-          <GraphStar size={28} className="ontology-page-title-icon" aria-hidden />
-          <h2 className="min-w-0 truncate text-lg font-semibold text-foreground">{graphsTitle(records.length)}</h2>
-          {graphsKnowledgeBadges(records).map((badge) => (
-            <span key={badge.key} className="graph-composition-sum graph-heading-badge" title={badge.title}>
-              {badge.value.toLocaleString()} {badge.unit}
-            </span>
-          ))}
-        </div>
         <p className="ontology-page-heading-description graphs-knowledge-names" aria-label="The graphs">
           {records.slice(0, shown).map((record, index) => (
             <span key={record.uri}>
