@@ -78,6 +78,17 @@ const INSTANCE_VIEWS = ['instances', 'network', 'individuals', 'details', 'indiv
  *  listed on the Knowledge graph page (the server leaves them out of its reads too). */
 export const TECHNICAL_GRAPHS: readonly string[] = ['http://ontology.naas.ai/graph/schema', 'http://ontology.naas.ai/graph/nexus'];
 
+/** What a graph's IRI says of where it comes from: the path before its own name, after
+ *  `/graph/` ("people" for .../graph/people/forvismazars). A workspace's segment (`ws-…`)
+ *  reads as its name when known; a graph at the root says nothing (null). */
+export function graphModule(uri: string, workspaceName?: string | null): string | null {
+  const at = uri.indexOf('/graph/');
+  if (at < 0) return null;
+  const segments = uri.slice(at + '/graph/'.length).split(/[/#]/).filter(Boolean).slice(0, -1);
+  if (!segments.length) return null;
+  return segments.map((segment) => (/^ws-[0-9a-f]+$/i.test(segment) ? workspaceName || 'Workspace' : segment)).join(' / ');
+}
+
 export function explorerScope(query: string) {
   const p = new URLSearchParams(query);
   return {

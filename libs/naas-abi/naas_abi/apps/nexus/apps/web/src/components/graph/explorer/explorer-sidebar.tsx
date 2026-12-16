@@ -20,6 +20,7 @@ import {
   groupSearchHitsByClass,
   toggleValue,
   TECHNICAL_GRAPHS,
+  graphModule,
 } from '@/lib/graph-explorer';
 import { useGraphExplorer, useGraphExplorerStore, useWorkspaceGraphList } from '@/stores/graph-explorer';
 import { useGraphSearch, useIndividualsListing } from '@/hooks/use-graph-search';
@@ -351,8 +352,8 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
             value: g.uri,
             label: g.label,
             title: g.uri,
-            // The graph's IRI under its name (its role is the gallery's).
-            detail: g.uri,
+            // Where the graph comes from, by its IRI (its role is the gallery's).
+            detail: graphModule(g.uri, g.owner_workspace_name) ?? undefined,
           }))}
           value={scope.graphs}
           noun="graphs"

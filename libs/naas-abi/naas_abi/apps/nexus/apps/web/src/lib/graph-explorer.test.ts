@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import {classTerms,explorerQuery,explorerRequest,explorerScope,explorerScopeHasMultipleGraphs,explorerShowsGraphHint,graphMode,groupComposerViews,groupSearchHitsByClass,toggleValue} from './graph-explorer';
+import {classTerms,explorerQuery,explorerRequest,explorerScope,explorerScopeHasMultipleGraphs,explorerShowsGraphHint,graphMode,groupComposerViews,groupSearchHitsByClass,toggleValue,graphModule} from './graph-explorer';
 import {buildDictionaryTree} from './ontology-dictionary-tree';
 
 test('Explorer defaults to dashboard and supports direct instance links', () => {
@@ -98,4 +98,12 @@ test('a workspace reads its own Explorer routes, the platform the admin ones', (
     endpoint: 'admin/explorer/instances',
     body: { graph_uris: [], limit: 50 },
   });
+});
+
+test('A graph says where it comes from by its IRI', () => {
+  assert.equal(graphModule('http://ontology.naas.ai/graph/people/forvismazars'), 'people');
+  assert.equal(graphModule('http://ontology.naas.ai/graph/ws-020b55a7b116/market', 'Core Team'), 'Core Team');
+  assert.equal(graphModule('http://ontology.naas.ai/graph/ws-020b55a7b116/market'), 'Workspace');
+  assert.equal(graphModule('http://ontology.naas.ai/graph/alstom'), null);
+  assert.equal(graphModule('urn:graph:alpha'), null);
 });
