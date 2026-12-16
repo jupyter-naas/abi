@@ -416,11 +416,12 @@ class NATSWorkflowsConfiguration(BaseModel):
     """Durable workflows of engine modules (decision in ``module/AGENTS.md``).
 
     ``bridge`` publishes every ``Workflow`` and ``Pipeline`` instance of an engine
-    module that has a live typed ``run()`` (the ones that get a ``POST /workflows|/pipelines``
-    route) as a one-step durable workflow named ``workflow.<slug>`` or
-    ``pipeline.<slug>``, so it can be launched, watched and awaited like any
-    workflow. The classes themselves are unchanged: agent tools and REST routes
-    keep calling ``run()`` in-process. ``bridge: false`` declares none of them.
+    module that has a live typed ``run()`` as a one-step durable workflow named
+    ``workflow.<slug>`` or ``pipeline.<slug>``, so it can be launched, watched and
+    awaited like any workflow (Nexus ``/api/workflows`` and
+    ``/api/workspaces/{id}/workflows`` start them; the kernel mounts no route for
+    them). The classes themselves are unchanged: agent tools keep calling
+    ``run()`` in-process. ``bridge: false`` declares none of them.
     Workflows run on the jobs runtime, so they follow ``jobs.enabled``.
     """
 

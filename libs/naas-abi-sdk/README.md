@@ -736,7 +736,9 @@ graph = Graph().parse(data=out["data"], format="turtle")   # out["triples"] is t
   schema.
 - Like any job, a workflow is started by publishing its trigger: any module of the
   project may start it. There is no per-caller authorization.
-- The kernel REST API does not mount remote workflows and pipelines.
+- The kernel REST API mounts no workflow or pipeline route, remote or in-engine. Start
+  them through Nexus (`/api/workflows` for platform admins, `/api/workspaces/{id}/workflows`
+  with `module:RunWorkflow` or `module:RunPipeline`; NATS mode).
 
 ### Workflows and pipelines on a schedule
 
