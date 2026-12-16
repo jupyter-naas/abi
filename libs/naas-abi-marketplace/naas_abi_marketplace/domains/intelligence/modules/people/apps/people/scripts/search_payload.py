@@ -50,7 +50,9 @@ def field_words(
 ) -> dict[str, list[str]]:
     """The searchable words of one person, kept apart by field so they can be weighted."""
     return {
-        "full_name": words(person.get("full_name")),
+        # The name a person is shown under and the one their source gave are
+        # one field: searching either finds them, ranked as a name.
+        "full_name": words(person.get("full_name")) + words(person.get("profile_name")),
         "headline": words(person.get("headline")),
         "about": words(person.get("about")),
         "office": words(person.get("office")) + words(person.get("city")),
@@ -492,7 +494,8 @@ def suggest(
     ranked = []
     for person in people:
         fields = {
-            "full_name": words(person.get("full_name")),
+            "full_name": words(person.get("full_name"))
+            + words(person.get("profile_name")),
             "headline": words(person.get("headline")),
         }
         total, matched, _ = score(fields, tokens, weights)

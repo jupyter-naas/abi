@@ -248,6 +248,39 @@ An instance that mounts its own `linkedin/owners` and `linkedin/imports` routes
 can switch on `imports.linkedin` for an "Import LinkedIn data" button on the
 home page and the topbar (`web/components/LinkedInImport.js`).
 
+## Names and duplicates (curation)
+
+A LinkedIn import states the name the export gives each connection as
+`linkedin:profile_name`; the person's `rdfs:label` starts as that name. In a
+workspace directory (`workspace_dataset` or `workspace_graphs`), a viewer who
+may write one of the workspace's people graphs (not merely their own LinkedIn
+graph) sees two more actions on a profile:
+
+- **Edit name**: the label the person is shown under. The LinkedIn name stays
+  shown under it, and both stay searchable. `PUT <prefix>/people/<slug>/label`
+  (`{"label": ""}` goes back to the source's name).
+- **Merge a duplicate…**: pick the other record, compare both side by side
+  (`GET <prefix>/people/<slug>/merge-preview?other=`), choose which one stays and
+  the name it is shown under, then `POST <prefix>/people/<slug>/merge`
+  (`{"other", "label", "profile_name"}`). Search lists one person; the other
+  record's profile link opens the one kept; sections are united without
+  repeats and connections re-pointed without a connection to oneself.
+  Repeating a merge answers `already_merged`.
+
+These decisions are not written into the imported graphs, which the next
+import replaces. They live in the workspace's curation graph
+(`http://ontology.naas.ai/graph/<workspace_id>/<namespace>/curation`, or
+`data.curation_graph`) as `abi:display_label`, `abi:mergedInto` / `owl:sameAs`
+and one `prov:Activity` per change (who, when), and `scripts/curation.py`
+applies them over the tables when a workspace's directory is read. Another
+workspace is not affected.
+
+An import keeps a merge: pass `curation.read_import_redirects(store, config,
+workspace_id)` as the pipeline's `merged_people` and the person kept is
+written instead of the duplicate. Graphs imported before `linkedin:profile_name`
+existed get it from `scripts/backfill_profile_names.py --graph <iri> [--apply]`
+(dry run by default; labels are left alone), then a sync of their datasets.
+
 The People network is the same graph page focused on the search instead of a
 person (`ontologies/modules/SearchOntology.ttl`): the query at the centre, one
 search match per place its words were found, and what matched - an act of

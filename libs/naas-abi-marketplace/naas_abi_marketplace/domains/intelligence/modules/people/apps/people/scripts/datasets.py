@@ -33,7 +33,14 @@ TABLES: dict[str, tuple[tuple[str, ...], tuple[tuple[str, str], ...]]] = {
         ("slug",),
         (
             ("slug", "string"),
+            # The label the person is displayed under: their source's name
+            # (rdfs:label) until a curator edits it (scripts/curation).
             ("full_name", "string"),
+            # The name a LinkedIn export gave them (linkedin:profile_name),
+            # kept apart from full_name and searchable like it.
+            ("profile_name", "string"),
+            # The person's IRI in the graphs: what a merge records.
+            ("iri", "string"),
             ("headline", "string"),
             ("about", "string"),
             ("quote", "string"),
@@ -206,7 +213,9 @@ class DatasetsMissingError(RuntimeError):
         }
 
 
-OPTIONAL_COLUMNS = frozenset({"organization_logo", "client_logo"})
+OPTIONAL_COLUMNS = frozenset(
+    {"organization_logo", "client_logo", "profile_name", "iri"}
+)
 
 
 def dataset_spec(logical_name: str, *, table: str, namespace: str) -> DatasetSpec:

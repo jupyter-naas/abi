@@ -61,7 +61,7 @@ CONTACT_COLUMNS = ("email", "phone", "linkedin_url")
 DERIVED_COLUMNS = {("people", "search_text")}
 # Keys, not statements: a LinkedIn vanity name can carry a long number
 # (li_jane_doe_123456789), which is not a phone number anyone published.
-IDENTIFIER_COLUMNS = frozenset({"slug", "peer_slug"})
+IDENTIFIER_COLUMNS = frozenset({"slug", "peer_slug", "iri"})
 CONTACT_SHAPES = {
     "email": re.compile(r"^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$"),
     "phone": re.compile(r"^\+?[\d][\d\s().-]{5,}$"),
@@ -408,7 +408,8 @@ def build_rows(graph: Graph, config: dict[str, Any]) -> dict[str, list[dict[str,
             )
 
         searchable = {
-            "full_name": [row.get("personLabel") or ""],
+            # The name the source gave is searchable beside the label.
+            "full_name": [row.get("personLabel") or "", row.get("profileName") or ""],
             "headline": [row.get("headline") or ""],
             "about": [row.get("about") or ""],
             "office": [row.get("officeLabel") or "", row.get("cityName") or ""],
@@ -452,6 +453,8 @@ def build_rows(graph: Graph, config: dict[str, Any]) -> dict[str, list[dict[str,
             {
                 "slug": slug,
                 "full_name": row.get("personLabel"),
+                "profile_name": row.get("profileName"),
+                "iri": row.get("person"),
                 "headline": row.get("headline"),
                 "about": row.get("about"),
                 "quote": row.get("quote"),

@@ -28,6 +28,9 @@ from typing import Any
 
 from naas_abi_core import logger
 from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts import (
+    curation as cur,
+)
+from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts import (
     graph_datasets,
 )
 from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts import (
@@ -236,6 +239,36 @@ def _build_snapshot_sync(
 
 
 async def workspace_readable_iris(user_id: str, workspace_id: str) -> frozenset[str]:
+    return (await workspace_access_scope(user_id, workspace_id)).readable
+
+
+async def may_curate(
+    config: dict[str, Any], *, workspace_id: str | None, user_id: str | None
+) -> bool:
+    """Whether *user_id* may edit labels and merge people in this directory.
+
+    They may when they may write one of the workspace's people graphs. A
+    graph that only supplements them (a user's own LinkedIn connections) does
+    not count: writing one's own network is not curating everyone's directory.
+    Outside a workspace the directory is read-only.
+    """
+    if (
+        config["data"].get("backend") not in WORKSPACE_BACKENDS
+        or not workspace_id
+        or not user_id
+    ):
+        return False
+    scope = await workspace_access_scope(user_id, workspace_id)
+    people = {
+        iri
+        for iri in filter_graph_iris(scope.readable, config)
+        if not is_supplementary_graph(config, iri)
+    }
+    return bool(people & set(scope.writable))
+
+
+async def workspace_access_scope(user_id: str, workspace_id: str) -> Any:
+    """The graphs *user_id* may read and write in *workspace_id* (Nexus)."""
     from fastapi import HTTPException
     from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.primary.graph__primary_adapter__dependencies import (
         workspace_graph_service,
@@ -251,7 +284,7 @@ async def workspace_readable_iris(user_id: str, workspace_id: str) -> frozenset[
     except HTTPException as exc:
         raise PermissionError(str(exc.detail)) from exc
     assert graph.access_scope is not None
-    return graph.access_scope.readable
+    return graph.access_scope
 
 
 async def resolve_sparql_snapshot(
@@ -465,6 +498,26 @@ def _uses_workspace_dataset(
     )
 
 
+async def curate_store(
+    store: PeopleStore, config: dict[str, Any], workspace_id: str | None
+) -> tuple[PeopleStore, cur.Curation, str | None]:
+    """*store* as the workspace's curators left it, with that curation and its graph.
+
+    A directory read outside a workspace has no curation. A curation graph
+    that cannot be read leaves the store uncurated rather than failing the
+    page: duplicates show again until it can be.
+    """
+    if config["data"].get("backend") not in WORKSPACE_BACKENDS or not workspace_id:
+        return store, cur.EMPTY, None
+    graph_iri = cur.curation_graph_iri(config, workspace_id)
+    try:
+        curation = await asyncio.to_thread(cur.load_curation, graph_iri)
+    except Exception as exc:  # noqa: BLE001 - the directory still reads
+        logger.warning(f"people curation: could not read {graph_iri}: {exc}")
+        return store, cur.EMPTY, graph_iri
+    return cur.curated_store(store, config, curation), curation, graph_iri
+
+
 async def resolve_people_store(
     config: dict[str, Any],
     *,
@@ -475,10 +528,12 @@ async def resolve_people_store(
         store, _iris = await resolve_workspace_dataset(
             config, workspace_id=str(workspace_id), user_id=str(user_id)
         )
-        return store
+        return (await curate_store(store, config, workspace_id))[0]
     snapshot = await resolve_sparql_snapshot(
         config, workspace_id=workspace_id, user_id=user_id
     )
+    if snapshot is not None and workspace_id and user_id:
+        return (await curate_store(snapshot.store, config, workspace_id))[0]
     if snapshot is None:
         from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.api.service import (
             dataset_service,
