@@ -382,7 +382,12 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   each report of a waiting session. The host
   follows the sessions its workspaces started or resumed (`_Followed`; `Runs.resume` takes the run's `task_id` for
   that) and calls `RunService.report` (as the engine) for each: it reads the session's state then and acts on it
-  (`session_changed`). Delivery is at least once, in no set order, and a message can be lost, so each handler acts
+  (`session_changed`). A report of a session it does not follow yet is dropped, so the host reads each session once as it
+  starts following it (`_followed`, as a report): the agent may ask before its start returns to the host (a busy
+  loop), and then reports nothing more while it waits. While a run start or resume is in flight, the answer whether
+  the work service takes a request's wait (`takes_session_wait`) waits for it, at most `FOLLOW_SECONDS` (1.5 s,
+  under the agent sessions' own `TAKE_SECONDS`), so that the wait is its coordinator's. A sweep that reads a session
+  for the first time reads the waits again too. Delivery is at least once, in no set order, and a message can be lost, so each handler acts
   on the state it reads then and is idempotent: a report of a state the run has already changes nothing, and a run
   still `starting` is left to its start. `report` reads and changes one session at a time, so that a change is never
   made from a state older than the last one read. `RunService._catch_up` reads the state once after a start or a
@@ -987,7 +992,10 @@ and each document id that holds its key, holds the person: a principal id as `ca
   who may not read it): the `work` account, which reads every session under a project, reads it again, and only when
   it finds none either is the session gone (a store reset, a move to another store). A work agent's session may be
   in a workspace's container (a workspace coordinator's), which that account does not read: it is gone only when the
-  agent's own account finds none either (`AgentSessionAgents._gone`). Otherwise the start fails with
+  agent's own account finds none either (`AgentSessionAgents._gone`). That read is in the resume's own context: it
+  tells a transient "not found" from a lasting one, not a missing right from a missing session. A coordinator whose
+  account lacks the read for longer starts a fresh conversation; that case is accepted, as the rights check halts it
+  (`check_rights`). Otherwise the start fails with
   the reason and the conversation is kept. A switch-off and on never brings back
   a session that is closed or failed.
 - **Requests.** `RequestApprovers` (`approvers.py`), asked per step, gives who may settle a request: its person, and

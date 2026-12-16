@@ -119,6 +119,9 @@ log = logging.getLogger(__name__)
 T = TypeVar("T")
 
 SWEEP_SECONDS = 300.0
+# How long the answer whether the work service takes a request's wait waits for the run starts in flight: a request may
+# open before the start that follows its session returns. Under the agent sessions' own limit (`TAKE_SECONDS`, 2 s).
+FOLLOW_SECONDS = 1.5
 CALL_SECONDS = 120.0  # an operation that takes longer is given up on
 CANCEL_SECONDS = (
     5.0  # at stop, how long cancelled work has to end before the lease goes
@@ -251,6 +254,8 @@ class WorkHost:
         self._next_owner_check = 0.0
         self._owner_scan: asyncio.Task[None] | None = None
         self._side: set[asyncio.Task[None]] = set()  # `_background`'s tasks
+        # The run starts and resumes in flight (`_Followed`): each done once it follows its session, or failed.
+        self._following_soon: set[asyncio.Future[None]] = set()
         self.owner_scans = 0  # how many checks of the owners ran (tests, logs)
         # The organisations' coordinators, waits routing and Masters (`organisation.py`), by organisation; the
         # organisation of each composed workspace; the platform's waits, once the organisations are adopted.
@@ -403,7 +408,13 @@ class WorkHost:
                     self._objects,
                     workspace,
                     organisation,
-                    _Followed(self._sessions, self._following, workspace),
+                    _Followed(
+                        self._sessions,
+                        self._following,
+                        workspace,
+                        self._followed,
+                        self._follows_soon,
+                    ),
                     _HostLabels(self),
                     self._clock,
                     self.recipes,
@@ -672,6 +683,11 @@ class WorkHost:
         if not self.serving:
             return False
         followed = self._following.get(session_id)
+        if followed is None and self._following_soon:
+            # Its request may open before the start that follows it returns (a busy loop): wait for the starts in
+            # flight, under the agent sessions' own limit.
+            await asyncio.wait(set(self._following_soon), timeout=FOLLOW_SECONDS)
+            followed = self._following.get(session_id)
         if followed is None:
             return False
         workspace, task_id = followed
@@ -985,10 +1001,37 @@ class WorkHost:
         for session_id, place in before.items() if complete else ():
             if session_id not in live and self._following.get(session_id) is place:
                 del self._following[session_id]
+        unseen = False
         for session_id, task_id in live.items():
             self._following[session_id] = (workspace, task_id)
             if self._binding is not None and session_id not in self._run_seen:
                 await self._see_run(session_id, task_id)
+                unseen = True
+        if unseen:
+            # A session read here for the first time may hold a wait (a report of it came before it was followed):
+            # the waits read it now, not at the next change.
+            self._waits_poke()
+
+    def _follows_soon(self) -> Callable[[], None]:
+        """A run start or resume in flight: `_takes` waits for it (at most `FOLLOW_SECONDS`). The callable ends it."""
+        soon: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._following_soon.add(soon)
+
+        def done() -> None:
+            self._following_soon.discard(soon)
+            if not soon.done():
+                soon.set_result(None)
+
+        return done
+
+    def _followed(self, session_id: str) -> None:
+        """A session the host starts following now: read once, as a report is (`_reported`). Its agent may have asked
+        before the start recorded it (a busy loop): that report was dropped, and the agent, waiting on its answer,
+        reports nothing more. In the background, as the engine: the start returns first."""
+        if not self.serving:
+            return
+        with as_service_account("engine"):
+            self._background(self._reported(session_id))
 
     async def settled(self) -> None:
         """Waits for the work the domains and the host started in the background (tests, `stop`): the check of the
@@ -1358,26 +1401,46 @@ class _Followed:
     """The agent sessions of one workspace's stage engine: the host follows each session it starts or resumes."""
 
     def __init__(
-        self, sessions: Runs, following: dict[str, tuple[str, int]], workspace: str
+        self,
+        sessions: Runs,
+        following: dict[str, tuple[str, int]],
+        workspace: str,
+        followed: Callable[[str], None] = lambda session_id: None,
+        soon: Callable[[], Callable[[], None]] = lambda: lambda: None,
     ) -> None:
+        """`followed(session_id)`: told each time a session is recorded as followed, so that the host reads it once
+        (a report that came before is not lost). `soon()`: a start or a resume of a run begins; the callable it
+        gives ends it, once its session is followed or it failed."""
         self._sessions = sessions
         self._following = following
         self._workspace = workspace
+        self._followed = followed
+        self._soon = soon
 
     async def start(self, spec: SessionStart) -> SessionStarted:
-        started = await self._sessions.start(spec)
-        if spec.task_id is not None:
-            self._following[started.session_id] = (self._workspace, spec.task_id)
-        return started
+        done = self._soon() if spec.task_id is not None else (lambda: None)
+        try:
+            started = await self._sessions.start(spec)
+            if spec.task_id is not None:
+                self._following[started.session_id] = (self._workspace, spec.task_id)
+                self._followed(started.session_id)
+            return started
+        finally:
+            done()
 
     async def resume(
         self, session_id: str, prompt: str, task_id: int | None = None
     ) -> SessionStarted:
-        resumed = await self._sessions.resume(session_id, prompt, task_id=task_id)
-        if task_id is not None:
-            # A sweep forgets a session once its run ended: the resumed run is followed again.
-            self._following[resumed.session_id] = (self._workspace, task_id)
-        return resumed
+        done = self._soon() if task_id is not None else (lambda: None)
+        try:
+            resumed = await self._sessions.resume(session_id, prompt, task_id=task_id)
+            if task_id is not None:
+                # A sweep forgets a session once its run ended: the resumed run is followed again.
+                self._following[resumed.session_id] = (self._workspace, task_id)
+                self._followed(resumed.session_id)
+            return resumed
+        finally:
+            done()
 
     async def prompt(self, session_id: str, text: str) -> None:
         await self._sessions.prompt(session_id, text)
