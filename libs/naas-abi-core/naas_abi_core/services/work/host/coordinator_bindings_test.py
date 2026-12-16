@@ -47,6 +47,38 @@ def test_each_step_needs_its_right(step, action):
     assert step_action(step) == action
 
 
+def test_each_write_route_a_master_calls_needs_its_own_right():
+    """Each write of `api_routes.ROUTES`, by its method and path, needs the work action of the web app's route that does
+    the same (a landing, `work:LandTask`), never only the right to change a task: a new route without its action
+    fails here."""
+    from naas_abi_core.services.work.api_routes import ROUTES
+
+    expected = {
+        ("POST", "/api/work/projects/{project_id}/tasks"): "work:CreateTask",
+        ("PATCH", "/api/work/tasks/{task_id}"): "work:UpdateTask",
+        ("POST", "/api/work/tasks/{task_id}/notes"): "work:AddNote",
+        ("POST", "/api/work/tasks/{task_id}/move"): "work:MoveTask",
+        ("POST", "/api/work/tasks/{task_id}/approve"): "work:ApproveStage",
+        ("POST", "/api/work/tasks/{task_id}/land"): "work:LandTask",
+        ("POST", "/api/work/tasks/{task_id}/archive"): "work:ArchiveTask",
+        ("POST", "/api/work/tasks/{task_id}/unarchive"): "work:ArchiveTask",
+        ("POST", "/api/work/tasks/{task_id}/links"): "work:LinkTasks",
+        ("DELETE", "/api/work/tasks/{task_id}/links/{other_id}"): "work:LinkTasks",
+        ("POST", "/api/work/tasks/{task_id}/runs"): "work:StartRun",
+        ("POST", "/api/work/tasks/{task_id}/runs/{run_id}/stop"): "work:StopRun",
+    }
+    ids = {"{task_id}": "44", "{project_id}": "4", "{run_id}": "r1", "{other_id}": "45"}
+    writes = {}
+    for route in ROUTES:
+        if route.method == "GET":
+            continue
+        path = route.path
+        for name, value in ids.items():
+            path = path.replace(name, value)
+        writes[(route.method, route.path)] = step_action(f"api:{route.method} {path}")
+    assert writes == expected
+
+
 def offer() -> InMemoryOfferedModels:
     models = InMemoryOfferedModels()
     models.offer = {"ws-2": {"claude": (OfferedModel("claude", "opus"),)}}
