@@ -121,6 +121,19 @@
 
 <!-- version list -->
 
+## v8.1.2 (2026-12-16)
+
+### Bug Fixes
+
+- **nexus**: The agent's invite tools count the invite limits on their own engine
+  ([`17401b1`](https://github.com/jupyter-naas/abi/commit/17401b1a9d8752f0dbcd0c10ab397c72cf62acf9))
+
+### Chores
+
+- **deps**: Bump the python-minor-and-patch group across 2 directories with 28 updates
+  ([`37dd3b4`](https://github.com/jupyter-naas/abi/commit/37dd3b44a62289ebb824822f05b7789126f60f84))
+
+
 ## v8.1.1 (2026-12-16)
 
 ### Bug Fixes
