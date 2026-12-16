@@ -2302,15 +2302,35 @@ class GraphService:
         store = self._get_catalog_store()
         snapshots = await self._graph_snapshots(graphs_for_catalog)
         ready = [snap for snap in snapshots.values() if snap is not None]
-        result = await asyncio.to_thread(
-            lambda: catalog(
+        class_counts = snapshot_class_counts(ready)
+        # The classes' labels and hierarchy cost two store reads (a property path over
+        # the schema): kept per graphs and counts, in the scope's generation, so a
+        # write to a graph read here moves the key and the next call reads again.
+        digest = hashlib.sha1(
+            repr((sorted(graphs_for_catalog), sorted(class_counts.items()))).encode()
+        ).hexdigest()
+        key = f"{_scope_cache_prefix(self._get_triple_store())}explorer_catalog_v1_{digest}"
+
+        def read() -> dict[str, Any]:
+            # Only the classes are kept: the graphs (labels, can_write) are the caller's.
+            hit, kept = _cache_lookup(key, _GRAPH_DERIVED_TTL)
+            classes = kept if hit and isinstance(kept, list) else None
+            found = catalog(
                 store,
                 packs,
                 graphs_for_catalog,
                 str(SCHEMA_GRAPH_URI),
-                class_counts=snapshot_class_counts(ready),
+                class_counts=class_counts,
+                classes=classes,
             )
-        )
+            if classes is None and graphs_for_catalog:
+                try:
+                    _cache.set_json(key, found["classes"])
+                except Exception:  # a cache that cannot write only costs the next read
+                    pass
+            return found
+
+        result = dict(await asyncio.to_thread(read))
         result["pending"] = sorted(uri for uri, snap in snapshots.items() if snap is None)
         if not graph_uris:
             result["selected_graphs"] = []
@@ -2337,12 +2357,16 @@ class GraphService:
         selected = resolve_graphs(packs, graph_uris)
         store = self._get_catalog_store()
         snapshots = await self._graph_snapshots(selected)
-        result = overview(
-            store,
-            packs,
-            selected,
-            str(SCHEMA_GRAPH_URI),
-            snapshot=lambda _, uri: snapshots[uri],
+        # Consolidating every graph's snapshot is CPU work: off the event loop, so
+        # other requests are not held behind it.
+        result = await asyncio.to_thread(
+            lambda: overview(
+                store,
+                packs,
+                selected,
+                str(SCHEMA_GRAPH_URI),
+                snapshot=lambda _, uri: snapshots[uri],
+            )
         )
         result["permissions"] = {
             "can_create_graph": bool(self.access_scope and self.access_scope.can_create)

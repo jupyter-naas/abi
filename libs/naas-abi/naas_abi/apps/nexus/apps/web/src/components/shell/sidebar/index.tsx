@@ -11,7 +11,6 @@ import { cn } from '@/lib/utils';
 import { useFeature } from '@/hooks/use-feature';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { useFilesStore } from '@/stores/files';
-import { useOntologyStore } from '@/stores/ontology';
 import {
   DEFAULT_NAV_ORDER,
   dragThresholdPx,
@@ -135,7 +134,6 @@ export function Sidebar() {
   const setDockWidth = useWorkspaceStore((s) => s.setDockWidth);
 
   const fetchFiles = useFilesStore((s) => s.fetchFiles);
-  const fetchOntology = useOntologyStore((s) => s.fetchItems);
 
   const canMaps = useFeature('maps');
   const canChat = useFeature('chat');
@@ -219,8 +217,8 @@ export function Sidebar() {
 
   useEffect(() => {
     if (urlSection?.id === 'files' && canFiles) { fetchFiles(); }
-    if (urlSection?.id === 'ontology' && canOntology) { fetchOntology(); }
-  }, [urlSection?.id, currentWorkspaceId, canFiles, canOntology, fetchFiles, fetchOntology]);
+    // Ontology reads its own lists (the dictionary, the ontology files): nothing to fetch here.
+  }, [urlSection?.id, currentWorkspaceId, canFiles, fetchFiles]);
 
   useEffect(() => {
     setPendingSection(null);

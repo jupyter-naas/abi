@@ -290,3 +290,32 @@ async def test_a_broken_read_model_never_fails_a_write_and_the_rebuild_repairs_i
     await healthy.rebuild()
     assert (await healthy.catalog.get_graph(created.uri)).label == "Sales"  # type: ignore[union-attr]
     assert (await healthy.stats_store.read([created.uri]))[created.uri].instances == 1
+
+
+@pytest.mark.asyncio
+async def test_the_catalog_reads_its_classes_labels_once_until_a_graph_changes(wired):
+    from naas_abi.apps.nexus.apps.api.app.services.graph import explorer
+
+    created = await wired.create("member", "ws-1", "Sales")
+    await wired.person("member", "ws-1", created.uri, "Alice Martin")
+    await wired.settle()
+    service = await wired.service("member", "ws-1")
+    enrich = explorer._enrich_catalog_classes
+
+    async def listed() -> dict:
+        with wired.world.acting("member"):
+            return await service.explorer_catalog("ws-1", [created.uri])
+
+    with patch.object(explorer, "_enrich_catalog_classes", side_effect=enrich) as reads:
+        first = await listed()
+        second = await listed()
+        assert reads.call_count == 1  # the second answer is the kept one
+        assert second["classes"] == first["classes"]
+        assert {c["uri"] for c in first["classes"]} >= {PERSON}
+        # The graphs stay the caller's, read on every call.
+        assert [g["uri"] for g in second["graphs"]] == [g["uri"] for g in first["graphs"]]
+
+        await wired.person("member", "ws-1", created.uri, "Bob Durand")
+        await wired.settle()
+        await listed()
+        assert reads.call_count == 2  # a write to the graph reads its classes again

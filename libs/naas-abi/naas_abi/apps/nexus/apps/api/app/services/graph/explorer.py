@@ -216,11 +216,13 @@ def catalog(
     schema_uri: str,
     *,
     class_counts: dict[str, int] | None = None,
+    classes: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Sidebar metadata only; opening an instance view must not require dashboard totals.
 
     ``class_counts`` (class URI -> instances) lets the caller supply counts from
     per-graph snapshots instead of scanning every selected graph again here.
+    ``classes`` (a previous answer's, kept by the caller) skips the store entirely.
     """
     graph_catalog = {
         g.uri: {
@@ -239,19 +241,25 @@ def catalog(
             "selected_graphs": [],
             "classes": [],
         }
+    if classes is not None:
+        return {
+            "graphs": list(graph_catalog.values()),
+            "selected_graphs": graphs,
+            "classes": classes,
+        }
     if class_counts is None:
-        classes = _catalog_class_counts(store, graphs)
+        found = _catalog_class_counts(store, graphs)
     else:
-        classes = {
+        found = {
             uri: {"uri": uri, "label": local_name(uri), "count": count, "parents": []}
             for uri, count in class_counts.items()
         }
-    if classes:
-        _enrich_catalog_classes(store, classes, graphs, schema_uri)
+    if found:
+        _enrich_catalog_classes(store, found, graphs, schema_uri)
     return {
         "graphs": list(graph_catalog.values()),
         "selected_graphs": graphs,
-        "classes": sorted(classes.values(), key=lambda c: (c["label"].lower(), c["uri"])),
+        "classes": sorted(found.values(), key=lambda c: (c["label"].lower(), c["uri"])),
     }
 
 
