@@ -262,6 +262,9 @@ class WorkHost:
         self._expiry: asyncio.TimerHandle | None = None
         # The agent sessions of runs it follows: (workspace, task) by session id.
         self._following: dict[str, tuple[str, int]] = {}
+        # The sessions a start or a resume followed since the last read of their workspace's runs: the start writes the
+        # run's session after it returns, so a read meanwhile does not name it yet (`_follow_up` keeps them once).
+        self._fresh: set[str] = set()
         self._ticking: asyncio.Lock | None = None  # one tick at a time
         self._looped_tick: asyncio.Task[None] | None = None
         self._next_tick = 0.0
@@ -1068,7 +1071,10 @@ class WorkHost:
     async def _follow_up(self, workspace: str, work: WorkspaceWork) -> None:
         """Follows the workspace's live sessions, each one's state read again (`WorkspaceWork.follow_up`). It forgets
         only what it followed before the read, and only after a complete read: a session started or resumed during the
-        read stays followed, and so do those of a project that could not be read.
+        read stays followed, and so do those of a project that could not be read. A session started or resumed since the
+        last read (`_fresh`) that no run of its task names yet stays followed too, once: its start writes the run's
+        session after it returns, so a read meanwhile does not find it. One that a run names, and no longer as live (it
+        ended), is forgotten as before.
 
         It reads each live session again for the waits too (`_see_run`), also one it read before: a lost report (for
         example the one after the person answers a request) leaves the waits on the old state until the sweep. The
@@ -1083,9 +1089,16 @@ class WorkHost:
         changed = False
         for session_id, place in before.items() if complete else ():
             if session_id not in live and self._following.get(session_id) is place:
+                if session_id in self._fresh:
+                    self._fresh.discard(session_id)
+                    if not await _named(work, session_id, place[1]):
+                        continue  # its start has not written its run yet: kept, once
+                    if self._following.get(session_id) is not place:
+                        continue  # started again during the read
                 del self._following[session_id]
                 changed = True
         for session_id, task_id in live.items():
+            self._fresh.discard(session_id)
             self._following[session_id] = (workspace, task_id)
             if self._binding is not None:
                 seen = self._run_seen.get(session_id)
@@ -1115,6 +1128,7 @@ class WorkHost:
         """A session the host starts following now: read once, as a report is (`_reported`). Its agent may have asked
         before the start recorded it (a busy loop): that report was dropped, and the agent, waiting on its answer,
         reports nothing more. In the background, as the engine: the start returns first."""
+        self._fresh.add(session_id)
         if not self.serving:
             return
         with as_service_account("engine"):
@@ -1228,6 +1242,7 @@ class WorkHost:
         self._ready = False
         self._workspaces = {}
         self._following = {}
+        self._fresh = set()
         # The organisations' loops, wakes and starts are cancelled below with every other task: their agent sessions
         # keep running, for the next holder of the lease to adopt.
         self._organisations = {}
@@ -1274,6 +1289,7 @@ class WorkHost:
         workspace whose adoption fails is adopted again at its first call."""
         self._workspaces = {}
         self._following = {}
+        self._fresh = set()
         self._organisations = {}
         self._organisation_of_workspace = {}
         self._waits = None
@@ -1491,6 +1507,13 @@ class _HostScope:
             return None
         work = await self._in_organisation(found[0])
         return None if work is None else (work, found[1])
+
+
+async def _named(work: WorkspaceWork, session_id: str, task_id: int) -> bool:
+    """Whether a run of the task names the session: once its start wrote the run."""
+    return any(
+        run.session_id == session_id for run in await work.runs.sessions(task_id)
+    )
 
 
 class _Followed:

@@ -15,6 +15,7 @@ import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -60,7 +61,7 @@ from naas_abi_core.services.iam.IAMService import IAMService
 from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness, statement
 from naas_abi_core.services.work.board.domain.models import AgentLink
 from naas_abi_core.services.work.host.history import InMemoryHistory
-from naas_abi_core.services.work.host.host import WorkHost
+from naas_abi_core.services.work.host.host import WorkHost, _Followed
 from naas_abi_core.services.work.iam_catalog import CATALOG
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
     _STATES,
@@ -71,6 +72,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs impo
 )
 from naas_abi_core.services.work.runs.domain.models import (
     SessionFailed,
+    SessionStarted,
     SessionUnavailable,
     StopDue,
     StopKind,
@@ -640,6 +642,50 @@ def test_a_session_followed_during_a_sweep_stays_followed(world: World, project)
     follow(complete=True)
     assert "started-meanwhile" in host._following
     assert "ended-before" not in host._following
+
+
+def test_a_session_started_just_before_a_sweep_stays_followed_until_its_run_names_it(
+    world: World, project
+):
+    """A run's start follows its session as the start returns, and writes the run's session after: a sweep that reads
+    the runs in between does not find it. It stays followed (its wait still reaches its coordinator); the next sweep
+    forgets it if its run still does not name it."""
+    host = world.work.host
+
+    class Unnamed:
+        """A complete read of the runs that names no session yet: no run of the task names it either."""
+
+        class runs:
+            @staticmethod
+            async def sessions(task_id: int) -> list[Any]:
+                return []
+
+        async def follow_up(self) -> tuple[dict[str, int], bool]:
+            return {}, True
+
+    class Sessions:
+        async def start(self, spec: Any) -> SessionStarted:
+            return SessionStarted("just-started")
+
+    async def start() -> None:  # the stage engine's start of a run, through the host
+        followed = _Followed(
+            cast(Any, Sessions()),
+            host._following,
+            WS,
+            host._followed,
+            host._follows_soon,
+        )
+        await followed.start(cast(Any, SimpleNamespace(task_id=7)))
+
+    def follow() -> None:
+        host.run(lambda: host._follow_up(WS, cast(Any, Unnamed())))
+
+    with as_service_account("engine"):
+        host.run(start)
+        follow()
+        assert "just-started" in host._following
+        follow()
+        assert "just-started" not in host._following
 
 
 def test_an_automatic_stop_where_no_agent_runs_keeps_the_run_and_says_why(

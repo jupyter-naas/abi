@@ -405,7 +405,9 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   adoption and each sweep, reads every live run's session again: a run that fails to read is logged and the others
   go on, and a project that fails is logged too. The host then forgets the sessions it followed before that read
   whose runs ended, and only after a read of every project: a session started or resumed during the read stays
-  followed.
+  followed, and so does one started or resumed since the last read (`WorkHost._fresh`) that no run of its task
+  names yet, once: a start writes the run's session after it returns, so a read in between does not find it.
+  Forgotten, it would lose its waits (its request's wait, taken for its coordinator, would reach no one).
 - **The events of a run** are its session's while the run had it: `Work.run_events(task_id, run_id, after_seq)`
   checks `work:GetTask` as the caller and reads them as the `work` account (`WorkHost.session_events`,
   `AgentSessionRuns.events`), from the run's last start or resume (`Run.asked_at`, on the wire `TaskRun.asked_at`)
