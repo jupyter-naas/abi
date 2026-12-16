@@ -1360,10 +1360,10 @@ class SessionGone(SessionFailed):
 
 
 # The codes of a failed start that a retry cannot clear: only a change does (the person adds or fixes a login, a profile
-# change, the offer of logins). The agent session service names them in the session's `error` event.
-LASTING_FAILURES = frozenset(
-    {"no_credential", "login_not_offered", "login_not_in_person", "login_not_usable"}
-)
+# change, the offer of logins). The agent session service names them in the session's `error` event. Not
+# `login_not_in_person`: it says who made the call (a recovery not made in person), not what the person has, and the
+# next start may be made for them: it waits as any other failure, longer each time.
+LASTING_FAILURES = frozenset({"no_credential", "login_not_offered", "login_not_usable"})
 
 
 @dataclass(frozen=True)

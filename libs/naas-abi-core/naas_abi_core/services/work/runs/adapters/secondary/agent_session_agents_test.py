@@ -12,7 +12,11 @@ import pytest
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_agents import (
     AgentSessionAgents,
 )
-from naas_abi_core.services.work.runs.domain.models import Phase, SessionStart
+from naas_abi_core.services.work.runs.domain.models import (
+    Phase,
+    SessionFailure,
+    SessionStart,
+)
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 
 
@@ -212,6 +216,22 @@ def _event(seq: int, kind: Any, **data: Any) -> Any:
     from naas_abi_core.services.agent_session.AgentSessionPorts import SessionEvent
 
     return SessionEvent("s1", seq, datetime.now(UTC), kind, data)
+
+
+@pytest.mark.parametrize(
+    ("code", "lasting"),
+    [
+        ("no_credential", True),
+        ("login_not_offered", True),
+        ("login_not_usable", True),
+        # It says who made the call (a recovery not in person), not what the person has: the next start may work.
+        ("login_not_in_person", False),
+        ("sandbox_failed", False),
+        (None, False),
+    ],
+)
+def test_only_a_refusal_no_retry_clears_is_lasting(code, lasting):
+    assert SessionFailure("It couldn't start", code).lasting is lasting
 
 
 def test_why_a_work_agent_s_session_failed_is_its_last_error():
