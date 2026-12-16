@@ -104,8 +104,9 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     expect(mounted.host.querySelector('h2')?.textContent).toBe('Sales');
     // A graph's page shows the graph, not the store's snapshots.
     expect(mounted.host.querySelector('.kg-snapshots')).toBeNull();
-    expect(mounted.host.textContent).toContain('Label coverage');
-    expect(mounted.host.querySelectorAll('[role="tab"]')).toHaveLength(0);
+    // Opened as an ontology is: Overview first, with the graph's four figures.
+    expect([...mounted.host.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual(['Overview', 'Network', 'Individuals', 'Details']);
+    expect(mounted.host.querySelector('[aria-label="Graph KPIs"]')?.textContent).toContain('Relationships');
     expect(reads.some((r) => r.endpoint === 'admin/explorer/instances' && (r.body.graph_uris as string[])[0] === SALES)).toBe(true);
     // The platform reads only: the table, no inspector to open.
     expect(mounted.host.querySelector('[data-instances-table] [data-sort="label"]')).not.toBeNull();
@@ -114,11 +115,10 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     expect(mounted.host.querySelector('[data-action="export"]')).not.toBeNull();
   });
 
-  it('puts Export in the header\'s top-right corner and the search right above the table', async () => {
+  it('puts Export in the graph\'s heading and the search right above the table', async () => {
     nav.query = `graph=${encodeURIComponent(SALES)}&view=instances`;
     mounted = await mount(PlatformKnowledgeGraph, {});
-    const page = mounted.host.querySelector('.knowledge-graph-detail');
-    const header = page?.firstElementChild;
+    const header = mounted.host.querySelector('.graph-tabs-page .ontology-page-heading');
     expect(header?.querySelector('h2')?.textContent).toBe('Sales');
     expect(header?.querySelectorAll('[data-action="export"]')).toHaveLength(1);
     expect(mounted.host.querySelectorAll('[data-action="export"]')).toHaveLength(1);
@@ -143,15 +143,19 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     expect(mounted.host.querySelector('.knowledge-graph-detail')?.firstElementChild?.querySelector('[data-action="export"]')).not.toBeNull();
   });
 
-  it('lands old Network and Details links on the instances', async () => {
-    for (const view of ['network', 'details']) {
-      nav.query = `graph=${encodeURIComponent(SALES)}&view=${view}`;
-      mounted = await mount(PlatformKnowledgeGraph, {});
-      expect(mounted.host.querySelector('h2')?.textContent).toBe('Sales');
-      expect(mounted.host.querySelector('[data-instances-table]')).not.toBeNull();
-      expect(reads.some((r) => r.endpoint.endsWith('network'))).toBe(false);
-      await mounted.unmount();
-      mounted = null;
-    }
+  it('opens Network and Details as the graph\'s tabs', async () => {
+    nav.query = `graph=${encodeURIComponent(SALES)}&view=network`;
+    mounted = await mount(PlatformKnowledgeGraph, {});
+    expect(mounted.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Network');
+    expect(reads.some((r) => r.endpoint === 'admin/explorer/network' && (r.body.graph_uris as string[])[0] === SALES)).toBe(true);
+    expect(mounted.host.querySelector('[data-instances-table]')).toBeNull();
+    await mounted.unmount();
+
+    reads.length = 0;
+    nav.query = `graph=${encodeURIComponent(SALES)}&view=details`;
+    mounted = await mount(PlatformKnowledgeGraph, {});
+    expect(mounted.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Details');
+    expect(mounted.host.textContent).toContain('Label coverage');
+    expect(reads.some((r) => r.endpoint.endsWith('network'))).toBe(false);
   });
 });
