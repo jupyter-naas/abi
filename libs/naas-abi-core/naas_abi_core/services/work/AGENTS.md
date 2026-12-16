@@ -679,8 +679,11 @@ link only put it off.
 
 **Decision: the secret keys of a scan.** The scan's keys are the names of the secrets the agent sessions of the
 branch's runs got (`RunSecretKeys`): each launch of a session's agent records the names it gave on the session
-(`Session.keys_given`): on its person's own login, not the organisation's key that the login replaces. Where the
-session records none (stored before, or not read), each run's names from its start stand (`Run.secret_keys`, from the
+(`Session.keys_given`): on its person's own login, not the organisation's key that the login replaces. A new session
+starts with none; one stored before the names were recorded starts, at its first launch since, from every filled slot
+of its profile, as an earlier launch may have given any of them. Where the session records none (stored before and
+not launched since, on an enrolled machine, read over NATS, whose message does not carry the names, or not read), each
+run's names from its start stand (`Run.secret_keys`, from the
 session's copy of its profile, or the profile as its starter reads it). The runs of a branch: each task with a run on it, and the tasks
 cut from those (a subtask lands onto its family branch). So a profile deleted later, or a personal profile of another
 member, stops no landing: the lander reads no profile. A run with no keys recorded (started before they were, or a
@@ -1235,15 +1238,22 @@ and each document id that holds its key, holds the person: a principal id as `ca
   last `error` event, read as the caller; `SeenAgent.error`, `lasting`), and the coordinator, a thread's agent or a
   coordinator's Master forgets it (its next start is fresh) and shows that reason. A refusal that a retry cannot clear
   (`LASTING_FAILURES`: `no_credential`, logins not offered or not usable: no login of its person, a program that takes
-  none, a missing right) stops every start by itself: only a change starts it again (the person adds a login or one
-  gets room again, `LoginService.on_logins_changed`; its settings or the profile change; the person presses Start,
-  wakes it or writes to it). Any other failure waits before the next start by itself: 30 s, doubled each time, at
-  most 30 min (`RETRY_FIRST`, `RETRY_LIMIT`); a start that goes through sets the count back. A person's own Master
-  that failed to start says why, and Start starts a fresh one.
+  none) stops every start by itself: a change starts it again at once (the person adds a login or one gets room again
+  in this process, `LoginService.on_logins_changed`; the settings change), and so does the person's own act, in person:
+  their message, thread message or Wake (an agent's session key or a personal API key acting for them is not their
+  act), their approval of a coordinator's request for a Master. A change this process is not told of (logins offered
+  in the workspace, the profile, logins in another process) is checked every 30 minutes (`LASTING_RECHECK`): one start
+  by itself, with reasons waiting, or the coordinator's next request for a Master. A message of another agent (the
+  person's Master, a coordinator above, a notice) only queues. `login_not_in_person` is not lasting: it says who made
+  the call, not what the person has. Any other failure waits before the next start by itself: 30 s, doubled each time,
+  at most 30 min (`RETRY_FIRST`, `RETRY_LIMIT`). The count goes back to 0 only once an agent really started (ready, at
+  work, waiting or idle: `SeenAgent.up`), never for a session still starting, which a real launcher reports first. A
+  person's own Master that failed to start says why, and Start starts a fresh one.
 - **Tools from the start of a resume.** The agent of a resumed session may list its MCP tools before the service's
   answer to the resume reaches the work service: the session a start resumes is the coordinator's or the Master's
-  (`live_sessions`, `sessions`) from the start of the resume, so its tool list is never empty. A resume that fails
-  gives it up.
+  (`live_sessions`, `sessions`) from the start of the resume, so its tool list is never empty. It is marked under the
+  chat's lock as the start is decided; a resume that fails gives it up, and so does a stop (a switch-off, a halt, a
+  thread's end), and a halted coordinator's is never listed: its agent then gets no work tools.
 - **Requests.** `RequestApprovers` (`approvers.py`), asked per step, gives who may settle a request: its person, and
   the project's holders of `work:ApproveRequest` too when a step needs a right the person doesn't hold (then only they
   approve it); the organisation's holders when the project has none. A request that nobody could approve is refused
