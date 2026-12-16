@@ -4,9 +4,11 @@ workflows and pipelines it offers, and the files it gives, in › Files): both e
 the workspace's allow-list, "<W> access".
 
 Reading is reading the workspace's configuration (``GetWorkspaceConfiguration``, as
-``/configuration``). Saving is IAM's own write made as the caller (``UpdatePolicy``
-on "<W> access"), audited first and decided by IAM: the route declares it for the
-matrix; the check is IAM's, inside the call.
+``/configuration``). A save first asks the read guard of its page, as its GET does (a
+caller who may not read the target gets 403 or 404, and no state of it). Then IAM decides
+the write as the caller (``UpdatePolicy`` on "<W> access"), audited first: the route
+declares it for the matrix, the service checks it before it reads anything, and IAM checks
+it again inside the call (#1342).
 """
 
 from __future__ import annotations
@@ -47,6 +49,15 @@ T = TypeVar("T")
 # The IAM write a save makes as the caller.
 WRITES = ("iam:UpdatePolicy",)
 
+# Reading a workspace's pages: its configuration.
+READ_WORKSPACE = guard(
+    "GetWorkspaceConfiguration",
+    denied="Only admins can view the workspace configuration",
+)
+# A save: the read of its page first (no state to a caller who may not read it), then the
+# write IAM decides as the caller.
+WORKSPACE_WRITES = [READ_WORKSPACE, *(declares(action) for action in WRITES)]
+
 
 async def _call(call: Awaitable[T]) -> T:
     try:
@@ -85,12 +96,7 @@ class SaveBody(BaseModel):
 
 @router.get(
     "/{workspace_id}/feature-access",
-    dependencies=[
-        guard(
-            "GetWorkspaceConfiguration",
-            denied="Only admins can view the workspace configuration",
-        )
-    ],
+    dependencies=[READ_WORKSPACE],
 )
 async def read_feature_access(
     workspace_id: str,
@@ -106,7 +112,7 @@ async def read_feature_access(
 
 @router.put(
     "/{workspace_id}/feature-access",
-    dependencies=[declares(action) for action in WRITES],
+    dependencies=WORKSPACE_WRITES,
 )
 async def save_feature_access(
     workspace_id: str,
@@ -142,12 +148,7 @@ class OfferBody(BaseModel):
 
 @router.get(
     "/{workspace_id}/offer",
-    dependencies=[
-        guard(
-            "GetWorkspaceConfiguration",
-            denied="Only admins can view the workspace configuration",
-        )
-    ],
+    dependencies=[READ_WORKSPACE],
 )
 async def read_workspace_offer(
     workspace_id: str,
@@ -172,12 +173,7 @@ class LevelsBody(BaseModel):
 
 @router.get(
     "/{workspace_id}/access-levels",
-    dependencies=[
-        guard(
-            "GetWorkspaceConfiguration",
-            denied="Only admins can view the workspace configuration",
-        )
-    ],
+    dependencies=[READ_WORKSPACE],
 )
 async def read_access_levels(
     workspace_id: str,
@@ -194,7 +190,7 @@ async def read_access_levels(
 
 @router.put(
     "/{workspace_id}/access-levels",
-    dependencies=[declares(action) for action in WRITES],
+    dependencies=WORKSPACE_WRITES,
 )
 async def save_access_levels(
     workspace_id: str,
@@ -217,7 +213,7 @@ class SearchSourcesBody(BaseModel):
 
 @router.put(
     "/{workspace_id}/offer/search-sources",
-    dependencies=[declares(action) for action in WRITES],
+    dependencies=WORKSPACE_WRITES,
 )
 async def save_workspace_search_sources(
     workspace_id: str,
@@ -241,7 +237,7 @@ class ModelsBody(BaseModel):
 
 @router.put(
     "/{workspace_id}/offer/models",
-    dependencies=[declares(action) for action in WRITES],
+    dependencies=WORKSPACE_WRITES,
 )
 async def save_workspace_models(
     workspace_id: str,
@@ -267,7 +263,7 @@ class FilesBody(BaseModel):
 
 @router.put(
     "/{workspace_id}/offer/files",
-    dependencies=[declares(action) for action in WRITES],
+    dependencies=WORKSPACE_WRITES,
 )
 async def save_workspace_files(
     workspace_id: str,
@@ -291,7 +287,7 @@ class OntologiesBody(BaseModel):
 
 @router.put(
     "/{workspace_id}/offer/ontologies",
-    dependencies=[declares(action) for action in WRITES],
+    dependencies=WORKSPACE_WRITES,
 )
 async def save_workspace_ontologies(
     workspace_id: str,
@@ -312,12 +308,7 @@ class DatasetsBody(BaseModel):
 
 @router.get(
     "/{workspace_id}/offer/datasets",
-    dependencies=[
-        guard(
-            "GetWorkspaceConfiguration",
-            denied="Only admins can view the workspace configuration",
-        )
-    ],
+    dependencies=[READ_WORKSPACE],
 )
 async def read_workspace_datasets(
     workspace_id: str,
@@ -333,7 +324,7 @@ async def read_workspace_datasets(
 
 @router.put(
     "/{workspace_id}/offer/datasets",
-    dependencies=[declares(action) for action in WRITES],
+    dependencies=WORKSPACE_WRITES,
 )
 async def save_workspace_datasets(
     workspace_id: str,
@@ -356,12 +347,7 @@ class VectorsBody(BaseModel):
 
 @router.get(
     "/{workspace_id}/offer/vectors",
-    dependencies=[
-        guard(
-            "GetWorkspaceConfiguration",
-            denied="Only admins can view the workspace configuration",
-        )
-    ],
+    dependencies=[READ_WORKSPACE],
 )
 async def read_workspace_vectors(
     workspace_id: str,
@@ -377,7 +363,7 @@ async def read_workspace_vectors(
 
 @router.put(
     "/{workspace_id}/offer/vectors",
-    dependencies=[declares(action) for action in WRITES],
+    dependencies=WORKSPACE_WRITES,
 )
 async def save_workspace_vectors(
     workspace_id: str,
@@ -395,7 +381,7 @@ async def save_workspace_vectors(
 
 @router.put(
     "/{workspace_id}/offer",
-    dependencies=[declares(action) for action in WRITES],
+    dependencies=WORKSPACE_WRITES,
 )
 async def save_workspace_offer(
     workspace_id: str,
@@ -420,6 +406,7 @@ READ_PLATFORM = guard(
     workspace=None,
     denied="Only platform administrators can view what the platform offers",
 )
+PLATFORM_WRITES = [READ_PLATFORM, *(declares(action) for action in WRITES)]
 
 
 @platform_router.get("/feature-access", dependencies=[READ_PLATFORM])
@@ -432,7 +419,7 @@ async def read_platform_feature_access(
     return await _call(service.read(user, PLATFORM))
 
 
-@platform_router.put("/feature-access", dependencies=[declares(action) for action in WRITES])
+@platform_router.put("/feature-access", dependencies=PLATFORM_WRITES)
 async def save_platform_feature_access(
     body: SaveBody,
     user: User = Signed,
@@ -462,7 +449,7 @@ async def read_default_org_feature_access(
 
 @platform_router.put(
     "/default-organization/feature-access",
-    dependencies=[declares(action) for action in WRITES],
+    dependencies=PLATFORM_WRITES,
 )
 async def save_default_org_feature_access(
     body: SaveBody,
@@ -488,7 +475,7 @@ async def read_default_org_offer(
 
 @platform_router.put(
     "/default-organization/offer",
-    dependencies=[declares(action) for action in WRITES],
+    dependencies=PLATFORM_WRITES,
 )
 async def save_default_org_offer(
     body: OfferBody,
@@ -510,7 +497,7 @@ async def read_default_org_datasets(
 
 @platform_router.put(
     "/default-organization/offer/datasets",
-    dependencies=[declares(action) for action in WRITES],
+    dependencies=PLATFORM_WRITES,
 )
 async def save_default_org_datasets(
     body: DatasetsBody,
@@ -531,7 +518,7 @@ async def read_default_org_vectors(
 
 @platform_router.put(
     "/default-organization/offer/vectors",
-    dependencies=[declares(action) for action in WRITES],
+    dependencies=PLATFORM_WRITES,
 )
 async def save_default_org_vectors(
     body: VectorsBody,
@@ -547,7 +534,7 @@ async def save_default_org_vectors(
 
 @platform_router.put(
     "/default-organization/offer/search-sources",
-    dependencies=[declares(action) for action in WRITES],
+    dependencies=PLATFORM_WRITES,
 )
 async def save_default_org_search_sources(
     body: SearchSourcesBody,
@@ -560,7 +547,7 @@ async def save_default_org_search_sources(
 
 @platform_router.put(
     "/default-organization/offer/models",
-    dependencies=[declares(action) for action in WRITES],
+    dependencies=PLATFORM_WRITES,
 )
 async def save_default_org_models(
     body: ModelsBody,
@@ -573,7 +560,7 @@ async def save_default_org_models(
 
 @platform_router.put(
     "/default-organization/offer/ontologies",
-    dependencies=[declares(action) for action in WRITES],
+    dependencies=PLATFORM_WRITES,
 )
 async def save_default_org_ontologies(
     body: OntologiesBody,
@@ -610,7 +597,8 @@ def _offer_routes(
     """Access › Features, Modules, Core Services (levels), and Features › Datasets, Vectors,
     Models, Search and Ontologies, on the policy ``target`` names for the organization
     ``{org_id}``: its "<O> access"."""
-    writes = [declares(action) for action in WRITES]
+    # A save: the read of its page first, then the write IAM decides as the caller.
+    writes = [read, *(declares(action) for action in WRITES)]
 
     @router.get(f"{prefix}/feature-access", dependencies=[read], name=f"read_{name}_features")
     async def read_features(

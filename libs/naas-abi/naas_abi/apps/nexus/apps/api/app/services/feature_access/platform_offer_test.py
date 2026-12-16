@@ -31,7 +31,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam_admin.adapters.secondary.engi
     EngineIamGateway,
 )
 from naas_abi_core.engine.call_context import as_service_account
-from naas_abi_core.services.iam.IAMPorts import IAMNotFoundError
+from naas_abi_core.services.iam.IAMPorts import IAMNotFoundError, PermissionDeniedError
 
 EVERY = [key for key in KNOWN_FEATURE_KEYS if key not in PINNED_FEATURES]
 
@@ -107,8 +107,19 @@ async def test_the_platform_lists_every_feature_and_offers_its_organizations_tho
 
 
 @pytest.mark.asyncio
-async def test_a_workspace_admin_does_not_change_what_the_platform_offers(nexus, acme, service):
-    _make(nexus)
-    state = await service.save("olivia", PLATFORM, [FeatureChange("sheets", "everyone", ())])
-    assert state["errors"].get("sheets")
+async def test_a_workspace_admin_does_not_change_what_the_platform_offers(
+    nexus, acme, service, audit
+):
+    """Olivia may not change "Platform access": a save is refused before anything of it is
+    read, a change that changes nothing too, and the refusal names no policy (#1342)."""
+    made = _make(nexus)
+    with as_service_account("api"):
+        before = nexus.iam.get_policy(made)
+    for change in (FeatureChange("sheets", "everyone", ()), FeatureChange("sheets", "nobody", ())):
+        with pytest.raises(PermissionDeniedError) as refused:
+            await service.save("olivia", PLATFORM, [change])
+        assert before.name not in str(refused.value) and made not in str(refused.value)
     assert not feature_exists("sheets")
+    with as_service_account("api"):
+        assert nexus.iam.get_policy(made).revision == before.revision
+    assert audit.records == []
