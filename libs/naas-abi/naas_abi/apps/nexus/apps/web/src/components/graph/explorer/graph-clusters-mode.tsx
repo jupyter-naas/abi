@@ -35,7 +35,7 @@ const CLASSES_SHOWN = 12;
 const GROUPINGS: Array<{ id: Grouping; label: string }> = [
   { id: 'class', label: 'Classes' },
   { id: 'instances', label: 'Instances' },
-  { id: 'bucket', label: 'BFO buckets' },
+  { id: 'bucket', label: 'BFO 7B' },
 ];
 type InstancePage = { items: ReadIndividual[]; neighbors?: ReadIndividual[]; relations?: ReadRelation[]; relations_truncated?: boolean };
 
