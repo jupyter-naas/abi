@@ -3,6 +3,7 @@ import { BFO_BUCKET_BY_TYPE } from './bfo-buckets';
 import {
   separateBoxes,
   addToExploration,
+  bucketByType,
   bucketDistribution,
   clusterGraph,
   collapseIndividual,
@@ -204,5 +205,26 @@ describe('forceLayout with individuals linked to nothing', () => {
   it('lays out a graph with no link at all as before', () => {
     const at = forceLayout(['x', 'y'], [], { spacing: 100 });
     expect(Object.keys(at)).toEqual(['x', 'y']);
+  });
+});
+
+describe('class filter of an exploration', () => {
+  const bucketOf = (classUri: string) => bucketByType(classUri === 'Act' ? 'Process' : 'MaterialEntity');
+  const state = {
+    ...emptyExploration('g'),
+    nodes: {
+      p: { id: 'p', label: 'Ada', classUri: 'Person', classLabel: 'Person', graphUri: 'g' },
+      o: { id: 'o', label: 'Acme', classUri: 'Organization', classLabel: 'Organization', graphUri: 'g' },
+      a: { id: 'a', label: 'Ada at Acme', classUri: 'Act', classLabel: 'Act', graphUri: 'g' },
+    },
+  };
+
+  it('lists the classes of the categories kept, by individuals', () => {
+    expect(explorationFacets(state, bucketOf).classes.map((item) => item.uri).sort()).toEqual(['Act', 'Organization', 'Person']);
+    expect(explorationFacets({ ...state, hiddenBuckets: ['Process'] }, bucketOf).classes.map((item) => item.uri).sort()).toEqual(['Organization', 'Person']);
+  });
+
+  it('leaves the individuals of a hidden class out of the drawing', () => {
+    expect(visibleExploration({ ...state, hiddenClasses: ['Person'] }, bucketOf).nodes.map((node) => node.id).sort()).toEqual(['a', 'o']);
   });
 });

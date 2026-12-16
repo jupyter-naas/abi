@@ -25,6 +25,7 @@ import {
   toggleIn,
   type ReadRelation,
 } from '@/lib/graph-exploration';
+import { FacetHead } from './graph-facet-head';
 import { GraphFlowCanvas } from './graph-flow-canvas';
 import { NETWORK_SEARCH_INPUT, type NetworkBarSlots } from './graph-network-bar';
 
@@ -233,7 +234,13 @@ export function GraphClustersMode({
         </button>
       </div>
       <section className="graph-workspace-section">
-        <h4>BFO categories</h4>
+        <FacetHead
+          title="BFO categories"
+          all={!hiddenBuckets.length}
+          none={facets.buckets.every(({ bucket }) => hiddenBuckets.includes(bucket.type))}
+          onAll={() => setHiddenBuckets([])}
+          onNone={() => setHiddenBuckets(facets.buckets.map(({ bucket }) => bucket.type))}
+        />
         {facets.buckets.map(({ bucket, count }) => (
           <label key={bucket.type} className="graph-check">
             <input type="checkbox" checked={!hiddenBuckets.includes(bucket.type)} onChange={() => setHiddenBuckets((current) => toggleIn(current, bucket.type))} />
@@ -244,7 +251,13 @@ export function GraphClustersMode({
         ))}
       </section>
       <section className="graph-workspace-section">
-        <h4>Classes</h4>
+        <FacetHead
+          title="Classes"
+          all={!facets.classes.some((item) => hiddenClasses.includes(item.uri))}
+          none={!!facets.classes.length && facets.classes.every((item) => hiddenClasses.includes(item.uri))}
+          onAll={() => setHiddenClasses([])}
+          onNone={() => setHiddenClasses(facets.classes.map((item) => item.uri))}
+        />
         {(allClasses ? facets.classes : facets.classes.slice(0, CLASSES_SHOWN)).map((item) => (
           <label key={item.uri} className="graph-check" title={item.uri}>
             <input type="checkbox" checked={!hiddenClasses.includes(item.uri)} onChange={() => setHiddenClasses((current) => toggleIn(current, item.uri))} />

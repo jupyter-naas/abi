@@ -533,3 +533,7 @@
 .graph-clear-picked { margin-top:2px; color:var(--muted-foreground-hex); text-decoration:underline; text-underline-offset:2px; }
 
 .graph-workspace-hint { margin:0 0 8px; color:var(--muted-foreground-hex); font-size:11px; line-height:1.45; }
+.graph-facet-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+.graph-facet-toggle { display:inline-flex; gap:6px; font-size:11px; color:var(--muted-foreground-hex); white-space:nowrap; }
+.graph-facet-toggle button { color:var(--workspace-accent, var(--color-primary)); }
+.graph-facet-toggle button:disabled { color:var(--muted-foreground-hex); opacity:.6; cursor:default; }

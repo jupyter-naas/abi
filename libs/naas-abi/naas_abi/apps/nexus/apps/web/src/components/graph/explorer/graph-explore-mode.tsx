@@ -37,6 +37,7 @@ import {
   type ReadRelation,
 } from '@/lib/graph-exploration';
 import { InstanceInspector } from '../instance-inspector';
+import { FacetHead } from './graph-facet-head';
 import { GraphFlowCanvas, type CanvasEdge, type CanvasNode } from './graph-flow-canvas';
 import { NETWORK_SEARCH_INPUT, type NetworkBarSlots } from './graph-network-bar';
 
@@ -47,6 +48,8 @@ const OntologyFileNetworkFlow = dynamic(
 
 /** A card of the canvas (180 × 48) with a margin: what two cards must keep between their centres. */
 const EXPLORE_CARD_BOX = { width: 200, height: 66 };
+/** Classes listed in the filters before "Show all". */
+const CLASSES_SHOWN = 12;
 
 type NetworkPage = { items: ReadIndividual[]; neighbors?: ReadIndividual[]; relations?: ReadRelation[]; has_more?: boolean; relations_truncated?: boolean };
 type NeighborGroup = { direction: 'out' | 'in'; predicate: string; label: string; count: number };
@@ -221,6 +224,7 @@ export function GraphExploreMode({
 
   const visible = useMemo(() => visibleExploration(state, bucketOf), [state, bucketOf]);
   const facets = useMemo(() => explorationFacets(state, bucketOf), [state, bucketOf]);
+  const [allClasses, setAllClasses] = useState(false);
   const ids = useMemo(() => visible.nodes.map((node) => node.id).sort(), [visible.nodes]);
   const links = visible.edges;
   const centre = state.focus || state.selected;
@@ -296,7 +300,7 @@ export function GraphExploreMode({
         frameSelection
         focusId={state.layout === 'radial' ? centre : null}
         showEdgeLabels={showLabels}
-        fitKey={`${state.layout}:${fitKey}:${state.layout === 'radial' ? centre : ''}`}
+        fitKey={`${state.layout}:${fitKey}:${state.layout === 'radial' ? centre : ''}:${state.hiddenBuckets.join(',')}:${(state.hiddenClasses ?? []).join(',')}`}
         onSelect={select}
         onOpen={(id) => void expand(id)}
         ariaLabel="Explore canvas"
@@ -394,7 +398,13 @@ export function GraphExploreMode({
             </label>
           </section>
           <section className="graph-workspace-section">
-            <h4>BFO categories</h4>
+            <FacetHead
+              title="BFO categories"
+              all={!state.hiddenBuckets.length}
+              none={facets.buckets.every(({ bucket }) => state.hiddenBuckets.includes(bucket.type))}
+              onAll={() => setState((current) => ({ ...current, hiddenBuckets: [] }))}
+              onNone={() => setState((current) => ({ ...current, hiddenBuckets: facets.buckets.map(({ bucket }) => bucket.type) }))}
+            />
             {facets.buckets.length ? (
               facets.buckets.map(({ bucket, count }) => (
                 <label key={bucket.type} className="graph-check">
@@ -408,6 +418,38 @@ export function GraphExploreMode({
                   <span className="graph-check-count">{count}</span>
                 </label>
               ))
+            ) : (
+              <p className="graph-browser-muted">None drawn yet.</p>
+            )}
+          </section>
+          <section className="graph-workspace-section">
+            <FacetHead
+              title="Classes"
+              all={!facets.classes.some((item) => (state.hiddenClasses ?? []).includes(item.uri))}
+              none={!!facets.classes.length && facets.classes.every((item) => (state.hiddenClasses ?? []).includes(item.uri))}
+              onAll={() => setState((current) => ({ ...current, hiddenClasses: [] }))}
+              onNone={() => setState((current) => ({ ...current, hiddenClasses: facets.classes.map((item) => item.uri) }))}
+            />
+            {facets.classes.length ? (
+              <>
+                {(allClasses ? facets.classes : facets.classes.slice(0, CLASSES_SHOWN)).map((item) => (
+                  <label key={item.uri} className="graph-check" title={item.uri}>
+                    <input
+                      type="checkbox"
+                      checked={!(state.hiddenClasses ?? []).includes(item.uri)}
+                      onChange={() => setState((current) => ({ ...current, hiddenClasses: toggleIn(current.hiddenClasses ?? [], item.uri) }))}
+                    />
+                    <span className="graph-check-swatch" style={{ background: item.color }} />
+                    <span className="graph-check-label">{item.label}</span>
+                    <span className="graph-check-count">{item.count}</span>
+                  </label>
+                ))}
+                {facets.classes.length > CLASSES_SHOWN ? (
+                  <button type="button" className="graph-link-row" onClick={() => setAllClasses((open) => !open)}>
+                    {allClasses ? 'Show fewer' : `Show all ${facets.classes.length}`}
+                  </button>
+                ) : null}
+              </>
             ) : (
               <p className="graph-browser-muted">None drawn yet.</p>
             )}

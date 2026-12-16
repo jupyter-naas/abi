@@ -84,6 +84,8 @@ export interface ExplorationState {
   hidden: string[];
   /** BFO category types left out of the drawing (a business filter). */
   hiddenBuckets: string[];
+  /** Classes left out of the drawing (a business filter). */
+  hiddenClasses: string[];
   /** Predicates left out of the drawing (a business filter). */
   hiddenPredicates: string[];
   /** Visual settings. */
@@ -108,6 +110,7 @@ export function emptyExploration(graphUri: string): ExplorationState {
     pinned: [],
     hidden: [],
     hiddenBuckets: [],
+    hiddenClasses: [],
     hiddenPredicates: [],
     showRelations: true,
     showPredicates: false,
@@ -263,7 +266,10 @@ export function visibleExploration(
 ): { nodes: ExploreNode[]; edges: ExploreEdge[]; dense: boolean } {
   const hidden = new Set(state.hidden);
   const buckets = new Set(state.hiddenBuckets);
-  const nodes = Object.values(state.nodes).filter((node) => !hidden.has(node.id) && !buckets.has(bucketOf(node.classUri).type));
+  const classes = new Set(state.hiddenClasses ?? []);
+  const nodes = Object.values(state.nodes).filter(
+    (node) => !hidden.has(node.id) && !buckets.has(bucketOf(node.classUri).type) && !classes.has(node.classUri),
+  );
   const shown = new Set(nodes.map((node) => node.id));
   const predicates = new Set(state.hiddenPredicates);
   const edges = state.showRelations
@@ -272,7 +278,7 @@ export function visibleExploration(
   return { nodes, edges, dense: edges.length > EXPLORE_BUDGET.labelledEdges };
 }
 
-/** The BFO categories and the predicates of the subgraph, with how many of each it holds. */
+/** The BFO categories, classes and predicates of the subgraph, with how many of each it holds. */
 export function explorationFacets(state: ExplorationState, bucketOf: (classUri: string) => BfoBucketDef) {
   const buckets = new Map<string, { bucket: BfoBucketDef; count: number }>();
   for (const node of Object.values(state.nodes)) {
@@ -280,6 +286,15 @@ export function explorationFacets(state: ExplorationState, bucketOf: (classUri: 
     const entry = buckets.get(bucket.type) ?? { bucket, count: 0 };
     entry.count += 1;
     buckets.set(bucket.type, entry);
+  }
+  // The classes of the categories kept, so a category left out takes its classes with it.
+  const classes = new Map<string, { uri: string; label: string; color: string; count: number }>();
+  for (const node of Object.values(state.nodes)) {
+    const bucket = bucketOf(node.classUri);
+    if (state.hiddenBuckets.includes(bucket.type)) continue;
+    const entry = classes.get(node.classUri) ?? { uri: node.classUri, label: node.classLabel || localName(node.classUri) || 'No class', color: bucket.color, count: 0 };
+    entry.count += 1;
+    classes.set(node.classUri, entry);
   }
   const predicates = new Map<string, { predicate: string; label: string; count: number }>();
   for (const edge of Object.values(state.edges)) {
@@ -289,6 +304,7 @@ export function explorationFacets(state: ExplorationState, bucketOf: (classUri: 
   }
   return {
     buckets: [...buckets.values()].sort((a, b) => b.count - a.count),
+    classes: [...classes.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
     predicates: [...predicates.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
   };
 }
