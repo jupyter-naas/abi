@@ -372,6 +372,8 @@ services:
 {% endif %}
     networks:
       - abi-network
+      # Dagster runs the engine too (telemetry.otlp_endpoint).
+      - tracing
 {% endif %}
 
   # -----------------------------------------------------------------------------
@@ -520,8 +522,9 @@ services:
   # Nothing waits for it: the engine sends spans in the background and drops
   # them while Jaeger is down.
   # OTLP and the query API have no login: Jaeger is on the `tracing` network
-  # only, which the engine (abi) joins and nothing else. Remote modules, the
-  # IdP and mcp-server cannot read or write traces.
+  # only, which the engines join and nothing else: abi, and dagster (legacy),
+  # which loads the same config. Remote modules, the IdP and mcp-server
+  # cannot read or write traces.
   # The UI has no login: no host port and no Traefik route. Read traces in
   # the Nexus System app (Traces tab).
   # The image runs as uid 10001 and a new volume belongs to root: this one-shot
@@ -908,8 +911,8 @@ networks:
     driver: bridge
   dokploy-network:
     external: true
-  # Jaeger and the engine only: OTLP and the query API have no login. No
-  # port is published, so it is internal.
+  # Jaeger and the engines (abi, dagster) only: OTLP and the query API have
+  # no login. No port is published, so it is internal.
   tracing:
     driver: bridge
     internal: true

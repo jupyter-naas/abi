@@ -3,7 +3,7 @@
 Covers the repository's stack, the CLI's local template in the variants
 `abi new project` and `abi deploy local` render, and the Dokploy template:
 each runs Jaeger v2 by default, with Badger on the `jaeger_data` volume and
-spans kept 7 days, on a `tracing` network that only the engine joins. Only
+spans kept 7 days, on a `tracing` network that only the engines join. Only
 the repository and local stacks publish the UI, on 127.0.0.1; Dokploy
 publishes no port and no route for it.
 """
@@ -97,24 +97,39 @@ def test_the_jaeger_ui_is_reachable_from_this_machine_only(stack: str) -> None:
 
 
 @pytest.mark.parametrize("stack", sorted(STACKS))
-def test_only_the_engine_reaches_jaeger(stack: str) -> None:
+def test_only_the_engines_reach_jaeger(stack: str) -> None:
     """The query API and OTLP have no login: Jaeger is on the `tracing`
-    network alone, which only the engine (abi) joins. Remote modules, the IdP,
-    mcp-server and nexus-web are on abi-network and cannot read or write
-    traces."""
+    network alone, which only the engines join: abi, and dagster (legacy),
+    which builds an Engine() from the same config and sends its spans to
+    telemetry.otlp_endpoint. Remote modules, the IdP, mcp-server and nexus-web
+    are on abi-network and cannot read or write traces."""
     compose = STACKS[stack]
     on_tracing = {
         name
         for name, service in compose["services"].items()
         if "tracing" in (service.get("networks") or [])
     }
+    engines = {"abi"} | ({"dagster"} & set(compose["services"]))
 
-    assert on_tracing == {"jaeger", "jaeger-init", "abi"}
+    assert on_tracing == {"jaeger", "jaeger-init"} | engines
     network = compose["networks"]["tracing"]
     assert "name" not in network  # unique per Compose project
     # An internal network cannot publish a port: the repository and local
     # stacks publish the UI on 127.0.0.1, Dokploy publishes nothing.
     assert bool(network.get("internal")) is not _publishes_ui(stack)
+
+
+@pytest.mark.parametrize(
+    "stack", ["root", "local:classic", "dokploy:nats=False:coding=False"]
+)
+def test_dagster_sends_its_spans_to_jaeger(stack: str) -> None:
+    """Dagster runs where there is no NATS (and in the repository's `legacy`
+    profile): its engine reads the same `telemetry.otlp_endpoint`
+    (http://jaeger:4318), so it must resolve `jaeger`."""
+    networks = STACKS[stack]["services"]["dagster"]["networks"]
+
+    assert "tracing" in networks
+    assert "abi-network" in networks
 
 
 def test_the_stacks_share_one_jaeger_config() -> None:
