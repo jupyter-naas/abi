@@ -1021,25 +1021,35 @@ class WorkHost:
     async def _follow_up(self, workspace: str, work: WorkspaceWork) -> None:
         """Follows the workspace's live sessions, each one's state read again (`WorkspaceWork.follow_up`). It forgets
         only what it followed before the read, and only after a complete read: a session started or resumed during the
-        read stays followed, and so do those of a project that could not be read."""
+        read stays followed, and so do those of a project that could not be read.
+
+        It reads each live session again for the waits too (`_see_run`), also one it read before: a lost report (for
+        example the one after the person answers a request) leaves the waits on the old state until the sweep. The
+        waits read again when a state differs from the one they had, and when a session is no longer followed (its
+        wait closes)."""
         before = {
             session_id: place
             for session_id, place in self._following.items()
             if place[0] == workspace
         }
         live, complete = await work.follow_up()
+        changed = False
         for session_id, place in before.items() if complete else ():
             if session_id not in live and self._following.get(session_id) is place:
                 del self._following[session_id]
-        unseen = False
+                changed = True
         for session_id, task_id in live.items():
             self._following[session_id] = (workspace, task_id)
-            if self._binding is not None and session_id not in self._run_seen:
+            if self._binding is not None:
+                seen = self._run_seen.get(session_id)
                 await self._see_run(session_id, task_id)
-                unseen = True
-        if unseen:
-            # A session read here for the first time may hold a wait (a report of it came before it was followed):
-            # the waits read it now, not at the next change.
+                # A session read here for the first time may hold a wait (a report of it came before it was
+                # followed); one read before may have changed with no report.
+                changed = (
+                    changed or seen is None or self._run_seen.get(session_id) != seen
+                )
+        if changed:
+            # The waits read the states now, not at the next change.
             self._waits_poke()
 
     def _follows_soon(self) -> Callable[[], None]:

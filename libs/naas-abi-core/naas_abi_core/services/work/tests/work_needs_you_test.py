@@ -31,6 +31,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     project_key,
     workspace_key,
 )
+from naas_abi_core.services.work.runs.domain.models import SessionState
 from naas_abi_core.services.work.tests import work_coordinators_test as coordinators
 from naas_abi_core.services.work.tests.work_coordinators_test import (
     ORG,
@@ -202,6 +203,41 @@ def test_a_wait_a_coordinator_escalates_is_one_item_that_the_answer_closes(world
     # Mia had this one item, never the agent session's own.
     [had] = _items(world, "mia", "recent")
     assert had.key == item.key and not had.is_open
+
+
+def test_a_wait_whose_answer_s_report_is_lost_closes_at_the_sweep(world):
+    """The bus loses the report of Mia's answer, on a session that the host read before: the sweep reads the session
+    again, so the wait and its item close with no other report."""
+    project = _project(world)
+    _asking(world.work)
+    key = project_key(project.id, world.people["mia"].id)
+    _switch(world, "mia", f"project:{project.id}")
+    task, run, request_id = _run_asking(world, "mia", project)
+    _held_by(world, key)
+    _taken(world, run, (request_id,))
+    _escalate(world, _live(world, key), task.id)
+    [item] = wait_for(lambda: _items(world, "mia"), what="Mia's item")
+
+    assert world.bus is not None
+    world.bus.drop_from_now()
+    world.host.run_settled()  # the reports given before are read
+    _answer(world, run, request_id)
+    wait_for(
+        lambda: not world.agent.store.get_session(run).open_requests,
+        what="the answer to be recorded",
+    )
+    world.host.run_settled()
+    # No report of the answer reached the host: the waits still read the session as waiting, and the item is open.
+    assert world.host._run_seen[run][0] is SessionState.WAITING
+    assert [i.key for i in _items(world, "mia")] == [item.key]
+
+    async def sweep() -> None:
+        host = world.host
+        await host._follow_up(WS, await host.workspace(WS))
+
+    world.on_loop(sweep)
+    assert world.host._run_seen[run][0] is not SessionState.WAITING
+    _closed(world, "mia", item.key)
 
 
 def _escalated_with_the_agent_sessions_item(

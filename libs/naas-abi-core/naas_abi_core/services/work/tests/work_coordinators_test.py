@@ -102,12 +102,29 @@ class LocalBus:
     def __init__(self) -> None:
         self._subscribers: list[tuple[str, Callable[[bytes], None]]] = []
         self._lock = threading.Lock()
+        self._idle = threading.Condition(self._lock)
+        self._delivering = 0
+        self.dropping = False  # a bus can lose messages
 
     def publish(self, topic: str, routing_key: str, payload: bytes) -> None:
         with self._lock:
+            if self.dropping:
+                return
             subscribers = [cb for t, cb in self._subscribers if t == topic]
-        for callback in subscribers:
-            callback(payload)
+            self._delivering += 1
+        try:
+            for callback in subscribers:
+                callback(payload)
+        finally:
+            with self._lock:
+                self._delivering -= 1
+                self._idle.notify_all()
+
+    def drop_from_now(self) -> None:
+        """It loses every message from now on, once the ones it delivers now are given."""
+        with self._idle:
+            self.dropping = True
+            assert self._idle.wait_for(lambda: self._delivering == 0, 10.0)
 
     def subscribe(
         self, topic: str, routing_key: str, callback: Callable[[bytes], None]
@@ -126,6 +143,7 @@ class World:
     # The people's inbox, for a module that sets `NEEDS_YOU_INBOX = True`: the agent sessions' waits and the work
     # service's items go to it. Else None, and the agent sessions' waits are only recorded.
     notifications: NotificationService | None = None
+    bus: LocalBus | None = None  # the bus of the agent sessions' reports
 
     @property
     def host(self) -> WorkHost:
@@ -230,7 +248,7 @@ def world(request, work_store, object_storage, tmp_path) -> Iterator[World]:
     host.start()
     wait_for(lambda: host.serving, what="the work lease")
     try:
-        yield World(h, work, agent, history, people, notifications)
+        yield World(h, work, agent, history, people, notifications, bus)
     finally:
         host.stop()
         agent.stop_runner()
