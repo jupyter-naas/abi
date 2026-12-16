@@ -177,7 +177,9 @@ def repository_ok(repository: object) -> bool:
     have up to ``MAX_OWNER_SEGMENTS`` segments (GitLab's subgroups: the forge
     says if it has them). Each segment is letters, digits, ``.``, ``_``,
     ``-``, and does not start with ``.`` or ``-`` (git and a shell read none
-    as an option)."""
+    as an option). The work service holds a copy of this rule for a project's
+    repository (``work/projects/domain/models.py``): change both, and the
+    cases of both tests (``tests/repository_id_test.py``)."""
     return split_repository(repository) is not None
 
 

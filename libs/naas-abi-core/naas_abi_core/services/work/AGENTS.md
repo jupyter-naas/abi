@@ -844,7 +844,10 @@ read; None until a read finds the branch). `pushed` stays the lease of the next 
 
 **The repository.** `Project.repository` is the `source_control` id of the repository the project's tasks land in:
 `acme/app` on the default forge, `github:acme/app` on a named forge. None: it names none, and nothing of it lands.
-The catalog checks its shape only (`repository_ok`); the service layer checks that the caller may read it. A project
+The catalog checks its shape only (`repository_ok`); the service layer checks that the caller may read it. The shape is
+`coding_environment`'s rule (`CodingEnvironmentPorts.repository_ok`), copied, since the domain imports no service: a
+project names only a repository a build can clone. `projects/domain/repository_id_test.py` and
+`coding_environment/tests/repository_id_test.py` hold the same cases. A project
 document of shape 1 (a forge detected from its git remote, its reason, its time, the host confirmed for its token)
 reads as one with no repository (`_schema` 2, `upcasts`). `ForgeInfo` and `PullRequestRecord.forge` hold the repository
 id (`ForgeInfo.forge_name`: the named forge, None for the default one). A pull request record of shape 1 reads with no
