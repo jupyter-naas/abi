@@ -51,6 +51,7 @@ import {
 import type { ApiDiscoveryInstance } from '../individuals-table';
 import { InstanceInspector } from '../instance-inspector';
 import { GraphIndividualPage } from './graph-individual-page';
+import { exportInstances, GraphsInstancesTable, useGraphsInstances } from './graphs-instances-table';
 import { GraphTabsPage } from './graph-tabs-page';
 import { GraphsDatabase, formatCount, graphRecords, graphsBadge, type GraphRecord, type GraphsPageTab } from './graphs-database';
 import { GraphsKnowledge } from './graphs-knowledge';
@@ -106,6 +107,8 @@ export interface KnowledgeGraphListProps {
   revision?: number;
   /** A class of the Knowledge tab: its instances across the graphs listed. */
   onOpenClass?: (classUri: string) => void;
+  /** A row of the Instances tab: the instance's page. */
+  onOpenInstance?: (uri: string, graphUri: string) => void;
 }
 
 export type GraphsListTab = 'knowledge' | 'instances';
@@ -130,10 +133,20 @@ export function KnowledgeGraphList({
   classes = [],
   revision = 0,
   onOpenClass,
+  onOpenInstance,
 }: KnowledgeGraphListProps) {
   const records = useMemo(() => graphRecords(overview?.graph_metrics ?? [], target), [overview, target]);
   const [exporter, setExporter] = useState<InstancesExporter | null>(null);
   const { bucketOf } = useClassBuckets(target.scope === 'workspace' ? target.workspaceId : null, classes);
+  // The Instances tab's rows: the sidebar's A-Z preview (read once for both), then 50 more at a time.
+  const graphLabels = useMemo(() => Object.fromEntries(records.map((record) => [record.uri, record.label])), [records]);
+  const instances = useGraphsInstances(
+    target.scope === 'workspace' ? target.workspaceId : '',
+    filters,
+    tab === 'instances' && target.scope === 'workspace',
+    bucketOf,
+    graphLabels,
+  );
   const pageTabs: GraphsPageTab[] = onTab
     ? [
         {
@@ -167,19 +180,28 @@ export function KnowledgeGraphList({
           onSelect: () => onTab('instances'),
           onLeave: () => onTab(null),
           content: (
-            <InstancePanel
-              key={JSON.stringify([target, filters])}
-              target={target}
-              graphs={filters}
-              classes={[]}
-              catalog={overview?.graphs ?? []}
-              allClasses={classes}
-              revision={revision}
-              onExporter={setExporter}
-              bucketOf={bucketOf}
-            />
+            target.scope === 'workspace' ? (
+              <GraphsInstancesTable listing={instances} onOpen={onOpenInstance ? (row) => onOpenInstance(row.uri, row.graphUri) : undefined} />
+            ) : (
+              <InstancePanel
+                key={JSON.stringify([target, filters])}
+                target={target}
+                graphs={filters}
+                classes={[]}
+                catalog={overview?.graphs ?? []}
+                allClasses={classes}
+                revision={revision}
+                onExporter={setExporter}
+                bucketOf={bucketOf}
+              />
+            )
           ),
-          actions: <UsersExportMenu onExport={(format) => exporter?.run(format)} disabled={!exporter?.rows} iconOnly />,
+          actions:
+            target.scope === 'workspace' ? (
+              <UsersExportMenu onExport={(format) => exportInstances(instances.rows, format)} disabled={!instances.rows.length} iconOnly />
+            ) : (
+              <UsersExportMenu onExport={(format) => exporter?.run(format)} disabled={!exporter?.rows} iconOnly />
+            ),
         },
       ]
     : [];
@@ -265,17 +287,17 @@ export function KnowledgeGraphList({
           <KpiCard
             label="Classes"
             value={formatCount(kpis.classes)}
-            hint={<span title="Distinct classes used as rdf:type, excluding owl:NamedIndividual. A class shared by several graphs counts once.">Types other than NamedIndividual</span>}
+            hint={<span title="Distinct objects of rdf:type other than owl:NamedIndividual (and the OWL/RDFS schema types). A class used in several graphs counts once.">Unique rdf:type other than owl:NamedIndividual</span>}
           />
           <KpiCard
             label="Instances"
             value={formatCount(kpis.instances)}
-            hint={<span title="Resources typed owl:NamedIndividual. The same resource in several graphs counts once.">owl:NamedIndividual, once each</span>}
+            hint={<span title="Distinct subjects with rdf:type owl:NamedIndividual (schema declarations excluded). A subject in several graphs counts once.">Unique subjects typed owl:NamedIndividual</span>}
           />
           <KpiCard
             label="Triples"
             value={formatCount(kpis.triples)}
-            hint={<span title="Triples stored in the listed graphs, added together.">Statements stored in them</span>}
+            hint={<span title="The (subject, predicate, object) statements stored in the listed graphs, added up graph by graph: a statement stored in two graphs counts twice.">Subject, predicate, object statements</span>}
           />
         </div>
       ) : null}
@@ -677,6 +699,7 @@ export function KnowledgeGraphPage({
         classes={catalog.data?.classes ?? []}
         revision={catalog.revision}
         onOpenClass={(uri) => navigate({ classFilter: [uri], class: null, view: 'instances', tab: null })}
+        onOpenInstance={(uri, graphUri) => go(individualPageQuery(query, uri, { from: null, graph: graphUri }))}
       />
     );
 

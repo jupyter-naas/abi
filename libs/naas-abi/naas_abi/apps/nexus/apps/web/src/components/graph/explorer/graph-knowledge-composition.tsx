@@ -118,7 +118,6 @@ export function GraphKnowledgeComposition({
   onOpenNetwork,
   onExploreIndividuals,
   onOpenIndividual,
-  titled = true,
 }: {
   target: KnowledgeGraphTarget;
   /** One graph, or several (the Knowledge graph's Knowledge tab; none: every graph). */
@@ -135,8 +134,6 @@ export function GraphKnowledgeComposition({
   onExploreIndividuals: (uris: string[]) => void;
   /** An individual's own page; none on the platform. */
   onOpenIndividual?: (uri: string) => void;
-  /** Its "Composition" title; the Knowledge tab shows none. */
-  titled?: boolean;
 }) {
   const [detail, setDetail] = useState<CompositionDetail | null>(null);
   // As an ontology's "To complete": every group shows while no filter is on; a filter keeps its groups.
@@ -159,13 +156,6 @@ export function GraphKnowledgeComposition({
 
   return (
     <article className="ontology-hierarchy-bfo-card graph-composition" aria-label="Composition">
-      {titled ? (
-        <div className="ontology-bfo-buckets-head">
-          <h2 className="ontology-viz-title">
-            Composition
-          </h2>
-        </div>
-      ) : null}
       <div className="ontology-hierarchy-gap-quick graph-composition-filters" role="group" aria-label="Data shown">
         {COMPOSITION_SETS.map((set) => {
           const count = sizes[set.id];

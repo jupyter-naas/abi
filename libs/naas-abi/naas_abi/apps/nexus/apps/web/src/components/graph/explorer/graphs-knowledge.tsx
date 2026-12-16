@@ -112,7 +112,7 @@ export function GraphsKnowledge({
       {overview ? (
         <div className="graph-overview-knowledge">
           <section className="graph-overview-section" aria-label="Knowledge universe">
-            <GraphKnowledgeUniverse overview={overview} labels={labels} bucketOf={bucketOf} onOpenClass={onOpenClass} titled={false} />
+            <GraphKnowledgeUniverse overview={overview} labels={labels} bucketOf={bucketOf} onOpenClass={onOpenClass} />
           </section>
           <section className="graph-overview-composition" aria-label="Knowledge composition">
             <GraphKnowledgeComposition
@@ -127,7 +127,6 @@ export function GraphsKnowledge({
               onOpenIndividuals={onOpenInstances}
               onOpenNetwork={onOpenInstances}
               onExploreIndividuals={onOpenInstances}
-              titled={false}
             />
           </section>
         </div>

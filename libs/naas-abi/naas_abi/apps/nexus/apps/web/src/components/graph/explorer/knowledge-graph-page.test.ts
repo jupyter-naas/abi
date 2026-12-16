@@ -141,9 +141,9 @@ describe('KnowledgeGraphList', () => {
     mounted = await mount(KnowledgeGraphList, listProps({ overview: overview(METRICS, { computed_at: computedAt, pending: [] }) }));
     const kpis = mounted.host.querySelector('[data-testid="graphs-kpis"]');
     expect(kpis?.textContent).toContain('Named graphs in this view');
-    expect(kpis?.textContent).toContain('Statements stored in them');
-    expect(kpis?.textContent).toContain('owl:NamedIndividual, once each');
-    expect(kpis?.textContent).toContain('Types other than NamedIndividual');
+    expect(kpis?.textContent).toContain('Subject, predicate, object statements');
+    expect(kpis?.textContent).toContain('Unique subjects typed owl:NamedIndividual');
+    expect(kpis?.textContent).toContain('Unique rdf:type other than owl:NamedIndividual');
     expect(kpis?.textContent).not.toContain('min ago');
     expect(mounted.host.querySelector('[data-testid="graphs-computed-at"]')).toBeNull();
   });
