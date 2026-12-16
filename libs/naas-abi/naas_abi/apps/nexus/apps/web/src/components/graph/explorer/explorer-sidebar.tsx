@@ -19,6 +19,7 @@ import {
   explorerShowsGraphHint,
   groupSearchHitsByClass,
   toggleValue,
+  TECHNICAL_GRAPHS,
 } from '@/lib/graph-explorer';
 import { useGraphExplorer, useGraphExplorerStore, useWorkspaceGraphList } from '@/stores/graph-explorer';
 import { useGraphSearch, useIndividualsListing } from '@/hooks/use-graph-search';
@@ -64,7 +65,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
     const seen = new Set<string>();
     const merged: typeof list.graphs = [];
     for (const graph of [...list.graphs, ...(request.data?.graphs || [])]) {
-      if (seen.has(graph.uri)) continue;
+      if (seen.has(graph.uri) || TECHNICAL_GRAPHS.includes(graph.uri)) continue;
       seen.add(graph.uri);
       merged.push(graph);
     }

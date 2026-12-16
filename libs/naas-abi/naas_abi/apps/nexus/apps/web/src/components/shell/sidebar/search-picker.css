@@ -12,3 +12,9 @@
 
 .search-picker-action { flex-shrink:0; border-top:1px solid var(--border-hex); padding:8px 12px; text-align:left; font-size:12px; color:var(--workspace-accent,var(--color-primary)); }
 .search-picker-action:hover { background:var(--muted-bg-hex); }
+
+/* A cumulative picker's picks, on top: the first three, then "See more". */
+.search-picker-selected { border-bottom: 1px solid var(--border-hex); padding-bottom: 2px; }
+.search-picker-group-title { margin: 0; padding: 6px 12px 2px; font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground-hex); }
+.search-picker-more { display: block; width: 100%; padding: 4px 12px 6px; font-size: 11px; text-align: left; color: var(--workspace-accent, var(--primary-hex)); }
+.search-picker-more:hover { text-decoration: underline; }

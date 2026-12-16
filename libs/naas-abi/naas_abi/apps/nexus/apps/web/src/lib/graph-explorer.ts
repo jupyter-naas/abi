@@ -74,6 +74,10 @@ export function graphMode(path: string): 'explorer' | 'composer' {
  * page (`individual`). See `graph-explorer-page.ts`.
  */
 const INSTANCE_VIEWS = ['instances', 'network', 'individuals', 'details', 'individual'];
+/** The graphs the platform keeps for itself (the ontologies' schema, Nexus's own): never
+ *  listed on the Knowledge graph page (the server leaves them out of its reads too). */
+export const TECHNICAL_GRAPHS: readonly string[] = ['http://ontology.naas.ai/graph/schema', 'http://ontology.naas.ai/graph/nexus'];
+
 export function explorerScope(query: string) {
   const p = new URLSearchParams(query);
   return {
