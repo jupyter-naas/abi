@@ -733,8 +733,9 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
     def landing_binding(self) -> LandingBinding | None:
         """How tasks land: on the engine's `source_control` service, forge only, each call as the caller of the work
-        operation; the secret scan on its secret service, with the keys of the secrets of the `agent_session` profiles
-        a project's runs started (read as the caller). None without `source_control`: no task lands."""
+        operation; the secret scan on its secret service, as the work service's own check (its account, which holds
+        `secret:Scan` only), with the keys the project's runs got (`Session.keys_given`, else the run's record), each
+        scan recorded with the person who moved the task. None without `source_control`: no task lands."""
         services = self.services
         if not services.source_control_available():
             return None
@@ -757,13 +758,22 @@ class WorkService(CoordinatorOperations, ServiceBase):
         def scan(workspace: str, runs: Any) -> Any:
             if secrets is None:
                 return None
+            from naas_abi_core.services.iam.roles import WORK_ACCOUNT
+
             keys = RunSecretKeys(
                 runs,
                 names.profile_of,
                 self._profile_secrets(sessions, workspace),
                 given=self._keys_given(sessions),
             )
-            return SecretServiceScan(secrets, keys)
+            return SecretServiceScan(
+                secrets,
+                keys,
+                authority=lambda: as_service_account(WORK_ACCOUNT),
+                record=lambda scanned: self._record(
+                    "scan_branch", workspace, **scanned
+                ),
+            )
 
         return LandingBinding(services.source_control, scan=scan, acting=CallActing())
 

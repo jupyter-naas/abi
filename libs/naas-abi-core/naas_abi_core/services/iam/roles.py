@@ -1114,7 +1114,15 @@ def work_policy() -> Policy:
     lease: a proposal and its checks (``GetProposal``, ``ListChecks``), and, for a pull
     request merged by hand, the branches and the diff that tell whether the task's
     branch holds more (``ListBranches``, ``GetDiff``). No ``source_control`` write: a
-    merge, a close, a branch made or deleted is the person's who moved the task."""
+    merge, a close, a branch made or deleted is the person's who moved the task.
+
+    It scans a branch for the values of the secrets its task's runs got, before a pull
+    request opens and before anything lands (``secret:Scan``, ``SecretServiceScan``):
+    the check is the work service's own, so the person who moves the task needs no
+    ``secret:Scan``. Scan only: no ``Get`` and no ``Use``, so it never reads or hands
+    out a value; a sealed secret (the identity provider's, IAM's, the logins' key)
+    stays out of its reach. A person's own call of ``Secret.scan`` still needs their
+    own ``secret:Scan``."""
     return _managed(
         WORK,
         "Work service",
@@ -1158,6 +1166,12 @@ def work_policy() -> Policy:
                 ),
                 resources=("*",),
                 sid="PullRequestReads",
+            ),
+            Statement(
+                effect="Allow",
+                actions=("secret:Scan",),
+                resources=("abi:secret:secret/*", "abi:*/secret:secret/*"),
+                sid="LandingSecretScan",
             ),
         ],
     )

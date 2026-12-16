@@ -1077,7 +1077,14 @@ source_control_branch_lister.py`, `runs/adapters/secondary/secret_service_scan.p
 **The caller.** Each `source_control` call and each scan runs with the `CallContext` of the work operation: the adapter
 calls the sync service in a worker thread (`asyncio.to_thread` copies the context). The domain holds no context. No
 token passes: `source_control` holds each forge's login, and IAM decides each step (the person who moves a task to
-Done needs `source_control:Merge` on the repository, and `secret:Scan` on the project's secrets).
+Done needs `source_control:Merge` on the repository). The scan is the one exception: it is the work service's own check,
+so each call of `Secret.scan` runs as the work service's account (`work`, which holds `secret:Scan` and no `Get` or
+`Use`), and the person who moves or lands the task needs no `secret:Scan`. Only the landing path asks it (before a pull
+request opens and before anything lands), over the files the branch brings, for the keys the task's runs got (never
+from the caller: no route, tool or request gives a scan its keys or its texts). Each scan is recorded with the person
+who moved the task (`scan_branch`: the keys, those found, those not scannable; names only). A finding gives the key, the
+commit and the file, never the value. A scan that fails opens nothing and lands nothing. A person's direct call of
+`Secret.scan` still needs their own `secret:Scan`.
 
 **The scan.** Before a pull request opens and before anything lands, the lines each changed file adds since the target
 (the patch's `+` lines, or the whole file at the branch's head when the forge gives no patch, or a patch with no hunk,

@@ -77,5 +77,5 @@ def unscannable(names: Sequence[str]) -> str:
     them = "them" if len(names) > 1 else "it"
     return (
         f"The secret service couldn't scan the branch for {listed(list(names))}: check that {them} exist and that "
-        f"you may use {them}, then Retry. Nothing lands unchecked."
+        f"the work service may scan {them}, then Retry. Nothing lands unchecked."
     )

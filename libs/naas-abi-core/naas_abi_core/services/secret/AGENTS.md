@@ -133,7 +133,12 @@ Resource type: `secret/<key>` (`opaque`, so `/` is `%2F`), placed by key prefix.
   `leaks_test.py`. The work service sends the added lines of a change before it
   lands, with the keys of the secrets given to the project's agents.
   * The caller needs `Scan` on each key (`api` holds it everywhere; the user it
-    acts for bounds it). A first-party account (`api`, `engine`) scans only
+    acts for bounds it). The work service's account (`work`) holds `Scan` alone
+    (no `Get`, no `Use`) on every key not sealed: the landing's check is the
+    work service's own, so the person who moves a task needs no `Scan`. It
+    scans only the files a branch brings, for the keys its task's runs got; no
+    route gives it a key or a text. A person's direct call still needs their
+    own `Scan`. A first-party account (`api`, `engine`) scans only
     for a user, as for `use`: with no user (`on_behalf_of`), each key is not
     scannable. Each key is checked before any value is read. A key
     the caller may not scan, seen or not, raises the same
