@@ -9,6 +9,8 @@ service; those of a client engine call it over NATS (skipped without ``nats-serv
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -168,7 +170,20 @@ def _ask(service: WorkService, person: str, project: int, task: int, steps: list
         return service.host.run(ask)
 
 
-@pytest.mark.parametrize(
+@dataclass
+class Asked:
+    """A Member's request that lands her task, open: what the tests read and act with."""
+
+    nexus: Any
+    forge: SourceControlWorld
+    ada: Any
+    mia: Any
+    task: int
+    proposal: int
+    request: int
+
+
+ASKS = pytest.mark.parametrize(
     "asks",
     [
         [["move:done"]],
@@ -176,13 +191,15 @@ def _ask(service: WorkService, person: str, project: int, task: int, steps: list
     ],
     ids=["a move that lands", "a land step"],
 )
-def test_a_member_s_coordinator_asks_to_land_and_the_admin_who_approves_lands_it(
-    tmp_path, monkeypatch, asks
-):
-    """Mia (a member, no ``work:LandTask``) has her coordinator ask her to land her task:
-    a move into Done with landing on, or a ``land`` step on the task in Done. The request
-    needs the right to land, so it goes to the admins (in a workspace as Nexus makes it).
-    Ada approves it, and the landing runs as Ada: the forge merges as her."""
+
+
+@contextmanager
+def _member_asks_to_land(tmp_path: Any, asks: list[list[str]]) -> Iterator[Asked]:
+    """Mia (a member, no ``work:LandTask``) has her coordinator ask her to land her task, in
+    QA with its pull request open: a move into Done with landing on, or a ``land`` step on
+    the task in Done (Ada approves the steps before it). The request needs the right to
+    land, so it goes to the admins (in a workspace as Nexus makes it): Mia may not approve
+    it, Ada may."""
     forge = SourceControlWorld()
     with (
         grouped_iam() as grouped,
@@ -219,46 +236,90 @@ def test_a_member_s_coordinator_asks_to_land_and_the_admin_who_approves_lands_it
             [proposal] = forge.proposals(REPOSITORY)
             key = f"project:{project}"
             assert mia.put(f"/coordinators/{key}", json={"enabled": True}).status_code == 200
-            params = {"workspace_id": "ws-1"}
             for steps in asks[:-1]:  # what comes before: no landing
                 before = _ask(service, nexus.principal("mia"), project, task, steps)
-                approved = ada.post(f"/coordinators/requests/{before}/approve", params=params)
+                approved = ada.post(f"/coordinators/requests/{before}/approve", params=PARAMS)
                 assert approved.json()["state"] == "approved", approved.text
             assert forge.proposal(REPOSITORY, proposal.number).state == "open"
             asked = _ask(service, nexus.principal("mia"), project, task, asks[-1])
 
             [request] = [
                 r
-                for r in mia.get("/coordinators/requests", params=params).json()["items"]
+                for r in mia.get("/coordinators/requests", params=PARAMS).json()["items"]
                 if r["state"] == "open"
             ]
             assert request["id"] == asked and "land" in request["needs"]
             assert not request["may_approve"]
-            refused = mia.post(f"/coordinators/requests/{asked}/approve", params=params)
+            refused = mia.post(f"/coordinators/requests/{asked}/approve", params=PARAMS)
             assert refused.status_code == 403, refused.text
-            listed = ada.get("/coordinators/requests", params=params).json()["items"]
+            listed = ada.get("/coordinators/requests", params=PARAMS).json()["items"]
             assert any(r["id"] == asked and r["may_approve"] for r in listed)
-
-            merged_by: list[str | None] = []
-            merge = forge.source_control.merge
-
-            def merging(**options: Any) -> Any:
-                merged_by.append(call_subject())
-                return merge(**options)
-
-            monkeypatch.setattr(forge.source_control, "merge", merging)
-            settled = ada.post(f"/coordinators/requests/{asked}/approve", params=params)
-            assert settled.status_code == 200, settled.text
-
-            def landed_now() -> bool:
-                landing = mia.get(f"/tasks/{task}/landing").json()["landing"]
-                return landing is not None and landing["status"] == "landed"
-
-            wait_for(landed_now, timeout=30, what="the landing")
-            assert forge.proposal(REPOSITORY, proposal.number).state == "merged"
-            assert merged_by and set(merged_by) == {nexus.principal("ada")}
+            yield Asked(nexus, forge, ada, mia, task, proposal.number, asked)
         finally:
             as_.close()
+
+
+PARAMS = {"workspace_id": "ws-1"}
+
+
+@ASKS
+def test_a_member_s_coordinator_asks_to_land_and_the_admin_who_approves_lands_it(
+    tmp_path, monkeypatch, asks
+):
+    """Ada approves Mia's request to land, and the landing runs as Ada: the forge merges as her."""
+    with _member_asks_to_land(tmp_path, asks) as asked:
+        forge, mia = asked.forge, asked.mia
+        merged_by: list[str | None] = []
+        merge = forge.source_control.merge
+
+        def merging(**options: Any) -> Any:
+            merged_by.append(call_subject())
+            return merge(**options)
+
+        monkeypatch.setattr(forge.source_control, "merge", merging)
+        settled = asked.ada.post(f"/coordinators/requests/{asked.request}/approve", params=PARAMS)
+        assert settled.status_code == 200, settled.text
+
+        def landed_now() -> bool:
+            landing = mia.get(f"/tasks/{asked.task}/landing").json()["landing"]
+            return landing is not None and landing["status"] == "landed"
+
+        wait_for(landed_now, timeout=30, what="the landing")
+        assert forge.proposal(REPOSITORY, asked.proposal).state == "merged"
+        assert merged_by and set(merged_by) == {asked.nexus.principal("ada")}
+
+
+@ASKS
+def test_an_approver_who_may_not_merge_runs_no_step_that_lands(tmp_path, asks):
+    """Ada may approve Mia's request, but may not merge into the repository (a Deny of
+    ``source_control:Merge``): the step that lands is refused before it runs, as her own move
+    into Done or Land is. The request fails and says why, the task stays where it was, and
+    no landing starts."""
+    with _member_asks_to_land(tmp_path, asks) as asked:
+        mia = asked.mia
+        stage = mia.get(f"/tasks/{asked.task}").json()["task"]["stage"]
+        landing = mia.get(f"/tasks/{asked.task}/landing").json()["landing"]
+        iam = asked.nexus.iam
+        with as_service_account("engine"):
+            policy = iam.create_policy(
+                "no merge",
+                {
+                    "version": "2026-10-13",
+                    "statements": [
+                        {"effect": "Deny", "actions": ["source_control:Merge"], "resources": ["*"]}
+                    ],
+                },
+            )
+            iam.attach_policy(policy.id, asked.nexus.principal("ada"), None)
+
+        settled = asked.ada.post(f"/coordinators/requests/{asked.request}/approve", params=PARAMS)
+
+        assert settled.status_code == 200, settled.text
+        assert settled.json()["state"] == "failed"
+        assert "source_control:Merge" in settled.json()["outcome"]
+        assert mia.get(f"/tasks/{asked.task}").json()["task"]["stage"] == stage
+        assert mia.get(f"/tasks/{asked.task}/landing").json()["landing"] == landing
+        assert asked.forge.proposal(REPOSITORY, asked.proposal).state == "open"
 
 
 def test_a_repository_the_caller_does_not_read_is_refused_with_the_reason(world):

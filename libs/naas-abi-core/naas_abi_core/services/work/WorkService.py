@@ -88,6 +88,12 @@ from naas_abi_core.services.work.host.host import (
     Ticked,
     WorkHost,
 )
+from naas_abi_core.services.work.host.landing_rules import (
+    landing_target as _landing_target,
+)
+from naas_abi_core.services.work.host.landing_rules import (
+    lands_on_entering as _lands_on_entering,
+)
 from naas_abi_core.services.work.host.lease import LEASE_SECONDS
 from naas_abi_core.services.work.host.run_events import RunEventStream, replay_from
 from naas_abi_core.services.work.iam_catalog import (
@@ -664,6 +670,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             workspace_container=self._workspace_container,
             master_git=master_git,
             action_rights=action_rights,
+            merge_rights=self._merge_refusal,
             members=lambda ctx: (
                 (lambda person: self._member(ctx.organisation, person=person))
                 if in_process
@@ -1632,6 +1639,15 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 action="source_control:Merge",
                 resource=name,
             )
+
+    def _merge_refusal(self, repository: str | None, number: int | None) -> str | None:
+        """Why the caller may not merge into the repository a task lands in, None when they may: a request's step that
+        lands a task asks it in its approver's call, as their own move or Land does (`_require_merge`)."""
+        try:
+            self._require_merge(repository, number)
+        except WorkRefused as refused:
+            return str(refused)
+        return None
 
     def _check_repository(self, repository: str | None, workspace: str) -> None:
         """A project may name `repository` only when the caller reads it in `source_control`: its branches, as the
@@ -2685,41 +2701,6 @@ def _served(found: T | None) -> T:
             "Tasks don't land here: the engine has no source_control service."
         )
     return found
-
-
-async def _landing_target(
-    work: WorkspaceWork, card: board_models.Task
-) -> tuple[str | None, int | None]:
-    """The repository a task lands in, and its pull request's number there: the record's when it has one (it lands
-    there, whatever became of the project's), else its project's repository, with no number."""
-    if work.pulls is not None:
-        record = await work.pulls.pull_request(card.id)
-        if record is not None and record.number is not None and record.forge:
-            return record.forge.repository, record.number
-    return (await work.projects.project(card.project_id)).repository, None
-
-
-async def _lands_on_entering(
-    work: WorkspaceWork,
-    task: board_models.Task,
-    workflow: board_models.Workflow,
-    target: str,
-) -> tuple[str | None, int | None] | None:
-    """Where a move of `task` into `target` lands it (its repository, and its pull request there), when the move
-    enters the column that lands and the task lands in a repository; else None."""
-    # Nothing lands: not its column, landing off, landed already, or archived.
-    if (
-        work.landing is None
-        or workflow.landing is None
-        or target != workflow.landing
-        or task.stage == target
-        or not task.lands
-        or task.landed
-        or task.archived
-    ):
-        return None
-    repository, number = await _landing_target(work, task)
-    return (repository, number) if repository is not None else None
 
 
 def _landing(landing: run_models.TaskLanding) -> Landing:

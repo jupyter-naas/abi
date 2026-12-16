@@ -5,7 +5,7 @@ and the landing switch `TaskBoard.choose_landing`. Each refusal comes back as Ac
 
 import contextlib
 import logging
-from collections.abc import Awaitable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import datetime
 from typing import Protocol
 
@@ -14,6 +14,7 @@ from naas_abi_core.services.work.board.domain.board import TaskBoard
 from naas_abi_core.services.work.board.domain.models import (
     WORK,
     EventKind,
+    Task,
     TaskError,
     TaskNotFound,
     by_hand,
@@ -50,9 +51,22 @@ class Land(Protocol):
 
 
 class BoardRequestTasks:
-    def __init__(self, board: TaskBoard, land: Land) -> None:
+    """`landable(task)`: whether the task would land on entering the column that lands, as its person's own move reads
+    it (None: always). `may_merge(task_id, column)`: refuses (ActionRefused) a step that lands the task when the
+    approver, in whose call it runs, may not merge into its repository: a `land` step (`column` None), or a move into
+    `column` that lands it. It changes nothing, as the person's own move or Land refuses up front (None: no check)."""
+
+    def __init__(
+        self,
+        board: TaskBoard,
+        land: Land,
+        landable: Callable[[Task], Awaitable[bool]] | None = None,
+        may_merge: Callable[[int, str | None], Awaitable[None]] | None = None,
+    ) -> None:
         self._board = board
         self._land = land
+        self._landable = landable
+        self._may_merge = may_merge
 
     async def task(self, task_id: int) -> RequestTask | None:
         try:
@@ -81,6 +95,7 @@ class BoardRequestTasks:
                 for target in workflow.columns
                 if crosses_a_gate(workflow, source.id, target.id)
             ),
+            await self._landable(task) if self._landable is not None else True,
         )
 
     async def land(
@@ -90,6 +105,8 @@ class BoardRequestTasks:
         unchanged_since: datetime | None,
         by: Actor | None = None,
     ) -> None:
+        if self._may_merge is not None:
+            await self._may_merge(task_id, None)
         with _refused(task_id):
             await self._land(task_id, expect=expect, unchanged_since=unchanged_since)
         if by is not None:
@@ -110,6 +127,8 @@ class BoardRequestTasks:
         unchanged_since: datetime | None,
         by: Actor | None = None,
     ) -> None:
+        if self._may_merge is not None:
+            await self._may_merge(task_id, column)
         with _refused(task_id):
             await self._board.move(
                 task_id, column, by=by, expect=expect, unchanged_since=unchanged_since

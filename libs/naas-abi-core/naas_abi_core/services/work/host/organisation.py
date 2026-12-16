@@ -263,6 +263,9 @@ class OrganisationBinding:
     action_rights: Callable[[OrganisationContext], ActionRights | None] = lambda ctx: (
         None
     )
+    # Why the caller may not merge into a repository a task lands in (repository, pull request number), None when they
+    # may: asked in a request approver's call before a step that lands the task. None: never asked.
+    merge_rights: Callable[[str | None, int | None], str | None] | None = None
     # Whether a person still has a role in the organisation (at it, or in one of its workspaces), asked in a worker
     # thread at each rights check: the live Masters of a person who has none are stopped. None: never asked.
     members: Callable[[OrganisationContext], Callable[[str], bool] | None] = (
@@ -778,7 +781,7 @@ def compose_organisation(
         coordinators,
         conversations,
         places,
-        OrganisationRequestTasks(scope),
+        OrganisationRequestTasks(scope, binding.merge_rights),
         clock=clock,
         every=timings.requests_every,
         masters=coordinator_masters,

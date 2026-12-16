@@ -37,6 +37,10 @@ from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.adapters.secondary.WorkSecondaryAdapterNATSClient import (
     WorkSecondaryAdapterNATSClient,
 )
+from naas_abi_core.services.work.coordinators.adapters.secondary.board_task_agents import (
+    BoardTaskAgents,
+)
+from naas_abi_core.services.work.coordinators.domain import ops
 from naas_abi_core.services.work.coordinators.domain.models import (
     organisation_key,
     project_key,
@@ -716,3 +720,31 @@ def test_a_coordinator_may_not_do_what_its_person_may_not(world, tool, denied):
     assert shown.task.stage == "scoping"
     assert not any("Checked." in n.body for n in shown.notes)
     assert titles == {"Plan it"}
+
+
+@pytest.mark.parametrize(
+    ("tool", "verb"),
+    [
+        ("coordinator_retry_landing", "retry_landing"),
+        ("coordinator_reopen_pr", "reopen_pull"),
+    ],
+)
+def test_an_admin_s_coordinator_lands_nothing_itself(world, monkeypatch, tool, verb):
+    """Ada may land her task herself, but her coordinator may not: its account never holds `work:LandTask`, whoever its
+    person is. Its retry of a landing, or its reopen of a pull request, is refused, says to ask a request with a `land`
+    step, and reaches no landing."""
+    reached: list[int] = []
+
+    async def landing(self: Any, task_id: int) -> Any:
+        reached.append(task_id)
+
+    monkeypatch.setattr(BoardTaskAgents, verb, landing)
+    # As if its landing had failed (no forge here): the op's own check of the landing lets it through.
+    monkeypatch.setattr(ops, "_check_retry", lambda task: None)
+    project, _key, session = _coordinator(world, "ada")
+    with world.as_("ada"):
+        task = world.work.create_task(project.id, NewTask("Ship it", stage="done"))
+
+    with pytest.raises(WorkInvalid, match="a request that has a `land` step"):
+        _tool(world, "ada", session, tool, task=task.id)
+    assert reached == []

@@ -13,6 +13,7 @@ by its stored document.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import logging
 from collections import defaultdict
@@ -56,6 +57,11 @@ from naas_abi_core.services.work.coordinators.domain.request_models import (
 )
 from naas_abi_core.services.work.coordinators.ports import ActionRights
 from naas_abi_core.services.work.host.composition import WorkspaceWork
+from naas_abi_core.services.work.host.landing_rules import (
+    landable,
+    landing_target,
+    lands_on_entering,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.sources import (
     CatalogProjects,
 )
@@ -78,6 +84,13 @@ log = logging.getLogger(__name__)
 
 NO_SESSION = "No agent session {session} of a task here."
 NO_LANDING = "Tasks don't land here: the engine has no `source_control` service."
+# A coordinator's own retry of a landing, or reopen of a pull request: its account never holds `work:LandTask`, whoever
+# its person is (`iam/agent_accounts.NEVER_ACTIONS`), so a landing goes through a request and its approver.
+LAND_BY_REQUEST = (
+    "You may not {what} yourself (work:LandTask): a coordinator's account never lands, whoever its person is. Ask "
+    "your person with a request that has a `land` step (`coordinator_ask`): the one who approves it lands the task, "
+    "with their own right."
+)
 
 
 class Scope(Protocol):
@@ -158,6 +171,54 @@ def _land(work: WorkspaceWork) -> Any:
     """How an approved request lands a task: the workspace's landing service, in the approver's call (each forge call
     is theirs, as the work service's `Acting` makes it); refused without one (no `source_control`)."""
     return work.landing.land if work.landing is not None else _refuse_land
+
+
+def _landable(work: WorkspaceWork) -> Callable[[Any], Awaitable[bool]]:
+    """Whether a task would land on entering the column that lands, as its person's own move reads it."""
+
+    async def check(task: Any) -> bool:
+        return await landable(work, task) is not None
+
+    return check
+
+
+def _may_merge(
+    work: WorkspaceWork, merge_rights: Callable[[str | None, int | None], str | None]
+) -> Callable[[int, str | None], Awaitable[None]]:
+    """Refuses a request's step that lands the task (a `land` step: `column` None; or a move into the column that
+    lands it) when its approver, in whose call it runs, may not merge into the task's repository: before the step
+    changes anything, as the person's own move and Land refuse up front (`WorkService._require_merge`)."""
+
+    async def check(task_id: int, column: str | None) -> None:
+        if work.landing is None:
+            return
+        try:
+            task = await work.board.task(task_id)
+        except TaskNotFound:
+            return  # the step says so
+        if column is None:
+            lands: tuple[str | None, int | None] | None = await landing_target(
+                work, task
+            )
+        else:
+            workflow = await work.board.workflow_of(task)
+            found = next(
+                (
+                    c.id
+                    for c in workflow.columns
+                    if c.id == column or c.label.lower() == column.strip().lower()
+                ),
+                column,
+            )
+            lands = await lands_on_entering(work, task, workflow, found)
+        if lands is None or lands[0] is None:
+            return
+        # IAM reads who asks from the call's context: the worker thread runs in a copy of it.
+        why = await asyncio.to_thread(merge_rights, *lands)
+        if why is not None:
+            raise ActionRefused(why)
+
+    return check
 
 
 def _joined(work: WorkspaceWork, name: str, make: Callable[[], Any]) -> Any:
@@ -372,14 +433,20 @@ class CheckedTaskAgents(OrganisationTaskAgents):
         await super().move(task_id, column, expect, who)
 
     async def retry_landing(self, task_id: int) -> None:
-        await self._check("LandTask", f"land #{task_id}", task_id=task_id)
+        await self._check_land(f"land #{task_id}", task_id)
         await super().retry_landing(task_id)
 
     async def reopen_pull(self, task_id: int) -> int:
-        await self._check(
-            "LandTask", f"open a pull request again for #{task_id}", task_id=task_id
-        )
+        await self._check_land(f"open a pull request again for #{task_id}", task_id)
         return await super().reopen_pull(task_id)
+
+    async def _check_land(self, what: str, task_id: int) -> None:
+        """`LandTask`, as its person's own Retry or reopen: the coordinator's account never holds it, so with IAM this
+        refuses, and says to ask a request with a `land` step."""
+        try:
+            await self._check("LandTask", what, task_id=task_id)
+        except ActionRefused:
+            raise ActionRefused(LAND_BY_REQUEST.format(what=what)) from None
 
     async def new_task(
         self,
@@ -410,17 +477,32 @@ class CheckedTaskAgents(OrganisationTaskAgents):
 
 
 class OrganisationRequestTasks:
-    """`coordinators.RequestTasks` over the organisation's boards. A land is refused until landing has its service."""
+    """`coordinators.RequestTasks` over the organisation's boards. A land is refused without a landing service.
+    `merge_rights(repository, number)`: why the caller may not merge into that repository, None when they may (None:
+    no check, no IAM here); asked in the approver's call before a step that lands."""
 
-    def __init__(self, scope: Scope) -> None:
+    def __init__(
+        self,
+        scope: Scope,
+        merge_rights: Callable[[str | None, int | None], str | None] | None = None,
+    ) -> None:
         self._scope = scope
+        self._merge_rights = merge_rights
 
     async def _of(self, task_id: int) -> BoardRequestTasks:
         work = await self._scope.of_task(task_id)
         if work is None:
             raise ActionRefused(f"No task #{task_id}.")
+        merge_rights = self._merge_rights
         return _joined(
-            work, "request_tasks", lambda: BoardRequestTasks(work.board, _land(work))
+            work,
+            "request_tasks",
+            lambda: BoardRequestTasks(
+                work.board,
+                _land(work),
+                _landable(work),
+                _may_merge(work, merge_rights) if merge_rights is not None else None,
+            ),
         )
 
     async def task(self, task_id: int) -> RequestTask | None:

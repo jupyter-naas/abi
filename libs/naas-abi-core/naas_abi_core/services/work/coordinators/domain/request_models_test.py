@@ -116,7 +116,7 @@ def test_a_task_finds_a_column_by_id_or_label():
     assert (task.label("done"), task.label("gone")) == ("Done", "gone")
 
 
-def _landing_task(lands: bool = True) -> RequestTask:
+def _landing_task(lands: bool = True, landable: bool = True) -> RequestTask:
     return RequestTask(
         44,
         3,
@@ -124,6 +124,7 @@ def _landing_task(lands: bool = True) -> RequestTask:
         (ColumnView("review", "Review"), ColumnView("done", "Done", lands=True)),
         T0,
         lands=lands,
+        landable=landable,
     )
 
 
@@ -141,6 +142,22 @@ def test_a_move_into_the_column_that_lands_needs_the_landing_right_while_landing
         "move:review",
     )
     assert step_rights(into_done, "done", _landing_task()) == ("move:done",)
+
+
+def test_a_move_into_the_column_that_lands_needs_no_landing_right_when_nothing_would_land():
+    """No landing service, no repository, landed already or archived (`landable` False): the person's own move into
+    the column that lands lands nothing and needs no `work:LandTask`, so the request needs none either, landing on or
+    not."""
+    into_done = Step(StepKind.MOVE, "done")
+    on = Step(StepKind.LANDING_ON)
+
+    assert step_rights(into_done, "review", _landing_task(landable=False)) == (
+        "move:done",
+    )
+    assert rights((on, into_done), "review", _landing_task(False, False)) == (
+        "landing:on",
+        "move:done",
+    )
 
 
 def test_a_step_that_turns_landing_on_or_off_counts_for_the_next_moves():

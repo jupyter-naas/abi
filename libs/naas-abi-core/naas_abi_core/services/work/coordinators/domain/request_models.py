@@ -266,6 +266,9 @@ class RequestTask:
     # The moves that approve a stage on its workflow, as (from, to) column ids (`workflow.crosses_a_gate`): such a
     # move needs `approve:<column>` too.
     gates: frozenset[tuple[str, str]] = frozenset()
+    # Whether it would land on entering the column that lands, landing on or off aside, as the person's own move reads
+    # it: False when the engine lands no task, it landed already, it is archived, or it has no repository.
+    landable: bool = True
 
     def column(self, wanted: str) -> ColumnView | None:
         """A column by its id, or by its label in any case."""
@@ -284,7 +287,8 @@ def step_rights(
     """The rights `step` needs from the column `stage`, as `RequestApprovers` checks them: its own name;
     `approve:<column>` for a move that approves a stage on the task's workflow, as a person's own move needs
     `work:ApproveStage` there too; and `land` for a move into the column that lands while landing is on (`lands`;
-    None: the task's own), which lands the task, as a person's own move needs `work:LandTask` there too."""
+    None: the task's own) and the task would land (`RequestTask.landable`), which lands the task, as a person's own
+    move needs `work:LandTask` there too."""
     needed = [str(step)]
     if step.kind is StepKind.MOVE and step.column is not None and task is not None:
         if (stage, step.column) in task.gates:
@@ -292,6 +296,7 @@ def step_rights(
         on = task.lands if lands is None else lands
         if (
             on
+            and task.landable
             and step.column != stage
             and any(c.lands and c.id == step.column for c in task.columns)
         ):
