@@ -23,6 +23,7 @@ from naas_abi_cli.cli.deploy.dokploy import (
     ENV_FILE,
     SECRETS_FILE,
     DokployDeployError,
+    _templates,
     setup_dokploy_deploy,
 )
 from naas_abi_cli.cli.deploy.local import setup_local_deploy
@@ -470,6 +471,69 @@ def test_the_deploy_files_the_compose_mounts_are_rendered(
     if coding:
         script = (project / ".deploy/docker/bootstrap-coding.sh").read_text()
         assert 'ENV_FILE="${CODING_SECRETS_FILE:-/host/.env}"' in script
+
+
+# The telemetry block `abi new project` writes into config.local.yaml.
+_TELEMETRY = """\
+# Tracing: spans go to the `jaeger` service of docker-compose.yml.
+telemetry:
+  enabled: true
+  otlp_endpoint: "http://jaeger:4318"
+  query_url: "http://jaeger:16686"
+  # The Jaeger UI, on this machine only.
+  ui_url: "http://localhost:16686"
+"""
+
+
+def _telemetry(project: Path) -> dict | None:
+    """The engine's view of config.dokploy.yaml's telemetry block."""
+    text = (project / CONFIG_FILE).read_text(encoding="utf-8")
+    config = EngineConfiguration.render_without_secrets(text, base_dir=str(project))
+    return config.get("telemetry")
+
+
+@pytest.mark.parametrize("nats, coding", MODES)
+def test_the_stack_traces_to_jaeger_without_its_ui(
+    tmp_path: Path, nats: bool, coding: bool
+) -> None:
+    """Dokploy publishes no port and no route for the Jaeger UI, so the
+    config has no link to it: the System app reads traces through the API."""
+    config = _CONFIG.replace(
+        "      openrouter_api_key:",
+        '      ui_url: "https://keep.example"\n      openrouter_api_key:',
+    )
+    project = _project(tmp_path, nats=nats, config=config + _TELEMETRY)
+    _deploy(project, include_coding=coding)
+    text = (project / CONFIG_FILE).read_text(encoding="utf-8")
+
+    assert _telemetry(project) == {
+        "enabled": True,
+        "otlp_endpoint": "http://jaeger:4318",
+        "query_url": "http://jaeger:16686",
+    }
+    # The line and its comment go; the rest of the file stays as it was.
+    assert "Jaeger UI" not in text and "localhost:16686" not in text
+    assert "# Tracing: spans go to the `jaeger` service" in text
+    assert 'ui_url: "https://keep.example"' in text
+    shipped = project / ".deploy/docker/jaeger/jaeger.yaml"
+    template = Path(_templates("local")) / "docker/jaeger/jaeger.yaml"
+    assert shipped.read_text(encoding="utf-8") == template.read_text(encoding="utf-8")
+
+
+def test_a_project_without_tracing_keeps_it_off(tmp_path: Path) -> None:
+    project = _project(tmp_path, nats=True)
+    _deploy(project)
+
+    assert _telemetry(project) is None
+
+
+def test_a_ui_url_that_cannot_be_removed_is_refused(tmp_path: Path) -> None:
+    config = _CONFIG + 'telemetry: {enabled: true, ui_url: "http://localhost:16686"}\n'
+    project = _project(tmp_path, nats=True, config=config)
+
+    with pytest.raises(DokployDeployError, match="telemetry.ui_url"):
+        _deploy(project)
+    assert not (project / CONFIG_FILE).exists()
 
 
 _PERSISTENT = {

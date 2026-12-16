@@ -283,6 +283,49 @@ Consequences:
 - Tests: `deploy/stack_access_test.py` renders every Compose file and runs the Fuseki,
   Redis and Qdrant start scripts.
 
+## Decision: Jaeger in the Compose stacks, traces on disk for 7 days
+
+Decision:
+
+- The repository's `docker-compose.yml` (`abi stack start`), the `abi deploy local`
+  template and the `abi deploy dokploy` template run a `jaeger` service by default (no
+  profile): Jaeger v2, a pinned `jaegertracing/jaeger` tag. Its config is
+  `.deploy/docker/jaeger/jaeger.yaml` (`deploy/templates/local/docker/jaeger/jaeger.yaml`,
+  which `abi deploy dokploy` writes too): OTLP/HTTP in on 4318, query API and UI on
+  16686, no self-tracing, no metrics endpoint, the health endpoint on the container's
+  loopback (13133).
+- Spans are in Badger on the `jaeger_data` volume (`/badger`, `ephemeral: false`), so a
+  restart loses none; Badger deletes them after 7 days (`ttl.spans: 168h`). No stack uses
+  `memstore`.
+- The image runs as uid 10001 and a new volume belongs to root: the one-shot
+  `jaeger-init` (the same image, as root) gives `/badger` to that user, and `jaeger`
+  starts once it succeeded.
+- Nothing waits for Jaeger. The engine sends spans in the background and drops them
+  while Jaeger is down, so a tracing problem never stops the platform.
+- The UI has no login. The repository and local stacks publish 16686 on `127.0.0.1`
+  only (the query API shares the port); OTLP is not published. Dokploy publishes no
+  port and has no Traefik route for it.
+- `config.local.yaml` (the repository's and `abi new project`'s) has `telemetry:` on:
+  `otlp_endpoint: http://jaeger:4318`, `query_url: http://jaeger:16686`,
+  `ui_url: http://localhost:16686`. `abi deploy dokploy` removes `telemetry.ui_url`
+  (and the comment lines above it) from `config.dokploy.yaml`, and refuses a config
+  where it cannot (`_without_trace_ui`). The Nexus System app reads traces through the
+  API at `query_url`.
+- The file is `jaeger.yaml`, not `config.yaml`: the repository's `.gitignore` ignores
+  every `config.yaml`, and the CLI package build leaves out what git ignores.
+
+Consequences:
+
+- A project made before this has no `jaeger` service until
+  `abi deploy local --regenerate`, and no tracing until its `config.local.yaml` has the
+  `telemetry:` block (see the CLI README, `abi deploy local`).
+- `abi stack status` lists `jaeger` and `jaeger-init` (`stack_services.py`); the service
+  portal links the UI.
+- Tests: `deploy/jaeger_stack_test.py` (every Compose file, the config, and a real
+  Jaeger restarted on a new volume when Docker is there), `deploy/local_test.py`,
+  `deploy/dokploy_test.py`, `repository_stack_test.py`, `new/config_template_test.py`,
+  `stack_services_test.py`.
+
 ## Decision: the coding stack's networks and Coder's owner
 
 Decision:

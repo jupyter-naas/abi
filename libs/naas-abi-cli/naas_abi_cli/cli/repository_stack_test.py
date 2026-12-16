@@ -173,6 +173,7 @@ def test_docker_compose_reads_the_legacy_profile(tmp_path: Path) -> None:
     legacy = _compose_services(tmp_path, "legacy")
 
     assert "nats" in default
+    assert {"jaeger", "jaeger-init"} <= default
     assert not LEGACY_SERVICES & default
     assert legacy - default == LEGACY_SERVICES
 
@@ -214,3 +215,19 @@ def test_the_repository_mcp_server_keeps_off_by_default_and_holds_no_key() -> No
     names = [str(item).split("=", 1)[0] for item in service["environment"]]
     assert RETIRED_KEY not in names
     assert "MCP_ALLOWED_HOSTS" in names
+
+
+def test_abi_stack_start_traces_to_the_jaeger_service(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The engine and the Nexus API send spans to the stack's Jaeger, and the
+    Nexus System app reads them through the API at its query API."""
+    telemetry = _render(
+        REPO_ROOT / "config.local.yaml", monkeypatch, tmp_path
+    ).telemetry
+
+    assert telemetry.enabled is True
+    assert telemetry.otlp_endpoint == "http://jaeger:4318"
+    assert telemetry.query_url == "http://jaeger:16686"
+    # The UI, published on this machine only.
+    assert telemetry.ui_url == "http://localhost:16686"

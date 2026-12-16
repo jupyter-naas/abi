@@ -260,3 +260,24 @@ def test_the_dev_config_names_no_provider_so_abi_dev_up_adds_the_builtin_one() -
         "identity:"
         in open(os.path.join(_TEMPLATES_DIR, "config.yaml"), encoding="utf-8").read()
     )
+
+
+# =============================================================================
+# Tracing: the Docker stack runs Jaeger, with traces on disk for 7 days.
+# =============================================================================
+
+
+@pytest.mark.parametrize("nats", [True, False])
+def test_the_docker_config_traces_to_the_jaeger_service(nats: bool) -> None:
+    from naas_abi_core.engine.engine_configuration.EngineConfiguration import (
+        TelemetryConfiguration,
+    )
+
+    telemetry = TelemetryConfiguration.model_validate(
+        _render("config.local.yaml", nats=nats)["telemetry"]
+    )
+
+    assert telemetry.enabled is True
+    assert telemetry.otlp_endpoint == "http://jaeger:4318"
+    assert telemetry.query_url == "http://jaeger:16686"
+    assert telemetry.ui_url == "http://localhost:16686"
