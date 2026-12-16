@@ -62,7 +62,7 @@ export function DataCard({
         <dl className="data-card-facts">
           {facts.map((fact) => (
             <div key={fact.id}>
-              <dt>{fact.label}</dt>
+              <dt title={typeof fact.label === 'string' ? fact.label : undefined}>{fact.label}</dt>
               <dd>{fact.value}</dd>
             </div>
           ))}

@@ -543,3 +543,8 @@
 .graph-explorer-more { display: block; margin: 6px 0 10px 24px; font-size: 12px; color: var(--workspace-accent, var(--color-primary)); }
 .graph-explorer-more:hover { text-decoration: underline; }
 .graph-check.is-absent .graph-check-count { opacity: .55; }
+.graph-explorer-flat-row > button[data-ontology-tree-item] { padding-left: 0; }
+/* The graphs' gallery: a card's figures on one line, their titles cut short when narrow. */
+.knowledge-graph-page .data-card-facts { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.knowledge-graph-page .data-card-facts > div { min-width: 0; }
+.knowledge-graph-page .data-card-facts dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

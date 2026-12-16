@@ -29,6 +29,13 @@ import { graphClassBuckets, individualPageQuery } from '@/lib/graph-explorer-pag
 import { ExplorerClassInstances } from './explorer-class-instances';
 import './graph-explorer.css';
 
+/** "N individuals", or "n of N individuals" when graphs or classes are picked. */
+export function individualsCount(total: number | null | undefined, selected: number | null | undefined): string {
+  if (total == null) return 'Counting individuals…';
+  if (selected == null) return `${total.toLocaleString()} individuals`;
+  return `${selected.toLocaleString()} of ${total.toLocaleString()} individuals`;
+}
+
 export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
   const router = useRouter();
   const query = useSearchParams().toString();
@@ -47,7 +54,9 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
   const list = useWorkspaceGraphList(workspaceId);
   const request = useGraphExplorer(workspaceId, scope.graphs);
   // The count under the list: the graphs' Individuals KPI, as the Knowledge graph page shows it.
-  const kpis = useGraphKpis(workspaceId, scope.graphs);
+  // The count under the tabs: every individual, or the selection's (graphs, classes) of them.
+  const allKpis = useGraphKpis(workspaceId, []);
+  const scopedKpis = useGraphKpis(workspaceId, scope.graphs);
   // A-Z previews the individuals themselves (Hierarchy and BFO 7B keep the classes).
   const az = !scope.hierarchy && !scope.bfo;
   const listing = useIndividualsListing(workspaceId, scope.graphs, scope.classes, az && !searching);
@@ -401,6 +410,20 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
         />
         {searching && <button type="button" aria-label="Clear search" onClick={() => setSearch('')} className="absolute right-2 top-2.5 text-muted-foreground"><X size={12} /></button>}
       </label>
+      {searching || scope.graphs.length || scope.classes.length ? (
+        <div className="flex justify-start">
+          <button
+            type="button"
+            className="text-xs text-workspace-accent hover:underline"
+            onClick={() => {
+              setSearch('');
+              navigate({ graph: null, classFilter: null, class: null, find: null, page: null });
+            }}
+          >
+            Clear all filters
+          </button>
+        </div>
+      ) : null}
       </div>
       {searching ? (
         <section {...treeKeyboard} className="graph-explorer-class-list graph-explorer-search-results" aria-label="Search results" aria-busy={hits.loading}>
@@ -535,7 +558,14 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
       <p className="graph-explorer-list-count">
         {request.loading
           ? 'Loading classes…'
-          : `${kpis?.named_individuals != null ? `${kpis.named_individuals.toLocaleString()} individuals` : 'Counting individuals…'}${
+          : `${individualsCount(
+              allKpis?.named_individuals,
+              scope.classes.length
+                ? classes.filter((c) => scope.classes.includes(c.uri)).reduce((total, c) => total + c.count, 0)
+                : scope.graphs.length
+                  ? scopedKpis?.named_individuals
+                  : undefined,
+            )}${
               request.data?.pending?.length
                 ? ` · counting ${request.data.pending.length} more graph${request.data.pending.length > 1 ? 's' : ''}…`
                 : ''
@@ -556,8 +586,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
               <ul aria-label="Individuals A-Z">
                 {listing.items.map((hit) => (
                   <li key={`${hit.graph_uri}:${hit.uri}`} data-ontology-tree-row>
-                    <div className="graph-explorer-tree-row">
-                      <span className="graph-explorer-disclosure" />
+                    <div className="graph-explorer-tree-row graph-explorer-flat-row">
                       <button
                         type="button"
                         data-ontology-tree-item={`${hit.graph_uri}:${hit.uri}`}
