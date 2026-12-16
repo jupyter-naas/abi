@@ -78,7 +78,8 @@ def _build_subclass_index(root: type = LogProcess) -> dict[str, type]:
         uri = getattr(cls, "_class_uri", None)
         if uri:
             index[str(uri)] = cls
-        for sub in cls.__subclasses__():
+        subclasses: list[type] = cls.__subclasses__()
+        for sub in subclasses:
             walk(sub)
 
     walk(root)
