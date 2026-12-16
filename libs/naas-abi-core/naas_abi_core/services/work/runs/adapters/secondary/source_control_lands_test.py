@@ -4,7 +4,10 @@ from typing import Any
 import pytest
 
 from naas_abi_core.engine.call_context import as_service_account, current_call_context
-from naas_abi_core.services.source_control.SourceControlPorts import RepoNotFoundError
+from naas_abi_core.services.source_control.SourceControlPorts import (
+    RepoNotFoundError,
+    SourceControlError,
+)
 from naas_abi_core.services.work.runs.adapters.contracts.lands_contract import (
     BRANCH,
     BROKEN,
@@ -323,11 +326,13 @@ async def test_an_empty_file_with_no_content_is_nothing_to_scan_and_lands():
 
 
 class PushedBeforeTheMerge:
-    """`source_control`, where the agent pushes the task's branch again between the landing's read and its merge."""
+    """`source_control`, where the agent pushes the task's branch again between the landing's read and its merge.
+    `silent`: after the merge, the forge lists no branches (it answers 503)."""
 
-    def __init__(self, world: OneRepository) -> None:
+    def __init__(self, world: OneRepository, silent: bool = False) -> None:
         self.world = world
         self.late: str | None = None
+        self.silent = silent
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.world.world.source_control, name)
@@ -336,6 +341,11 @@ class PushedBeforeTheMerge:
         if self.late is None:
             self.late = self.world.push(BRANCH, files={"late.py": "late = 1\n"})
         return self.world.world.source_control.merge(**arguments)
+
+    def list_branches(self, **arguments: Any) -> Any:
+        if self.silent and self.late is not None:
+            raise SourceControlError("Service Unavailable", status=503)
+        return self.world.world.source_control.list_branches(**arguments)
 
 
 @pytest.mark.parametrize("pinned", [True, False])
@@ -366,3 +376,30 @@ async def test_a_push_between_the_read_and_the_merge_merges_nothing(pinned):
 
     assert world.file("feat/new", "late.py") is None
     assert world.head("feat/new") != forge.late
+
+
+async def test_a_forge_that_does_not_answer_after_a_moved_head_still_says_the_branch_moved():
+    world = OneRepository(SourceControlWorld(), "acme/web")
+    world.make_branch("feat/new")
+    reviewed = world.push(BRANCH)
+    forge = PushedBeforeTheMerge(world, silent=True)
+
+    with pytest.raises(LandingFailed) as failed:
+        await SourceControlLands(forge, _scan()).land(
+            LandSpec(
+                12,
+                WEB,
+                BRANCH,
+                "feat/new",
+                repository=world.repository,
+                new_branch=True,
+                made_from="main",
+                pin=reviewed,
+            )
+        )
+
+    assert str(failed.value) == (
+        f"{BRANCH} moved after it was read at {reviewed[:8]}, so nothing merged, and the forge did not say where it "
+        "is now: Retry, which lands it only at the head that was reviewed."
+    )
+    assert world.file("feat/new", "late.py") is None

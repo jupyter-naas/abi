@@ -545,7 +545,12 @@ class PullRequestService:
             else None
         )
         kept = landing and record is not None and record.number is not None
-        if (why := _why_none(task, project, build, kept)) is not None:
+        why = _why_none(task, project, build, kept)
+        if why is None and build is not None and _base_of(task, build) is None:
+            # A new branch whose origin the work service doesn't know: no pull request, so no review either (before
+            # the entry's save, which would wait for a head no read can give).
+            why = f"The work service doesn't know which branch {task.target} was made from: no pull request."
+        if why is not None:
             if review and record is not None and not _follows(record):
                 record = _unreviewed(record, self._clock())
             return await self._none(task, record, why)
@@ -584,9 +589,7 @@ class PullRequestService:
     ) -> PullRequestRecord:
         new_branch = lands_on_new_branch(task, build.base)
         base = _base_of(task, build)
-        if base is None:
-            why = f"The work service doesn't know which branch {task.target} was made from: no pull request."
-            return await self._none(task, record, why)
+        assert base is not None  # `_open` gives no pull request without it
         head = task.target if new_branch else None
         branch = build.branch
         assert branch is not None

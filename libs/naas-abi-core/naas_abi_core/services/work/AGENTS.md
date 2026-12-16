@@ -834,7 +834,11 @@ read; None until a read finds the branch). `pushed` stays the lease of the next 
     to land"); one that started a review and read no head fails with "… has no head that was reviewed", before
     `Lands.land` reads anything. The merge onto the new branch is pinned to that head (`head_sha`), and a push between
     the read and the merge fails the same way. Pull requests turned off after the review change nothing of this.
-    Only a new-branch task that started no review lands its branch as it is now.
+    Only a new-branch task that started no review lands its branch as it is now: one that never entered QA, or
+    whose origin branch the work service doesn't know (no `made_from`, no `new_from`), as QA opens no pull request for
+    it and starts no review.
+  - The git `Lander` (not bound) can't hold a landing to a head: it refuses a pinned `LandSpec` or `PushSpec`
+    (LandingFailed), so a composition that binds it never merges an unpinned head.
   - A record of shape 3 reads with `reviewed_from` = `reviewed` (`_reviewed_from_as_reviewed`): for a new-branch task
     whose new branch took the work as a merge, the branch is not at it, and Done lands nothing until QA again.
 

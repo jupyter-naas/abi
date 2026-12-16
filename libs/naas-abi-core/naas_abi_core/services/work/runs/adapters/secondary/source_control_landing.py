@@ -551,17 +551,28 @@ class SourceControlLands:
             except MergeConflictError:
                 return LandResult(base, conflict=True, pull_number=proposal.number)
             except ProposalHeadChangedError:
-                if (
-                    spec.pin is not None
-                    and (now := _branches(self._source_control, repo).get(spec.branch))
-                    != spec.pin
-                ):
+                moved = f"{spec.branch} moved after it was read at {head[:SHORT]}, so nothing merged"
+                if spec.pin is None:
+                    raise LandingFailed(
+                        f"{moved}: Retry to land its new head."
+                    ) from None
+                try:
+                    now = _branches(self._source_control, repo).get(spec.branch)
+                except Exception as exc:
+                    if not (
+                        _unreachable(exc)
+                        or isinstance(exc, (SourceControlError, IAMError))
+                    ):
+                        raise
+                    # The forge said it moved: that stays the reason, and a Retry reads where it is now.
+                    raise LandingFailed(
+                        f"{moved}, and the forge did not say where it is now: Retry, which lands it only at the "
+                        "head that was reviewed."
+                    ) from None
+                if now != spec.pin:
                     # Pushed to between the read and the merge: what it holds now was not reviewed.
                     raise HeadNotReviewed(None, spec.pin, now) from None
-                raise LandingFailed(
-                    f"{spec.branch} moved after it was read at {head[:SHORT]}, so nothing merged: Retry to land "
-                    "its new head."
-                ) from None
+                raise LandingFailed(f"{moved}: Retry.") from None
             except MergeBlockedError as blocked:
                 raise LandingFailed(
                     f"The forge refused to merge PR #{proposal.number}: {blocked}"

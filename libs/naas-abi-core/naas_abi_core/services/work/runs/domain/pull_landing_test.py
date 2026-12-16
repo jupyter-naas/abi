@@ -1538,6 +1538,31 @@ async def test_a_new_branch_task_that_never_entered_qa_lands_its_branch_at_its_h
     assert (spec.new_branch, spec.pin) == (True, None)
 
 
+async def test_a_new_branch_task_whose_origin_is_not_known_starts_no_review_and_lands_its_branch():
+    """No `made_from` and no `new_from`: QA can't open a pull request, so it starts no review, and Done lands the
+    branch as it did before reviews (each entry into QA, the first and a later one)."""
+    w = await setup(opened=False, target=NEW, new_branch=True)
+    await w.runs.save(dataclasses.replace(await w.runs.get("b1"), base=NEW))
+
+    for _ in range(2):
+        entered = await enters_qa(w)
+        assert entered.reason == (
+            f"The work service doesn't know which branch {NEW} was made from: no pull request."
+        )
+        assert (entered.review_entered, entered.reviewed, entered.reviewed_from) == (
+            False,
+            None,
+            None,
+        )
+        assert w.sandbox.pushes == []  # nothing read, nothing put on the new branch
+    w.tasks.move("done")
+    landed = await entered_done(w)
+
+    assert landed.status is LandingStatus.LANDED
+    [spec] = w.sandbox.lands
+    assert (spec.new_branch, spec.pin) == (True, None)
+
+
 async def test_pull_requests_turned_off_after_qa_still_land_a_new_branch_task_only_at_the_head_reviewed():
     w = await new_branch_task()
     off = Projects(dataclasses.replace(WEB, pull_requests=False))
