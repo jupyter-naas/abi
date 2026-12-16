@@ -35,7 +35,7 @@ afterEach(async () => {
 });
 
 async function setup() {
-  const calls = { openClass: vi.fn(), openBucket: vi.fn(), openNetwork: vi.fn(), openIndividual: vi.fn() };
+  const calls = { openClass: vi.fn(), openBucket: vi.fn(), openNetwork: vi.fn(), openIndividual: vi.fn(), exploreIndividual: vi.fn() };
   mounted = await mount(GraphKnowledgeComposition, {
     target: { scope: 'workspace', workspaceId: 'ws' },
     graphUri: 'urn:g',
@@ -48,6 +48,7 @@ async function setup() {
     onOpenIndividuals: () => undefined,
     onOpenNetwork: calls.openNetwork,
     onOpenIndividual: calls.openIndividual,
+    onExploreIndividual: calls.exploreIndividual,
   });
   return calls;
 }
@@ -69,14 +70,19 @@ describe('Composition › a bar opens its individuals', () => {
     expect(dialog()).toBeNull();
   });
 
-  it('reads a bucket through its classes and opens an individual from the list', async () => {
+  it('reads a bucket through its classes; an individual opens Explore centred on it, its arrow its page', async () => {
     const calls = await setup();
     await mounted!.click(bar('Material Entity'));
     await mounted!.flush();
     expect(reads.at(-1)?.body.class_uris).toEqual(['urn:Company']);
     await mounted!.click(document.querySelector('[data-composition-detail] .ontology-bfo-bucket-detail-row'));
-    expect(calls.openIndividual).toHaveBeenCalledWith('urn:acme');
+    expect(calls.exploreIndividual).toHaveBeenCalledWith('urn:acme');
+    expect(calls.openIndividual).not.toHaveBeenCalled();
     expect(calls.openBucket).not.toHaveBeenCalled();
+    await mounted!.click(bar('Material Entity'));
+    await mounted!.flush();
+    await mounted!.click(document.querySelector('[aria-label="Open the page of Acme"]'));
+    expect(calls.openIndividual).toHaveBeenCalledWith('urn:acme');
   });
 
   it('searches the individuals on the server from the top of the dialog', async () => {

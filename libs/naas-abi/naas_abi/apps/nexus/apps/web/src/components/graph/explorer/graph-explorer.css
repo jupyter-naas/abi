@@ -523,3 +523,6 @@
 .graph-composition-detail-search input { padding-left:30px; }
 .graph-network-mode-help { margin:6px 0 8px; font-size:12px; line-height:1.45; color:var(--muted-foreground-hex); }
 .graph-workspace-layouts { display:flex; flex-wrap:wrap; gap:4px; margin:0; }
+.graph-composition-detail-item { display:flex; align-items:center; gap:4px; }
+.graph-composition-detail-item .ontology-bfo-bucket-detail-row { flex:1; min-width:0; }
+.graph-composition-detail-page { flex-shrink:0; }

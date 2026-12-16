@@ -2,11 +2,12 @@
 
 /**
  * Overview › composition (#2024): a bar's detail. Clicking a bucket, a class or a relationship
- * opens, in the middle of the page, the individuals it counts (a page at a time), each one
- * opening its own page, and a way on to the graph's Explore seeded with that selection.
+ * opens, in the middle of the page, the individuals it counts (a page at a time): each one
+ * opens Explore centred on it (its page from the arrow at the end of its row), and a button
+ * leads on to the graph seeded with the whole selection.
  */
 import { useEffect, useState } from 'react';
-import { ArrowRight, Loader2, Search } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Loader2, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -42,12 +43,16 @@ export function GraphCompositionDetail({
   graphUri,
   detail,
   onClose,
+  onExploreIndividual,
   onOpenIndividual,
 }: {
   target: KnowledgeGraphTarget;
   graphUri: string;
   detail: CompositionDetail;
   onClose: () => void;
+  /** Explore centred on an individual (a click on its row). */
+  onExploreIndividual: (uri: string) => void;
+  /** An individual's own page; none on the platform. */
   onOpenIndividual?: (uri: string) => void;
 }) {
   const [items, setItems] = useState<ExplorerInstanceHit[]>([]);
@@ -147,24 +152,32 @@ export function GraphCompositionDetail({
               </span>
             );
             return (
-              <li key={`${item.graph_uri}|${item.uri}`}>
+              <li key={`${item.graph_uri}|${item.uri}`} className="graph-composition-detail-item">
+                <button
+                  type="button"
+                  className="ontology-bfo-bucket-detail-row"
+                  title={`Explore the graph around ${item.label || localName(item.uri)}`}
+                  onClick={() => {
+                    onExploreIndividual(item.uri);
+                    onClose();
+                  }}
+                >
+                  {text}
+                </button>
                 {onOpenIndividual ? (
                   <button
                     type="button"
-                    className="ontology-bfo-bucket-detail-row"
-                    title={item.uri}
+                    className="graph-icon-button graph-composition-detail-page"
+                    aria-label={`Open the page of ${item.label || localName(item.uri)}`}
+                    title="Open its page"
                     onClick={() => {
                       onOpenIndividual(item.uri);
                       onClose();
                     }}
                   >
-                    {text}
+                    <ArrowUpRight size={14} aria-hidden="true" />
                   </button>
-                ) : (
-                  <div className="ontology-bfo-bucket-detail-row graph-composition-static" title={item.uri}>
-                    {text}
-                  </div>
-                )}
+                ) : null}
               </li>
             );
           })}
