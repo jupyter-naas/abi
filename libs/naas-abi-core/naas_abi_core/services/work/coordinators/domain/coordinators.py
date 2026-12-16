@@ -9,9 +9,10 @@ the same provider, else it starts fresh and gets its brief as its first prompt. 
 Master's New does: a coordinator never stays stuck on a conversation that can't run again. A session that failed (its
 agent never started) is forgotten too, and its state's `error` says why. A refusal that a retry cannot clear (no login
 of its person can run it, logins not offered: `SessionFailure.lasting`) stops every start by itself (a wake of the work
-service, a sweep), or it would fail again at once, over and over: only a change starts it again (its person's logins
-change: `logins_changed`; its profile or the settings change; a switch), or its person's own act (a message, a
-thread's message, their Wake). Any other failure, in the service or of its session, waits longer before each start by
+service, a sweep), or it would fail again at once, over and over: a change starts it again (its person's logins change
+in this process: `logins_changed`; the settings change; a switch), or its person's own act (a message, a thread's
+message, their Wake). A change this process is not told of (logins offered in the workspace, its profile, logins in
+another process) is checked every `LASTING_RECHECK` seconds: the sweep starts it once, with reasons waiting. Any other failure, in the service or of its session, waits longer before each start by
 itself (`RETRY_FIRST` seconds, doubled each time up to `RETRY_LIMIT`). The reason (what woke it) waits in its
 queue and goes in as a prompt once its agent's turn ended, one at a time: a coordinator starting, or working on its
 brief or on the last reason, gets the next once its turn ended again. The next is a message first, then the reason about
@@ -93,10 +94,12 @@ NOT_YOURS = "Only its person switches a coordinator on or off, or sets its profi
 NOT_YOURS_TO_STOP = "Only its person stops a coordinator."
 ANYONE = "anyone"  # a person in a key that only names a place, which is the same for everyone
 LASTING = (
-    "It couldn't start: {why} It starts again once that changes (your logins, its profile), or when you write to it "
-    "or wake it."
+    "It couldn't start: {why} It starts again once that changes (your logins, its profile), when you write to it or "
+    "wake it, and it checks again by itself every 30 minutes."
 )
 RETRY = "It couldn't start: {why} It tries again in {wait}, or when you write to it or wake it."
+# A lasting refusal is checked again this often, by one start by itself: a change this process is not told of.
+LASTING_RECHECK = 30 * 60.0
 RETRY_FIRST = 30.0  # seconds before the first start by itself after a failed one
 RETRY_LIMIT = 30 * 60.0  # the longest wait between two starts by itself
 FAILED_UNSAID = "its agent session failed."
@@ -1036,7 +1039,7 @@ class Coordinators:
             ):
                 return
             if not self._may_start_by_itself(runtime):
-                return  # a lasting refusal waits for a change; another failure, for its wait to end
+                return  # a failed start waits: a lasting refusal, LASTING_RECHECK; another failure, its wait
             if not await self._wanted(chat) or not await self._reasons.pending(
                 chat.coordinator, chat.thread
             ):
@@ -1102,9 +1105,9 @@ class Coordinators:
             await self._launcher.stop(current.session_id)
 
     def _may_start_by_itself(self, runtime: _Runtime) -> bool:
-        """Whether a wake of the work service or a sweep may start it: no lasting refusal, and no wait after a failed
-        start still running."""
-        return not runtime.lasting and self._clock() >= runtime.retry_at
+        """Whether a wake of the work service or a sweep may start it: no wait after a failed start still running (a
+        lasting refusal's is `LASTING_RECHECK`)."""
+        return self._clock() >= runtime.retry_at
 
     def _failed_once(self, runtime: _Runtime) -> float:
         """One more failed start in a row: the wait before its next start by itself, in seconds."""
@@ -1210,7 +1213,9 @@ class Coordinators:
                 runtime.sent_at, runtime.brief_pending = None, False
                 why = _sentence(seen.error)
                 if seen.lasting:
-                    runtime.lasting, runtime.ended = True, False
+                    # The sweep checks it again in LASTING_RECHECK seconds, with reasons waiting.
+                    runtime.lasting, runtime.ended = True, True
+                    runtime.retry_at = self._clock() + LASTING_RECHECK
                     runtime.error = LASTING.format(why=why)
                 else:
                     wait = self._failed_once(runtime)

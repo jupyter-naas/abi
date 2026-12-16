@@ -351,7 +351,7 @@ async def test_a_coordinator_whose_agent_never_starts_says_why_and_waits_for_a_c
 ):
     """Each of its agent sessions fails at once, in a way a retry cannot clear (no login of its person can run its
     program): the first failure ends it, its state says why, and nothing starts it again by itself, neither the
-    service's reports, the sweep (however long it waits), nor a wake of the work service: else each failure starts a
+    service's reports, the sweep (before its 30-minute check), nor a wake of the work service: else each failure starts a
     fresh session at once, over and over. A change starts it again, fresh: its person adds a login, or writes to it,
     or wakes it (`again`; their message passes it too: `conversations_test`)."""
     why = "No login of yours can run this profile"
@@ -362,7 +362,7 @@ async def test_a_coordinator_whose_agent_never_starts_says_why_and_waits_for_a_c
     coordinators.sessions_changed({FIRST})
     await coordinators.settled()
     for _ in range(3):
-        parts.clock.now += 3600
+        parts.clock.now += 590  # checked again only after 30 minutes
         await coordinators.tick()
         await coordinators.settled()
     await woken(coordinators, "news of task 7")  # a wake of the work service
@@ -420,6 +420,30 @@ async def test_a_coordinator_whose_session_failed_otherwise_waits_longer_each_ti
         await coordinators.settled()
         assert len(parts.launcher.launches) == starts + 1
         assert parts.launcher.launches[-1].resume is None
+
+
+async def test_a_lasting_refusal_is_checked_again_every_30_minutes(parts):
+    """A change this process is not told of (logins offered in the workspace, its profile, logins in another process):
+    with reasons waiting, the sweep starts it once after 30 minutes; refused again, it waits 30 minutes more."""
+    parts.launcher.refusing = "Logins are not offered here"
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    for _ in range(2):
+        session = f"session-{4 + len(parts.launcher.launches)}"
+        coordinators.sessions_changed({session})
+        await coordinators.settled()
+        starts = len(parts.launcher.launches)
+        parts.clock.now += 30 * 60 - 1
+        await coordinators.tick()
+        await coordinators.settled()
+        assert len(parts.launcher.launches) == starts
+        parts.clock.now += 1
+        await coordinators.tick()
+        await coordinators.settled()
+        assert len(parts.launcher.launches) == starts + 1
+    coordinators.sessions_changed({f"session-{4 + len(parts.launcher.launches)}"})
+    await coordinators.settled()
+    assert "every 30 minutes" in ((await coordinators.state(WEB)).error or "")
 
 
 async def test_a_session_that_starts_then_fails_waits_longer_each_time_on_the_runs_launcher(

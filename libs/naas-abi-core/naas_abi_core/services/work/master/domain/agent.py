@@ -69,7 +69,12 @@ FAILED = (
 )
 # A coordinator's Master that couldn't start: a refusal a retry cannot clear waits for a change; any other, for a wait
 # that doubles each time. Its coordinator's next request for a Master is refused until then, saying why.
-LASTING_FOR = "It couldn't start: {why} Nothing starts it again until that changes (its person's logins, the Master's settings)."
+LASTING_FOR = (
+    "It couldn't start: {why} Its coordinator may ask again in 30 minutes, or once that changes (its person's logins, "
+    "the Master's settings), or its person approves a request for one."
+)
+# A lasting refusal is checked again this often: its coordinator's next request after it starts one.
+LASTING_RECHECK = 30 * 60.0
 RETRY_FOR = "It couldn't start: {why} Ask again in {wait} or later."
 RETRY_FIRST = 30.0
 RETRY_LIMIT = 30 * 60.0
@@ -367,7 +372,7 @@ class MasterAgent:
             if by is not None:
                 # A person approved its request: their own act, as their Start of their own Master.
                 _clear_failures(runtime)
-            if runtime.lasting or self._clock() < runtime.retry_at:
+            if self._clock() < runtime.retry_at:
                 # Its last start failed: never again at once, or it would fail again, over and over.
                 raise StartRefused(
                     runtime.error or f"{coordinator.label}'s Master couldn't start."
@@ -808,6 +813,7 @@ class MasterAgent:
                     said = FAILED.format(why=why)  # its person's Start always tries
                 elif seen.lasting:
                     runtime.lasting = True
+                    runtime.retry_at = self._clock() + LASTING_RECHECK
                     said = LASTING_FOR.format(why=why)
                 else:
                     said = RETRY_FOR.format(

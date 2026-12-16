@@ -991,7 +991,7 @@ async def test_a_coordinator_s_master_refused_for_want_of_a_login_waits_for_a_ch
         and "No login of yours can run this profile." in state.error
     )
     starts = len(parts.launcher.launches)
-    parts.now += 24 * 3600
+    parts.now += 30 * 60 - 1  # checked again only after 30 minutes
     with pytest.raises(StartRefused, match="No login of yours"):
         await started_for(agent)
     agent.logins_changed("usr_bob")  # another person's logins: nothing changes
@@ -1002,6 +1002,29 @@ async def test_a_coordinator_s_master_refused_for_want_of_a_login_waits_for_a_ch
     agent.logins_changed(ACME.key.person)
     await started_for(agent)
     assert (await agent.coordinator(ACME.key)).live
+
+
+async def test_a_lasting_refusal_of_a_coordinator_s_master_is_checked_again_every_30_minutes(
+    parts,
+):
+    """A change this process is not told of (logins offered in the workspace, the profile, logins in another process):
+    after 30 minutes its coordinator's next request starts one again; refused again, it waits 30 minutes more."""
+    agent = parts.agent()
+    await started_for(agent)
+    for session in ("session-5", "session-6"):
+        parts.launcher.report(
+            session, AgentState.FAILED, error="Logins are not offered", lasting=True
+        )
+        agent.sessions_changed({session})
+        await agent.settled()
+        starts = len(parts.launcher.launches)
+        parts.now += 30 * 60 - 1
+        with pytest.raises(StartRefused, match="not offered"):
+            await started_for(agent)
+        parts.now += 1
+        await started_for(agent)
+        assert len(parts.launcher.launches) == starts + 1
+    await agent.close()
 
 
 async def test_finish_saves_the_outcome_ends_its_answers_then_stops_its_session(parts):
