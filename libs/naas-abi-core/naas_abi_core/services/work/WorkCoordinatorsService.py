@@ -38,6 +38,7 @@ from naas_abi_core.engine.call_context import (
     current_call_context,
     use_call_context,
 )
+from naas_abi_core.services.agent_session.SessionCredentials import in_person
 from naas_abi_core.services.iam.guard import NEW_ID
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.names import container_name, resource_name
@@ -281,12 +282,17 @@ class CoordinatorOperations:
         key, organisation, place = self._coordinator(coordinator, "TalkToCoordinator")
         thread = _optional_id(thread_id, "thread_id")
         author = self._name()
+        own = _in_person(key.person)
 
         async def talk() -> LogEntry:
             org = await self._organisation(organisation, place[1])
             if thread is None:
-                return await org.conversations.message(key, author, text, key.person)
-            return await org.threads.message(key, thread, author, text, key.person)
+                return await org.conversations.message(
+                    key, author, text, key.person, in_person=own
+                )
+            return await org.threads.message(
+                key, thread, author, text, key.person, in_person=own
+            )
 
         entry = self._coordinators_run(talk)
         self._record(
@@ -302,10 +308,11 @@ class CoordinatorOperations:
     def wake_coordinator(self, coordinator: str) -> Coordinator:
         key, organisation, place = self._coordinator(coordinator, "TalkToCoordinator")
         why = WOKEN.format(name=self._name())
+        own = _in_person(key.person)
 
         async def wake() -> tuple[Any, LogCounts]:
             org = await self._organisation(organisation, place[1])
-            state = await org.conversations.wake(key, why, again=True)
+            state = await org.conversations.wake(key, why, again=own)
             return state, await org.conversations.counts(key)
 
         state, counts = self._coordinators_run(wake)
@@ -1064,6 +1071,13 @@ def _person(action: str = "GetCoordinator") -> str:
     if person is None or not coordinator_models.valid_person(person):
         raise PermissionDeniedError(f"work:{action}", "coordinator", message=NO_PERSON)
     return person
+
+
+def _in_person(person: str) -> bool:
+    """Whether the call is its person's own act, in person (Nexus for its signed-in person, their own credential): it
+    starts their coordinator after a failed start too. Not an agent's session key, a personal API key or a service
+    account acting for them: their call queues its text and waits as a wake of the work service does."""
+    return in_person(current_call_context(), person)
 
 
 def _actor() -> Actor:

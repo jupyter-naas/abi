@@ -290,10 +290,16 @@ class Conversations:
     # Writing to a coordinator
 
     async def message(
-        self, key: CoordinatorKey, author: str, text: str, by: str
+        self,
+        key: CoordinatorKey,
+        author: str,
+        text: str,
+        by: str,
+        in_person: bool = True,
     ) -> LogEntry:
         """A message from its person (`by`, their principal id; `author`, their name): kept with its author, and sent to
-        the coordinator, marked "From <author>:", once it takes input (it starts if need be). Raises OutOfScope (another
+        the coordinator, marked "From <author>:", once it takes input (it starts if need be). Written `in_person` (not by
+        an agent or a key acting for them), it starts it after a failed start too. Raises OutOfScope (another
         person's coordinator), StartRefused (off, can't start: nothing is kept), CoordinatorNotFound or
         InvalidRequest."""
         if by != key.person:
@@ -301,7 +307,7 @@ class Conversations:
         text = message_text(text)
         author = author_name(author)
         await self._coordinators.wake(
-            key, from_sender(author, text), message=True, again=True
+            key, from_sender(author, text), message=True, again=in_person
         )
         return await self.add(
             NewEntry(key, EntryKind.YOU, text, self._clock(), author=author)

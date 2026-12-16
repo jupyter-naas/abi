@@ -109,9 +109,9 @@ async def test_only_its_person_s_message_starts_again_a_coordinator_refused_for_
     chat,
 ):
     """Its agent never starts, in a way a retry cannot clear (no login of its person can run its program). A message
-    of another agent (its person's Master, the workspace's coordinator, a notice of the organisation's) queues its
-    text and starts nothing: else each one starts a fresh session that fails again. Its person's own message starts
-    it again."""
+    of another agent (its person's Master, the workspace's coordinator, a notice of the organisation's), or one written
+    for its person but not in person, queues its text and starts nothing: else each one starts a fresh session that
+    fails again. Its person's own message starts it again."""
     chat.parts.launcher.refusing = "No login of yours can run this profile"
     await chat.conversations.message(WEB, "Ada", "Look at #44.", by="ann")
     await chat.settled()
@@ -125,9 +125,11 @@ async def test_only_its_person_s_message_starts_again_a_coordinator_refused_for_
     await chat.conversations.notify(
         ORG_PLACE, WEB, "the organisation coordinator", "Added #12 in Incoming.", 12
     )
+    # Written for them but not in person (an agent's session key, a personal API key): it waits too.
+    await chat.conversations.message(WEB, "Ada", "Any news?", by="ann", in_person=False)
     await chat.settled()
     assert len(chat.parts.launcher.launches) == 1
-    assert (await chat.coordinators.state(WEB)).queued == 4
+    assert (await chat.coordinators.state(WEB)).queued == 5
 
     chat.parts.launcher.refusing = None
     await chat.conversations.message(WEB, "Ada", "Try again.", by="ann")

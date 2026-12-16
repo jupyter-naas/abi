@@ -576,11 +576,13 @@ class Coordinators:
         reason: str | None = None,
         task_id: int | None = None,
         message: bool = False,
+        again: bool = False,
     ) -> ThreadRun:
         """Starts the thread's agent unless it is live or starting, and queues `reason` (what was written in the thread,
         news of a task) to go in once it takes input, as `wake` does; none at its opening, which its brief holds.
         Raises StartRefused before anything starts (its coordinator off, its thread not open), which its run's `error`
-        says too. Raises InvalidRequest or CoordinatorNotFound."""
+        says too. `again`: its person's own act, in person, which starts it after a failed start too. Raises
+        InvalidRequest or CoordinatorNotFound."""
         text = None if reason is None else reason.strip()
         if text is not None and not text:
             raise InvalidRequest("Say what woke it.")
@@ -589,7 +591,7 @@ class Coordinators:
                 f"What woke it is {len(text):,} characters: keep it under {MAX_REASON:,}."
             )
         await self._place(key)
-        await self._wake(ChatKey(key, thread_id), text, task_id, message, message)
+        await self._wake(ChatKey(key, thread_id), text, task_id, message, again)
         return self.thread_runs().get(thread_id, ThreadRun())
 
     async def _wake(

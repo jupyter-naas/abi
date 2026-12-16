@@ -348,6 +348,52 @@ def test_a_member_talks_to_their_coordinator_and_in_a_thread(
             world.work.close_coordinator_thread(key, thread.id)
 
 
+def test_only_a_call_in_person_is_the_person_s_own_act_on_their_coordinator(
+    world: World, project: int, monkeypatch
+):
+    """A message or a Wake starts a coordinator after a failed start only when its person calls in person (Nexus for
+    them, their own credential): not an agent's session key, nor an account that acts for them."""
+    from naas_abi_core.services.work.coordinators.domain.conversations import (
+        Conversations,
+    )
+
+    said: list[tuple[str, bool]] = []
+    message, wake = Conversations.message, Conversations.wake
+
+    async def spy_message(self, *args, in_person=True, **kwargs):
+        said.append(("message", in_person))
+        return await message(self, *args, in_person=in_person, **kwargs)
+
+    async def spy_wake(self, *args, again=False, **kwargs):
+        said.append(("wake", again))
+        return await wake(self, *args, again=again, **kwargs)
+
+    monkeypatch.setattr(Conversations, "message", spy_message)
+    monkeypatch.setattr(Conversations, "wake", spy_wake)
+    key = f"project:{project}"
+    with world.as_("mia"):
+        world.work.configure_coordinator(key, True)
+        world.work.talk_to_coordinator(key, "Hello")
+        world.work.wake_coordinator(key)
+    # A key narrowed to a scope, as an agent's session key is: it may talk to her coordinator, but not as her act.
+    scope = (
+        {
+            "effect": "Allow",
+            "actions": ["work:TalkToCoordinator", "work:GetCoordinator"],
+            "resources": ["*"],
+        },
+    )
+    with world.h.as_(world.people["mia"], scope=scope):
+        world.work.talk_to_coordinator(key, "Hello again")
+        world.work.wake_coordinator(key)
+    assert said == [
+        ("message", True),
+        ("wake", True),
+        ("message", False),
+        ("wake", False),
+    ]
+
+
 def test_a_member_reaches_their_own_organisation_coordinator(world: World):
     key = f"organisation:{ORG}"
     with world.as_("mia"):
