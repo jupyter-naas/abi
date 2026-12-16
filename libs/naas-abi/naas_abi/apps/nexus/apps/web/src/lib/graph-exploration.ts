@@ -10,11 +10,30 @@ import type { ExplorerClass } from './graph-explorer';
  */
 
 export type ExplorationMode = 'explore' | 'clusters' | 'paths' | 'timeline';
-export const EXPLORATION_MODES: Array<{ id: ExplorationMode; label: string }> = [
-  { id: 'explore', label: 'Explore' },
-  { id: 'clusters', label: 'Clusters' },
-  { id: 'paths', label: 'Paths' },
-  { id: 'timeline', label: 'Timeline' },
+/** Each mode with what it is for, shown under the bar when it is the one selected. */
+export const EXPLORATION_MODES: Array<{ id: ExplorationMode; label: string; description: string }> = [
+  {
+    id: 'explore',
+    label: 'Explore',
+    description:
+      'Build a subgraph of real individuals step by step, from a class, an individual or a page of the graph: open an individual to add its neighbours, keep or hide categories and relation types in the filters.',
+  },
+  {
+    id: 'clusters',
+    label: 'Clusters',
+    description:
+      'See the structure of the graph without its individuals: its classes grouped by BFO category (or one cluster per class), sized by their individuals and linked by the relations counted between them.',
+  },
+  {
+    id: 'paths',
+    label: 'Paths',
+    description: 'Find how two individuals are connected: the chains of relations that lead from one to the other.',
+  },
+  {
+    id: 'timeline',
+    label: 'Timeline',
+    description: 'Place the individuals of the graph in time, from the dates they carry.',
+  },
 ];
 export type ExploreLayout = 'zones' | 'force' | 'radial';
 export const EXPLORE_LAYOUTS: Array<{ id: ExploreLayout; label: string; title: string }> = [

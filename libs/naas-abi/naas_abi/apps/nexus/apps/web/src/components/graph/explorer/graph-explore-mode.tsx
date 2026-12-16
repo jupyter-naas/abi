@@ -92,8 +92,8 @@ export function GraphExploreMode({
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
-  // Both panels start closed: the filters open from the bar, the inspector from a click on an individual.
-  const [left, setLeft] = useState(false);
+  // The filters show from the start (closed from their panel or the bar); the inspector opens on a click on an individual.
+  const [left, setLeft] = useState(true);
   const [right, setRight] = useState(false);
   const [hood, setHood] = useState<Neighbourhood | null>(null);
   const [fitKey, setFitKey] = useState(0);

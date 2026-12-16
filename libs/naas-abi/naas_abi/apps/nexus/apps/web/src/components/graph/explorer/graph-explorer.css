@@ -521,3 +521,4 @@
 .graph-composition-detail-search { position:relative; display:flex; align-items:center; margin-bottom:8px; }
 .graph-composition-detail-search > svg { position:absolute; left:10px; color:var(--muted-foreground-hex); pointer-events:none; }
 .graph-composition-detail-search input { padding-left:30px; }
+.graph-network-mode-help { margin:6px 0 8px; font-size:12px; line-height:1.45; color:var(--muted-foreground-hex); max-width:80ch; }
