@@ -152,7 +152,7 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     mounted = await mount(PlatformKnowledgeGraph, {});
     expect(mounted.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Graphs');
     // Network is an exploration workspace: four modes, Explore seeded from a page of the graph.
-    expect([...mounted.host.querySelectorAll('[aria-label="Network modes"] [role="tab"]')].map((tab) => tab.textContent)).toEqual(['Explore', 'Clusters', 'Paths', 'Timeline']);
+    expect([...mounted.host.querySelectorAll('[aria-label="Network modes"] [role="tab"]')].map((tab) => tab.textContent)).toEqual(['Explore', 'Clusters', 'PathsJan 2027', 'TimelineJan 2027']);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(reads.some((r) => r.endpoint === 'admin/explorer/network' && (r.body.graph_uris as string[])[0] === SALES)).toBe(true);
     expect(mounted.host.querySelector('[data-instances-table]')).toBeNull();

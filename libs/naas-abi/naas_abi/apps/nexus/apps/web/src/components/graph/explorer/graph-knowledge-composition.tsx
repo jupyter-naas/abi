@@ -116,7 +116,7 @@ export function GraphKnowledgeComposition({
   onOpenClusters,
   onOpenIndividuals,
   onOpenNetwork,
-  onExploreIndividual,
+  onExploreIndividuals,
   onOpenIndividual,
 }: {
   target: KnowledgeGraphTarget;
@@ -129,8 +129,8 @@ export function GraphKnowledgeComposition({
   onOpenClusters: () => void;
   onOpenIndividuals: () => void;
   onOpenNetwork: () => void;
-  /** Explore centred on an individual. */
-  onExploreIndividual: (uri: string) => void;
+  /** Explore seeded with individuals. */
+  onExploreIndividuals: (uris: string[]) => void;
   /** An individual's own page; none on the platform. */
   onOpenIndividual?: (uri: string) => void;
 }) {
@@ -281,7 +281,7 @@ export function GraphKnowledgeComposition({
         ) : null}
       </div>
       {detail ? (
-        <GraphCompositionDetail target={target} graphUri={graphUri} detail={detail} onClose={() => setDetail(null)} onExploreIndividual={onExploreIndividual} onOpenIndividual={onOpenIndividual} />
+        <GraphCompositionDetail target={target} graphUri={graphUri} detail={detail} onClose={() => setDetail(null)} onExploreIndividuals={onExploreIndividuals} onOpenIndividual={onOpenIndividual} />
       ) : null}
     </article>
   );

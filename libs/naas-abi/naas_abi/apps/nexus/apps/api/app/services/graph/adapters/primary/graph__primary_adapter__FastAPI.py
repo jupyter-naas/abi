@@ -158,6 +158,8 @@ class ExplorerInstancesRequest(ExplorerRequest):
     limit: int = Field(default=50, ge=1, le=100)
     # The individuals this relationship links from (a composition bar's detail).
     predicate: str = Field(default="", max_length=2048)
+    # Individuals picked by IRI (Explore seeded with a selection).
+    instance_uris: list[str] = Field(default_factory=list, max_length=100)
 
 
 class ExplorerNeighborsRequest(ExplorerRequest):
@@ -248,6 +250,7 @@ async def explorer_network(
             request.search,
             request.offset,
             request.limit,
+            instance_uris=request.instance_uris,
         )
     except GraphAccessError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -336,6 +339,7 @@ class PlatformExplorerInstancesRequest(PlatformExplorerRequest):
     offset: int = Field(default=0, ge=0)
     limit: int = Field(default=50, ge=1, le=100)
     predicate: str = Field(default="", max_length=2048)
+    instance_uris: list[str] = Field(default_factory=list, max_length=100)
 
 
 async def _platform_graph_service(graph_service: GraphService) -> GraphService:
@@ -431,6 +435,7 @@ async def platform_explorer_network(
             request.search,
             request.offset,
             request.limit,
+            instance_uris=request.instance_uris,
         )
     )
 

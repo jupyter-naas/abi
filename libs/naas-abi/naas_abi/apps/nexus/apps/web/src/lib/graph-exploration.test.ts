@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BFO_BUCKET_BY_TYPE } from './bfo-buckets';
 import {
+  separateBoxes,
   addToExploration,
   bucketDistribution,
   clusterGraph,
@@ -169,4 +170,20 @@ describe('overview and clusters', () => {
     expect(frame.reach).toBeGreaterThan(14);
   });
 
+});
+
+describe('Explore layouts keep cards readable', () => {
+  it('moves apart the cards that overlap, and leaves the others', () => {
+    const out = separateBoxes({ a: { x: 0, y: 0 }, b: { x: 20, y: 5 }, far: { x: 900, y: 900 } }, { width: 200, height: 66 });
+    const apart = Math.abs(out.a.x - out.b.x) >= 199 || Math.abs(out.a.y - out.b.y) >= 65;
+    expect(apart).toBe(true);
+    expect(out.far).toEqual({ x: 900, y: 900 });
+  });
+
+  it('flattens the radial rings: a neighbour above sits closer than one beside', () => {
+    const out = radialLayout(['c', 'n1', 'n2', 'n3', 'n4'], ['n1', 'n2', 'n3', 'n4'].map((id) => ({ source: 'c', target: id })), 'c');
+    const ys = Object.values(out).map((p) => Math.abs(p.y));
+    const xs = Object.values(out).map((p) => Math.abs(p.x));
+    expect(Math.max(...ys)).toBeLessThan(Math.max(...xs));
+  });
 });

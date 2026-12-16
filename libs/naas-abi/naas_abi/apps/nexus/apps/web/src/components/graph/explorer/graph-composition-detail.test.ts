@@ -35,7 +35,7 @@ afterEach(async () => {
 });
 
 async function setup() {
-  const calls = { openClass: vi.fn(), openBucket: vi.fn(), openNetwork: vi.fn(), openIndividual: vi.fn(), exploreIndividual: vi.fn() };
+  const calls = { openClass: vi.fn(), openBucket: vi.fn(), openNetwork: vi.fn(), openIndividual: vi.fn(), exploreIndividuals: vi.fn() };
   mounted = await mount(GraphKnowledgeComposition, {
     target: { scope: 'workspace', workspaceId: 'ws' },
     graphUri: 'urn:g',
@@ -48,7 +48,7 @@ async function setup() {
     onOpenIndividuals: () => undefined,
     onOpenNetwork: calls.openNetwork,
     onOpenIndividual: calls.openIndividual,
-    onExploreIndividual: calls.exploreIndividual,
+    onExploreIndividuals: calls.exploreIndividuals,
   });
   return calls;
 }
@@ -56,6 +56,16 @@ const bar = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('.ontology-bfo-bucket-row-button')].find((button) => button.getAttribute('aria-label')?.startsWith(label)) ?? null;
 const dialog = () => document.querySelector('[data-composition-detail]');
 const button = (text: string) => [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === text) ?? null;
+
+describe('Explore seeds', () => {
+  it('reads several individuals picked together, one individual, a class or the graph', async () => {
+    const { exploreSeed } = await import('./graph-explore-mode');
+    expect(exploreSeed('focus=urn%3Aa&focus=urn%3Ab')).toBe('individuals:urn:a urn:b');
+    expect(exploreSeed('focus=urn%3Aa')).toBe('individual:urn:a');
+    expect(exploreSeed('seedClass=urn%3AC')).toBe('class:urn:C');
+    expect(exploreSeed('')).toBe('graph');
+  });
+});
 
 describe('Composition › a bar opens its individuals', () => {
   it('lists a class in a dialog and opens Explore seeded with it', async () => {
@@ -76,7 +86,7 @@ describe('Composition › a bar opens its individuals', () => {
     await mounted!.flush();
     expect(reads.at(-1)?.body.class_uris).toEqual(['urn:Company']);
     await mounted!.click(document.querySelector('[data-composition-detail] .ontology-bfo-bucket-detail-row'));
-    expect(calls.exploreIndividual).toHaveBeenCalledWith('urn:acme');
+    expect(calls.exploreIndividuals).toHaveBeenCalledWith(['urn:acme']);
     expect(calls.openIndividual).not.toHaveBeenCalled();
     expect(calls.openBucket).not.toHaveBeenCalled();
     await mounted!.click(bar('Material Entity'));
@@ -93,6 +103,16 @@ describe('Composition › a bar opens its individuals', () => {
     await new Promise((resolve) => setTimeout(resolve, 350));
     await mounted!.flush();
     expect(reads.at(-1)?.body).toMatchObject({ search: 'acm', offset: 0, class_uris: ['urn:Company'] });
+  });
+
+  it('explores the individuals picked together', async () => {
+    const calls = await setup();
+    await mounted!.click(bar('Company:'));
+    await mounted!.flush();
+    expect(button('Explore 1 selected')).toBeNull();
+    await mounted!.click(document.querySelector('[aria-label="Select Acme"]'));
+    await mounted!.click(button('Explore 1 selected'));
+    expect(calls.exploreIndividuals).toHaveBeenCalledWith(['urn:acme']);
   });
 
   it('reads a relationship by its predicate', async () => {

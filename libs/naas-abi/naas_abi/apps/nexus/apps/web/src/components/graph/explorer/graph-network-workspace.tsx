@@ -14,6 +14,9 @@ import { GraphClustersMode, GraphModePending } from './graph-clusters-mode';
 import { GraphExploreMode, exploreSeed } from './graph-explore-mode';
 import { NetworkBar, type NetworkBarSlots } from './graph-network-bar';
 
+/** When Paths and Timeline are planned. */
+const PLANNED = 'January 2027';
+
 export function networkMode(query: string): ExplorationMode {
   const mode = new URLSearchParams(query).get('mode');
   return EXPLORATION_MODES.some((item) => item.id === mode) ? (mode as ExplorationMode) : 'explore';
@@ -61,6 +64,7 @@ export function GraphNetworkWorkspace({
         bar={bar()}
         title="Paths"
         issue={2027}
+        planned={PLANNED}
         shows={[
           'The chains of asserted relations between a source and a target individual, as a graph and as a list',
           'Their intermediate individuals, predicates, hops and the graph each triple comes from',
@@ -78,6 +82,7 @@ export function GraphNetworkWorkspace({
         bar={bar()}
         title="Timeline"
         issue={2028}
+        planned={PLANNED}
         shows={[
           'A process timeline: roles, mandates, projects, processes and events as rows and intervals',
           'A temporal network: the relations active at a date or over a period',

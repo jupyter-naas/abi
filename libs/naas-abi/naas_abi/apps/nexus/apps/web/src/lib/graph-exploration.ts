@@ -10,8 +10,8 @@ import type { ExplorerClass } from './graph-explorer';
  */
 
 export type ExplorationMode = 'explore' | 'clusters' | 'paths' | 'timeline';
-/** Each mode with what it is for, shown under the bar when it is the one selected. */
-export const EXPLORATION_MODES: Array<{ id: ExplorationMode; label: string; description: string }> = [
+/** Each mode with what it is for, shown under the bar when it is the one selected; `planned`: when a mode still to come is due. */
+export const EXPLORATION_MODES: Array<{ id: ExplorationMode; label: string; description: string; planned?: string }> = [
   {
     id: 'explore',
     label: 'Explore',
@@ -27,11 +27,13 @@ export const EXPLORATION_MODES: Array<{ id: ExplorationMode; label: string; desc
   {
     id: 'paths',
     label: 'Paths',
+    planned: 'Jan 2027',
     description: 'Find how two individuals are connected: the chains of relations that lead from one to the other.',
   },
   {
     id: 'timeline',
     label: 'Timeline',
+    planned: 'Jan 2027',
     description: 'Place the individuals of the graph in time, from the dates they carry.',
   },
 ];
@@ -377,6 +379,39 @@ export function forceLayout(
  * individuals it does not reach go on an outer ring. Each ring is spread evenly, its
  * members ordered by the ring before so linked ones sit side by side.
  */
+/** A radial ring's height to its width. */
+const RING_FLATTEN = 0.5;
+
+/** Moves apart, a little at a time, the cards (`box`, their size plus a margin) that overlap. */
+export function separateBoxes(positions: Record<string, Point>, box: { width: number; height: number }, rounds = 60): Record<string, Point> {
+  const ids = Object.keys(positions);
+  const pos = ids.map((id) => ({ ...positions[id] }));
+  for (let round = 0; round < rounds; round += 1) {
+    let moved = false;
+    for (let i = 0; i < pos.length; i += 1)
+      for (let j = i + 1; j < pos.length; j += 1) {
+        const dx = pos[j].x - pos[i].x;
+        const dy = pos[j].y - pos[i].y;
+        const overlapX = box.width - Math.abs(dx);
+        const overlapY = box.height - Math.abs(dy);
+        if (overlapX <= 0 || overlapY <= 0) continue;
+        moved = true;
+        // Along the axis that frees them soonest; ties broken by the ids' order.
+        if (overlapX / box.width < overlapY / box.height) {
+          const push = (overlapX / 2) * (dx === 0 ? (ids[i] < ids[j] ? 1 : -1) : Math.sign(dx));
+          pos[i].x -= push;
+          pos[j].x += push;
+        } else {
+          const push = (overlapY / 2) * (dy === 0 ? (ids[i] < ids[j] ? 1 : -1) : Math.sign(dy));
+          pos[i].y -= push;
+          pos[j].y += push;
+        }
+      }
+    if (!moved) break;
+  }
+  return Object.fromEntries(ids.map((id, i) => [id, { x: Math.round(pos[i].x), y: Math.round(pos[i].y) }]));
+}
+
 export function radialLayout(
   ids: string[],
   links: Array<{ source: string; target: string }>,
@@ -408,11 +443,13 @@ export function radialLayout(
   const out: Record<string, Point> = { [root]: { x: 0, y: 0 } };
   rings.forEach((ring, r) => {
     if (r === 0) return;
-    // Wide rings get more room so their cards do not overlap.
+    // Wide rings get more room so their cards do not overlap. Cards are wide and low: the
+    // rings are ellipses, flatter than wide, so the canvas is not mostly empty height.
     const radius = Math.max(r * ringGap, (ring.length * 190) / (2 * Math.PI));
+    const height = Math.max(r * ringGap * RING_FLATTEN, (ring.length * 70) / (2 * Math.PI));
     ring.forEach((id, i) => {
       const angle = (2 * Math.PI * i) / ring.length - Math.PI / 2;
-      out[id] = { x: Math.round(Math.cos(angle) * radius), y: Math.round(Math.sin(angle) * radius) };
+      out[id] = { x: Math.round(Math.cos(angle) * radius), y: Math.round(Math.sin(angle) * height) };
     });
   });
   return out;

@@ -45,6 +45,11 @@ export function NetworkBar({ mode, onMode, afterModes, count, search, tools }: N
               >
                 <Icon size={13} aria-hidden />
                 {item.label}
+                {item.planned ? (
+                  <span className="graph-mode-planned" title={`Planned for ${item.planned}`}>
+                    {item.planned}
+                  </span>
+                ) : null}
               </button>
             );
           })}

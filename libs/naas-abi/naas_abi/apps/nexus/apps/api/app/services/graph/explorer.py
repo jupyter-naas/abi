@@ -833,9 +833,14 @@ def _instance_pairs_one_graph(
     limit: int,
     offset: int,
     predicate: str = "",
+    instance_uris: list[str] | None = None,
 ) -> list[tuple[str, str]]:
     class_filter = _instance_class_filter(class_uris)
     search_filter = _instance_search_filter(search)
+    # Individuals picked by IRI (several, from a composition bar's dialog).
+    if instance_uris:
+        picked = " ".join(map(sparql_iri, instance_uris))
+        class_filter = f"VALUES ?s {{ {picked} }} {class_filter}"
     # A relationship of the composition: the individuals it links from (IRI objects).
     if predicate:
         search_filter += (
@@ -862,11 +867,19 @@ def _instance_page_pairs(
     offset: int,
     limit: int,
     predicate: str = "",
+    instance_uris: list[str] | None = None,
 ) -> tuple[list[tuple[str, str]], bool]:
     need = limit + 1
     if len(graphs) == 1:
         pairs = _instance_pairs_one_graph(
-            store, graphs[0], class_uris, search, limit=need, offset=offset, predicate=predicate
+            store,
+            graphs[0],
+            class_uris,
+            search,
+            limit=need,
+            offset=offset,
+            predicate=predicate,
+            instance_uris=instance_uris,
         )
         return pairs[:limit], len(pairs) > limit
     fetch_cap = offset + need
@@ -882,6 +895,7 @@ def _instance_page_pairs(
                     limit=fetch_cap,
                     offset=0,
                     predicate=predicate,
+                    instance_uris=instance_uris,
                 )
             )
         except Exception:
@@ -902,13 +916,14 @@ def instances(
     *,
     include_counts: bool = True,
     predicate: str = "",
+    instance_uris: list[str] | None = None,
 ) -> dict[str, Any]:
     """One page of the individuals of `graphs`, narrowed to `class_uris`, a `search` and,
     with `predicate`, to those it links to another IRI (a relationship's subjects)."""
     if not graphs:
         return {"items": [], "has_more": False}
     page_pairs, has_more = _instance_page_pairs(
-        store, graphs, class_uris, search, offset, limit, predicate
+        store, graphs, class_uris, search, offset, limit, predicate, instance_uris
     )
     if not page_pairs:
         return {"items": [], "has_more": has_more}
@@ -1009,6 +1024,7 @@ def network(
     limit: int,
     schema_uri: str,
     relation_limit: int = 200,
+    instance_uris: list[str] | None = None,
 ) -> dict[str, Any]:
     """One page of instances and their immediate relationships, retaining graph provenance."""
     page = instances(
@@ -1020,6 +1036,7 @@ def network(
         limit,
         schema_uri,
         include_counts=False,
+        instance_uris=instance_uris,
     )
     result = {**page, "neighbors": [], "relations": [], "relations_truncated": False}
     if not page["items"]:

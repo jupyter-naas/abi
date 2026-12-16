@@ -25,6 +25,7 @@ import {
   explorationFacets,
   forceLayout,
   hideIndividual,
+  separateBoxes,
   radialLayout,
   seedExploration,
   toggleIn,
@@ -44,6 +45,9 @@ const OntologyFileNetworkFlow = dynamic(
   { ssr: false, loading: () => <Loading label="Loading network…" /> },
 );
 
+/** A card of the canvas (180 × 48) with a margin: what two cards must keep between their centres. */
+const EXPLORE_CARD_BOX = { width: 200, height: 66 };
+
 type NetworkPage = { items: ReadIndividual[]; neighbors?: ReadIndividual[]; relations?: ReadRelation[]; has_more?: boolean; relations_truncated?: boolean };
 type NeighborGroup = { direction: 'out' | 'in'; predicate: string; label: string; count: number };
 type NeighborPage = {
@@ -61,9 +65,11 @@ const groupKey = (group: Pick<NeighborGroup, 'direction' | 'predicate'>) => `${g
 /** The seed a query asks for: an individual, a class, else a page of the graph. */
 export function exploreSeed(query: string): string {
   const p = new URLSearchParams(query);
-  const focus = p.get('focus');
+  const focus = p.getAll('focus').filter(Boolean);
   const seedClass = p.get('seedClass');
-  return focus ? `individual:${focus}` : seedClass ? `class:${seedClass}` : 'graph';
+  // Several individuals picked together (IRIs hold no space).
+  if (focus.length > 1) return `individuals:${focus.join(' ')}`;
+  return focus.length ? `individual:${focus[0]}` : seedClass ? `class:${seedClass}` : 'graph';
 }
 
 export function GraphExploreMode({
@@ -116,10 +122,13 @@ export function GraphExploreMode({
     setError(null);
     const [kind, ...rest] = seed.split(':');
     const uri = rest.join(':');
+    const picked = kind === 'individuals' ? uri.split(' ').slice(0, 100) : [];
     const body =
       kind === 'individual'
         ? { class_uris: [], search: uri, offset: 0, limit: 5 }
-        : { class_uris: kind === 'class' ? [uri] : [], search: '', offset: 0, limit: EXPLORE_BUDGET.seed };
+        : kind === 'individuals'
+          ? { class_uris: [], instance_uris: picked, search: '', offset: 0, limit: picked.length }
+          : { class_uris: kind === 'class' ? [uri] : [], search: '', offset: 0, limit: EXPLORE_BUDGET.seed };
     read<NetworkPage>('network', body, controller.signal)
       .then((page) => {
         let items = page.items;
@@ -203,7 +212,8 @@ export function GraphExploreMode({
   const centre = state.focus || state.selected;
   const positions = useMemo(() => {
     if (state.layout === 'radial') return radialLayout(ids, links, centre);
-    if (state.layout === 'force') return forceLayout(ids, links);
+    // Linked cards pull close, then any that overlap are moved apart.
+    if (state.layout === 'force') return separateBoxes(forceLayout(ids, links, { spacing: 120 }), EXPLORE_CARD_BOX);
     return {};
     // eslint-disable-next-line react-hooks/exhaustive-deps -- laid out again when the drawn set changes
   }, [state.layout, ids.join('|'), links.map((link) => link.id).join('|'), state.layout === 'radial' ? centre : null]);

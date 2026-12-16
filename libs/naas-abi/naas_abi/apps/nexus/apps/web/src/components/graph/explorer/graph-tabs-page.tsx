@@ -206,8 +206,8 @@ export function GraphTabsPage({
   const labels = useMemo(() => new Map(classes.map((item) => [item.uri, item.label])), [classes]);
   // A class opens Explore seeded with its individuals; a BFO category its clusters.
   const exploreClass = (classUri: string) => onNavigate(explorerQuery(graphTabQuery(query, 'network'), { seedClass: classUri }));
-  // An individual opens Explore centred on it, with its neighbours (radial).
-  const exploreIndividual = (uri: string) => onNavigate(explorerQuery(graphTabQuery(query, 'network'), { focus: uri, seedClass: null, mode: null }));
+  // Individuals open Explore seeded with them: one is centred, with its neighbours.
+  const exploreIndividuals = (uris: string[]) => onNavigate(explorerQuery(graphTabQuery(query, 'network'), { focus: uris, seedClass: null, mode: null }));
   const openBucket = (bucketType: string) => onNavigate(explorerQuery(graphTabQuery(query, 'network'), { mode: 'clusters', within: bucketType }));
 
   let panel: ReactNode;
@@ -276,7 +276,7 @@ export function GraphTabsPage({
               onOpenClusters={() => onNavigate(explorerQuery(graphTabQuery(query, 'network'), { mode: 'clusters' }))}
               onOpenIndividuals={() => open('individuals')}
               onOpenNetwork={() => open('network')}
-              onExploreIndividual={exploreIndividual}
+              onExploreIndividuals={exploreIndividuals}
               onOpenIndividual={openIndividual ? (uri) => openIndividual(uri, 'overview') : undefined}
             />
             </section>

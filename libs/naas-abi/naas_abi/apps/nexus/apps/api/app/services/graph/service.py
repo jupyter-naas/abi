@@ -2480,6 +2480,7 @@ class GraphService:
         search: str,
         offset: int,
         limit: int,
+        instance_uris: list[str] | None = None,
     ) -> dict[str, Any]:
         from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
             network,
@@ -2497,6 +2498,7 @@ class GraphService:
                 offset,
                 limit,
                 str(SCHEMA_GRAPH_URI),
+                instance_uris=instance_uris,
             ),
         )
 

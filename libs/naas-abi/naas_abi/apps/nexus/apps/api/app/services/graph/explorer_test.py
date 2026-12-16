@@ -192,6 +192,15 @@ class ExplorerProjectionTest(unittest.TestCase):
             instances(self.store, [G2], [], "", 0, 50, SCHEMA, predicate="urn:knows")["items"], []
         )
 
+    def test_individuals_picked_by_iri_seed_the_network_with_their_links(self) -> None:
+        page = network(
+            self.store, [G1], [], "", 0, 50, SCHEMA, instance_uris=[str(ALICE), str(CAROL)]
+        )
+        self.assertEqual({item["uri"] for item in page["items"]}, {str(ALICE), str(CAROL)})
+        self.assertEqual(
+            [(r["source"], r["target"]) for r in page["relations"]], [(str(ALICE), str(CAROL))]
+        )
+
     def test_pagination_has_one_row_per_membership_not_per_type(self) -> None:
         first = self.page(limit=1)
         second = self.page(offset=1, limit=1)

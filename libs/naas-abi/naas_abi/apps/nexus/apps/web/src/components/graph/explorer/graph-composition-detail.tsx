@@ -3,8 +3,8 @@
 /**
  * Overview › composition (#2024): a bar's detail. Clicking a bucket, a class or a relationship
  * opens, in the middle of the page, the individuals it counts (a page at a time): each one
- * opens Explore centred on it (its page from the arrow at the end of its row), and a button
- * leads on to the graph seeded with the whole selection.
+ * opens Explore centred on it (its page from the arrow at the end of its row), several picked
+ * open Explore together, and a button leads on to the graph seeded with the whole bar.
  */
 import { useEffect, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Loader2, Search } from 'lucide-react';
@@ -43,15 +43,15 @@ export function GraphCompositionDetail({
   graphUri,
   detail,
   onClose,
-  onExploreIndividual,
+  onExploreIndividuals,
   onOpenIndividual,
 }: {
   target: KnowledgeGraphTarget;
   graphUri: string;
   detail: CompositionDetail;
   onClose: () => void;
-  /** Explore centred on an individual (a click on its row). */
-  onExploreIndividual: (uri: string) => void;
+  /** Explore seeded with individuals: the one of a row, or those picked. */
+  onExploreIndividuals: (uris: string[]) => void;
   /** An individual's own page; none on the platform. */
   onOpenIndividual?: (uri: string) => void;
 }) {
@@ -61,6 +61,8 @@ export function GraphCompositionDetail({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [typed, setTyped] = useState('');
+  const [picked, setPicked] = useState<string[]>([]);
+  const pick = (uri: string) => setPicked((current) => (current.includes(uri) ? current.filter((item) => item !== uri) : [...current, uri]));
   const [search, setSearch] = useState('');
   // The search reads the server (all the individuals, not only those listed), once typing pauses.
   useEffect(() => {
@@ -111,14 +113,26 @@ export function GraphCompositionDetail({
             Close
           </Button>
           <Button
+            variant={picked.length ? 'secondary' : 'primary'}
             onClick={() => {
               detail.onOpenGraph();
               onClose();
             }}
           >
             {detail.openLabel}
-            <ArrowRight size={14} aria-hidden="true" />
+            {picked.length ? null : <ArrowRight size={14} aria-hidden="true" />}
           </Button>
+          {picked.length ? (
+            <Button
+              onClick={() => {
+                onExploreIndividuals(picked);
+                onClose();
+              }}
+            >
+              Explore {picked.length} selected
+              <ArrowRight size={14} aria-hidden="true" />
+            </Button>
+          ) : null}
         </>
       }
     >
@@ -153,12 +167,19 @@ export function GraphCompositionDetail({
             );
             return (
               <li key={`${item.graph_uri}|${item.uri}`} className="graph-composition-detail-item">
+                <input
+                  type="checkbox"
+                  className="graph-composition-detail-pick"
+                  checked={picked.includes(item.uri)}
+                  aria-label={`Select ${item.label || localName(item.uri)}`}
+                  onChange={() => pick(item.uri)}
+                />
                 <button
                   type="button"
                   className="ontology-bfo-bucket-detail-row"
                   title={`Explore the graph around ${item.label || localName(item.uri)}`}
                   onClick={() => {
-                    onExploreIndividual(item.uri);
+                    onExploreIndividuals([item.uri]);
                     onClose();
                   }}
                 >

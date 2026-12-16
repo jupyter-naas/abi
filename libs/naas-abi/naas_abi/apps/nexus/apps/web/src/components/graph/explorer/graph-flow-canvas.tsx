@@ -85,6 +85,8 @@ const DiscNode = memo(function DiscNode({ data }: NodeProps<Node<CardData>>) {
 
 const nodeTypes = { card: CardNode, disc: DiscNode };
 const CARD_W = 180;
+/** A small graph is framed at its real size, not blown up to fill the canvas. */
+const FIT_MAX_ZOOM = 1;
 
 export function GraphFlowCanvas({
   nodes,
@@ -166,7 +168,7 @@ export function GraphFlowCanvas({
   );
 
   useEffect(() => {
-    const id = window.setTimeout(() => void flow.current?.fitView({ padding: 0.12, duration: 250 }), 30);
+    const id = window.setTimeout(() => void flow.current?.fitView({ padding: 0.12, duration: 250, maxZoom: FIT_MAX_ZOOM }), 30);
     return () => window.clearTimeout(id);
   }, [fitKey]);
 
@@ -178,7 +180,7 @@ export function GraphFlowCanvas({
         nodeTypes={nodeTypes}
         onInit={(instance) => {
           flow.current = instance;
-          void instance.fitView({ padding: 0.12 });
+          void instance.fitView({ padding: 0.12, maxZoom: FIT_MAX_ZOOM });
         }}
         onNodeClick={(_, node) => onSelect(node.id === selectedId ? null : node.id)}
         onNodeDoubleClick={onOpen ? (_, node) => onOpen(node.id) : undefined}

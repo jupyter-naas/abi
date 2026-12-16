@@ -235,13 +235,13 @@ export function GraphClustersMode({
 }
 
 /** A mode whose data the graph cannot give yet: what it will show and what it waits for. */
-export function GraphModePending({ bar, title, issue, needs, shows }: { bar?: ReactNode; title: string; issue: number; needs: string[]; shows: string[] }) {
+export function GraphModePending({ bar, title, issue, planned, needs, shows }: { bar?: ReactNode; title: string; issue: number; planned: string; needs: string[]; shows: string[] }) {
   return (
     <>
     {bar}
     <div className="graph-mode-pending">
       <Notice tone="info">
-        <strong>{title} is not available yet.</strong> It is planned in #{issue}; nothing here is simulated.
+        <strong>{title} is planned for {planned}</strong> (#{issue}); nothing here is simulated.
       </Notice>
       <div className="graph-mode-pending-grid">
         <section>
