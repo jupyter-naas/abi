@@ -80,13 +80,14 @@ export const TECHNICAL_GRAPHS: readonly string[] = ['http://ontology.naas.ai/gra
 
 /** What a graph's IRI says of where it comes from: the path before its own name, after
  *  `/graph/` ("people" for .../graph/people/forvismazars). A workspace's segment (`ws-…`)
- *  reads as its name when known; a graph at the root says nothing (null). */
+ *  keeps its id, after its name when known (two workspaces' "market" graphs differ by it);
+ *  a graph at the root says nothing (null). */
 export function graphModule(uri: string, workspaceName?: string | null): string | null {
   const at = uri.indexOf('/graph/');
   if (at < 0) return null;
   const segments = uri.slice(at + '/graph/'.length).split(/[/#]/).filter(Boolean).slice(0, -1);
   if (!segments.length) return null;
-  return segments.map((segment) => (/^ws-[0-9a-f]+$/i.test(segment) ? workspaceName || 'Workspace' : segment)).join(' / ');
+  return segments.map((segment) => (/^ws-[0-9a-f]+$/i.test(segment) && workspaceName ? `${workspaceName} · ${segment}` : segment)).join(' / ');
 }
 
 export function explorerScope(query: string) {

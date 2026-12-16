@@ -6,12 +6,12 @@
  * ("n Graphs"), their IRIs, the triples and individuals they hold added up, then their
  * knowledge universe on the left and their composition on the right.
  */
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { GraphStar } from 'lucide-react';
 import { Notice } from '@/components/ui/notice';
 import { useClassBuckets } from '@/hooks/use-class-buckets';
-import type { ExplorerClass, ExplorerOverview, KnowledgeGraphTarget } from '@/lib/graph-explorer';
+import { graphModule, type ExplorerClass, type ExplorerOverview, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import { GraphKnowledgeComposition } from './graph-knowledge-composition';
 import type { GraphRecord } from './graphs-database';
 import '@/components/ontology/ontology-page.css';
@@ -33,6 +33,16 @@ export function graphsKnowledgeBadges(records: GraphRecord[]) {
   ].filter((badge): badge is { key: string; value: number; unit: string; title: string } => badge.value != null);
 }
 
+/** The graphs named under the title before "See more", and how many more each click shows. */
+export const GRAPHS_SHOWN = 5;
+export const GRAPHS_MORE = 10;
+
+/** A graph's name under the title: its IRI and where it comes from on hover. */
+export function graphHint(record: GraphRecord): string {
+  const from = graphModule(record.uri, record.owner) ?? (record.role !== 'unknown' ? record.role : null);
+  return from ? `${record.uri}\n${from}` : record.uri;
+}
+
 export const graphsTitle = (count: number) => `${count.toLocaleString()} ${count === 1 ? 'Graph' : 'Graphs'}`;
 
 export function GraphsKnowledge({
@@ -44,6 +54,7 @@ export function GraphsKnowledge({
   classes,
   onOpenClass,
   onOpenInstances,
+  onOpenGraph,
 }: {
   target: KnowledgeGraphTarget;
   /** The sidebar's graphs; none is every graph. */
@@ -58,11 +69,13 @@ export function GraphsKnowledge({
   onOpenClass: (classUri: string) => void;
   /** The Instances tab (a category, the clusters, the network, picked individuals). */
   onOpenInstances: () => void;
+  /** A graph named under the title: its own page (the sidebar then picks it). */
+  onOpenGraph?: (uri: string) => void;
 }) {
+  const [shown, setShown] = useState(GRAPHS_SHOWN);
   const workspaceId = target.scope === 'workspace' ? target.workspaceId : null;
   const { bucketOf } = useClassBuckets(workspaceId, classes);
   const labels = useMemo(() => new Map(classes.map((item) => [item.uri, item.label])), [classes]);
-  const uris = records.map((record) => record.uri);
   return (
     <div className="ontology-page-panel graph-overview-panel graphs-knowledge" data-graphs-knowledge="">
       <div className="ontology-page-heading">
@@ -75,8 +88,24 @@ export function GraphsKnowledge({
             </span>
           ))}
         </div>
-        <p className="ontology-page-heading-description graphs-knowledge-uris" title={uris.join('\n')}>
-          {uris.join(' · ')}
+        <p className="ontology-page-heading-description graphs-knowledge-names" aria-label="The graphs">
+          {records.slice(0, shown).map((record, index) => (
+            <span key={record.uri}>
+              {index ? <span aria-hidden="true"> · </span> : null}
+              {onOpenGraph ? (
+                <button type="button" className="graphs-knowledge-name" title={graphHint(record)} onClick={() => onOpenGraph(record.uri)}>
+                  {record.label}
+                </button>
+              ) : (
+                <span title={graphHint(record)}>{record.label}</span>
+              )}
+            </span>
+          ))}
+          {records.length > shown ? (
+            <button type="button" className="graphs-knowledge-more" onClick={() => setShown(shown + GRAPHS_MORE)}>
+              See more ({Math.min(GRAPHS_MORE, records.length - shown)} of {(records.length - shown).toLocaleString()})
+            </button>
+          ) : null}
         </p>
       </div>
       {overviewError ? <Notice tone="error">{overviewError}</Notice> : null}

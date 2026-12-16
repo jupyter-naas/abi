@@ -6,7 +6,7 @@
  * opens Explore centred on it (its page from the arrow at the end of its row), several picked
  * open Explore together, and a button leads on to the graph seeded with the whole bar.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Loader2, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -14,7 +14,8 @@ import { Input } from '@/components/ui/input';
 import { readGraph } from '@/hooks/use-graph-request';
 import { explorerRequest, type ExplorerInstanceHit, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
 
-const PAGE = 50;
+/** The individuals read at a time; the next ones come as the list is scrolled to its end. */
+const PAGE = 100;
 const localName = (uri: string) => uri.split(/[#/]/).filter(Boolean).pop() || uri;
 
 /** What a bar counts: individuals of some classes, or the subjects of a relationship. */
@@ -95,6 +96,18 @@ export function GraphCompositionDetail({
       });
     return () => controller.abort();
   }, [target, graphKey, detail, offset, search]);
+
+  // Scrolled to the end of the list: the next page, as "Load more" would.
+  const end = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const element = end.current;
+    if (!element || !hasMore || loading || error || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setOffset(items.length);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasMore, loading, error, items.length]);
 
   const shown = items.length.toLocaleString();
   return (
@@ -213,9 +226,10 @@ export function GraphCompositionDetail({
         </p>
       ) : hasMore && !error ? (
         <Button variant="ghost" size="sm" className="mt-2" onClick={() => setOffset(items.length)}>
-          Show more
+          Load more
         </Button>
       ) : null}
+      <div ref={end} aria-hidden="true" className="h-px" />
     </Dialog>
   );
 }

@@ -201,6 +201,23 @@ class ExplorerProjectionTest(unittest.TestCase):
             [(r["source"], r["target"]) for r in page["relations"]], [(str(ALICE), str(CAROL))]
         )
 
+    def test_several_graphs_page_their_individuals_in_one_read(self) -> None:
+        queries: list[str] = []
+        dataset = self.store
+
+        class RecordingStore:
+            def query(self, query: str) -> Any:
+                queries.append(query)
+                return dataset.query(query)
+
+        page = instances(RecordingStore(), [G1, G2, EMPTY], [], "", 0, 50, SCHEMA)
+        paging = [q for q in queries if "SELECT DISTINCT ?g ?s" in q]
+        self.assertEqual(len(paging), 1)
+        self.assertEqual(
+            [(i["graph_uri"], i["uri"]) for i in page["items"]],
+            sorted(((i["graph_uri"], i["uri"]) for i in page["items"]), key=lambda k: (k[1], k[0])),
+        )
+
     def test_pagination_has_one_row_per_membership_not_per_type(self) -> None:
         first = self.page(limit=1)
         second = self.page(offset=1, limit=1)

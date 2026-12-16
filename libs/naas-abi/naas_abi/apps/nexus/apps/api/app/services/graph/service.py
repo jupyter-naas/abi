@@ -2463,6 +2463,23 @@ class GraphService:
             selected = pack_uris
         else:
             selected = []
+        # Several graphs: the term index pages their individuals (A-Z, at once over 200
+        # graphs); the store reads only that page's details. Not indexed yet, or a
+        # relationship's subjects: the store pages them itself.
+        page = None
+        if len(selected) > 1 and not predicate:
+            hits = await self.search_terms(
+                workspace_id,
+                selected,
+                class_uris,
+                search.strip(),
+                limit + 1,
+                kinds=["individual"],
+                offset=offset,
+            )
+            if hits is not None:
+                pairs = [(hit["graph_uri"], hit["uri"]) for hit in hits]
+                page = (pairs[:limit], len(pairs) > limit)
         return await asyncio.to_thread(
             lambda: instances(
                 self._get_catalog_store(),
@@ -2473,6 +2490,7 @@ class GraphService:
                 limit,
                 str(SCHEMA_GRAPH_URI),
                 predicate=predicate,
+                page=page,
             ),
         )
 

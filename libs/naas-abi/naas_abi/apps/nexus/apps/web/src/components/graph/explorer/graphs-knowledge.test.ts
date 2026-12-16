@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { graphsKnowledgeBadges, graphsTitle } from './graphs-knowledge';
+import { graphHint, graphsKnowledgeBadges, graphsTitle } from './graphs-knowledge';
 import { graphsListTab } from './knowledge-graph-page';
 import type { GraphRecord } from './graphs-database';
 
@@ -38,5 +38,12 @@ describe('the Knowledge tab of several graphs', () => {
     expect(graphsListTab('tab=instances&graph=a')).toBe('instances');
     expect(graphsListTab('tab=other')).toBeNull();
     expect(graphsListTab('')).toBeNull();
+  });
+});
+
+describe('a graph named under the Knowledge title', () => {
+  it('shows its IRI and where it comes from on hover', () => {
+    expect(graphHint(record('http://ontology.naas.ai/graph/people/forvismazars', 1, 1))).toBe('http://ontology.naas.ai/graph/people/forvismazars\npeople');
+    expect(graphHint(record('http://ontology.naas.ai/graph/alstom', 1, 1))).toBe('http://ontology.naas.ai/graph/alstom');
   });
 });

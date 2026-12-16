@@ -102,8 +102,8 @@ test('a workspace reads its own Explorer routes, the platform the admin ones', (
 
 test('A graph says where it comes from by its IRI', () => {
   assert.equal(graphModule('http://ontology.naas.ai/graph/people/forvismazars'), 'people');
-  assert.equal(graphModule('http://ontology.naas.ai/graph/ws-020b55a7b116/market', 'Core Team'), 'Core Team');
-  assert.equal(graphModule('http://ontology.naas.ai/graph/ws-020b55a7b116/market'), 'Workspace');
+  assert.equal(graphModule('http://ontology.naas.ai/graph/ws-020b55a7b116/market', 'Core Team'), 'Core Team · ws-020b55a7b116');
+  assert.equal(graphModule('http://ontology.naas.ai/graph/ws-020b55a7b116/market'), 'ws-020b55a7b116');
   assert.equal(graphModule('http://ontology.naas.ai/graph/alstom'), null);
   assert.equal(graphModule('urn:graph:alpha'), null);
 });

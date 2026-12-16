@@ -887,27 +887,31 @@ def _instance_page_pairs(
             instance_uris=instance_uris,
         )
         return pairs[:limit], len(pairs) > limit
-    fetch_cap = offset + need
-    merged: list[tuple[str, str]] = []
-    for graph_uri in graphs:
-        try:
-            merged.extend(
-                _instance_pairs_one_graph(
-                    store,
-                    graph_uri,
-                    class_uris,
-                    search,
-                    limit=fetch_cap,
-                    offset=0,
-                    predicate=predicate,
-                    instance_uris=instance_uris,
-                )
-            )
-        except Exception:
-            continue
-    merged.sort(key=lambda pair: (pair[1], pair[0]))
-    window = merged[offset : offset + need]
-    return window[:limit], len(window) > limit
+    # Several graphs in one read (``VALUES ?g``), sorted and paged by the store: a read
+    # per graph took minutes over the 200 graphs of a workspace.
+    class_filter = _instance_class_filter(class_uris)
+    search_filter = _instance_search_filter(search)
+    if instance_uris:
+        picked = " ".join(map(sparql_iri, instance_uris))
+        class_filter = f"VALUES ?s {{ {picked} }} {class_filter}"
+    if predicate:
+        search_filter += (
+            f" FILTER EXISTS {{ ?s {sparql_iri(predicate)} ?linked . FILTER(isIRI(?linked)) }}"
+        )
+    named = " ".join(map(sparql_iri, graphs))
+    batch = rows(
+        store,
+        f"""
+      SELECT DISTINCT ?g ?s WHERE {{
+        VALUES ?g {{ {named} }}
+        GRAPH ?g {{
+          {class_filter} {INSTANCE} {search_filter}
+        }}
+      }} ORDER BY ?s ?g LIMIT {need} OFFSET {offset}
+    """,
+    )
+    pairs = [(str(row["g"]), str(row["s"])) for row in batch]
+    return pairs[:limit], len(pairs) > limit
 
 
 def instances(
@@ -922,12 +926,15 @@ def instances(
     include_counts: bool = True,
     predicate: str = "",
     instance_uris: list[str] | None = None,
+    page: tuple[list[tuple[str, str]], bool] | None = None,
 ) -> dict[str, Any]:
     """One page of the individuals of `graphs`, narrowed to `class_uris`, a `search` and,
-    with `predicate`, to those it links to another IRI (a relationship's subjects)."""
+    with `predicate`, to those it links to another IRI (a relationship's subjects).
+    ``page``: the page's (graph, individual) pairs and whether more follow, found
+    elsewhere (the term index): only their details are read here."""
     if not graphs:
         return {"items": [], "has_more": False}
-    page_pairs, has_more = _instance_page_pairs(
+    page_pairs, has_more = page or _instance_page_pairs(
         store, graphs, class_uris, search, offset, limit, predicate, instance_uris
     )
     if not page_pairs:

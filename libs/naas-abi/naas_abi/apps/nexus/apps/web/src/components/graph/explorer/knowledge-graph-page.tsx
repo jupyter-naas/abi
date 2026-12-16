@@ -154,6 +154,7 @@ export function KnowledgeGraphList({
               classes={classes}
               onOpenClass={(uri) => onOpenClass?.(uri)}
               onOpenInstances={() => onTab('instances')}
+              onOpenGraph={onOpen}
             />
           ),
         },

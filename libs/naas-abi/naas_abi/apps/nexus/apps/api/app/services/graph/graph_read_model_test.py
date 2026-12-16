@@ -202,6 +202,34 @@ async def test_lists_individuals_a_to_z_by_page(wired):
 
 
 @pytest.mark.asyncio
+async def test_several_graphs_page_their_individuals_from_the_index(wired):
+    sales = await wired.create("member", "ws-1", "Sales")
+    hr = await wired.create("member", "ws-1", "HR")
+    for graph, name in (
+        (sales.uri, "Carol Petit"),
+        (hr.uri, "alice Martin"),
+        (sales.uri, "Bob Durand"),
+    ):
+        await wired.person("member", "ws-1", graph, name)
+    await wired.settle()
+
+    member = await wired.service("member", "ws-1")
+    with (
+        wired.world.acting("member"),
+        patch(
+            "naas_abi.apps.nexus.apps.api.app.services.graph.explorer._instance_page_pairs",
+            side_effect=AssertionError("the store pages nothing"),
+        ),
+    ):
+        first = await member.explorer_instances("ws-1", [sales.uri, hr.uri], [PERSON], "", 0, 2)
+        rest = await member.explorer_instances("ws-1", [sales.uri, hr.uri], [PERSON], "", 2, 2)
+    assert [i["label"] for i in first["items"]] == ["alice Martin", "Bob Durand"]
+    assert first["has_more"] is True
+    assert [(i["label"], i["graph_uri"]) for i in rest["items"]] == [("Carol Petit", sales.uri)]
+    assert rest["has_more"] is False
+
+
+@pytest.mark.asyncio
 async def test_search_says_when_a_graph_is_not_indexed_yet(wired):
     created = await wired.create("member", "ws-1", "Sales")
     wired.read_model.debouncer.cancel(f"graph:{created.uri}")
