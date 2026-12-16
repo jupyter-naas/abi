@@ -54,6 +54,10 @@ class TestLocalProcessTransport(GenericAgentTransportTest):
     def state_dir(self, transport, owner, session_id):
         return transport.folder(owner, session_id) / "state"
 
+    def readable(self, transport, target, relative):
+        local = transport.folder(target.owner, target.session_id) / relative
+        return str(local), local
+
 
 def test_it_refuses_to_start_without_single_user_development(tmp_path):
     with pytest.raises(ValueError, match="single_user_development"):

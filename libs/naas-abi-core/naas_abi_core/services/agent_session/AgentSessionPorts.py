@@ -13,6 +13,7 @@ import hmac
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
         ProfileSpec,
         ProfileView,
     )
+    from naas_abi_core.services.agent_session.sandbox_files import SessionFile
     from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
         EffectiveSandboxPolicy,
         SandboxPolicyDocument,
@@ -652,6 +654,13 @@ class FileWriteError(AgentSessionError):
     status = 502
 
 
+class FileReadError(AgentSessionError):
+    """The sandbox did not give a file. Its message holds no file data."""
+
+    code = "FILE_READ_FAILED"
+    status = 502
+
+
 # The service's refusals by wire code, for the clients that read them back.
 ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
     cls.code: cls
@@ -681,6 +690,7 @@ ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
         TerminalTimeoutError,
         FileTooBigError,
         FileWriteError,
+        FileReadError,
     )
 }
 
@@ -872,6 +882,12 @@ class AgentSessions(ABC):
         open). Only the service that writes the file can say: another
         implementation refuses."""
         raise NotImplementedError("Only the serving engine checks an upload of a file")
+
+    def read_file(self, session_id: str, path: str, *, max_bytes: int) -> SessionFile:
+        """Read a file of the session's sandbox, at the absolute ``path`` its
+        agent gives, of at most ``max_bytes`` (see ``AGENTS.md``, "Files that
+        ABI reads"). In process only: another implementation refuses."""
+        raise NotImplementedError("Only the serving engine reads a file of a sandbox")
 
     @abstractmethod
     def answer(self, session_id: str, request_id: str, answer: Answer) -> None: ...
@@ -1163,6 +1179,16 @@ class FileTarget:
     machine_id: str | None = None
 
 
+@dataclass(frozen=True)
+class SandboxFile:
+    """A file that ``get_file`` opened: its name (the last part of the path
+    given), its size, and its bytes, which ``chunks`` give exactly once."""
+
+    name: str
+    size: int
+    chunks: AsyncIterator[bytes]
+
+
 class AgentTransport(ABC):
     """Starts agent processes, and puts a person's files where its agents
     read them (see ``AGENTS.md``, "The AgentTransport contract").
@@ -1197,6 +1223,18 @@ class AgentTransport(ABC):
     async def remove_files(self, target: FileTarget) -> None:
         """Remove the session's paste folder and every file in it. Can be
         done again."""
+
+    @abstractmethod
+    def get_file(
+        self, target: FileTarget, path: str, *, max_bytes: int
+    ) -> AbstractAsyncContextManager[SandboxFile]:
+        """Open the regular file at ``path``, an absolute path as the agent
+        sees it, for the time of an ``async with``. Refused
+        (``InvalidContentError``, with no path in its text): a path that is
+        not absolute or has ``..``, one outside the folders the transport
+        reads (also once its symlinks are resolved), a folder, a missing file;
+        over ``max_bytes``: ``FileTooBigError``. A read that fails is
+        ``FileReadError``. No live agent is needed."""
 
 
 # The launch spec's placement keys of a session's sandbox (the runner sets
