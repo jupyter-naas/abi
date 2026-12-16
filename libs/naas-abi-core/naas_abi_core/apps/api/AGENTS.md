@@ -122,7 +122,9 @@ Decision:
 - The engine serves no invocation routes: `/agents`, `/pipelines`, `/workflows` and `/tools` answer
   404. Agents, workflows and pipelines are called through Nexus, where IAM decides each call:
   - agents: Nexus `/api/v1/chat/completions` with a personal key `abi_pk_` (`module:UseAgent` in a
-    workspace);
+    workspace). Engine agents and agents published by remote modules alike: a remote agent is named
+    by its key `<module>/<agent>`, or by its bare name when no other agent has it, and runs in the
+    workspace the call is decided in (`?workspace_id=`, else one of the caller's own);
   - workflows and pipelines: Nexus `/api/workflows` (platform admins) or
     `/api/workspaces/{id}/workflows` (`module:RunWorkflow`, `module:RunPipeline`), through the
     `workflow.<slug>` / `pipeline.<slug>` bridge (NATS mode only);
