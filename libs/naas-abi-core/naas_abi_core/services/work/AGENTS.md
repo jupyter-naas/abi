@@ -501,16 +501,21 @@ composed (the host tests that need none).
   calls it with the session of the key, as the session's owner. `container` is the session's container from the
   `agent_session` service, never a value the agent gives: the `work:project` that is it or holds it, which must be the
   stored project's IAM container. The task is the one linked to the session (`TaskBoard.linked_task`, the board's
-  `AgentLink`), in that project; else `WorkNotFound` "No task is linked to this agent." Then, with the call's context
-  (the owner, narrowed by the key's scope): the owner's `nexus:UseFeature` on `<workspace>/nexus:feature/work`, and
-  the owner's action (`AGENT_TASK_ACTIONS`): `GetTask` for `show`, `family`, `files`, `file` and the `workflow` list
-  (`show` with `id`: on that task); `AddNote` for `note`, `note_at` (`note_to`: on the target task); `UpdateTask` for
+  `AgentLink`), in that project; else `WorkNotFound` "No task is linked to this agent." With the call's context
+  (the owner, narrowed by the key's scope), the owner's `nexus:UseFeature` on `<workspace>/nexus:feature/work` is
+  checked first, before the link is read. Then the owner's action (`AGENT_TASK_ACTIONS`): `GetTask` for `show`,
+  `family`, `files`, `file` and the `workflow` list (`show` with `id`: on that task); `AddNote` for `note`, `note_at`
+  (`note_to`: on the target task). The other task of `show` and `note_to` is checked only when it is in the session's
+  project: the board refuses any other one with the words of a missing id, so an agent learns no task id of another
+  project; `UpdateTask` for
   `describe`, `summary` and a change of workflow; `MoveTask` for `move` and `approve`, never `ApproveStage` (the board
   gives an agent the edges of agents only, so a gate of `you` stays a person's); `AddFile` for the uploads;
   `CreateTask` on `<project>/work:task/-` for `create_task`, `add_subtask` and `split` (`split` also `UpdateTask` on its
   own task). `land`, `secrets` and `secret_values` are refused (landing and the secrets of agents come later), as is
   an unknown operation. The board's refusals are `WorkInvalid` or `WorkNotFound` with its words; each change is
-  recorded (`agent_<op>`: `agent_move`, `agent_note`...), never a read. The writes go through the board, so the
+  recorded (`agent_<op>`: `agent_move`, `agent_note`...), with the target of `note_to` (`target`) and the tasks that
+  `create_task`, `add_subtask` and `split` made (`made`; a proposal's id as `proposal`), never a read nor a staged part
+  of an upload. The writes go through the board, so the
   document outbox, the board's stream and the stage engine hear them (a move ends the run and starts the next
   column's agents). A secret's value in a text is not checked yet: no `ProjectSecrets` is composed.
 - **Needs you.** Each organisation's `NeedsYou` (`needs_you/domain/items.py`) hears its open waits

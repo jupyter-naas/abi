@@ -1637,11 +1637,13 @@ class WorkService(CoordinatorOperations, ServiceBase):
         """One operation of `AgentTaskOps` for the agent of the session `session_id`, on the task linked to it, as the
         session's owner (the call's caller). `container` is the session's container, as the `agent_session` service
         keeps it: the project it gives must be the task's, else `WorkNotFound` (`NO_LINKED_TASK`). Checked first: the
-        owner's `work` feature in the workspace, then the owner's action on the task (`AGENT_TASK_ACTIONS`); `show` of
-        another task (`id`) and `note_to` are checked on that task, `create_task`, `add_subtask` and `split` on a new
-        task of the project (`split` also `UpdateTask` on its own task). `land` and the secret operations are refused.
-        The board's refusals come back as `WorkInvalid` or `WorkNotFound`, with its words. Each change is recorded
-        (`agent_<op>`)."""
+        owner's `work` feature in the workspace (before the link is read), then the owner's action on the task
+        (`AGENT_TASK_ACTIONS`); `show` of another task (`id`) and `note_to` are checked on that task when it is in the
+        session's project (the board refuses any other one with the words of a missing id, so an agent learns no task
+        id of another project), `create_task`, `add_subtask` and `split` on a new task of the project (`split` also
+        `UpdateTask` on its own task). `land` and the secret operations are refused. The board's refusals come back as
+        `WorkInvalid` or `WorkNotFound`, with its words. Each change is recorded (`agent_<op>`), with the target of
+        `note_to` and the tasks that a create, an add or a split made."""
         _session_id(session_id)
         if not isinstance(op, str) or op not in AGENT_TASK_ACTIONS:
             refused = isinstance(op, str) and op in AGENT_TASK_REFUSED
@@ -1653,8 +1655,9 @@ class WorkService(CoordinatorOperations, ServiceBase):
         if not isinstance(args, dict) or not all(isinstance(key, str) for key in args):
             raise WorkInvalid("An operation's arguments are a JSON object.")
         project_id, workspace = self._session_project(container)
-        card = self._linked_task(session_id, project_id, workspace)
+        # Before the link is read: an owner without Work learns nothing of the session's task.
         self._require_work_feature(workspace)
+        card = self._linked_task(session_id, project_id, workspace)
         reads = op in AGENT_TASK_READS or (
             op == "workflow" and args.get("name") is None
         )
@@ -1676,14 +1679,16 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 and not isinstance(other, bool)
                 and other != card.id
             ):
-                # The other task is checked on its own, when it exists; the board refuses one outside its project
-                # (`show`) or its family (`note_to`), and one that does not exist, with its own words.
+                # A task of the session's project is checked on its own. Any other one, and one that does not exist,
+                # is not checked: the board refuses both with the same words, so an agent learns no task id of
+                # another project.
                 try:
                     found, place = self._task_place(other)
                 except WorkNotFound:
                     pass
                 else:
-                    self._require_task(action, found, place)
+                    if place == workspace and found.project_id == project_id:
+                        self._require_task(action, found, place)
             else:
                 self._require_task(action, card, workspace)
 
@@ -1700,6 +1705,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 project=project_id,
                 task=card.id,
                 session=session_id,
+                **_agent_task_targets(op, args, done),
             )
         return _plain_json(done)
 
@@ -2390,6 +2396,31 @@ NO_LINKED_TASK = "No task is linked to this agent."
 USE_FEATURE = "nexus:UseFeature"
 WORK_FEATURE = "work"
 WORK_FEATURE_NOT_USABLE = "You may not use Work in this workspace"
+
+
+def _agent_task_targets(
+    op: str, args: dict[str, Any], done: dict[str, Any]
+) -> dict[str, Any]:
+    """What an agent's change reached besides its own task, for its record: the target of `note_to`, the task or the
+    proposal `create_task` made, the subtask `add_subtask` added, the subtasks `split` added."""
+    if op == "note_to":
+        return {"target": done.get("id")}
+    if op == "create_task":
+        made: dict[str, Any] = {}
+        if isinstance(done.get("task"), dict):
+            made["made"] = [done["task"].get("id")]
+        if isinstance(done.get("proposal"), dict):
+            made["proposal"] = done["proposal"].get("id")
+        return made
+    if op == "add_subtask" and isinstance(done.get("subtask"), dict):
+        return {"made": [done["subtask"].get("id")]}
+    if op == "split":
+        kept = {t.get("id") for t in done.get("kept", ()) if isinstance(t, dict)}
+        subtasks = [
+            t.get("id") for t in done.get("subtasks", ()) if isinstance(t, dict)
+        ]
+        return {"made": [t for t in subtasks if t not in kept]}
+    return {}
 
 
 def _project_container(container: Any) -> tuple[str, int] | None:

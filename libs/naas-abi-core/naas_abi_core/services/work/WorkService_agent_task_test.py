@@ -101,6 +101,11 @@ def people(h):
     # A member of the workspace who may not use Work there.
     found["no_work"] = h.user("no_work")
     h.attach("builtin.member", found["no_work"].id, workspace)
+    # The admin of another workspace, where the others have no role.
+    other = h.register("ws-2")
+    found["stranger"] = h.user("stranger")
+    h.attach("builtin.admin", found["stranger"].id, other)
+    _uses_work(h, found["stranger"].id, other)
     return found
 
 
@@ -239,13 +244,12 @@ def test_an_agent_adds_a_task_to_its_project(h, work, people, board, history):
         assert made["id"] == b.task.id and made["task"]["title"] == "Clean the CSS"
     with h.as_(people["admin"]):
         assert work.get_task(made["task"]["id"]).task.title == "Clean the CSS"
-    assert (people["member"].id, "agent_create_task") in [
-        (w, a) for w, a, _ in history.records
-    ]
+    [record] = [a for _, action, a in history.records if action == "agent_create_task"]
+    assert record["task"] == b.task.id and record["made"] == [made["task"]["id"]]
 
 
 def test_a_scoping_agent_splits_its_task_and_its_family_notes_each_other(
-    h, work, people, board
+    h, work, people, board, history
 ):
     b = board
     with h.as_(people["admin"]):
@@ -280,6 +284,13 @@ def test_a_scoping_agent_splits_its_task_and_its_family_notes_each_other(
     # `note_to` is checked on its target: a viewer may not add a note there.
     with h.as_(people["viewer"]), pytest.raises(PermissionDeniedError):
         call(work, b, "note_to", session="ses_sub", task=scoped.id, body="Seen.")
+    # The records name what each change reached.
+    records = {action: a for _, action, a in history.records}
+    assert records["agent_split"]["task"] == scoped.id
+    assert sorted(records["agent_split"]["made"]) == sorted(subtasks)
+    assert records["agent_note_to"]["task"] == subtasks[0]
+    assert records["agent_note_to"]["target"] == scoped.id
+    assert records["agent_add_subtask"]["made"] == [added["subtask"]["id"]]
 
 
 def test_an_agent_moves_its_task_along_an_edge_of_agents(
@@ -335,6 +346,40 @@ def test_an_agent_reads_a_task_of_its_project_and_no_other(h, work, people, boar
             call(work, b, "show", id=99999)
 
 
+def test_a_task_of_another_workspace_reads_as_one_that_does_not_exist(
+    h, work, people, board
+):
+    """The owner may not read it, and the agent learns not even that it exists: `show` and `note_to` refuse it with the
+    words of a missing id, never with a refusal of rights."""
+    b = board
+    with h.as_(people["stranger"]):
+        project = work.create_project("ws-2", NewProject("theirs"))
+        foreign = work.create_task(project.id, NewTask("Theirs", stage="ready"))
+    with h.as_(people["admin"]):
+        scoped = work.create_task(b.project.id, NewTask("Plan it", stage="scoping"))
+    link(work, scoped.id, "ses_scope", "scoping", "scoping")
+    with h.as_(people["member"]):
+        call(work, b, "split", session="ses_scope", plan="=== The API\nBuild it.\n")
+        [subtask] = call(work, b, "family", session="ses_scope")["subtasks"]
+    with h.as_(people["admin"]):
+        stage = work.get_task(subtask["id"]).task.stage
+    link(work, subtask["id"], "ses_sub", stage, "build")
+    with h.as_(people["member"]):
+        refusals = []
+        for task_id in (foreign.id, 99999):
+            with pytest.raises(WorkInvalid) as shown:
+                call(work, b, "show", id=task_id)
+            with pytest.raises(WorkInvalid) as noted:
+                call(work, b, "note_to", session="ses_sub", task=task_id, body="Hi")
+            refusals.append(
+                (
+                    str(shown.value).replace(str(task_id), "N"),
+                    str(noted.value).replace(str(task_id), "N"),
+                )
+            )
+        assert refusals[0] == refusals[1]
+
+
 def test_a_session_with_no_linked_task_or_in_another_project_gets_nothing(
     h, work, people, board
 ):
@@ -371,11 +416,13 @@ def test_an_owner_without_the_action_or_the_work_feature_is_refused(
         ):
             with pytest.raises(PermissionDeniedError):
                 call(work, b, op, **args)
-    with (
-        h.as_(people["no_work"]),
-        pytest.raises(PermissionDeniedError, match="may not use Work"),
-    ):
-        call(work, b, "show")
+    # Checked before the link is read: a session with no task gives the same refusal.
+    for session in ("ses_build", "ses_nobody"):
+        with (
+            h.as_(people["no_work"]),
+            pytest.raises(PermissionDeniedError, match="may not use Work"),
+        ):
+            call(work, b, "show", session=session)
     with h.as_(people["admin"]):
         assert work.get_task(b.task.id).task.stage == "in_progress"
 
