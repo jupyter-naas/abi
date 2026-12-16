@@ -319,3 +319,22 @@ async def test_the_catalog_reads_its_classes_labels_once_until_a_graph_changes(w
         await wired.settle()
         await listed()
         assert reads.call_count == 2  # a write to the graph reads its classes again
+
+
+@pytest.mark.asyncio
+async def test_a_graph_is_recounted_by_hand_only_by_someone_who_reads_it(wired):
+    from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import GraphAccessError
+
+    mine = await wired.create("member", "ws-1", "Sales")
+    theirs = await wired.create("member2", "ws-2", "Payroll")
+    await wired.person("member", "ws-1", mine.uri, "Alice Martin")
+    await wired.settle()
+
+    service = await wired.service("member", "ws-1")
+    with wired.world.acting("member"):
+        counted = await service.explorer_recount("ws-1", mine.uri)
+        with pytest.raises(GraphAccessError):
+            await service.explorer_recount("ws-1", theirs.uri)
+
+    assert counted["graph_uri"] == mine.uri
+    assert counted["computed_at"] is not None and counted["triples"]

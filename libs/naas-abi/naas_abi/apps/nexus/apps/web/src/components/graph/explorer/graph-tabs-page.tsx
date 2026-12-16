@@ -36,6 +36,7 @@ import { GraphIndividualsDatabase, useGraphIndividuals } from './graph-individua
 import { GraphKnowledgeComposition } from './graph-knowledge-composition';
 import { BarTabButton, MODE_ICONS, type BarTab } from './graph-network-bar';
 import { GraphNetworkWorkspace } from './graph-network-workspace';
+import { GraphRecountButton } from './graph-recount-button';
 import { formatCount } from './graphs-database';
 import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
 import '@/app/account/profile/profile.css';
@@ -243,6 +244,7 @@ export function GraphTabsPage({
         {graph?.role_label && graph.role_label !== 'unknown' ? (
           <span className="inline-flex shrink-0 items-center bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">{graph.role_label}</span>
         ) : null}
+        <GraphRecountButton target={target} graphUri={graphUri} />
         {actions}
       </div>
       <p className="ontology-page-heading-description">{graphUri}</p>

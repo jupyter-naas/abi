@@ -56,6 +56,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
     GraphOverviewData,
     GraphPackData,
     GraphProtectedError,
+    GraphQuerySpecError,
     GraphServiceUnavailableError,
     NetworkSchemaData,
     NetworkSchemaEdgeData,
@@ -2378,6 +2379,26 @@ class GraphService:
         result["computed_at"] = computed[0] if computed else None
         result["read_model"] = self.read_model is not None
         return result
+
+    @workspace_graph_operation()
+    async def explorer_recount(self, workspace_id: str, graph_uri: str) -> dict[str, Any]:
+        """Count one graph again now, as its page asks (#2023): a graph the caller reads
+        on the page. A write counts its graph itself; this is the hand-made recount, for
+        what reached the store another way (a SPARQL update, the store directly)."""
+        from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import resolve_graphs
+
+        if not graph_uri:
+            raise GraphQuerySpecError("A graph is required.")
+        resolve_graphs(await self._explorer_packs(workspace_id), [graph_uri])
+        if self.read_model is None:
+            # No read model: the per-graph snapshots are counted again once they expire.
+            return {"graph_uri": graph_uri, "computed_at": None, "triples": None}
+        stats = await self.read_model.recount_graph(graph_uri)
+        return {
+            "graph_uri": graph_uri,
+            "computed_at": stats.computed_at.isoformat(),
+            "triples": stats.triples,
+        }
 
     async def _graph_snapshots(self, graph_uris: list[str]) -> dict[str, dict[str, Any] | None]:
         """Each graph's counts, ``None`` while they are being computed. From the read

@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from fastapi import FastAPI
 from naas_abi_core import logger
-from naas_abi_core.module.jobs import Cron, JobContext, job
+from naas_abi_core.module.jobs import JobContext, job
 from naas_abi_core.module.Module import (
     BaseModule,
     ModuleConfiguration,
@@ -944,14 +944,15 @@ class ABIModule(BaseModule):
 
     @job(
         "graph_read_model_rebuild",
-        triggers=(Cron("0 */30 * * * *", time_zone="UTC"),),
         timeout=timedelta(hours=2),
         skip_if_running=True,
     )
     async def graph_read_model_rebuild(self, ctx: JobContext) -> dict[str, Any]:
         """Reconcile Nexus's graph read model with the triple store (#1737): the
         catalog of knowledge graphs and ontologies, their stats and the term index.
-        ``{"full": true}`` counts every graph again, not only stale ones."""
+        On no schedule: a write through the triple store counts its graph itself
+        (#2023); Platform Settings' Rebuild starts this. ``{"full": true}`` counts
+        every graph again, not only those with no stats."""
         from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.jobs import (
             run_rebuild_job,
         )

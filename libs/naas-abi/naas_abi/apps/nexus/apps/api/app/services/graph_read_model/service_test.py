@@ -288,7 +288,7 @@ async def test_a_rebuild_from_empty_gives_the_rows_the_projections_gave():
 
 
 @pytest.mark.asyncio
-async def test_a_rebuild_counts_only_what_is_missing_or_stale_unless_full():
+async def test_a_rebuild_counts_only_what_is_missing_unless_full():
     graphs = Graphs()
     graphs.add(G1, "Sales")
     service = _service(graphs)
@@ -298,14 +298,116 @@ async def test_a_rebuild_counts_only_what_is_missing_or_stale_unless_full():
     await service.rebuild()
     assert graphs.counted == []  # fresh: not counted again
 
-    service._clock = lambda: NOW + timedelta(hours=2)  # type: ignore[method-assign]
+    service._clock = lambda: NOW + timedelta(days=30)  # type: ignore[method-assign]
     await service.rebuild()
-    assert graphs.counted == [G1]  # stale
+    assert graphs.counted == []  # old, never written since: not counted by age
 
-    graphs.counted.clear()
-    service._clock = lambda: NOW  # type: ignore[method-assign]
     await service.rebuild(full=True)
     assert graphs.counted == [G1]
+
+
+# -- the triple store's writes --------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_old_stats_are_served_and_never_counted_again_for_their_age():
+    graphs = Graphs()
+    graphs.add(G1, "Sales", "Alice")
+    service = _service(graphs)
+    await service.rebuild()
+    graphs.counted.clear()
+    service._clock = lambda: NOW + timedelta(days=30)  # type: ignore[method-assign]
+
+    assert set(await service.stats([G1], GRAPH)) == {G1}
+    await asyncio.sleep(0.05)
+    await service.debouncer.drain()
+
+    assert graphs.counted == []
+
+
+@pytest.mark.asyncio
+async def test_a_burst_of_store_writes_to_a_graph_counts_it_once_after_the_burst():
+    graphs = Graphs()
+    graphs.add(G1, "Sales", "Alice")
+    service = _service(graphs)
+    await service.rebuild()
+    graphs.counted.clear()
+
+    for _ in range(5):
+        service.store_changed(G1)
+    assert graphs.counted == []
+    await asyncio.sleep(0.05)
+    await service.debouncer.drain()
+
+    assert graphs.counted == [G1]
+
+
+@pytest.mark.asyncio
+async def test_a_store_write_from_another_thread_counts_its_graph_on_the_bound_loop():
+    graphs = Graphs()
+    graphs.add(G1, "Sales", "Alice")
+    service = _service(graphs)
+    await service.rebuild()
+    graphs.counted.clear()
+    service.bind_loop(asyncio.get_running_loop())
+
+    await asyncio.to_thread(service.store_changed, G1)  # as the event bus calls it
+    await asyncio.sleep(0.05)
+    await service.debouncer.drain()
+
+    assert graphs.counted == [G1]
+
+
+@pytest.mark.asyncio
+async def test_store_writes_to_a_graph_the_catalog_does_not_list_are_not_counted():
+    graphs = Graphs()
+    graphs.add(G1, "Sales", "Alice")
+    service = _service(graphs)
+    await service.rebuild()
+    graphs.counted.clear()
+
+    service.store_changed("http://ontology.naas.ai/graph/schema")
+    await asyncio.sleep(0.05)
+    await service.debouncer.drain()
+
+    assert graphs.counted == []
+
+
+@pytest.mark.asyncio
+async def test_a_graph_another_process_counted_since_the_write_is_not_counted_again():
+    graphs = Graphs()
+    graphs.add(G1, "Sales", "Alice")
+    service = _service(graphs)
+    await service.rebuild()
+    graphs.counted.clear()
+
+    service.store_changed(G1)  # heard at NOW
+    newer = (await service.stats_store.read([G1]))[G1]
+    await service.stats_store.write(replace(newer, computed_at=NOW + timedelta(seconds=1)))
+    await asyncio.sleep(0.05)
+    await service.debouncer.drain()
+
+    assert graphs.counted == []
+
+
+@pytest.mark.asyncio
+async def test_a_recount_counts_the_graph_now_and_drops_the_pending_count():
+    graphs = Graphs()
+    graphs.add(G1, "Sales", "Alice", "Bob")
+    service = _service(graphs)
+    await service.rebuild()
+    graphs.counted.clear()
+    service.store_changed(G1)
+
+    await service.terms.remove(G1)
+    stats = await service.recount_graph(G1)
+    assert stats.instances == 2
+    assert (await service.stats_store.read([G1]))[G1].instances == 2
+    await asyncio.sleep(0.05)
+    await service.debouncer.drain()
+
+    assert graphs.counted == [G1]  # once: the pending count was dropped
+    assert await service.terms.graphs() == {G1}  # indexed behind the answer
 
 
 # -- stats debounce -----------------------------------------------------------------------

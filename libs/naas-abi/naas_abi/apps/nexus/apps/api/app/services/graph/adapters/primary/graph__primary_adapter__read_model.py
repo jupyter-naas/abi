@@ -3,7 +3,7 @@
 | Route | Answer |
 |---|---|
 | ``GET /terms/search`` | ``{query, results}`` as ``/search``: classes and individuals from the term index, in the graphs the caller reads in the workspace (``graph_uri`` narrows them, ``class_uri`` filters by class). With ``kind`` and no ``q``: those terms A-Z (``offset``, ``limit``), the index only. A graph not indexed yet: the store is searched, as ``/search`` does. |
-| ``GET /admin/read-model`` | Platform administrators: ``{kind, jobs_available, job, schedule, status, runs}`` |
+| ``GET /admin/read-model`` | Platform administrators: ``{kind, jobs_available, job, status, runs}`` |
 | ``POST /admin/read-model/rebuild`` | Platform administrators: ``{full}`` → 202 ``{run_id, job, inline}``: the reconciliation job started, or run in this process when no jobs host runs it (``run_id`` null). 409 when one already runs here. |
 
 The routes call the domain services (``GraphService.search_terms``, the read model's
@@ -39,7 +39,6 @@ from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.factory import (
     get_graph_read_model,
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.jobs import (
-    REBUILD_EVERY,
     REBUILD_JOB,
     rebuild_inline,
 )
@@ -125,7 +124,6 @@ async def read_model_status(
         "kind": configured_kind(),
         "jobs_available": jobs_available,
         "job": REBUILD_JOB,
-        "schedule": f"every {REBUILD_EVERY}",
         "status": status,
         "runs": [
             {

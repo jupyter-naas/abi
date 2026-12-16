@@ -14,7 +14,8 @@ the only source of truth: every row here is derived, and a rebuild makes them al
 | `service.py` | `GraphReadModelService`: projection, debounced background counts, reads, `rebuild`, `status`. |
 | `debounce.py` | `Debouncer`: one key at a time, a burst counted once, never two runs of a key at once. |
 | `factory.py` | `read_model_adapters(kind)`, `build_graph_read_model`, `get_graph_read_model` (`settings.graph_read_model`: `sql` or `memory`). |
-| `jobs.py` | The reconciliation as the `naas_abi` job `graph_read_model_rebuild` (every 30 min; `{"full": true}`), the inline rebuild, the startup reconciliation. |
+| `jobs.py` | The reconciliation as the `naas_abi` job `graph_read_model_rebuild` (no schedule: Platform Settings' Rebuild; `{"full": true}`), the inline rebuild, the startup reconciliation and the subscription to the store's writes. |
+| `adapters/primary/triple_store_events.py` | `listen_to_triple_store`: every insert, delete, clear, create or drop event of `TripleStoreService` counts its graph again (`store_changed`, debounced). |
 | `adapters/secondary/sql.py` | Tables `knowledge_graphs`, `ontology_catalog`, `graph_stats`, `graph_terms` (migration `0077_graph_read_model.sql`). |
 | `adapters/secondary/memory.py` | The same in memory (local dev, tests). |
 | `adapters/secondary/rebuild_jobs_admin.py` | `IReadModelJobs` over the jobs admin, as the snapshot jobs. |
@@ -31,8 +32,9 @@ loop and reconciles once at startup.
 - Never write these tables by hand, and never read them from a route: routes call
   `GraphService`, `OntologyService` or this service.
 - A projection never fails the write it follows; the reconciliation repairs it.
-- Counting reads whole graphs: only in the background (debounced writes, missing or
-  stale stats, the reconciliation), as Nexus's `api` service account. Pages read rows.
+- Counting reads whole graphs: only in the background (debounced writes, the store's
+  write events, missing stats, the reconciliation) or when someone asks (a graph's
+  Recount), as Nexus's `api` service account. Pages read rows. Never by age.
 - Search reads only the graphs given in `TermQuery.graphs`: the caller's readable ones.
 - An empty catalog is "not built yet": callers read the triple store instead.
 - The job runs on its host's loop: it builds its own engine (`NullPool`), never the

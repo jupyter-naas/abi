@@ -78,8 +78,8 @@ export function KnowledgeGraphReadModel() {
             Read model
           </h3>
           <p className="text-sm text-muted-foreground">
-            What the Knowledge graph and Ontology pages list, count and search, derived from the triple store
-            {view ? `; reconciled ${view.schedule}` : ''}.
+            What the Knowledge graph and Ontology pages list, count and search, derived from the triple store. A graph is
+            counted again on every insert or delete through the triple store, or from its page&apos;s Recount.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -94,7 +94,7 @@ export function KnowledgeGraphReadModel() {
       </div>
       {error ? <Notice tone="error">{error}</Notice> : null}
       {view && !view.jobs_available ? (
-        <Notice tone="warning">The job host is unavailable: Rebuild runs in the API, and the scheduled reconciliation does not run.</Notice>
+        <Notice tone="warning">The job host is unavailable: Rebuild runs in the API.</Notice>
       ) : null}
       {message ? <Notice tone="success">{message}</Notice> : null}
       {view ? (

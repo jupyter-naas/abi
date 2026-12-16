@@ -242,7 +242,7 @@ export function pendingPollDelay(attempt: number): number {
  */
 export type KnowledgeGraphTarget = { scope: 'workspace'; workspaceId: string } | { scope: 'platform' };
 
-export type ExplorerRead = 'catalog' | 'overview' | 'instances' | 'network' | 'neighbors';
+export type ExplorerRead = 'catalog' | 'overview' | 'instances' | 'network' | 'neighbors' | 'recount';
 
 /** The Explorer route and body of a read: a workspace names itself, the platform reads the
  *  admin routes (`/api/graph/admin/explorer/…`). */

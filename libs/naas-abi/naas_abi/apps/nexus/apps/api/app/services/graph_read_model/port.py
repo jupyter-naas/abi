@@ -349,6 +349,15 @@ class IGraphProjector(ABC):
         """A graph's content changed: count it and index it again (debounced)."""
 
     @abstractmethod
+    def store_changed(self, iri: str) -> None:
+        """The triple store wrote a graph, in any process (its insert, delete, clear,
+        create and drop events): count it again, debounced. From any thread."""
+
+    @abstractmethod
+    async def recount_graph(self, iri: str) -> GraphStats:
+        """Count a graph again now, as someone asks. Raises."""
+
+    @abstractmethod
     def ontology_written(self, path: str) -> None:
         """An ontology was made or changed (the registry's blocking calls)."""
 

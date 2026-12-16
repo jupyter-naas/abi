@@ -203,6 +203,28 @@ async def explorer_overview(
     return await _with_owner_workspaces(result)
 
 
+class ExplorerRecountRequest(BaseModel):
+    workspace_id: str
+    graph_uri: str = Field(max_length=2048)
+
+
+@router.post("/explorer/recount", dependencies=READ)
+async def explorer_recount(
+    request: ExplorerRecountRequest,
+    user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, Any]:
+    """Count one graph again now (its page's Recount): ``{graph_uri, computed_at,
+    triples}``. Writes through the triple store count their graph themselves."""
+    graph_service = await graph_section_service(graph_service, user.id, request.workspace_id)
+    try:
+        return await graph_service.explorer_recount(request.workspace_id, request.graph_uri)
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/explorer/instances", dependencies=READ)
 async def explorer_instances(
     request: ExplorerInstancesRequest,
@@ -390,6 +412,24 @@ async def platform_explorer_overview(
     service = await _platform_graph_service(graph_service)
     result = await _platform_read(service.explorer_overview(PLATFORM_SCOPE, request.graph_uris))
     return await _with_owner_workspaces(result)
+
+
+class PlatformExplorerRecountRequest(BaseModel):
+    graph_uri: str = Field(max_length=2048)
+
+
+@router.post("/admin/explorer/recount")
+async def platform_explorer_recount(
+    request: PlatformExplorerRecountRequest,
+    _admin: User = Depends(require_superadmin),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, Any]:
+    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
+        PLATFORM_SCOPE,
+    )
+
+    service = await _platform_graph_service(graph_service)
+    return await _platform_read(service.explorer_recount(PLATFORM_SCOPE, request.graph_uri))
 
 
 @router.post("/admin/explorer/instances")

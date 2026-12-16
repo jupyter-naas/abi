@@ -118,6 +118,7 @@ def routes(g: str) -> dict[str, tuple]:
         "terms-search": ("GET", "/terms/search", {**ws, "q": "a"}, None, None),
         "explorer-catalog": ("POST", "/explorer/catalog", None, {**ws, "graph_uris": [g]}, None),
         "explorer-overview": ("POST", "/explorer/overview", None, {**ws, "graph_uris": [g]}, None),
+        "explorer-recount": ("POST", "/explorer/recount", None, {**ws, "graph_uri": g}, None),
         "explorer-instances": (
             "POST",
             "/explorer/instances",
@@ -408,6 +409,7 @@ PLATFORM_ROUTES = {
     "instances": "/admin/explorer/instances",
     "network": "/admin/explorer/network",
     "neighbors": "/admin/explorer/neighbors",
+    "recount": "/admin/explorer/recount",
 }
 
 
@@ -421,6 +423,8 @@ async def test_only_the_platform_admin_reads_the_platform_explorer(stack) -> Non
                 body: dict[str, object] = {"graph_uris": [g]}
                 if name == "neighbors":
                     body["instance_uri"] = "urn:a"
+                if name == "recount":
+                    body = {"graph_uri": g}
                 response = await http.post("/api/graph" + path, json=body)
                 expected = 200 if user == "root" else 403
                 assert response.status_code == expected, (user, name, response.text)
