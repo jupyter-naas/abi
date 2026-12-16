@@ -2866,9 +2866,12 @@ Rejected:
   installed SDK and no `naas-abi-sdk` bound moves; the context never crosses NATS (the
   receiver re-verifies the token). A double holds epoch microseconds exactly enough to recover
   the integer by `round(x * 1_000_000)` until 2106, and IAM converts back before comparing.
-- The delegation cache (`engine/nats_credentials`) asks `revoked_since` with the instant too,
-  so a delegation re-made in the second of its user's revocation is reused, not re-made on
-  every call.
+- The delegation cache (`engine/nats_credentials`) asks `token_revoked`, the rule of every
+  verifier: it checks the floor of the user and the floor of the actor (`api`, `engine`, or the
+  module of the call's recipient). The source's own token gets the same check. A token made
+  again in the second of a revocation is past the floor to the microsecond, so it is used again,
+  not made again on every call. A source that gets its token from a key exchange
+  (`service_key_source`) cannot ask the floors yet (#1461).
 - A clock that steps back can let a token outlive a revocation, and an issuer clock behind
   the revoker's refuses fresh tokens for a while: see "Known limits and open questions".
 

@@ -165,7 +165,11 @@ audiences, lifetimes, rotation and revocation are in
   is the delegation hook: it makes `abi:delegated:agent` tokens for the call's user, cached per
   user, scope and recipient (2048 at most), and a call that cannot get one fails rather than
   calling as the account alone, which would drop the user. The exchange runs outside the
-  source's lock (it calls IAM, which calls with the source's own token).
+  source's lock (it calls IAM, which calls with the source's own token). A source of the
+  serving engine does not hand out a held token (its own token or a delegation) that IAM
+  refuses: it asks `IAMService.token_revoked`, which checks the floors of the subject and of
+  the actor, and then it makes the token again. A source that gets its token from a key
+  exchange has no floor query yet (#1461).
 - **Client-role engines and `nats_rpc` adapters** exchange the engine account's key:
   `nats.service_key`, else the one the serving engine keeps in the secret service
   (`iam/service-keys/engine`).
