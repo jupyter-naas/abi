@@ -186,6 +186,92 @@ def test_a_delegation_made_in_the_second_of_a_revocation_is_reused(iam):
     assert iam.verifier().verify(second).subject == bob.id
 
 
+def _revoke(iam, principal_id: str) -> None:
+    with as_service_account("engine"):
+        iam.revoke_tokens(principal_id)
+
+
+@pytest.mark.parametrize("name", ["api", "engine"])
+def test_a_cached_delegation_is_dropped_when_its_actor_is_revoked(iam, name):
+    """The actor of a delegation without a recipient is the source's own
+    account: once that account is revoked, every verifier refuses the held
+    delegation (``token_revoked`` checks the actor's floor too), so the cache
+    must make it again instead of handing it out until its renewal."""
+    bob = _user(iam)
+    account = iam.store.find_service_account(name)
+    source = nats_credentials.issuer_source(iam, name)
+    first = source.token_for(bob)
+    assert source.token_for(bob) == first  # cached
+    _revoke(iam, account.id)
+    second = source.token_for(bob)
+    assert second != first
+    claims = iam.verifier().verify(second)
+    assert claims.subject == bob.id and claims.actor == account.id
+    with pytest.raises(Exception, match="revoked"):
+        iam.verifier().verify(first)
+    assert source.token_for(bob) == second  # cached again, not made on every call
+
+
+def test_a_cached_delegation_to_a_module_is_dropped_when_the_module_is_revoked(iam):
+    """With a recipient the actor is the module's account: its revocation
+    drops that delegation only, not the one the source acts in itself."""
+    bob = _user(iam)
+    with as_service_account("engine"):
+        module = iam.create_service_account("module/acme/people")
+    recipient = subject_token(module.id)
+    source = nats_credentials.issuer_source(iam, "api")
+    to_module = source.token_for(bob, recipient)
+    own = source.token_for(bob)
+    assert source.token_for(bob, recipient) == to_module  # cached
+    _revoke(iam, module.id)
+    again = source.token_for(bob, recipient)
+    assert again != to_module
+    claims = iam.verifier().verify(again)
+    assert claims.actor == module.id and claims.subject == bob.id
+    with pytest.raises(Exception, match="revoked"):
+        iam.verifier().verify(to_module)
+    assert source.token_for(bob) == own
+    iam.verifier().verify(own)
+
+
+@pytest.mark.parametrize("name", ["api", "engine"])
+def test_the_sources_own_token_is_fetched_again_when_its_account_is_revoked(iam, name):
+    """``revoke_tokens`` on the account cuts off the token the source holds:
+    the source fetches a new one instead of handing it out until half its life."""
+    account = iam.store.find_service_account(name)
+    source = nats_credentials.issuer_source(iam, name)
+    first = source.token()
+    assert source.token() == first  # cached
+    _revoke(iam, account.id)
+    second = source.token()
+    assert second != first
+    assert iam.verifier().verify(second).subject == account.id
+    with pytest.raises(Exception, match="revoked"):
+        iam.verifier().verify(first)
+    assert source.token() == second
+
+
+def test_a_host_tokens_source_fetches_again_when_its_account_is_revoked(iam):
+    from naas_abi_core.engine.nats_auth import HOST_AUDIENCE_PREFIX, host_audience
+
+    with as_service_account("engine"):
+        module = iam.create_service_account("module/acme/people")
+    account = iam.store.find_service_account("api")
+    source = nats_credentials.issuer_source(
+        iam, "api", host_audience(subject_token(module.id))
+    )
+    verifier = iam.verifier().for_audiences((), prefixes=(HOST_AUDIENCE_PREFIX,))
+    first = source.token()
+    assert source.token() == first  # cached
+    _revoke(iam, account.id)
+    second = source.token()
+    assert second != first
+    assert verifier.verify(second).subject == account.id
+    with pytest.raises(Exception, match="revoked"):
+        verifier.verify(first)
+    assert source.token() == second
+
+
 def test_a_job_calls_over_nats_with_its_own_accounts_token():
     from types import SimpleNamespace
 
