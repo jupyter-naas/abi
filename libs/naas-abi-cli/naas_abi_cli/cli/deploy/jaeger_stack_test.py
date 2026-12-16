@@ -3,8 +3,9 @@
 Covers the repository's stack, the CLI's local template in the variants
 `abi new project` and `abi deploy local` render, and the Dokploy template:
 each runs Jaeger v2 by default, with Badger on the `jaeger_data` volume and
-spans kept 7 days. Only the repository and local stacks publish the UI, on
-127.0.0.1; Dokploy publishes no port and no route for it.
+spans kept 7 days, on a `tracing` network that only the engine joins. Only
+the repository and local stacks publish the UI, on 127.0.0.1; Dokploy
+publishes no port and no route for it.
 """
 
 from __future__ import annotations
@@ -52,7 +53,7 @@ def test_jaeger_runs_by_default_and_keeps_its_traces_on_a_volume(stack: str) -> 
     for service in (jaeger, init):
         assert "profiles" not in service
         assert BADGER_MOUNT in service["volumes"]
-        assert "abi-network" in service["networks"]
+        assert list(service["networks"]) == ["tracing"]
     assert "jaeger_data" in compose["volumes"]
 
     assert CONFIG_MOUNT in jaeger["volumes"]
@@ -93,7 +94,27 @@ def test_the_jaeger_ui_is_reachable_from_this_machine_only(stack: str) -> None:
     else:
         assert "ports" not in jaeger
         assert "labels" not in jaeger
-        assert "dokploy-network" not in jaeger["networks"]
+
+
+@pytest.mark.parametrize("stack", sorted(STACKS))
+def test_only_the_engine_reaches_jaeger(stack: str) -> None:
+    """The query API and OTLP have no login: Jaeger is on the `tracing`
+    network alone, which only the engine (abi) joins. Remote modules, the IdP,
+    mcp-server and nexus-web are on abi-network and cannot read or write
+    traces."""
+    compose = STACKS[stack]
+    on_tracing = {
+        name
+        for name, service in compose["services"].items()
+        if "tracing" in (service.get("networks") or [])
+    }
+
+    assert on_tracing == {"jaeger", "jaeger-init", "abi"}
+    network = compose["networks"]["tracing"]
+    assert "name" not in network  # unique per Compose project
+    # An internal network cannot publish a port: the repository and local
+    # stacks publish the UI on 127.0.0.1, Dokploy publishes nothing.
+    assert bool(network.get("internal")) is not _publishes_ui(stack)
 
 
 def test_the_stacks_share_one_jaeger_config() -> None:
@@ -297,3 +318,49 @@ def test_a_trace_outlives_a_jaeger_restart(tmp_path: Path) -> None:
     finally:
         _docker("rm", "-f", container, check=False)
         _docker("volume", "rm", "-f", volume, check=False)
+
+
+def _probe(network: str, image: str, url: str) -> bool:
+    """Whether a container on ``network`` gets an answer from ``url``."""
+    return (
+        _docker(
+            "run", "--rm", "--network", network, "--entrypoint", "wget",
+            image, "-qO-", "-T", "3", url,
+            check=False,
+        ).returncode
+        == 0
+    )  # fmt: skip
+
+
+@pytest.mark.skipif(not _docker_available(), reason="needs docker")
+def test_a_container_on_abi_network_cannot_reach_jaeger(tmp_path: Path) -> None:
+    """The repository's jaeger service, started by Compose: a container on
+    abi-network (where remote modules run) gets no answer from OTLP or the
+    query API; one on the tracing network (as abi) does."""
+    text = (REPO / "docker-compose.yml").read_text(encoding="utf-8")
+    env_file = tmp_path / "compose.env"
+    env_file.write_text(
+        "".join(
+            f"{name}=1\n"
+            for name in sorted(set(re.findall(r"\$\{([A-Z_][A-Z0-9_]*)", text)))
+        )
+    )
+    # No host port: the test must not depend on a free 16686.
+    override = tmp_path / "no-ports.yml"
+    override.write_text("services:\n  jaeger:\n    ports: !reset []\n")
+    project = f"abijaegertest{uuid.uuid4().hex[:10]}"
+    compose = [
+        "compose", "-p", project, "--env-file", str(env_file),
+        "-f", str(REPO / "docker-compose.yml"), "-f", str(override),
+    ]  # fmt: skip
+    image = STACKS["root"]["services"]["jaeger"]["image"]
+    try:
+        _docker(*compose, "up", "-d", "--wait", "jaeger")
+        query = "http://jaeger:16686/api/v3/services"
+        otlp = "http://jaeger:4318/v1/traces"
+
+        assert _probe(f"{project}_tracing", image, query)
+        assert not _probe(f"{project}_abi-network", image, query)
+        assert not _probe(f"{project}_abi-network", image, otlp)
+    finally:
+        _docker(*compose, "down", "-v", check=False)

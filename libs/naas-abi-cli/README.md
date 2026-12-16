@@ -273,6 +273,10 @@ Writes the project's Docker Compose stack (`docker-compose.yml`, `.deploy/`).
   send their spans to it, and it keeps them on disk (Badger, `jaeger_data`
   volume) for 7 days, so a restart of Jaeger loses none. Read them in Nexus,
   System > Traces. The Jaeger UI has no login: it is on `127.0.0.1:16686` only.
+  Jaeger is on a network that only the engine (`abi`) joins: remote modules
+  cannot read traces or send spans. With `sample_ratio: 1.0` (the default)
+  Jaeger keeps every request for 7 days: on a busy stack, set
+  `telemetry.sample_ratio` lower (for example `0.1`) to use less disk.
   A project made before this adds the `telemetry:` block to its
   `config.local.yaml` (new projects have it), then runs
   `abi deploy local --regenerate`:
@@ -340,7 +344,9 @@ replaces the local Caddy edge.
   ...), so several stacks can share a server
 - Runs Jaeger with traces on disk for 7 days, as `abi deploy local` does, with
   no host port and no Traefik route: `config.dokploy.yaml` has no
-  `telemetry.ui_url`, and Nexus (System > Traces) reads the traces
+  `telemetry.ui_url`, and Nexus (System > Traces) reads the traces at
+  `telemetry.query_url`. A `config.local.yaml` with `ui_url` and no
+  `query_url` is refused: add `query_url: "http://jaeger:16686"`
 - `--headscale` is not supported on Dokploy yet
 
 **Example:**
