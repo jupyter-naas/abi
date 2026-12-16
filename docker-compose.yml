@@ -95,6 +95,8 @@ x-abi-template: &abi_template
     - abi-network
     # The broker's monitoring port (nats.monitoring_url): the engine only.
     - nats-monitor
+    # Jaeger (telemetry.otlp_endpoint, telemetry.query_url): the engine only.
+    - tracing
 
 services:
   nexus-web:
@@ -579,6 +581,9 @@ services:
   # and deletes them after 7 days (.deploy/docker/jaeger/jaeger.yaml).
   # Nothing waits for it: the engine sends spans in the background and drops
   # them while Jaeger is down.
+  # OTLP and the query API have no login: Jaeger is on the `tracing` network
+  # only, which the engine (abi) joins and nothing else. Remote modules, the
+  # IdP and mcp-server cannot read or write traces.
   # The UI has no login: it is on this machine only, http://localhost:16686.
   # The image runs as uid 10001 and a new volume belongs to root: this one-shot
   # step gives the volume to the Jaeger user.
@@ -590,7 +595,7 @@ services:
     volumes:
       - jaeger_data:/badger
     networks:
-      - abi-network
+      - tracing
 
   jaeger:
     image: jaegertracing/jaeger:2.23.0
@@ -611,7 +616,7 @@ services:
       start_period: 15s
       retries: 10
     networks:
-      - abi-network
+      - tracing
 
   # -----------------------------------------------------------------------------
   # Redis - In-memory Cache / Message Broker
@@ -763,3 +768,7 @@ networks:
   nats-monitor:
     driver: bridge
     internal: true
+  # Jaeger and the engine only: OTLP and the query API have no login. Not
+  # internal, so Docker can publish the UI on 127.0.0.1:16686.
+  tracing:
+    driver: bridge

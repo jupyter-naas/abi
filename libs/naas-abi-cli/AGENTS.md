@@ -302,15 +302,33 @@ Decision:
   starts once it succeeded.
 - Nothing waits for Jaeger. The engine sends spans in the background and drops them
   while Jaeger is down, so a tracing problem never stops the platform.
+- OTLP and the query API have no login, so Jaeger is on the `tracing` network only,
+  which `abi` (the engine and the Nexus API) joins and no other service: remote
+  modules, the IdP, mcp-server and nexus-web are on `abi-network` and cannot read
+  traces (`/api/v3/traces`) or write spans. `jaeger-init` is on `tracing` too (it only
+  changes the volume owner). A remote module reaches the platform through NATS only.
+- Remote modules send no spans in the Docker stacks: OTLP is on `tracing` with the
+  query API, and the Compose service `abi new module` writes sets no
+  `OTEL_EXPORTER_OTLP_ENDPOINT`. Their work shows in traces as the engine's NATS calls.
+  A module that writes to the trace store could also put false spans in the Traces
+  tab. (`abi dev up --with-tracing` still gives modules the endpoint: one machine, one
+  developer.)
 - The UI has no login. The repository and local stacks publish 16686 on `127.0.0.1`
-  only (the query API shares the port); OTLP is not published. Dokploy publishes no
-  port and has no Traefik route for it.
+  only (the query API shares the port); OTLP is not published. There `tracing` is a
+  normal bridge network, because Docker publishes no port from an `internal` network.
+  Dokploy publishes no port and has no Traefik route for it, and its `tracing` network
+  is `internal`.
 - `config.local.yaml` (the repository's and `abi new project`'s) has `telemetry:` on:
   `otlp_endpoint: http://jaeger:4318`, `query_url: http://jaeger:16686`,
-  `ui_url: http://localhost:16686`. `abi deploy dokploy` removes `telemetry.ui_url`
-  (and the comment lines above it) from `config.dokploy.yaml`, and refuses a config
-  where it cannot (`_without_trace_ui`). The Nexus System app reads traces through the
-  API at `query_url`.
+  `ui_url: http://localhost:16686`. The Nexus System app reads traces through the API
+  at `query_url`, else at `ui_url`. `abi deploy dokploy` (`_without_trace_ui`):
+  - removes `telemetry.ui_url` from `config.dokploy.yaml`: the key at the first level
+    of the block, the lines of its value, and the comment lines right above it (a
+    commented-out key such as `# sample_ratio: 0.1` stays);
+  - refuses a config that has `ui_url` and no `query_url`, which would leave Nexus
+    with no traces and no error: it tells the user to add `query_url`;
+  - refuses a config where `ui_url` is not on its own line of the block in
+    `config.local.yaml` itself (a flow mapping, an include).
 - The file is `jaeger.yaml`, not `config.yaml`: the repository's `.gitignore` ignores
   every `config.yaml`, and the CLI package build leaves out what git ignores.
 
@@ -321,8 +339,9 @@ Consequences:
   `telemetry:` block (see the CLI README, `abi deploy local`).
 - `abi stack status` lists `jaeger` and `jaeger-init` (`stack_services.py`); the service
   portal links the UI.
-- Tests: `deploy/jaeger_stack_test.py` (every Compose file, the config, and a real
-  Jaeger restarted on a new volume when Docker is there), `deploy/local_test.py`,
+- Tests: `deploy/jaeger_stack_test.py` (every Compose file, the config, the `tracing`
+  network, and with Docker a real Jaeger restarted on a new volume and the
+  repository's `jaeger` service out of reach from `abi-network`), `deploy/local_test.py`,
   `deploy/dokploy_test.py`, `repository_stack_test.py`, `new/config_template_test.py`,
   `stack_services_test.py`.
 

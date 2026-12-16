@@ -166,6 +166,8 @@ services:
         aliases:
           - ${ABI_STACK_NAME}-abi
       dokploy-network: {}
+      # Jaeger (telemetry.otlp_endpoint, telemetry.query_url): the engine only.
+      tracing: {}
 {% if NATS %}
       # The broker's monitoring port (nats.monitoring_url): the engine only.
       nats-monitor: {}
@@ -517,6 +519,9 @@ services:
   # and deletes them after 7 days (.deploy/docker/jaeger/jaeger.yaml).
   # Nothing waits for it: the engine sends spans in the background and drops
   # them while Jaeger is down.
+  # OTLP and the query API have no login: Jaeger is on the `tracing` network
+  # only, which the engine (abi) joins and nothing else. Remote modules, the
+  # IdP and mcp-server cannot read or write traces.
   # The UI has no login: no host port and no Traefik route. Read traces in
   # the Nexus System app (Traces tab).
   # The image runs as uid 10001 and a new volume belongs to root: this one-shot
@@ -529,7 +534,7 @@ services:
     volumes:
       - jaeger_data:/badger
     networks:
-      - abi-network
+      - tracing
 
   jaeger:
     image: jaegertracing/jaeger:2.23.0
@@ -548,7 +553,7 @@ services:
       start_period: 15s
       retries: 10
     networks:
-      - abi-network
+      - tracing
 
   redis:
     image: redis:7-alpine
@@ -903,6 +908,11 @@ networks:
     driver: bridge
   dokploy-network:
     external: true
+  # Jaeger and the engine only: OTLP and the query API have no login. No
+  # port is published, so it is internal.
+  tracing:
+    driver: bridge
+    internal: true
 {% if INCLUDE_CODING %}
   # Coding workspaces: coderd, Forgejo and the API, none of the data services.
   coding:
