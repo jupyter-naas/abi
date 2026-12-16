@@ -678,8 +678,10 @@ Removing the link that held the task at the move lands it for the mover: that mo
 link only put it off.
 
 **Decision: the secret keys of a scan.** The scan's keys are the names of the secrets the agent sessions of the
-branch's runs got (`RunSecretKeys`): each run records them at its start (`Run.secret_keys`, from the session's copy of
-its profile, or the profile as its starter reads it). The runs of a branch: each task with a run on it, and the tasks
+branch's runs got (`RunSecretKeys`): each launch of a session's agent records the names it gave on the session
+(`Session.keys_given`): on its person's own login, not the organisation's key that the login replaces. Where the
+session records none (stored before, or not read), each run's names from its start stand (`Run.secret_keys`, from the
+session's copy of its profile, or the profile as its starter reads it). The runs of a branch: each task with a run on it, and the tasks
 cut from those (a subtask lands onto its family branch). So a profile deleted later, or a personal profile of another
 member, stops no landing: the lander reads no profile. A run with no keys recorded (started before they were, or a
 start that could not read them) has its profile's as the lander reads it now; a profile not read then stops the
@@ -1229,6 +1231,19 @@ and each document id that holds its key, holds the person: a principal id as `ca
   (`check_rights`). Otherwise the start fails with
   the reason and the conversation is kept. A switch-off and on never brings back
   a session that is closed or failed.
+- **A start that fails.** A session whose agent never started (`FAILED`) is seen with why (`SessionFailures`: its
+  last `error` event, read as the caller; `SeenAgent.error`, `lasting`), and the coordinator, a thread's agent or a
+  coordinator's Master forgets it (its next start is fresh) and shows that reason. A refusal that a retry cannot clear
+  (`LASTING_FAILURES`: `no_credential`, logins not offered or not usable: no login of its person, a program that takes
+  none, a missing right) stops every start by itself: only a change starts it again (the person adds a login or one
+  gets room again, `LoginService.on_logins_changed`; its settings or the profile change; the person presses Start,
+  wakes it or writes to it). Any other failure waits before the next start by itself: 30 s, doubled each time, at
+  most 30 min (`RETRY_FIRST`, `RETRY_LIMIT`); a start that goes through sets the count back. A person's own Master
+  that failed to start says why, and Start starts a fresh one.
+- **Tools from the start of a resume.** The agent of a resumed session may list its MCP tools before the service's
+  answer to the resume reaches the work service: the session a start resumes is the coordinator's or the Master's
+  (`live_sessions`, `sessions`) from the start of the resume, so its tool list is never empty. A resume that fails
+  gives it up.
 - **Requests.** `RequestApprovers` (`approvers.py`), asked per step, gives who may settle a request: its person, and
   the project's holders of `work:ApproveRequest` too when a step needs a right the person doesn't hold (then only they
   approve it); the organisation's holders when the project has none. A request that nobody could approve is refused
@@ -1411,7 +1426,14 @@ in a worker thread. It never raises: a failure is a warning with the key alone, 
   one, so the approvers settle it; it never fails another request's list or approval. Each write is
   checked again for its approver as it runs, a `master_git` one too. `master_settings` stays per organisation, an Org Admin's: its project is the home
   project.
-- A Master's write is a `work` API call through the `ApiDispatcher` port; it never writes a document itself.
+- A Master's write is a `work` API call through the `ApiDispatcher` port; it never writes a document itself. Its
+  routes are `api_routes.ROUTES`: its brief lists them, and `GET /api/work/routes` gives them to it; a test compares
+  each with the dispatcher and the web API's router. A `PATCH` that names a field it does not change (`stage`,
+  `column`, `archived`...) is refused with the route that changes it (`unknown_fields`), in the dispatcher and the
+  web API alike.
+- The work service makes a person's forge user before their session clones a repository (a build run, a Master), as
+  the web app's direct session start does: with IAM's email and name for them, for them, vouched by the `api`
+  account (`WorkService._ensure_forge_user`).
 - Approve, deny and expire are a CAS on the request's version: a request is answered once across processes. A save
   with an output writes the output, then the request, through `WorkStore.write`.
 - One `MasterAgent` per organisation writes its `master_sessions` (no CAS on them).
