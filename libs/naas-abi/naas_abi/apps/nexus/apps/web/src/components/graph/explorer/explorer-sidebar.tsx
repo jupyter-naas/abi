@@ -23,6 +23,7 @@ import {
 import { useGraphExplorer, useGraphExplorerStore, useWorkspaceGraphList } from '@/stores/graph-explorer';
 import { useGraphSearch } from '@/hooks/use-graph-search';
 import { useWorkspaceDictionary } from '@/hooks/use-class-buckets';
+import { bfoBucketName } from '@/lib/bfo-buckets';
 import { graphClassBuckets, individualPageQuery } from '@/lib/graph-explorer-page';
 import { ExplorerClassInstances } from './explorer-class-instances';
 import './graph-explorer.css';
@@ -287,7 +288,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
         {bfoGroups.map(({ bucket, terms: grouped, tree: bucketTree }) => {
           const id = `bfo:${bucket.type}`;
           const open = grouped.length > 0 && (search !== '' || !closed.has(id));
-          const label = bucket.type === 'Unknown' || bucket.type === 'Entity' ? bucket.type : `${bucket.label} · ${bucket.type}`;
+          const label = bfoBucketName(bucket);
           return (
             <li key={id} data-ontology-tree-row>
               <div className="graph-explorer-tree-row">

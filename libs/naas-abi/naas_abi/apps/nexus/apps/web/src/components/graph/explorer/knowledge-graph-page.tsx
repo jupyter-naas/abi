@@ -32,7 +32,7 @@ import { ServerTablePager, type PageSize } from '@/components/settings/users-tab
 import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { useGraphRequest } from '@/hooks/use-graph-request';
 import { useClassBuckets } from '@/hooks/use-class-buckets';
-import type { BfoBucketDef } from '@/lib/bfo-buckets';
+import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
 import { classDefinitionHref } from '@/lib/graph-instance-browser';
 import { individualPage, individualPageQuery, individualReturn } from '@/lib/graph-explorer-page';
 import {
@@ -385,7 +385,7 @@ export function InstancePanel({
       (request.data?.items ?? []).map((item) => {
         if (item.bfo_bucket_label || !bucketOf) return item;
         const bucket = bucketOf(item.class_uri);
-        return { ...item, bfo_bucket_uri: bucket.uri, bfo_bucket_label: bucket.type === 'Unknown' || bucket.type === 'Entity' ? bucket.type : `${bucket.label} · ${bucket.type}` };
+        return { ...item, bfo_bucket_uri: bucket.uri, bfo_bucket_label: bfoBucketName(bucket) };
       }),
     [request.data, bucketOf],
   );

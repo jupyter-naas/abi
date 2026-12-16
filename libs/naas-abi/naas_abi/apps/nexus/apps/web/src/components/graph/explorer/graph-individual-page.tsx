@@ -16,7 +16,7 @@ import { Card } from '@/components/ui/card';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
 import { useGraphRequest } from '@/hooks/use-graph-request';
-import type { BfoBucketDef } from '@/lib/bfo-buckets';
+import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
 import { classDefinitionHref, individualHref } from '@/lib/graph-instance-browser';
 import { resolveInstanceDisplayTitle } from '@/lib/instance-display-title';
 import { sortInstanceProperties } from '@/lib/instance-property-order';
@@ -278,7 +278,7 @@ export function GraphIndividualPage({
                   <span className="flex flex-wrap items-center gap-2">
                     <span className="h-2.5 w-2.5 shrink-0 rounded-full border" style={{ backgroundColor: bucket.color, borderColor: bucket.border }} aria-hidden />
                     <span title={bucket.uri || bucket.description}>
-                      {bucket.type === 'Unknown' || bucket.type === 'Entity' ? bucket.type : `${bucket.label} · ${bucket.type}`}
+                      {bfoBucketName(bucket)}
                     </span>
                   </span>,
                 )}

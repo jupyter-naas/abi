@@ -1,4 +1,4 @@
-import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_DEFS, type BfoBucketDef } from './bfo-buckets';
+import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_DEFS, bfoBucketName, type BfoBucketDef } from './bfo-buckets';
 import type { ExplorerClass } from './graph-explorer';
 
 /**
@@ -689,7 +689,7 @@ export function clusterGraph(
       clusters.get(id) ??
       {
         id,
-        label: grouping === 'bucket' ? (bucket.label === bucket.type ? bucket.type : `${bucket.label} · ${bucket.type}`) : label,
+        label: grouping === 'bucket' ? bfoBucketName(bucket) : label,
         count: 0,
         color: bucket.color,
         border: bucket.border,

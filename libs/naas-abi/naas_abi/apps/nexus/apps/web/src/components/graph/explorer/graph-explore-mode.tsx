@@ -15,7 +15,7 @@ import { ToolbarButton } from '@/components/database-view/primitives';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
 import { readGraph } from '@/hooks/use-graph-request';
-import type { BfoBucketDef } from '@/lib/bfo-buckets';
+import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
 import { explorerRequest, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import {
   EXPLORE_BUDGET,
@@ -279,22 +279,6 @@ export function GraphExploreMode({
     );
 
   const slots: NetworkBarSlots = {
-    afterModes: (
-      <div className="flex items-center gap-1" role="group" aria-label="Layout">
-        {EXPLORE_LAYOUTS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="ontology-quick-filter"
-            title={item.title}
-            aria-pressed={state.layout === item.id}
-            onClick={() => setState((current) => ({ ...current, layout: item.id as ExploreLayout }))}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-    ),
     count: `${visible.nodes.length.toLocaleString()} ${visible.nodes.length === 1 ? 'individual' : 'individuals'} · ${visible.edges.length.toLocaleString()} ${visible.edges.length === 1 ? 'relation' : 'relations'}`,
     search: (
       <IndividualSearch
@@ -345,6 +329,23 @@ export function GraphExploreMode({
             </button>
           </div>
           <section className="graph-workspace-section">
+            <h4>Layout</h4>
+            <div className="ontology-hierarchy-gap-quick graph-workspace-layouts" role="group" aria-label="Layout">
+              {EXPLORE_LAYOUTS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="ontology-quick-filter"
+                  title={item.title}
+                  aria-pressed={state.layout === item.id}
+                  onClick={() => setState((current) => ({ ...current, layout: item.id as ExploreLayout }))}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </section>
+          <section className="graph-workspace-section">
             <h4>Scope</h4>
             <label className="graph-check">
               <input type="radio" checked readOnly /> Current graph
@@ -367,7 +368,7 @@ export function GraphExploreMode({
                     onChange={() => setState((current) => ({ ...current, hiddenBuckets: toggleIn(current.hiddenBuckets, bucket.type) }))}
                   />
                   <span className="graph-check-swatch" style={{ background: bucket.color }} />
-                  <span className="graph-check-label">{bucket.label === bucket.type ? bucket.type : `${bucket.label} · ${bucket.type}`}</span>
+                  <span className="graph-check-label">{bfoBucketName(bucket)}</span>
                   <span className="graph-check-count">{count}</span>
                 </label>
               ))
@@ -438,13 +439,8 @@ export function GraphExploreMode({
           </p>
         ) : null}
         <div className="graph-workspace-canvas">{canvas}</div>
+        {/* The BFO categories show, with their colours, in the filters on the left. */}
         <ul className="graph-workspace-legend" aria-label="Legend">
-          {facets.buckets.map(({ bucket }) => (
-            <li key={bucket.type}>
-              <span style={{ background: bucket.color }} />
-              {bucket.label === bucket.type ? bucket.type : bucket.label}
-            </li>
-          ))}
           <li className="graph-workspace-legend-note">Double click an individual to load its neighbours.</li>
         </ul>
       </section>

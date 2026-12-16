@@ -18,6 +18,7 @@ import { downloadTableExport, type UsersExportFormat } from '@/components/settin
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
 import { readGraph } from '@/hooks/use-graph-request';
+import { bfoBucketName } from '@/lib/bfo-buckets';
 import { explorerRequest, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import type { GraphIndividual, IndividualRecord } from '@/lib/graph-explorer-page';
 import '@/components/ontology/ontology-dashboard.css';
@@ -34,7 +35,7 @@ type IndividualViewType = 'gallery' | 'table';
 const numberKey = (value: number | null): string => (value === null ? '' : String(value).padStart(16, '0'));
 const count = (value: number | null) => (value === null ? [] : [value.toLocaleString()]);
 const bucketName = (record: IndividualRecord) =>
-  record.bucket.type === 'Unknown' || record.bucket.type === 'Entity' ? record.bucket.type : `${record.bucket.label} · ${record.bucket.type}`;
+  bfoBucketName(record.bucket);
 
 const PROPERTIES: PropertyDef<IndividualRecord, IndividualKey>[] = [
   { key: 'name', label: 'Individual', type: 'title', values: (r) => [r.label] },
