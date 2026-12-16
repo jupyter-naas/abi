@@ -531,3 +531,5 @@
 .graph-picked-row[aria-current="true"] { font-weight:600; color:var(--workspace-accent, var(--color-primary)); }
 .graph-workspace-layout-section { margin-top:auto; padding-top:10px; border-top:1px solid var(--border-hex); }
 .graph-clear-picked { margin-top:2px; color:var(--muted-foreground-hex); text-decoration:underline; text-underline-offset:2px; }
+
+.graph-workspace-hint { margin:0 0 8px; color:var(--muted-foreground-hex); font-size:11px; line-height:1.45; }

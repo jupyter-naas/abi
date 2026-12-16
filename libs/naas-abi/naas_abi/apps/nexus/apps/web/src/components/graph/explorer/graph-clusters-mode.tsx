@@ -32,7 +32,7 @@ export function GraphClustersMode({
   bucketOf: (classUri: string) => BfoBucketDef;
   onExploreClass: (classUri: string) => void;
 }) {
-  const [grouping, setGrouping] = useState<ClusterGrouping>('bucket');
+  const [grouping, setGrouping] = useState<ClusterGrouping>('class');
   const [within, setWithin] = useState<string | null>(initialWithin);
   const [selected, setSelected] = useState<string | null>(null);
   const [minWeight, setMinWeight] = useState(1);
@@ -73,7 +73,7 @@ export function GraphClustersMode({
     </div>
   ) : (
     <div className="ontology-hierarchy-gap-quick graph-workspace-layouts" role="group" aria-label="Group by">
-      {(['bucket', 'class'] as const).map((id) => (
+      {(['class', 'bucket'] as const).map((id) => (
         <button
           key={id}
           type="button"
@@ -117,8 +117,9 @@ export function GraphClustersMode({
         {choices}
       </section>
       <section className="graph-workspace-section">
-        <h4>Links</h4>
-        <label className="graph-workspace-weight" title="Hide the links between clusters lighter than this">
+        <h4>Relations between groups</h4>
+        <p className="graph-workspace-hint">A line joins two groups when their individuals are related; its weight is the number of relations. Hide the lighter lines to read the main ones.</p>
+        <label className="graph-workspace-weight" title="Hide the lines between groups with fewer relations than this">
           At least
           <input type="range" min={1} max={Math.max(1, maxLink)} value={Math.min(minWeight, Math.max(1, maxLink))} onChange={(event) => setMinWeight(Number(event.target.value))} />
           <span>{minWeight.toLocaleString()}</span>

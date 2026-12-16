@@ -4,7 +4,8 @@
  * A canvas for positioned graphs (#2023): Explore's force and radial layouts and the
  * Clusters view draw through it, on React Flow (already the ontology network's engine).
  * Nodes are cards (an individual) or discs (a cluster, sized by its individuals); edges are
- * straight, labelled when asked. Selecting dims what is not linked to the selection.
+ * straight, labelled when asked. Selecting dims what is not linked to the selection; with
+ * `frameSelection` it hides it and frames the selection with its neighbours.
  */
 import { memo, useEffect, useMemo, useRef } from 'react';
 import {
@@ -137,11 +138,12 @@ export function GraphFlowCanvas({
           type: disc ? 'disc' : 'card',
           position: { x: at.x - half, y: at.y - (disc ? half : 20) },
           data: { ...node, selected: node.id === selectedId, dimmed: !!linked && !linked.has(node.id), focus: node.id === focusId },
+          hidden: frameSelection && !!linked && !linked.has(node.id),
           draggable: true,
           selectable: false,
         };
       }),
-    [nodes, positions, selectedId, linked, focusId],
+    [nodes, positions, selectedId, linked, focusId, frameSelection],
   );
   const flowEdges = useMemo<Edge[]>(
     () =>
@@ -163,11 +165,12 @@ export function GraphFlowCanvas({
             stroke: active ? 'var(--workspace-accent, var(--color-primary))' : 'var(--muted-foreground-hex)',
             opacity: dimmed ? 0.15 : active ? 1 : 0.55,
           },
+          hidden: frameSelection && dimmed,
           selectable: false,
           focusable: false,
         };
       }),
-    [edges, selectedId, showEdgeLabels],
+    [edges, selectedId, showEdgeLabels, frameSelection],
   );
 
   useEffect(() => {

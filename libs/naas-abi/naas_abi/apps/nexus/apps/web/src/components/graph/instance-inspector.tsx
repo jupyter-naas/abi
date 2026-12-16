@@ -83,8 +83,8 @@ export function InstanceInspector({ instance, graphUri, graphLabel, workspaceId,
       </>}
       <details className="graph-inspector-identifiers"><summary>Identifiers</summary><dl>{classUri && <><dt>Class</dt><dd>{classUri}</dd></>}<dt>Graph</dt><dd>{graphUri}</dd></dl></details>
     </div>
-    <footer className="graph-inspector-footer">{onOpenPage
+    {!headless && <footer className="graph-inspector-footer">{onOpenPage
       ? <button type="button" onClick={onOpenPage}>Open page <ArrowUpRight size={14} /></button>
-      : <Link href={individualHref(workspaceId, graphUri, classUri, instance.uri)}>Open full page <ArrowUpRight size={14} /></Link>}</footer>
+      : <Link href={individualHref(workspaceId, graphUri, classUri, instance.uri)}>Open full page <ArrowUpRight size={14} /></Link>}</footer>}
   </section>;
 }
