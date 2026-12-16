@@ -63,7 +63,10 @@ export function InstanceInspector({ instance, graphUri, graphLabel, workspaceId,
       <button className="graph-browser-icon-button" type="button" aria-label="Close inspector" onClick={onClose}><X size={16} /></button>
     </header>}
     <div className="graph-inspector-content">
-      <p className="graph-browser-scope" title={graphUri}>Graph · {graphLabel || compactUri(graphUri)}</p>
+      <section className="graph-inspector-section graph-inspector-graph"><h3>Graph</h3>
+        <p className="graph-inspector-graph-name">{graphLabel || compactUri(graphUri)}</p>
+        <p className="graph-inspector-uri" title={graphUri}>{graphUri}</p>
+      </section>
       {loading ? <p className="graph-browser-message" role="status">Loading details…</p> : error ? <p className="graph-browser-message" role="alert">{error} <button type="button" onClick={retry}>Retry</button></p> : detail && <>
         <section className="graph-inspector-section"><h3>Properties <small>{detail.data_properties.length}</small></h3>
           {detail.data_properties.length ? <dl className="graph-inspector-properties">{sortInstanceProperties(detail.data_properties).map((property, index) => <div key={`${property.predicate_uri}:${index}`}><dt title={property.predicate_uri}>{property.predicate_label || compactUri(property.predicate_uri)}</dt><dd>{property.value}</dd></div>)}</dl> : <p className="graph-browser-muted">No properties recorded.</p>}
