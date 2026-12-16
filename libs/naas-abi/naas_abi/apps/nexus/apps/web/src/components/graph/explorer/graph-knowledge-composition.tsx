@@ -2,9 +2,9 @@
 
 /**
  * Overview › composition (#2024): what the graph is made of, from the counts the read model
- * already holds (no query on opening), in one chart beside the knowledge universe. Filters
- * pick the data shown (BFO 7 buckets by default, then classes and relation types), each in a
- * group of its own down the chart, drawn as the ontology's BFO 7 buckets bars. A bucket opens
+ * already holds (no query on opening), in one chart beside the knowledge universe: BFO 7
+ * buckets, classes and relation types, each in a group of its own down the chart. As an
+ * ontology's "To complete", all show until a filter keeps some, drawn as the ontology's BFO 7 buckets bars. A bucket opens
  * its clusters, a class its individuals in Explore.
  */
 import { useMemo, useState, type ReactNode } from 'react';
@@ -20,7 +20,7 @@ export type CompositionSet = 'buckets' | 'classes' | 'relations';
 export const COMPOSITION_SETS: Array<{ id: CompositionSet; label: string }> = [
   { id: 'buckets', label: 'BFO 7 buckets' },
   { id: 'classes', label: 'Classes' },
-  { id: 'relations', label: 'Relation types' },
+  { id: 'relations', label: 'Relationships' },
 ];
 
 type Bar = { key: string; name: string; title?: string; count: number; color: string; border: string; onOpen?: () => void; action?: string };
@@ -40,12 +40,20 @@ function BarsGroup({ id, title, open, openLabel, bars, total, noun, empty }: {
   empty?: ReactNode;
 }) {
   const widest = Math.max(1, ...bars.map((bar) => bar.count));
+  const sum = bars.reduce((total, bar) => total + bar.count, 0);
   return (
     <section className="graph-composition-group" aria-labelledby={id}>
       <div className="ontology-bfo-buckets-head">
-        <h3 id={id} className="ontology-class-heading graph-composition-group-title">
-          {title}
-        </h3>
+        <div className="graph-composition-group-head">
+          <h3 id={id} className="ontology-class-heading graph-composition-group-title">
+            {title}
+          </h3>
+          {bars.length ? (
+            <span className="graph-composition-sum" title={`${sum.toLocaleString()} ${noun} in the bars below`}>
+              {sum.toLocaleString()}
+            </span>
+          ) : null}
+        </div>
         {open ? (
           <button type="button" className="ontology-open-view" aria-label={openLabel} title={openLabel} onClick={open}>
             <ArrowRight size={12} aria-hidden />
@@ -111,8 +119,10 @@ export function GraphKnowledgeComposition({
   onOpenIndividuals: () => void;
   onOpenNetwork: () => void;
 }) {
-  const [shown, setShown] = useState<CompositionSet[]>(['buckets']);
-  const toggle = (id: CompositionSet) => setShown((current) => (current.includes(id) ? current.filter((item) => item !== id) : COMPOSITION_SETS.map((set) => set.id).filter((set) => set === id || current.includes(set))));
+  // As an ontology's "To complete": every group shows while no filter is on; a filter keeps its groups.
+  const [active, setActive] = useState<CompositionSet[]>([]);
+  const toggle = (id: CompositionSet) => setActive((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  const shown: CompositionSet[] = active.length ? active : COMPOSITION_SETS.map((set) => set.id);
   const individuals = useMemo(() => overview.classes.reduce((sum, item) => sum + Math.max(0, item.count), 0), [overview.classes]);
   const buckets = useMemo(() => {
     const counted = new Map(bucketDistribution(overview.classes, bucketOf).map((entry) => [entry.bucket.type, entry.count]));
@@ -124,6 +134,8 @@ export function GraphKnowledgeComposition({
   const classes = useMemo(() => overview.classes.filter((item) => item.count > 0).sort((a, b) => b.count - a.count).slice(0, TOP), [overview.classes]);
   const relations = overview.relation_types ?? null;
   const relationTotal = (relations ?? []).reduce((sum, item) => sum + item.count, 0);
+  /** How many bars each group draws. */
+  const sizes: Record<CompositionSet, number> = { buckets: buckets.length, classes: classes.length, relations: Math.min(TOP, (relations ?? []).length) };
 
   return (
     <article className="ontology-hierarchy-bfo-card graph-composition" aria-labelledby="graph-composition-title">
@@ -132,15 +144,18 @@ export function GraphKnowledgeComposition({
           Composition
         </h2>
       </div>
-      <div className="graph-composition-filters" role="group" aria-label="Data shown">
-        {COMPOSITION_SETS.map((set) => (
-          <button key={set.id} type="button" className="ontology-quick-filter" aria-pressed={shown.includes(set.id)} onClick={() => toggle(set.id)}>
-            {set.label}
-          </button>
-        ))}
+      <div className="ontology-hierarchy-gap-quick graph-composition-filters" role="group" aria-label="Data shown">
+        {COMPOSITION_SETS.map((set) => {
+          const count = sizes[set.id];
+          const on = active.includes(set.id);
+          return (
+            <button key={set.id} type="button" className="ontology-quick-filter" aria-pressed={on} disabled={count === 0 && !on} onClick={() => toggle(set.id)}>
+              {set.label}
+            </button>
+          );
+        })}
       </div>
       <div className="graph-composition-scroll">
-        {!shown.length ? <p className="graph-browser-muted">Pick the data to show above.</p> : null}
         {shown.includes('buckets') ? (
           <BarsGroup
             id="graph-composition-buckets"
@@ -189,7 +204,7 @@ export function GraphKnowledgeComposition({
         {shown.includes('relations') ? (
           <BarsGroup
             id="graph-composition-relations"
-            title="Relation types"
+            title="Relationships"
             open={onOpenNetwork}
             openLabel="Open Graphs"
             total={relationTotal}

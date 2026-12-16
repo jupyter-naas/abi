@@ -248,7 +248,13 @@ export function GraphTabsPage({
         <div className="ontology-page-heading">
           <div className="ontology-page-heading-top">
             <GraphStar size={28} className="ontology-page-title-icon" aria-hidden />
-            <h2 className="min-w-0 flex-1 truncate text-lg font-semibold text-foreground">{label}</h2>
+            <h2 className="min-w-0 truncate text-lg font-semibold text-foreground">{label}</h2>
+            {overview?.kpis?.triples != null ? (
+              <span className="graph-composition-sum graph-heading-triples" title="Triples stored in this graph">
+                {overview.kpis.triples.toLocaleString()} triples
+              </span>
+            ) : null}
+            <span className="flex-1" />
             {graph?.role_label && graph.role_label !== 'unknown' ? (
               <span className="inline-flex shrink-0 items-center bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">{graph.role_label}</span>
             ) : null}
@@ -275,7 +281,15 @@ export function GraphTabsPage({
           <>
           <div className="graph-overview-knowledge">
             <section className="graph-overview-section" aria-label="Knowledge universe">
-              <GraphKnowledgeUniverse overview={overview} labels={labels} bucketOf={bucketOf} onOpenClass={exploreClass} />
+              <GraphKnowledgeUniverse
+                target={target}
+                graphUri={graphUri}
+                overview={overview}
+                labels={labels}
+                bucketOf={bucketOf}
+                onOpenClass={exploreClass}
+                onOpenIndividual={(uri) => onNavigate(explorerQuery(graphTabQuery(query, 'network'), { focus: uri }))}
+              />
             </section>
             <section className="graph-overview-composition" aria-label="Knowledge composition">
             <GraphKnowledgeComposition

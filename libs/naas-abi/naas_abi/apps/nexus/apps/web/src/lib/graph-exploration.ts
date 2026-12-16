@@ -434,6 +434,8 @@ export interface UniverseNode {
   bucket: BfoBucketDef;
   /** Its radius in scene units: the cube root of its individuals, so volume follows the count. */
   radius: number;
+  /** An individual's class (the individuals view); a class has none. */
+  detail?: string;
 }
 export interface UniverseLink {
   source: string;
@@ -482,11 +484,60 @@ export function universeModel(
   };
 }
 
+/**
+ * The universe of individuals (#2024): the individuals the graph's network pages read (each
+ * page, its seeds and their neighbours) as spheres coloured by their BFO bucket and sized by
+ * the relations drawn, and those relations as links. `budget` caps the spheres, seeds first.
+ */
+export function individualsUniverse(
+  pages: Array<{ items: ReadIndividual[]; neighbors?: ReadIndividual[]; relations?: ReadRelation[] }>,
+  bucketOf: (classUri: string) => BfoBucketDef,
+  budget = EXPLORE_BUDGET.subgraph,
+): { nodes: UniverseNode[]; links: UniverseLink[]; leftOut: number } {
+  const seen = new Map<string, ReadIndividual>();
+  for (const page of pages) for (const item of page.items) if (!seen.has(item.uri)) seen.set(item.uri, item);
+  for (const page of pages) for (const item of page.neighbors ?? []) if (!seen.has(item.uri)) seen.set(item.uri, item);
+  const kept = [...seen.values()].slice(0, budget);
+  const ids = new Set(kept.map((item) => item.uri));
+  const pairs = new Map<string, UniverseLink>();
+  const degree = new Map<string, number>();
+  for (const page of pages)
+    for (const relation of page.relations ?? []) {
+      if (!ids.has(relation.source) || !ids.has(relation.target) || relation.source === relation.target) continue;
+      const [a, b] = relation.source < relation.target ? [relation.source, relation.target] : [relation.target, relation.source];
+      const key = `${a}|${b}`;
+      const entry = pairs.get(key) ?? { source: a, target: b, count: 0, width: 0 };
+      if (!pairs.has(key)) {
+        degree.set(a, (degree.get(a) ?? 0) + 1);
+        degree.set(b, (degree.get(b) ?? 0) + 1);
+      }
+      entry.count += 1;
+      pairs.set(key, entry);
+    }
+  const most = Math.max(1, ...degree.values());
+  return {
+    nodes: kept.map((item) => ({
+      id: item.uri,
+      label: item.label || localName(item.uri),
+      count: degree.get(item.uri) ?? 0,
+      bucket: bucketOf(item.class_uri ?? ''),
+      radius: Math.round((4 + Math.cbrt((degree.get(item.uri) ?? 0) / most) * 9) * 10) / 10,
+      detail: item.class_label || (item.class_uri ? localName(item.class_uri) : ''),
+    })),
+    links: [...pairs.values()].map((link) => ({ ...link, width: Math.round((0.15 + Math.log10(1 + link.count) * 0.35) * 100) / 100 })),
+    leftOut: seen.size - kept.length,
+  };
+}
+
 /** 3D force positions for the universe: the 2D algorithm with a third axis. */
-export function forceLayout3d(nodes: UniverseNode[], links: UniverseLink[], iterations = 140): Record<string, Point3> {
+/**
+ * `gravity` pulls each sphere to the centre: weak for a few linked classes, stronger for many
+ * individuals with few links, which would else spread far apart and shrink to dots on screen.
+ */
+export function forceLayout3d(nodes: UniverseNode[], links: UniverseLink[], iterations = 140, spacing = 60, gravity = 0.05): Record<string, Point3> {
   const n = nodes.length;
   if (!n) return {};
-  const k = 60;
+  const k = spacing;
   const side = k * Math.cbrt(n) * 2;
   const pos = nodes.map((node) => ({ x: (unitHash(node.id, 1) - 0.5) * side, y: (unitHash(node.id, 2) - 0.5) * side, z: (unitHash(node.id, 3) - 0.5) * side }));
   const index = new Map(nodes.map((node, i) => [node.id, i]));
@@ -524,9 +575,9 @@ export function forceLayout3d(nodes: UniverseNode[], links: UniverseLink[], iter
       disp[b].z += (dz / dist) * force;
     }
     for (let i = 0; i < n; i += 1) {
-      disp[i].x -= pos[i].x * 0.05;
-      disp[i].y -= pos[i].y * 0.05;
-      disp[i].z -= pos[i].z * 0.05;
+      disp[i].x -= pos[i].x * gravity;
+      disp[i].y -= pos[i].y * gravity;
+      disp[i].z -= pos[i].z * gravity;
       const length = Math.max(Math.hypot(disp[i].x, disp[i].y, disp[i].z), 0.01);
       const move = Math.min(length, temperature);
       pos[i].x += (disp[i].x / length) * move;
@@ -537,7 +588,7 @@ export function forceLayout3d(nodes: UniverseNode[], links: UniverseLink[], iter
   }
   // Seen from the front: depth flattened, and no sphere covering another on the screen.
   for (const p of pos) p.z *= 0.45;
-  separateSpheres(pos, nodes.map((node) => node.radius), 14, 60, true);
+  separateSpheres(pos, nodes.map((node) => node.radius), Math.min(14, spacing / 4), 60, true);
   return Object.fromEntries(nodes.map((node, i) => [node.id, pos[i]]));
 }
 
