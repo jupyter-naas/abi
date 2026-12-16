@@ -1031,6 +1031,59 @@ async def test_a_policy_of_another_scope_is_not_edited_here(nexus, acme, service
         await service.set_files("olivia", "alpha", {"system_files": "off"}, elsewhere.id)
 
 
+# -- a save answers no state to a caller who may not change the policy (#1342) -----------
+
+
+async def _edited(nexus: NexusIam, acme, target: str) -> object:
+    """The policy a save on ``target`` edits: "Alpha access" or "Acme access"."""
+    record = acme if target == "alpha" else await CONTAINER_DEFAULTS.record_of(target)
+    with as_service_account("api"):
+        return nexus.iam.get_policy(record.access_policy_id)
+
+
+def _names_nothing(refused: pytest.ExceptionInfo, policy) -> None:
+    text = str(refused.value)
+    assert policy.name not in text and policy.id not in text, text
+    assert "access" not in text.lower(), text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["alpha", org_container("acme")])
+async def test_a_save_by_a_caller_who_may_not_change_the_policy_is_refused_first(
+    nexus, acme, service, audit, target
+):
+    """Dave, a member of Alpha (not its admin) and of no organization role, may not change
+    "Alpha access" or "Acme access": a save that changes nothing, or that its rows refuse
+    before IAM is asked, is 403 too, and answers nothing of the policy."""
+    policy = await _edited(nexus, acme, target)
+    for change in (
+        FeatureChange("marketplace", "nobody"),
+        FeatureChange("chat", "only", (nexus.principal("bob"),)),
+        FeatureChange("chat", "nobody"),
+    ):
+        with pytest.raises(PermissionDeniedError) as refused:
+            await service.save("dave", target, [change])
+        _names_nothing(refused, policy)
+    assert (await _edited(nexus, acme, target)).revision == policy.revision
+    assert audit.records == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["alpha", org_container("acme")])
+async def test_an_ontologies_save_by_a_caller_who_may_not_change_the_policy_is_refused_first(
+    nexus, acme, ontologies, audit, target
+):
+    """The same for the ontology files: a file the workspace does not offer, taken back (a
+    no-op), or one of no file of the deployment, is 403 before the catalog is read."""
+    policy = await _edited(nexus, acme, target)
+    for changes in ({"nope": False}, {"nope": True}, {"core:bfo.ttl": False}):
+        with pytest.raises(PermissionDeniedError) as refused:
+            await ontologies.save_ontologies("dave", target, changes)
+        _names_nothing(refused, policy)
+    assert (await _edited(nexus, acme, target)).revision == policy.revision
+    assert audit.records == []
+
+
 # -- access levels: a cap in "<W> access", a grant in another policy ---------------------
 
 
