@@ -14,15 +14,14 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowLeft, ArrowRight, GraphStar, X } from 'lucide-react';
+import { ArrowLeft, GraphStar, X } from 'lucide-react';
 import { InstanceHeader } from '@/components/access/instance-header';
 import { Card } from '@/components/ui/card';
-import { KpiCard } from '@/components/ui/kpi-card';
 import { Notice } from '@/components/ui/notice';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
 import { useClassBuckets } from '@/hooks/use-class-buckets';
 import type { BfoBucketDef } from '@/lib/bfo-buckets';
-import { explorerQuery, type ExplorerClass, type ExplorerGraph, type ExplorerKpis, type ExplorerOverview, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
+import { explorerQuery, type ExplorerClass, type ExplorerGraph, type ExplorerOverview, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import { GRAPH_TABS, graphTab, graphTabQuery, individualPageQuery, individualRecords, type GraphTab } from '@/lib/graph-explorer-page';
 import { GraphIndividualsDatabase, useGraphIndividuals } from './graph-individuals-database';
 import { GraphKnowledgeComposition } from './graph-knowledge-composition';
@@ -46,18 +45,13 @@ const GraphKnowledgeUniverse = dynamic(() => import('./graph-knowledge-universe'
 });
 const localName = (uri: string) => uri.split(/[#/]/).filter(Boolean).pop() || uri;
 
-/** The four figures of a graph's Overview, each opening the tab that shows what it counts. */
-export function graphOverviewKpis(data: ExplorerOverview | null) {
+/** The figures shown as badges beside a graph's name: what it stores and how many individuals. */
+export function graphHeadingBadges(data: ExplorerOverview | null) {
   const k = data?.kpis;
-  const counting = (data?.pending ?? []).length > 0;
-  const note = (key: keyof ExplorerKpis) =>
-    counting ? 'Counting…' : (data?.excluded?.[key] ?? []).length > 0 ? 'Could not be read' : undefined;
   return [
-    { key: 'triples', label: 'Triples', value: formatCount(k?.triples), note: note('triples'), tab: 'details', title: 'Stored triples of this named graph.' },
-    { key: 'instances', label: 'Individuals', value: formatCount(k?.instances), note: note('instances'), tab: 'individuals', title: 'Distinct typed IRIs in this graph. Schema declarations and blank nodes are excluded.' },
-    { key: 'relations', label: 'Relationships', value: formatCount(k?.relations), note: note('relations'), tab: 'network', title: 'Triples with an IRI object, excluding rdf:type.' },
-    { key: 'classes', label: 'Classes', value: formatCount(k?.classes), note: note('classes'), tab: 'individuals', title: 'Distinct classes used by the individuals of this graph.' },
-  ] as const;
+    { key: 'triples', value: k?.triples, unit: 'triples', title: 'Stored triples of this named graph.' },
+    { key: 'instances', value: k?.instances, unit: 'individuals', title: 'Distinct typed IRIs in this graph, each counted once. Schema declarations and blank nodes are excluded.' },
+  ].filter((badge): badge is { key: string; value: number; unit: string; title: string } => badge.value != null);
 }
 
 function readOnlyText(id: string, label: string, value: string, multiline = false) {
@@ -209,7 +203,6 @@ export function GraphTabsPage({
   const open = (next: GraphTab) => onNavigate(graphTabQuery(query, next));
   // The individual's page reads the workspace's routes: none on the platform.
   const openIndividual = workspaceId ? (uri: string, from: GraphTab) => onNavigate(individualPageQuery(query, uri, { from, graph: null })) : undefined;
-  const kpis = graphOverviewKpis(overview);
   const labels = useMemo(() => new Map(classes.map((item) => [item.uri, item.label])), [classes]);
   // A class opens Explore seeded with its individuals; a BFO category its clusters.
   const exploreClass = (classUri: string) => onNavigate(explorerQuery(graphTabQuery(query, 'network'), { seedClass: classUri }));
@@ -249,11 +242,11 @@ export function GraphTabsPage({
           <div className="ontology-page-heading-top">
             <GraphStar size={28} className="ontology-page-title-icon" aria-hidden />
             <h2 className="min-w-0 truncate text-lg font-semibold text-foreground">{label}</h2>
-            {overview?.kpis?.triples != null ? (
-              <span className="graph-composition-sum graph-heading-triples" title="Triples stored in this graph">
-                {overview.kpis.triples.toLocaleString()} triples
+            {graphHeadingBadges(overview).map((badge) => (
+              <span key={badge.key} className="graph-composition-sum graph-heading-badge" title={badge.title}>
+                {badge.value.toLocaleString()} {badge.unit}
               </span>
-            ) : null}
+            ))}
             <span className="flex-1" />
             {graph?.role_label && graph.role_label !== 'unknown' ? (
               <span className="inline-flex shrink-0 items-center bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">{graph.role_label}</span>
@@ -263,20 +256,6 @@ export function GraphTabsPage({
           <p className="ontology-page-heading-description">{graphUri}</p>
         </div>
         {overviewError ? <Notice tone="error">{overviewError}</Notice> : null}
-        <section className="ontology-page-kpis graph-page-kpis" aria-label="Graph KPIs">
-          <div className="ontology-overview-kpis">
-            {kpis.map((kpi) => (
-              <div key={kpi.key} className="ontology-kind-kpi">
-                <button type="button" className="ontology-kind-kpi-body" title={`${kpi.title} Open ${TABS.find((item) => item.id === kpi.tab)?.label}.`} onClick={() => open(kpi.tab)}>
-                  <KpiCard className="ontology-kpi-card h-full" label={kpi.label} value={kpi.value} hint={kpi.note} />
-                </button>
-                <button type="button" className="ontology-open-view" aria-label={`Open ${TABS.find((item) => item.id === kpi.tab)?.label} for ${kpi.label}`} onClick={() => open(kpi.tab)}>
-                  <ArrowRight size={12} aria-hidden />
-                </button>
-              </div>
-            ))}
-          </div>
-        </section>
         {overview ? (
           <>
           <div className="graph-overview-knowledge">

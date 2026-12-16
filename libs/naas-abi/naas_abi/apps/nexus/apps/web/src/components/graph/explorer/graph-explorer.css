@@ -205,14 +205,6 @@
   padding: 0;
   overflow: hidden;
 }
-.graph-page-kpis.ontology-page-kpis .ontology-overview-kpis {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-@media (max-width: 960px) {
-  .graph-page-kpis.ontology-page-kpis .ontology-overview-kpis {
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  }
-}
 /* Outside a page that sets its height (the platform's settings), the canvas keeps one. */
 .graph-individuals-network .ontology-dashboard-network-canvas {
   min-height: 480px;
@@ -519,7 +511,7 @@
 .graph-composition-group-title { color: var(--muted-foreground-hex); }
 .graph-composition-group-head { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .graph-composition-sum { display: inline-flex; align-items: center; padding: 1px 6px; font-size: 10px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--workspace-accent, var(--color-primary)); background: color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 10%, transparent); }
-.graph-heading-triples { flex-shrink: 0; font-size: 11px; padding: 2px 8px; }
+.graph-heading-badge { flex-shrink: 0; font-size: 11px; padding: 2px 8px; }
 .graph-universe-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .graph-universe-empty { display: flex; align-items: center; justify-content: center; margin: 0; }
 .graph-composition-static { cursor: default; }
