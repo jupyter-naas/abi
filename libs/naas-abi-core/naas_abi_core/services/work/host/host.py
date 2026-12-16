@@ -620,6 +620,9 @@ class WorkHost:
             fact = agent_fact(session_id, state, since, owner=owner, taken=taken)
             if fact is not None:
                 facts.append(fact)
+        # A session read as gone has a read number and no fact: it goes once the host no longer follows it.
+        for session_id in [s for s in self._run_written if s not in self._following]:
+            del self._run_written[session_id]
         for org in list(self._organisations.values()):
             facts.extend(org.agent_facts(now))
         return facts

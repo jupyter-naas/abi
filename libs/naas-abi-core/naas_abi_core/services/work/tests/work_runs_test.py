@@ -392,6 +392,35 @@ def test_a_lost_report_is_read_again_by_the_sweep(world: World, project):
     assert world.run_of(task_id).status == "exited"
 
 
+def test_a_session_read_as_gone_keeps_its_read_number_only_while_the_host_follows_it(
+    world: World, project, monkeypatch
+):
+    """A read that finds no session records its read number (an older read never writes over it), and no state: the
+    number goes once the host no longer follows the session, so an ended session leaves nothing behind."""
+    task_id, build = _started_task(world, project)
+    session = sid(build)
+    host = world.work.host
+
+    async def gone(session_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(world.runs, "state", gone)
+
+    async def read() -> None:
+        await host._read_run(session, task_id)
+
+    async def facts() -> None:
+        await host._agent_facts()
+
+    with as_service_account("engine"):
+        host.run(read)
+        host.run(facts)
+        assert session in host._run_written and session not in host._run_seen
+        host._following.pop(session)  # the sweep no longer follows it
+        host.run(facts)
+    assert session not in host._run_written
+
+
 def test_who_reads_a_run_s_session_and_who_prompts_it(world: World, project):
     task_id, build = _started_task(world, project)
     session_id = sid(build)
