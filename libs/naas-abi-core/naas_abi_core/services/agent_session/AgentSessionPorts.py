@@ -310,7 +310,9 @@ class Session:
     # The key names of the secrets its agent's launches got, each launch's
     # added (names, never a value): on a person's own login, the key of the
     # slot the login replaces is not among them. None: not recorded (a session
-    # stored before, or launched on an enrolled machine, which gets its node's).
+    # stored before, whose first launch since records every filled slot, as an
+    # earlier launch may have got any of them; or launched on an enrolled
+    # machine, which gets its node's). A new session starts with ().
     keys_given: tuple[str, ...] | None = None
 
     def but(self, **changes: Any) -> Session:

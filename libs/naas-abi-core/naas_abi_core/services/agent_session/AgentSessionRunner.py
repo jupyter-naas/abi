@@ -2027,9 +2027,13 @@ class AcpRunner:
         """Records on the session the key names this launch gives its agent (each
         of the profile's filled slots, but the one a person's login replaces,
         ``replaced``), added to those of its earlier launches: the secret scan of
-        its work reads them, and scans no key its sandbox never got."""
+        its work reads them, and scans no key its sandbox never got. A session
+        stored before they were recorded (None) may have got any of them at a
+        launch before: it starts from every filled slot, never from nothing."""
         given = tuple(key for env, _provider, key in profile.secrets if env != replaced)
-        before = live.session.keys_given or ()
+        before = live.session.keys_given
+        if before is None:
+            before = tuple(key for _env, _provider, key in profile.secrets)
         keys = tuple(dict.fromkeys((*before, *given)))
         if live.session.keys_given is None or keys != before:
             self._save(live, keys_given=keys)

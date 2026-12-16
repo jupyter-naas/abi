@@ -1145,6 +1145,9 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 cut_from=cut_from,
                 started_by=self._acting_account(),
                 started_by_name=self._acting_account_name(),
+                # None: not recorded, as for a session stored before, or one on an
+                # enrolled machine, whose node gives its own credentials.
+                keys_given=() if machine is None else None,
             )
         )
         self._guard.place_new("session", [principal, session.id], action="StartSession")

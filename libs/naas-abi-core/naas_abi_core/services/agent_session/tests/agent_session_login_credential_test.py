@@ -322,6 +322,28 @@ def test_a_session_records_the_keys_its_launches_gave_never_one_a_login_replaced
     assert rig.service.store.get_session(session.id).keys_given == (ORG_KEY,)
 
 
+def test_a_session_stored_before_the_keys_were_recorded_keeps_every_key_it_may_have_got(
+    rig,
+):
+    """A session stored before ``keys_given`` (None) may have run on the
+    organisation's key at a launch before: launched again on its owner's login,
+    it records every filled slot, so the scan of its work still checks that key."""
+    login = rig.world.add(rig.world.alice)
+    session = rig.started(credential=ORGANISATION)
+    _stop(rig, session.id)
+    store = rig.service.store
+    store.put_session(store.get_session(session.id).but(keys_given=None))
+
+    with rig.as_(rig.world.alice):
+        rig.service.resume(session.id, credential=login.id)
+    rig.wait(session.id, SessionState.IDLE)
+    assert rig.held(session.id) == {LOGIN_ENV: f"login:{login.id}"}
+    assert store.get_session(session.id).keys_given == (ORG_KEY,)
+
+    fresh = rig.started(credential=login.id)
+    assert store.get_session(fresh.id).keys_given == ()
+
+
 def test_with_no_choice_the_first_entry_of_the_order_with_room_runs_it(rig):
     first = rig.world.add(rig.world.alice, "First")
     second = rig.world.add(rig.world.alice, "Second")
