@@ -102,6 +102,9 @@ button.ontology-open-view:hover { border-color:var(--workspace-accent, var(--col
 .ontology-bfo-bucket-row-button:focus-visible { outline:2px solid var(--workspace-accent,var(--color-primary)); outline-offset:2px; }
 .ontology-bfo-bucket-bar-track { height:10px; border:1px solid var(--border-hex); background:color-mix(in srgb,var(--foreground-hex) 6%,transparent); overflow:hidden; }
 .ontology-bfo-bucket-detail-list { margin:0; padding:0; list-style:none; max-height:min(360px, 50vh); overflow:auto; }
+.ontology-bfo-bucket-detail-search { position:relative; display:flex; align-items:center; margin-bottom:8px; }
+.ontology-bfo-bucket-detail-search > svg { position:absolute; left:10px; color:var(--muted-foreground-hex); pointer-events:none; }
+.ontology-bfo-bucket-detail-search input { padding-left:30px; }
 .ontology-bfo-bucket-detail-row { display:flex; align-items:flex-start; gap:8px; width:100%; padding:8px 4px; border:0; border-bottom:1px solid color-mix(in srgb,var(--border-hex) 70%,transparent); background:none; text-align:left; font:inherit; color:inherit; cursor:pointer; }
 .ontology-bfo-bucket-detail-row:hover { background:color-mix(in srgb,var(--workspace-accent,var(--color-primary)) 8%,transparent); }
 .ontology-bfo-bucket-detail-text { display:flex; flex-direction:column; gap:2px; min-width:0; flex:1; }

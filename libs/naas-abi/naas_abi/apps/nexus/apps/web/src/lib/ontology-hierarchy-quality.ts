@@ -144,6 +144,20 @@ export function classesInBfoBucket(terms: DictionaryTerm[], bucketKey: string): 
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
+/** The classes a bucket's detail lists at a time; the next ones come as the list is scrolled to its end. */
+export const BUCKET_DETAIL_PAGE = 100;
+
+/** A bucket's classes whose name or IRI holds every word of the search (case and accents ignored). */
+export function searchBucketClasses(members: DictionaryTerm[], search: string): DictionaryTerm[] {
+  const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const words = fold(search).split(/\s+/).filter(Boolean);
+  if (!words.length) return members;
+  return members.filter((term) => {
+    const text = fold(`${term.name} ${term.id}`);
+    return words.every((word) => text.includes(word));
+  });
+}
+
 function termLabel(id: string, terms: DictionaryTerm[]): string {
   return terms.find((term) => term.id === id)?.name || id.split(/[#/]/).pop() || id;
 }
