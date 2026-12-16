@@ -36,11 +36,14 @@ export default function GraphKnowledgeUniverse({
   labels,
   bucketOf,
   onOpenClass,
+  titled = true,
 }: {
   overview: ExplorerOverview;
   labels: Map<string, string>;
   bucketOf: (classUri: string) => BfoBucketDef;
   onOpenClass: (classUri: string) => void;
+  /** Its "Knowledge universe" title; the Knowledge tab shows none. */
+  titled?: boolean;
 }) {
   const model = useMemo(() => universeModel(overview.classes, overview.class_links, bucketOf, labels, UNIVERSE_BUDGET), [overview, bucketOf, labels]);
   const positions = useMemo(() => forceLayout3d(model.nodes, model.links), [model]);
@@ -236,12 +239,14 @@ export default function GraphKnowledgeUniverse({
   const empty = model.nodes.length ? null : "No counted class yet: the universe appears once the graph's counts are computed.";
 
   return (
-    <article ref={frame} className="ontology-hierarchy-bfo-card graph-universe" aria-labelledby="graph-universe-title">
+    <article ref={frame} className="ontology-hierarchy-bfo-card graph-universe" aria-label="Knowledge universe">
       <div className="ontology-bfo-buckets-head">
         <div className="graph-universe-heading">
-          <h2 id="graph-universe-title" className="ontology-viz-title">
-            Knowledge universe
-          </h2>
+          {titled ? (
+            <h2 className="ontology-viz-title">
+              Knowledge universe
+            </h2>
+          ) : null}
           <span className="graph-workspace-count graph-universe-meta">
             {model.nodes.length.toLocaleString()} {model.nodes.length === 1 ? 'class' : 'classes'} · {model.links.length.toLocaleString()} {model.links.length === 1 ? 'link' : 'links'}
             {model.leftOut ? ` · the ${model.nodes.length} largest of ${model.nodes.length + model.leftOut}` : ''}
