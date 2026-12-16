@@ -1,9 +1,14 @@
-"""Mount module workflows, pipelines, and tools on FastAPI routers.
+"""Helpers for module workflows, pipelines, and tools: instantiate, slug, route.
 
-The kernel calls ``as_api`` first. If that adds no routes, a default
-``POST /{slug}`` is registered only when ``run(parameters)`` is a real
-override with a Pydantic parameters model. Stubs without a live ``run``
-stay unpublished. LangChain-only tools are not given a REST path.
+The kernel API does not mount these routes: the engine serves no invocation
+routes (apps/api/AGENTS.md, "Decision: the engine HTTP API has no shared key").
+``as_api`` stays, and ``mount_expose_process`` puts its routes on a router that
+the caller supplies: ``as_api`` first; if that adds no routes, a default
+``POST /{slug}`` only when ``run(parameters)`` is a real override with a
+Pydantic parameters model. Stubs without a live ``run`` get no route.
+
+The workflow bridge (``EngineProcessBridge``) uses the same predicate
+(``process_parameters_type``) and slugs (``process_route_slug``).
 """
 
 from __future__ import annotations
@@ -13,7 +18,6 @@ import inspect
 import re
 import sys
 import textwrap
-from collections.abc import Iterable
 from enum import Enum
 from typing import Any, TypeVar, get_type_hints
 
@@ -214,7 +218,7 @@ def _run_parameters_type(instance: Any) -> type[BaseModel] | None:
 def process_parameters_type(instance: Any) -> type[BaseModel] | None:
     """The parameters model of an instance with a live typed ``run()``, or None.
 
-    The condition for ``register_run_route`` to mount ``POST /<slug>``; the NATS
+    The condition for ``register_run_route`` to add ``POST /<slug>``; the NATS
     workflow bridge publishes the same instances.
     """
     if not _run_is_live(instance):
@@ -317,51 +321,3 @@ def mount_expose_process(
         description=description,
         tags=tags,
     )
-
-
-def _sort_key(obj: Any) -> str:
-    name = getattr(obj, "name", None)
-    if isinstance(name, str) and name:
-        return name.lower()
-    return obj.__class__.__name__.lower()
-
-
-def mount_module_processes(
-    modules: Iterable[Any],
-    *,
-    workflows_router: APIRouter,
-    pipelines_router: APIRouter,
-    tools_router: APIRouter,
-) -> None:
-    workflows: list[Any] = []
-    pipelines: list[Any] = []
-    tools: list[Any] = []
-
-    for module in modules:
-        for workflow in getattr(module, "workflows", None) or []:
-            if workflow is not None:
-                workflows.append(workflow)
-        for pipeline in getattr(module, "pipelines", None) or []:
-            if pipeline is not None:
-                pipelines.append(pipeline)
-        for tool in getattr(module, "tools", None) or []:
-            if tool is not None:
-                tools.append(tool)
-
-    for workflow in sorted(workflows, key=_sort_key):
-        logger.debug("Adding workflow to API: %s", workflow.__class__.__name__)
-        mount_expose_process(workflow, workflows_router)
-
-    for pipeline in sorted(pipelines, key=_sort_key):
-        logger.debug("Adding pipeline to API: %s", pipeline.__class__.__name__)
-        mount_expose_process(pipeline, pipelines_router)
-
-    for tool in sorted(tools, key=_sort_key):
-        if not callable(getattr(tool, "as_api", None)):
-            logger.debug(
-                "Skipping LangChain-only tool %s. No REST path invented.",
-                getattr(tool, "name", tool.__class__.__name__),
-            )
-            continue
-        logger.debug("Adding tool to API: %s", tool.__class__.__name__)
-        mount_expose_process(tool, tools_router)

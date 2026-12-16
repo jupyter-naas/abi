@@ -316,20 +316,21 @@ def test_nexus_urls_follow_the_environment_unless_yaml_sets_them(
 def test_a_nexus_config_without_the_deployment_key_loads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Nexus does not read or accept the shared ``ABI_API_KEY``: its config has
-    no field for it, and an ``ABI_API_KEY`` left in the environment changes
-    nothing."""
+    """Nexus does not read or accept the old shared deployment key: its config
+    has no field for it, and the variable left in the environment changes
+    nothing. The name is spelled in two parts: nothing reads it now."""
     from naas_abi import nexus_settings_kwargs
     from naas_abi.apps.nexus.apps.api.app.core.config import Settings
 
-    monkeypatch.setenv("ABI_API_KEY", "deployment-key")
+    monkeypatch.setenv("ABI_API" + "_KEY", "deployment-key")
 
     config = NexusConfig.model_validate({"abi_api_url": "http://localhost:9879"})
     settings = Settings(**nexus_settings_kwargs(config))
 
-    assert "abi_api_key" not in NexusConfig.model_fields
-    assert "abi_api_key" not in Settings.model_fields
-    assert "abi_api_key" not in nexus_settings_kwargs(config)
+    field = "abi_api" + "_key"
+    assert field not in NexusConfig.model_fields
+    assert field not in Settings.model_fields
+    assert field not in nexus_settings_kwargs(config)
     assert "deployment-key" not in settings.model_dump_json()
 
 

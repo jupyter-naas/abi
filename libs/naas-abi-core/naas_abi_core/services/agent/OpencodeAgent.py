@@ -861,6 +861,8 @@ class OpencodeAgent(Expose):
         description_stream: str = "",
         tags: list[str | Enum] | None = None,
     ) -> None:
+        """Adds the completion routes of this agent to ``router``. The kernel API
+        does not call this (apps/api/AGENTS.md)."""
         route_name = route_name or self.conf.name
         name = name or self.conf.name.capitalize().replace("_", " ")
         description = description or self.conf.description

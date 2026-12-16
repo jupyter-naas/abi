@@ -23,7 +23,7 @@ def environment(monkeypatch: pytest.MonkeyPatch):
     """No ``.env`` of the developer's, no Postgres, the old deployment key set."""
     for name in ("NEXUS_ACCESS_TOKEN", "NEXUS_WORKSPACE_ID", "POSTGRES_URL"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("ABI_API_KEY", "deployment-key")
+    monkeypatch.setenv("ABI_API" + "_KEY", "deployment-key")
     monkeypatch.setenv("ABI_API_BASE", "http://nexus.test/")
     with patch("dotenv.load_dotenv"):
         yield monkeypatch

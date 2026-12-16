@@ -72,9 +72,9 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import (
 from naas_abi.apps.nexus.apps.api.app.services.iam.runtime import IAMUnavailableError
 from naas_abi.apps.nexus.apps.api.app.services.view_as.confinement import read_only_detail
 from naas_abi.apps.nexus.apps.api.app.services.view_as.port import LinkView
-from naas_abi_core.apps.api.abi_api_key_auth import (
+from naas_abi_core.apps.api.app_html_auth import (
     APP_HTML_TOKEN_COOKIE,
-    extract_abi_api_token,
+    extract_app_html_token,
     routed_path,
 )
 from naas_abi_core.engine.call_context import (
@@ -180,7 +180,7 @@ async def _presented_user(request: Request) -> tuple[str, datetime | None]:
     issued, or a link (an ``/app-html/`` grant: a share link stays a share link)."""
     from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
 
-    token = extract_abi_api_token(request)
+    token = extract_app_html_token(request)
     if not token:
         return "", None
     # A session counts only if it is still one: not revoked, issued after its
@@ -696,7 +696,7 @@ async def open_remote_app(module_id: str, app: str, request: Request, path: str 
     # The /app-html/ access check took this credential, from the query too.
     query = _query(
         request,
-        presented=(extract_abi_api_token(request) or "", _bearer(request)),
+        presented=(extract_app_html_token(request) or "", _bearer(request)),
         dropped=("workspace_id",),
     )
     try:

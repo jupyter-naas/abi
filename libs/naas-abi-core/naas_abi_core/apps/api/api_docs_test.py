@@ -78,24 +78,31 @@ def test_mount_api_docs_serves_schema_swagger_and_redoc():
         assert "/static/favicon.ico" in page.text
 
 
-def test_schema_behind_api_key_when_pages_are_off(monkeypatch):
-    from fastapi import Depends
-    from naas_abi_core.apps.api.api import is_token_valid, mount_openapi_schema
+def test_no_schema_and_no_pages_when_the_docs_are_off(monkeypatch):
+    """Docs off: ``/openapi.json`` is not mounted, for any credential."""
+    from naas_abi_core.apps.api.api import mount_api_docs_if_enabled
 
-    monkeypatch.setenv("ABI_API_KEY", "test-key")
     app = _app_with_route()
-    mount_openapi_schema(app, dependencies=[Depends(is_token_valid)])
+    mount_api_docs_if_enabled(
+        app, enabled=False, title="Docs test", favicon_url="/static/favicon.ico"
+    )
     client = TestClient(app)
 
-    assert client.get("/openapi.json").status_code == 401
-    assert (
-        client.get(
-            "/openapi.json", headers={"Authorization": "Bearer wrong"}
-        ).status_code
-        == 401
-    )
-    schema = client.get("/openapi.json", headers={"Authorization": "Bearer test-key"})
-    assert schema.status_code == 200
-    assert "/ping" in schema.json()["paths"]
-    for path in ("/docs", "/redoc"):
+    for path in DOC_PATHS:
         assert client.get(path).status_code == 404, path
+        response = client.get(path, headers={"Authorization": "Bearer abi"})
+        assert response.status_code == 404, path
+    assert client.get("/ping").status_code == 200
+
+
+def test_schema_and_pages_when_the_docs_are_on():
+    from naas_abi_core.apps.api.api import mount_api_docs_if_enabled
+
+    app = _app_with_route()
+    mount_api_docs_if_enabled(
+        app, enabled=True, title="Docs test", favicon_url="/static/favicon.ico"
+    )
+    client = TestClient(app)
+
+    for path in DOC_PATHS:
+        assert client.get(path).status_code == 200, path

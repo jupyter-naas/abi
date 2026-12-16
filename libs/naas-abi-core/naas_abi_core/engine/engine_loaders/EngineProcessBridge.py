@@ -1,17 +1,18 @@
 """Publish ``Workflow`` and ``Pipeline`` instances as one-step durable workflows.
 
 In NATS mode (``nats.workflows.bridge``, on by default) every instance in an engine
-module's ``workflows`` and ``pipelines`` with a live typed ``run()``, the ones that
-get a ``POST /workflows|/pipelines/<slug>`` route (``process_api.process_parameters_type``),
-is declared at runtime as a workflow named ``workflow.<slug>`` or ``pipeline.<slug>``.
-It then rides the jobs runtime: launched by name, awaited, listed in
+module's ``workflows`` and ``pipelines`` with a live typed ``run()``
+(``process_api.process_parameters_type``) is declared at runtime as a workflow named
+``workflow.<slug>`` or ``pipeline.<slug>``. It then rides the jobs runtime: launched by name, awaited, listed in
 ``Engine.job_owners`` with its input schema, and visible in the Jobs tab.
 
-The classes are unchanged: agent tools and REST routes still call ``run()`` in-process.
+The classes are unchanged: agent tools still call ``run()`` in-process. The engine
+serves no ``/workflows`` or ``/pipelines`` routes: over HTTP, callers start the bridged
+workflow through Nexus (``/api/workflows``, ``/api/workspaces/{id}/workflows``).
 The workflow runs one step, ``run``, in the worker thread; ``max_attempts=1``, because
 pipelines write to the triple store and a retry would write twice, and
-``max_concurrency=1``, so two durable runs of one class never overlap (a REST call or
-an agent tool still runs ``run()`` at the same time). See
+``max_concurrency=1``, so two durable runs of one class never overlap (an agent tool
+still runs ``run()`` at the same time). See
 naas_abi_core/module/AGENTS.md (Decision: durable workflows).
 """
 
@@ -42,7 +43,7 @@ PROCESS_KINDS = (("workflow", "workflows"), ("pipeline", "pipelines"))
 
 
 def process_workflow_name(kind: str, instance: Any) -> str:
-    """``workflow.<slug>`` or ``pipeline.<slug>``: the slug of its REST route."""
+    """``workflow.<slug>`` or ``pipeline.<slug>``: its class name in snake_case."""
     return f"{kind}.{process_route_slug(instance)}"
 
 

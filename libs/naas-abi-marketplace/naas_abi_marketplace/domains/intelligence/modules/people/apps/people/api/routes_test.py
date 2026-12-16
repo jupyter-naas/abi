@@ -30,7 +30,7 @@ def _client(monkeypatch: pytest.MonkeyPatch, current_user) -> TestClient:
 
 def test_people_without_nexus_answers_no_one(monkeypatch: pytest.MonkeyPatch) -> None:
     """The old deployment key opens nothing, even where it is still set."""
-    monkeypatch.setenv("ABI_API_KEY", OLD_KEY)
+    monkeypatch.setenv("ABI_API" + "_KEY", OLD_KEY)
     client = _client(monkeypatch, None)
 
     for url in PEOPLE_ROUTES:

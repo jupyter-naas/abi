@@ -110,10 +110,10 @@ def _auth_guards() -> set:
         get_current_user_released,
         get_current_user_required,
     )
-    from naas_abi_core.apps.api.abi_api_key_auth import require_abi_api_token
+    from naas_abi_core.apps.api.app_html_auth import require_app_html_token
 
     # get_current_user_released checks the same token on its own session.
-    return {get_current_user_required, get_current_user_released, require_abi_api_token}
+    return {get_current_user_required, get_current_user_released, require_app_html_token}
 
 
 def test_every_route_requires_a_signed_in_caller_unless_listed(routes) -> None:
@@ -186,3 +186,33 @@ async def test_the_abi_server_routes_are_gone(routes) -> None:
         for method in ("GET", "POST"):
             answer = await http.request(method, "/api/abi/workspaces/ws-1/abi-servers")
             assert answer.status_code == 404, method
+
+
+@pytest.mark.asyncio
+async def test_the_old_shared_key_gets_401_on_nexus_app_html(monkeypatch) -> None:
+    """Nexus ``/app-html/{path}`` and ``/app-html/remote/...`` take links only:
+    the old shared key gets 401, also when its variable is still set."""
+    from httpx import ASGITransport, AsyncClient
+    from naas_abi_core.apps.api import app_html_auth
+
+    old_key = "an-old-deployment-key"
+    # Spelled in two parts: nothing reads the variable now.
+    monkeypatch.setenv("ABI_API" + "_KEY", old_key)
+    monkeypatch.setattr(
+        app_html_auth,
+        "_EXTRA_APP_HTML_TOKEN_VALIDATORS",
+        [lambda token, request: token == "abi_gk_link"],
+    )
+    config = SimpleNamespace(configuration=SimpleNamespace(nexus_config=NexusConfig()))
+    with patch.object(ABIModule, "get_instance", return_value=config):
+        from naas_abi.apps.nexus.apps.api.app import main
+
+        app = FastAPI()
+        main._register_routes(app)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as http:
+        for path in ("/app-html/acme/report/index.html", "/app-html/remote/acme/console/"):
+            by_header = await http.get(path, headers={"Authorization": f"Bearer {old_key}"})
+            assert by_header.status_code == 401, path
+            by_query = await http.get(f"{path}?token={old_key}")
+            assert by_query.status_code == 401, path
+            assert (await http.get(path)).status_code == 401, path

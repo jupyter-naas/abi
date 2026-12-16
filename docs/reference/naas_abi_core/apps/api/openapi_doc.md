@@ -10,10 +10,7 @@ Module-level constants:
 - `TAGS_METADATA`: `list[dict]`
   - OpenAPI tags metadata (name + markdown description) for documentation sections:
     - `Overview`
-    - `Authentication`
-    - `Agents`
-    - `Pipelines`
-    - `Workflows`
+    - `Authentication` (the engine has no shared key: callers go through Nexus with a personal key `abi_pk_`, and apps take an `abi_gk_` link)
 - `API_LANDING_HTML`: `str`
   - HTML template containing placeholders for title/logo:
     - `[TITLE]`
@@ -24,7 +21,6 @@ Module-level constants:
 - Intended to be consumed by a web framework/app (e.g., FastAPI) that:
   - Uses `TAGS_METADATA` in OpenAPI generation.
   - Serves `API_LANDING_HTML` with placeholder substitution.
-- Authentication description references an environment variable `ABI_API_KEY` (descriptive text only; not enforced here).
 
 ## Usage
 Minimal example of consuming the constants and rendering the landing page:

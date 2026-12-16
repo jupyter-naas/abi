@@ -82,7 +82,7 @@ def test_cockpit_keeps_to_workspace_members(page: str, monkeypatch) -> None:
 
 def test_cockpit_without_nexus_answers_no_one(page: str, monkeypatch) -> None:
     """The old deployment key opens nothing, even where it is still set."""
-    monkeypatch.setenv("ABI_API_KEY", OLD_KEY)
+    monkeypatch.setenv("ABI_API" + "_KEY", OLD_KEY)
     c = client(monkeypatch, None)
     url = f"/api/personnel-cockpit/entities/acme/{page}/team.json"
 

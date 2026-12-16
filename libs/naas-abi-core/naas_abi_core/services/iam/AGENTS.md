@@ -2249,10 +2249,20 @@ add a permission.
 - **Where a key may be used** (Nexus side in Nexus's AGENTS.md): a personal key is accepted on
   Nexus `/api/*` but not on the account (`/api/auth/`) or key management (`/api/iam/`)
   routes, so a key can neither make another key nor widen itself, and not on the WebSocket;
-  a coding key only at the OpenAI gateway. The engine's own HTTP routes (`/agents`,
-  `/pipelines`, `/workflows`, `/tools`) take the deployment's `ABI_API_KEY` only: they make
-  no IAM decision of their own, so a key's limit would not bound them. A service key
-  serves its account over NATS only.
+  a coding key only at the OpenAI gateway. A link (`abi_gk_`) and its cookie open
+  the `/app-html/` path the link names, nothing else (not a module route the engine guards). A service key serves
+  its account over NATS only. No credential is shared by all callers of a deployment: the
+  engine serves no invocation routes and reads no shared key (`apps/api/AGENTS.md`,
+  "Decision: the engine HTTP API has no shared key"). Each caller uses its own:
+  - an agent caller (script, MCP, demo): a personal key to Nexus `/api/v1/chat/completions`;
+    its owner holds `module:UseAgent` on `${workspace}/module:agent/<module>/<agent>`;
+  - a workflow or pipeline caller: a personal key to Nexus `/api/workflows` (a platform
+    admin) or `/api/workspaces/{id}/workflows` (`module:RunWorkflow` or `module:RunPipeline`
+    on `${workspace}/module:workflow/<module>/<name>` or `module:pipeline/...`), NATS mode only;
+  - an app caller: a personal key with full access (no limits) calls Nexus
+    `POST /api/apps/access-token`, which returns an `abi_gk_` link (8 hours at most);
+    opening the app also needs `module:OpenApp`;
+  - an engine process: its engine token.
 - **Revocation**: see "Tokens". A password change or `revoke_all_user_tokens` revokes
   sessions, links and coding keys; API keys stay unless `include_keys`.
 
@@ -2741,8 +2751,11 @@ module is the module. A run outlives its token by renewing it through the module
 hours. Links are revocable IAM grants.
 *Consequences.* Nothing that is not a session can be a session. A key's scope narrows every
 IAM decision made for its owner, in process and over NATS. `api` and `engine` must keep
-`iam:ExchangeToken`. The deployment's `ABI_API_KEY` stays the one credential of the engine's
-invocation routes until they enforce IAM. A delegation cache holds a token per user, scope and recipient for half its
+`iam:ExchangeToken`. No credential is shared by a deployment's callers: the engine's
+invocation routes (`/agents`, `/pipelines`, `/workflows`, `/tools`) and its shared key
+`ABI_API_KEY` are removed (#1354); agents, workflows and pipelines are called through Nexus
+with a personal key, apps with a link, engine processes with their engine token (see "Where a
+key may be used"). A delegation cache holds a token per user, scope and recipient for half its
 life (2048 at most); a delegation that cannot be renewed fails the call rather than calling as the
 account alone.
 
@@ -2777,12 +2790,14 @@ Nexus's members list, read as `api`). A user leaving an org leaves its groups, s
 group never keeps granting a former member. An existing store upgrades in place
 (schema 2).
 
-**Module scopes are a catalog of their own; viewers and members hold none.**
+**Module scopes are a catalog of their own; no built-in role holds one.**
 *Decision.* What modules expose is the `module` catalog, `module:<type>/<module>/<name>`
 with `module_scope` types, placed in the container of the call; the module is named by
 its stable identifier (an engine module's configured key, a remote module's id). The
-built-in viewer and member roles leave every module scope type out, admin and owner
-hold them all, with no migration grant. Nexus decides a module's agents and apps with
+built-in roles hold no module scope, owners included (`roles.py`: a policy grants each
+one), with no migration grant. In Nexus, the access-level policies grant them ("Viewer
+access": `OpenApp`; "Member access": `UseAgent`, `OpenApp`; "Workspace admin access":
+agents, apps, workflows and pipelines; Nexus `services/iam/AGENTS.md`, levels table). Nexus decides a module's agents and apps with
 it (`nexus:UseAgent` stays for agents a workspace builds itself; `nexus:UseApp` is
 deprecated, still declared and asked by no route): one source of truth. Discovery keeps its platform
 grants as the broker-side check. Members hold `TriggerJob` on module workflows only

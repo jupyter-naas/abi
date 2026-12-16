@@ -8,87 +8,33 @@ This system empowers businesses to integrate, manage, and scale AI-driven operat
 Designed for flexibility and scalability, ABI provides a customizable framework suitable for organizations aiming to create intelligent, automated systems tailored to their needs.
 
 ### API Overview
-The ABI API allows users and applications to interact with ABI's capabilities for business process automation and intelligence.\n
-This document describes the current version of the ABI API, which provides access to agents, pipelines, workflows, integrations, ontology management and analytics features.
+The engine API serves health and readiness probes, module routes and module apps (`/app-html/`).
+It serves no routes that run agents, pipelines, workflows or tools: call them through Nexus, where IAM decides each call.
         """,
     },
     {
         "name": "Authentication",
         "description": """
-Authentication uses a Bearer token that can be provided either in the Authorization header (e.g. 'Authorization: Bearer `<token>`') or as a query parameter (e.g. '?token=`<token>`'). 
-The token must match the `ABI_API_KEY` environment variable.
-Contact your administrator to get the token.
+The engine has no shared key. Each caller uses its own credential:
 
-*Authentication with Authorization header:*
+- Agents: Nexus `/api/v1/chat/completions` with a personal key (`abi_pk_`, Nexus, Account, API keys).
+- Workflows and pipelines: Nexus `/api/workflows` or `/api/workspaces/{id}/workflows` with a personal key.
+- Module apps (`/app-html/`): an app link (`abi_gk_`, from Nexus `POST /api/apps/access-token`),
+  as `Authorization: Bearer <link>` or `?token=<link>`, then its cookie.
+- Module routes: the module checks its callers itself; the engine guard takes no shared key.
 
-```python
-import requests
-
-url = "https://<your-registry-name>.default.space.naas.ai/agents/abi/completion"
-
-headers = {
-    "Authorization": f"Bearer {token}"
-}
-
-response = requests.post(url, headers=headers)
-print(response.json())
-```
-
-*Authentication with query parameter:*
+*Example: an agent through Nexus*
 
 ```python
 import requests
 
-url = "https://<your-registry-name>.default.space.naas.ai/agents/abi/completion?token=<token>"
+url = "https://<your-nexus>/api/v1/chat/completions"
+headers = {"Authorization": f"Bearer {personal_key}"}
+body = {"model": "<agent>", "messages": [{"role": "user", "content": "Hello"}]}
 
-response = requests.post(url)
+response = requests.post(url, headers=headers, json=body)
 print(response.json())
 ```
-        """,
-    },
-    {
-        "name": "Agents",
-        "description": """
-API endpoints for interacting with ABI's agents.
-
-### Core Agents:
-- Abi: Manages and coordinates other agents
-- Ontology: Manages and coordinates other agents
-- Naas: Manages and coordinates other agents
-- Support: Provides help and guidance for using ABI
-
-### Marketplace Agents:
-- Custom agents with deep expertise in specific domains
-- Can be configured and trained for specialized tasks
-- Extensible through custom tools and knowledge bases
-
-Each agent can be accessed through dedicated endpoints that allow:
-- Completion requests for generating responses
-- Chat interactions for ongoing conversations
-- Tool execution for specific tasks
-- Configuration updates for customizing behavior
-
-Agents leverage various tools including integrations, pipelines and workflows to accomplish tasks. They can be extended with custom tools and knowledge to enhance their capabilities.
-
-        """,
-    },
-    {
-        "name": "Pipelines",
-        "description": """
-API endpoints for interacting with ABI's pipelines.
-        """,
-    },
-    {
-        "name": "Workflows",
-        "description": """
-API endpoints for interacting with ABI's workflows.
-        """,
-    },
-    {
-        "name": "Tools",
-        "description": """
-API endpoints for module tools that implement Expose.as_api (or a live run()).
-LangChain-only tools stay agent-internal and are not listed here.
         """,
     },
 ]

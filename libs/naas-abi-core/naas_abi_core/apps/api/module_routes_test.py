@@ -1,5 +1,5 @@
-"""Routes a module mounts answer only callers with a credential the engine
-accepts, unless the module opts out; the check follows the router's own
+"""Routes a module mounts answer only callers with a credential a registered
+validator accepts (no shared key), unless the module opts out; the check follows the router's own
 choice of route."""
 
 from __future__ import annotations
@@ -8,12 +8,15 @@ import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
-from naas_abi_core.apps.api import abi_api_key_auth
+from naas_abi_core.apps.api import app_html_auth
 from naas_abi_core.apps.api.module_routes import mount_module_apis
 from starlette.responses import PlainTextResponse
 from starlette.routing import Route
 
-KEY = "deployment-key"
+# The old shared key: its variable is spelled in two parts, as nothing reads it.
+OLD_KEY = "deployment-key"
+RETIRED_KEY_VARIABLE = "ABI_API" + "_KEY"
+LINK = "abi_gk_vouched"
 ORIGIN = "https://app.example.test"
 
 
@@ -62,8 +65,12 @@ class SelfChecking:
 
 @pytest.fixture
 def c(monkeypatch: pytest.MonkeyPatch) -> TestClient:
-    monkeypatch.setenv("ABI_API_KEY", KEY)
-    monkeypatch.setattr(abi_api_key_auth, "_EXTRA_APP_HTML_TOKEN_VALIDATORS", [])
+    monkeypatch.setenv(RETIRED_KEY_VARIABLE, OLD_KEY)
+    monkeypatch.setattr(
+        app_html_auth,
+        "_EXTRA_APP_HTML_TOKEN_VALIDATORS",
+        [lambda token, request: token == LINK],
+    )
     app = FastAPI()
     app.add_middleware(CORSMiddleware, allow_origins=[ORIGIN])
 
@@ -76,7 +83,7 @@ def c(monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
 
 def test_module_routes_keep_to_callers_with_a_credential(c: TestClient) -> None:
-    key = {"Authorization": f"Bearer {KEY}"}
+    key = {"Authorization": f"Bearer {LINK}"}
 
     assert c.get("/api/datasets/rows/a").status_code == 401
     assert (
@@ -125,17 +132,22 @@ def test_module_route_refusals_keep_their_cors_headers(c: TestClient) -> None:
     assert response.headers["access-control-allow-origin"] == ORIGIN
 
 
-def test_a_registered_validator_vouches_for_module_routes(
+def test_the_old_shared_key_gets_401_on_module_routes(c: TestClient) -> None:
+    """The old key value opens no guarded route, in the header or ``?token=``."""
+    old = {"Authorization": f"Bearer {OLD_KEY}"}
+
+    assert c.get("/api/datasets/rows/a", headers=old).status_code == 401
+    assert c.get("/api/datasets-files/f", headers=old).status_code == 401
+    assert c.get(f"/api/datasets/secret?token={OLD_KEY}").status_code == 401
+
+
+def test_without_a_registered_validator_no_credential_passes(
     c: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(
-        abi_api_key_auth,
-        "_EXTRA_APP_HTML_TOKEN_VALIDATORS",
-        [lambda token, request: token == "vouched"],
-    )
+    monkeypatch.setattr(app_html_auth, "_EXTRA_APP_HTML_TOKEN_VALIDATORS", [])
 
-    response = c.get(
-        "/api/datasets/rows/a", headers={"Authorization": "Bearer vouched"}
-    )
-
-    assert response.status_code == 200
+    for token in (LINK, OLD_KEY):
+        response = c.get(
+            "/api/datasets/rows/a", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert response.status_code == 401, token
