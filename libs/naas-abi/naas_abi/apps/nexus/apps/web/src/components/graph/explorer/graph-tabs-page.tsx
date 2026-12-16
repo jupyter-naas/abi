@@ -12,6 +12,7 @@
  * An individual opens its own page (`graph-individual-page`).
  */
 import { useMemo, useState, type ReactNode } from 'react';
+import dynamic from 'next/dynamic';
 import { ArrowLeft, ArrowRight, GraphStar, X } from 'lucide-react';
 import { InstanceHeader } from '@/components/access/instance-header';
 import { Card } from '@/components/ui/card';
@@ -21,10 +22,11 @@ import { Tabs, type TabItem } from '@/components/ui/tabs';
 import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { useClassBuckets } from '@/hooks/use-class-buckets';
 import type { BfoBucketDef } from '@/lib/bfo-buckets';
-import type { ExplorerClass, ExplorerGraph, ExplorerKpis, ExplorerOverview, KnowledgeGraphTarget } from '@/lib/graph-explorer';
+import { explorerQuery, type ExplorerClass, type ExplorerGraph, type ExplorerKpis, type ExplorerOverview, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import { GRAPH_TABS, graphTab, graphTabQuery, individualPageQuery, individualRecords, type GraphTab } from '@/lib/graph-explorer-page';
 import { GraphIndividualsDatabase, useGraphIndividuals } from './graph-individuals-database';
-import { GraphIndividualsNetwork } from './graph-individuals-network';
+import { GraphKnowledgeComposition } from './graph-knowledge-composition';
+import { GraphNetworkWorkspace } from './graph-network-workspace';
 import { formatCount } from './graphs-database';
 import type { InstancesExporter } from './instances-table';
 import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
@@ -37,6 +39,12 @@ import '@/components/shell/sidebar/ontology-dictionary-entry.css';
 import './graph-explorer.css';
 
 const TABS: TabItem<GraphTab>[] = GRAPH_TABS;
+
+/** The 3D view loads with its own code (three.js), once the Overview shows it. */
+const GraphKnowledgeUniverse = dynamic(() => import('./graph-knowledge-universe'), {
+  ssr: false,
+  loading: () => <p className="ontology-dashboard-empty">Loading the knowledge universe…</p>,
+});
 const localName = (uri: string) => uri.split(/[#/]/).filter(Boolean).pop() || uri;
 
 /** The four figures of a graph's Overview, each opening the tab that shows what it counts. */
@@ -192,24 +200,29 @@ export function GraphTabsPage({
   const workspaceId = target.scope === 'workspace' ? target.workspaceId : null;
   const { bucketOf } = useClassBuckets(workspaceId, classes);
   const [exporter, setExporter] = useState<InstancesExporter | null>(null);
-  const [picked, setPicked] = useState<string | null>(() => new URLSearchParams(query).get('selected'));
   const label = graph?.label || localName(graphUri);
   const open = (next: GraphTab) => onNavigate(graphTabQuery(query, next));
   // The individual's page reads the workspace's routes: none on the platform.
   const openIndividual = workspaceId ? (uri: string, from: GraphTab) => onNavigate(individualPageQuery(query, uri, { from, graph: null })) : undefined;
   const kpis = graphOverviewKpis(overview);
+  const labels = useMemo(() => new Map(classes.map((item) => [item.uri, item.label])), [classes]);
+  // A class opens Explore seeded with its individuals; a BFO category its clusters.
+  const exploreClass = (classUri: string) => onNavigate(explorerQuery(graphTabQuery(query, 'network'), { seedClass: classUri }));
+  const openBucket = (bucketType: string) => onNavigate(explorerQuery(graphTabQuery(query, 'network'), { mode: 'clusters', within: bucketType }));
 
   let panel: ReactNode;
   if (tab === 'network')
     panel = (
-      <GraphIndividualsNetwork
+      <GraphNetworkWorkspace
         key={graphUri}
         target={target}
         graphUri={graphUri}
         graphLabel={label}
         bucketOf={bucketOf}
-        selectedId={picked}
-        onSelect={setPicked}
+        overview={overview}
+        labels={labels}
+        query={query}
+        onNavigate={onNavigate}
         onOpenIndividual={openIndividual ? (uri) => openIndividual(uri, 'network') : undefined}
       />
     );
@@ -253,6 +266,18 @@ export function GraphTabsPage({
             ))}
           </div>
         </section>
+        {overview ? (
+          <>
+            <section className="graph-overview-section" aria-label="Knowledge universe">
+              <h3 className="graph-overview-section-title">Knowledge universe</h3>
+              <GraphKnowledgeUniverse overview={overview} labels={labels} bucketOf={bucketOf} onOpenClass={exploreClass} />
+            </section>
+            <section className="graph-overview-section" aria-label="Knowledge composition">
+              <h3 className="graph-overview-section-title">Knowledge composition</h3>
+              <GraphKnowledgeComposition overview={overview} labels={labels} bucketOf={bucketOf} onOpenBucket={openBucket} onOpenClass={exploreClass} />
+            </section>
+          </>
+        ) : null}
         {renderInstances({ onExporter: setExporter, onOpenIndividual: openIndividual ? (uri) => openIndividual(uri, 'overview') : undefined, bucketOf })}
       </div>
     );

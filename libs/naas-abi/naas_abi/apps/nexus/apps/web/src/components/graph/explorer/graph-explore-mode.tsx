@@ -1,0 +1,581 @@
+'use client';
+
+/**
+ * Network › Explore (#2025): the subgraph a person builds from a seed (a page of the graph,
+ * a class, an individual), one step at a time. An individual's neighbours come from the
+ * bounded neighbours read: a small neighbourhood is added at once, a hub shows its
+ * distribution by direction and predicate first, then pages of 100. Three layouts draw the
+ * same subgraph: BFO zones (the ontology network's), force-directed and radial.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import dynamic from 'next/dynamic';
+import { ChevronLeft, ChevronRight, Crosshair, EyeOff, Maximize2, Pin, RotateCcw, Search, X } from 'lucide-react';
+import { Notice } from '@/components/ui/notice';
+import { Loading } from '@/components/ui/spinner';
+import { Tabs } from '@/components/ui/tabs';
+import { readGraph } from '@/hooks/use-graph-request';
+import type { BfoBucketDef } from '@/lib/bfo-buckets';
+import { explorerRequest, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
+import {
+  EXPLORE_BUDGET,
+  EXPLORE_LAYOUTS,
+  addToExploration,
+  collapseIndividual,
+  explorationFacets,
+  forceLayout,
+  hideIndividual,
+  radialLayout,
+  seedExploration,
+  toggleIn,
+  togglePinned,
+  visibleExploration,
+  type ExplorationState,
+  type ExploreLayout,
+  type ReadIndividual,
+  type ReadRelation,
+} from '@/lib/graph-exploration';
+import { InstanceInspector } from '../instance-inspector';
+import { GraphFlowCanvas, type CanvasEdge, type CanvasNode } from './graph-flow-canvas';
+
+const OntologyFileNetworkFlow = dynamic(
+  () => import('@/components/ontology/ontology-file-network-flow').then((mod) => mod.OntologyFileNetworkFlow),
+  { ssr: false, loading: () => <Loading label="Loading network…" /> },
+);
+
+type NetworkPage = { items: ReadIndividual[]; neighbors?: ReadIndividual[]; relations?: ReadRelation[]; has_more?: boolean; relations_truncated?: boolean };
+type NeighborGroup = { direction: 'out' | 'in'; predicate: string; label: string; count: number };
+type NeighborPage = {
+  distribution: NeighborGroup[];
+  items: ReadIndividual[];
+  relations: Array<ReadRelation & { direction: string }>;
+  total: number;
+  has_more: boolean;
+};
+/** What the panel knows of the selected individual's neighbours: its groups and what was loaded of each. */
+type Neighbourhood = { uri: string; groups: NeighborGroup[]; total: number; loaded: Record<string, number>; loading: string | null; error: string | null };
+
+const groupKey = (group: Pick<NeighborGroup, 'direction' | 'predicate'>) => `${group.direction}|${group.predicate}`;
+
+/** The seed a query asks for: an individual, a class, else a page of the graph. */
+export function exploreSeed(query: string): string {
+  const p = new URLSearchParams(query);
+  const focus = p.get('focus');
+  const seedClass = p.get('seedClass');
+  return focus ? `individual:${focus}` : seedClass ? `class:${seedClass}` : 'graph';
+}
+
+export function GraphExploreMode({
+  target,
+  graphUri,
+  graphLabel,
+  bucketOf,
+  state,
+  setState,
+  seed,
+  onOpenIndividual,
+}: {
+  target: KnowledgeGraphTarget;
+  graphUri: string;
+  graphLabel: string;
+  bucketOf: (classUri: string) => BfoBucketDef;
+  state: ExplorationState;
+  setState: Dispatch<SetStateAction<ExplorationState>>;
+  /** The seed the page asks for (`exploreSeed`). */
+  seed: string;
+  onOpenIndividual?: (uri: string) => void;
+}) {
+  const workspaceId = target.scope === 'workspace' ? target.workspaceId : '';
+  const [loading, setLoading] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [truncated, setTruncated] = useState(false);
+  const [left, setLeft] = useState(true);
+  const [right, setRight] = useState(true);
+  const [hood, setHood] = useState<Neighbourhood | null>(null);
+  const [fitKey, setFitKey] = useState(0);
+  const root = useRef<HTMLDivElement | null>(null);
+
+  const read = useCallback(
+    async <T,>(kind: 'network' | 'neighbors' | 'instances', body: Record<string, unknown>, signal: AbortSignal) => {
+      const request = explorerRequest(target, kind, { graph_uris: [graphUri], ...body });
+      return readGraph<T>(request.endpoint, JSON.stringify(request.body), signal);
+    },
+    [target, graphUri],
+  );
+
+  // Seed the canvas when the page asks for another seed, or when it is empty.
+  const seeded = state.seed === seed && Object.keys(state.nodes).length > 0;
+  useEffect(() => {
+    if (seeded) return;
+    const controller = new AbortController();
+    setLoading('Loading the seed…');
+    setError(null);
+    const [kind, ...rest] = seed.split(':');
+    const uri = rest.join(':');
+    const body =
+      kind === 'individual'
+        ? { class_uris: [], search: uri, offset: 0, limit: 5 }
+        : { class_uris: kind === 'class' ? [uri] : [], search: '', offset: 0, limit: EXPLORE_BUDGET.seed };
+    read<NetworkPage>('network', body, controller.signal)
+      .then((page) => {
+        let items = page.items;
+        let relations = page.relations ?? [];
+        if (kind === 'individual') {
+          // The search matches IRIs containing the one asked for: keep that individual and its links.
+          items = items.filter((item) => item.uri === uri);
+          relations = relations.filter((relation) => relation.source === uri || relation.target === uri);
+        }
+        setTruncated(!!page.relations_truncated);
+        setState((current) => {
+          let next = seedExploration(current, seed, items, relations, page.neighbors ?? []);
+          if (kind === 'individual') next = { ...next, selected: uri, focus: uri, layout: next.layout === 'zones' ? 'radial' : next.layout };
+          if (kind === 'individual' && next.nodes[uri]) next.nodes[uri] = { ...next.nodes[uri], expanded: true };
+          return next;
+        });
+        setFitKey((value) => value + 1);
+      })
+      .catch((reason: unknown) => {
+        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Could not load the network.');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(null);
+      });
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seeded once per seed
+  }, [seed, seeded, graphUri]);
+
+  const selected = state.selected ? state.nodes[state.selected] ?? null : null;
+
+  /** The first neighbours of an individual: all of them when few, else its groups first. */
+  const expand = useCallback(
+    async (uri: string) => {
+      const controller = new AbortController();
+      setLoading('Loading neighbours…');
+      setError(null);
+      try {
+        const page = await read<NeighborPage>('neighbors', { instance_uri: uri, direction: 'any', offset: 0, limit: EXPLORE_BUDGET.autoNeighbors }, controller.signal);
+        const loaded: Record<string, number> = {};
+        if (!page.has_more) {
+          setState((current) => addToExploration(current, page.items, page.relations, { expanded: uri }));
+          for (const group of page.distribution) loaded[groupKey(group)] = group.count;
+        } else setState((current) => (current.nodes[uri] ? { ...current, nodes: { ...current.nodes, [uri]: { ...current.nodes[uri], expanded: true } } } : current));
+        setHood({ uri, groups: page.distribution, total: page.total, loaded, loading: null, error: null });
+        setRight(true);
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : 'Could not load the neighbours.');
+      } finally {
+        setLoading(null);
+      }
+    },
+    [read, setState],
+  );
+
+  /** The next page (100) of one group of the selected individual's neighbours. */
+  const loadGroup = useCallback(
+    async (group: NeighborGroup) => {
+      if (!hood) return;
+      const key = groupKey(group);
+      const offset = hood.loaded[key] ?? 0;
+      setHood({ ...hood, loading: key, error: null });
+      try {
+        const page = await read<NeighborPage>(
+          'neighbors',
+          { instance_uri: hood.uri, direction: group.direction, predicate: group.predicate, offset, limit: EXPLORE_BUDGET.neighborPage },
+          new AbortController().signal,
+        );
+        setState((current) => addToExploration(current, page.items, page.relations, { expanded: hood.uri }));
+        setHood((current) => (current ? { ...current, loading: null, loaded: { ...current.loaded, [key]: offset + page.items.length } } : current));
+      } catch (reason) {
+        setHood((current) => (current ? { ...current, loading: null, error: reason instanceof Error ? reason.message : 'Could not load the neighbours.' } : current));
+      }
+    },
+    [hood, read, setState],
+  );
+
+  const visible = useMemo(() => visibleExploration(state, bucketOf), [state, bucketOf]);
+  const facets = useMemo(() => explorationFacets(state, bucketOf), [state, bucketOf]);
+  const ids = useMemo(() => visible.nodes.map((node) => node.id).sort(), [visible.nodes]);
+  const links = visible.edges;
+  const centre = state.focus || state.selected;
+  const positions = useMemo(() => {
+    if (state.layout === 'radial') return radialLayout(ids, links, centre);
+    if (state.layout === 'force') return forceLayout(ids, links);
+    return {};
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- laid out again when the drawn set changes
+  }, [state.layout, ids.join('|'), links.map((link) => link.id).join('|'), state.layout === 'radial' ? centre : null]);
+
+  const canvasNodes = useMemo<CanvasNode[]>(
+    () =>
+      visible.nodes.map((node) => {
+        const bucket = bucketOf(node.classUri);
+        return {
+          id: node.id,
+          label: node.label,
+          detail: node.classLabel,
+          color: bucket.color,
+          border: bucket.border,
+          pinned: state.pinned.includes(node.id),
+          expanded: node.expanded,
+        };
+      }),
+    [visible.nodes, bucketOf, state.pinned],
+  );
+  const canvasEdges = useMemo<CanvasEdge[]>(() => visible.edges.map((edge) => ({ id: edge.id, source: edge.source, target: edge.target, label: edge.label })), [visible.edges]);
+  const showLabels = state.showPredicates && !visible.dense;
+
+  const select = (id: string | null) => {
+    setState((current) => ({ ...current, selected: id }));
+    if (id && hood?.uri !== id) setHood(null);
+  };
+
+  const fullscreen = () => {
+    const node = root.current;
+    if (!node) return;
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void node.requestFullscreen?.();
+  };
+
+  let canvas;
+  if (error && !visible.nodes.length) canvas = <Notice tone="error">{error}</Notice>;
+  else if (!seeded && loading) canvas = <Loading label={loading} />;
+  else if (!visible.nodes.length)
+    canvas = <p className="ontology-dashboard-empty">{Object.keys(state.nodes).length ? 'Every individual is hidden or filtered out.' : 'Nothing to explore in this graph yet.'}</p>;
+  else if (state.layout === 'zones')
+    canvas = (
+      <OntologyFileNetworkFlow
+        key={`zones:${ids.length}:${links.length}`}
+        nodes={visible.nodes.map((node) => ({
+          id: node.id,
+          label: node.label,
+          type: bucketOf(node.classUri).type,
+          properties: { iri: node.id, detail: node.classLabel, class_uri: node.classUri, class_label: node.classLabel },
+        }))}
+        edges={visible.edges.map((edge) => ({ id: edge.id, source: edge.source, target: edge.target, type: edge.predicate, label: showLabels ? edge.label : '' }))}
+        zones={state.zones}
+        selectedNodeId={state.selected}
+        focusOnSelect={false}
+        onSelect={select}
+      />
+    );
+  else
+    canvas = (
+      <GraphFlowCanvas
+        nodes={canvasNodes}
+        edges={canvasEdges}
+        positions={positions}
+        selectedId={state.selected}
+        focusId={state.layout === 'radial' ? centre : null}
+        showEdgeLabels={showLabels}
+        fitKey={`${state.layout}:${fitKey}:${state.layout === 'radial' ? centre : ''}`}
+        onSelect={select}
+        onOpen={(id) => void expand(id)}
+        ariaLabel="Explore canvas"
+      />
+    );
+
+  return (
+    <div ref={root} className="graph-workspace-body" data-mode="explore">
+      {left ? (
+        <aside className="graph-workspace-panel graph-workspace-left" aria-label="Exploration filters">
+          <div className="graph-workspace-panel-head">
+            <strong>Filters</strong>
+            <button type="button" className="graph-icon-button" aria-label="Collapse the filters" onClick={() => setLeft(false)}>
+              <ChevronLeft size={14} aria-hidden />
+            </button>
+          </div>
+          <section className="graph-workspace-section">
+            <h4>Scope</h4>
+            <label className="graph-check">
+              <input type="radio" checked readOnly /> Current graph
+            </label>
+            <label className="graph-check is-disabled" title="Connected knowledge and Workspace scopes come with #2029">
+              <input type="radio" disabled /> Connected knowledge
+            </label>
+            <label className="graph-check is-disabled" title="Connected knowledge and Workspace scopes come with #2029">
+              <input type="radio" disabled /> Workspace
+            </label>
+          </section>
+          <section className="graph-workspace-section">
+            <h4>BFO categories</h4>
+            {facets.buckets.length ? (
+              facets.buckets.map(({ bucket, count }) => (
+                <label key={bucket.type} className="graph-check">
+                  <input
+                    type="checkbox"
+                    checked={!state.hiddenBuckets.includes(bucket.type)}
+                    onChange={() => setState((current) => ({ ...current, hiddenBuckets: toggleIn(current.hiddenBuckets, bucket.type) }))}
+                  />
+                  <span className="graph-check-swatch" style={{ background: bucket.color }} />
+                  <span className="graph-check-label">{bucket.label === bucket.type ? bucket.type : `${bucket.label} · ${bucket.type}`}</span>
+                  <span className="graph-check-count">{count}</span>
+                </label>
+              ))
+            ) : (
+              <p className="graph-browser-muted">None drawn yet.</p>
+            )}
+          </section>
+          <section className="graph-workspace-section">
+            <h4>Relation types</h4>
+            {facets.predicates.length ? (
+              facets.predicates.map((item) => (
+                <label key={item.predicate} className="graph-check" title={item.predicate}>
+                  <input
+                    type="checkbox"
+                    checked={!state.hiddenPredicates.includes(item.predicate)}
+                    onChange={() => setState((current) => ({ ...current, hiddenPredicates: toggleIn(current.hiddenPredicates, item.predicate) }))}
+                  />
+                  <span className="graph-check-label">{item.label}</span>
+                  <span className="graph-check-count">{item.count}</span>
+                </label>
+              ))
+            ) : (
+              <p className="graph-browser-muted">No relation drawn.</p>
+            )}
+          </section>
+          <section className="graph-workspace-section">
+            <h4>Display</h4>
+            <label className="graph-check">
+              <input type="checkbox" checked={state.showRelations} onChange={() => setState((current) => ({ ...current, showRelations: !current.showRelations }))} /> Relations
+            </label>
+            <label className="graph-check" title={visible.dense ? `Left out above ${EXPLORE_BUDGET.labelledEdges} relations` : undefined}>
+              <input type="checkbox" checked={state.showPredicates} onChange={() => setState((current) => ({ ...current, showPredicates: !current.showPredicates }))} /> Predicate labels
+            </label>
+            {state.layout === 'zones' ? (
+              <label className="graph-check">
+                <input type="checkbox" checked={state.zones} onChange={() => setState((current) => ({ ...current, zones: !current.zones }))} /> Zones
+              </label>
+            ) : null}
+          </section>
+          {state.pinned.length ? (
+            <section className="graph-workspace-section">
+              <h4>Pinned</h4>
+              {state.pinned.map((id) => (
+                <button key={id} type="button" className="graph-link-row" onClick={() => select(id)}>
+                  {state.nodes[id]?.label ?? id}
+                </button>
+              ))}
+            </section>
+          ) : null}
+          {state.hidden.length ? (
+            <section className="graph-workspace-section">
+              <h4>Hidden</h4>
+              <button type="button" className="graph-link-row" onClick={() => setState((current) => ({ ...current, hidden: [] }))}>
+                Show the {state.hidden.length} hidden
+              </button>
+            </section>
+          ) : null}
+        </aside>
+      ) : (
+        <button type="button" className="graph-workspace-rail" aria-label="Show the filters" onClick={() => setLeft(true)}>
+          <ChevronRight size={14} aria-hidden />
+        </button>
+      )}
+
+      <section className="graph-workspace-centre" aria-label="Explore">
+        <div className="graph-workspace-toolbar">
+          <IndividualSearch read={read} onPick={(item) => {
+            setState((current) => ({ ...addToExploration(current, [item], []), selected: item.uri, focus: item.uri }));
+            void expand(item.uri);
+          }} />
+          <Tabs
+            label="Layout"
+            variant="segmented"
+            items={EXPLORE_LAYOUTS.map((item) => ({ id: item.id, label: <span title={item.title}>{item.label}</span> }))}
+            value={state.layout}
+            onChange={(layout: ExploreLayout) => setState((current) => ({ ...current, layout }))}
+          />
+          <span className="graph-workspace-count" role="status">
+            {visible.nodes.length.toLocaleString()} {visible.nodes.length === 1 ? 'individual' : 'individuals'} · {visible.edges.length.toLocaleString()}{' '}
+            {visible.edges.length === 1 ? 'relation' : 'relations'}
+          </span>
+          <button type="button" className="graph-icon-button" title="Start again from the seed" aria-label="Reset the canvas" onClick={() => setState((current) => ({ ...current, seed: '' }))}>
+            <RotateCcw size={14} aria-hidden />
+          </button>
+          <button type="button" className="graph-icon-button" title="Full screen" aria-label="Full screen" onClick={fullscreen}>
+            <Maximize2 size={14} aria-hidden />
+          </button>
+        </div>
+        {state.notice || truncated || (error && visible.nodes.length) || loading ? (
+          <p className="graph-workspace-notice" role="status">
+            {loading ? `${loading} ` : ''}
+            {state.notice ? `${state.notice} ` : ''}
+            {truncated ? 'Some relations of the seed were left out (200 at most): expand an individual to page through its own. ' : ''}
+            {error && visible.nodes.length ? error : ''}
+          </p>
+        ) : null}
+        <div className="graph-workspace-canvas">{canvas}</div>
+        <ul className="graph-workspace-legend" aria-label="Legend">
+          {facets.buckets.map(({ bucket }) => (
+            <li key={bucket.type}>
+              <span style={{ background: bucket.color }} />
+              {bucket.label === bucket.type ? bucket.type : bucket.label}
+            </li>
+          ))}
+          <li className="graph-workspace-legend-note">Double click an individual to load its neighbours.</li>
+        </ul>
+      </section>
+
+      {selected && right ? (
+        <aside className="graph-workspace-panel graph-workspace-right" aria-label="Selected individual">
+          <div className="graph-workspace-panel-head">
+            <strong className="truncate" title={selected.label}>{selected.label}</strong>
+            <button type="button" className="graph-icon-button" aria-label="Collapse the inspector" onClick={() => setRight(false)}>
+              <ChevronRight size={14} aria-hidden />
+            </button>
+            <button type="button" className="graph-icon-button" aria-label="Clear the selection" onClick={() => select(null)}>
+              <X size={14} aria-hidden />
+            </button>
+          </div>
+          <p className="graph-workspace-meta">
+            <span className="graph-check-swatch" style={{ background: bucketOf(selected.classUri).color }} />
+            {selected.classLabel || 'No class'} · {bucketOf(selected.classUri).type}
+          </p>
+          <div className="graph-workspace-actions">
+            {selected.expanded ? (
+              <button type="button" className="ontology-quick-filter" onClick={() => setState((current) => collapseIndividual(current, selected.id))}>
+                Collapse
+              </button>
+            ) : null}
+            <button type="button" className="ontology-quick-filter" onClick={() => void expand(selected.id)}>
+              {selected.expanded ? 'Neighbours' : 'Expand'}
+            </button>
+            <button type="button" className="ontology-quick-filter" aria-pressed={state.pinned.includes(selected.id)} onClick={() => setState((current) => togglePinned(current, selected.id))}>
+              <Pin size={12} aria-hidden /> Pin
+            </button>
+            <button type="button" className="ontology-quick-filter" onClick={() => setState((current) => ({ ...current, focus: selected.id, layout: 'radial' }))}>
+              <Crosshair size={12} aria-hidden /> Centre
+            </button>
+            <button type="button" className="ontology-quick-filter" onClick={() => setState((current) => hideIndividual(current, selected.id))}>
+              <EyeOff size={12} aria-hidden /> Hide
+            </button>
+            {onOpenIndividual ? (
+              <button type="button" className="ontology-quick-filter" onClick={() => onOpenIndividual(selected.id)}>
+                Open page
+              </button>
+            ) : null}
+          </div>
+          {hood && hood.uri === selected.id ? (
+            <section className="graph-workspace-section" aria-label="Neighbours">
+              <h4>
+                Neighbours <small>{hood.total.toLocaleString()}</small>
+              </h4>
+              {hood.total > EXPLORE_BUDGET.autoNeighbors ? (
+                <p className="graph-browser-muted">
+                  {hood.total.toLocaleString()} neighbours: load them group by group, {EXPLORE_BUDGET.neighborPage} at a time.
+                </p>
+              ) : null}
+              {hood.groups.map((group) => {
+                const key = groupKey(group);
+                const done = hood.loaded[key] ?? 0;
+                return (
+                  <div key={key} className="graph-neighbour-group">
+                    <span title={group.predicate}>
+                      {group.direction === 'out' ? '→' : '←'} {group.label}
+                    </span>
+                    <span className="graph-check-count">
+                      {done ? `${Math.min(done, group.count).toLocaleString()} / ` : ''}
+                      {group.count.toLocaleString()}
+                    </span>
+                    {done < group.count ? (
+                      <button type="button" className="graph-link-row" disabled={hood.loading === key} onClick={() => void loadGroup(group)}>
+                        {hood.loading === key ? 'Loading…' : done ? 'Next' : 'Load'}
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })}
+              {hood.error ? <p className="text-xs text-destructive">{hood.error}</p> : null}
+            </section>
+          ) : null}
+          {workspaceId ? (
+            <div className="graph-workspace-inspector">
+              <InstanceInspector
+                key={selected.id}
+                instance={{ uri: selected.id, label: selected.label, class_uri: selected.classUri, class_label: selected.classLabel }}
+                graphUri={graphUri}
+                graphLabel={graphLabel}
+                workspaceId={workspaceId}
+                onClose={() => select(null)}
+                onSelectInstance={(instance) => {
+                  setState((current) => ({
+                    ...addToExploration(current, [{ uri: instance.uri, label: instance.label, class_uri: instance.class_uri, class_label: instance.class_label }], []),
+                    selected: instance.uri,
+                  }));
+                }}
+                onOpenPage={onOpenIndividual ? () => onOpenIndividual(selected.id) : undefined}
+              />
+            </div>
+          ) : null}
+        </aside>
+      ) : selected ? (
+        <button type="button" className="graph-workspace-rail" aria-label="Show the inspector" onClick={() => setRight(true)}>
+          <ChevronLeft size={14} aria-hidden />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** Find an individual of the graph by its label or IRI (the server's search, 10 at a time). */
+function IndividualSearch({
+  read,
+  onPick,
+}: {
+  read: <T>(kind: 'network' | 'neighbors' | 'instances', body: Record<string, unknown>, signal: AbortSignal) => Promise<T>;
+  onPick: (item: ReadIndividual) => void;
+}) {
+  const [text, setText] = useState('');
+  const [hits, setHits] = useState<ReadIndividual[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const needle = text.trim();
+    if (needle.length < 2) {
+      setHits(null);
+      return;
+    }
+    const controller = new AbortController();
+    const id = window.setTimeout(() => {
+      setBusy(true);
+      read<{ items: ReadIndividual[] }>('instances', { class_uris: [], search: needle, offset: 0, limit: 10 }, controller.signal)
+        .then((page) => setHits(page.items))
+        .catch(() => {
+          if (!controller.signal.aborted) setHits([]);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setBusy(false);
+        });
+    }, 300);
+    return () => {
+      controller.abort();
+      window.clearTimeout(id);
+    };
+  }, [text, read]);
+  return (
+    <div className="graph-workspace-search">
+      <Search size={13} className="graph-workspace-search-icon" aria-hidden />
+      <input value={text} onChange={(event) => setText(event.target.value)} placeholder="Find an individual" aria-label="Find an individual" />
+      {hits ? (
+        <ul className="graph-workspace-hits" role="listbox" aria-label="Individuals found">
+          {busy && !hits.length ? <li className="graph-browser-muted">Searching…</li> : null}
+          {!busy && !hits.length ? <li className="graph-browser-muted">No individual matches.</li> : null}
+          {hits.map((item) => (
+            <li key={item.uri}>
+              <button
+                type="button"
+                role="option"
+                aria-selected={false}
+                onClick={() => {
+                  onPick(item);
+                  setText('');
+                  setHits(null);
+                }}
+              >
+                <strong>{item.label || item.uri}</strong>
+                <span>{item.class_label}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}

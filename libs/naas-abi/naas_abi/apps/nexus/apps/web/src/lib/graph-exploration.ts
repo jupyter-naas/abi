@@ -1,0 +1,648 @@
+import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_DEFS, type BfoBucketDef } from './bfo-buckets';
+import type { ExplorerClass } from './graph-explorer';
+
+/**
+ * The Network tab as an exploration workspace (#2023): four modes over one shared
+ * exploration state, the subgraph a person built (individuals, relations, what was expanded,
+ * pinned, hidden), and the pure computations the canvases draw: layouts, the Overview's
+ * knowledge universe and composition, the clusters. Nothing here loads a whole graph: every
+ * set is bounded by the budgets below.
+ */
+
+export type ExplorationMode = 'explore' | 'clusters' | 'paths' | 'timeline';
+export const EXPLORATION_MODES: Array<{ id: ExplorationMode; label: string }> = [
+  { id: 'explore', label: 'Explore' },
+  { id: 'clusters', label: 'Clusters' },
+  { id: 'paths', label: 'Paths' },
+  { id: 'timeline', label: 'Timeline' },
+];
+export type ExploreLayout = 'zones' | 'force' | 'radial';
+export const EXPLORE_LAYOUTS: Array<{ id: ExploreLayout; label: string; title: string }> = [
+  { id: 'zones', label: 'BFO zones', title: 'Each individual in the zone of its BFO category' },
+  { id: 'force', label: 'Force', title: 'Positions follow the links: linked individuals pull together' },
+  { id: 'radial', label: 'Radial', title: 'Rings of hops around the focused individual' },
+];
+
+/** Budgets (#2025): what one step loads, what the canvas holds. */
+export const EXPLORE_BUDGET = {
+  seed: 50,
+  autoNeighbors: 50,
+  neighborPage: 100,
+  subgraph: 500,
+  /** Above this many relations drawn, their labels are left out. */
+  labelledEdges: 150,
+} as const;
+
+export interface ExploreNode {
+  id: string;
+  label: string;
+  classUri: string;
+  classLabel: string;
+  graphUri: string;
+  /** Its neighbours were asked for (at least one page). */
+  expanded?: boolean;
+}
+export interface ExploreEdge {
+  id: string;
+  source: string;
+  target: string;
+  predicate: string;
+  label: string;
+  graphUri: string;
+}
+
+export interface ExplorationState {
+  graphUri: string;
+  mode: ExplorationMode;
+  layout: ExploreLayout;
+  nodes: Record<string, ExploreNode>;
+  edges: Record<string, ExploreEdge>;
+  selected: string | null;
+  focus: string | null;
+  pinned: string[];
+  hidden: string[];
+  /** BFO category types left out of the drawing (a business filter). */
+  hiddenBuckets: string[];
+  /** Predicates left out of the drawing (a business filter). */
+  hiddenPredicates: string[];
+  /** Visual settings. */
+  showRelations: boolean;
+  showPredicates: boolean;
+  zones: boolean;
+  /** The seed the canvas was started from: kept so Reset starts again from it. */
+  seed: string;
+  /** What the last step could not load (budget reached, page cut). */
+  notice: string | null;
+}
+
+export function emptyExploration(graphUri: string): ExplorationState {
+  return {
+    graphUri,
+    mode: 'explore',
+    layout: 'force',
+    nodes: {},
+    edges: {},
+    selected: null,
+    focus: null,
+    pinned: [],
+    hidden: [],
+    hiddenBuckets: [],
+    hiddenPredicates: [],
+    showRelations: true,
+    showPredicates: false,
+    zones: true,
+    seed: '',
+    notice: null,
+  };
+}
+
+export interface ReadIndividual {
+  uri: string;
+  label?: string;
+  class_uri?: string;
+  class_label?: string;
+  graph_uri?: string;
+}
+export interface ReadRelation {
+  source: string;
+  target: string;
+  predicate: string;
+  label?: string;
+  graph_uri?: string;
+}
+
+const localName = (uri: string) => uri.split(/[#/:]/).filter(Boolean).pop() || uri;
+const edgeId = (r: ReadRelation) => `${r.source}|${r.predicate}|${r.target}`;
+
+function toNode(item: ReadIndividual, graphUri: string): ExploreNode {
+  return {
+    id: item.uri,
+    label: item.label || localName(item.uri),
+    classUri: item.class_uri || '',
+    classLabel: item.class_label || (item.class_uri ? localName(item.class_uri) : ''),
+    graphUri: item.graph_uri || graphUri,
+  };
+}
+
+/**
+ * The state with `items` and `relations` added, within the subgraph budget: individuals past
+ * it are left out (and said so), with the relations that would reach them. An individual
+ * already drawn keeps what it had (its label, its expansion).
+ */
+export function addToExploration(
+  state: ExplorationState,
+  items: ReadIndividual[],
+  relations: ReadRelation[],
+  options: { expanded?: string; budget?: number } = {},
+): ExplorationState {
+  const budget = options.budget ?? EXPLORE_BUDGET.subgraph;
+  const nodes = { ...state.nodes };
+  let left = 0;
+  for (const item of items) {
+    if (nodes[item.uri]) continue;
+    if (Object.keys(nodes).length >= budget) {
+      left += 1;
+      continue;
+    }
+    nodes[item.uri] = toNode(item, state.graphUri);
+  }
+  if (options.expanded && nodes[options.expanded]) nodes[options.expanded] = { ...nodes[options.expanded], expanded: true };
+  const edges = { ...state.edges };
+  for (const relation of relations) {
+    if (!nodes[relation.source] || !nodes[relation.target] || relation.source === relation.target) continue;
+    const id = edgeId(relation);
+    if (!edges[id])
+      edges[id] = {
+        id,
+        source: relation.source,
+        target: relation.target,
+        predicate: relation.predicate,
+        label: relation.label || localName(relation.predicate),
+        graphUri: relation.graph_uri || state.graphUri,
+      };
+  }
+  const hidden = state.hidden.filter((id) => !items.some((item) => item.uri === id));
+  return {
+    ...state,
+    nodes,
+    edges,
+    hidden,
+    notice: left ? `${left.toLocaleString()} more individuals were left out: the canvas holds ${budget.toLocaleString()}. Hide or reset to explore further.` : null,
+  };
+}
+
+/** The canvas started again from a read (a page of the graph, a class, an individual). */
+export function seedExploration(
+  state: ExplorationState,
+  seed: string,
+  items: ReadIndividual[],
+  relations: ReadRelation[],
+  neighbors: ReadIndividual[] = [],
+): ExplorationState {
+  const fresh: ExplorationState = {
+    ...state,
+    nodes: {},
+    edges: {},
+    selected: null,
+    focus: null,
+    pinned: [],
+    hidden: [],
+    seed,
+    notice: null,
+  };
+  return addToExploration(fresh, [...items, ...neighbors], relations);
+}
+
+/** Leave an individual out of the drawing, with its relations (it stays in the state). */
+export function hideIndividual(state: ExplorationState, id: string): ExplorationState {
+  if (state.hidden.includes(id)) return state;
+  return {
+    ...state,
+    hidden: [...state.hidden, id],
+    pinned: state.pinned.filter((item) => item !== id),
+    selected: state.selected === id ? null : state.selected,
+    focus: state.focus === id ? null : state.focus,
+  };
+}
+
+/** Collapse an individual: the neighbours only it brought in (not pinned, not expanded) go. */
+export function collapseIndividual(state: ExplorationState, id: string): ExplorationState {
+  const node = state.nodes[id];
+  if (!node) return state;
+  const linked = (other: string) =>
+    Object.values(state.edges).filter((edge) => edge.source === other || edge.target === other).map((edge) => (edge.source === other ? edge.target : edge.source));
+  const drop = new Set(
+    linked(id).filter((other) => {
+      const n = state.nodes[other];
+      if (!n || n.expanded || state.pinned.includes(other) || other === state.focus) return false;
+      return linked(other).every((peer) => peer === id);
+    }),
+  );
+  const nodes = Object.fromEntries(Object.entries(state.nodes).filter(([key]) => !drop.has(key)));
+  nodes[id] = { ...node, expanded: false };
+  const edges = Object.fromEntries(Object.entries(state.edges).filter(([, edge]) => !drop.has(edge.source) && !drop.has(edge.target)));
+  return { ...state, nodes, edges, selected: state.selected && drop.has(state.selected) ? id : state.selected };
+}
+
+export function togglePinned(state: ExplorationState, id: string): ExplorationState {
+  return { ...state, pinned: state.pinned.includes(id) ? state.pinned.filter((item) => item !== id) : [...state.pinned, id] };
+}
+
+export function toggleIn(values: string[], value: string): string[] {
+  return values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
+}
+
+/**
+ * What the canvas draws: the individuals not hidden whose BFO category is shown, and the
+ * relations between them whose predicate is shown (none when relations are off).
+ */
+export function visibleExploration(
+  state: ExplorationState,
+  bucketOf: (classUri: string) => BfoBucketDef,
+): { nodes: ExploreNode[]; edges: ExploreEdge[]; dense: boolean } {
+  const hidden = new Set(state.hidden);
+  const buckets = new Set(state.hiddenBuckets);
+  const nodes = Object.values(state.nodes).filter((node) => !hidden.has(node.id) && !buckets.has(bucketOf(node.classUri).type));
+  const shown = new Set(nodes.map((node) => node.id));
+  const predicates = new Set(state.hiddenPredicates);
+  const edges = state.showRelations
+    ? Object.values(state.edges).filter((edge) => shown.has(edge.source) && shown.has(edge.target) && !predicates.has(edge.predicate))
+    : [];
+  return { nodes, edges, dense: edges.length > EXPLORE_BUDGET.labelledEdges };
+}
+
+/** The BFO categories and the predicates of the subgraph, with how many of each it holds. */
+export function explorationFacets(state: ExplorationState, bucketOf: (classUri: string) => BfoBucketDef) {
+  const buckets = new Map<string, { bucket: BfoBucketDef; count: number }>();
+  for (const node of Object.values(state.nodes)) {
+    const bucket = bucketOf(node.classUri);
+    const entry = buckets.get(bucket.type) ?? { bucket, count: 0 };
+    entry.count += 1;
+    buckets.set(bucket.type, entry);
+  }
+  const predicates = new Map<string, { predicate: string; label: string; count: number }>();
+  for (const edge of Object.values(state.edges)) {
+    const entry = predicates.get(edge.predicate) ?? { predicate: edge.predicate, label: edge.label, count: 0 };
+    entry.count += 1;
+    predicates.set(edge.predicate, entry);
+  }
+  return {
+    buckets: [...buckets.values()].sort((a, b) => b.count - a.count),
+    predicates: [...predicates.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
+  };
+}
+
+// ── Layouts ──────────────────────────────────────────────────────────────────────────
+
+export type Point = { x: number; y: number };
+export type Point3 = { x: number; y: number; z: number };
+
+/** A stable number in [0, 1) for an id: the same graph starts from the same positions. */
+export function unitHash(id: string, salt = 0): number {
+  let h = 2166136261 ^ salt;
+  for (let i = 0; i < id.length; i += 1) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 100000) / 100000;
+}
+
+/**
+ * Force-directed positions (Fruchterman-Reingold): linked individuals pull together, all
+ * push apart. Deterministic for the same input; `fixed` positions are kept as they are.
+ */
+export function forceLayout(
+  ids: string[],
+  links: Array<{ source: string; target: string; weight?: number }>,
+  options: { iterations?: number; spacing?: number; fixed?: Record<string, Point> } = {},
+): Record<string, Point> {
+  const n = ids.length;
+  if (!n) return {};
+  const spacing = options.spacing ?? 140;
+  const area = spacing * spacing * n;
+  const k = Math.sqrt(area / n);
+  const side = Math.sqrt(area);
+  const pos = ids.map((id) => options.fixed?.[id] ?? { x: (unitHash(id, 1) - 0.5) * side, y: (unitHash(id, 2) - 0.5) * side });
+  const index = new Map(ids.map((id, i) => [id, i]));
+  const edges = links
+    .map((link) => [index.get(link.source), index.get(link.target), link.weight ?? 1] as const)
+    .filter((edge): edge is readonly [number, number, number] => edge[0] !== undefined && edge[1] !== undefined && edge[0] !== edge[1]);
+  const iterations = options.iterations ?? (n > 300 ? 60 : 160);
+  let temperature = side / 8;
+  const disp = ids.map(() => ({ x: 0, y: 0 }));
+  for (let step = 0; step < iterations; step += 1) {
+    for (const d of disp) d.x = d.y = 0;
+    for (let i = 0; i < n; i += 1)
+      for (let j = i + 1; j < n; j += 1) {
+        let dx = pos[i].x - pos[j].x;
+        let dy = pos[i].y - pos[j].y;
+        let dist = Math.hypot(dx, dy);
+        if (dist < 0.01) {
+          dx = unitHash(ids[i], step) - 0.5;
+          dy = unitHash(ids[j], step) - 0.5;
+          dist = 0.01;
+        }
+        const force = (k * k) / dist;
+        disp[i].x += (dx / dist) * force;
+        disp[i].y += (dy / dist) * force;
+        disp[j].x -= (dx / dist) * force;
+        disp[j].y -= (dy / dist) * force;
+      }
+    for (const [a, b, weight] of edges) {
+      const dx = pos[a].x - pos[b].x;
+      const dy = pos[a].y - pos[b].y;
+      const dist = Math.max(Math.hypot(dx, dy), 0.01);
+      const force = ((dist * dist) / k) * Math.min(1 + Math.log1p(weight) / 4, 2);
+      disp[a].x -= (dx / dist) * force;
+      disp[a].y -= (dy / dist) * force;
+      disp[b].x += (dx / dist) * force;
+      disp[b].y += (dy / dist) * force;
+    }
+    for (let i = 0; i < n; i += 1) {
+      if (options.fixed?.[ids[i]]) continue;
+      // A weak pull to the centre keeps the parts that link to nothing on the canvas.
+      disp[i].x -= pos[i].x * 0.02 * k / spacing;
+      disp[i].y -= pos[i].y * 0.02 * k / spacing;
+      const length = Math.max(Math.hypot(disp[i].x, disp[i].y), 0.01);
+      pos[i].x += (disp[i].x / length) * Math.min(length, temperature);
+      pos[i].y += (disp[i].y / length) * Math.min(length, temperature);
+    }
+    temperature = Math.max(temperature * 0.95, 1);
+  }
+  return Object.fromEntries(ids.map((id, i) => [id, { x: Math.round(pos[i].x), y: Math.round(pos[i].y) }]));
+}
+
+/**
+ * Rings of hops around `center`: the centre, then its neighbours, then theirs; the
+ * individuals it does not reach go on an outer ring. Each ring is spread evenly, its
+ * members ordered by the ring before so linked ones sit side by side.
+ */
+export function radialLayout(
+  ids: string[],
+  links: Array<{ source: string; target: string }>,
+  center: string | null,
+  ringGap = 220,
+): Record<string, Point> {
+  if (!ids.length) return {};
+  const root = center && ids.includes(center) ? center : ids[0];
+  const adjacent = new Map<string, string[]>(ids.map((id) => [id, []]));
+  for (const link of links) {
+    if (!adjacent.has(link.source) || !adjacent.has(link.target)) continue;
+    adjacent.get(link.source)!.push(link.target);
+    adjacent.get(link.target)!.push(link.source);
+  }
+  const depth = new Map<string, number>([[root, 0]]);
+  const rings: string[][] = [[root]];
+  for (let r = 0; rings[r]?.length; r += 1) {
+    const next: string[] = [];
+    for (const id of rings[r])
+      for (const other of [...adjacent.get(id)!].sort())
+        if (!depth.has(other)) {
+          depth.set(other, r + 1);
+          next.push(other);
+        }
+    if (next.length) rings.push(next);
+  }
+  const unreached = ids.filter((id) => !depth.has(id)).sort();
+  if (unreached.length) rings.push(unreached);
+  const out: Record<string, Point> = { [root]: { x: 0, y: 0 } };
+  rings.forEach((ring, r) => {
+    if (r === 0) return;
+    // Wide rings get more room so their cards do not overlap.
+    const radius = Math.max(r * ringGap, (ring.length * 190) / (2 * Math.PI));
+    ring.forEach((id, i) => {
+      const angle = (2 * Math.PI * i) / ring.length - Math.PI / 2;
+      out[id] = { x: Math.round(Math.cos(angle) * radius), y: Math.round(Math.sin(angle) * radius) };
+    });
+  });
+  return out;
+}
+
+// ── Overview: composition and universe ──────────────────────────────────────────────
+
+export interface ClassLink {
+  source: string;
+  target: string;
+  count: number;
+}
+export interface RelationType {
+  uri: string;
+  label: string;
+  count: number;
+}
+
+/** Individuals per BFO category, from the classes' counts (an individual of several classes counts in each). */
+export function bucketDistribution(classes: ExplorerClass[], bucketOf: (classUri: string) => BfoBucketDef) {
+  const found = new Map<string, { bucket: BfoBucketDef; count: number; classes: number }>();
+  for (const item of classes) {
+    if (!item.count) continue;
+    const bucket = bucketOf(item.uri);
+    const entry = found.get(bucket.type) ?? { bucket, count: 0, classes: 0 };
+    entry.count += item.count;
+    entry.classes += 1;
+    found.set(bucket.type, entry);
+  }
+  const order = BFO_BUCKET_DEFS.map((def) => def.type);
+  return [...found.values()].sort((a, b) => b.count - a.count || order.indexOf(a.bucket.type) - order.indexOf(b.bucket.type));
+}
+
+export interface UniverseNode {
+  id: string;
+  label: string;
+  count: number;
+  bucket: BfoBucketDef;
+  /** Its radius in scene units: the cube root of its individuals, so volume follows the count. */
+  radius: number;
+}
+export interface UniverseLink {
+  source: string;
+  target: string;
+  count: number;
+  /** In scene units, from the log of the relations it aggregates. */
+  width: number;
+}
+
+/**
+ * The knowledge universe of a graph: one super-node per class (its individuals), the
+ * heaviest `budget` of them, and the aggregated relations between those classes (the
+ * read model's class links; a class's links to itself are left out of the drawing).
+ */
+export function universeModel(
+  classes: ExplorerClass[],
+  links: ClassLink[] | null | undefined,
+  bucketOf: (classUri: string) => BfoBucketDef,
+  labels: Map<string, string>,
+  budget = 300,
+): { nodes: UniverseNode[]; links: UniverseLink[]; leftOut: number } {
+  const counted = classes.filter((item) => item.count > 0).sort((a, b) => b.count - a.count || a.uri.localeCompare(b.uri));
+  const kept = counted.slice(0, budget);
+  const ids = new Set(kept.map((item) => item.uri));
+  const pairs = new Map<string, UniverseLink>();
+  for (const link of links ?? []) {
+    if (!ids.has(link.source) || !ids.has(link.target) || link.source === link.target) continue;
+    const [a, b] = link.source < link.target ? [link.source, link.target] : [link.target, link.source];
+    const key = `${a}|${b}`;
+    const entry = pairs.get(key) ?? { source: a, target: b, count: 0, width: 0 };
+    entry.count += link.count;
+    pairs.set(key, entry);
+  }
+  return {
+    nodes: kept.map((item) => ({
+      id: item.uri,
+      label: labels.get(item.uri) || item.label || localName(item.uri),
+      count: item.count,
+      bucket: bucketOf(item.uri),
+      radius: Math.round((2 + Math.cbrt(item.count) * 1.6) * 10) / 10,
+    })),
+    links: [...pairs.values()].map((link) => ({ ...link, width: Math.round((0.15 + Math.log10(1 + link.count) * 0.35) * 100) / 100 })),
+    leftOut: counted.length - kept.length,
+  };
+}
+
+/** 3D force positions for the universe: the 2D algorithm with a third axis. */
+export function forceLayout3d(nodes: UniverseNode[], links: UniverseLink[], iterations = 140): Record<string, Point3> {
+  const n = nodes.length;
+  if (!n) return {};
+  const k = 30;
+  const side = k * Math.cbrt(n) * 2;
+  const pos = nodes.map((node) => ({ x: (unitHash(node.id, 1) - 0.5) * side, y: (unitHash(node.id, 2) - 0.5) * side, z: (unitHash(node.id, 3) - 0.5) * side }));
+  const index = new Map(nodes.map((node, i) => [node.id, i]));
+  let temperature = side / 6;
+  for (let step = 0; step < iterations; step += 1) {
+    const disp = nodes.map(() => ({ x: 0, y: 0, z: 0 }));
+    for (let i = 0; i < n; i += 1)
+      for (let j = i + 1; j < n; j += 1) {
+        const dx = pos[i].x - pos[j].x;
+        const dy = pos[i].y - pos[j].y;
+        const dz = pos[i].z - pos[j].z;
+        const dist = Math.max(Math.hypot(dx, dy, dz), 0.1);
+        const force = ((k + nodes[i].radius + nodes[j].radius) ** 2) / dist / 2;
+        disp[i].x += (dx / dist) * force;
+        disp[i].y += (dy / dist) * force;
+        disp[i].z += (dz / dist) * force;
+        disp[j].x -= (dx / dist) * force;
+        disp[j].y -= (dy / dist) * force;
+        disp[j].z -= (dz / dist) * force;
+      }
+    for (const link of links) {
+      const a = index.get(link.source);
+      const b = index.get(link.target);
+      if (a === undefined || b === undefined) continue;
+      const dx = pos[a].x - pos[b].x;
+      const dy = pos[a].y - pos[b].y;
+      const dz = pos[a].z - pos[b].z;
+      const dist = Math.max(Math.hypot(dx, dy, dz), 0.1);
+      const force = ((dist * dist) / k) * (1 + link.width);
+      disp[a].x -= (dx / dist) * force;
+      disp[a].y -= (dy / dist) * force;
+      disp[a].z -= (dz / dist) * force;
+      disp[b].x += (dx / dist) * force;
+      disp[b].y += (dy / dist) * force;
+      disp[b].z += (dz / dist) * force;
+    }
+    for (let i = 0; i < n; i += 1) {
+      disp[i].x -= pos[i].x * 0.05;
+      disp[i].y -= pos[i].y * 0.05;
+      disp[i].z -= pos[i].z * 0.05;
+      const length = Math.max(Math.hypot(disp[i].x, disp[i].y, disp[i].z), 0.01);
+      const move = Math.min(length, temperature);
+      pos[i].x += (disp[i].x / length) * move;
+      pos[i].y += (disp[i].y / length) * move;
+      pos[i].z += (disp[i].z / length) * move;
+    }
+    temperature = Math.max(temperature * 0.95, 0.5);
+  }
+  return Object.fromEntries(nodes.map((node, i) => [node.id, pos[i]]));
+}
+
+// ── Clusters ─────────────────────────────────────────────────────────────────────────
+
+export type ClusterGrouping = 'bucket' | 'class';
+export interface Cluster {
+  id: string;
+  label: string;
+  count: number;
+  color: string;
+  border: string;
+  /** The classes it gathers, heaviest first. */
+  classes: Array<{ uri: string; label: string; count: number }>;
+  /** Relations between two of its classes (or a class and itself). */
+  internal: number;
+  /** Relations to the other clusters. */
+  external: number;
+}
+export interface ClusterLink {
+  source: string;
+  target: string;
+  count: number;
+}
+
+/**
+ * Deterministic clusters of a graph (#2026): its classes grouped by BFO category, or one
+ * cluster per class (within one category when `within` names it), with the read model's
+ * class links summed between clusters. Every cluster is a real group of individuals.
+ */
+export function clusterGraph(
+  classes: ExplorerClass[],
+  links: ClassLink[] | null | undefined,
+  bucketOf: (classUri: string) => BfoBucketDef,
+  labels: Map<string, string>,
+  grouping: ClusterGrouping,
+  within: string | null = null,
+): { clusters: Cluster[]; links: ClusterLink[] } {
+  const clusterOf = new Map<string, string>();
+  const clusters = new Map<string, Cluster>();
+  for (const item of classes) {
+    if (!item.count) continue;
+    const bucket = bucketOf(item.uri);
+    if (within && bucket.type !== within) continue;
+    const id = grouping === 'bucket' ? bucket.type : item.uri;
+    const label = labels.get(item.uri) || item.label || localName(item.uri);
+    clusterOf.set(item.uri, id);
+    const entry =
+      clusters.get(id) ??
+      {
+        id,
+        label: grouping === 'bucket' ? (bucket.label === bucket.type ? bucket.type : `${bucket.label} · ${bucket.type}`) : label,
+        count: 0,
+        color: bucket.color,
+        border: bucket.border,
+        classes: [],
+        internal: 0,
+        external: 0,
+      };
+    entry.count += item.count;
+    entry.classes.push({ uri: item.uri, label, count: item.count });
+    clusters.set(id, entry);
+  }
+  const pairs = new Map<string, ClusterLink>();
+  for (const link of links ?? []) {
+    const a = clusterOf.get(link.source);
+    const b = clusterOf.get(link.target);
+    if (!a || !b) continue;
+    if (a === b) {
+      clusters.get(a)!.internal += link.count;
+      continue;
+    }
+    clusters.get(a)!.external += link.count;
+    clusters.get(b)!.external += link.count;
+    const [x, y] = a < b ? [a, b] : [b, a];
+    const key = `${x}|${y}`;
+    const entry = pairs.get(key) ?? { source: x, target: y, count: 0 };
+    entry.count += link.count;
+    pairs.set(key, entry);
+  }
+  for (const cluster of clusters.values()) cluster.classes.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  return {
+    clusters: [...clusters.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
+    links: [...pairs.values()].sort((a, b) => b.count - a.count),
+  };
+}
+
+export const bucketByType = (type: string): BfoBucketDef => BFO_BUCKET_BY_TYPE[type] ?? BFO_BUCKET_BY_TYPE.Unknown;
+
+// ── Shared state across modes and pages ──────────────────────────────────────────────
+
+const STORAGE = 'nexus.graph.exploration.v1';
+
+/** The exploration of a graph, as the person left it (this browser tab only). */
+export function loadExploration(key: string, graphUri: string): ExplorationState {
+  if (typeof window === 'undefined') return emptyExploration(graphUri);
+  try {
+    const raw = window.sessionStorage.getItem(`${STORAGE}:${key}`);
+    if (!raw) return emptyExploration(graphUri);
+    const saved = JSON.parse(raw) as Partial<ExplorationState>;
+    return saved.graphUri === graphUri ? { ...emptyExploration(graphUri), ...saved, notice: null } : emptyExploration(graphUri);
+  } catch {
+    return emptyExploration(graphUri);
+  }
+}
+
+export function saveExploration(key: string, state: ExplorationState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(`${STORAGE}:${key}`, JSON.stringify(state));
+  } catch {
+    // A full session storage only loses the way back, never the canvas.
+  }
+}

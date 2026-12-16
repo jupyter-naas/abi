@@ -39,6 +39,11 @@ const INSTANCES = {
 };
 
 vi.mock('@/hooks/use-graph-request', () => ({
+  // Explore reads its seed and its neighbours step by step, outside the hook.
+  readGraph: async (endpoint: string, payload: string) => {
+    reads.push({ endpoint, body: JSON.parse(payload) });
+    return endpoint.endsWith('network') ? { items: INSTANCES.items, neighbors: [], relations: [], has_more: false } : { items: [], has_more: false };
+  },
   useGraphRequest: (endpoint: string, body: Record<string, unknown>, enabled = true) => {
     if (enabled) reads.push({ endpoint, body });
     const data = enabled && endpoint.endsWith('overview') ? OVERVIEW : enabled && endpoint.endsWith('catalog') ? { graphs: OVERVIEW.graphs, selected_graphs: [], classes: [] } : enabled && endpoint.endsWith('instances') ? INSTANCES : null;
@@ -46,6 +51,8 @@ vi.mock('@/hooks/use-graph-request', () => ({
   },
 }));
 vi.mock('@/components/graph/instance-inspector', () => ({ InstanceInspector: () => null }));
+// jsdom draws no canvas (React Flow needs ResizeObserver): the workspace's data is what is checked.
+vi.mock('@/components/graph/explorer/graph-flow-canvas', () => ({ GraphFlowCanvas: () => null }));
 const snapshotReads = vi.hoisted(() => ({ count: 0 }));
 vi.mock('./knowledge-graph-snapshots-api', () => ({
   loadSnapshots: async () => {
@@ -147,6 +154,9 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     nav.query = `graph=${encodeURIComponent(SALES)}&view=network`;
     mounted = await mount(PlatformKnowledgeGraph, {});
     expect(mounted.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Network');
+    // Network is an exploration workspace: four modes, Explore seeded from a page of the graph.
+    expect([...mounted.host.querySelectorAll('[aria-label="Network modes"] [role="tab"]')].map((tab) => tab.textContent)).toEqual(['Explore', 'Clusters', 'Paths', 'Timeline']);
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(reads.some((r) => r.endpoint === 'admin/explorer/network' && (r.body.graph_uris as string[])[0] === SALES)).toBe(true);
     expect(mounted.host.querySelector('[data-instances-table]')).toBeNull();
     await mounted.unmount();
