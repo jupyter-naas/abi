@@ -82,6 +82,7 @@ from naas_abi_core.services.work.WorkPorts import (
     Board,
     File,
     FileContent,
+    Landing,
     Link,
     NewProject,
     NewSchedule,
@@ -89,14 +90,19 @@ from naas_abi_core.services.work.WorkPorts import (
     Note,
     Project,
     ProjectChanges,
+    ReviewRound,
     Run,
     Schedule,
     ScheduleChanges,
     ScheduleFile,
     ScheduleFileContent,
+    SendBack,
+    SentBack,
     Task,
     TaskChanges,
     TaskDetail,
+    TaskDiff,
+    TaskLanding,
     Work,
     WorkConflict,
     Workflow,
@@ -447,6 +453,26 @@ class WorkSecondaryAdapterNATSClient(Work, WorkSchedules):
         )
         return from_pb(response.note)
 
+    def get_changes(self, task_id: int, since: int | None = None) -> TaskDiff:
+        request = pb.GetChangesRequest(task_id=task_id, since=since)
+        response = self._call("get_changes", request, pb.GetChangesResponse)
+        return from_pb(response.changes)
+
+    def list_rounds(self, task_id: int) -> list[ReviewRound]:
+        response = self._call(
+            "list_rounds",
+            pb.ListRoundsRequest(task_id=task_id),
+            pb.ListRoundsResponse,
+        )
+        return [from_pb(r) for r in response.rounds]
+
+    def send_back(self, task_id: int, review: SendBack) -> SentBack:
+        request = pb.SendBackRequest(task_id=task_id, review=to_pb(review, pb.SendBack))
+        response = self._call("send_back", request, pb.SendBackResponse)
+        return SentBack(
+            from_pb(response.note), from_pb(response.task), response.repeated
+        )
+
     def add_file(self, task_id: int, name: str, content_type: str, data: bytes) -> File:
         _check_size(name, content_type, data)
         metadata = pb.AddFile(
@@ -543,6 +569,30 @@ class WorkSecondaryAdapterNATSClient(Work, WorkSchedules):
     def stop_run(self, task_id: int, run_id: str) -> Run:
         request = pb.StopRunRequest(task_id=task_id, run_id=run_id)
         return from_pb(self._call("stop_run", request, pb.StopRunResponse).run)
+
+    # Landing
+
+    def get_landing(self, task_id: int) -> TaskLanding:
+        request = pb.GetLandingRequest(task_id=task_id)
+        return from_pb(
+            self._call("get_landing", request, pb.GetLandingResponse).landing
+        )
+
+    def land_task(self, task_id: int, reopen: bool = False) -> Landing:
+        request = pb.LandTaskRequest(task_id=task_id, reopen=reopen)
+        return from_pb(self._call("land_task", request, pb.LandTaskResponse).landing)
+
+    def discard_landing(self, task_id: int) -> Landing:
+        request = pb.DiscardLandingRequest(task_id=task_id)
+        return from_pb(
+            self._call("discard_landing", request, pb.DiscardLandingResponse).landing
+        )
+
+    def open_pull_request(self, task_id: int) -> TaskLanding:
+        request = pb.OpenPullRequestRequest(task_id=task_id)
+        return from_pb(
+            self._call("open_pull_request", request, pb.OpenPullRequestResponse).landing
+        )
 
     def run_events(
         self, task_id: int, run_id: str, after_seq: int = 0

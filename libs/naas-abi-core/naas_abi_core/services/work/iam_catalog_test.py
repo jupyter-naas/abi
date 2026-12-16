@@ -75,8 +75,8 @@ def test_each_action_names_its_subjects_under_the_prefix():
 
 
 def test_a_file_s_bytes_travel_on_the_transfer_stream():
-    """`AddFile` uploads (its `write` included) and removes a file; `GetTask` reads a file and a run's events, and never
-    uploads."""
+    """`AddFile` uploads (its `write` included) and removes a file; `GetTask` reads a file, a run's events, the task's
+    landing, its changes and its review rounds, and never uploads."""
     actions = {a.name: set(a.subjects) for a in CATALOG.actions}
     stream = {
         f"{TRANSFER_PREFIX}.open",
@@ -90,7 +90,25 @@ def test_a_file_s_bytes_travel_on_the_transfer_stream():
         f"{EVENTS_PREFIX}.open",
         *(f"{EVENTS_PREFIX}.*.{step}" for step in ("start", "read", "close")),
     }
-    assert actions["GetTask"] == stream | events | {f"{SUBJECT_PREFIX}.get_task"}
+    assert actions["GetTask"] == stream | events | {
+        f"{SUBJECT_PREFIX}.{operation}"
+        for operation in ("get_task", "get_landing", "get_changes", "list_rounds")
+    }
+    assert set(actions["MoveTask"]) == {
+        f"{SUBJECT_PREFIX}.move_task",
+        f"{SUBJECT_PREFIX}.send_back",
+    }
+
+
+def test_land_task_names_every_landing_write_and_nothing_else():
+    """Land, retry, reopen and retry, discard and open the pull request again are `LandTask`'s, an admin action on the
+    task."""
+    [land] = [a for a in CATALOG.actions if a.name == "LandTask"]
+    assert land.level == "admin"
+    assert set(land.subjects) == {
+        f"{SUBJECT_PREFIX}.{op}"
+        for op in ("land_task", "discard_landing", "open_pull_request")
+    }
 
 
 def test_a_run_s_events_travel_on_their_own_stream_that_only_get_task_names():

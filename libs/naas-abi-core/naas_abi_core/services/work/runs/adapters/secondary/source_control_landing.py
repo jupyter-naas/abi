@@ -54,6 +54,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     ForgeFound,
     ForgeInfo,
     GitRefused,
+    HeadNotReviewed,
     LandingFailed,
     LandResult,
     LandSpec,
@@ -76,6 +77,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     RetargetSpec,
     SecretFound,
     SecretsUnopened,
+    forge_says,
 )
 from naas_abi_core.services.work.runs.domain.scan import (
     added_lines,
@@ -333,9 +335,10 @@ class SourceControlForges:
                 raise PullHeadChanged(
                     f"Pull request #{number}'s head is not {head_commit[:SHORT]} any more: nothing merged."
                 ) from None
-            except MergeConflictError:
+            except MergeConflictError as conflict:
                 raise PullConflict(
-                    f"Pull request #{number} conflicts with {proposal.target_branch}."
+                    f"Pull request #{number} conflicts with {proposal.target_branch}.",
+                    str(conflict),
                 ) from None
             except MergeBlockedError as blocked:
                 raise PullFailed(str(blocked)) from None
@@ -433,11 +436,14 @@ class SourceControlLands:
       branch the repository lacks is `unpushed` ("the agent did not push its branch"); one with nothing to bring to
       its target (`get_diff` of the target's head and the branch's) is `nothing`; a value of a secret in what it brings
       is `secrets_found`. A new-branch task's work goes to its new branch, made (or moved, while it is still at the
-      commit the work service put it at, `lease`) at the branch's head.
+      commit the work service put it at, `lease`) at the branch's head; with `pin`, only while the branch is at that
+      head (else HeadNotReviewed, and nothing is put there).
     - `land`: opens a pull request from the task's branch into its base and merges it at once, pinned to the head it
-      read: Done with pull requests off, a subtask onto its family branch, a new-branch task onto its new branch. A base
-      the repository lacks is made first from `create_from` (a family branch from its family's base). A conflict merges
-      nothing (`conflict`): the task goes back to its builder. Then the task's branch is deleted.
+      read: Done with pull requests off, a subtask onto its family branch, a new-branch task onto its new branch. With
+      `pin` (the head that was reviewed), a branch at another head, or gone, lands nothing (HeadNotReviewed), before
+      anything else: not even "nothing to land". A base the repository lacks is made first from `create_from` (a family
+      branch from its family's base). A conflict merges nothing (`conflict`): the task goes back to its builder. Then
+      the task's branch is deleted.
     - `merged`: deletes the task's branch once its pull request merged; one gone already is fine. A branch that holds
       more than what merged stays (`unmerged`), and so does one someone pushed to since the work service last read it
       (`lease`).
@@ -470,19 +476,27 @@ class SourceControlLands:
             return PushResult(unpushed=not_pushed(spec.branch, repo))
         if base is None or diff is None:
             return PushResult(
-                unpushed=f"{repo} has no branch {spec.base} to open a pull request into."
+                commit=head,
+                unpushed=f"{repo} has no branch {spec.base} to open a pull request into: that branch must exist there.",
+                branch_commit=head,
             )
         if not diff.files and not diff.truncated:
-            return PushResult(base=spec.base, nothing=base)
+            return PushResult(
+                base=spec.base, commit=head, nothing=base, branch_commit=head
+            )
         if found := await self._found(spec.project_id, repo, spec.branch, diff, head):
             return PushResult(secrets_found=found)
+        if spec.pin is not None and head != spec.pin:
+            raise HeadNotReviewed(None, spec.pin, head)
         target = spec.head or spec.branch
         commit = head
         if target != spec.branch:
             commit = await self._landing(
                 lambda: self._put(repo, target, spec.branch, head, spec.lease)
             )
-        return PushResult(head=target, base=spec.base, commit=commit)
+        return PushResult(
+            head=target, base=spec.base, commit=commit, branch_commit=head
+        )
 
     async def land(self, spec: LandSpec) -> LandResult:
         repo = _repository(spec.repository)
@@ -492,7 +506,11 @@ class SourceControlLands:
 
         def read() -> tuple[str, str, Diff, str | None]:
             branches = _branches(self._source_control, repo)
-            if (head := branches.get(spec.branch)) is None:
+            head = branches.get(spec.branch)
+            if spec.pin is not None and head != spec.pin:
+                # Before "nothing to land": a branch put back onto its base after the review isn't what was reviewed.
+                raise HeadNotReviewed(None, spec.pin, head)
+            if head is None:
                 raise GitRefused(not_pushed(spec.branch, repo))
             if (onto := branches.get(base)) is None:
                 onto = self._made(repo, base, spec.create_from, branches)
@@ -532,13 +550,36 @@ class SourceControlLands:
                     method=self._method,
                     head_sha=head,
                 )
-            except MergeConflictError:
-                return LandResult(base, conflict=True, pull_number=proposal.number)
+            except MergeConflictError as conflict:
+                return LandResult(
+                    base,
+                    conflict=True,
+                    pull_number=proposal.number,
+                    conflict_detail=forge_says(str(conflict)),
+                )
             except ProposalHeadChangedError:
-                raise LandingFailed(
-                    f"{spec.branch} moved after it was read at {head[:SHORT]}, so nothing merged: Retry to land "
-                    "its new head."
-                ) from None
+                moved = f"{spec.branch} moved after it was read at {head[:SHORT]}, so nothing merged"
+                if spec.pin is None:
+                    raise LandingFailed(
+                        f"{moved}: Retry to land its new head."
+                    ) from None
+                try:
+                    now = _branches(self._source_control, repo).get(spec.branch)
+                except Exception as exc:
+                    if not (
+                        _unreachable(exc)
+                        or isinstance(exc, (SourceControlError, IAMError))
+                    ):
+                        raise
+                    # The forge said it moved: that stays the reason, and a Retry reads where it is now.
+                    raise LandingFailed(
+                        f"{moved}, and the forge did not say where it is now: Retry, which lands it only at the "
+                        "head that was reviewed."
+                    ) from None
+                if now != spec.pin:
+                    # Pushed to between the read and the merge: what it holds now was not reviewed.
+                    raise HeadNotReviewed(None, spec.pin, now) from None
+                raise LandingFailed(f"{moved}: Retry.") from None
             except MergeBlockedError as blocked:
                 raise LandingFailed(
                     f"The forge refused to merge PR #{proposal.number}: {blocked}"
@@ -669,11 +710,13 @@ class SourceControlLands:
             self._source_control.merge(
                 repo_id=repo, number=proposal.number, method=self._method, head_sha=head
             )
-        except MergeConflictError:
+        except MergeConflictError as conflict:
             self._close(repo, proposal.number)
+            said = forge_says(str(conflict))
             raise GitRefused(
-                f"{branch} conflicts with {name} on the forge: merge origin/{name} into {branch}, resolve the conflict, "
-                "commit, and push the branch, then Retry."
+                f"{branch} conflicts with {name} on the forge"
+                + (f" ({said})" if said else "")
+                + f": merge origin/{name} into {branch}, resolve the conflict, commit, and push the branch, then Retry."
             ) from None
         except ProposalHeadChangedError:
             raise LandingFailed(
@@ -732,7 +775,7 @@ class SourceControlLands:
             raise LandingFailed(too_many_files(branch))
         files = await self._landing(lambda: self._texts(repo, diff, head))
         try:
-            return await secrets_in_files(self._scan, project_id, files, head)
+            return await secrets_in_files(self._scan, project_id, files, head, branch)
         except SecretsUnopened as unopened:
             raise LandingFailed(unscannable(unopened.names)) from None
 

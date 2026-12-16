@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import base64
+import binascii
+import contextlib
+import difflib
 import posixpath
 import re
 import secrets
@@ -77,6 +80,31 @@ _REVIEW_EVENTS = {
 # between GET(blob sha) and PUT/POST. Forgejo surfaces that as PushRejected /
 # "cannot lock ref … expected …". Retry after refetching the blob SHA.
 _UPSERT_MAX_ATTEMPTS = 3
+# A list endpoint's page: Forgejo's default MAX_RESPONSE_ITEMS. A list stops after MAX_PAGES pages.
+PAGE_SIZE = 50
+MAX_PAGES = 100
+# get_diff reads the two trees: at most MAX_DIFF_FILES files (then ``Diff.truncated``), and a patch only for a blob
+# of at most MAX_DIFF_BLOB bytes on each side. A blob with a NUL byte in its first BINARY_PROBE bytes is binary
+# (git's rule).
+MAX_DIFF_FILES = 300
+MAX_DIFF_BLOB = 1024 * 1024
+BINARY_PROBE = 8000
+# While Forgejo checks a pull request (just after a push, a new target or a
+# refused merge), a merge answers 405 "Please try again later". ``merge`` then
+# waits and sends it again, after each of these waits (seconds). Forgejo 9 and
+# 11 give the same answer for a pull request that conflicts, and no field of
+# the pull request tells the two apart: after the last wait, ``merge`` reads
+# the pull request, its trees and its blobs to tell a conflict
+# (``_still_refused``).
+MERGE_CHECKING_WAITS = (0.5, 1.0, 2.0, 4.0)
+_MERGE_CHECKING = "try again later"
+# A merge conflict's message names at most this many of its paths.
+_CONFLICT_PATHS_SHOWN = 5
+# The reads that tell a conflict (``_still_refused``) stop after this many
+# seconds, and compare the lines of at most this many paths: the merge call
+# stays well below the NATS client's merge deadline (``MERGE_TIMEOUT_SECONDS``).
+CONFLICT_READ_BUDGET = 15.0
+MAX_CONFLICT_LINE_MERGES = 20
 _UPSERT_RETRY_MARKERS = (
     "pushrejected",
     "cannot lock ref",
@@ -85,6 +113,24 @@ _UPSERT_RETRY_MARKERS = (
     "invalid sha",
     "already exists",
 )
+
+# The end (``time.monotonic()``) of the current thread's read budget, if any:
+# ``_request`` refuses to start a request after it, and waits no longer.
+_read_budget = threading.local()
+
+
+class _ReadBudgetSpent(Exception):
+    """The read budget of the current thread is spent."""
+
+
+@contextlib.contextmanager
+def _read_deadline(seconds: float):
+    _read_budget.deadline = time.monotonic() + seconds
+    try:
+        yield
+    finally:
+        _read_budget.deadline = None
+
 
 _branch_write_locks: dict[str, threading.Lock] = {}
 _branch_write_locks_guard = threading.Lock()
@@ -191,8 +237,15 @@ class ForgejoAdapter(ISourceControlAdapter):
         }
         if extra_headers:
             headers.update(extra_headers)
+        timeout: float = self._timeout
+        deadline = getattr(_read_budget, "deadline", None)
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise _ReadBudgetSpent()
+            timeout = min(timeout, left)
         response = self._session.request(
-            method, url, headers=headers, json=json, timeout=self._timeout
+            method, url, headers=headers, json=json, timeout=timeout
         )
         status = getattr(response, "status_code", 0)
         if status >= 400:
@@ -209,7 +262,9 @@ class ForgejoAdapter(ISourceControlAdapter):
             raise AccessDeniedError(detail or "access denied", status=status)
         if status == 404:
             if "/pulls/" in path or path.endswith("/pulls"):
-                raise ProposalNotFoundError(detail or "proposal not found", status=status)
+                raise ProposalNotFoundError(
+                    detail or "proposal not found", status=status
+                )
             if "/branches" in path:
                 raise BranchNotFoundError(detail or "branch not found", status=status)
             raise RepoNotFoundError(detail or "repo not found", status=status)
@@ -393,11 +448,28 @@ class ForgejoAdapter(ISourceControlAdapter):
         page = 1
         while True:
             result = self._request("GET", f"/repos/search?limit=50&page={page}")
-            items = (result.get("data", []) if isinstance(result, dict) else result) or []
+            items = (
+                result.get("data", []) if isinstance(result, dict) else result
+            ) or []
             repos += [self._to_repo(r) for r in items]
             if len(items) < 50:
                 return repos
             page += 1
+
+    def _pages(self, path: str) -> list[dict]:
+        """Every item of a list endpoint, page by page: the server caps a page (MAX_RESPONSE_ITEMS, 50 by default),
+        so one request misses what is past it (the branches of a busy repository). At most `MAX_PAGES` pages."""
+        found: list[dict] = []
+        joiner = "&" if "?" in path else "?"
+        for page in range(1, MAX_PAGES + 1):
+            result = self._request(
+                "GET", f"{path}{joiner}limit={PAGE_SIZE}&page={page}"
+            )
+            items = result if isinstance(result, list) else []
+            found += items
+            if len(items) < PAGE_SIZE:
+                break
+        return found
 
     def add_collaborator(
         self, *, repo_id: str, username: str, permission: str = "write"
@@ -716,9 +788,12 @@ class ForgejoAdapter(ISourceControlAdapter):
         return [self._to_commit(c) for c in items]
 
     def list_branches(self, *, repo_id: str) -> list[Branch]:
-        branches = self._request("GET", self._repo(repo_id, "/branches"))
-        items = branches if isinstance(branches, list) else []
-        return [self._to_branch(b) for b in items]
+        try:
+            found = self._pages(self._repo(repo_id, "/branches"))
+        except BranchNotFoundError as exc:
+            # The list names no branch: its 404 is the repository's.
+            raise RepoNotFoundError(str(exc), status=exc.status) from None
+        return [self._to_branch(b) for b in found]
 
     def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
         branch = self._request(
@@ -735,22 +810,272 @@ class ForgejoAdapter(ISourceControlAdapter):
     def delete_branch(self, *, repo_id: str, name: str) -> None:
         # The branch name may contain slashes (feature/x): Forgejo's route is a
         # wildcard, so each segment is encoded and the slashes kept.
-        self._request("DELETE", self._repo(repo_id, f"/branches/{_segs(name)}"))
+        path = self._repo(repo_id, f"/branches/{_segs(name)}")
+        try:
+            self._request("DELETE", path)
+        except SourceControlError as exc:
+            # Forgejo 9 and 11 answer the delete of a branch that is not there
+            # with 500 and no message ("object does not exist" in its log),
+            # not 404. The branch's own route says whether it is that: its 404
+            # is BranchNotFoundError.
+            if exc.status != 500:
+                raise
+            self._request("GET", path)
+            raise
 
     def get_diff(self, *, repo_id: str, base: str, head: str) -> Diff:
+        """The files that ``head`` changes since its merge base with ``base``
+        (git's ``base...head``), each with its status, counts and patch.
+
+        Forgejo's compare gives no usable file list: Forgejo 9 gives none,
+        Forgejo 11 gives each commit's files (a path two times when two
+        commits change it) with no patch and no counts. The web route
+        ``compare/{base}...{head}.diff`` is missing on Forgejo 9. So the
+        adapter reads the compare's commits only, takes the merge base from
+        their parents, and compares the merge base's tree with the head's
+        (``/git/trees``), going into a folder only when its tree changed. It
+        makes each text patch from the two blobs (``/git/blobs``) and counts
+        its lines. A binary file gets git's "Binary files … differ" line. A
+        blob over ``MAX_DIFF_BLOB`` gets no patch. A blob moved to a new path
+        with no change is ``renamed`` (not an empty one). The patch is a valid unified diff, but
+        its hunks can differ from git's: the lines are matched by
+        ``difflib``, not by git's algorithm.
+        """
+        compare = self._compare(repo_id, base, head)
+        commits = [c for c in compare.get("commits") or [] if isinstance(c, dict)]
+        if not commits:
+            return Diff()
+        # Forgejo lists every commit; a shorter list would hide part of the
+        # branch and its merge base.
+        cut = int(compare.get("total_commits") or 0) > len(commits)
+        tip, start = self._diff_ends(repo_id, commits)
+        changes: list[tuple[str, dict | None, dict | None]] = []
+        cut = self._tree_changes(repo_id, start, tip, "", changes) or cut
+        return Diff(files=self._diff_files(repo_id, changes), truncated=cut)
+
+    def _compare(self, repo_id: str, base: str, head: str) -> dict:
         try:
             compare = self._request(
                 "GET", self._repo(repo_id, f"/compare/{_segs(base)}...{_segs(head)}")
             )
         except RepoNotFoundError:
-            # Forgejo answers 404 for a missing repository and for a commit
+            # Forgejo answers 404 for a missing repository and for a base
             # it does not have: the repository says which one it is.
             self._request("GET", self._repo(repo_id))
-            raise ValidationError(
-                f"Unknown commit in {repo_id}: {base}...{head}", status=404
-            ) from None
-        files = compare.get("files", []) if isinstance(compare, dict) else []
-        return Diff(files=tuple(self._to_diff_file(f) for f in files))
+        except SourceControlError as exc:
+            # A head it does not have: 500, with git's "bad revision" that
+            # Forgejo shows to an administrator only. The repository and the
+            # head's commit say whether it is that.
+            if exc.status != 500:
+                raise
+            self._request("GET", self._repo(repo_id))
+            try:
+                self._request(
+                    "GET",
+                    self._repo(
+                        repo_id,
+                        f"/git/commits/{_seg(head)}?stat=false&verification=false&files=false",
+                    ),
+                )
+            except RepoNotFoundError:
+                pass
+            else:
+                raise
+        else:
+            return compare if isinstance(compare, dict) else {}
+        raise ValidationError(
+            f"Unknown commit in {repo_id}: {base}...{head}", status=404
+        ) from None
+
+    def _diff_ends(self, repo_id: str, commits: list[dict]) -> tuple[str, str | None]:
+        """The head commit of a compare's commits, and their merge base: the
+        newest of the parents outside the list (one for each merge of the base
+        into the branch). None: the branch shares no history with the base."""
+        shas = [str(c.get("sha") or "") for c in commits]
+        parents: list[str] = []
+        for commit in commits:
+            for parent in commit.get("parents") or []:
+                sha = str((parent or {}).get("sha") or "")
+                if sha and sha not in parents:
+                    parents.append(sha)
+        tip = next((sha for sha in shas if sha not in parents), shas[0])
+        outside = [sha for sha in parents if sha not in shas]
+        if not outside:
+            return tip, None
+        best = outside[0]
+        for other in outside[1:]:
+            if self._is_ancestor(repo_id, best, other):
+                best = other
+            # Else ``other`` is older than ``best``, or neither holds the
+            # other (a criss-cross merge): git also keeps one of them.
+        return tip, best
+
+    def _is_ancestor(self, repo_id: str, older: str, newer: str) -> bool:
+        """Whether ``newer`` holds ``older``: ``older`` has no commit that ``newer`` lacks."""
+        compare = self._request(
+            "GET", self._repo(repo_id, f"/compare/{_seg(newer)}...{_seg(older)}")
+        )
+        return isinstance(compare, dict) and not compare.get("commits")
+
+    def _tree(self, repo_id: str, sha: str) -> dict[str, dict]:
+        """The entries of one tree (not recursive), by name, page by page."""
+        entries: dict[str, dict] = {}
+        for page in range(1, MAX_PAGES + 1):
+            result = self._request(
+                "GET", self._repo(repo_id, f"/git/trees/{_seg(sha)}?page={page}")
+            )
+            items = (result.get("tree") if isinstance(result, dict) else None) or []
+            for item in items:
+                if isinstance(item, dict) and item.get("path"):
+                    entries[str(item["path"])] = item
+            total = (
+                int(result.get("total_count") or 0) if isinstance(result, dict) else 0
+            )
+            if not items or len(entries) >= total:
+                break
+        return entries
+
+    def _tree_changes(
+        self,
+        repo_id: str,
+        old: str | None,
+        new: str | None,
+        prefix: str,
+        out: list[tuple[str, dict | None, dict | None]],
+    ) -> bool:
+        """Add to ``out`` each path whose entry differs between the trees ``old``
+        and ``new`` (None: no tree there), as (path, old entry, new entry).
+        True when the list passed ``MAX_DIFF_FILES`` and stopped."""
+        olds = self._tree(repo_id, old) if old else {}
+        news = self._tree(repo_id, new) if new else {}
+        for name in sorted(set(olds) | set(news)):
+            if len(out) > MAX_DIFF_FILES:
+                return True
+            a, b = olds.get(name), news.get(name)
+            if (
+                a
+                and b
+                and a.get("sha") == b.get("sha")
+                and a.get("mode") == b.get("mode")
+            ):
+                continue
+            path = f"{prefix}{name}"
+            a_tree = a is not None and a.get("type") == "tree"
+            b_tree = b is not None and b.get("type") == "tree"
+            if a_tree or b_tree:
+                if self._tree_changes(
+                    repo_id,
+                    str(a["sha"]) if a is not None and a_tree else None,
+                    str(b["sha"]) if b is not None and b_tree else None,
+                    f"{path}/",
+                    out,
+                ):
+                    return True
+                # A file where there was a folder, or the reverse.
+                if a is not None and not a_tree:
+                    out.append((path, a, None))
+                if b is not None and not b_tree:
+                    out.append((path, None, b))
+                continue
+            out.append((path, a, b))
+        return len(out) > MAX_DIFF_FILES
+
+    def _diff_files(
+        self, repo_id: str, changes: list[tuple[str, dict | None, dict | None]]
+    ) -> tuple[DiffFile, ...]:
+        changes = sorted(changes[:MAX_DIFF_FILES], key=lambda change: change[0])
+        # A blob removed at one path and added at another, unchanged: a rename.
+        # Not an empty blob: any two empty files would pair.
+        removed = {
+            str(a.get("sha")): path
+            for path, a, b in changes
+            if a is not None and b is None and _renamable(a)
+        }
+        renamed: dict[str, str] = {}
+        for path, a, b in changes:
+            if a is None and b is not None and _renamable(b):
+                old_path = removed.pop(str(b.get("sha")), None)
+                if old_path is not None:
+                    renamed[path] = old_path
+        gone = set(renamed.values())
+        blobs: dict[str, bytes] = {}
+        files: list[DiffFile] = []
+        for path, a, b in changes:
+            if path in gone:
+                continue
+            if path in renamed:
+                files.append(DiffFile(path, "renamed", 0, 0, "", renamed[path]))
+                continue
+            status = "added" if a is None else "removed" if b is None else "modified"
+            patch, additions, deletions = self._entry_patch(repo_id, path, a, b, blobs)
+            files.append(DiffFile(path, status, additions, deletions, patch))
+        return tuple(files)
+
+    def _entry_patch(
+        self,
+        repo_id: str,
+        path: str,
+        a: dict | None,
+        b: dict | None,
+        blobs: dict[str, bytes],
+    ) -> tuple[str | None, int, int]:
+        """The patch of one path (from its hunks on, as a forge's ``patch``),
+        its added and its removed lines. No patch (None, counts 0) when a side
+        is a blob over ``MAX_DIFF_BLOB``, or one the forge did not give whole:
+        a reader that must see the file's text (the secret scan) reads the
+        whole file then."""
+        if (
+            a is not None
+            and b is not None
+            and a.get("sha") == b.get("sha")
+            and a.get("type") == b.get("type")
+        ):
+            return "", 0, 0  # its mode only
+        if any(
+            entry is not None
+            and entry.get("type") != "commit"
+            and int(entry.get("size") or 0) > MAX_DIFF_BLOB
+            for entry in (a, b)
+        ):
+            return None, 0, 0  # not read
+        sides: list[bytes | list[str]] = []
+        for entry in (a, b):
+            if entry is None:
+                sides.append(b"")
+            elif entry.get("type") == "commit":
+                # A submodule: git's "Subproject commit" line.
+                sides.append([f"Subproject commit {entry.get('sha')}\n"])
+            else:
+                data = self._blob(repo_id, entry, blobs)
+                if data is None:
+                    return None, 0, 0
+                sides.append(data)
+        if any(
+            isinstance(side, bytes) and b"\0" in side[:BINARY_PROBE] for side in sides
+        ):
+            left = "/dev/null" if a is None else f"a/{path}"
+            right = "/dev/null" if b is None else f"b/{path}"
+            return f"Binary files {left} and {right} differ\n", 0, 0
+        old, new = (
+            side if isinstance(side, list) else _text_lines(side) for side in sides
+        )
+        return _unified_patch(old, new)
+
+    def _blob(self, repo_id: str, entry: dict, blobs: dict[str, bytes]) -> bytes | None:
+        """The bytes of a tree entry's blob, or None when the forge did not give
+        all of them: Forgejo gives an empty ``content`` for a blob over its
+        ``[api] DEFAULT_MAX_BLOB_SIZE``, which an admin can set below
+        ``MAX_DIFF_BLOB``."""
+        sha = str(entry.get("sha"))
+        if sha not in blobs:
+            blob = self._request("GET", self._repo(repo_id, f"/git/blobs/{_seg(sha)}"))
+            content = blob.get("content") if isinstance(blob, dict) else None
+            try:
+                blobs[sha] = base64.b64decode(content or "")
+            except (binascii.Error, TypeError, ValueError):
+                return None
+        data = blobs[sha]
+        return data if len(data) == int(entry.get("size") or 0) else None
 
     def create_proposal(
         self,
@@ -774,10 +1099,9 @@ class ForgejoAdapter(ISourceControlAdapter):
         return self._to_proposal(repo_id, pull)
 
     def list_proposals(self, *, repo_id: str, state: str = "open") -> list[Proposal]:
-        pulls = self._request(
-            "GET", self._repo(repo_id, f"/pulls?state={quote(state, safe='')}")
+        items = self._pages(
+            self._repo(repo_id, f"/pulls?state={quote(state, safe='')}")
         )
-        items = pulls if isinstance(pulls, list) else []
         return [self._to_proposal(repo_id, p) for p in items]
 
     def get_proposal(self, *, repo_id: str, number: int) -> Proposal:
@@ -832,7 +1156,9 @@ class ForgejoAdapter(ISourceControlAdapter):
         return self._to_proposal(repo_id, pull, self._count_approvals(repo_id, number))
 
     def _count_approvals(self, repo_id: str, number: int) -> int:
-        reviews = self._request("GET", self._repo(repo_id, f"/pulls/{int(number)}/reviews"))
+        reviews = self._request(
+            "GET", self._repo(repo_id, f"/pulls/{int(number)}/reviews")
+        )
         items = reviews if isinstance(reviews, list) else []
         return sum(
             1 for r in items if r.get("state") == "APPROVED" and not r.get("dismissed")
@@ -844,23 +1170,54 @@ class ForgejoAdapter(ISourceControlAdapter):
         # The files endpoint returns metadata only (no `patch` hunks), so fetch
         # the raw unified diff and attach each file's hunks by path.
         try:
-            raw = self._request("GET", self._repo(repo_id, f"/pulls/{int(number)}.diff"), raw=True)
+            raw = self._request(
+                "GET", self._repo(repo_id, f"/pulls/{int(number)}.diff"), raw=True
+            )
         except SourceControlError:
             raw = ""
         patches = _split_unified_diff(raw if isinstance(raw, str) else "")
         return Diff(files=tuple(self._to_diff_file(f, patches) for f in items))
 
     def list_proposal_commits(self, *, repo_id: str, number: int) -> list[Commit]:
-        result = self._request("GET", self._repo(repo_id, f"/pulls/{int(number)}/commits"))
+        result = self._request(
+            "GET", self._repo(repo_id, f"/pulls/{int(number)}/commits")
+        )
         items = result if isinstance(result, list) else []
         return [self._to_commit(c) for c in items]
 
     def list_comments(self, *, repo_id: str, number: int) -> list[Comment]:
-        comments = self._request(
+        """The comments of the pull request (``/issues/{n}/comments``) and the
+        comments on a line, which are in its reviews
+        (``/pulls/{n}/reviews/{id}/comments``), in time order. A review's own
+        body is not a comment: ``list_reviews`` gives it. A pending review is
+        a draft, and is left out."""
+        found = self._request(
             "GET", self._repo(repo_id, f"/issues/{int(number)}/comments")
         )
-        items = comments if isinstance(comments, list) else []
-        return [self._to_comment(c) for c in items]
+        comments = [
+            self._to_comment(c) for c in (found if isinstance(found, list) else [])
+        ]
+        reviews = self._pages(self._repo(repo_id, f"/pulls/{int(number)}/reviews"))
+        for review in reviews:
+            if review.get("state") == "PENDING" or not review.get("comments_count"):
+                continue
+            comments += self._review_comments(repo_id, number, review.get("id"))
+        return sorted(comments, key=lambda c: c.created_at or "")
+
+    def _review_comments(
+        self, repo_id: str, number: int, review_id: object
+    ) -> list[Comment]:
+        found = self._request(
+            "GET",
+            self._repo(
+                repo_id, f"/pulls/{int(number)}/reviews/{_seg(review_id)}/comments"
+            ),
+        )
+        return [
+            self._to_line_comment(c)
+            for c in (found if isinstance(found, list) else [])
+            if isinstance(c, dict)
+        ]
 
     def list_workflow_runs(self, *, repo_id: str, limit: int = 20) -> list[WorkflowRun]:
         result = self._request(
@@ -870,7 +1227,9 @@ class ForgejoAdapter(ISourceControlAdapter):
         return [self._to_workflow_run(r) for r in runs]
 
     def list_reviews(self, *, repo_id: str, number: int) -> list[Review]:
-        reviews = self._request("GET", self._repo(repo_id, f"/pulls/{int(number)}/reviews"))
+        reviews = self._request(
+            "GET", self._repo(repo_id, f"/pulls/{int(number)}/reviews")
+        )
         items = reviews if isinstance(reviews, list) else []
         # Keep only meaningful, current review events: drop dismissed/stale ones
         # and the "review requested" placeholders that carry no submitted state.
@@ -896,11 +1255,14 @@ class ForgejoAdapter(ISourceControlAdapter):
                 json={
                     "event": "COMMENT",
                     "body": body,
-                    "comments": [
-                        {"path": path, "body": body, "new_position": line}
-                    ],
+                    "comments": [{"path": path, "body": body, "new_position": line}],
                 },
             )
+            # The review holds the comment on the line: give that comment, as
+            # list_comments gives it (its own id).
+            for comment in self._review_comments(repo_id, number, review.get("id")):
+                if comment.body == body:
+                    return comment
             return Comment(
                 id=str(review.get("id", "")),
                 path=path,
@@ -932,7 +1294,9 @@ class ForgejoAdapter(ISourceControlAdapter):
         sha = (pull.get("head", {}) or {}).get("sha")
         if not sha:
             return []
-        statuses = self._request("GET", self._repo(repo_id, f"/commits/{_seg(sha)}/statuses"))
+        statuses = self._request(
+            "GET", self._repo(repo_id, f"/commits/{_seg(sha)}/statuses")
+        )
         items = statuses if isinstance(statuses, list) else []
         return [self._to_check(s) for s in items]
 
@@ -969,16 +1333,172 @@ class ForgejoAdapter(ISourceControlAdapter):
             # MergePullRequestOption.head_commit_id: Forgejo merges only while
             # the pull request's head is that commit (else 409).
             payload["head_commit_id"] = head_sha
-        result = self._request(
-            "POST",
-            self._repo(repo_id, f"/pulls/{int(number)}/merge"),
-            json=payload,
-        )
+        path = self._repo(repo_id, f"/pulls/{int(number)}/merge")
+        for wait in (*MERGE_CHECKING_WAITS, None):
+            try:
+                result = self._request("POST", path, json=payload)
+                break
+            except MergeBlockedError as exc:
+                # Only the answer of a pull request that Forgejo still checks
+                # (or that conflicts): nothing merged, and the same merge can go
+                # through in a moment.
+                if _MERGE_CHECKING not in str(exc).lower():
+                    raise
+                if wait is None:
+                    raise self._still_refused(repo_id, number, head_sha, exc) from None
+                time.sleep(wait)
         if isinstance(result, dict) and result.get("sha"):
             return MergeResult(
                 merged=True, sha=result.get("sha"), message=result.get("message")
             )
         return MergeResult(merged=True, sha=None, message=None)
+
+    def _still_refused(
+        self,
+        repo_id: str,
+        number: int,
+        head_sha: str | None,
+        refused: MergeBlockedError,
+    ) -> SourceControlError:
+        """The error of a merge that Forgejo still answers "Please try again
+        later" after every wait: a conflict, or a check that takes longer.
+
+        Forgejo 9 and 11 give the same 405 for both, and the pull request
+        tells only ``mergeable: false`` (``conflicted_files`` is null). So it
+        reads the pull request: a head that is not ``head_sha`` any more is
+        ``ProposalHeadChangedError``, as Forgejo says once its check ends. Else
+        it finds the merge base of the live base and head (as ``get_diff``:
+        the pull request's ``merge_base`` is from Forgejo's last check, which
+        may be before the last push), and tells each path that both sides
+        changed as git's merge would (``_conflicting_paths``). A path that
+        conflicts is ``MergeConflictError``. Anything else stays
+        ``MergeBlockedError``: no conflict found, a pull request that is
+        mergeable, a read that fails, or ``CONFLICT_READ_BUDGET`` spent (the
+        text then says "not all paths compared" when some were not).
+        """
+        with _read_deadline(CONFLICT_READ_BUDGET):
+            try:
+                pull = self._request(
+                    "GET", self._repo(repo_id, f"/pulls/{int(number)}")
+                )
+                if not isinstance(pull, dict):
+                    return refused
+                head = str((pull.get("head") or {}).get("sha") or "")
+                if head_sha is not None and head and head != head_sha:
+                    return ProposalHeadChangedError("head out of date", status=409)
+                base = str((pull.get("base") or {}).get("sha") or "")
+                if pull.get("mergeable") or not (head and base):
+                    return refused
+                start = self._merge_base(repo_id, base, head)
+                if start is None:
+                    return refused
+                paths, complete = self._conflicting_paths(repo_id, start, base, head)
+            # A failed read is the refusal: ``requests``' errors are OSError,
+            # a body that is not JSON a ValueError.
+            except (
+                SourceControlError,
+                OSError,
+                ValueError,
+                TypeError,
+                _ReadBudgetSpent,
+            ):
+                return refused
+        if paths:
+            shown = ", ".join(paths[:_CONFLICT_PATHS_SHOWN])
+            more = len(paths) - _CONFLICT_PATHS_SHOWN
+            if more > 0:
+                shown += f" and {more} more"
+            return MergeConflictError(
+                f"merge conflict: changed on both sides: {shown}",
+                status=refused.status,
+            )
+        if not complete:
+            return MergeBlockedError(
+                f"{refused} (not all paths compared)", status=refused.status
+            )
+        return refused
+
+    def _merge_base(self, repo_id: str, base: str, head: str) -> str | None:
+        """The merge base of two commits, from the compare's commits (as
+        ``get_diff``). None: the head is in the base, they share no history,
+        or the compare does not list all the head's commits."""
+        compare = self._compare(repo_id, base, head)
+        commits = [c for c in compare.get("commits") or [] if isinstance(c, dict)]
+        if not commits or int(compare.get("total_commits") or 0) > len(commits):
+            return None
+        return self._diff_ends(repo_id, commits)[1]
+
+    def _conflicting_paths(
+        self, repo_id: str, start: str, base: str, head: str
+    ) -> tuple[list[str], bool]:
+        """The paths that git's merge of ``head`` into ``base`` (merge base
+        ``start``) stops on, and whether all the paths were compared.
+
+        It compares the trees (at most ``MAX_DIFF_FILES`` paths a side) and
+        takes each path that both sides changed, each to its own entry. Its
+        mode and its blob merge as in git: one side's change, or the same
+        change on both sides, merges. Two different modes, a change against a
+        removal, or two different new files conflict. Two different contents
+        of a text file: ``_lines_conflict`` (at most
+        ``MAX_CONFLICT_LINE_MERGES`` paths; a read that fails or a spent
+        budget leaves the path not compared)."""
+        on_base: list[tuple[str, dict | None, dict | None]] = []
+        on_head: list[tuple[str, dict | None, dict | None]] = []
+        cut = self._tree_changes(repo_id, start, base, "", on_base)
+        cut = self._tree_changes(repo_id, start, head, "", on_head) or cut
+        ours = {path: (old, new) for path, old, new in on_base}
+        theirs = {path: (old, new) for path, old, new in on_head}
+        both = sorted(
+            path
+            for path in theirs
+            if path in ours and not _same_entry(ours[path][1], theirs[path][1])
+        )
+        conflicts: list[str] = []
+        blobs: dict[str, bytes] = {}
+        merges = 0
+        for path in both:
+            old, mine = ours[path]
+            other = theirs[path][1]
+            verdict = _entry_conflict(old, mine, other)
+            # None comes only with the three entries.
+            if verdict is None and old and mine and other:
+                if merges >= MAX_CONFLICT_LINE_MERGES:
+                    cut = True
+                    continue
+                merges += 1
+                try:
+                    verdict = self._lines_conflict(repo_id, (old, mine, other), blobs)
+                except _ReadBudgetSpent:
+                    cut = True
+                    break
+                except (SourceControlError, OSError, ValueError, TypeError):
+                    cut = True
+                    continue
+            if verdict:
+                conflicts.append(path)
+        return conflicts, not cut
+
+    def _lines_conflict(
+        self,
+        repo_id: str,
+        entries: tuple[dict, dict, dict],
+        blobs: dict[str, bytes],
+    ) -> bool:
+        """Whether git's merge of two changes of one file conflicts: the
+        merge base's, the base's and the head's blobs (``entries``). A blob
+        over ``MAX_DIFF_BLOB``, one that the forge does not give whole, or a
+        binary one conflicts (git merges no binary file). Else its lines
+        (``_changes_touch``)."""
+        if any(int(entry.get("size") or 0) > MAX_DIFF_BLOB for entry in entries):
+            return True
+        datas: list[bytes] = []
+        for entry in entries:
+            data = self._blob(repo_id, entry, blobs)
+            if data is None or b"\0" in data[:BINARY_PROBE]:
+                return True
+            datas.append(data)
+        old, ours, theirs = (_text_lines(data) for data in datas)
+        return _changes_touch(old, ours, theirs)
 
     def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
         return self.mint_revocable_git_token(
@@ -1082,7 +1602,11 @@ class ForgejoAdapter(ISourceControlAdapter):
         patches = patches or {}
         path = file.get("filename", file.get("path", ""))
         old = file.get("previous_filename")
-        patch = file.get("patch") or patches.get(path) or (patches.get(old) if old else None)
+        patch = (
+            file.get("patch")
+            or patches.get(path)
+            or (patches.get(old) if old else None)
+        )
         return DiffFile(
             path=path,
             status=file.get("status", ""),
@@ -1158,6 +1682,20 @@ class ForgejoAdapter(ISourceControlAdapter):
         )
 
     @classmethod
+    def _to_line_comment(cls, comment: dict) -> Comment:
+        # A review comment's line: ``position`` on the new side, else
+        # ``original_position`` on the old side (0: none).
+        line = comment.get("position") or comment.get("original_position") or None
+        return Comment(
+            id=str(comment.get("id", "")),
+            path=comment.get("path") or None,
+            line=int(line) if line else None,
+            body=comment.get("body", "") or "",
+            author=cls._actor(comment),
+            created_at=comment.get("created_at"),
+        )
+
+    @classmethod
     def _to_review(cls, review: dict) -> Review:
         return Review(
             id=str(review.get("id", "")),
@@ -1213,9 +1751,184 @@ def _split_unified_diff(text: str) -> dict[str, str]:
         header = chunk.splitlines()[0]
         m = re.match(r"diff --git a/(.+?) b/(.+)$", header)
         at = chunk.find("\n@@")
+        if at == -1:
+            # No hunk: a binary file keeps git's "Binary files … differ" line.
+            at = chunk.find("\nBinary files ")
         if not m or at == -1:
             continue
         patch = chunk[at + 1 :]
         patches[m.group(1).strip()] = patch
         patches[m.group(2).strip()] = patch
     return patches
+
+
+def _entry_conflict(
+    old: dict | None, ours: dict | None, theirs: dict | None
+) -> bool | None:
+    """git's merge of one path's tree entries that both sides changed, each to
+    its own entry: True, a conflict; False, it merges; None, the contents of
+    both sides must merge line by line."""
+    if old is None or ours is None or theirs is None:
+        return True  # a change against a removal, or two new files
+    if any(entry.get("type") != "blob" for entry in (old, ours, theirs)):
+        return True  # a submodule, or a file against a folder
+    o, a, b = (entry.get("mode") for entry in (old, ours, theirs))
+    if a != o and b != o and a != b:
+        return True
+    o, a, b = (entry.get("sha") for entry in (old, ours, theirs))
+    if a == o or b == o or a == b:
+        return False
+    return None
+
+
+def _changed_ranges(
+    old: list[str], new: list[str]
+) -> list[tuple[int, int, tuple[str, ...]]]:
+    """Each change from ``old`` to ``new``: its range of ``old``'s lines
+    (``start``, ``stop``; an empty range for lines added) and its new lines."""
+    return [
+        (i1, i2, tuple(new[j1:j2]))
+        for tag, i1, i2, j1, j2 in _line_opcodes(old, new)
+        if tag != "equal"
+    ]
+
+
+def _changes_touch(old: list[str], ours: list[str], theirs: list[str]) -> bool:
+    """Whether a change of ``ours`` and a change of ``theirs`` (both from
+    ``old``) overlap or touch: git's merge then conflicts. The same change on
+    both sides merges. The changes are ``difflib``'s, not git's: they can
+    differ when lines repeat."""
+    mine, other = _changed_ranges(old, ours), _changed_ranges(old, theirs)
+    i = j = 0
+    while i < len(mine) and j < len(other):
+        a, b = mine[i], other[j]
+        if a == b:
+            i, j = i + 1, j + 1
+        elif a[1] < b[0]:
+            i += 1
+        elif b[1] < a[0]:
+            j += 1
+        else:
+            return True
+    return False
+
+
+def _same_entry(a: dict | None, b: dict | None) -> bool:
+    """Two tree entries with the same blob and mode (or both None: removed)."""
+    if a is None or b is None:
+        return a is b
+    return a.get("sha") == b.get("sha") and a.get("mode") == b.get("mode")
+
+
+def _renamable(entry: dict) -> bool:
+    return entry.get("type") == "blob" and int(entry.get("size") or 0) > 0
+
+
+def _text_lines(data: bytes) -> list[str]:
+    """The lines of a text blob as git splits them: at each ``\\n`` only, each
+    line with its ``\\n`` (the last one may have none)."""
+    text = data.decode("utf-8", errors="replace")
+    return [line for line in re.split(r"(?<=\n)", text) if line]
+
+
+def _hunk_range(start: int, stop: int) -> str:
+    # git's (and difflib's) form: "start,count", "start" for one line, and the
+    # line before for none.
+    count = stop - start
+    if count == 1:
+        return str(start + 1)
+    if count == 0:
+        return f"{start},0"
+    return f"{start + 1},{count}"
+
+
+def _line_opcodes(
+    old: list[str], new: list[str]
+) -> list[tuple[str, int, int, int, int]]:
+    """``difflib``'s opcodes from ``old`` to ``new``, its equal neighbours joined.
+    The lines both sides start and end with are equal blocks before the match:
+    a small change in a long file gets exact hunks. ``difflib``'s autojunk stays
+    on: without it, a 1 MiB file of repeated lines takes minutes."""
+    size = min(len(old), len(new))
+    head = 0
+    while head < size and old[head] == new[head]:
+        head += 1
+    tail = 0
+    while tail < size - head and old[-1 - tail] == new[-1 - tail]:
+        tail += 1
+    mid_old, mid_new = old[head : len(old) - tail], new[head : len(new) - tail]
+    codes = [("equal", 0, head, 0, head)]
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+        None, mid_old, mid_new
+    ).get_opcodes():
+        codes.append((tag, i1 + head, i2 + head, j1 + head, j2 + head))
+    codes.append(("equal", len(old) - tail, len(old), len(new) - tail, len(new)))
+    joined: list[tuple[str, int, int, int, int]] = []
+    for code in codes:
+        if code[1] == code[2] and code[3] == code[4]:
+            continue
+        if joined and joined[-1][0] == code[0] == "equal":
+            last = joined.pop()
+            code = ("equal", last[1], code[2], last[3], code[4])
+        joined.append(code)
+    return joined
+
+
+def _hunks(
+    codes: list[tuple[str, int, int, int, int]], context: int = 3
+) -> list[list[tuple[str, int, int, int, int]]]:
+    """The opcodes in hunks, ``context`` equal lines around each change (as
+    ``difflib.SequenceMatcher.get_grouped_opcodes``)."""
+    if not any(code[0] != "equal" for code in codes):
+        return []
+    codes = list(codes)
+    if codes[0][0] == "equal":
+        _, i1, i2, j1, j2 = codes[0]
+        codes[0] = ("equal", max(i1, i2 - context), i2, max(j1, j2 - context), j2)
+    if codes[-1][0] == "equal":
+        _, i1, i2, j1, j2 = codes[-1]
+        codes[-1] = ("equal", i1, min(i2, i1 + context), j1, min(j2, j1 + context))
+    groups: list[list[tuple[str, int, int, int, int]]] = []
+    group: list[tuple[str, int, int, int, int]] = []
+    for tag, i1, i2, j1, j2 in codes:
+        if tag == "equal" and i2 - i1 > 2 * context:
+            group.append((tag, i1, min(i2, i1 + context), j1, min(j2, j1 + context)))
+            groups.append(group)
+            group = []
+            i1, j1 = max(i1, i2 - context), max(j1, j2 - context)
+        group.append((tag, i1, i2, j1, j2))
+    if group and not (len(group) == 1 and group[0][0] == "equal"):
+        groups.append(group)
+    return groups
+
+
+def _unified_patch(old: list[str], new: list[str]) -> tuple[str, int, int]:
+    """The hunks of a unified diff from ``old`` to ``new`` (three lines of
+    context, no file header), with its added and removed lines. A last line
+    with no newline gets git's "\\ No newline at end of file"."""
+    out: list[str] = []
+    additions = deletions = 0
+
+    def emit(sign: str, lines: list[str]) -> None:
+        for line in lines:
+            if line.endswith("\n"):
+                out.append(f"{sign}{line}")
+            else:
+                out.append(f"{sign}{line}\n\\ No newline at end of file\n")
+
+    for group in _hunks(_line_opcodes(old, new)):
+        first, last = group[0], group[-1]
+        out.append(
+            f"@@ -{_hunk_range(first[1], last[2])} +{_hunk_range(first[3], last[4])} @@\n"
+        )
+        for tag, i1, i2, j1, j2 in group:
+            if tag == "equal":
+                emit(" ", old[i1:i2])
+                continue
+            if tag in ("replace", "delete"):
+                emit("-", old[i1:i2])
+                deletions += i2 - i1
+            if tag in ("replace", "insert"):
+                emit("+", new[j1:j2])
+                additions += j2 - j1
+    return "".join(out), additions, deletions

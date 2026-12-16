@@ -108,7 +108,7 @@ async def test_a_review_keeps_who_wrote_its_comments_and_who_sent_it_back(board)
     task = await board.create(1, "t", stage="review")
     comment = LineComment("a.py", CommentSide.NEW, 3, 3, "abc1234", "x = 1", "Why?")
 
-    note, _moved = await board.review(
+    note, _moved, _ = await board.review(
         task.id, "Two things.", [comment], send_back=True, by=BOB
     )
 

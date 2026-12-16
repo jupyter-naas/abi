@@ -254,7 +254,9 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   resume, a lasting refusal of the stop (`RunRefused`, `RunNotFound`), or a follow-up that finds it no longer due
   clears it; a refusal clears only the due that was tried again. A state that cannot be read (`SessionUnavailable`)
   counts as busy: the agent gets its `stop_wait` before the stop. A helper that is asked to wind down and whose state
-  cannot be read is not taken to have its note: its wait goes on.
+  cannot be read is not taken to have its note: its wait goes on. Leaving a column, the helper's wind-down and the
+  stop of each session share one deadline, `stop_wait` after the move (`_stop_on_leaving`): an agent that keeps its
+  turn is cancelled then, not after a wind-down and a stop that each wait `stop_wait`.
 - **Profiles.** `services.work.profiles` (`EngineConfiguration_WorkService.py`) gives the `agent_session` profile of
   each agent provider; a provider it does not name is a profile id itself. The configuration always maps `claude` to
   `claude-code`, Claude Code's built-in profile, unless it names `claude` itself (`DEFAULT_PROFILES`,
@@ -348,12 +350,11 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
 
 | Port | Now | Later |
 |---|---|---|
-| `board.ArchiveRules` | `InMemoryArchiveRules`: nothing lands, so a final task archives | `LandingArchiveRules` on the landing service |
-| `board.Landings`, `board.Retargets`, `runs.Lands`, `runs.Forges`, `runs.Retargeting`, `runs.SecretScan`, `runs.TaskIssues` | None: no task lands, no pull request opens | Landing in the host: `SourceControlLands`, `SourceControlForges`, `SourceControlRetargeting` on the engine's `source_control` service, `SecretServiceScan` on its secret service (see "Landing on `source_control`") |
+| `board.ArchiveRules` | `InMemoryArchiveRules` on an engine with no `source_control` (nothing lands, so a final task archives); `LandingArchiveRules` with it (see "Landing in the host") | - |
+| `board.Landings` (the agents' landing tools), `runs.TaskIssues` | None | The agents' task tools; the issue sources |
 | `runs.OfferedModels` | None: no consumer is composed yet | `ProfileOfferedModels`, the workspace's offered models |
 | `runs.RecipeSource` (`StageRecipes`, `runs.RecipeRepository`) | None: each agent runs its workflow recipe, with the task's choice | The routes of a project's own recipes and a task's choices; `ModelCatalog` on `ProfileOfferedModels` |
 | `workflows.SeedSource` | `InMemorySeedSource`: the Standard defaults | Workspace settings |
-| `projects.BranchLister` | None | `SourceControlBranchLister` on the engine's `source_control` service |
 | `runs.SecretSource`, `board.ProjectSecrets`, `board.TaskSecrets` | None | The secret service |
 | Coordinators, waits, the Masters, the conductor of split tasks | Not composed: no operation of `Work` reaches them | Their own operations of `Work` |
 | The schedules' sweep (`DocumentScheduleRepository.sweep`: a stopped move's copy, orphan bytes) | Not run: a stopped move's copy is harmless (the older document counts) | A sweep of the platform's schedules once, not per workspace (its object listing is the platform's) |
@@ -433,6 +434,98 @@ while the last one is open (`Schedules.fire`, "The schedules' documents").
   partitions: one event in each, with its write there (the new document in the new project, the old one `deleted`).
   The due index is the platform's: its writes make no event. Nexus's change stream sends a `schedules` document to
   who may `ListSchedules` on that schedule (Nexus `AGENTS.md`, "Work").
+
+## Landing in the host
+
+On an engine with `source_control` (`WorkService.landing_binding`, a `LandingBinding`), `compose` binds the landing of
+each workspace (see "Landing on `source_control`" for the adapters): `PullRequestService` and `LandingService` (with
+`PullLanding`) on `SourceControlForges`, `SourceControlLands` (with the scan) and `DocumentPullRequestRepository`;
+`RetargetService` on `SourceControlRetargeting`; the board's `LandingArchiveRules` and `RunsRetargets`; the stage
+engine's `landings` and `pulls`; `RunsLandingStatus` with the pull requests; the catalog's `SourceControlBranchLister`.
+With no `source_control`, none is bound: no task lands, no pull request opens, and the landing operations are
+`WorkInvalid`.
+
+**Listeners** (`_follow_landing`). A move: `PullRequestService.task_moved` (entering the column that opens a pull
+request, QA on Standard, opens or updates it) and `LandingService.task_moved` (entering the column that lands, Done,
+lands it). A delete forgets both. A task's landing switch: `LandingService.landing_chosen` and the stage engine's. A
+lifted `lands` link: `LandingService.links_lifted`. The landing tells the stage engine when it starts and when it fails
+(`landing_started`, `landing_failed`), and the links when a task landed (`TaskOrder.task_landed`). Each listener runs
+in the move's own call, and what it starts in the background copies that call's `CallContext`: the pull request opens,
+and the task lands, as the person who moved it (for an agent's move, its call's). A pull request with `pull_requests`
+off: Done opens it and merges it at once.
+
+**Times.** `LandingBinding.stop_wait` (120 s) goes to the stage engine and to the landing: the engine stops the agents
+of the column a task leaves (a QA helper's wind-down included) by `stop_wait` after the move, and a landing waits
+`stop_wait + stop_grace` (30 s, for the cancel and its record) for the task's agents to stop before it fails with "An
+agent session still works in its sandbox". With no binding, the engine keeps its own `STOP_WAIT` (120 s).
+
+**Who acts.** A move or an approval into the column that lands, of a task that lands in a repository, needs
+`work:LandTask` on the task, and `source_control:Merge` on the repository's pull request (its own when it has one,
+else `proposal/<repo>/-`): refused before the move with `WorkRefused` (`WORK_REFUSED` on NATS, a 403 with its reason in
+Nexus), never after. `land_task` checks the same. Each landing records whom it acts for (`TaskLanding.acting_for`,
+from `runs.Acting`, bound by `CallActing` to the call's user). After a restart, a landing that waited for the checks of
+its pull request goes on as the engine acting for that person (`on_behalf_of`): their rights decide, and a person who
+is no longer active is refused. One with no person fails, for a Retry. A move into Done of a task that landed already
+lands nothing, and needs no `LandTask`.
+
+**Decision: a task that lands once its links lift.** A task moved into Done while a `lands` link holds it lands when
+the link lifts, for the person whose move put it into Done (`TaskSource.moved_in`: the newest move into its column in
+its history, made by hand), never for the caller that lifted the link (the refresh, as `work`, when a pull request
+merged by hand; another person who landed the task it waited for; a person who changed a link, with `LinkTasks`
+only). That person's rights stand for the landing their held move asked for, and for nothing more
+(`LandingService._lift_refusal`):
+- A landing that started since that move (it ran, failed or kept the work) stays as it is: a lift changes nothing,
+  and only a Retry (`LandTask` and `Merge`, as the person who asks) lands it. So a link added and removed on a task
+  whose landing failed lands nothing.
+- A lift by a link made after that move (`TaskLink.created_at`, given to `on_lift` listeners) lends no one's rights:
+  it fails for a Retry.
+- A held task (`hold_reason`: a hold only the owner lifts) fails for a Retry, as `land(allow_held=False)` refuses it.
+- No person (an agent or the work service moved it in): it fails for a Retry.
+Removing the link that held the task at the move lands it for the mover: that move asked for its landing, and the
+link only put it off.
+
+**Decision: the secret keys of a scan.** The scan's keys are the names of the secrets the agent sessions of the
+branch's runs got (`RunSecretKeys`): each run records them at its start (`Run.secret_keys`, from the session's copy of
+its profile, or the profile as its starter reads it). The runs of a branch: each task with a run on it, and the tasks
+cut from those (a subtask lands onto its family branch). So a profile deleted later, or a personal profile of another
+member, stops no landing: the lander reads no profile. A run with no keys recorded (started before they were, or a
+start that could not read them) has its profile's as the lander reads it now; a profile not read then stops the
+landing by its name, and the way out is a Retry by someone who may read it, or the profile made again with the same
+id and slots. Not in the keys: the bot token of a forge that mints no repository token (`coding_environment`'s
+`token_secret`).
+
+**In the holder of the work lease only.** The adoption of a workspace adopts its landings (`LandingService.adopt`:
+it reads the board of each project; a landing cut short fails for a Retry, one waiting for checks goes on). Then the
+pull request refresh starts (`PullRequestService.start`, every `REFRESH_EVERY` seconds, the projects side by side,
+each project's records one by one) as the work service's account (`work`): `builtin.work` gives it
+`source_control:GetProposal`, `ListChecks`, `ListBranches` and `GetDiff`, and nothing more. A pull request merged on
+the forge moves its task into Done (as the account); its branch delete is then refused, and becomes a note. `stop`
+ends the refresh, and cuts the landings waiting for checks (`LandingService.stop_waiting`: their records stay, and the
+next adoption goes on with them); a fence cancels all of it. A workspace composed while the host stops starts no
+refresh, and its landings stop at their wait.
+
+**Decision: the reads of the work account, and who sees a pull request.** `builtin.work`'s four `source_control`
+reads are on every resource (`"*"`): the repository of a project is set at run time, and IAM has no condition that
+names "a repository placed in a workspace". The account reads only, and only the refresh acts as it; a placement
+condition in IAM would let the policy name placed repositories only. `get_landing` gives each reader of the task
+(`GetTask`) the state of its pull request and its checks, also one who may not read the repository: they are part of
+the task's landing, as its board shows it. Who may not see them may not read the task. The landing's wait for checks is its own
+(`runs.LandingWait`, the domain's `_Wait`).
+
+**Operations** (`Work`, NATS, the SDK and Nexus): `get_landing` (`GetTask`: the task's `Landing` and `PullRequest`,
+whether one is on its way, and `lands`: whether its landing is on), `land_task` (`LandTask`: land, retry, or with `reopen` reopen and retry),
+`discard_landing` (`LandTask`) and `open_pull_request` (`LandTask`: open or update it again, in the background). Each
+starts the work and answers at once; the records change as it goes, and each change is a `work.changed` event of
+`task_landings` or `pull_requests` (the change stream sends them to who may list the task). A project's `repository`
+(`NewProject`, `ProjectChanges`: empty clears it) needs `UpdateProject` (or `CreateProject`), and the caller must list
+its branches in `source_control`; a repository of a named forge must also be placed in the project's workspace
+(`iam:PutPlacement`, a platform admin's). An update that sends the stored repository again checks nothing. `pull_requests` turns on and off with `UpdateProject` too.
+
+**Notes for a host.** GitHub's "Automatically delete head branches" deletes a task's branch when its pull request
+merges by hand: a new-branch task then finds no branch at Done. A landing with `pull_requests` off, and a family
+landing, merge with `LandingBinding.merge_method` (`merge` by default): give the method the repository allows when it
+allows only squash or rebase. A project with a repository on an engine whose `agent_session` runs in no sandbox fails
+each run at its start (`AgentSessionRuns`: a clone needs a sandbox).
 
 ## NATS
 
@@ -550,8 +643,8 @@ ids count per project.
 | `task_cards` | `<task>` | What the board shows, about 1 KB: stage, rank, title, agents, `stage_ops`, `family_ops`, the body it names. Its version is the task's version. Unique: `idempotency_key`, and `schedule_id` with `scheduled_for` |
 | `task_bodies` | `<task>:<nonce>` | Description, summary, choices, `after`, stays, edge counts, votes. Never changed: a save writes a new body, then the card naming it, then deletes the old one |
 | `task_agents` | `<agent session>` | The task an agent works on. Written before the card that names the agent; counts while that card names it, and for `LEASE` (60 s) after it was written, since its card may be on the way. Only the writer that made it undoes it (its nonce) |
-| `task_events` | `<task>:<seq>`, or `<task>:<version>:<op>:e<n>` | A task's history. An event of a change is written create-only and marked real after the card |
-| `task_notes`, `task_note_comments` | `<project>:<note>`, then `:<n>` | A note with its comments; above 1.5 MB, the comments are documents of their own, written first |
+| `task_events` | `<task>:<seq>`, or `<task>:<version>:<op>:e<n>` | A task's history. An event of a change is written create-only and marked real after the card. A move that sends the task back to its build column is a review round: `sent_back`, the round's `note_id`, and the `head` of its branch, written once after the move (`_schema` 2; a shape-1 event reads as no round) |
+| `task_notes`, `task_note_comments` | `<project>:<note>`, then `:<n>` | A note with its comments; above 1.5 MB, the comments are documents of their own, written first. `key`: the idempotency key of the send-back that wrote it, found again by `of_key` (`_schema` 2; a shape-1 note has none) |
 | `task_files`, `task_uploads` | `<file>`, `<upload>` | File metadata; an agent's upload. Bytes in object storage: `work/files/<project>/<file>`, parts `work/uploads/<project>/<upload>/…` |
 | `task_links` | `<task>` | A task's own links to the tasks it comes after (at most 10), with `comes_after_ids` and `after_projects` for reads the other way |
 | `board_settings` | `<workspace>`, `platform` | A workspace's board settings, over the platform's defaults |
@@ -643,7 +736,10 @@ Runs are read by task or by project: no read takes every run of the platform.
 - **The stage engine** (`RunService`) starts, prompts, resumes, cancels and stops agent sessions through the `Runs`
   port, and follows the board (its listeners) and the agent sessions (`session_changed`, the `RunEvents` port). A
   run's agent session id is its only link to the agent: the sandbox, its checkout and the agent's events are the
-  `agent_session` service's.
+  `agent_session` service's. Only a link made by hand (`AgentStay.by_hand`) becomes a run of origin `linked`
+  (`agent_linked`): a session the engine started has its run already. That run may have stopped before the link is
+  heard (the task left the column while its agent started), and a `linked` run made from it would keep the next
+  column's agents from starting.
 - **A start from Ready.** You start an agent of the next column while the task waits for you: the board moves the task
   and calls back between the move's events and its card (`TaskBoard.begin`'s `in_flight`), where the engine writes the
   run create-only with the move's op. Each attempt of the move writes its own run; the engine marks real the one the
@@ -660,7 +756,8 @@ Runs are read by task or by project: no read takes every run of the platform.
   API's composition runs one.
 - **Landing.** `LandingService` lands a task that enters the column that lands (Done, on Standard): with git through
   `Lander`, or through its pull request (`PullLanding`) when its project has a forge and pull requests on. Entering
-  QA opens or updates the pull request (`PullRequestService`); a refresh reads the open ones project by project. Each
+  QA opens or updates the pull request (`PullRequestService`); a refresh reads the open ones project by project. Done
+  merges only the head that was reviewed at QA (see "Landing on `source_control`", "The head that Done merges"). Each
   service keeps one lock per task within a process, and reads a record under that lock before it saves it. A landing
   or a record saved by another process since it was read is not overwritten (`LandingChanged`, `PullRequestChanged`):
   the service logs it, and a caller that would go on with the saved record stops there. A Retry or a discard is
@@ -684,9 +781,73 @@ Runs are read by task or by project: no read takes every run of the platform.
 Landing is forge only: no git runs in the work service. The agent commits and pushes its task's branch from its own
 sandbox; QA opens a pull request on the forge, and Done merges it. No sandbox has to be alive at QA or at Done.
 
+**The head that Done merges.** Done merges only the head that was reviewed: the first head of the task's branch read
+in the task's last stay in the column that opens its pull request (QA on Standard). The record holds the review as a
+fact, not only as `pushed`: `PullRequestRecord.review_entered` (the stay started a review) and `reviewed` (the head it
+read; None until a read finds the branch). `pushed` stays the lease of the next push. The guard fails closed:
+
+- Each entry into the column (`PullRequestService.task_moved`) starts a new review: it saves `review_entered` and
+  forgets the old `reviewed` before anything is pushed. The first head that the stay reads becomes `reviewed`, whatever
+  comes of it: a pull request, nothing ahead of the target, no target on the remote, or a failed open after the read
+  (`Lands.push` gives the branch's head with `nothing` and `unpushed` too). An entry that failed before any read (the
+  push step itself failed, or the branch is missing) leaves `reviewed` None: the next `open` or `retry` in the same
+  stay reads the head, and it becomes `reviewed`. The reviewed head is the head the stay read, also when the pull
+  request could not be updated at it: the reviewer sees the branch in the Changes tab, which reads the branch, not the
+  forge's pull request. An entry that gives the task no pull request (the project names no
+  repository, pull requests are off, a subtask, landing off) starts no review and forgets both, unless the record has a
+  pull request the work service follows.
+- A re-open in the column (`open`, `retry`) never moves a `reviewed` that the stay already read: a branch at another
+  head fails the record with the reason, and nothing is opened or updated. The refresh never changes it either: a push
+  during QA shows as the record's `head_commit`.
+- Done reads the branch's head again (`Lands.push`), right after the secret scan and before "nothing to land" or "not
+  pushed". A record that started a review, or has a pull request the work service follows, needs `reviewed` equal to
+  that head. Otherwise nothing merges: the landing fails with "PR #N's head moved after the review at <sha>: it is <sha>
+  now, so nothing merged", "The task's branch moved after the review at …" (no pull request yet), or "… has no head
+  that was reviewed" (`HeadNotReviewed`). Nothing is published, so `pushed` and `reviewed` do not change. A branch put
+  back onto its target before the task entered the column again was read there, so it ends as "nothing to land", as
+  before. The pull request on the forge follows its branch, so it shows the new head (and `read_for_landing` keeps it
+  as `head_commit`): a person could still merge it there by hand.
+- `PullLanding.takes` treats a record that started a review as taken, even with no pull request number: it never
+  falls back to a merge of the branch as it is now (`Lands.land`), even when pull requests were turned off or the
+  project names no repository after the review. The landing fails with the reason, and the text says to fix it (the
+  target branch must exist), then Retry, or to move the task to QA again.
+- The merge is pinned to that head (`merge(head_sha=...)`): a push between Done's read and the merge is refused by the
+  forge, and the landing fails with "PR #N's head moved after it was read at <sha>". A forge that still shows another
+  head after `head_tries` reads fails the same way (a Retry helps only if the forge was slow). A record with no head
+  that the work service pushed merges nothing.
+- After a failure a Retry refuses again, since the record still holds the head that was reviewed. The text says what
+  to do: move the task back to QA (or send it back), which reviews the new head, then move it to Done again. A task
+  with a pull request whose project turned pull requests off, or names no repository, gets no new review in QA: its
+  text says to turn them on again (or name the repository again) first.
+- Only a task that never started a review (`pull_requests` off at QA, or QA skipped) has no head that was reviewed:
+  Done opens the pull request and merges it at once, pinned to the head it reads. Done saves that head as `reviewed`
+  when it opens the pull request, so a Retry (failing checks, a slow forge) or a resume after a restart merges only it. A record from before repositories (a
+  number, no repository) counts as none. A record of shape 2 reads with `reviewed` = `pushed` (`_reviewed_as_pushed`).
+- A task that lands on a new branch: QA puts its branch onto the new branch (`SourceControlLands._put`), so `reviewed`
+  is the new branch's head, a merge commit after the first round. The record also keeps `reviewed_from`, the head of
+  the task's own branch read with it (`PushResult.branch_commit`; the same commit as `reviewed` for any other task).
+  - A re-open in QA pins the push to it (`PushSpec.pin`): a branch with work at another head is put nowhere
+    (`HeadNotReviewed` before `_put`), and the record fails with the reason, as above.
+  - Done lands such a task through `Lands.land`, its pull request left open, as before, but pinned
+    (`PullLanding.reviewed`, `LandSpec.pin`): a task branch at another head, gone, or put back onto the new branch,
+    merges nothing and fails with "The task's branch moved after the review at …" (`HeadNotReviewed`, before "nothing
+    to land"); one that started a review and read no head fails with "… has no head that was reviewed", before
+    `Lands.land` reads anything. The merge onto the new branch is pinned to that head (`head_sha`), and a push between
+    the read and the merge fails the same way. Pull requests turned off after the review change nothing of this.
+    Only a new-branch task that started no review lands its branch as it is now: one that never entered QA, or
+    whose origin branch the work service doesn't know (no `made_from`, no `new_from`), as QA opens no pull request for
+    it and starts no review.
+  - The git `Lander` (not bound) can't hold a landing to a head: it refuses a pinned `LandSpec` or `PushSpec`
+    (LandingFailed), so a composition that binds it never merges an unpinned head.
+  - A record of shape 3 reads with `reviewed_from` = `reviewed` (`_reviewed_from_as_reviewed`): for a new-branch task
+    whose new branch took the work as a merge, the branch is not at it, and Done lands nothing until QA again.
+
 **The repository.** `Project.repository` is the `source_control` id of the repository the project's tasks land in:
 `acme/app` on the default forge, `github:acme/app` on a named forge. None: it names none, and nothing of it lands.
-The catalog checks its shape only (`repository_ok`); the service layer checks that the caller may read it. A project
+The catalog checks its shape only (`repository_ok`); the service layer checks that the caller may read it. The shape is
+`coding_environment`'s rule (`CodingEnvironmentPorts.repository_ok`), copied, since the domain imports no service: a
+project names only a repository a build can clone. `projects/domain/repository_id_test.py` and
+`coding_environment/tests/repository_id_test.py` hold the same cases. A project
 document of shape 1 (a forge detected from its git remote, its reason, its time, the host confirmed for its token)
 reads as one with no repository (`_schema` 2, `upcasts`). `ForgeInfo` and `PullRequestRecord.forge` hold the repository
 id (`ForgeInfo.forge_name`: the named forge, None for the default one). A pull request record of shape 1 reads with no
@@ -700,7 +861,7 @@ source_control_branch_lister.py`, `runs/adapters/secondary/secret_service_scan.p
 | Port | Adapter | What it does |
 |---|---|---|
 | `runs.Forges` | `SourceControlForges` | `detect`: the project's repository, or "no repository" with the reason. `open_or_update`: the open proposal for the same head and target, else `create_proposal`; `update_proposal` when the title or the body changed. `pull_request`: `get_proposal` (its `head_sha`) and `list_checks`, as the forges' adapters map check states (a success whose conclusion is `skipped` or `neutral` is SKIPPED). `mergeable` is True when the forge says it merges, else None, never False: `source_control`'s False is a conflict or much else (a pipeline running, approvals missing, a draft, a forge still checking), so the refresh never sends a task back for a conflict it can't tell; Done's merge does (`MergeConflictError`). `merge`: a failing check is named first, then `merge(head_sha=...)`: `ProposalHeadChangedError` is `PullHeadChanged`, `MergeConflictError` is `PullConflict`, `MergeBlockedError` is the forge's reason. `close` (its comment first, best effort), `reopen`, `set_base`: `update_proposal` |
-| `runs.Lands` | `SourceControlLands` | `push`: the head of the task's branch (`list_branches`); none is `unpushed` ("the agent did not push its branch"); nothing ahead of the target (`get_diff`) is `nothing`; a value of a secret is `secrets_found`. A new-branch task's work goes to its new branch: made at the task's head when the forge lacks it, else, while it is where the work service put it (`lease`), the task's branch merges into it through a proposal pinned to the head; the new branch is never deleted, as it is the head of the task's pull request, which GitHub and Forgejo close when its head branch goes. A conflict there is git's refusal (merge the new branch into the task's branch, push again), and the proposal that tried it is closed. `land` (Done with pull requests off, a subtask onto its family branch, a new-branch task onto its new branch): a base the forge lacks is made from `create_from` (`create_branch`), then a proposal is opened and merged at once with `head_sha`; a conflict is `conflict`; the task's branch is deleted after. `merged`: deletes the task's branch (gone already is fine), unless it holds more than what merged or someone pushed to it since. After a merge (and when there is nothing to land), a branch the forge does not delete (protected, a delete the caller may not make, no answer) is a note on the landing, never a failure: the work landed, and a Retry would fail the same way. `discard`: deletes the task's branch, and a new branch that holds nothing its origin lacks; the landing service closes the pull request |
+| `runs.Lands` | `SourceControlLands` | `push`: the head of the task's branch (`list_branches`); none is `unpushed` ("the agent did not push its branch"); nothing ahead of the target (`get_diff`) is `nothing`; a value of a secret is `secrets_found`. A new-branch task's work goes to its new branch: made at the task's head when the forge lacks it, else, while it is where the work service put it (`lease`), the task's branch merges into it through a proposal pinned to the head (with `pin`, only while the task's branch is at that head: else `HeadNotReviewed`, and nothing is put there); `branch_commit` is the head of the task's branch it read; the new branch is never deleted, as it is the head of the task's pull request, which GitHub and Forgejo close when its head branch goes. A conflict there is git's refusal (merge the new branch into the task's branch, push again), and the proposal that tried it is closed. `land` (Done with pull requests off, a subtask onto its family branch, a new-branch task onto its new branch): a base the forge lacks is made from `create_from` (`create_branch`), then a proposal is opened and merged at once with `head_sha`; with `pin`, a task's branch at another head, or gone, lands nothing (`HeadNotReviewed`, before "nothing to land" and before a branch the agent did not push is git's refusal), and a push between the read and the merge is `HeadNotReviewed` too; a conflict is `conflict`; the task's branch is deleted after. `merged`: deletes the task's branch (gone already is fine), unless it holds more than what merged or someone pushed to it since. After a merge (and when there is nothing to land), a branch the forge does not delete (protected, a delete the caller may not make, no answer) is a note on the landing, never a failure: the work landed, and a Retry would fail the same way. `discard`: deletes the task's branch, and a new branch that holds nothing its origin lacks; the landing service closes the pull request |
 | `runs.Retargeting` | `SourceControlRetargeting` | The new target must be a branch of the repository (`list_branches`), or, for a new branch, is made from the old one. An `origin/` before either name is dropped: the forge has branches, not remotes. The runs and the landings record it; `PullRequestService.rebase` moves an open pull request onto it (`set_base`), and one the forge does not move keeps why on its record until the next push moves it |
 | `runs.SecretScan` | `SecretServiceScan` | The secret service's scan (`Secret.scan`) of the texts, with the keys of the secrets given to the project's agents |
 | `projects.BranchLister` | `SourceControlBranchLister` | The repository's branches (`list_branches`); `fetch` reads nothing more |
@@ -720,6 +881,10 @@ repository or head still stops the landing. A file the forge gives with a size b
 scanned: it stops the landing, by its path. A file list the forge cut (`Diff.truncated`: GitHub at 300
 files, GitLab's overflow) stops it: nothing opens and nothing lands, as a file left out could hold a value. A
 found key stops it: the result names the secret and the file, never the value, and the task goes back to its builder.
+The agent pushed the branch before the scan, so the value is on the forge already, in the branch and in an open pull
+request of the task (a rewrite does not take old commits off the forge: GitHub keeps `refs/pull/N/head`). The note says
+so, names the pull request, asks for the secret to be rotated first, and tells the builder to rewrite the branch in its
+sandbox and push it again (`--force-with-lease`).
 No secret value enters the work service: the secret service compares. A key it cannot scan (gone, or not the caller's
 to scan) stops the landing too, by name (`SecretsUnopened`). The scan takes at most `MAX_SCAN_KEYS` keys and
 `MAX_SCAN_CHARACTERS` characters a call: the adapter sends the keys in batches, and the texts in pieces of half that
@@ -727,8 +892,10 @@ size, a long text in pieces that overlap. The secret service scans for a user on
 `CallContext` (the engine alone) scans nothing, and stops by name.
 
 **A conflict** on the forge merges nothing: the landing ends `CONFLICT` and the task goes back to its builder, with a
-note to rebase the branch onto the forge's target in its sandbox and push it again (`--force-with-lease`). It is not a
-git refusal: no landing agent starts.
+note to rebase the branch onto the forge's target in its sandbox and push it again (`--force-with-lease`). The note
+gives what the forge said of the conflict (`PullConflict.detail`, `LandResult.conflict_detail`, on one line and at most
+`CONFLICT_DETAIL` characters): Forgejo names the paths changed on both sides. It is not a git refusal: no landing agent
+starts.
 
 **Not bound** (forge-only landing does not use them): `runs.Landing`, `runs.BaseUpdates`, `runs.RetargetGit`, and the
 git steps `Lander` and `Retargeter` over them.
@@ -745,6 +912,60 @@ patches, checks, conflicts, merge refusals, cut file lists, a diff with each com
 protected branches, a proposal closed with its head branch), behind one `SourceControlService(default, forges={"github": ...})`, which routes `name:owner/repo` ids. The `SecretScan` contract runs
 on `InMemorySecretScan` and on `SecretServiceScan` over the secret service. `runs/domain/landing_scenario_test.py` runs
 the board, the landing and the pull requests on these adapters, on both forges.
+
+## Changes and review rounds
+
+People read a task's changes on the forge, and send the task back to its builder with line comments, one round at a
+time.
+
+**A round** is a move of the task back into a column of its workflow that builds, from a column after it (by a person,
+by an agent, or by a send-back). The board marks the move's event (`sent_back`) and names the round's note (`note_id`):
+the note given, else the newest note the same person or agent wrote in the column it leaves. No forge call runs under
+the board's lock. The stage engine hears the move (`task_moved`), reads the head of the task's branch on the forge as
+the mover (`runs.BranchHeads`, bound to `SourceControlBranchHeads`: `list_branches`, at most `ROUND_HEAD_SECONDS`), and
+records it on the round (`runs.RoundRecords`, bound to `BoardRounds`: `TaskBoard.record_round_head`, written once) before
+the builder starts or resumes. The round is the one of that move: the listener passes the task's new `stage_since`, and
+the move's event has the same time, so a slow read never writes its head on a later round between the same columns.
+The builder's brief and resume note say the round's head (`round_head`); the next reviewers read `git diff <head>..HEAD`
+first (`since_round`). A head is told only while the branch the brief names still holds it (`BranchHeads.holds`): after
+a rebase, or on a new branch of a new build, the brief names none. A head that can't be read (no repository, no branch
+on the forge, no answer) leaves the round with none: the reviewers read the whole diff. `Work.list_rounds` gives each round's
+number, who sent the task back and when, its head and its note.
+
+**A send-back** (`Work.send_back`, `AddNote` and `MoveTask`) writes one note with its `LineComment`s (the rules of
+`board/domain/comments.py`; `end_line` defaults to `line`) and moves the task into the column its workflow builds in
+(`TaskBoard.review(..., send_back=True)`). With an idempotency key (kept per project), the note carries the key and the
+move takes an op id made from it: a repeat finds the note (`of_key`) and the move done, and writes nothing; a repeat
+after a lost move moves the task with the same note, unless the task changed since the first call (it entered a
+column after the note, or was saved after the lost move's events read it): that later change wins. A repeat that does
+nothing gives `SentBack.repeated` (`Reviewed.repeated` on the board): the service records no audit and the route
+announces no change. A comment with no side (proto3's empty string) is on the new side. A comment the board refuses
+writes nothing and moves nothing.
+
+**The changes** (`Work.get_changes`, `GetTask`): the runs domain gives where they are (`changes_place`: the build's
+branch, or the family branch, and its base); the project's repository says which forge. `host/task_changes.py` reads
+the branches and the diff through `source_control` in the caller's thread, as the caller (`source_control` checks
+`ListBranches` and `GetDiff`): from the head of the base branch now (an `origin/` before it is dropped; not the commit
+the task was cut at: the forge compares from the merge base, so the diff is the same until the branch merges its base
+again), or, with `since`, from that round's head, to the head of the task's branch. Since a round, the branch must
+still hold that head (`holds_commit`: the reverse compare, from the branch's head to the old head, lists no file).
+Forges keep the commits a rebase leaves, so without that check a diff from the old head would succeed and show the
+base's changes as the round's. Each file gives its path, old path, status, additions,
+deletions and patch. The limits (`runs/domain/changes.py`): `MAX_FILES` (300) files, then `truncated` (also when the
+forge cut its own list); `MAX_FILE_PATCH` (256 KiB) of one file's patch and `MAX_PATCHES` (2 MiB) of all of them, in
+UTF-8 bytes: a file past a limit has no patch and `too_large`. A binary file (git's "Binary files … differ" or "GIT
+binary patch" line, no hunk) has no patch and `binary`. GitHub's compare gives no patch at all for a binary file: there
+it has neither a patch nor `binary`, as a file whose patch GitHub left out. Nothing to show gives `nothing` with its reason: `NoChanges`'
+kinds (`nothing`, `landed` with its commit, `gone`), `no_repository` (the project names none) and `unpushed` (the
+forge has no such branch). A repository the caller may not read, a missing base, a round with no head or one the
+branch no longer holds (a rebase, or a branch made again) are `WorkInvalid`; a forge that does not answer is `WorkUnavailable`; a refused
+`GetDiff` is IAM's `PermissionDeniedError`.
+
+**Tests.** `board/domain/rounds_test.py` (the rounds on the board, the keyed send-back), `runs/domain/rounds_test.py`
+(the head read and told), `runs/domain/changes_test.py` (the limits), and `WorkService_changes_test.py` (the service on
+`InMemoryRuns` and the in-memory forges, both forges, SQLite and PostgreSQL: a diff, a diff since a round, a diff since
+a round the branch was rebased after, each limit, a send-back whose builder is told the note and the head, a repeat that
+records nothing, and the IAM checks).
 
 ## The coordinators' documents
 
@@ -902,6 +1123,47 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   `work_store` in another.
 - Domain tests use the in-memory adapters.
 - PR CI runs `make test-work-core` on Python 3.11 and 3.12 with a PostgreSQL 17 service.
+- A test with one work host gives it a lease of 10 s. Each renewal goes through the store's threads: on a loaded
+  runner, a 1 s lease runs out before its renewal, and the host stops serving (`WorkUnknown`). Only the tests of a
+  handover between hosts, and those of the host's own tick loop (`host/schedules_tick_test.py`), keep short leases.
+- `host/landing_host_test.py` runs the landing in the host through `WorkService`, with IAM and `source_control` over
+  in-memory forges (the default one and `github`): QA opens the pull request and Done merges it, pull requests off,
+  whom a landing acts for and its restart while it waits for checks, `LandTask` and `source_control:Merge` refused, a
+  read-only cap, a repository its admin reads and one of a named forge placed in the workspace, and the refresh as the
+  `work` account (it reads, and may not write). The Nexus routes do the same on a serving engine and a client engine
+  (`work__primary_adapter__FastAPI_landing_test.py`).
+- **The landing from end to end.** `tests/landing_world.py` wires the work host as the engine does (`AgentSessionRuns`
+  with `repository_of`, `SourceControlBranchHeads`, `LandingBinding`), with IAM and the `agent_session` service on the
+  fake ACP agent. Its sandboxes run no git: each records what it clones, and the build's push is a
+  `source_control.upsert_files` on the task's branch, as the person its session is for, while its turn holds
+  (`hold`). QA has its helper, which starts on entry: the fake agent holds its turn on the word "wait" of the
+  helper's notes, until leaving QA stops it. Five scenarios:
+  - `lands_after_a_review_round`: Ready → In progress (the build pushes; the agent moves the task to Review) →
+    Security → QA (the pull request opens at the pushed head) → a send-back with a line comment (the round records
+    the head; the builder is told the note, the comment and the head) → a new push (the changes since round 1 are
+    that push) → QA (the same pull request, at the new head) → Done (one merge as the mover, pinned to the new head,
+    the head that was reviewed; the branch is deleted; the task has landed).
+  - `lands_once_the_qa_helper_stopped`: the QA helper's turn still runs at the move to Done. Leaving QA stops it
+    `stop_wait` after the move at most; Done waits for that and lands the task, with no Retry, and merges only
+    once the helper stopped.
+  - `a_push_after_the_review_merges_nothing`: a push after QA and before Done. Done finds a head that was not
+    reviewed, nothing merges, and the landing fails with "PR #N's head moved after the review at …". A Retry refuses
+    again. Back to QA (the pull request is updated at the new head), then Done lands the new head.
+  - `a_push_after_the_read_merges_nothing`: a push after the landing read the head and before its merge. The forge
+    refuses the merge pinned to the old head, nothing merges, and the landing fails with "PR #N's head moved after
+    it was read at …". A Retry refuses (the push was not reviewed); back to QA, then Done lands the new head.
+  - `a_new_branch_task_with_a_push_after_the_review_merges_nothing`: a task that lands on a new branch (chosen on
+    the board, `choose_target`, as the service has no operation for it yet). QA makes the new branch at the task's
+    head and opens its pull request into main. A push after QA: Done merges nothing onto the new branch and fails
+    with "The task's branch moved after the review at …"; a Retry refuses again. Back to QA (the new branch takes the
+    new head, pinned to it), then Done lands it, with the pull request left open for others.
+
+  `host/landing_end_to_end_test.py` runs them on the in-memory forges (the default one and `github`), on SQLite and
+  PostgreSQL, in CI. `host/landing_live_test.py` runs them on live scratch repositories: Forgejo as the default forge,
+  GitHub as the named forge `github` and gitlab.com as the named forge `gitlab`, each beside an in-memory default
+  forge. Each runs only when the variables of its adapter's own live test are set (see the file), and skips
+  otherwise. Each run writes its own file on a branch of its own, and closes its pull request and deletes its branch
+  when it fails.
 - `tests/work_contract.py` is the generic contract of `Work`: `tests/work__service__generic_test.py` binds it to the
   service in process and to the NATS client over a local `nats-server` (skipped without one; CI's job "Kernel services
   and their NATS clients over a real broker" runs it, and fails a skip). `tests/work_nats_test.py` checks the error
@@ -946,19 +1208,14 @@ These ports have an in-memory adapter and no ABI binding yet:
 | `workflows.TaskPlaces` | `BoardTaskPlaces` joins it to the board, composed by the host; its `still()` holds one process only: the work lease's |
 | `board.WorkflowSource` cache | `CatalogWorkflowSource` keeps the workflows it read until its own process's catalog changes them: only the holder of the work lease changes them |
 | `workflows.SeedSource` | Workspace settings, with the API |
-| `projects.BranchLister` | `SourceControlBranchLister` (`InMemoryBranchLister` for tests) |
 | `projects.WorkflowDefaults` | `CatalogWorkflowDefaults` joins it to the workflows catalog; composed by the host |
 | `runs.Landing`, `runs.BaseUpdates`, `runs.RetargetGit` | Not bound: landing is forge only (`InMemoryLanding`, `InMemoryBaseUpdates`, `InMemoryRetargetGit` for the tests of `Lander` and `Retargeter`) |
-| `runs.Lands`, `runs.Retargeting` | `SourceControlLands`, `SourceControlRetargeting` |
-| `runs.Forges` | `SourceControlForges` (`InMemoryForges` for tests) |
-| `runs.SecretScan` | `SecretServiceScan`, with the keys of the secrets given to a project's agents (`InMemorySecretScan` for tests) |
 | `runs.TaskIssues` | The issue sources, by repository id |
-| `runs.LandingWait` | The landing service's own wait (`InMemoryLandingWait` for tests) |
 | `runs.OfferedModels` | `ProfileOfferedModels` exists (`RecipeBinding.offered_models()`); no consumer is composed with it yet |
 | `runs.SecretSource` | The secret service: the names of a project's secrets |
 | `runs.TaskSource`, `runs.ProjectSource`, `runs.WorkflowSource` | Already joined (`BoardTasks`, `CatalogProjects`, `CatalogRunWorkflows`); composed by the host |
 | `board.ColumnSessions`, `board.TargetRules` | Already joined to the runs (`RunsColumnSessions`, `RunsTargetRules`); composed by the host |
-| `board.ArchiveRules`, `board.LandingStatus`, `board.Landings`, `board.Retargets` | Already joined to landing (`LandingArchiveRules`, `RunsLandingStatus`, `RunsLandings`, `RunsRetargets`); the host composes `RunsLandingStatus`, the others come with landing |
+| `board.Landings` | Already joined to landing (`RunsLandings`); the agents' task tools compose it |
 | `board.ProjectSecrets`, `board.TaskSecrets` | The secret service and the grants of secrets to sandboxes |
 | `board.TaskProposals` | The coordinators |
 | `board.AgentTaskServer`, `board.AgentTaskClient` | The agent sessions' tools, with the API |

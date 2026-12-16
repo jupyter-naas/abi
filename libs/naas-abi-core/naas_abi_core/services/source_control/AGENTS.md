@@ -65,7 +65,11 @@ publishes `ProposalMergeBlocked` with the reason, as for
 `Proposal.head_sha` (12), and the error code `PROPOSAL_HEAD_CHANGED`, which the
 client raises again as `ProposalHeadChangedError`. GitHub compares the head
 before it asks, then sends `sha` in the merge body, and maps its 409 "Head
-branch was modified" to `ProposalHeadChangedError`.
+branch was modified" to `ProposalHeadChangedError`. Just after a push, GitHub
+can still show the old head and answer the merge with 405 ("Base branch was
+modified. Review and try the merge again." or "Pull Request is not
+mergeable"): the adapter then reads the pull request again and gives
+`ProposalHeadChangedError` once the head moved (see "GitHub adapter").
 
 ### Update a proposal
 
@@ -322,9 +326,9 @@ in its message.
   `ValidationError` (InMemory, LocalGit, and Forgejo after it checks that the
   repository exists).
 - `Diff.truncated` says that the forge cut the file list, so files that
-  changed may be missing: GitHub at 300 files, GitLab when its diffs overflow.
-  Forgejo builds the list from each commit's files, InMemory and LocalGit list
-  every file: never cut. A caller that must see each changed file (a secret
+  changed may be missing: GitHub at 300 files, GitLab when its diffs overflow,
+  Forgejo at 300 files (`MAX_DIFF_FILES`, see "Forgejo diff"). InMemory and
+  LocalGit list every file: never cut. A caller that must see each changed file (a secret
   scan) stops on a cut list.
 - Forgejo and LocalGit raise `NotImplementedError` for `mint_repo_token`
   and `revoke_repo_token`; GitLab mints one only with `repo_tokens: true`
@@ -366,7 +370,147 @@ adapter test class runs (subclass `GenericSourceControlSecondaryAdapterTest`):
   and GitLab keep their `FakeSession` tests in CI: there is no live forge there.
   GitHub runs it live in `GitHubAdapter_live_test.py` (see "GitHub adapter").
   GitLab can run it live in `GitLabAdapter_live_test.py`, but that run has not
-  been done yet (see "GitLab adapter").
+  been done yet (see "GitLab adapter"). Forgejo runs it live in
+  `ForgejoAdapter_live_test.py` (with a branch diff, see "Forgejo diff", and
+  a merge conflict, `test_live_merge_conflict`). It
+  passes on Forgejo 9.0.3 and 11.0.16 with the token of a user who is not an
+  administrator (the repository token step is skipped). See "Forgejo answers
+  of the landing scenario".
+
+### Forgejo answers of the landing scenario
+
+Forgejo 9 and 11 answer some steps in their own way. The adapter maps them to
+the port's contract (checked live on both versions):
+
+- **Comments on a line.** `add_comment(path=, line=)` makes a review that
+  comments (`POST /pulls/{n}/reviews` with `comments`, `new_position`); the
+  comment is in that review (`GET /pulls/{n}/reviews/{id}/comments`), not in
+  the issue comments. `list_comments` gives the issue comments
+  (`GET /issues/{n}/comments`) and the comments of each review that has some
+  (`comments_count`; a `PENDING` review is a draft and is left out), in time
+  order. A line comment's `line` is its `position` (new side), else its
+  `original_position` (old side). A review's own body is not a comment
+  (`list_reviews` gives it). `add_comment` on a line gives the comment as
+  `list_comments` gives it (its own id, not the review's).
+- **A merge while Forgejo checks the pull request.** Just after a push, a new
+  target or a refused merge, Forgejo answers the merge with 405 `Please try
+  again later`, and nothing merges. `merge` waits and sends the same merge
+  again (with `head_sha`: pinned to the same head) after 0.5, 1, 2 and 4
+  seconds (`MERGE_CHECKING_WAITS`). Any other 405 is `MergeBlockedError` at
+  once. Live, the merge after a refused merge went through at its third try,
+  and the merge of a new pull request in 0.7 to 2.5 seconds.
+- **A merge conflict.** Forgejo gives the same 405 `Please try again later`
+  for a pull request that conflicts, and `GET /pulls/{n}` tells the two apart
+  with no field: `mergeable` is false in both, `conflicted_files` is null, and
+  an administrator sees the same. So, when the last try is still refused,
+  `merge` reads the pull request (`_still_refused`):
+  - its head is not `head_sha` any more: `ProposalHeadChangedError` (Forgejo
+    gives its 409 once its check ends);
+  - `mergeable` is true, or it has no base `sha` or head `sha`:
+    `MergeBlockedError`;
+  - else it finds the merge base of the live base and head `sha`s from the
+    compare's commits, as `get_diff` does (`_merge_base`). It does not use the
+    pull request's `merge_base`: Forgejo writes it when its check runs, so it
+    can be from before the last push (a builder that merged the base and
+    solved the conflict). No merge base (the head is in the base, no shared
+    history, a cut commit list): `MergeBlockedError`;
+  - it compares the trees of the merge base with the base's and with the
+    head's (`/git/trees`; at most `MAX_DIFF_FILES` paths a side), and merges
+    each path that both sides changed, each to its own entry, as git does
+    (`_conflicting_paths`). The mode and the blob merge each by itself: one
+    side's change, or the same change on both sides, merges (so a mode change
+    against a content change merges). Two different modes, a change against a
+    removal, two different new files, or a submodule conflict. Two different
+    contents of one file: its three blobs are read (`/git/blobs`) and their
+    lines compared (`difflib`, merge base → base and merge base → head). It
+    conflicts when a changed range of one side overlaps or touches (git
+    conflicts on next lines too) a changed range of the other, unless the two
+    changes are the same. A binary blob, a blob over `MAX_DIFF_BLOB` or one
+    the forge does not give whole conflicts. At most
+    `MAX_CONFLICT_LINE_MERGES` (20) paths get their lines compared.
+  - A path that conflicts: `MergeConflictError` ("changed on both sides: …",
+    five paths at most). Else `MergeBlockedError`: its text ends with "(not
+    all paths compared)" when a side's tree was cut, a path was over the cap,
+    a blob read failed or the budget was spent, so a person knows why a
+    Retry may not help.
+  - A read that fails (a forge error, a `requests` error, a body that is not
+    JSON) or a spent budget before the paths: `MergeBlockedError`. The reads
+    have `CONFLICT_READ_BUDGET` (15 s) from their start: each request waits
+    no longer than what is left, and none starts after it.
+
+  The lines are `difflib`'s, not git's: they can differ when lines repeat. A
+  path that git merges cleanly does not stay refused: Forgejo's check finds
+  the pull request mergeable, and it merges during the waits (live on 9 and
+  11). Only a Forgejo that checks for longer than all the waits reads the
+  paths; a false conflict then sends the task back to its builder, who
+  rebases. A conflict's merge takes about 8.3 seconds (live: 7.5 s of waits,
+  then the reads).
+- **The deadline of a merge over NATS.** `SourceControlSecondaryAdapterNATSClient`
+  gives `merge` a deadline of `MERGE_TIMEOUT_SECONDS` (30 s), or the client's
+  own `timeout_seconds` when it is longer; the other calls keep the client's
+  (10 s by default). With 10 s, a merge that goes through at its last try or a
+  conflict's reads can pass the deadline while the forge merged: the caller
+  then gets no answer, and a retry finds the pull request merged. A Forgejo
+  adapter behind NATS needs a deadline above the waits (7.5 s) plus its reads
+  (at most `CONFLICT_READ_BUDGET`, 15 s).
+- **The delete of a missing branch** is a 500 with an empty message (Forgejo's
+  log: `DeleteBranch: object does not exist`), not a 404. On a 500,
+  `delete_branch` reads the branch (`GET /branches/{name}`): its 404 is
+  `BranchNotFoundError`; a branch that is there raises the 500 again.
+- **The branches of a missing repository.** `list_branches` maps the 404 of
+  `GET /branches` to `RepoNotFoundError` (the list names no branch).
+
+### Forgejo diff
+
+Forgejo's compare (`GET /repos/{o}/{r}/compare/{base}...{head}`) gives no usable
+file list: Forgejo 9 gives only `total_commits` and `commits`; Forgejo 11 adds
+`files`, one entry for each commit that changed a path (a path two times when two
+commits change it), with no patch and no counts. The web route
+`compare/{base}...{head}.diff` is missing on Forgejo 9, and on Forgejo 11 it
+diffs from the base's head, not from the merge base. So `get_diff`:
+
+1. reads the compare's commits only. No commit: an empty diff, after this one
+   request.
+2. takes the head (the commit that is no other's parent) and the merge base: a
+   parent outside the list. When the branch merged the base, there are more
+   such parents; a compare of two of them says which one holds the other, and
+   the newest is the merge base (git's `base...head`). No such parent: the
+   branch shares no history with the base, and each file is added.
+3. compares the merge base's tree with the head's (`GET /git/trees/{sha}`, page
+   by page on `total_count`), and reads a folder only when its tree changed.
+4. reads each changed blob (`GET /git/blobs/{sha}`) and makes its patch: hunks
+   of three context lines, from the first `@@` on (as a forge's `patch`), with
+   git's `\ No newline at end of file`, and counts its added and removed lines.
+   The lines are matched by `difflib` (autojunk on, after the common first and
+   last lines): a valid patch whose hunks can differ from git's.
+
+Each path comes once, sorted. A blob with a NUL byte in its first 8000 bytes
+(git's rule) gets git's `Binary files a/x and b/x differ` line (`/dev/null` for
+a side that is missing), which the work service shows as binary. A blob over
+`MAX_DIFF_BLOB` (1 MiB) on one side is not read: no patch, counts 0. So is a
+blob that Forgejo does not give whole: over its `[api] DEFAULT_MAX_BLOB_SIZE`
+(10 MiB by default; an admin can set it lower) `/git/blobs` gives an empty
+`content` with the blob's `size`, and a decoded blob of another length than its
+tree entry's `size` gets no patch either. An empty text there would hide the new
+lines: with no patch, a reader that must see them (the landing's secret scan)
+reads the whole file, and the Changes tab shows the file with +0 −0 and "The
+forge gives no diff for this file". A mode change only, and a non-empty blob
+moved with no change (`renamed`, with `old_path`), get an empty patch. A
+submodule gets git's `Subproject commit` line on its side (the other side, a
+file, its own lines). Past `MAX_DIFF_FILES` (300) files, or with fewer commits than
+`total_commits`, the diff is `truncated`.
+
+A base Forgejo does not have is a 404; a head it does not have is a 500 (git's
+"bad revision", which Forgejo shows to an administrator only). Either one, in
+a repository that exists, is `ValidationError`; for a 500 the adapter first
+reads the head's commit (`GET /git/commits/{head}`, the head as one encoded
+segment: Forgejo 9 and 11 find a branch with slashes there, checked live), and
+raises the 500 again when the commit is there. `get_proposal_diff` keeps the `Binary files` line of
+a binary file too.
+
+Tests: `ForgejoAdapter_diff_test.py` replays the answers of Forgejo 9.0.3 and
+11.0.16 (`forgejo_recordings/`), and checks the limits on made-up answers.
+`ForgejoAdapter_live_test.py::test_live_branch_diff` runs on a live Forgejo.
 
 ### GitHub adapter
 
@@ -465,7 +609,7 @@ source_control:
 | `list_checks` | On the head commit: `GET /commits/{sha}/check-runs` (not completed: pending; success, neutral, skipped: success, `conclusion` the forge's word; else failure) and `GET /commits/{sha}/status` (success; pending; failure or error: failure) |
 | `list_workflow_runs` | `GET /actions/runs?per_page=<limit>` (`status`: the conclusion once completed; `workflow_id`: the workflow file) |
 | `set_branch_protection` | `PUT /branches/{b}/protection` (required approving reviews, required status check contexts). 403 on a plan without protection: `AccessDeniedError` with GitHub's reason |
-| `merge` | `GET /pulls/{n}` (not open: `MergeBlockedError`; another head: `ProposalHeadChangedError`), then `PUT /pulls/{n}/merge` with `merge_method` (`merge`, `squash`, `rebase`) and `sha` = `head_sha`. 409: `ProposalHeadChangedError`; 405: `MergeConflictError` when `mergeable` is false, else `MergeBlockedError` with GitHub's reason |
+| `merge` | `GET /pulls/{n}` (not open: `MergeBlockedError`; another head: `ProposalHeadChangedError`), then `PUT /pulls/{n}/merge` with `merge_method` (`merge`, `squash`, `rebase`) and `sha` = `head_sha`. 409: `ProposalHeadChangedError`. 405: nothing merged; `GET /pulls/{n}` again: another head is `ProposalHeadChangedError`, `mergeable` false is `MergeConflictError`. Else, for the 405s that GitHub gives while it still works on a push ("Base branch was modified. Review and try the merge again.", "Pull Request is not mergeable"; `_MERGE_RETRY_REASONS`), the same merge (still pinned to `head_sha`) after 0.5, 1, 2 and 4 seconds (`MERGE_RETRY_WAITS`). After the last wait, or for any other 405 (a branch rule): `MergeBlockedError` with GitHub's reason. Live, the merge pinned to the head read before a push got 405 "Pull Request is not mergeable", and the read after it showed the new head |
 | `mint_repo_token` | `auth: app`: `POST /app/installations/{id}/access_tokens` with `repositories: [<name>]` and `permissions: {contents: <read or write>, metadata: read}`; username `x-access-token`; `expires_at` is GitHub's (1 hour at most, whatever `ttl_seconds`). `auth: token`: `NotImplementedError` (the sandbox gets the one token through the secret grant) |
 | `revoke_repo_token` | `auth: app`: `GET /installation/repositories` with that token (401, or another repository: nothing to revoke), then `DELETE /installation/token` with it (401: revoked already). `auth: token`: `NotImplementedError` |
 

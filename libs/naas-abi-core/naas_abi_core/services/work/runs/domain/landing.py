@@ -5,6 +5,7 @@ import asyncio
 import dataclasses
 import logging
 from collections.abc import Callable, Coroutine, Iterable
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -19,10 +20,12 @@ from naas_abi_core.services.work.runs.domain.models import (
     DiscardSpec,
     Ending,
     GitRefused,
+    HeadNotReviewed,
     LandingChanged,
     LandingFailed,
     LandingStatus,
     LandSpec,
+    MovedIn,
     Origin,
     ProjectInfo,
     PullOutcome,
@@ -41,6 +44,7 @@ from naas_abi_core.services.work.runs.domain.models import (
 from naas_abi_core.services.work.runs.domain.moves import lower_first
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 from naas_abi_core.services.work.runs.ports import (
+    Acting,
     LandingRepository,
     Lands,
     ProjectSource,
@@ -52,6 +56,8 @@ if TYPE_CHECKING:
     from naas_abi_core.services.work.runs.domain.pull_landing import PullLanding
 
 log = logging.getLogger(__name__)
+# `_started`'s person by default: the caller's (`Acting.who`).
+_CALLER = object()
 
 # Nothing can land, or be discarded, while one of these goes on, or after it.
 BUSY = {
@@ -107,9 +113,12 @@ class LandingService:
         stop_wait: float = 150.0,
         poll: float = 1.0,
         pull_landing: "PullLanding | None" = None,
+        acting: Acting | None = None,
     ) -> None:
         """The task's agents leave its stages first: landing waits `stop_wait` seconds at most for the ones in its
-        sandbox to stop. Without `pull_landing`, every task lands through `Lands.land`."""
+        sandbox to stop. Without `pull_landing`, every task lands through `Lands.land`. `acting`: whom each landing
+        acts for, kept on it, so that one waiting for checks goes on for that person after a restart; without it, it
+        goes on as the adoption's caller."""
         self._tasks = tasks
         self._projects = projects
         self._lander = lander
@@ -119,6 +128,11 @@ class LandingService:
         self._stop_wait = stop_wait
         self._poll = poll
         self._pull_landing = pull_landing
+        self._acting = acting
+        # The landings that sleep between two reads of their pull request's checks (`_Wait`), and whether the service
+        # stops: a landing that comes to its wait after that stops there.
+        self._waiting: set[asyncio.Task[Any]] = set()
+        self._stopping = False
         self._listeners: list[Callable[[], None]] = []
         self._start_listeners: list[Callable[[int], None]] = []
         self._failure_listeners: list[Callable[[TaskLanding], None]] = []
@@ -165,6 +179,18 @@ class LandingService:
             lock is not None and lock.locked()
         )
 
+    async def stop_waiting(self) -> None:
+        """At a stop: the landings that wait for the checks of their pull request stop waiting now, not when their
+        checks end. Their records stay as saved (landing, `waiting`): the next adoption goes on with them. One that reads
+        its checks now stops at its next wait, once its record is saved."""
+        self._stopping = True
+        waiting = [task for task in self._waiting if not task.done()]
+        self._waiting.clear()
+        for task in waiting:
+            task.cancel()
+        if waiting:
+            await asyncio.gather(*waiting, return_exceptions=True)
+
     async def settled(self) -> None:
         """Waits for landings in flight (tests, shutdown)."""
         while pending := [task for task in self._pending if not task.done()]:
@@ -206,13 +232,25 @@ class LandingService:
     def task_deleted(self, task_id: int) -> None:
         self._spawn(self._forget(task_id))
 
-    def links_lifted(self, task_id: int) -> None:
+    def links_lifted(self, task_id: int, linked_at: datetime | None = None) -> None:
         """The last link that held the task's landing lifted: in the column that lands, it lands now, as on entering
-        it. Counted at once, as a move is."""
+        it. `linked_at`: when the link that lifted was made. Counted at once, as a move is."""
         self._entering[task_id] = self._entering.get(task_id, 0) + 1
-        self._spawn(self._land_lifted(task_id))
+        self._spawn(self._land_lifted(task_id, linked_at))
 
-    async def _land_lifted(self, task_id: int) -> None:
+    async def _land_lifted(self, task_id: int, linked_at: datetime | None) -> None:
+        """It lands for the person whose move put it into the column that lands (`TaskSource.moved_in`), never for the
+        caller that lifted its last link (the work service's refresh, the person who landed the other task, or who
+        changed a link). Only when that move is what the lift lets go on (`_lift_refusal`): a landing that ran since
+        the move stays as it is, for a Retry; no person, a link made after the move, or a hold fails it for a Retry."""
+        moved: MovedIn | None = None
+        if self._acting is not None:
+            try:
+                moved = await self._tasks.moved_in(task_id)
+            except LookupError:
+                moved = None
+        person = moved.by if moved is not None else None
+        refusal: str | None = None
         try:
             async with self._lock(task_id):
                 try:
@@ -221,11 +259,45 @@ class LandingService:
                     return
                 if task.archived or not task.workflow.lands_in(task.stage):
                     return  # it moved on meanwhile: entering the column again lands it
-                ready = await self._record_entering(task_id)
+                if self._acting is not None:
+                    stays, refusal = await self._lift_refusal(task, moved, linked_at)
+                    if stays:
+                        return
+                if refusal is not None:
+                    person = None  # it acts for no one: it only fails
+                ready = await self._record_entering(task_id, person=person)
         finally:
             _uncount(self._entering, task_id)
-        if ready is not None:
+        if ready is None:
+            return
+        if refusal is not None:
+            await self._end_if_still(ready[0], LandingStatus.FAILED, error=refusal)
+            return
+        acting: AbstractContextManager[object] = (
+            self._acting.acting_for(person)
+            if self._acting is not None and person is not None
+            else nullcontext()
+        )
+        with acting:
             await self._land(*ready)
+
+    async def _lift_refusal(
+        self, task: TaskInfo, moved: MovedIn | None, linked_at: datetime | None
+    ) -> tuple[bool, str | None]:
+        """Whether a lift lands the task for the person who moved it in: (stays, refusal). `stays`: a landing started
+        since that move (it ran, failed, or kept the work), so the lift changes nothing and only a Retry lands it. Else
+        the reason it fails for a Retry, or None when it lands for that person."""
+        if moved is not None:
+            landing = await self._landings.get(task.id)
+            if landing is not None and landing.started_at >= moved.at:
+                return True, None
+        if moved is None or moved.by is None:
+            return False, NO_PERSON_LIFTED
+        if linked_at is not None and linked_at > moved.at:
+            return False, LINKED_AFTER_MOVE
+        if task.held:
+            return False, held_lifted(task.held)
+        return False, None
 
     def landing_chosen(self, task_id: int, lands: bool) -> None:
         """You turned the task's landing off, or back on. Off in Done, a landing that failed becomes work kept for you;
@@ -362,9 +434,19 @@ class LandingService:
             and landing.waiting is not None
             and self._pull_landing is not None
         ):
-            self._spawn(
-                self._resume(landing)
-            )  # waiting for checks on its pull request: it goes on
+            # Waiting for checks on its pull request: it goes on, for the person it acts for.
+            if self._acting is None:
+                self._spawn(self._resume(landing))
+            elif landing.acting_for is None:
+                await self._end(
+                    landing,
+                    LandingStatus.FAILED,
+                    error="The work service restarted while it waited for checks, and the landing names no person "
+                    "to go on for: Retry.",
+                )
+            else:
+                with self._acting.acting_for(landing.acting_for):
+                    self._spawn(self._resume(landing))
         elif landing.status is LandingStatus.LANDING:
             await self._end(
                 landing,
@@ -414,7 +496,7 @@ class LandingService:
             await self._land(*ready)
 
     async def _record_entering(
-        self, task_id: int
+        self, task_id: int, *, person: str | None | object = _CALLER
     ) -> tuple[TaskLanding, Run, ProjectInfo] | None:
         """The landing of a task that entered the column that lands, saved as landing; None when nothing lands (it
         failed, with the reason, when there was something to land). With its landing off, its work stays for you."""
@@ -443,10 +525,10 @@ class LandingService:
             if landed is not None and landed.status in BUSY:
                 return None  # back in Done while git lands or discards its work: that finishes
             # The task waits where it lands with the reason, for a Retry.
-            if (started := await self._started(task_id, found)) is not None:
+            if (started := await self._started(task_id, found, person)) is not None:
                 await self._end(started, LandingStatus.FAILED, error=str(refusal))
             return None
-        if (landing := await self._started(task_id, build)) is None:
+        if (landing := await self._started(task_id, build, person)) is None:
             return None  # saved elsewhere meanwhile: what is stored stands
         return landing, build, project
 
@@ -577,9 +659,16 @@ class LandingService:
             return None
         return family_work(task, sessions)
 
-    async def _started(self, task_id: int, build: Run) -> TaskLanding | None:
-        """The landing saved as landing; None when another process saved the task's landing meanwhile."""
+    async def _started(
+        self, task_id: int, build: Run, person: str | None | object = _CALLER
+    ) -> TaskLanding | None:
+        """The landing saved as landing; None when another process saved the task's landing meanwhile. It acts for
+        `person`, by default the caller's (`Acting.who`)."""
         current = await self._landings.get(task_id)
+        if person is _CALLER:
+            acting_for = self._acting.who() if self._acting is not None else None
+        else:
+            acting_for = person if isinstance(person, str) else None
         return await self._save(
             TaskLanding(
                 task_id,
@@ -588,6 +677,7 @@ class LandingService:
                 _branch(build),
                 self._clock(),
                 base=build.base,
+                acting_for=acting_for,
                 version=current.version if current is not None else 0,
             )
         )
@@ -640,7 +730,9 @@ class LandingService:
         self, landing: TaskLanding, build: Run, project: ProjectInfo, task: TaskInfo
     ) -> None:
         """A new branch the task made, and a subtask's family branch, are made on the forge from where they start when
-        they aren't there."""
+        they aren't there. A task that lands on a new branch and started a review in the column that opens its pull
+        request lands only the head of its branch that was reviewed (`LandSpec.pin`): at any other head, or with no head
+        reviewed, nothing merges and the landing fails, saying so; a Retry refuses again."""
         if self._pull_landing is not None and await self._pull_landing.takes(
             task, project, build
         ):
@@ -651,10 +743,19 @@ class LandingService:
                 await self._by_pull(landing, build, outcome)
                 return
         new_branch = lands_on_new_branch(task, build.base)
-        lease = None
+        lease = pin = None
         if new_branch and self._pull_landing is not None:
             # Its pull request was opened at QA from the branch pushed there.
             lease = await self._pull_landing.lease(task, build)
+            try:
+                pin = await self._pull_landing.reviewed(task)
+            except HeadNotReviewed as moved:
+                await self._end(
+                    landing,
+                    LandingStatus.FAILED,
+                    error=self._pull_landing.unreviewed(task, moved),
+                )
+                return
         family = await self._parent_checkout(task)
         spec = LandSpec(
             landing.task_id,
@@ -670,9 +771,19 @@ class LandingService:
             create_from=await self._created_from(task, new_branch),
             title=task.title,
             body=pull_body(task),
+            pin=pin,
         )
         try:
             result = await self._lander.land(spec)
+        except HeadNotReviewed as moved:
+            # The branch moved after the review: nothing merged, and only a review of the new head lands it.
+            error = (
+                self._pull_landing.unreviewed(task, moved)
+                if self._pull_landing is not None
+                else f"{moved}, so nothing merged."
+            )
+            await self._end(landing, LandingStatus.FAILED, error=error)
+            return
         except GitRefused as refusal:
             await self._count_refusal(landing.task_id)
             await self._end(
@@ -698,7 +809,7 @@ class LandingService:
         if result.conflict:
             # On the forge: it names no file. The builder rebases in its sandbox and pushes the branch again.
             await self._end(landing, LandingStatus.CONFLICT, base=result.base)
-            await self._conflict_back(landing, result.base)
+            await self._conflict_back(landing, result.base, result.conflict_detail)
             return
         if result.conflicts:
             await self._end(
@@ -760,10 +871,15 @@ class LandingService:
             return None
         return parent.base or parent.target
 
-    async def _conflict_back(self, landing: TaskLanding, base: str) -> None:
+    async def _conflict_back(
+        self, landing: TaskLanding, base: str, detail: str | None = None
+    ) -> None:
         """The forge can't merge the branch into `base`: it goes back to its builder, who rebases it in its sandbox and
-        pushes it again."""
+        pushes it again. `detail`: what the forge said of the conflict (Forgejo names the paths), which the note
+        gives."""
         stopped = f"Landing {landing.branch} onto {base} stopped: it conflicts with {base} on the forge, so nothing landed."
+        if detail:
+            stopped += f" The forge says: {detail.rstrip('.')}."
         fix = (
             f"In your sandbox, rebase the branch onto the forge's {base} (`git fetch`, then `git rebase origin/{base}`), "
             "resolve the conflict, commit, and push the branch (`git push --force-with-lease`)"
@@ -789,21 +905,33 @@ class LandingService:
         base: str,
         found: tuple[SecretFound, ...],
         against: str | None = None,
+        pull_number: int | None = None,
     ) -> None:
         """Not a git refusal: no landing agent can rewrite the branch. It goes back to its builder, as a conflict does.
-        `against`: the remote branch the commits were scanned against, which the recipe's range uses."""
+        `against`: the remote branch the commits were scanned against, which the recipe's range uses (git's landing,
+        which scans before it pushes). Without it, the landing is on the forge: the agent pushed the branch before the
+        scan, so the value is on the forge already (`pull_number`: the open pull request that holds it too), and the
+        note asks for the secret to be rotated."""
         scanned = against or base
-        stopped = f"Landing {landing.branch} onto {scanned} stopped: {_found(found)}, so nothing landed."
+        if against is None:
+            stopped = (
+                f"Landing {landing.branch} onto {scanned} stopped: {_found(found)}, so nothing merged. "
+                + on_the_forge(
+                    landing.branch, found, pull_number or landing.pull_number
+                )
+            )
+            fix = rewrite_on_the_forge(scanned)
+        else:
+            stopped = f"Landing {landing.branch} onto {scanned} stopped: {_found(found)}, so nothing landed."
+            # No editor: agents run git without a terminal, so no `rebase -i`. From where the branch left the base, so
+            # whatever the base gained since isn't undone; landing rebases onto it.
+            fix = (
+                "Rewrite the branch so that no commit holds the value, and refer to the secret by name instead: "
+                f"`git fetch`, then `git reset --soft $(git merge-base {scanned} HEAD)`, take the value out of the "
+                f"files, commit again, and check with `git log -p {scanned}..` that the value is gone"
+            )
         sent = f"{stopped} The work service sent the task back to its builder to rewrite the branch."
         await self._end(landing, LandingStatus.CONFLICT, base=base, error=sent)
-        # No editor: agents run git without a terminal, so no `rebase -i`. From where the branch left the base, so
-        # whatever the base gained since isn't undone; landing rebases onto it.
-        fetch = "`git fetch`, then " if against else ""
-        fix = (
-            "Rewrite the branch so that no commit holds the value, and refer to the secret by name instead: "
-            f"{fetch}`git reset --soft $(git merge-base {scanned} HEAD)`, take the value out of the files, commit "
-            f"again, and check with `git log -p {scanned}..` that the value is gone"
-        )
         await self._send_back(landing, stopped, fix)
 
     async def _by_pull(
@@ -822,12 +950,15 @@ class LandingService:
             return  # the task left the column while the landing waited: it ended already
         if outcome.ending is Ending.SECRETS:
             await self._stopped_by_secrets(
-                landing, build.base or "its target", outcome.found
+                landing,
+                build.base or "its target",
+                outcome.found,
+                pull_number=outcome.number,
             )
         elif outcome.ending is Ending.CONFLICT:
             base = build.base or "its target"
             await self._end(landing, LandingStatus.CONFLICT, base=base, **pull)
-            await self._conflict_back(landing, base)
+            await self._conflict_back(landing, base, outcome.conflict_detail)
         elif outcome.ending is Ending.REFUSED:
             # git refusing the push: the landing agent clears the way, as for git's other refusals.
             await self._count_refusal(landing.task_id)
@@ -1168,6 +1299,21 @@ LAND_BROKE = "The landing failed without saying why: Retry, and ask for help whe
 DISCARD_BROKE = "The discard failed without saying why: Discard again, and ask for help when it fails again."
 PULL_NOT_CLOSED = "Its pull request may still be open on the forge: close it there."
 SAVED_ELSEWHERE = "Its landing was saved elsewhere meanwhile: look again."
+LINKED_AFTER_MOVE = (
+    "The link that held it was made after it was moved into this column, so it lands for no one: Retry, and it lands "
+    "for you."
+)
+
+
+def held_lifted(held: str) -> str:
+    """Why a held task did not land once its links lifted."""
+    return f"It is held, a hold only the owner lifts: {held}. Nothing landed: Retry once it is lifted."
+
+
+NO_PERSON_LIFTED = (
+    "The tasks it waited for landed, but no person moved it into this column to land it for (an agent or the work "
+    "service did): Retry, and it lands for you."
+)
 ARCHIVED_WAITING = "It was archived while it waited for the checks of its pull request: nothing landed."
 
 
@@ -1194,10 +1340,17 @@ class _Wait:
                 if saved is None:
                     return False  # saved elsewhere meanwhile: this landing is no longer the task's
                 self.landing = saved
+            if (current := asyncio.current_task()) is not None:
+                # It sleeps until `resume`: a stop may cut it there. Once the service stops, it ends at that sleep.
+                service._waiting.add(current)
+                if service._stopping:
+                    current.cancel()
             return True
 
     async def resume(self) -> bool:
         service, task_id = self._service, self.landing.task_id
+        if (current := asyncio.current_task()) is not None:
+            service._waiting.discard(current)
         async with service._lock(task_id):
             if not await service._still(self.landing):
                 return False  # it left the column meanwhile: that ended it
@@ -1235,6 +1388,37 @@ _LEFT_DONE = {
 
 
 NAMED_SECRETS = 5  # places named in a note; the rest are counted
+
+
+def on_the_forge(
+    branch: str, found: tuple[SecretFound, ...], pull_number: int | None = None
+) -> str:
+    """Where a value the scan found is already, and what the person does first: on the forge, the agent pushed the
+    branch before the scan, and a rewrite does not take the old commits off the forge (GitHub keeps a pull request's
+    head, `refs/pull/N/head`, after a push over it). Names the secrets, never a value."""
+    names = sorted({f.name for f in found})
+    secrets = ", ".join(names)
+    where = f"in branch {branch}" + (
+        f" and in pull request #{pull_number}" if pull_number is not None else ""
+    )
+    return (
+        f"The value is on the forge already, {where}: the agent pushed it before the scan, and a rewrite of the "
+        f"branch does not take the old commits off the forge. Rotate {secrets} first: give "
+        + ("it" if len(names) == 1 else "each")
+        + " a new value where it is issued, and in the secret service."
+    )
+
+
+def rewrite_on_the_forge(base: str) -> str:
+    """How the builder takes a secret's value out of its branch on the forge, in its sandbox: from where the branch
+    left the forge's `base`, so whatever the base gained since isn't undone. No editor: agents run git without a
+    terminal, so no `rebase -i`."""
+    return (
+        "In your sandbox, rewrite the branch so that no commit holds the value, and refer to the secret by name "
+        f"instead: `git fetch`, then `git reset --soft $(git merge-base origin/{base} HEAD)`, take the value out of "
+        f"the files, commit again, check with `git log -p origin/{base}..` that the value is gone, and push the "
+        "branch (`git push --force-with-lease`)"
+    )
 
 
 def _found(found: tuple[SecretFound, ...]) -> str:

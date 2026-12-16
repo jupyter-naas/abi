@@ -62,7 +62,8 @@ def wait_for(condition, seconds: float = 20.0) -> None:
 @pytest.fixture
 def served(work_store, object_storage) -> Iterator[WorkService]:
     """A serving `WorkService` on the document adapters, without IAM."""
-    host = WorkHost(work_store, object_storage, lease_seconds=1.0)
+    # One host: a short lease is lost on a loaded machine, and nothing here takes it over
+    host = WorkHost(work_store, object_storage, lease_seconds=10.0)
     host.start()
     wait_for(lambda: host.serving)
     try:
@@ -659,6 +660,9 @@ class WorkContract:
         work.add_note(task.id, "Check the redirect.")
         work.add_file(task.id, "spec.md", "text/markdown", b"# Spec")
         work.update_task(task.id, TaskChanges(summary="Done soon."))
+        # The run of the task in Scoping starts in the background: settled first, or one read sees it and the other
+        # does not.
+        service.host.run_settled()
         reads: list[tuple[Any, Any]] = [
             (work.list_projects(WS), service.list_projects(WS)),
             (work.get_project(project.id), service.get_project(project.id)),

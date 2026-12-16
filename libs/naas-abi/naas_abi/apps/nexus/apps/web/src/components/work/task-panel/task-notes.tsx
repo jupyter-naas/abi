@@ -11,6 +11,7 @@ import { authorLabel, notesInOrder } from '@/lib/work/task-panel';
 import { may } from '@/lib/work/types';
 import { Markdown } from './markdown';
 import type { PanelState } from './panel-state';
+import { CommentList } from './task-changes';
 
 export function TaskNotes({ panel }: { panel: PanelState }) {
   const { api, task, detail, definition, allowed } = panel;
@@ -51,7 +52,8 @@ export function TaskNotes({ panel }: { panel: PanelState }) {
                   {timeAgo(note.created_at)}
                 </time>
               </p>
-              <Markdown text={note.body} />
+              {note.body && <Markdown text={note.body} />}
+              {note.comments && note.comments.length > 0 && <CommentList comments={note.comments} />}
             </li>
           ))}
         </ol>

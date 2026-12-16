@@ -256,6 +256,41 @@ async def test_a_conflict_on_the_forge_sends_the_task_back_to_its_builder_and_it
     assert w.forge.pinned(repository, 1) == head
 
 
+async def test_a_conflict_the_forge_names_the_paths_of_gives_them_to_the_builder(
+    repository,
+):
+    w = await world(repository)
+    task = await built_task(w)
+    await move(w, task.id, "qa")
+    w.forge.conflict(repository, branch(task.id), paths=("app.py", "lib/util.py"))
+
+    await move(w, task.id, "done")
+
+    assert (await w.board.task(task.id)).stage == "in_progress"
+    assert any(
+        "conflicts with main on the forge, so nothing landed. The forge says: merge conflict: changed on both "
+        "sides: app.py, lib/util.py." in note
+        for note in await notes(w, task.id)
+    )
+
+
+async def test_with_pull_requests_off_a_conflict_the_forge_names_the_paths_of_gives_them_to_the_builder(
+    repository,
+):
+    w = await world(repository, pull_requests=False)
+    task = await built_task(w, stage="qa")
+    w.forge.conflict(repository, branch(task.id), paths=("app.py",))
+
+    await move(w, task.id, "done")
+
+    landing = await w.landings.get(task.id)
+    assert landing.status is LandingStatus.CONFLICT
+    assert any(
+        "The forge says: merge conflict: changed on both sides: app.py." in note
+        for note in await notes(w, task.id)
+    )
+
+
 async def test_a_change_of_branch_is_checked_on_the_forge_and_moves_the_open_pull_request(
     repository,
 ):
@@ -347,6 +382,37 @@ async def test_a_branch_with_a_value_of_a_secret_gets_no_pull_request_and_goes_b
     record = await w.pulls.get(task.id)
     assert record.number is None
     assert all(STRIPE_VALUE not in text for text in (*texts, repr(record)))
+
+
+async def test_a_value_pushed_after_qa_stops_done_and_the_note_says_it_is_on_the_forge_in_the_open_pull_request(
+    repository,
+):
+    w = await world(repository)
+    task = await built_task(w, files={"login.py": "fixed = True\n"})
+    await move(w, task.id, "qa")
+    start = w.forge.head(repository, "main")
+    # The agent pushes a value before Done: it is on the forge, in its branch and in the open pull request.
+    w.forge.push(
+        repository, branch(task.id), {"config.py": f"KEY = '{STRIPE_VALUE}'\n"}
+    )
+
+    await move(w, task.id, "done")
+
+    landing = await w.landings.get(task.id)
+    assert landing.status is LandingStatus.CONFLICT
+    assert w.forge.head(repository, "main") == start
+    assert w.forge.proposal(repository, 1).state == "open"
+    [note] = [text for text in await notes(w, task.id) if "STRIPE_KEY" in text]
+    assert (
+        f"The value is on the forge already, in branch {branch(task.id)} and in pull request #1"
+        in note
+        and "Rotate STRIPE_KEY first" in note
+        and "push the branch (`git push --force-with-lease`)" in note
+    )
+    assert "pull request #1" in (landing.error or "")
+    assert all(
+        STRIPE_VALUE not in text for text in (note, landing.error or "", repr(landing))
+    )
 
 
 async def test_with_pull_requests_off_a_branch_with_a_value_of_a_secret_does_not_land(

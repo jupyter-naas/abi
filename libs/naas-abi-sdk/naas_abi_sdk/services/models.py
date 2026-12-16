@@ -559,6 +559,7 @@ class Project:
     issues: bool = False
     default_branch: str | None = None
     version: int = 0
+    repository: str | None = None
 
 
 @dataclass
@@ -586,6 +587,17 @@ class Task:
 
 
 @dataclass
+class LineComment:
+    path: str = ""
+    line: int = 0
+    commit: str = ""
+    text: str = ""
+    body: str = ""
+    side: str = ""
+    end_line: int | None = None
+
+
+@dataclass
 class TaskNote:
     id: int = 0
     task_id: int = 0
@@ -595,6 +607,7 @@ class TaskNote:
     created_at: datetime | None = None
     by_id: str | None = None
     by_name: str | None = None
+    comments: list[LineComment] = field(default_factory=list)
 
 
 @dataclass
@@ -654,6 +667,102 @@ class TaskDetail:
     links: list[TaskLink] = field(default_factory=list)
     history: list[TaskEvent] = field(default_factory=list)
     runs: list[TaskRun] = field(default_factory=list)
+
+
+@dataclass
+class Landing:
+    task_id: int = 0
+    status: str = ""
+    branch: str = ""
+    started_at: datetime | None = None
+    base: str | None = None
+    commit: str | None = None
+    error: str | None = None
+    ended_at: datetime | None = None
+    git_refused: bool = False
+    pull_request: str | None = None
+    pull_number: int | None = None
+    waiting: str | None = None
+    branch_note: str | None = None
+    version: int = 0
+
+
+@dataclass
+class PullRequestCheck:
+    name: str = ""
+    state: str = ""
+    link: str | None = None
+
+
+@dataclass
+class PullRequest:
+    task_id: int = 0
+    number: int | None = None
+    url: str | None = None
+    state: str | None = None
+    repository: str | None = None
+    head: str | None = None
+    base: str | None = None
+    head_commit: str | None = None
+    mergeable: bool | None = None
+    checks: list[PullRequestCheck] = field(default_factory=list)
+    reason: str | None = None
+    failed: bool = False
+    read_at: datetime | None = None
+    updated_at: datetime | None = None
+    held_reason: str | None = None
+    version: int = 0
+
+
+@dataclass
+class TaskLanding:
+    task_id: int = 0
+    landing: Landing | None = None
+    pull_request: PullRequest | None = None
+    opening: bool = False
+    starting: bool = False
+    lands: bool | None = None
+
+
+@dataclass
+class ChangedFile:
+    path: str = ""
+    status: str = ""
+    additions: int = 0
+    deletions: int = 0
+    patch: str | None = None
+    old_path: str | None = None
+    binary: bool = False
+    too_large: bool = False
+
+
+@dataclass
+class TaskDiff:
+    task_id: int = 0
+    files: list[ChangedFile] = field(default_factory=list)
+    branch: str | None = None
+    base: str | None = None
+    head: str | None = None
+    base_commit: str | None = None
+    since: int | None = None
+    truncated: bool = False
+    nothing: str | None = None
+    reason: str | None = None
+    commit: str | None = None
+
+
+@dataclass
+class ReviewRound:
+    number: int = 0
+    task_id: int = 0
+    author: str = ""
+    at: datetime | None = None
+    source: str = ""
+    target: str = ""
+    by_id: str | None = None
+    by_name: str | None = None
+    head: str | None = None
+    note: TaskNote | None = None
 
 
 @dataclass
@@ -880,12 +989,20 @@ DTO_TYPES = {
     "abi.agent_session.v1.AccessRequestRecord": AccessRequestRecord,
     "abi.work.v1.Project": Project,
     "abi.work.v1.Task": Task,
+    "abi.work.v1.LineComment": LineComment,
     "abi.work.v1.TaskNote": TaskNote,
     "abi.work.v1.TaskFile": TaskFile,
     "abi.work.v1.TaskLink": TaskLink,
     "abi.work.v1.TaskEvent": TaskEvent,
     "abi.work.v1.TaskRun": TaskRun,
     "abi.work.v1.TaskDetail": TaskDetail,
+    "abi.work.v1.Landing": Landing,
+    "abi.work.v1.PullRequestCheck": PullRequestCheck,
+    "abi.work.v1.PullRequestInfo": PullRequest,
+    "abi.work.v1.TaskLanding": TaskLanding,
+    "abi.work.v1.ChangedFile": ChangedFile,
+    "abi.work.v1.TaskDiff": TaskDiff,
+    "abi.work.v1.ReviewRound": ReviewRound,
     "abi.work.v1.BoardWorkflow": BoardWorkflow,
     "abi.work.v1.ScheduleChoice": ScheduleChoice,
     "abi.work.v1.ScheduleFile": ScheduleFile,

@@ -16,7 +16,14 @@ Paths (under ``/api/work``):
 * ``/tasks/{task_id}`` (read, change, delete), with ``/notes``, ``/files`` (and
   ``/files/{file_id}``), ``/links`` (and ``/links/{other_id}``), ``/history``,
   ``/runs`` (and ``/runs/{run_id}/stop``, ``/runs/{run_id}/events``), ``/move``,
-  ``/archive``, ``/unarchive`` and ``/approve``;
+  ``/archive``, ``/unarchive`` and ``/approve``; its landing: ``/landing`` (read),
+  ``/land`` (land, retry, or reopen and retry), ``/landing/discard`` and
+  ``/pull-request`` (open it again), each a write of ``LandTask``. A move into the
+  column that lands needs ``LandTask`` too, and ``source_control:Merge`` on the
+  project's repository (a 403 that names it); each forge call is the caller's;
+* ``/tasks/{task_id}/changes``, ``/tasks/{task_id}/rounds`` and
+  ``/tasks/{task_id}/send-back``: a task's changes on the forge and its review
+  rounds, ``work__primary_adapter__review``, which ``handlers`` joins to this router;
 * ``/workspaces/{workspace_id}/changes``: the board's changes, live, as Server-Sent
   Events (``work__primary_adapter__changes``);
 * ``/workspaces/{workspace_id}/workflows`` (list, create) and
@@ -131,6 +138,8 @@ from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__prima
     EventResponse,
     FileList,
     FileResponse,
+    LandingResponse,
+    LandRequest,
     LinkList,
     LinkRequest,
     LinkResponse,
@@ -150,6 +159,7 @@ from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__prima
     RunResponse,
     TaskChangesRequest,
     TaskDetailResponse,
+    TaskLandingResponse,
     TaskResponse,
     TaskStateResponse,
     WorkflowChangesRequest,
@@ -200,6 +210,7 @@ from naas_abi_core.services.work.WorkPorts import (
     Workflow,
     WorkInvalid,
     WorkNotFound,
+    WorkRefused,
     WorkUnavailable,
     WorkUnknown,
 )
@@ -292,6 +303,9 @@ async def _call(
         return await run_in_threadpool(fn, *args, **kwargs)
     except WorkNotFound as exc:
         raise _not_found() from exc
+    except WorkRefused as exc:
+        # A refusal whose reason the work service wrote for the caller: the right it lacks.
+        raise _error(403, "REFUSED", str(exc)) from exc
     except PermissionDeniedError as exc:
         raise HTTPException(
             status_code=403, detail="You do not have permission to do this"
@@ -532,10 +546,24 @@ async def update_project(
         "updated",
         WORK_PROJECT,
         str(updated.id),
-        settings_summary(title=body.name),
+        _project_summary(body),
         label=updated.name,
     )
     return await _project_out(user, updated, written=True)
+
+
+def _project_summary(body: ProjectChangesRequest) -> str:
+    """What a project change did, as its activity's summary: a rename first, then its
+    repository and its pull requests, which change how its tasks land."""
+    if body.name is not None or (body.repository is None and body.pull_requests is None):
+        return settings_summary(title=body.name)
+    if body.repository is not None:
+        return (
+            f"Set its repository to {body.repository.strip()}"
+            if body.repository.strip()
+            else "Cleared its repository"
+        )
+    return "Turned pull requests on" if body.pull_requests else "Turned pull requests off"
 
 
 @router.delete(
@@ -1080,6 +1108,83 @@ async def stop_run(
     run = await _call(service.stop_run, task_id, run_id)
     await _task_changed(detail.task, "updated", f"Stopped the run of {run.agent}")
     return RunResponse.model_validate(run)
+
+
+# landing
+
+
+@router.get(
+    "/tasks/{task_id}/landing",
+    response_model=TaskLandingResponse,
+    dependencies=[declares("work:GetTask")],
+)
+async def get_landing(
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> TaskLandingResponse:
+    """The task's landing and its pull request (each null when it has none). The change
+    stream sends ``task_landings`` and ``pull_requests`` when they change."""
+    await _task(service, user, task_id)
+    return TaskLandingResponse.model_validate(await _call(service.get_landing, task_id))
+
+
+@router.post(
+    "/tasks/{task_id}/land",
+    response_model=LandingResponse,
+    dependencies=[declares("work:LandTask")],
+)
+async def land_task(
+    body: LandRequest | None = None,
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> LandingResponse:
+    """Land the task now, or retry its landing. It needs ``source_control:Merge`` on
+    the project's repository: each forge call is the caller's. It goes on in the
+    background: read ``/landing``. ``reopen``: Reopen and retry."""
+    reopen = body.reopen if body is not None else False
+    detail = await _task(service, user, task_id)
+    landing = await _call(service.land_task, task_id, reopen)
+    await _task_changed(
+        detail.task, "run", "Reopened its pull request and landed it" if reopen else "Landed it"
+    )
+    return LandingResponse.model_validate(landing)
+
+
+@router.post(
+    "/tasks/{task_id}/landing/discard",
+    response_model=LandingResponse,
+    dependencies=[declares("work:LandTask")],
+)
+async def discard_landing(
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> LandingResponse:
+    """Throw away the work of a task whose landing is off: its branch, and its pull
+    request is closed."""
+    detail = await _task(service, user, task_id)
+    landing = await _call(service.discard_landing, task_id)
+    await _task_changed(detail.task, "updated", "Discarded its work")
+    return LandingResponse.model_validate(landing)
+
+
+@router.post(
+    "/tasks/{task_id}/pull-request",
+    response_model=TaskLandingResponse,
+    dependencies=[declares("work:LandTask")],
+)
+async def open_pull_request(
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> TaskLandingResponse:
+    """Open, or update, the task's pull request again, as the caller."""
+    detail = await _task(service, user, task_id)
+    landing = await _call(service.open_pull_request, task_id)
+    await _task_changed(detail.task, "updated", "Opened its pull request again")
+    return TaskLandingResponse.model_validate(landing)
 
 
 @router.get(

@@ -23,7 +23,9 @@ class InMemorySecretScan:
     def give(self, project_id: int, name: str, value: str) -> None:
         self._secrets.setdefault(project_id, {})[name] = value
 
-    async def held(self, project_id: int, texts: Sequence[str]) -> tuple[str, ...]:
+    async def held(
+        self, project_id: int, texts: Sequence[str], branch: str | None = None
+    ) -> tuple[str, ...]:
         self.scanned.append((project_id, tuple(texts)))
         secrets = self._secrets.get(project_id, {})
         if unopened := tuple(name for name in secrets if name in self._unreadable):

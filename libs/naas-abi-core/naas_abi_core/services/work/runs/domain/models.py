@@ -346,6 +346,9 @@ class Run:
         None  # the task card's version that change was written on
     )
     real: bool = True
+    # The names (never a value) of the secrets its agent session got at its start, from its profile: the keys the
+    # secret scan of the branch it works on uses. None: not known (its start could not read them).
+    secret_keys: tuple[str, ...] | None = None
     version: int = field(
         default=0, compare=False
     )  # the stored version it was read at; 0: never saved
@@ -415,6 +418,15 @@ class SessionStart:
 
 
 @dataclass(frozen=True)
+class MovedIn:
+    """The newest move of a task into the column it is in, as its history says: when (`at`), and the person who made it
+    (`by`, a principal id); `by` is None when an agent or the work service made it."""
+
+    at: datetime
+    by: str | None = None
+
+
+@dataclass(frozen=True)
 class SessionStarted:
     """An agent session started or resumed. `waiting`: it stopped at a request before it took its prompt. For a build,
     the branch its sandbox cut the task's branch from (`base`, and `base_remote` when it was the remote's), the family
@@ -427,6 +439,8 @@ class SessionStarted:
     family_base: str | None = None
     family_base_remote: str | None = None
     made_from: str | None = None
+    # The names (never a value) of the secrets the session got from its profile; None: not known.
+    secret_keys: tuple[str, ...] | None = None
 
 
 def is_real_run(run: Run, stage_ops: Iterable[str]) -> bool:
@@ -572,6 +586,9 @@ class TaskLanding:
     # checks run ("Waiting for checks on PR 41"), and, once merged, the note of what could not be done.
     pull_number: int | None = None
     waiting: str | None = None
+    # The person the landing acts for (a principal id): who moved the task or asked for it. A landing that waits for
+    # checks goes on for them after a restart (`Acting`); None: no person, and it does not go on.
+    acting_for: str | None = None
     version: int = field(default=0, compare=False)
 
 
@@ -667,9 +684,15 @@ class PullRequestRecord:
     `opened_base` is the branch its pull request was last opened into, or had its base set to: `base` is what the forge
     says now, which a hand on the forge may have changed. `moved_on_forge`: its base was changed on the forge, which the
     reason says; meanwhile `held_reason` and `held_failed` keep the reason and the failure the record had before, which
-    come back once its base is back (a failed read in between changes neither). It lives in its task's project
-    (`project_id`, never changed); `version` is the stored version it was read or saved at (0: never saved), and a save
-    of a record saved since is refused (`PullRequestChanged`)."""
+    come back once its base is back (a failed read in between changes neither). `review_entered`: the task's last entry
+    into the column that opens its pull request gave it one (an entry that gives none clears it), so Done merges only
+    `reviewed`, the first head of its branch that this stay in the column read (None until a read finds the branch).
+    `reviewed_from` is the head of the task's own branch read with it: the same commit, except for a task that lands on
+    a new branch, whose `reviewed` is the new branch's head once the work service put the task's branch onto it. Done
+    lands such a task's branch on its new branch only at `reviewed_from`. Each entry clears both; a re-open in the
+    column never moves them. `pushed` stays the lease of the next push. It
+    lives in its task's project (`project_id`, never changed); `version` is the stored version it was read or saved at
+    (0: never saved), and a save of a record saved since is refused (`PullRequestChanged`)."""
 
     task_id: int
     project_id: int
@@ -693,6 +716,9 @@ class PullRequestRecord:
     moved_on_forge: bool = False
     held_reason: str | None = None
     held_failed: bool = False
+    review_entered: bool = False
+    reviewed: str | None = None
+    reviewed_from: str | None = None
     version: int = field(default=0, compare=False)
 
     @property
@@ -770,6 +796,9 @@ class LandSpec:
     # The title and the body of the pull request a landing on the forge opens.
     title: str = ""
     body: str = ""
+    # The head of `branch` that was reviewed (a new-branch task's, read at QA): a branch at another head, or gone, lands
+    # nothing (HeadNotReviewed), and the merge is pinned to it. None: the branch lands at its head now.
+    pin: str | None = None
 
     @property
     def project(self) -> Checkout:
@@ -817,6 +846,8 @@ class LandResult:
     conflict: bool = False
     # The pull request a landing on the forge opened and merged: its number.
     pull_number: int | None = None
+    # With `conflict`: what the forge said of it (Forgejo names the paths changed on both sides), for the builder.
+    conflict_detail: str | None = None
 
 
 @dataclass(frozen=True)
@@ -944,6 +975,9 @@ class PushSpec:
     # Done pushes before it merges: the task's checkout must hold nothing uncommitted, as landing requires, since
     # removing it after the merge loses it.
     clean: bool = False
+    # The head of `branch` that was reviewed (a re-open in the column that opens the pull request of a new-branch task):
+    # a branch with work at another head is put nowhere (HeadNotReviewed), so `head` keeps what was reviewed.
+    pin: str | None = None
 
     @property
     def project(self) -> Checkout:
@@ -957,8 +991,12 @@ class PushSpec:
 @dataclass(frozen=True)
 class PushResult:
     """What pushing left: where the pull request goes. `head` and `base` are branch names on the remote; `commit` the
-    commit pushed. With `secrets_found`, nothing was pushed; with `unpushed`, nothing was pushed either, and it says why
-    (the project has no such remote, the remote lacks the base, the branch has no commits ahead of it). With `nothing`,
+    commit pushed (with `nothing` or `unpushed`, the branch's head when the forge has the branch: Done compares it with
+    the head that was reviewed). `branch_commit` is the head of the task's branch that it read: `commit` too, unless the
+    work went onto a new branch (`head`), whose head after that is `commit`. With `secrets_found`, the work service put
+    nothing anywhere and opens no pull request; on a forge the agent pushed the branch before the scan, so the values
+    are there already. With `unpushed`, nothing was put anywhere, and it says why (the project has no such remote, the
+    remote lacks the base, the branch has no commits ahead of it). With `nothing`,
     that is why: the branch has no commit that both the base and the remote's target, as last fetched, lack, so a pull
     request would hold nothing. `nothing` is the commit it was compared against: the remote target's, or else the
     base's, whichever holds the whole branch."""
@@ -970,6 +1008,7 @@ class PushResult:
     secrets_found: tuple[SecretFound, ...] = ()
     unpushed: str | None = None
     nothing: str | None = None
+    branch_commit: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1104,6 +1143,8 @@ class PullOutcome:
     url: str | None = None
     merged: MergedResult | None = None
     found: tuple[SecretFound, ...] = ()
+    # A conflict: what the forge said of it (Forgejo names the paths changed on both sides), for the builder.
+    conflict_detail: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1343,7 +1384,26 @@ class PullGone(PullFailed):
 
 
 class PullConflict(PullFailed):
-    """The forge can't merge the pull request: its branch conflicts with the target. A Done agent rebases it."""
+    """The forge can't merge the pull request: its branch conflicts with the target. The builder rebases it. `detail`:
+    what the forge said of the conflict (Forgejo names the paths changed on both sides), for the builder's note."""
+
+    def __init__(self, message: str, detail: str | None = None) -> None:
+        super().__init__(message)
+        self.detail = forge_says(detail)
+
+
+CONFLICT_DETAIL = (
+    500  # the most characters of what the forge said of a conflict that a note shows
+)
+
+
+def forge_says(detail: str | None) -> str | None:
+    """What the forge said of a conflict, on one line and cut to `CONFLICT_DETAIL` characters; None when it said
+    nothing."""
+    text = " ".join((detail or "").split())
+    if not text:
+        return None
+    return text if len(text) <= CONFLICT_DETAIL else text[: CONFLICT_DETAIL - 1] + "…"
 
 
 class PullChecksFailed(PullFailed):
@@ -1407,8 +1467,9 @@ class SecretsUnopened(Exception):
 
 
 class SecretsInPush(RunError):
-    """A push for a task's landing through its pull request found commits holding the value of a project secret:
-    nothing was pushed. Names the secret, the commit and the file, never the value."""
+    """A push for a task's landing through its pull request found commits holding the value of a project secret: the
+    work service puts nothing anywhere and merges nothing. On a forge the agent pushed the branch before the scan, so
+    the values are there already. Names the secret, the commit and the file, never the value."""
 
     def __init__(self, found: tuple[SecretFound, ...]) -> None:
         super().__init__(f"{len(found)} secret value(s) found in the branch")
@@ -1417,13 +1478,35 @@ class SecretsInPush(RunError):
 
 class NothingToLand(RunError):
     """A push for a task's landing through its pull request found that its branch has no commits ahead of its target:
-    nothing was pushed, and there is nothing for the forge to merge. `commit` is the commit it was compared against:
+    there is nothing for the forge to merge. `commit` is the commit it was compared against:
     the remote target's as fetched, or else the base's. `base` is the local branch the push was for, `target` its
     branch on the remote."""
 
     def __init__(self, commit: str, base: str, target: str) -> None:
         super().__init__(f"no commits ahead of {target} ({commit[:8]})")
         self.commit, self.base, self.target = commit, base, target
+
+
+class HeadNotReviewed(RunError):
+    """A push for a task's landing through its pull request found its branch at a head other than the one that was
+    reviewed: the head its pull request was opened or updated at in the column that opens it, which its record keeps
+    (`reviewed`; for a task that lands on a new branch, the head of its own branch, `reviewed_from`). Nothing was
+    published, and nothing is merged. `number` is the pull request's, None when opening it failed
+    there; `reviewed` the head that was reviewed, None when the record has a pull request and no such head; `head` the
+    branch's head now, None when the forge does not have the branch."""
+
+    def __init__(
+        self, number: int | None, reviewed: str | None, head: str | None
+    ) -> None:
+        subject = f"PR #{number}'s head" if number is not None else "The task's branch"
+        if reviewed is None:
+            pull = f"PR #{number}" if number is not None else "The task's pull request"
+            said = f"{pull} has no head that was reviewed"
+        else:
+            now = f"it is {head[:8]} now" if head else "it is not on the forge now"
+            said = f"{subject} moved after the review at {reviewed[:8]}: {now}"
+        super().__init__(said)
+        self.number, self.reviewed, self.head = number, reviewed, head
 
 
 class InvalidRecipe(RunError, ValueError):

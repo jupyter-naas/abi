@@ -60,7 +60,7 @@ def _store() -> MemorySecrets:
     return store
 
 
-async def _given(project_id: int) -> tuple[str, ...]:
+async def _given(project_id: int, branch: str | None = None) -> tuple[str, ...]:
     return GIVEN.get(project_id, ())
 
 

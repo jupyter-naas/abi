@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import base64
 import re
+import sys
 from typing import Any
 
 import pytest
+import requests
 from naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter import (
+    MAX_DIFF_BLOB,
+    MERGE_CHECKING_WAITS,
     ForgejoAdapter,
 )
 from naas_abi_core.services.source_control.SourceControlPorts import (
@@ -13,6 +18,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     REVIEW_APPROVED,
     AccessDeniedError,
     BranchNameConflictError,
+    BranchNotFoundError,
     FileWrite,
     MergeBlockedError,
     MergeConflictError,
@@ -21,6 +27,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     ProposalNotFoundError,
     RepoExistsError,
     RepoNotFoundError,
+    SourceControlError,
     ValidationError,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
@@ -414,6 +421,32 @@ def test_list_repos_reads_every_page() -> None:
     assert len(names) == 51 and names[-1] == "last"
 
 
+def test_list_branches_and_proposals_read_every_page() -> None:
+    """A busy repository has more branches (one for each task) than one page holds."""
+    branches = [
+        {"name": f"work/{i}", "commit": {"id": f"{i:040x}"}} for i in range(120)
+    ]
+    pulls = [dict(_PULL, number=i) for i in range(1, 61)]
+
+    class Paged(FakeSession):
+        def request(self, method, url, headers=None, json=None, timeout=None):
+            self.calls.append({"method": method, "url": url, "json": json})
+            page = int(url.rsplit("page=", 1)[1])
+            assert "limit=50" in url
+            items = branches if "/branches" in url else pulls
+            return FakeResponse(200, items[(page - 1) * 50 : page * 50])
+
+    session = Paged([])
+    adapter = _adapter(session)
+    found = adapter.list_branches(repo_id="alice/proj")
+    assert [b.name for b in found] == [b["name"] for b in branches]
+    assert found[-1].commit_sha == f"{119:040x}"
+    assert len([c for c in session.calls if "/branches" in c["url"]]) == 3
+    numbers = [p.number for p in adapter.list_proposals(repo_id="alice/proj")]
+    assert numbers == list(range(1, 61))
+    assert any("/pulls?state=open&limit=50&page=2" in c["url"] for c in session.calls)
+
+
 def test_find_user_reads_the_newest_binding_back() -> None:
     session = FakeSession(
         [
@@ -613,13 +646,17 @@ def test_get_diff_on_a_missing_repository_is_not_found() -> None:
         _adapter(session).get_diff(repo_id="alice/proj", base="a" * 40, head="b" * 40)
 
 
-def test_merge_405_maps_to_merge_blocked() -> None:
+def test_merge_405_maps_to_merge_blocked(monkeypatch) -> None:
+    waits = _no_sleep(monkeypatch)
     session = FakeSession(
         [("POST", "/repos/alice/proj/pulls/7/merge", FakeResponse(405, {}, "blocked"))]
     )
     adapter = _adapter(session)
     with pytest.raises(MergeBlockedError):
         adapter.merge(repo_id="alice/proj", number=7)
+    # Another refusal than "try again later": one request, no wait.
+    assert len([c for c in session.calls if c["method"] == "POST"]) == 1
+    assert waits == []
 
 
 def test_merge_409_maps_to_merge_conflict() -> None:
@@ -654,6 +691,18 @@ def test_get_proposal_counts_approvals() -> None:
     assert proposal.approvals == 1
 
 
+def _forgejo_time() -> Any:
+    """The ``time`` module as the adapter's module holds it. Found from the
+    class, not by a dotted name, which does not resolve when other tests of
+    the folder ran first (``--import-mode=importlib``)."""
+    return sys.modules[ForgejoAdapter.__module__].time
+
+
+def _forgejo_module() -> Any:
+    """The adapter's module, found as ``_forgejo_time`` finds it."""
+    return sys.modules[ForgejoAdapter.__module__]
+
+
 class SequencingSession:
     """Return queued FakeResponses for matching (method, url-substring) calls."""
 
@@ -676,10 +725,7 @@ class SequencingSession:
 def test_upsert_file_retries_pushrejected_ref_lock(monkeypatch) -> None:
     import base64 as _b64
 
-    monkeypatch.setattr(
-        "naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter.time.sleep",
-        lambda *_a, **_k: None,
-    )
+    monkeypatch.setattr(_forgejo_time(), "sleep", lambda *_a, **_k: None)
     race = FakeResponse(
         500,
         {},
@@ -1092,3 +1138,717 @@ def test_update_of_a_missing_pull_request_is_not_found() -> None:
         _adapter(session).update_proposal(
             repo_id="alice/proj", number=7, state="closed"
         )
+
+
+# -- the landing scenario's answers of Forgejo 9 and 11 -----------------------
+
+_CHECKING = (
+    '{"message":"Please try again later","url":"https://forge.example.com/api/swagger"}'
+)
+
+
+def _no_sleep(monkeypatch) -> list[float]:
+    waits: list[float] = []
+    monkeypatch.setattr(_forgejo_time(), "sleep", waits.append)
+    return waits
+
+
+def test_merge_waits_while_forgejo_checks_the_pull_request(monkeypatch) -> None:
+    # Just after a push, a new target or a refused merge, Forgejo checks the
+    # pull request and answers 405 "Please try again later": nothing merged.
+    waits = _no_sleep(monkeypatch)
+    checking = FakeResponse(405, {"message": "Please try again later"}, _CHECKING)
+    session = SequencingSession(
+        [
+            (
+                "POST",
+                "/repos/alice/proj/pulls/7/merge",
+                [checking, checking, FakeResponse(200, {"sha": "m"})],
+            )
+        ]
+    )
+    result = _adapter(session).merge(
+        repo_id="alice/proj", number=7, head_sha="deadbeef"
+    )
+    assert (result.merged, result.sha) == (True, "m")
+    assert waits == list(MERGE_CHECKING_WAITS[:2])
+    posts = [c for c in session.calls if c["method"] == "POST"]
+    assert len(posts) == 3
+    # Each try is pinned to the same head.
+    assert {c["json"]["head_commit_id"] for c in posts} == {"deadbeef"}
+
+
+def _blob(path: str, sha: str, mode: str = "100644", size: int = 1) -> dict:
+    return {"path": path, "type": "blob", "sha": sha, "mode": mode, "size": size}
+
+
+def _folder(path: str, sha: str) -> dict:
+    return {"path": path, "type": "tree", "sha": sha, "mode": "040000"}
+
+
+def _tree_route(sha: str, *entries: dict) -> tuple[str, str, FakeResponse]:
+    return (
+        "GET",
+        f"/repos/alice/proj/git/trees/{sha}?",
+        FakeResponse(200, {"tree": list(entries), "total_count": len(entries)}),
+    )
+
+
+def _blob_route(sha: str, data: bytes) -> tuple[str, str, FakeResponse]:
+    content = base64.b64encode(data).decode()
+    return (
+        "GET",
+        f"/repos/alice/proj/git/blobs/{sha}",
+        FakeResponse(200, {"sha": sha, "content": content, "size": len(data)}),
+    )
+
+
+def _compare_route(merge_base: str) -> tuple[str, str, FakeResponse]:
+    # The head's one commit, on the merge base.
+    return (
+        "GET",
+        "/repos/alice/proj/compare/bs...hd",
+        FakeResponse(
+            200,
+            {
+                "total_commits": 1,
+                "commits": [{"sha": "hd", "parents": [{"sha": merge_base}]}],
+            },
+        ),
+    )
+
+
+def _still_checking(
+    *routes: tuple[str, str, FakeResponse], merge_base: str = "mb", **pull: Any
+) -> FakeSession:
+    """A merge that Forgejo answers "Please try again later" every time; its
+    pull request (base ``bs``, head ``hd``), the compare of the two (merge base
+    ``merge_base``) and ``routes`` (trees, blobs)."""
+    fields = {
+        "mergeable": False,
+        "merge_base": merge_base,
+        "base": {"ref": "main", "sha": "bs"},
+        "head": {"ref": "feature", "sha": "hd"},
+    }
+    fields.update(pull)
+    return FakeSession(
+        [
+            (
+                "POST",
+                "/repos/alice/proj/pulls/7/merge",
+                FakeResponse(405, {"message": "Please try again later"}, _CHECKING),
+            ),
+            (
+                "GET",
+                "/repos/alice/proj/pulls/7",
+                FakeResponse(200, {**_PULL, **fields}),
+            ),
+            _compare_route(merge_base),
+            *routes,
+        ]
+    )
+
+
+_LINES = b"".join(b"line %d\n" % i for i in range(10))
+
+
+def _edit(data: bytes, line: int, text: bytes) -> bytes:
+    lines = data.splitlines(keepends=True)
+    lines[line] = text + b"\n"
+    return b"".join(lines)
+
+
+def _three_way(
+    old: bytes,
+    ours: bytes,
+    theirs: bytes,
+    modes: tuple[str, str, str] = ("100644",) * 3,
+) -> FakeSession:
+    """``doc.md`` in the merge base, the base and the head; each content has
+    its own blob (``c0``, ``c1``…), the same content the same blob."""
+    shas: dict[bytes, str] = {}
+    for data in (old, ours, theirs):
+        shas.setdefault(data, f"c{len(shas)}")
+    entries = [
+        _blob("doc.md", shas[data], mode, size=len(data))
+        for data, mode in zip((old, ours, theirs), modes)
+    ]
+    return _still_checking(
+        _tree_route("mb", entries[0]),
+        _tree_route("bs", entries[1]),
+        _tree_route("hd", entries[2]),
+        *(_blob_route(sha, data) for data, sha in shas.items()),
+    )
+
+
+def _merge_error(session: FakeSession) -> SourceControlError:
+    with pytest.raises(SourceControlError) as caught:
+        _adapter(session).merge(repo_id="alice/proj", number=7, head_sha="hd")
+    return caught.value
+
+
+def test_merge_stops_waiting_and_is_blocked(monkeypatch) -> None:
+    waits = _no_sleep(monkeypatch)
+    # Each side changed its own file: no conflict, Forgejo still checks.
+    session = _still_checking(
+        _tree_route("mb", _blob("a.txt", "a1"), _blob("b.txt", "b1")),
+        _tree_route("bs", _blob("a.txt", "a2"), _blob("b.txt", "b1")),
+        _tree_route("hd", _blob("a.txt", "a1"), _blob("b.txt", "b2")),
+    )
+    error = _merge_error(session)
+    assert type(error) is MergeBlockedError
+    assert "try again later" in str(error)
+    assert "not all paths" not in str(error)
+    assert error.status == 405
+    assert waits == list(MERGE_CHECKING_WAITS)
+    posts = [c for c in session.calls if c["method"] == "POST"]
+    assert len(posts) == len(MERGE_CHECKING_WAITS) + 1
+
+
+def test_merge_of_a_pull_request_that_conflicts_is_merge_conflict(monkeypatch) -> None:
+    # Forgejo 9 and 11 answer a conflict as a check: 405 "Please try again
+    # later", mergeable false. The same line changed on both sides tells the
+    # conflict once the waits are over.
+    waits = _no_sleep(monkeypatch)
+    app, lib = _LINES, b"lib\n"
+    session = _still_checking(
+        _tree_route("mb", _blob("README.md", "r1"), _folder("src", "s1")),
+        _tree_route("bs", _blob("README.md", "r2"), _folder("src", "s2")),
+        _tree_route("hd", _blob("README.md", "r1"), _folder("src", "s3")),
+        _tree_route("s1", _blob("app.py", "p1", size=len(app)), _blob("lib.py", "l1")),
+        _tree_route(
+            "s2",
+            _blob("app.py", "p2", size=len(app) + 1),
+            _blob("lib.py", "l1"),
+        ),
+        _tree_route(
+            "s3",
+            _blob("app.py", "p3", size=len(app) + 1),
+            _blob("lib.py", "l2", size=len(lib)),
+        ),
+        _blob_route("p1", app),
+        _blob_route("p2", _edit(app, 4, b"base side")),
+        _blob_route("p3", _edit(app, 4, b"head side")),
+    )
+    error = _merge_error(session)
+    assert type(error) is MergeConflictError
+    assert str(error) == "merge conflict: changed on both sides: src/app.py"
+    assert error.status == 405
+    assert waits == list(MERGE_CHECKING_WAITS)
+    posts = [c for c in session.calls if c["method"] == "POST"]
+    assert len(posts) == len(MERGE_CHECKING_WAITS) + 1
+
+
+@pytest.mark.parametrize(
+    ("ours", "theirs", "conflict"),
+    [
+        (_edit(_LINES, 1, b"base"), _edit(_LINES, 8, b"head"), False),
+        (_edit(_LINES, 4, b"base"), _edit(_LINES, 4, b"head"), True),
+        (_edit(_LINES, 4, b"base"), _edit(_LINES, 5, b"head"), True),
+        (_LINES + b"base end\n", _LINES + b"head end\n", True),
+        (
+            _edit(_LINES, 1, b"same"),
+            _edit(_edit(_LINES, 1, b"same"), 8, b"head"),
+            False,
+        ),
+    ],
+    ids=["far-lines", "same-line", "next-line", "both-append", "one-change-on-both"],
+)
+def test_merge_of_one_file_changed_on_both_sides_compares_lines(
+    monkeypatch, ours: bytes, theirs: bytes, conflict: bool
+) -> None:
+    # git merges two changes of one file that neither overlap nor touch.
+    _no_sleep(monkeypatch)
+    error = _merge_error(_three_way(_LINES, ours, theirs))
+    if conflict:
+        assert type(error) is MergeConflictError
+        assert "doc.md" in str(error)
+    else:
+        assert type(error) is MergeBlockedError
+        assert "not all paths" not in str(error)
+
+
+def test_merge_of_a_binary_file_changed_on_both_sides_is_a_conflict(
+    monkeypatch,
+) -> None:
+    _no_sleep(monkeypatch)
+    error = _merge_error(_three_way(b"\x00one", b"\x00two", b"\x00three"))
+    assert type(error) is MergeConflictError
+
+
+def test_merge_of_a_blob_too_large_to_compare_is_a_conflict(monkeypatch) -> None:
+    _no_sleep(monkeypatch)
+    big = MAX_DIFF_BLOB + 1
+    session = _still_checking(
+        _tree_route("mb", _blob("big.bin", "g0", size=big)),
+        _tree_route("bs", _blob("big.bin", "g1", size=big)),
+        _tree_route("hd", _blob("big.bin", "g2", size=big)),
+    )
+    assert type(_merge_error(session)) is MergeConflictError
+    assert session.find("GET", "/git/blobs/") is None
+
+
+def test_merge_of_a_mode_change_against_a_content_change_merges(monkeypatch) -> None:
+    # git merges the mode and the content of a path each by itself.
+    _no_sleep(monkeypatch)
+    session = _still_checking(
+        _tree_route("mb", _blob("run.sh", "o1")),
+        _tree_route("bs", _blob("run.sh", "o1", mode="100755")),
+        _tree_route("hd", _blob("run.sh", "o2")),
+    )
+    assert type(_merge_error(session)) is MergeBlockedError
+    assert session.find("GET", "/git/blobs/") is None
+
+
+def test_merge_of_two_mode_changes_is_a_conflict(monkeypatch) -> None:
+    _no_sleep(monkeypatch)
+    session = _still_checking(
+        _tree_route("mb", _blob("run.sh", "o1", mode="100644")),
+        _tree_route("bs", _blob("run.sh", "o1", mode="100755")),
+        _tree_route("hd", _blob("run.sh", "o1", mode="120000")),
+    )
+    assert type(_merge_error(session)) is MergeConflictError
+
+
+@pytest.mark.parametrize(
+    ("trees", "conflict"),
+    [
+        (
+            (
+                _tree_route("mb", _blob("a.txt", "a1")),
+                _tree_route("bs"),
+                _tree_route("hd", _blob("a.txt", "a2")),
+            ),
+            True,
+        ),
+        (
+            (
+                _tree_route("mb"),
+                _tree_route("bs", _blob("a.txt", "a1")),
+                _tree_route("hd", _blob("a.txt", "a2")),
+            ),
+            True,
+        ),
+        (
+            (
+                _tree_route("mb", _blob("a.txt", "a1")),
+                _tree_route("bs"),
+                _tree_route("hd"),
+            ),
+            False,
+        ),
+    ],
+    ids=["change-against-removal", "two-new-files", "removed-on-both"],
+)
+def test_merge_of_a_file_added_or_removed_on_a_side(
+    monkeypatch, trees: tuple, conflict: bool
+) -> None:
+    _no_sleep(monkeypatch)
+    error = _merge_error(_still_checking(*trees))
+    assert type(error) is (MergeConflictError if conflict else MergeBlockedError)
+    if conflict:
+        assert "a.txt" in str(error)
+
+
+def test_merge_conflict_names_five_paths_at_most(monkeypatch) -> None:
+    _no_sleep(monkeypatch)
+    names = [f"f{i}.txt" for i in range(7)]
+    session = _still_checking(
+        _tree_route("mb", *(_blob(n, "o", mode="100644") for n in names)),
+        _tree_route("bs", *(_blob(n, "o", mode="100755") for n in names)),
+        _tree_route("hd", *(_blob(n, "o", mode="120000") for n in names)),
+    )
+    assert str(_merge_error(session)) == (
+        "merge conflict: changed on both sides: "
+        "f0.txt, f1.txt, f2.txt, f3.txt, f4.txt and 2 more"
+    )
+
+
+def test_merge_uses_the_live_merge_base_not_the_pull_requests(monkeypatch) -> None:
+    # The builder merged the base into its branch and solved the conflict;
+    # Forgejo still checks, and its pull request keeps the old merge base.
+    # From the live one (the base's head), only the head changed the file.
+    _no_sleep(monkeypatch)
+    session = _still_checking(
+        _tree_route("old", _blob("a.txt", "a0")),
+        _tree_route("bs", _blob("a.txt", "a1")),
+        _tree_route("hd", _blob("a.txt", "a2")),
+        merge_base="bs",
+    )
+    session.routes[1][2]._payload["merge_base"] = "old"
+    error = _merge_error(session)
+    assert type(error) is MergeBlockedError
+    assert session.find("GET", "/git/trees/old?") is None
+    assert session.find("GET", "/compare/bs...hd") is not None
+
+
+def test_merge_with_more_paths_than_it_compares_says_so(monkeypatch) -> None:
+    _no_sleep(monkeypatch)
+    monkeypatch.setattr(_forgejo_module(), "MAX_CONFLICT_LINE_MERGES", 1)
+    ours, theirs = _edit(_LINES, 1, b"base"), _edit(_LINES, 8, b"head")
+    entry = {"mode": "100644", "type": "blob"}
+    session = _still_checking(
+        _tree_route(
+            "mb",
+            {**entry, "path": "a.md", "sha": "o", "size": len(_LINES)},
+            {**entry, "path": "b.md", "sha": "o", "size": len(_LINES)},
+        ),
+        _tree_route(
+            "bs",
+            {**entry, "path": "a.md", "sha": "x", "size": len(ours)},
+            {**entry, "path": "b.md", "sha": "x", "size": len(ours)},
+        ),
+        _tree_route(
+            "hd",
+            {**entry, "path": "a.md", "sha": "y", "size": len(theirs)},
+            {**entry, "path": "b.md", "sha": "y", "size": len(theirs)},
+        ),
+        _blob_route("o", _LINES),
+        _blob_route("x", ours),
+        _blob_route("y", theirs),
+    )
+    error = _merge_error(session)
+    assert type(error) is MergeBlockedError
+    assert str(error).endswith("(not all paths compared)")
+    assert error.status == 405
+
+
+@pytest.mark.parametrize(
+    "pull",
+    [{"mergeable": True}, {"base": {"ref": "main"}}, {"head": {"ref": "feature"}}],
+    ids=["mergeable", "no-base-sha", "no-head-sha"],
+)
+def test_merge_still_refused_without_a_conflict_to_tell_is_blocked(
+    monkeypatch, pull: dict
+) -> None:
+    _no_sleep(monkeypatch)
+    session = _still_checking(**pull)
+    with pytest.raises(MergeBlockedError) as caught:
+        _adapter(session).merge(repo_id="alice/proj", number=7)
+    error = caught.value
+    assert type(error) is MergeBlockedError
+    assert "try again later" in str(error)
+    assert session.find("GET", "/compare/") is None
+
+
+def test_merge_without_a_merge_base_is_blocked(monkeypatch) -> None:
+    # The compare lists no commit of the head that the base lacks.
+    _no_sleep(monkeypatch)
+    session = _still_checking()
+    session.routes[2] = (
+        "GET",
+        "/repos/alice/proj/compare/bs...hd",
+        FakeResponse(200, {"total_commits": 0, "commits": []}),
+    )
+    assert type(_merge_error(session)) is MergeBlockedError
+    assert session.find("GET", "/git/trees/") is None
+
+
+class _FailingReads(FakeSession):
+    """A FakeSession whose GETs of a path raise ``error``."""
+
+    def __init__(self, session: FakeSession, path: str, error: Exception) -> None:
+        super().__init__(session.routes)
+        self.path, self.error = path, error
+
+    def request(self, method, url, headers=None, json=None, timeout=None):
+        if method == "GET" and self.path in url:
+            self.calls.append({"method": method, "url": url})
+            raise self.error
+        return super().request(method, url, headers, json, timeout)
+
+
+class _NotJson(FakeResponse):
+    def json(self) -> Any:
+        raise ValueError("Expecting value")
+
+
+@pytest.mark.parametrize(
+    ("path", "error"),
+    [
+        ("/git/trees/", requests.exceptions.ConnectionError("connection refused")),
+        ("/git/trees/", requests.exceptions.ReadTimeout("read timed out")),
+        ("/compare/", TypeError("bad")),
+        ("/repos/alice/proj/pulls/7", ValueError("Expecting value")),
+    ],
+    ids=["connection", "timeout", "type", "not-json"],
+)
+def test_merge_still_refused_when_the_conflict_read_fails_is_blocked(
+    monkeypatch, path: str, error: Exception
+) -> None:
+    _no_sleep(monkeypatch)
+    session = _FailingReads(_still_checking(), path, error)
+    error_raised = _merge_error(session)
+    assert type(error_raised) is MergeBlockedError
+    assert "try again later" in str(error_raised)
+    assert session.find("GET", path) is not None
+
+
+def test_merge_still_refused_when_a_body_is_not_json_is_blocked(monkeypatch) -> None:
+    _no_sleep(monkeypatch)
+    session = _still_checking()
+    session.routes[2] = ("GET", "/compare/", _NotJson(200, {}))
+    assert type(_merge_error(session)) is MergeBlockedError
+
+
+def test_merge_still_refused_when_a_line_read_fails_says_not_all_compared(
+    monkeypatch,
+) -> None:
+    _no_sleep(monkeypatch)
+    ours, theirs = _edit(_LINES, 1, b"base"), _edit(_LINES, 8, b"head")
+    session = _FailingReads(
+        _three_way(_LINES, ours, theirs),
+        "/git/blobs/",
+        requests.exceptions.ConnectionError("connection refused"),
+    )
+    error = _merge_error(session)
+    assert type(error) is MergeBlockedError
+    assert str(error).endswith("(not all paths compared)")
+
+
+class _Timeouts(FakeSession):
+    """A FakeSession that records each request's timeout."""
+
+    def __init__(self, session: FakeSession) -> None:
+        super().__init__(session.routes)
+        self.timeouts: list[tuple[str, str, float | None]] = []
+
+    def request(self, method, url, headers=None, json=None, timeout=None):
+        self.timeouts.append((method, url, timeout))
+        return super().request(method, url, headers, json, timeout)
+
+
+def test_the_conflict_reads_keep_to_their_budget(monkeypatch) -> None:
+    _no_sleep(monkeypatch)
+    module = _forgejo_module()
+    session = _Timeouts(
+        _three_way(_LINES, _edit(_LINES, 4, b"x"), _edit(_LINES, 4, b"y"))
+    )
+    assert type(_merge_error(session)) is MergeConflictError
+    posts = [t for m, _u, t in session.timeouts if m == "POST"]
+    reads = [t for m, _u, t in session.timeouts if m == "GET"]
+    assert set(posts) == {30}
+    assert reads and all(
+        t is not None and 0 < t <= module.CONFLICT_READ_BUDGET for t in reads
+    )
+    # The budget is the reads' only: a later call waits as long as before.
+    _adapter(session).get_proposal(repo_id="alice/proj", number=7)
+    assert session.timeouts[-1][2] == 30
+
+    # A spent budget: the reads stop, and the refusal stays.
+    monkeypatch.setattr(module, "CONFLICT_READ_BUDGET", 0.0)
+    session = _Timeouts(
+        _three_way(_LINES, _edit(_LINES, 4, b"x"), _edit(_LINES, 4, b"y"))
+    )
+    error = _merge_error(session)
+    assert type(error) is MergeBlockedError
+    assert [m for m, _u, _t in session.timeouts] == ["POST"] * (
+        len(MERGE_CHECKING_WAITS) + 1
+    )
+
+
+def test_merge_still_refused_on_a_moved_head_is_head_changed(monkeypatch) -> None:
+    # A push after the merge's head was read: Forgejo checks the new head (or
+    # finds it conflicts). The pinned merge can never go through.
+    _no_sleep(monkeypatch)
+    session = _still_checking(head={"ref": "feature", "sha": "pushed"})
+    assert type(_merge_error(session)) is ProposalHeadChangedError
+    assert session.find("GET", "/compare/") is None
+
+
+def test_merge_conflict_and_head_changed_are_not_tried_again(monkeypatch) -> None:
+    waits = _no_sleep(monkeypatch)
+    for status, text, error in (
+        (409, "conflict", MergeConflictError),
+        (409, '{"message":"head out of date"}', ProposalHeadChangedError),
+    ):
+        session = FakeSession(
+            [("POST", "/pulls/7/merge", FakeResponse(status, {}, text))]
+        )
+        with pytest.raises(error):
+            _adapter(session).merge(repo_id="alice/proj", number=7, head_sha="0" * 40)
+        assert len(session.calls) == 1
+    assert waits == []
+
+
+def test_delete_of_a_missing_branch_is_branch_not_found() -> None:
+    # Forgejo answers 500 with no message; the branch's route answers 404.
+    empty = '{"message":"","url":"https://forge.example.com/api/swagger"}'
+    session = FakeSession(
+        [
+            (
+                "DELETE",
+                "/repos/alice/proj/branches/feature/x",
+                FakeResponse(500, {}, empty),
+            ),
+            (
+                "GET",
+                "/repos/alice/proj/branches/feature/x",
+                FakeResponse(404, {"message": "branch not found"}, "branch not found"),
+            ),
+        ]
+    )
+    with pytest.raises(BranchNotFoundError):
+        _adapter(session).delete_branch(repo_id="alice/proj", name="feature/x")
+    assert [c["method"] for c in session.calls] == ["DELETE", "GET"]
+
+
+def test_delete_branch_500_with_the_branch_there_stays_an_error() -> None:
+    session = FakeSession(
+        [
+            ("DELETE", "/repos/alice/proj/branches/feature", FakeResponse(500, {}, "")),
+            (
+                "GET",
+                "/repos/alice/proj/branches/feature",
+                FakeResponse(200, {"name": "feature", "commit": {"id": "abc"}}),
+            ),
+        ]
+    )
+    with pytest.raises(SourceControlError) as caught:
+        _adapter(session).delete_branch(repo_id="alice/proj", name="feature")
+    assert type(caught.value) is SourceControlError
+    assert caught.value.status == 500
+
+
+def test_delete_branch_other_errors_read_nothing_more() -> None:
+    session = FakeSession(
+        [
+            (
+                "DELETE",
+                "/repos/alice/proj/branches/main",
+                FakeResponse(403, {}, "protected"),
+            )
+        ]
+    )
+    with pytest.raises(AccessDeniedError):
+        _adapter(session).delete_branch(repo_id="alice/proj", name="main")
+    assert len(session.calls) == 1
+
+
+def test_list_branches_of_a_missing_repository_is_repo_not_found() -> None:
+    session = FakeSession([])
+    with pytest.raises(RepoNotFoundError):
+        _adapter(session).list_branches(repo_id="alice/missing")
+
+
+def _review(review_id: int, state: str, comments_count: int) -> dict:
+    return {
+        "id": review_id,
+        "state": state,
+        "body": "",
+        "comments_count": comments_count,
+        "user": {"login": "bob"},
+    }
+
+
+def test_list_comments_gives_the_comments_on_a_line_in_time_order() -> None:
+    session = FakeSession(
+        [
+            (
+                "GET",
+                "/repos/alice/proj/issues/7/comments",
+                FakeResponse(
+                    200,
+                    [
+                        {
+                            "id": 11,
+                            "body": "general",
+                            "user": {"login": "alice"},
+                            "created_at": "2026-12-15T10:00:02Z",
+                        }
+                    ],
+                ),
+            ),
+            (
+                "GET",
+                "/repos/alice/proj/pulls/7/reviews/3/comments",
+                FakeResponse(
+                    200,
+                    [
+                        {
+                            "id": 12,
+                            "body": "on a new line",
+                            "path": "src/app.py",
+                            "position": 4,
+                            "original_position": 0,
+                            "user": {"login": "bob"},
+                            "created_at": "2026-12-15T10:00:01Z",
+                        },
+                        {
+                            "id": 13,
+                            "body": "on an old line",
+                            "path": "src/app.py",
+                            "position": 0,
+                            "original_position": 2,
+                            "user": {"login": "bob"},
+                            "created_at": "2026-12-15T10:00:03Z",
+                        },
+                    ],
+                ),
+            ),
+            (
+                "GET",
+                "/repos/alice/proj/pulls/7/reviews",
+                FakeResponse(
+                    200,
+                    [
+                        _review(3, "COMMENT", 2),
+                        _review(4, "APPROVED", 0),
+                        _review(5, "PENDING", 1),
+                    ],
+                ),
+            ),
+        ]
+    )
+    comments = _adapter(session).list_comments(repo_id="alice/proj", number=7)
+    assert [(c.id, c.path, c.line, c.body, c.author) for c in comments] == [
+        ("12", "src/app.py", 4, "on a new line", "bob"),
+        ("11", None, None, "general", "alice"),
+        ("13", "src/app.py", 2, "on an old line", "bob"),
+    ]
+    # A review with no comment, and a draft, are not read.
+    assert session.find("GET", "/reviews/4/comments") is None
+    assert session.find("GET", "/reviews/5/comments") is None
+
+
+def test_add_comment_on_a_line_gives_the_comment_of_its_review() -> None:
+    session = FakeSession(
+        [
+            (
+                "POST",
+                "/repos/alice/proj/pulls/7/reviews",
+                FakeResponse(200, _review(3, "COMMENT", 1)),
+            ),
+            (
+                "GET",
+                "/repos/alice/proj/pulls/7/reviews/3/comments",
+                FakeResponse(
+                    200,
+                    [
+                        {
+                            "id": 12,
+                            "body": "look here",
+                            "path": "src/app.py",
+                            "position": 4,
+                            "user": {"login": "bob"},
+                            "created_at": "2026-12-15T10:00:01Z",
+                        }
+                    ],
+                ),
+            ),
+        ]
+    )
+    comment = _adapter(session).add_comment(
+        repo_id="alice/proj", number=7, body="look here", path="src/app.py", line=4
+    )
+    assert (comment.id, comment.path, comment.line, comment.author) == (
+        "12",
+        "src/app.py",
+        4,
+        "bob",
+    )
+    call = session.find("POST", "/pulls/7/reviews")
+    assert call is not None
+    assert call["json"]["comments"] == [
+        {"path": "src/app.py", "body": "look here", "new_position": 4}
+    ]

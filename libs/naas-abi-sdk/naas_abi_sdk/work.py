@@ -90,6 +90,21 @@ class WorkClient:
             "abi.svc.work.v1.add_note", request, pb.AddNoteResponse
         )
 
+    async def get_changes(self, request: pb.GetChangesRequest) -> pb.GetChangesResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.get_changes", request, pb.GetChangesResponse
+        )
+
+    async def list_rounds(self, request: pb.ListRoundsRequest) -> pb.ListRoundsResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.list_rounds", request, pb.ListRoundsResponse
+        )
+
+    async def send_back(self, request: pb.SendBackRequest) -> pb.SendBackResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.send_back", request, pb.SendBackResponse
+        )
+
     async def link_tasks(self, request: pb.LinkTasksRequest) -> pb.LinkTasksResponse:
         return await self._transport.call(
             "abi.svc.work.v1.link_tasks", request, pb.LinkTasksResponse
@@ -122,6 +137,30 @@ class WorkClient:
     async def stop_run(self, request: pb.StopRunRequest) -> pb.StopRunResponse:
         return await self._transport.call(
             "abi.svc.work.v1.stop_run", request, pb.StopRunResponse
+        )
+
+    async def get_landing(self, request: pb.GetLandingRequest) -> pb.GetLandingResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.get_landing", request, pb.GetLandingResponse
+        )
+
+    async def land_task(self, request: pb.LandTaskRequest) -> pb.LandTaskResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.land_task", request, pb.LandTaskResponse
+        )
+
+    async def discard_landing(
+        self, request: pb.DiscardLandingRequest
+    ) -> pb.DiscardLandingResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.discard_landing", request, pb.DiscardLandingResponse
+        )
+
+    async def open_pull_request(
+        self, request: pb.OpenPullRequestRequest
+    ) -> pb.OpenPullRequestResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.open_pull_request", request, pb.OpenPullRequestResponse
         )
 
     async def list_workflows(

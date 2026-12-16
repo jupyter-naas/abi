@@ -1,0 +1,86 @@
+"""A task lands from end to end, on a project whose repository is on the default forge and on one whose repository is
+on a forge named `github`, both in memory: the scenarios of `tests/landing_world.py` (the work host with IAM, the
+`agent_session` service with the fake ACP agent, and `source_control`, wired as the engine wires them). On the SQLite
+and the PostgreSQL document adapters.
+
+- Ready → In progress (the build pushes) → Review → Security → QA (the pull request opens) → a round with a line
+  comment (the task goes back; the builder is told the note and the round's head) → a new push → QA (the pull request
+  shows it) → Done: merged, pinned to the head that was reviewed; the branch is deleted; the task has landed.
+- The QA helper still works at the move to Done (its turn holds): leaving QA winds it down and stops it, and Done
+  lands the task once it stopped.
+- A push after QA (the review) and before Done: Done finds a head that was not reviewed, nothing merges, and the task
+  says why. A Retry refuses again; once the task went through QA again, Done lands the new head.
+- A push while Done lands the task, after the head was read: the forge refuses the merge pinned to the old head,
+  nothing merges, and the task says why. A Retry refuses too; once the task went through QA again, Done lands the new
+  head.
+- A task that lands on a new branch, with a push after QA: Done merges nothing onto the new branch and says why; a
+  Retry refuses again; once the task went through QA again, the new branch holds the new head, and Done lands it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+import pytest
+
+from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_control import (
+    SourceControlWorld,
+)
+from naas_abi_core.services.work.tests.landing_world import (
+    InMemoryForge,
+    World,
+    a_new_branch_task_with_a_push_after_the_review_merges_nothing,
+    a_push_after_the_read_merges_nothing,
+    a_push_after_the_review_merges_nothing,
+    landing_world,
+    lands_after_a_review_round,
+    lands_once_the_qa_helper_stopped,
+)
+
+
+@pytest.fixture(params=("acme/web", "github:acme/web"), ids=("default", "named"))
+def repository(request) -> str:
+    return request.param
+
+
+@pytest.fixture
+def world(work_store, object_storage, tmp_path) -> Iterator[World]:
+    forges = SourceControlWorld()
+    with landing_world(
+        work_store,
+        object_storage,
+        tmp_path,
+        forges.source_control,
+        InMemoryForge(forges),
+    ) as world:
+        yield world
+
+
+def test_a_task_lands_through_its_pull_request_after_a_review_round(
+    world: World, repository: str
+):
+    lands_after_a_review_round(world, repository)
+
+
+def test_a_qa_helper_still_working_at_done_stops_and_the_task_lands(
+    world: World, repository: str
+):
+    lands_once_the_qa_helper_stopped(world, repository)
+
+
+def test_a_push_after_the_head_was_read_merges_nothing_and_the_task_says_why(
+    world: World, repository: str
+):
+    a_push_after_the_read_merges_nothing(world, repository)
+
+
+def test_a_push_after_the_review_merges_nothing_until_the_task_goes_through_qa_again(
+    world: World, repository: str
+):
+    a_push_after_the_review_merges_nothing(world, repository)
+
+
+def test_a_new_branch_task_with_a_push_after_the_review_merges_nothing_until_it_goes_through_qa_again(
+    world: World, repository: str
+):
+    a_new_branch_task_with_a_push_after_the_review_merges_nothing(world, repository)

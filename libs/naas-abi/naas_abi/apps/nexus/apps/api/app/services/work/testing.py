@@ -42,6 +42,9 @@ from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
     work__primary_adapter__FastAPI as routes,
 )
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
+    work__primary_adapter__review as review_routes,
+)
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
     work__primary_adapter__schedules as schedule_routes,
 )
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__people import (  # noqa: E501
@@ -190,15 +193,59 @@ def document_root(tmp_path: Path, kind: str = "sqlite") -> Iterator[DocumentServ
 
 
 @contextmanager
-def served_work(nexus: NexusIam, root: DocumentService, tmp_path: Path) -> Iterator[WorkService]:
-    """The core service, serving (it holds the work lease), wired with the test's IAM."""
+def served_work(
+    nexus: NexusIam,
+    root: DocumentService,
+    tmp_path: Path,
+    source_control: Any = None,
+    *,
+    sessions: Any = None,
+) -> Iterator[WorkService]:
+    """The core service, serving (it holds the work lease), wired with the test's IAM.
+    ``source_control``: a ``source_control`` service (in-memory forges) its tasks land
+    on, with short waits, and where their changes and the heads of their review rounds
+    are read; None: no task lands. ``sessions``: the agent sessions of its runs (None:
+    each start is refused)."""
     store = WorkStore(root.for_namespace(NAMESPACE), OutboxChangeEvents())
     objects = ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path / "objects")))
+    landing = None
+    heads = None
+    if source_control is not None:
+        from naas_abi_core.services.work.host.composition import LandingBinding
+        from naas_abi_core.services.work.runs.adapters.secondary.call_acting import CallActing
+        from naas_abi_core.services.work.runs.adapters.secondary.in_memory_secret_scan import (
+            InMemorySecretScan,
+        )
+        from naas_abi_core.services.work.runs.adapters.secondary.source_control_heads import (  # noqa: E501
+            SourceControlBranchHeads,
+        )
+
+        source_control.set_services(IEngine.Services(iam=nexus.iam))
+        landing = LandingBinding(
+            source_control,
+            scan=lambda workspace, runs: InMemorySecretScan({}),
+            acting=CallActing(),
+            refresh_every=0.05,
+            check_every=0.01,
+            head_every=0.001,
+            head_tries=3,
+            checks_grace=0.003,
+            stop_wait=1.0,
+            poll=0.001,
+        )
+        heads = SourceControlBranchHeads(source_control)
     # No test here waits for the lease to expire: a lease long enough that a slow renewal on a busy runner never
     # fences the host during a test.
-    host = WorkHost(store, objects, lease_seconds=TEST_LEASE_SECONDS)
+    host = WorkHost(
+        store,
+        objects,
+        sessions=sessions,
+        lease_seconds=TEST_LEASE_SECONDS,
+        landing=landing,
+        heads=heads,
+    )
     service = WorkService(host, InMemoryHistory())
-    service.set_services(IEngine.Services(iam=nexus.iam))
+    service.set_services(IEngine.Services(iam=nexus.iam, source_control=source_control))
     host.start()
     wait_for(lambda: host.serving, what="the work lease")
     try:
@@ -253,6 +300,7 @@ def build_app(
         app.state.work_changes = hub
     app.include_router(routes.router, prefix=PREFIX)
     app.include_router(schedule_routes.router, prefix=PREFIX)
+    app.include_router(review_routes.router, prefix=PREFIX)
     app.add_middleware(AsHeaderUser, nexus=nexus)
 
     def signed_in(request: Request) -> User:

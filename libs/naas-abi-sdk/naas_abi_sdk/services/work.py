@@ -40,15 +40,20 @@ from naas_abi_sdk.services.errors import (
 )
 from naas_abi_sdk.services.models import (
     BoardWorkflow,
+    Landing,
+    LineComment,
     Project,
+    ReviewRound,
     Schedule,
     ScheduleChoice,
     ScheduleFile,
     ScheduleFileContent,
     Task,
     TaskDetail,
+    TaskDiff,
     TaskFile,
     TaskFileContent,
+    TaskLanding,
     TaskLink,
     TaskNote,
     TaskRun,
@@ -251,7 +256,10 @@ class WorkService:
         use_organisation: bool = True,
         pull_requests: bool = True,
         default_branch: str | None = None,
+        repository: str | None = None,
     ) -> Project:
+        """``repository``: the ``source_control`` id of the repository its tasks
+        land in (``acme/app``, ``github:acme/app``); you must read it there."""
         new = {
             "name": name,
             "instructions": instructions,
@@ -260,6 +268,7 @@ class WorkService:
             "use_organisation": use_organisation,
             "pull_requests": pull_requests,
             "default_branch": default_branch,
+            "repository": repository,
         }
         response = await self._call(
             "create_project", {"workspace_id": workspace_id, "project": new}
@@ -279,8 +288,12 @@ class WorkService:
         pull_requests: bool | None = None,
         issues: bool | None = None,
         default_branch: str | None = None,
+        repository: str | None = None,
     ) -> Project:
-        """Change the fields given (None keeps a field)."""
+        """Change the fields given (None keeps a field). ``repository``: the
+        ``source_control`` id of the repository its tasks land in, which you
+        must read there; ``""`` clears it. ``pull_requests``: off, a task opens
+        and merges its pull request at once when it lands."""
         changes = {
             "name": name,
             "instructions": instructions,
@@ -291,6 +304,7 @@ class WorkService:
             "pull_requests": pull_requests,
             "issues": issues,
             "default_branch": default_branch,
+            "repository": repository,
         }
         response = await self._call(
             "update_project", {"project_id": project_id, "changes": changes}
@@ -396,6 +410,49 @@ class WorkService:
         response = await self._call("add_note", {"task_id": task_id, "body": body})
         return decode(response.note)
 
+    # Changes and review rounds.
+
+    async def get_changes(self, task_id: int, *, since: int | None = None) -> TaskDiff:
+        """The task's changes on the forge: its branch against the head of the
+        branch it was cut from (compared from their merge base), or, with
+        ``since``, from that review round's head. A file over a limit (300 files,
+        256 KiB of one patch, 2 MiB of all) or a binary one has no patch;
+        ``binary`` is set when the forge's patch says so (not on GitHub, which
+        gives no patch for it). A round whose head the branch no longer holds (a
+        rebase) is refused: read the whole diff. With nothing to show,
+        ``nothing`` says why. Needs ``work:GetTask``, and
+        ``source_control:GetDiff`` on the repository."""
+        response = await self._call("get_changes", {"task_id": task_id, "since": since})
+        return decode(response.changes)
+
+    async def list_rounds(self, task_id: int) -> builtins.list[ReviewRound]:
+        """The task's review rounds, oldest first: who sent it back to its build
+        column, when, the head of its branch then, and the round's note."""
+        response = await self._call("list_rounds", {"task_id": task_id})
+        return [decode(r) for r in response.rounds]
+
+    async def send_back(
+        self,
+        task_id: int,
+        body: str = "",
+        *,
+        comments: builtins.list[LineComment] | None = None,
+        idempotency_key: str | None = None,
+    ) -> tuple[TaskNote, Task, bool]:
+        """One note with ``comments`` pinned to lines of the changes, then a move
+        of the task back to its build column (``work:AddNote`` and
+        ``work:MoveTask``). A comment with no ``side`` is on the new side. With
+        ``idempotency_key``, a repeat writes no second note and moves the task
+        at most once. The note, the task, and whether the call was a repeat that
+        did nothing."""
+        review = {
+            "body": body,
+            "comments": builtins.list(comments or []),
+            "idempotency_key": idempotency_key,
+        }
+        response = await self._call("send_back", {"task_id": task_id, "review": review})
+        return decode(response.note), decode(response.task), response.repeated
+
     async def link_tasks(
         self, task_id: int, other_id: int, kind: str = "starts"
     ) -> TaskLink:
@@ -431,6 +488,31 @@ class WorkService:
     async def stop_run(self, task_id: int, run_id: str) -> TaskRun:
         response = await self._call("stop_run", {"task_id": task_id, "run_id": run_id})
         return decode(response.run)
+
+    # Landing.
+
+    async def get_landing(self, task_id: int) -> TaskLanding:
+        """A task's landing and its pull request, each None when it has none."""
+        response = await self._call("get_landing", {"task_id": task_id})
+        return decode(response.landing)
+
+    async def land_task(self, task_id: int, *, reopen: bool = False) -> Landing:
+        """Land the task now, or retry its landing (``work:LandTask``, and
+        ``source_control:Merge`` on its repository). It goes on in the
+        background: read ``get_landing``. ``reopen``: its pull request, closed
+        on the forge, is reopened first."""
+        response = await self._call("land_task", {"task_id": task_id, "reopen": reopen})
+        return decode(response.landing)
+
+    async def discard_landing(self, task_id: int) -> Landing:
+        """Throw away the work of a task whose landing is off."""
+        response = await self._call("discard_landing", {"task_id": task_id})
+        return decode(response.landing)
+
+    async def open_pull_request(self, task_id: int) -> TaskLanding:
+        """Open, or update, the task's pull request again."""
+        response = await self._call("open_pull_request", {"task_id": task_id})
+        return decode(response.landing)
 
     # Files.
 

@@ -261,6 +261,12 @@ def _raise_for_error(error: common_pb2.CallError) -> None:
     )
 
 
+# The deadline of a merge call: the Forgejo adapter waits up to 7.5 s while
+# Forgejo checks the pull request, then reads its trees and blobs to tell a
+# conflict (at most 15 s, its ``CONFLICT_READ_BUDGET``).
+MERGE_TIMEOUT_SECONDS = 30.0
+
+
 class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapter):
     """Calls a remote ``SourceControlPrimaryAdapterNATS`` over NATS RPC.
 
@@ -807,13 +813,22 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         method: str = "merge",
         head_sha: str | None = None,
     ) -> MergeResult:
+        # A forge can wait before it answers a merge (Forgejo: while it checks
+        # the pull request), longer than the client's default deadline.
+        timeout = max(self._timeout_seconds, MERGE_TIMEOUT_SECONDS)
         request = source_control_pb2.MergeRequest(
-            context=self._context(), repo_id=repo_id, number=number, method=method
+            context=self._context(timeout),
+            repo_id=repo_id,
+            number=number,
+            method=method,
         )
         if head_sha is not None:
             request.head_sha = head_sha
         response = self._call(
-            f"{SUBJECT_PREFIX}.merge", request, source_control_pb2.MergeResponse
+            f"{SUBJECT_PREFIX}.merge",
+            request,
+            source_control_pb2.MergeResponse,
+            timeout_seconds=timeout,
         )
         if response.HasField("error"):
             _raise_for_error(response.error)

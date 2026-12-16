@@ -1,0 +1,195 @@
+"""A task's landing through the routes, on in-memory forges: a project names its
+repository, a move into QA opens the task's pull request, a move into Done merges it,
+each as the person who moved the task. The routes of a serving engine call the work
+service; those of a client engine call it over NATS (skipped without ``nats-server``).
+
+``ada`` (an admin of ``ws-1``) lands; ``max`` (a member) has no ``work:LandTask``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from naas_abi.apps.nexus.apps.api.app.services.work.testing import (
+    Clients,
+    activity,
+    build_app,
+    document_root,
+    served_work,
+    wait_for,
+    work_iam,
+)
+from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.services.iam.tests.authorization_contract import nats_server
+from naas_abi_core.services.source_control.SourceControlService import repo_key
+from naas_abi_core.services.work.runs.adapters.secondary.document_run_repository import (
+    DocumentRunRepository,
+)
+from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_control import (
+    SourceControlWorld,
+)
+from naas_abi_core.services.work.runs.domain.models import Role, Run, RunStatus
+from naas_abi_core.services.work.runs.domain.providers import AgentPreset
+from naas_abi_core.services.work.tests.nats_support import Served
+from naas_abi_core.services.work.WorkService import WorkService
+
+T0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+REPOSITORY = "acme/web"
+
+
+class Landed:
+    def __init__(self, nexus: Any, service: WorkService, forge: SourceControlWorld) -> None:
+        self.nexus, self.service, self.forge = nexus, service, forge
+        self.clients: Clients | None = None
+
+    def place(self, repository: str) -> None:
+        """A platform admin places the repository in ``ws-1``."""
+        iam = self.nexus.iam
+        canonical = self.forge.source_control._guard.canonical_id("repo", repo_key(repository))
+        with as_service_account("engine"):
+            container = iam.container("nexus", "workspace", "ws-1")
+            for name in (canonical, f"{canonical}/*"):
+                iam.put_placement("source_control", name, container)
+
+    def built(self, project: int, task: int) -> None:
+        """The task's agent built its branch and pushed it."""
+        run = Run(
+            f"b{task}",
+            task,
+            project,
+            Role.BUILDS,
+            AgentPreset("claude"),
+            RunStatus.STOPPED,
+            T0,
+            "in_progress",
+            "build",
+            branch=branch(task),
+            base="main",
+            session_id=f"s{task}",
+        )
+        runs = DocumentRunRepository(self.service.host._store)
+
+        async def save(_work: Any) -> None:
+            await runs.save(run)
+
+        self.service._in("ws-1", save)
+        self.forge.push(REPOSITORY, branch(task), {"app.py": "print('fixed')\n"})
+
+
+def branch(task: int) -> str:
+    return f"work/{task}-fix-login"
+
+
+@pytest.fixture(params=("serving", "client"))
+def world(request, tmp_path) -> Iterator[tuple[Landed, Clients]]:
+    forge = SourceControlWorld()
+    with (
+        work_iam() as nexus,
+        document_root(tmp_path) as root,
+        served_work(nexus, root, tmp_path, forge.source_control) as service,
+        activity(),
+    ):
+        landed = Landed(nexus, service, forge)
+        if request.param == "serving":
+            clients = Clients(build_app(nexus, service))
+            try:
+                yield landed, clients
+            finally:
+                clients.close()
+            return
+        with nats_server() as url:
+            remote = Served(service, url)
+            clients = Clients(build_app(nexus, remote.client("api")))
+            try:
+                yield landed, clients
+            finally:
+                clients.close()
+                remote.stop()
+
+
+def test_qa_opens_the_pull_request_and_done_merges_it(world):
+    landed, as_ = world
+    ada, max_, vera = as_("ada"), as_("max"), as_("vera")
+    landed.forge.repository(REPOSITORY, ["release"])
+    landed.place(REPOSITORY)
+    project = ada.post("/workspaces/ws-1/projects", json={"name": "web"}).json()
+    changed = ada.patch(f"/projects/{project['id']}", json={"repository": REPOSITORY})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["repository"] == REPOSITORY
+    made = ada.post(f"/projects/{project['id']}/tasks", json={"title": "Fix", "stage": "security"})
+    task = made.json()["id"]
+    landed.built(project["id"], task)
+
+    assert ada.post(f"/tasks/{task}/move", json={"stage": "qa"}).status_code == 200
+
+    def pull_request() -> Any:
+        found = vera.get(f"/tasks/{task}/landing")
+        assert found.status_code == 200, found.text
+        record = found.json()["pull_request"]
+        return record if record and record["number"] else None
+
+    record = wait_for(pull_request, what="the pull request")
+    assert (record["state"], record["repository"]) == ("open", REPOSITORY)
+    assert vera.get(f"/tasks/{task}/landing").json()["lands"] is True
+    [proposal] = landed.forge.proposals(REPOSITORY)
+    assert proposal.number == record["number"]
+
+    # A member may not land it, and a member's move into Done needs an approval first.
+    assert max_.post(f"/tasks/{task}/land", json={}).status_code == 403
+    assert max_.post(f"/tasks/{task}/pull-request").status_code == 403
+    assert max_.post(f"/tasks/{task}/landing/discard").status_code == 403
+
+    assert ada.post(f"/tasks/{task}/approve").status_code == 200
+
+    def landed_now() -> bool:
+        landing = vera.get(f"/tasks/{task}/landing").json()["landing"]
+        return landing is not None and landing["status"] == "landed"
+
+    wait_for(landed_now, timeout=30, what="the landing")
+    assert landed.forge.proposal(REPOSITORY, proposal.number).state == "merged"
+
+
+def test_a_repository_the_caller_does_not_read_is_refused_with_the_reason(world):
+    landed, as_ = world
+    ada = as_("ada")
+    landed.forge.repository("acme/secret", [])  # on the platform: no one of ws-1 reads it
+    project = ada.post("/workspaces/ws-1/projects", json={"name": "web"}).json()
+    refused = ada.patch(f"/projects/{project['id']}", json={"repository": "acme/secret"})
+    assert refused.status_code == 422
+    assert "may not read it" in refused.text
+    named = ada.post(
+        "/workspaces/ws-1/projects", json={"name": "api", "repository": "github:acme/none"}
+    )
+    assert named.status_code == 422
+
+
+def test_without_merge_on_the_repository_the_move_into_done_is_refused(world):
+    landed, as_ = world
+    ada = as_("ada")
+    landed.forge.repository(REPOSITORY, [])
+    landed.place(REPOSITORY)
+    project = ada.post(
+        "/workspaces/ws-1/projects", json={"name": "web", "repository": REPOSITORY}
+    ).json()
+    task = ada.post(f"/projects/{project['id']}/tasks", json={"title": "Fix", "stage": "qa"})
+    task_id = task.json()["id"]
+    iam = landed.nexus.iam
+    with as_service_account("engine"):
+        policy = iam.create_policy(
+            "no merge",
+            {
+                "version": "2026-10-13",
+                "statements": [
+                    {"effect": "Deny", "actions": ["source_control:Merge"], "resources": ["*"]}
+                ],
+            },
+        )
+        iam.attach_policy(policy.id, landed.nexus.principal("ada"), None)
+    refused = ada.post(f"/tasks/{task_id}/approve")
+    assert refused.status_code == 403
+    assert "source_control:Merge" in refused.text
+    assert ada.post(f"/tasks/{task_id}/land", json={}).status_code == 403
+    assert ada.get(f"/tasks/{task_id}").json()["task"]["stage"] == "qa"
