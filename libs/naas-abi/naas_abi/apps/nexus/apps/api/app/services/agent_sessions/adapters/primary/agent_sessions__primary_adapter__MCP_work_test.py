@@ -52,7 +52,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.identity_events.middleware import (
     RequestIdentityMiddleware,
 )
-from naas_abi.apps.nexus.apps.api.app.services.work.testing import work_iam
+from naas_abi.apps.nexus.apps.api.app.services.work.testing import PEOPLE, work_iam
 from naas_abi_core.engine.call_context import (
     CallContext,
     as_service_account,
@@ -94,7 +94,15 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.AgentSessionService import AgentSessionService
 from naas_abi_core.services.agent_session.McpKeyPorts import ASK, COORDINATOR, MASTER
+from naas_abi_core.services.agent_session.ProfilePorts import SecretSlot
 from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
+from naas_abi_core.services.agent_session.tests.own_logins import (
+    KEY_ENV,
+    LOGIN,
+    ORG_KEY,
+    add_login,
+    login_services,
+)
 from naas_abi_core.services.document.DocumentService import DocumentService
 from naas_abi_core.services.notification.adapters.secondary.NotificationMemoryStore import (  # noqa: E501
     NotificationMemoryStore,
@@ -155,15 +163,21 @@ def _profiles() -> ProfileCatalog:
     """``run`` on the fake agent, which acts only on ``permission`` (its brief also
     says "ask": one request per turn); ``coordinator`` and ``master`` on the same
     agent, which acts only on ``meta`` (it echoes the briefs and the wakes, so a
-    test's calls are the only ones) and gives ABI's tools no permission request."""
+    test's calls are the only ones) and gives ABI's tools no permission request. A
+    coordinator and a Master run on their person's own login, so the work agent's
+    program takes one."""
     program = replace(FAKE_PROGRAM, tools_meta=ALLOW_ABI)
     work_agent = replace(
-        program, id="fake-work", name="Fake work agent", env={"FAKE_ACP_WORDS": "meta"}
+        program,
+        id="fake-work",
+        name="Fake work agent",
+        env={"FAKE_ACP_WORDS": "meta"},
+        secrets=(SecretSlot(name="model_key", env=KEY_ENV, provider="fake-key", logins=(LOGIN,)),),
     )
     run_agent = replace(
         program, id="fake-run", name="Fake run agent", env={"FAKE_ACP_WORDS": "permission"}
     )
-    on_work_agent = replace(FAKE_SPEC, program="fake-work")
+    on_work_agent = replace(FAKE_SPEC, program="fake-work", secrets={"model_key": ORG_KEY})
     return ProfileCatalog(
         programs=[program, work_agent, run_agent],
         builtins=[
@@ -329,7 +343,9 @@ def world(request: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iter
     with work_iam() as nexus, document_root(tmp_path, kind) as root:
         previous = credentials.configure_iam(lambda: nexus.iam)
         bus = LocalBus()
-        delivery = CredentialDeliveryInMemoryAdapter()
+        clock = FakeClock(datetime.now(UTC))
+        logins = login_services(clock.now)
+        delivery = logins.pop("credentials")
         notifications = NotificationService(NotificationMemoryStore(), gate=OpenGate())
         profiles = _profiles()
         agent = AgentSessionService(
@@ -345,11 +361,15 @@ def world(request: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iter
             offers=OfferCheckStaticAdapter(),
             credentials=delivery,
             mcp_keys=McpSessionKeyIAMAdapter(nexus.iam),
-            clock=FakeClock(datetime.now(UTC)),
+            clock=clock,
+            **logins,
         )
         agent.set_services(
             IEngine.Services(iam=nexus.iam, document=root, notification=notifications)
         )
+        for name in PEOPLE:  # each person's own login, for their coordinators and Master
+            with _as_person(nexus, name):
+                add_login(agent)
         work, history = _served_work(nexus, root, tmp_path, agent, bus, notifications)
         served = Served(_app(agent, work))
         agent.mcp_url = agent.runner.mcp_url = served.url + MCP_PATH
@@ -405,6 +425,16 @@ def _served_work(
 
 
 # -- helpers ---------------------------------------------------------------------------
+
+
+def _as_person(nexus: NexusIam, name: str) -> Any:
+    """Nexus's api for name, as on a signed-in route."""
+    iam = nexus.iam
+    with as_service_account("api"):
+        person = iam.user_name(iam.get_principal(principal_of(nexus, name)))
+    return use_call_context(
+        CallContext(principal=service_account("api"), on_behalf_of=user(person))
+    )
 
 
 def _project(world: World, name: str = "web") -> Any:

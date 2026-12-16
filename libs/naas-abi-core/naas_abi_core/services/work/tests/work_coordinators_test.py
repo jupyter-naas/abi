@@ -43,10 +43,12 @@ from naas_abi_core.services.agent_session.AgentSessionService import (
 from naas_abi_core.services.agent_session.iam_catalog import (
     CATALOG as AGENT_SESSION_CATALOG,
 )
-from naas_abi_core.services.agent_session.tests.support import FAKE, build
-from naas_abi_core.services.agent_session.tests.support import (
-    catalog as profile_catalog,
+from naas_abi_core.services.agent_session.tests.own_logins import (
+    login_catalog,
+    login_services,
+    own_login,
 )
+from naas_abi_core.services.agent_session.tests.support import FAKE, build
 from naas_abi_core.services.iam import agent_accounts
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
 from naas_abi_core.services.iam.IAMService import IAMService
@@ -196,7 +198,9 @@ def world(request, work_store, object_storage, tmp_path) -> Iterator[World]:
     h.attach("builtin.admin", people["ada"].id, workspace)
 
     bus = LocalBus()
-    profiles_ = profile_catalog(FAKE, QUIET)
+    # Coordinators and Masters run on their person's own login: the fake programs take one, and each person has one
+    # (below). A run's session, started for its person, runs on the organisation's key.
+    profiles_ = login_catalog(FAKE, QUIET)
     notifications = (
         NotificationService(NotificationMemoryStore(), gate=OpenGate())
         if getattr(request.module, "NEEDS_YOU_INBOX", False)
@@ -207,16 +211,20 @@ def world(request, work_store, object_storage, tmp_path) -> Iterator[World]:
         if notifications is not None
         else {}
     )
+    clock = FakeClock(datetime.now(UTC))
     agent = build(
         tmp_path,
         offers=OfferCheckStaticAdapter(),
         publisher=LivePublisherBusAdapter(bus),
         profiles=profiles_,
-        clock=FakeClock(datetime.now(UTC)),
+        clock=clock,
         settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=600),
+        **login_services(clock.now),
         **inbox,
     )
     agent.set_services(IEngine.Services(iam=iam, notification=notifications))
+    for person in people.values():
+        own_login(agent, person)
     agent.start_runner("engine-1")
 
     holder: list[WorkService] = []

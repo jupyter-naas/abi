@@ -110,8 +110,9 @@ def test_a_member_s_move_over_the_gate_goes_to_the_admins_and_runs_as_the_approv
     request = _ask(world, "mia", session, task, ["move:done"])
 
     mine = _listed(world, "mia", request)
+    # Done lands the task, with landing on: as her own move there would, it needs the right to land too.
     assert (mine.needs, mine.yours, mine.may_approve) == (
-        ("approve:done",),
+        ("approve:done", "land"),
         True,
         False,
     )
