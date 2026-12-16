@@ -69,12 +69,21 @@ describe('MasterPanel: a person with no Master of their own', () => {
     const row = mounted.host.querySelector('[data-testid="master-request-7"]');
     expect(row?.textContent).toContain("web's coordinator's Master");
     expect(row?.textContent).toContain('needs approve:done');
+    expect(row?.textContent).toContain('Master of another person');
+    expect(row?.textContent).not.toContain('usr_mia');
     expect(mounted.host.querySelector('[data-testid="master-start"]')).toBeNull();
 
     await mounted.click(row?.querySelector('[data-testid="master-request-approve"]') ?? null);
     await mounted.flush();
     expect(approveMaster).toHaveBeenCalledWith('ws-1', 7, undefined);
     expect(onAnswered).toHaveBeenCalled();
+  });
+
+  it("names the Master's person by their name, never by their id", async () => {
+    mounted = await mount(MasterPanel, props([request({ person_name: 'Mia Lane' })]));
+    const row = mounted.host.querySelector('[data-testid="master-request-7"]');
+    expect(row?.textContent).toContain('Master of Mia Lane');
+    expect(row?.textContent).not.toContain('usr_mia');
   });
 
   it('shows no Approve to its person when the request needs a right they lack', async () => {

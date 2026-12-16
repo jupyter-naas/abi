@@ -679,6 +679,34 @@ def _resume_refused(rig: Rig, session_id: str, **options: Any) -> str:
     return rig.errors(session_id)[-1]["message"]
 
 
+def test_a_work_agent_s_refusal_says_what_is_true_of_its_person_s_logins(rig):
+    """It never says that the person has no login when they have one: asked to
+    run on the organisation's key, it says so; a login that cannot run it is
+    named, with its state; only with none of the kind does it say there is none."""
+    login = rig.world.add(rig.world.alice, "Work")
+    session = rig.start(context=_agent(rig, rig.world.alice))
+    rig.wait(session.id, SessionState.IDLE)
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice):
+        asked = _resume_refused(rig, session.id, credential=ORGANISATION)
+    assert "asked to run on the organisation's key" in asked
+    assert "no login" not in asked
+
+    logins = rig.service.logins
+    logins.store.put_login(
+        logins.store.get_login(login.id).but(state=LoginState.REJECTED)
+    )
+    with rig.as_(rig.world.alice):
+        unusable = _resume_refused(rig, session.id)
+    assert "'Work' is rejected" in unusable and "no login" not in unusable
+
+    with rig.as_(rig.world.alice):
+        logins.remove_login(login.id)
+        none = _resume_refused(rig, session.id)
+    assert "You have no login of the kind its program takes" in none
+    assert CLAUDE_CODE_TOKEN in none
+
+
 def test_a_work_agents_session_resumed_by_its_owner_in_person_keeps_the_rule(rig):
     """The rule is the session's (its started_by), not the caller's: its owner
     may not resume it in person on the organisation's key, and with no login of

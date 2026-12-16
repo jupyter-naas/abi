@@ -184,6 +184,35 @@ def test_a_member_switches_on_their_own_coordinator(world: World):
         assert (seen == [changed]) is sees, reader
 
 
+def test_a_coordinator_and_a_master_s_person_are_named_not_shown_by_id(world: World):
+    """The work service names a coordinator by its workspace's id and a Master's request
+    by its person's id: the routes name both as Nexus does."""
+    project = _project(world)
+    named = Clients(build_app(world.nexus, world.service, workspace_names={WS: "QA Work"}))
+    try:
+        mia = named("mia")
+        listed = mia.get("/coordinators", params={"workspace_id": WS}).json()["items"]
+        labels = {c["key"]: c["label"] for c in listed}
+        assert labels[f"workspace:{WS}"] == "Coordinator · QA Work"
+        assert labels[f"project:{project}"] == "Coordinator · QA Work/web"
+        one = mia.get(f"/coordinators/project:{project}").json()
+        assert one["label"] == "Coordinator · QA Work/web"
+        # Unnamed (another workspace, or a failed read): the id stays.
+        assert (
+            world.as_("mia").get(f"/coordinators/project:{project}").json()["label"]
+            == f"Coordinator · {WS}/web"
+        )
+
+        asked = _master_request(
+            world.service, world.principal("mia"), "DELETE", "/api/work/tasks/1"
+        )
+        [request] = mia.get("/masters/requests", params={"workspace_id": WS}).json()["items"]
+        assert request["id"] == asked and request["person"] == world.principal("mia")
+        assert request["person_name"] == "Mia"
+    finally:
+        named.close()
+
+
 def test_another_person_s_coordinator_is_not_found(world: World):
     project = _project(world)
     key = f"project:{project}"

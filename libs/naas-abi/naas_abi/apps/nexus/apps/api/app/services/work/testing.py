@@ -306,11 +306,26 @@ def directory() -> Directory:
     return found
 
 
+class FixedWorkspaceNames:
+    """Nexus's workspace names, by id: ``workspaces``."""
+
+    def __init__(self, workspaces: dict[str, str]) -> None:
+        self.workspaces = workspaces
+
+    async def __call__(self, ids: Any) -> dict[str, str]:
+        return {one: self.workspaces[one] for one in ids if one in self.workspaces}
+
+
 def build_app(
-    nexus: NexusIam, service: Any, hub: Any = None, users: Directory | None = None
+    nexus: NexusIam,
+    service: Any,
+    hub: Any = None,
+    users: Directory | None = None,
+    workspace_names: dict[str, str] | None = None,
 ) -> FastAPI:
     """The work routes for ``service``; ``hub``: the process's ``ChangeHub``; ``users``:
-    Nexus's users (``directory()`` when not given)."""
+    Nexus's users (``directory()`` when not given); ``workspace_names``: Nexus's names of
+    workspaces, by id (none when not given: a label keeps the id)."""
     app = FastAPI()
     if hub is not None:
         app.state.work_changes = hub
@@ -330,6 +345,8 @@ def build_app(
     # The names read only IAM's roles of the workspace's service: it reads no store.
     workspaces = WorkspaceService(adapter=None)  # type: ignore[arg-type]
     app.dependency_overrides[get_people_names] = lambda: PeopleNames(people, workspaces)
+    named = FixedWorkspaceNames(dict(workspace_names or {}))
+    app.dependency_overrides[coordinator_routes.get_workspace_names] = lambda: named
     return app
 
 
