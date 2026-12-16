@@ -17,7 +17,6 @@ import naas_abi_cli
 
 from ..admin_credentials import (
     configured_superadmins,
-    ensure_api_key,
     ensure_data_service_secrets,
     ensure_idp_client_secret,
     ensure_idp_service_key,
@@ -91,7 +90,6 @@ RANDOM_ENV_KEYS: tuple[str, ...] = (
     "MINIO_ROOT_PASSWORD",
     "RABBITMQ_PASSWORD",
     "FUSEKI_ADMIN_PASSWORD",
-    "ABI_API_KEY",
 )
 
 # The headscale service `abi deploy local --with-headscale` adds to a stack
@@ -905,7 +903,6 @@ def setup_local_deploy(
         "FUSEKI_ENGINE_PASSWORD": generate_data_service_secret(),
         "REDIS_PASSWORD": generate_data_service_secret(),
         "QDRANT_API_KEY": generate_data_service_secret(),
-        "ABI_API_KEY": str(uuid4()),
     }
 
     existing_env_vars = _read_env_vars(local_env_target_path)
@@ -980,9 +977,6 @@ def setup_local_deploy(
 
     for key in RANDOM_ENV_KEYS:
         _ensure_env_var(local_env_target_path, key, str(uuid4()))
-    # The API refuses a placeholder or a short key: an older .env's is replaced,
-    # and the line the first run appends below an existing one is dropped.
-    ensure_api_key(Path(local_env_target_path))
 
     # Fuseki, Redis and Qdrant refuse to start without their credentials.
     ensure_data_service_secrets(Path(local_env_target_path))

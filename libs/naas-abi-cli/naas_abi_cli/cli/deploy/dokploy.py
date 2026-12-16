@@ -482,7 +482,6 @@ def _env_layout(
         ("NEXUS_WEB_TAG", fixed(nexus_web_tag())),
     ]
     infrastructure: list[tuple[str, Callable[[], str]]] = [
-        ("ABI_API_KEY", uuid),
         ("POSTGRES_USER", fixed(DEFAULT_ENV_VALUES["POSTGRES_USER"])),
         ("POSTGRES_PASSWORD", uuid),
         ("POSTGRES_DB", fixed(DEFAULT_ENV_VALUES["POSTGRES_DB"])),
@@ -610,16 +609,11 @@ def _secrets_setup(seed_keys: list[str]) -> str:
 
 
 def _refused(key: str, value: str) -> bool:
-    """A kept value the stack would refuse: a weak ``ABI_API_KEY`` (the API
-    does not start with it) is drawn again, and a web image tag that moves
+    """A kept value the stack would refuse: a web image tag that moves
     (``latest``) gives way to the release installed with the CLI."""
     if key == "NEXUS_WEB_TAG":
         return pinned_web_tag(value) != value
-    if key != "ABI_API_KEY":
-        return False
-    from naas_abi_core.apps.api.abi_api_key_auth import is_weak_abi_api_key
-
-    return is_weak_abi_api_key(value)
+    return False
 
 
 def _render_env(

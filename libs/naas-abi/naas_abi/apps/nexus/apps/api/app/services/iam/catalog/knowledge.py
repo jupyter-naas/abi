@@ -49,7 +49,7 @@ ACTIONS = (
     action("AssignOntology", "admin", "ontology", feature="ontology", events=POLICY_CHANGE),
     action("ExportOntology", "read", "ontology", feature="ontology"),
     action("ImportOntology", "write", "ontology", feature="ontology"),
-    # Deprecated (catalog 27): their routes kept entities in the API's memory, shared
+    # Deprecated (catalog 28): their routes kept entities in the API's memory, shared
     # by every workspace, and are removed (#904, Bn9). Kept declared for the policies
     # that may name them; no route asks for them.
     action(

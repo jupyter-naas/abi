@@ -65,7 +65,7 @@ const nextConfig = {
       },
       // /app-html/* is handled by its route handler, which sends an app link to
       // the app's grant URL on the API origin (a module's app never runs on this
-      // one). Do not rewrite here and never forge ABI_API_KEY for anonymous browsers.
+      // one). Do not rewrite here and never add a credential for anonymous browsers.
     ];
   },
   images: {

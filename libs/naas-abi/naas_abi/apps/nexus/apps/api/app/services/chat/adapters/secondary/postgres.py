@@ -5,7 +5,6 @@ from collections.abc import Callable
 from naas_abi.apps.nexus.apps.api.app.models import (
     AgentConfigModel,
     ConversationModel,
-    InferenceServerModel,
     MessageModel,
     SecretModel,
 )
@@ -15,7 +14,6 @@ from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.secondary.message_f
 from naas_abi.apps.nexus.apps.api.app.services.chat.port import (
     ChatAgentRecord,
     ChatConversationRecord,
-    ChatInferenceServerRecord,
     ChatMessageRecord,
     ChatPersistencePort,
     ChatSecretRecord,
@@ -329,27 +327,6 @@ class ChatSecondaryAdapterPostgres(ChatPersistencePort):
             select(AgentConfigModel).where(AgentConfigModel.id.in_(agent_ids))
         )
         return {row.id: row.name for row in result.scalars().all()}
-
-    async def get_enabled_workspace_abi_server(
-        self, workspace_id: str
-    ) -> ChatInferenceServerRecord | None:
-        result = await self.db.execute(
-            select(InferenceServerModel)
-            .where(InferenceServerModel.workspace_id == workspace_id)
-            .where(InferenceServerModel.type == "abi")
-            .where(InferenceServerModel.enabled)
-        )
-        row = result.scalar_one_or_none()
-        if row is None:
-            return None
-        return ChatInferenceServerRecord(
-            id=row.id,
-            workspace_id=row.workspace_id,
-            name=row.name,
-            type=row.type,
-            endpoint=row.endpoint,
-            api_key=row.api_key,
-        )
 
     async def get_workspace_secret(self, workspace_id: str, key: str) -> ChatSecretRecord | None:
         result = await self.db.execute(

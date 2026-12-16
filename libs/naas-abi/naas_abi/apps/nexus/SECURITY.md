@@ -200,7 +200,7 @@ dependency inputs".
 
 - Serve Nexus and its API over https only, behind a reverse proxy, with `frontend_url` and
   the CORS origins set to your domains.
-- Keep the generated secrets (`.env`: `NEXUS_SECRETS_KEY`, `ABI_API_KEY`, the NATS
+- Keep the generated secrets (`.env`: `NEXUS_SECRETS_KEY`, the NATS
   passwords and auth-callout seed, the identity provider's client secret) out of version
   control, and back up `NEXUS_SECRETS_KEY`.
 - Expose only the web and API ports: never PostgreSQL, NATS, the triple store, Redis or

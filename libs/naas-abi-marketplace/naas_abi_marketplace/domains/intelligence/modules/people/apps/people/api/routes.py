@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
 from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.api.service import (
     dataset_service,
@@ -64,38 +64,35 @@ from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.script
 from rdflib import Graph
 
 
-def _bearer(request: Request) -> str:
-    header = request.headers.get("Authorization") or ""
-    if header.lower().startswith("bearer "):
-        return header[7:].strip()
-    return ""
+def _no_one() -> object:
+    """Without Nexus, People Search answers no one: there is no shared
+    deployment key."""
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="People Search opens through Nexus",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
-def _authenticated_by_api_key(request: Request) -> object:
-    from naas_abi_core.apps.api.abi_api_key_auth import is_abi_api_token_valid
-
-    if not is_abi_api_token_valid(_bearer(request)):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    return "api-key"
-
-
-def auth_dependency():
+def _nexus_current_user() -> Any | None:
+    """Nexus's check of the signed-in user (a session or a personal key), or
+    None when Nexus is not installed."""
     try:
         from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (
             get_current_user_required,
         )
     except ImportError:
-        return _authenticated_by_api_key
+        return None
     return get_current_user_required
 
 
-def _viewer_id(auth: Any, current_user: Any) -> str | None:
-    if auth is _authenticated_by_api_key:
-        return None
+def auth_dependency() -> Any:
+    """The routes' dependency: the signed-in Nexus user, else no one."""
+    current_user = _nexus_current_user()
+    return _no_one if current_user is None else current_user
+
+
+def _viewer_id(current_user: Any) -> str | None:
     return str(getattr(current_user, "id", "") or "") or None
 
 
@@ -129,14 +126,9 @@ def build_router(config_path: Path | None = None) -> APIRouter:
         current_user: Any = Depends(auth),
     ) -> PeopleRequestContext:
         settings = config()
-        user_id = _viewer_id(auth, current_user)
+        user_id = _viewer_id(current_user)
         backend = settings["data"].get("backend")
-        if (
-            backend in WORKSPACE_BACKENDS
-            and workspace_id
-            and user_id is None
-            and auth is not _authenticated_by_api_key
-        ):
+        if backend in WORKSPACE_BACKENDS and workspace_id and user_id is None:
             raise HTTPException(status_code=401, detail="Authentication required")
         try:
             if backend == "workspace_dataset" and workspace_id and user_id:

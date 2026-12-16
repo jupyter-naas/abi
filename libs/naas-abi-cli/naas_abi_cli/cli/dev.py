@@ -69,7 +69,6 @@ from naas_abi_cli.cli.admin_credentials import (
     ADMIN_EMAIL,
     configured_superadmins,
     ensure_admin_email,
-    ensure_api_key,
     ensure_idp_client_secret,
     ensure_nats_callout_seed,
     ensure_nats_passwords,
@@ -882,9 +881,6 @@ def _launch_api(
     env = os.environ.copy()
     if config_overlay is not None:
         env[CONFIG_OVERLAY_ENV] = str(config_overlay)
-    # Generated per project so Bearer auth works without a hand-authored .env.
-    # An exported value is kept when the API accepts it (_dev_api_key).
-    env["ABI_API_KEY"] = _dev_api_key(env)
     # Engine boot phases (services → modules → ontologies) are DEBUG-level;
     # without this the long silence after "naas_abi_core imported" is opaque.
     env["LOG_LEVEL"] = _resolve_log_level(log_level)
@@ -1705,40 +1701,9 @@ def _sign_in_hint(ports: dict[str, int]) -> list[str]:
     ]
 
 
-def _dev_api_key(environment: dict[str, str]) -> str:
-    """The ``ABI_API_KEY`` the dev services use: an exported one when the API
-    accepts it, else the project's `.env` key (generated when missing or
-    weak). An exported weak key (``dev-key``) would stop the api service at
-    start, so it gives way, with a warning."""
-    from naas_abi_core.apps.api.abi_api_key_auth import is_weak_abi_api_key
-
-    exported = environment.get("ABI_API_KEY")
-    if exported and not is_weak_abi_api_key(exported):
-        return exported
-    key = ensure_api_key(_project_root() / ".env")
-    if exported:
-        click.echo(
-            "⚠ The exported ABI_API_KEY is a placeholder or shorter than 32 "
-            "characters, which the API refuses: `abi dev` uses the key in .env "
-            "instead. Unset it, or export one of 32+ random characters.",
-            err=True,
-        )
-    return key
-
-
-def _ensure_default_api_key_env() -> str:
-    """Ensure `.env` holds a generated ``ABI_API_KEY`` (never the old ``abi``),
-    and put the key the services use into the current process, so spawned
-    children inherit it via ``os.environ.copy()``. An exported key wins when
-    the API accepts it. Only called from ``abi dev up``.
-    """
-    os.environ["ABI_API_KEY"] = _dev_api_key(dict(os.environ))
-    return os.environ["ABI_API_KEY"]
-
-
 def _ensure_project_nats_env() -> None:
     """Generate the secrets a project config's `nats:` block names into `.env`
-    (the broker's passwords, the auth callout's seed), as for the API key.
+    (the broker's passwords, the auth callout's seed).
 
     The engine renders the whole config before it merges the dev overlay, and
     a missing ``{{ secret.X }}`` fails without a TTY: needed in NATS mode, and
@@ -2304,7 +2269,6 @@ def dev_up(
     ports: dict[str, int] = instance["ports"]
     _ensure_storage_layout()
     config_overlay: Path | None = None
-    _ensure_default_api_key_env()
     _ensure_project_nats_env()
     # A config that reads its platform administrator from .env (the ABI
     # repository's own): asked for once, kept there.

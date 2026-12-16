@@ -58,7 +58,6 @@ def test_the_api_deploy_reads_the_space_environment_by_name() -> None:
         "OPENAI_API_KEY=OPENAI_API_KEY",
         "NAAS_API_KEY=NAAS_CREDENTIALS_JWT_TOKEN",
         "GITHUB_ACCESS_TOKEN=SUPPORT_ACCESS_TOKEN",
-        "ABI_API_KEY=ABI_API_KEY",
     ):
         assert f"--env-from {pair}" in runs, pair
 

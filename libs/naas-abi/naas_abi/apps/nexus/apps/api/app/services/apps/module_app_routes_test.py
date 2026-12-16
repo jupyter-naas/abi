@@ -3,8 +3,8 @@
 ``/app-module/<grant>/<module/path>/<app>/<file>`` serves an engine module's
 app the way ``/app-remote/`` serves a remote one: from the API origin, in an
 opaque origin (a ``sandbox`` CSP without ``allow-same-origin``), the grant in
-the path its only credential. ``/app-html/`` answers the deployment's key with
-the file, sandboxed too, and sends a user's link to a grant URL.
+the path its only credential. ``/app-html/`` sends a user's link to a grant
+URL; no other credential opens a file there (there is no shared key).
 """
 
 from __future__ import annotations
@@ -23,15 +23,18 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.remote.grant import (
     redact_grant_path,
 )
 from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
-from naas_abi_core.apps.api.abi_api_key_auth import (
-    AppHtmlAbiKeyMiddleware,
+from naas_abi_core.apps.api.app_html_auth import (
+    AppHtmlAuthMiddleware,
     clear_app_html_token_validators,
-    require_abi_api_token,
+    require_app_html_token,
 )
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
 from naas_abi_core.services.iam.IAMService import IAMService
 
-API_KEY = "the-deployments-key-6e2b9d4f1a8c7035"
+# The shared key of earlier releases: its variable is spelled in two parts, as
+# nothing reads it.
+OLD_KEY = "the-deployments-key-6e2b9d4f1a8c7035"
+RETIRED_KEY_VARIABLE = "ABI_API" + "_KEY"
 BOARD = "/app-html/acme/ops/board/"
 CHART = "/app-html/acme/ops/chart/"
 
@@ -41,7 +44,7 @@ def iam(monkeypatch):
     service = IAMService(IAMStoreMemory())
     service.bootstrap()
     previous = credentials.configure_iam(lambda: service)
-    monkeypatch.setenv("ABI_API_KEY", API_KEY)
+    monkeypatch.setenv(RETIRED_KEY_VARIABLE, OLD_KEY)
     clear_app_html_token_validators()
     app_html_access.register_nexus_app_html_jwt_auth()
     yield service
@@ -76,8 +79,8 @@ def apps(tmp_path: Path, monkeypatch) -> Path:
 
 def _client() -> TestClient:
     app = FastAPI()
-    app.add_middleware(AppHtmlAbiKeyMiddleware)
-    module_app_routes.add_routes(app, dependencies=[Depends(require_abi_api_token)])
+    app.add_middleware(AppHtmlAuthMiddleware)
+    module_app_routes.add_routes(app, dependencies=[Depends(require_app_html_token)])
     return TestClient(app, follow_redirects=False)
 
 
@@ -98,41 +101,21 @@ def _sandboxed(response) -> None:
 # -- G2: every file of a bundled app runs sandboxed -------------------------------
 
 
-def test_the_deployments_key_gets_the_file_sandboxed():
-    response = _client().get(
-        "/app-html/acme/ops/board/index.html", headers={"Authorization": f"Bearer {API_KEY}"}
-    )
-    assert response.status_code == 200
-    assert "app.js" in response.text
-    _sandboxed(response)
-
-
-def test_the_deployments_key_is_no_query_credential():
-    """F7: ``?token=<ABI_API_KEY>`` opens nothing, even on the route itself
-    (no middleware, no dependency in front): the key is a header credential."""
+def test_the_old_shared_key_opens_no_file():
+    """#1354: the old key opens nothing, as a bearer or a ``?token=``, on the
+    route itself (no middleware, no dependency in front) and behind them."""
     bare = FastAPI()
     module_app_routes.add_routes(bare)
     for client in (_client(), TestClient(bare, follow_redirects=False)):
-        refused = client.get(f"/app-html/acme/ops/board/index.html?token={API_KEY}")
-        assert refused.status_code == 401, refused.text
-        assert "app.js" not in refused.text
-    answered = TestClient(bare).get(
-        "/app-html/acme/ops/board/index.html", headers={"Authorization": f"Bearer {API_KEY}"}
-    )
-    assert answered.status_code == 200
-
-
-def test_the_key_in_a_web_host_link_opens_nothing():
-    """F7 (review): the web host's proxy sends ``?token=<key>`` upstream twice,
-    in the query and copied into ``Authorization: Bearer``. That bearer came
-    from the URL: refused, on the route and behind the middleware."""
-    bare = FastAPI()
-    module_app_routes.add_routes(bare)
-    copied = {"Authorization": f"Bearer {API_KEY}"}
-    for client in (_client(), TestClient(bare, follow_redirects=False)):
-        refused = client.get(f"/app-html/acme/ops/board/index.html?token={API_KEY}", headers=copied)
-        assert refused.status_code == 401, refused.text
-        assert "app.js" not in refused.text
+        for refused in (
+            client.get(
+                "/app-html/acme/ops/board/index.html",
+                headers={"Authorization": f"Bearer {OLD_KEY}"},
+            ),
+            client.get(f"/app-html/acme/ops/board/index.html?token={OLD_KEY}"),
+        ):
+            assert refused.status_code == 401, refused.text
+            assert "app.js" not in refused.text
 
 
 def test_a_grant_url_serves_the_app_sandboxed_from_its_own_path():
@@ -160,7 +143,7 @@ def test_a_grant_opens_its_own_app_only():
 def test_no_other_credential_opens_a_grant_url():
     client = _client()
     remote = mint_remote_app_grant(user_id="u-1", module_id="acme.ops", app="board")
-    for grant in (API_KEY, remote, "abi_gk_aaaaaaaaaaaaaaaa_nope", "nothing"):
+    for grant in (OLD_KEY, remote, "abi_gk_aaaaaaaaaaaaaaaa_nope", "nothing"):
         response = client.get(f"/app-module/{grant}/acme/ops/board/index.html")
         assert response.status_code == 401, grant
         _sandboxed(response)

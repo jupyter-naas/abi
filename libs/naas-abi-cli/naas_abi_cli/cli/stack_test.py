@@ -96,8 +96,7 @@ def test_start_without_nats_keeps_the_broker_out_of_env(
 
     stack_module._start_stack()
 
-    # The data services' secrets and the deployment key: no broker password.
-    assert set(_env(project)) == {*DATA_SERVICE_SECRETS, "ABI_API_KEY"}
+    assert set(_env(project)) == set(DATA_SERVICE_SECRETS)
 
 
 def test_legacy_start_runs_the_legacy_profile_without_nats(
@@ -229,21 +228,6 @@ def test_a_browser_opens_where_there_is_a_graphical_session(
     monkeypatch.setattr(stack_module.sys, "platform", platform)
 
     assert stack_module._can_open_a_browser() is expected
-
-
-def test_stack_start_writes_a_strong_api_key(tmp_path: Path) -> None:
-    """H2: `abi stack start` replaces a missing, placeholder or short
-    ABI_API_KEY before Compose reads .env."""
-    env = tmp_path / ".env"
-    env.write_text("ABI_API_KEY=placeholder\n", encoding="utf-8")
-
-    stack_module._ensure_stack_secrets(tmp_path)
-
-    values = dict(
-        line.split("=", 1) for line in env.read_text().splitlines() if "=" in line
-    )
-    assert values["ABI_API_KEY"] != "placeholder"
-    assert len(values["ABI_API_KEY"]) >= 32
 
 
 def test_a_production_stack_opens_its_https_host(monkeypatch, tmp_path: Path) -> None:

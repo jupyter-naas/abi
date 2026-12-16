@@ -636,4 +636,6 @@ agents use the built instances in process (`get_workflow_instance(name).as_tools
   capped at 64 KiB (each schema at 16 KiB): a module with many classes, or large parameter
   models, can be refused at registration, which names the limit.
 - A module with these classes needs discovery and the `document` service.
-- The kernel REST API does not mount remote workflows; use an in-engine module for that.
+- The kernel REST API mounts no workflow or pipeline route, remote or in-engine. Start
+  them through Nexus (`/api/workflows` for platform admins, `/api/workspaces/{id}/workflows`
+  with `module:RunWorkflow` or `module:RunPipeline`; NATS mode).

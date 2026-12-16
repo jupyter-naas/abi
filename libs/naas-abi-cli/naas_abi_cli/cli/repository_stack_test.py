@@ -177,36 +177,40 @@ def test_docker_compose_reads_the_legacy_profile(tmp_path: Path) -> None:
     assert legacy - default == LEGACY_SERVICES
 
 
+# The retired shared deployment key, spelled in two parts so that
+# `git grep -i` for its name finds only the decision text (libs/naas-abi-cli/AGENTS.md).
+RETIRED_KEY = "ABI_API" + "_KEY"
+
+
+@pytest.mark.skipif(
+    not (REPO_ROOT / ".git").exists() or shutil.which("git") is None,
+    reason="needs git and the repository's work tree",
+)
+def test_no_repository_file_names_the_retired_key() -> None:
+    """The repository's stack, configs, CI, scripts and the CLI name no shared
+    deployment key (#1354): each caller brings its own credential. Only the
+    CLI's decision text and the CHANGELOGs keep its name."""
+    result = subprocess.run(
+        ["git", "grep", "-l", "-i", RETIRED_KEY, "--"]
+        + [":(glob)*", ".github", "scripts", "docker"]
+        + ["libs/naas-abi-cli", "docs/reference/naas_abi_cli", ":!*CHANGELOG.md"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    # 0: found, 1: nothing found; anything else is a grep that did not run.
+    assert result.returncode in (0, 1), result.stderr
+    found = result.stdout.split()
+    assert set(found) <= {"libs/naas-abi-cli/AGENTS.md"}, found
+
+
 def test_the_repository_mcp_server_keeps_off_by_default_and_holds_no_key() -> None:
     compose = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text())
     service = compose["services"]["mcp-server"]
 
     assert service["profiles"] == ["mcp"]
     names = [str(item).split("=", 1)[0] for item in service["environment"]]
-    assert "ABI_API_KEY" not in names
+    assert RETIRED_KEY not in names
     assert "MCP_ALLOWED_HOSTS" in names
-
-
-def _environment_keys(service: dict) -> set[str]:
-    environment = service.get("environment") or []
-    if isinstance(environment, dict):
-        return set(environment)
-    return {item.split("=", 1)[0] for item in environment}
-
-
-def test_the_web_app_and_caddy_never_get_the_deployment_key() -> None:
-    """Hn3: neither reads ABI_API_KEY; a copy in their environment is one
-    more place it leaks from (docker inspect, a crash dump)."""
-    services = _services()
-    for name in ("nexus-web", "caddy"):
-        assert "ABI_API_KEY" not in _environment_keys(services[name]), name
-
-
-def test_the_env_example_ships_no_deployment_key() -> None:
-    """H2: `.env.example` once held ABI_API_KEY=placeholder, which the API
-    accepted as the deployment's key. `abi dev up` and `abi stack start`
-    generate it."""
-    example = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
-    assert not re.search(r"^\s*ABI_API_KEY\s*=", example, re.MULTILINE)
-    guide = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    assert "`ABI_API_KEY`, `NEXUS_API_URL`): copy those" not in guide

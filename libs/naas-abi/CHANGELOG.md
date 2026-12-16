@@ -121,6 +121,40 @@
 
 <!-- version list -->
 
+## v8.0.0 (2026-12-16)
+
+### Bug Fixes
+
+- **nexus**: Ignore abi_api_key in a Nexus config, with one warning
+  ([`e8bf104`](https://github.com/jupyter-naas/abi/commit/e8bf104431cf48f331414c74ad79edb006d00b80))
+
+### Features
+
+- **core, nexus**: Remove the engine invocation routes and ABI_API_KEY
+  ([`c742e75`](https://github.com/jupyter-naas/abi/commit/c742e75321dff7da03c594da489cc8da6d19723f))
+
+- **nexus**: Remove the ABI server paths
+  ([`8863e99`](https://github.com/jupyter-naas/abi/commit/8863e99941400c28b10561151d205f359445c3c8))
+
+- **nexus, marketplace**: Stop reading and accepting ABI_API_KEY
+  ([`df3e2e8`](https://github.com/jupyter-naas/abi/commit/df3e2e860535bff1f2f8176570e71055903c1d99))
+
+### Breaking Changes
+
+- **core, nexus**: The engine routes /agents, /pipelines, /workflows and /tools are removed (404),
+  and the engine ignores ABI_API_KEY (one warning at start). Replacements: for /agents, Nexus
+  /api/v1/chat/completions with a personal key abi_pk_ (module:UseAgent in a workspace); for
+  /workflows and /pipelines, Nexus /api/workflows (platform admins) or
+  /api/workspaces/{id}/workflows (module:RunWorkflow, module:RunPipeline) with a personal key,
+  through the workflow.<slug> / pipeline.<slug> bridge (NATS mode only); for /tools, none until the
+  rework (follow-up proposal 259). Guarded module routes and /app-html/ accept only a registered
+  validator (an abi_gk_ link and its cookie on /app-html/); the old key gets 401. /openapi.json is
+  not mounted when the docs are off. Code that imports naas_abi_core.apps.api.abi_api_key_auth,
+  oauth2_scheme, api_key_scheme or is_token_valid must change: app_html_auth has routed_path,
+  extract_app_html_token, require_app_html_token, AppHtmlAuthMiddleware and
+  register_app_html_token_validator.
+
+
 ## v7.31.2 (2026-12-15)
 
 ### Bug Fixes

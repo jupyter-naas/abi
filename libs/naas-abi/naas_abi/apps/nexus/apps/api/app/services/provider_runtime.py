@@ -8,7 +8,6 @@ import inspect
 import logging
 import pkgutil
 import threading
-import uuid
 from collections.abc import AsyncGenerator, Callable
 from typing import Any, Literal
 from urllib.parse import quote, urlparse
@@ -109,22 +108,6 @@ def client_error_message(exc: BaseException) -> str:
     return "The provider could not complete the request."
 
 
-_AGENT_NAME_MAX = 200
-
-
-def agent_path_segment(name: str | None) -> str:
-    """An agent name as one percent-encoded segment of an ABI server URL."""
-    value = (name or "").strip()
-    if (
-        not value
-        or value in {".", ".."}
-        or len(value) > _AGENT_NAME_MAX
-        or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
-    ):
-        raise ValueError("The agent name is not valid for an ABI server")
-    return quote(value, safe="")
-
-
 _OFFICIAL_ENDPOINTS: dict[str, str] = {
     "xai": "https://api.x.ai/v1",
     "openai": "https://api.openai.com/v1",
@@ -210,14 +193,12 @@ def validated_provider_endpoint(config: ProviderConfig) -> str | None:
         )
 
     if config.type == "abi":
-        if config.endpoint and config.endpoint.startswith("inprocess://"):
+        # An ``abi`` agent runs in process only: the ABI server path is removed (#1458).
+        if not config.endpoint:
+            return None
+        if config.endpoint.startswith("inprocess://"):
             return config.endpoint
-        if config.endpoint:
-            # A workspace's ABI server on the deployment's own network must be
-            # listed in provider_allowed_origins.
-            return _validate_endpoint_url(
-                config.endpoint, require_https=False, allowed_origins=listed
-            )
+        raise UnsafeProviderEndpointError("An ABI agent runs in process only")
     return config.endpoint.rstrip("/") if config.endpoint else None
 
 
@@ -780,65 +761,43 @@ async def complete_with_abi(
     thread_id: str | None = None,
     injection_preamble: str | None,
 ) -> str:
+    """An agent of the provider ``abi``, run in process (``inprocess://abi``, or no
+    endpoint). Any other endpoint is refused before any request: the ABI server
+    path is removed (#1458)."""
     del system_prompt
 
-    endpoint = (config.endpoint or "").rstrip("/")
-    if endpoint.startswith("inprocess://"):
-        template_agent = _resolve_inprocess_abi_agent(config.model)
-        if template_agent is None:
-            raise ValueError(f"In-process ABI agent not found: {config.model}")
+    validated_provider_endpoint(config)
+    template_agent = _resolve_inprocess_abi_agent(config.model)
+    if template_agent is None:
+        raise ValueError(f"In-process ABI agent not found: {config.model}")
 
-        latest_user_message = next((m.content for m in reversed(messages) if m.role == "user"), "")
-        if not latest_user_message:
-            return ""
-
-        if injection_preamble:
-            latest_user_message = f"{injection_preamble.strip()}\n\n{latest_user_message}"
-
-        # Per-request isolation: never execute against the cached singleton.
-        llm_model = resolve_inprocess_llm_model_for_turn(
-            config.model,
-            (getattr(config, "llm_model", None) or "").strip() or None,
-        )
-        import asyncio
-
-        agent = await asyncio.to_thread(_turn_copy, template_agent, thread_id)
-        if agent is None:
-            raise PermissionError(f"You may not use the agent {config.model} here")
-        models, llm_model = await _workspace_models_for_turn(agent, llm_model)
-        with agents_own_models(agent, models):
-            if llm_model:
-                _retarget_inprocess_chat_model(agent, llm_model)
-
-            if hasattr(agent, "ainvoke"):
-                return await agent.ainvoke(latest_user_message, thread_id=thread_id)
-            if hasattr(agent, "invoke"):
-                return agent.invoke(latest_user_message)
-        raise ValueError(f"In-process ABI agent '{config.model}' cannot be invoked")
-
-    if not endpoint:
-        raise ValueError("ABI endpoint is required")
-
-    endpoint = validated_provider_endpoint(config) or endpoint
     latest_user_message = next((m.content for m in reversed(messages) if m.role == "user"), "")
-    payload = {
-        "prompt": latest_user_message,
-        # No thread: a fresh one. One derived from the messages would be shared
-        # by anyone who sends the same words.
-        "thread_id": thread_id or uuid.uuid4().hex,
-    }
-    url = f"{endpoint}/agents/{agent_path_segment(config.model)}/completion"
-    headers = {"Content-Type": "application/json"}
-    if config.api_key:
-        headers["Authorization"] = f"Bearer {config.api_key}"
+    if not latest_user_message:
+        return ""
 
-    async with provider_client(120.0) as client:
-        response = await client.post(url, json=payload, headers=headers)
-        response.raise_for_status()
-        data = response.json()
-        if isinstance(data, dict) and isinstance(data.get("completion"), str):
-            return data["completion"]
-        return str(data)
+    if injection_preamble:
+        latest_user_message = f"{injection_preamble.strip()}\n\n{latest_user_message}"
+
+    # Per-request isolation: never execute against the cached singleton.
+    llm_model = resolve_inprocess_llm_model_for_turn(
+        config.model,
+        (getattr(config, "llm_model", None) or "").strip() or None,
+    )
+    import asyncio
+
+    agent = await asyncio.to_thread(_turn_copy, template_agent, thread_id)
+    if agent is None:
+        raise PermissionError(f"You may not use the agent {config.model} here")
+    models, llm_model = await _workspace_models_for_turn(agent, llm_model)
+    with agents_own_models(agent, models):
+        if llm_model:
+            _retarget_inprocess_chat_model(agent, llm_model)
+
+        if hasattr(agent, "ainvoke"):
+            return await agent.ainvoke(latest_user_message, thread_id=thread_id)
+        if hasattr(agent, "invoke"):
+            return agent.invoke(latest_user_message)
+    raise ValueError(f"In-process ABI agent '{config.model}' cannot be invoked")
 
 
 # Known multimodal (vision) model patterns

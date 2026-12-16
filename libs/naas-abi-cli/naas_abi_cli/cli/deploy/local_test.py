@@ -615,6 +615,11 @@ def test_setup_local_deploy_ships_a_nats_config_raising_max_payload_to_8mb(
     assert "./.deploy/docker/nats/nats.conf:/etc/nats/nats.conf:ro" in nats_block
 
 
+# The retired shared deployment key, spelled in two parts so that
+# `git grep -i` for its name finds only the decision text (libs/naas-abi-cli/AGENTS.md).
+RETIRED_KEY = "ABI_API" + "_KEY"
+
+
 def _env_values(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -639,7 +644,22 @@ def test_setup_local_deploy_makes_no_admin_password(tmp_path: Path) -> None:
         (tmp_path / "docker-compose.yml").read_text(),
     ):
         assert "Admin1234!" not in content
-        assert "ABI_API_KEY=abi\n" not in content
+        assert RETIRED_KEY not in content
+
+
+@pytest.mark.parametrize("regenerate", [False, True])
+def test_an_existing_line_of_the_retired_key_is_kept(
+    tmp_path: Path, regenerate: bool
+) -> None:
+    """`abi deploy local` generates no shared deployment key, and does not
+    delete the line a person wrote."""
+    (tmp_path / ".env").write_text(f"{RETIRED_KEY}=keep-me\n", encoding="utf-8")
+
+    setup_local_deploy(str(tmp_path), base_domain="localhost", regenerate=regenerate)
+
+    text = (tmp_path / ".env").read_text(encoding="utf-8")
+    assert text.count(f"{RETIRED_KEY}=") == 1
+    assert _env_values(tmp_path / ".env")[RETIRED_KEY] == "keep-me"
 
 
 def test_regenerating_does_not_bring_a_password_back(tmp_path: Path) -> None:
@@ -833,7 +853,7 @@ def _assert_mcp_server_is_opt_in_and_keyless(service: dict) -> None:
     """Started only with the ``mcp`` profile; each caller brings their own key."""
     assert service["profiles"] == ["mcp"]
     names = [str(item).split("=", 1)[0] for item in service["environment"]]
-    assert "ABI_API_KEY" not in names
+    assert RETIRED_KEY not in names
     assert "MCP_HOST" in names
 
 
@@ -937,25 +957,3 @@ def test_an_older_config_loses_its_plain_http_origins(tmp_path: Path) -> None:
         '  public_api_host: "{{ secret.PUBLIC_API_HOST }}"\n'
     )
     assert local.upgrade_data_service_config(upgraded) == upgraded
-
-
-@pytest.mark.parametrize("weak", ["placeholder", "short-key"])
-def test_deploy_local_replaces_a_weak_api_key(tmp_path: Path, weak: str) -> None:
-    """H2 (review): the API refuses to start with a placeholder or a short
-    key, so `abi deploy local` replaces one an older .env holds."""
-    (tmp_path / ".env").write_text(f"ABI_API_KEY={weak}\n", encoding="utf-8")
-
-    setup_local_deploy(str(tmp_path), base_domain="example.com", nats=True)
-
-    key = _env_values(tmp_path / ".env")["ABI_API_KEY"]
-    assert key != weak and len(key) >= 32
-    assert (tmp_path / ".env").read_text().count("ABI_API_KEY=") == 1
-
-
-def test_deploy_local_keeps_a_strong_api_key(tmp_path: Path) -> None:
-    strong = "a-strong-deployment-key-4c7e1b9d2f8a6035e1"
-    (tmp_path / ".env").write_text(f"ABI_API_KEY={strong}\n", encoding="utf-8")
-
-    setup_local_deploy(str(tmp_path), base_domain="example.com", nats=True)
-
-    assert _env_values(tmp_path / ".env")["ABI_API_KEY"] == strong

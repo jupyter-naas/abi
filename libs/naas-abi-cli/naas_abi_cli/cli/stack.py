@@ -13,7 +13,6 @@ from rich.table import Table
 from .admin_credentials import (
     ADMIN_ADDRESS_ENV,
     ensure_admin_email,
-    ensure_api_key,
     ensure_data_service_secrets,
     ensure_idp_service_key,
     ensure_nats_callout_seed,
@@ -153,11 +152,9 @@ def _ensure_stack_secrets(project: Path) -> None:
     Fuseki's, Redis's and Qdrant's, which refuse to start without them, and,
     when the project runs on NATS, the broker's passwords and the auth
     callout's seed (the engine cannot render its `nats:` block without them).
-    Kept when already set. ``ABI_API_KEY`` too: generated when missing, and
-    replaced when the API would refuse it (a placeholder, a short value)."""
+    Kept when already set."""
     env_path = project / ".env"
     ensure_data_service_secrets(env_path)
-    ensure_api_key(env_path)
     # A config that reads its platform administrator from .env (the ABI
     # repository's own): asked for once, kept there.
     config = project / "config.local.yaml"

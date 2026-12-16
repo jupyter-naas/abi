@@ -51,7 +51,7 @@ function publicApiBase(): string | null {
 }
 
 /**
- * Forward caller credentials only — never forge ``ABI_API_KEY``: the
+ * Forward caller credentials only — never add one of the server's own: the
  * Authorization header, or a ``?token=`` link. No cookie is forwarded and none
  * is a credential: the session of this origin never reaches ``/app-html/``.
  * The content type is forwarded too: without it a multipart body loses its

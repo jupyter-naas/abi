@@ -78,7 +78,7 @@ any DOM XSS in any installed app ran with the web origin's authority (its sessio
   browser files only (`assets.py`). The grant in the path (an `/app-html/` link locked to the app's folder, minted by
   `POST /api/apps/access-token`, which returns the `path`) is its only credential, checked at every request. The web
   app frames that URL with the same sandbox and `?workspace=<id>`; the web host routes no path to the API.
-- **`/app-html/` is the catalog URL.** The deployment's `ABI_API_KEY` gets the file, sandboxed. A user's link to one
+- **`/app-html/` is the catalog URL.** There is no shared key: a user's link to one
   app is sent (307) to a fresh grant URL no longer than the link, unless the link came in the query of a request from
   another site (`Sec-Fetch-Site: cross-site`, 403): a crafted link would sign its victim into someone else's app. The
   query decides even when the same value is the bearer: the web host's proxy copies `?token=` into `Authorization`

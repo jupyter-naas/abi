@@ -484,7 +484,9 @@ class NexusConfig(BaseModel):
         loads: those keys are ignored, with a note saying why; ``secret_key`` and
         two renamed settings keep their value. The HMAC secrets of Pages SSO
         (``pages_sso_secret``, which every portal shared, and ``pages_sso_secrets``,
-        one per app) are ignored too: Nexus signs with ES256 now."""
+        one per app) are ignored too: Nexus signs with ES256 now. So is
+        ``abi_api_key``, the shared deployment key: each caller has its own
+        credential."""
         if not isinstance(data, dict):
             return data
         data = dict(data)
@@ -504,6 +506,13 @@ class NexusConfig(BaseModel):
                 "signed with ES256 now (pages_sso_signing_key, a P-256 private key in PEM), "
                 "and each organization registers its portals (pages_sso_portals). Portals "
                 "verify with /api/apps/pages-sso/jwks.json."
+            )
+        if "abi_api_key" in data and str(data.pop("abi_api_key") or "").strip():
+            # The shared deployment key (#1354). Empty (old templates): dropped silently.
+            logger.warning(
+                "nexus_config: abi_api_key is ignored. Nexus has no shared deployment "
+                "key any more: each caller uses its own credential (a personal API key "
+                "abi_pk_, an app link abi_gk_). Remove it from the configuration."
             )
         dropped = sorted(k for k in NEXUS_REMOVED_LOGIN_SETTINGS if k in data)
         for key in dropped:
@@ -571,7 +580,6 @@ class NexusConfig(BaseModel):
     content_security_policy: str | None = None
 
     abi_api_url: str = "http://localhost:9879"
-    abi_api_key: str | None = None
     # Origins (``host:port`` or a URL) of model servers on the deployment's own
     # network: a workspace's ABI server, a model gateway. Chat providers reach
     # public addresses only, plus these origins and, for Ollama calls, the

@@ -12,7 +12,7 @@ Used by `.github/workflows/deploy_api.yml`, with naas-python installed
 NAAS_CREDENTIALS_JWT_TOKEN.
 
     python3 scripts/naas_space_deploy.py --name abi-api --image <uri>@<digest> \\
-        --port 9879 --cpu 1 --memory 1Gi --env-from ABI_API_KEY=ABI_API_KEY
+        --port 9879 --cpu 1 --memory 1Gi --env-from OPENAI_API_KEY=OPENAI_API_KEY
 """
 
 from __future__ import annotations

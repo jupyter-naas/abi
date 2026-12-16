@@ -16,8 +16,7 @@ from naas_abi_core.apps.api.module_routes import mount_module_apis
 GUARD_REFUSAL = {"detail": "Invalid authentication credentials"}
 
 
-def test_the_nexus_api_keeps_its_own_caller_checks(monkeypatch) -> None:
-    monkeypatch.setenv("ABI_API_KEY", "deployment-key-5c1f8e2a9b7d4036e8a1")
+def test_the_nexus_api_keeps_its_own_caller_checks() -> None:
     config = SimpleNamespace(configuration=SimpleNamespace(nexus_config=NexusConfig()))
     with patch.object(ABIModule, "get_instance", return_value=config):
         from naas_abi.apps.nexus.apps.api.app import main
@@ -45,20 +44,17 @@ def test_the_nexus_api_keeps_its_own_caller_checks(monkeypatch) -> None:
         assert not (response.status_code == 401 and response.json() == GUARD_REFUSAL)
 
 
-def test_a_bundled_apps_grant_reaches_its_declared_paths_on_a_guarded_module_route(
-    monkeypatch,
-) -> None:
+def test_a_bundled_apps_grant_reaches_its_declared_paths_on_a_guarded_module_route() -> None:
     """Review of #911: a module route the engine guards (no unguarded_api_paths)
     refused an app's grant on the api_paths its manifest declares, though
     credentials.accepts takes it there. The guard now does too, as a bearer,
     and nowhere else."""
     from naas_abi.apps.nexus.apps.api.app.services.apps import app_html_access
     from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
-    from naas_abi_core.apps.api.abi_api_key_auth import clear_app_html_token_validators
+    from naas_abi_core.apps.api.app_html_auth import clear_app_html_token_validators
     from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
     from naas_abi_core.services.iam.IAMService import IAMService
 
-    monkeypatch.setenv("ABI_API_KEY", "deployment-key-5c1f8e2a9b7d4036e8a1")
     iam = IAMService(IAMStoreMemory())
     iam.bootstrap()
     previous_iam = credentials.configure_iam(lambda: iam)

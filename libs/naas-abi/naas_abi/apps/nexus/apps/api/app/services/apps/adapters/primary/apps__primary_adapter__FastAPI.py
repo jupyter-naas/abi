@@ -598,7 +598,8 @@ async def create_app_html_access_token(
     """Issue a time-limited link to one app, which the user may open in the
     workspace: a revocable IAM grant for this user, never a session, locked to
     the app's folder (``path_prefix``). ``path`` is where the app opens with it,
-    sandboxed on the API origin."""
+    sandboxed on the API origin. A script gets its link here with a personal key
+    (``abi_pk_``) that has full access: there is no shared deployment key."""
     app_id, path_prefix = _link_target(body)
     scope = app_scope(app_id)
     if scope is None:

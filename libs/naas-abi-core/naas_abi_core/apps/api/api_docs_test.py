@@ -6,7 +6,6 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration import (
 )
 
 DOC_PATHS = ("/openapi.json", "/docs", "/redoc")
-KEY = "docs-test-key-0b7e4c91d2a85f36e1c0"
 
 
 @pytest.mark.parametrize("env", [None, "", "local", "dev", "LOCAL"])
@@ -101,36 +100,43 @@ def test_mount_api_docs_serves_schema_swagger_and_redoc():
         assert "/static/favicon.ico" in page.text
 
 
-def test_schema_behind_api_key_when_pages_are_off(monkeypatch):
-    from fastapi import Depends
-    from naas_abi_core.apps.api.api import is_token_valid, mount_openapi_schema
+def test_no_schema_and_no_pages_when_the_docs_are_off(monkeypatch):
+    """Docs off: ``/openapi.json`` is not mounted, for any credential."""
+    from naas_abi_core.apps.api.api import mount_api_docs_if_enabled
 
-    monkeypatch.setenv("ABI_API_KEY", KEY)
     app = _app_with_route()
-    mount_openapi_schema(app, dependencies=[Depends(is_token_valid)])
+    mount_api_docs_if_enabled(
+        app, enabled=False, title="Docs test", favicon_url="/static/favicon.ico"
+    )
     client = TestClient(app)
 
-    assert client.get("/openapi.json").status_code == 401
-    assert (
-        client.get(
-            "/openapi.json", headers={"Authorization": "Bearer wrong"}
-        ).status_code
-        == 401
-    )
-    schema = client.get("/openapi.json", headers={"Authorization": f"Bearer {KEY}"})
-    assert schema.status_code == 200
-    assert "/ping" in schema.json()["paths"]
-    for path in ("/docs", "/redoc"):
+    for path in DOC_PATHS:
         assert client.get(path).status_code == 404, path
+        response = client.get(path, headers={"Authorization": "Bearer abi"})
+        assert response.status_code == 404, path
+    assert client.get("/ping").status_code == 200
 
 
-def test_the_reference_teaches_the_header_only():
-    """F7: no example puts the deployment's key in a URL."""
+def test_schema_and_pages_when_the_docs_are_on():
+    from naas_abi_core.apps.api.api import mount_api_docs_if_enabled
+
+    app = _app_with_route()
+    mount_api_docs_if_enabled(
+        app, enabled=True, title="Docs test", favicon_url="/static/favicon.ico"
+    )
+    client = TestClient(app)
+
+    for path in DOC_PATHS:
+        assert client.get(path).status_code == 200, path
+
+
+def test_the_reference_puts_no_credential_in_a_url():
+    """F7: no example puts a caller's own credential in a URL (an app link
+    opens from one, by design)."""
     from naas_abi_core.apps.api.openapi_doc import API_LANDING_HTML, TAGS_METADATA
 
     text = API_LANDING_HTML + "".join(tag["description"] for tag in TAGS_METADATA)
     assert "?token=<token>" not in text
-    assert "Authorization: Bearer" in text
 
 
 def test_the_landing_page_carries_a_policy_that_allows_its_own_style():
