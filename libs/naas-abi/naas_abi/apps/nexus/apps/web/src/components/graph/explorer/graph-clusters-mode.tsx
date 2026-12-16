@@ -8,7 +8,7 @@
  * "Instances" shows individuals instead: the graph's first ones with their neighbours and
  * relations (Explore's seed), coloured by BFO category.
  */
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowUpRight, Search, SlidersHorizontal, X } from 'lucide-react';
 import { ToolbarButton } from '@/components/database-view/primitives';
 import { Notice } from '@/components/ui/notice';
@@ -22,12 +22,15 @@ import {
   forceLayout,
   type ClusterGrouping,
   type ReadIndividual,
+  toggleIn,
   type ReadRelation,
 } from '@/lib/graph-exploration';
 import { GraphFlowCanvas } from './graph-flow-canvas';
 import { NETWORK_SEARCH_INPUT, type NetworkBarSlots } from './graph-network-bar';
 
 type Grouping = ClusterGrouping | 'instances';
+/** Classes listed in the filters before "Show all". */
+const CLASSES_SHOWN = 12;
 const GROUPINGS: Array<{ id: Grouping; label: string }> = [
   { id: 'class', label: 'Classes' },
   { id: 'instances', label: 'Instances' },
@@ -36,13 +39,15 @@ const GROUPINGS: Array<{ id: Grouping; label: string }> = [
 type InstancePage = { items: ReadIndividual[]; neighbors?: ReadIndividual[]; relations?: ReadRelation[]; relations_truncated?: boolean };
 
 /** The individuals and relations of a network page, once each, as canvas discs and lines. */
-export function instanceNetwork(page: InstancePage, bucketOf: (classUri: string) => BfoBucketDef, search = '') {
+export function instanceNetwork(page: InstancePage, bucketOf: (classUri: string) => BfoBucketDef, search = '', hidden: (classUri: string) => boolean = () => false) {
   const individuals = new Map<string, ReadIndividual>();
   for (const item of [...page.items, ...(page.neighbors ?? [])]) if (!individuals.has(item.uri)) individuals.set(item.uri, item);
   const needle = search.trim().toLowerCase();
-  const kept = needle
-    ? new Set([...individuals.values()].filter((item) => (item.label || item.uri).toLowerCase().includes(needle)).map((item) => item.uri))
-    : new Set(individuals.keys());
+  const kept = new Set(
+    [...individuals.values()]
+      .filter((item) => !hidden(item.class_uri ?? '') && (!needle || (item.label || item.uri).toLowerCase().includes(needle)))
+      .map((item) => item.uri),
+  );
   const seen = new Set<string>();
   const relations: ReadRelation[] = [];
   const degree = new Map<string, number>();
@@ -100,7 +105,32 @@ export function GraphClustersMode({
   const [minWeight, setMinWeight] = useState(1);
   const [search, setSearch] = useState('');
   const [left, setLeft] = useState(true);
-  const classes = useMemo(() => overview?.classes ?? [], [overview]);
+  const [hiddenBuckets, setHiddenBuckets] = useState<string[]>([]);
+  const [hiddenClasses, setHiddenClasses] = useState<string[]>([]);
+  const [allClasses, setAllClasses] = useState(false);
+  const counted = useMemo(() => (overview?.classes ?? []).filter((item) => item.count > 0), [overview]);
+  const isHidden = useCallback(
+    (classUri: string) => hiddenBuckets.includes(bucketOf(classUri).type) || hiddenClasses.includes(classUri),
+    [hiddenBuckets, hiddenClasses, bucketOf],
+  );
+  // The filters' choices: the BFO categories and the classes of the graph, by individuals.
+  const facets = useMemo(() => {
+    const buckets = new Map<string, { bucket: BfoBucketDef; count: number }>();
+    for (const item of counted) {
+      const bucket = bucketOf(item.uri);
+      const entry = buckets.get(bucket.type) ?? { bucket, count: 0 };
+      entry.count += item.count;
+      buckets.set(bucket.type, entry);
+    }
+    return {
+      buckets: [...buckets.values()].sort((a, b) => b.count - a.count),
+      classes: counted
+        .filter((item) => !hiddenBuckets.includes(bucketOf(item.uri).type))
+        .map((item) => ({ uri: item.uri, label: labels.get(item.uri) || item.label || item.uri.split(/[#/]/).pop() || item.uri, count: item.count, color: bucketOf(item.uri).color }))
+        .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
+    };
+  }, [counted, bucketOf, labels, hiddenBuckets]);
+  const classes = useMemo(() => counted.filter((item) => !isHidden(item.uri)), [counted, isHidden]);
   const links = overview?.class_links;
   const grouped = useMemo(() => clusterGraph(classes, links, bucketOf, labels, within || grouping === 'instances' ? 'class' : grouping, within), [classes, links, bucketOf, labels, grouping, within]);
   // The search keeps the clusters whose name, or one of whose classes, holds it.
@@ -140,7 +170,7 @@ export function GraphClustersMode({
       });
     return () => controller.abort();
   }, [showInstances, instancePage.page, target, graphUri]);
-  const instanceModel = useMemo(() => (instancePage.page ? instanceNetwork(instancePage.page, bucketOf, search) : null), [instancePage.page, bucketOf, search]);
+  const instanceModel = useMemo(() => (instancePage.page ? instanceNetwork(instancePage.page, bucketOf, search, isHidden) : null), [instancePage.page, bucketOf, search, isHidden]);
   const instancePositions = useMemo(
     () =>
       instanceModel
@@ -193,7 +223,7 @@ export function GraphClustersMode({
       </ToolbarButton>
     ),
   };
-  // As Explore's: the layout and the links' threshold in a panel on the left, open from the start.
+  // As Explore's: the filters in a panel on the left, open from the start, the layout at its bottom.
   const filters = left ? (
     <aside className="graph-workspace-panel graph-workspace-left" aria-label="Cluster filters">
       <div className="graph-workspace-panel-head">
@@ -203,8 +233,36 @@ export function GraphClustersMode({
         </button>
       </div>
       <section className="graph-workspace-section">
-        <h4>Layout</h4>
-        {choices}
+        <h4>BFO categories</h4>
+        {facets.buckets.map(({ bucket, count }) => (
+          <label key={bucket.type} className="graph-check">
+            <input type="checkbox" checked={!hiddenBuckets.includes(bucket.type)} onChange={() => setHiddenBuckets((current) => toggleIn(current, bucket.type))} />
+            <span className="graph-check-swatch" style={{ background: bucket.color }} />
+            <span className="graph-check-label">{bfoBucketName(bucket)}</span>
+            <span className="graph-check-count">{count.toLocaleString()}</span>
+          </label>
+        ))}
+      </section>
+      <section className="graph-workspace-section">
+        <h4>Classes</h4>
+        {(allClasses ? facets.classes : facets.classes.slice(0, CLASSES_SHOWN)).map((item) => (
+          <label key={item.uri} className="graph-check" title={item.uri}>
+            <input type="checkbox" checked={!hiddenClasses.includes(item.uri)} onChange={() => setHiddenClasses((current) => toggleIn(current, item.uri))} />
+            <span className="graph-check-swatch" style={{ background: item.color }} />
+            <span className="graph-check-label">{item.label}</span>
+            <span className="graph-check-count">{item.count.toLocaleString()}</span>
+          </label>
+        ))}
+        {facets.classes.length > CLASSES_SHOWN ? (
+          <button type="button" className="graph-link-row" onClick={() => setAllClasses((open) => !open)}>
+            {allClasses ? 'Show fewer' : `Show all ${facets.classes.length}`}
+          </button>
+        ) : null}
+        {hiddenBuckets.length || hiddenClasses.length ? (
+          <button type="button" className="graph-link-row graph-clear-picked" onClick={() => { setHiddenBuckets([]); setHiddenClasses([]); }}>
+            Show every category and class
+          </button>
+        ) : null}
       </section>
       {showInstances ? (
         <section className="graph-workspace-section">
@@ -217,7 +275,7 @@ export function GraphClustersMode({
       ) : (
       <section className="graph-workspace-section">
         <h4>Relations between groups</h4>
-        <p className="graph-workspace-hint">A line joins two groups when their individuals are related; its weight is the number of relations. Hide the lighter lines to read the main ones.</p>
+        <p className="graph-workspace-hint">A line joins two groups when their individuals are related; its number is how many relations. At 1 every line shows; raise it to hide the lines with fewer relations.</p>
         <label className="graph-workspace-weight" title="Hide the lines between groups with fewer relations than this">
           At least
           <input type="range" min={1} max={Math.max(1, maxLink)} value={Math.min(minWeight, Math.max(1, maxLink))} onChange={(event) => setMinWeight(Number(event.target.value))} />
@@ -225,6 +283,10 @@ export function GraphClustersMode({
         </label>
       </section>
       )}
+      <section className="graph-workspace-section graph-workspace-layout-section">
+        <h4>Layout</h4>
+        {choices}
+      </section>
     </aside>
   ) : null;
 
@@ -304,7 +366,7 @@ export function GraphClustersMode({
         <p className="ontology-dashboard-empty">Loading the graph&apos;s counts…</p>
       </>
     );
-  if (!grouped.clusters.length)
+  if (!counted.length)
     return (
       <>
         {bar()}
