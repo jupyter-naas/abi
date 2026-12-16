@@ -26,10 +26,11 @@ Ontologies section, each file assigned only by whoever may assign it there
 
 Every write is an ordinary IAM call made as the caller and audited first
 (``iam:UpdatePolicy`` on "<W> access"), so IAM's own rules apply: grant only what
-you hold, within the organization's access (its parent). On top of them a row
-changes only for a caller who holds the feature there. Other policies naming the
-feature are listed with it ("also granted / denied by"): a Deny of theirs still
-wins.
+you hold, within the organization's access (its parent). A save asks IAM first, as the
+caller, whether it may change the policy, and answers nothing of it to one who may not
+(#1342). On top of them a row changes only for a caller who holds the feature there.
+Other policies naming the feature are listed with it ("also granted / denied by"): a
+Deny of theirs still wins.
 """
 
 from __future__ import annotations
@@ -284,6 +285,9 @@ ONLY_REFUSED = (
     "Only… is not a workspace setting any more: {label} is offered to the whole "
     "workspace or to nobody. A group holding a policy for {label} gives it to some people."
 )
+# What a save tells a caller IAM does not let change the policy it writes: nothing of the
+# policy (#1342).
+CHANGE_REFUSED = "IAM does not let you change this policy."
 
 
 def check_changes(changes: Sequence[FeatureChange], features: Sequence[str]) -> None:
@@ -1140,10 +1144,19 @@ class FeatureAccessService:
     ) -> dict[str, Any]:
         """Apply each change, feature by feature, as the caller, to the policy edited
         (``policy_id``, "<W> access" by default); a refused one is named in ``errors``
-        and the others still apply. Answers the state after."""
+        and the others still apply. Answers the state after. A caller IAM does not let
+        change the policy is refused first (``PermissionDeniedError``, 403), before
+        anything of it is read."""
         container, record = await self._where(workspace_id)
         features = self._feature_keys(container)
         check_changes(changes, features)
+        # Who may not change the policy reads nothing of it here, even by a save that
+        # changes nothing.
+        access_id = getattr(record, "access_policy_id", None)
+        edited = await run_in_threadpool(self._target, container, access_id, policy_id)
+        if edited is None:
+            raise IAMNotFoundError("This workspace has no access policy yet")
+        await self._may_change(user, container, edited)
         before = await self.read(user, workspace_id, policy_id)
         target_id = (before.get("policy") or {}).get("id")
         # The policies above the one written: a feature's agents go in where they allow them.
@@ -1190,6 +1203,16 @@ class FeatureAccessService:
             platform_offer.forget()
         after = await self.read(user, workspace_id, policy_id)
         return {**after, "errors": errors}
+
+    async def _may_change(self, user: Any, container: str, policy: Policy) -> None:
+        """Refuse (``PermissionDeniedError``) a caller IAM does not let change ``policy``
+        (``iam:UpdatePolicy``, asked as the caller), before a save reads anything of it:
+        the refusal names nothing of it. IAM checks the write itself again."""
+        session = self._gateway.bind(user)
+        resource = policy_resource(policy.id, _owner(policy, container))
+        decision = await run_in_threadpool(session.authorize, "iam:UpdatePolicy", resource)
+        if not decision.allowed:
+            raise PermissionDeniedError(message=CHANGE_REFUSED)
 
     def _feature_keys(self, container: str) -> list[str]:
         """The features a page lists: at the platform, every known one but the pinned
@@ -1917,17 +1940,20 @@ class FeatureAccessService:
             raise ValueError("Name an ontology to change")
         if is_org_level(workspace_id):
             return await self._save_org_ontologies(user, workspace_id, changes)
-        _container, record = await self._where(workspace_id)
+        container, record = await self._where(workspace_id)
         access_id = getattr(record, "access_policy_id", None)
+        policy = await run_in_threadpool(self._gateway.policy, access_id) if access_id else None
+        if policy is None:
+            raise IAMNotFoundError("This workspace has no access policy yet")
+        # Who may not change "<W> access" reads nothing of it here (a save that changes
+        # nothing still answers the offer).
+        await self._may_change(user, container, policy)
         listing = (
             await self._ontology_catalog(user, workspace_id) if self._ontology_catalog else None
         )
         if listing is None:
             raise ValueError("This deployment lists no ontology file")
         entries, assignable = listing
-        policy = await run_in_threadpool(self._gateway.policy, access_id) if access_id else None
-        if policy is None:
-            raise IAMNotFoundError("This workspace has no access policy yet")
         refs = set(offer_of(policy.document).ontologies)
         by_id = {entry["id"]: entry for entry in entries}
         wanted = set(refs)
@@ -1967,6 +1993,12 @@ class FeatureAccessService:
         the caller does not hold (403)."""
         container, record = await self._where(workspace_id)
         access_id = getattr(record, "access_policy_id", None)
+        policy = await run_in_threadpool(self._gateway.policy, access_id) if access_id else None
+        if policy is None:
+            raise IAMNotFoundError("This organization has no access policy yet")
+        # Who may not change the policy changes nothing, nor reads it here (a save that
+        # changes nothing still answers the offer), nor learns which files it lists.
+        await self._may_change(user, container, policy)
         listing = await self._ontology_listing(user, workspace_id)
         if listing is None:
             raise ValueError("This deployment lists no ontology file")
@@ -1980,16 +2012,6 @@ class FeatureAccessService:
                 f"{', '.join(unknown)} is not an ontology file of this deployment: "
                 "select one from the catalog."
             )
-        policy = await run_in_threadpool(self._gateway.policy, access_id) if access_id else None
-        if policy is None:
-            raise IAMNotFoundError("This organization has no access policy yet")
-        # Who may not change the policy changes nothing, nor reads it here (a save that
-        # changes nothing still answers the offer).
-        session = self._gateway.bind(user)
-        if not session.authorize(
-            "iam:UpdatePolicy", policy_resource(policy.id, _owner(policy, container))
-        ).allowed:
-            raise PermissionDeniedError(message=f"IAM does not let you change {policy.name}.")
         every = ontologies_offer.has_every_file(policy.document)
         refs = set(offer_of(policy.document).ontologies)
         named = {e["id"] for e in entries if every or _refs_naming(e, e["id"], refs)}
