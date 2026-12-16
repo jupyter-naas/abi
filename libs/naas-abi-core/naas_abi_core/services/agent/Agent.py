@@ -3205,6 +3205,10 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
     ) -> None:
         """Adds API endpoints for this agent to the given router.
 
+        The kernel API does not call this: the engine serves no ``/agents``
+        routes. Callers use Nexus ``/api/v1/chat/completions`` with a personal
+        key (apps/api/AGENTS.md). It stays for an app with a router of its own.
+
         Args:
             router (APIRouter): The router to add endpoints to
             route_name (str): Optional prefix for route names. Defaults to ""

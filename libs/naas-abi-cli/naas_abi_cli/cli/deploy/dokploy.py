@@ -475,7 +475,6 @@ def _env_layout(
         ("NEXUS_WEB_TAG", fixed(DEFAULT_ENV_VALUES["NEXUS_WEB_TAG"])),
     ]
     infrastructure: list[tuple[str, Callable[[], str]]] = [
-        ("ABI_API_KEY", uuid),
         ("POSTGRES_USER", fixed(DEFAULT_ENV_VALUES["POSTGRES_USER"])),
         ("POSTGRES_PASSWORD", uuid),
         ("POSTGRES_DB", fixed(DEFAULT_ENV_VALUES["POSTGRES_DB"])),

@@ -81,7 +81,6 @@ RANDOM_ENV_KEYS: tuple[str, ...] = (
     "MINIO_ROOT_PASSWORD",
     "RABBITMQ_PASSWORD",
     "FUSEKI_ADMIN_PASSWORD",
-    "ABI_API_KEY",
 )
 
 HEADSCALE_DOCKER_COMPOSE_SNIPPET = """
@@ -814,7 +813,6 @@ def setup_local_deploy(
         "FUSEKI_ENGINE_PASSWORD": generate_data_service_secret(),
         "REDIS_PASSWORD": generate_data_service_secret(),
         "QDRANT_API_KEY": generate_data_service_secret(),
-        "ABI_API_KEY": str(uuid4()),
     }
 
     existing_env_vars = _read_env_vars(local_env_target_path)

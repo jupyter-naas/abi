@@ -149,10 +149,8 @@ help:
 	@echo "  triplestore-export-excel Export triplestore data to Excel format"
 	@echo "  triplestore-export-turtle Export triplestore data to Turtle (RDF) format"
 	@echo ""
-	@echo "DOCUMENTATION & PUBLISHING:"
+	@echo "DOCUMENTATION:"
 	@echo "  docs-ontology            Generate ontology documentation"
-	@echo "  publish-remote-agents    Publish remote agents to workspace"
-	@echo "  publish-remote-agents-dry-run Preview remote agent publishing (dry-run mode)"
 	@echo ""
 	@echo "CLEANUP & MAINTENANCE:"
 	@echo "  clean                    Clean up build artifacts, caches, and Docker containers"
@@ -428,7 +426,6 @@ test-api-init: deps
 test-api-init-container: build
 	@ echo "🔍 Testing API initialization in container with production secrets..."
 	@ docker run --rm \
-		-e ABI_API_KEY="${ABI_API_KEY}" \
 		-e NAAS_API_KEY="${NAAS_API_KEY}" \
 		-e NAAS_CREDENTIALS_JWT_TOKEN="${NAAS_CREDENTIALS_JWT_TOKEN}" \
 		-e OPENAI_API_KEY="${OPENAI_API_KEY}" \
@@ -886,16 +883,6 @@ triplestore-export-turtle: deps
 docs-ontology: deps
 	@ echo "Generating ontology documentation..."
 	@ uv run python scripts/generate_docs.py
-
-# Publish remote agents to workspace
-publish-remote-agents: deps
-	@ echo "Publishing remote agents..."
-	@ uv run python scripts/publish_remote_agents.py
-
-# Preview remote agent publishing (dry-run mode)
-publish-remote-agents-dry-run: deps
-	@ echo "Dry-run: Previewing remote agent publishing..."
-	@ uv run python scripts/publish_remote_agents.py --dry-run
 
 # =============================================================================
 # CLEANUP & MAINTENANCE

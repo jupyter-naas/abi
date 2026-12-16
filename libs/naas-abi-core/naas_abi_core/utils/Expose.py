@@ -68,11 +68,15 @@ class Expose(ABC):
     ) -> None:
         """Register HTTP routes on ``router``.
 
+        The kernel API does not call this: the engine serves no invocation
+        routes, and callers go through Nexus (apps/api/AGENTS.md). It stays for
+        an app that mounts a process on a router of its own.
+
         The default implementation posts ``run(parameters)`` when that method
         is a real override with a Pydantic body. Subclasses that need a
         custom surface override this. Stubs that return None are treated as
-        empty; the kernel then tries the same default and skips if ``run``
-        is not live. See ``naas_abi_core.utils.process_api``.
+        empty; ``mount_expose_process`` then tries the same default and skips
+        if ``run`` is not live. See ``naas_abi_core.utils.process_api``.
         """
         from naas_abi_core.utils.process_api import register_run_route
 

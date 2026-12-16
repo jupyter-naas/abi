@@ -66,7 +66,7 @@ Utilities to scaffold and maintain a local deployment layout for an ABI project:
   - Defaults come from `DEFAULT_ENV_VALUES`.
   - Per-run UUIDs are generated for (and ensured present in `.env`):
     - `POSTGRES_PASSWORD`, `MINIO_ROOT_PASSWORD`, `RABBITMQ_PASSWORD`,
-      `FUSEKI_ADMIN_PASSWORD`, `ABI_API_KEY`
+      `FUSEKI_ADMIN_PASSWORD` (no shared deployment key: an existing line is kept)
   - Admin / NATS helpers are invoked:
     - `ensure_admin_credentials(...)`
     - `ensure_nats_passwords(...)`

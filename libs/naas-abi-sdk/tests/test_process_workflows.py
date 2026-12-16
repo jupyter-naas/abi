@@ -499,7 +499,7 @@ def test_results_are_json_as_core_encodes_them_and_too_large_ones_are_omitted():
         id=UUID(int=1),
         price=Decimal("2.5"),
     )
-    # The REST route's conversions (FastAPI's jsonable_encoder), as core's bridge.
+    # FastAPI's jsonable_encoder conversions (the removed REST route's), as core's bridge.
     assert encode_process_result({"items": [item]}) == {
         "items": [
             {"at": "2026-01-02T00:00:00+00:00", "id": str(UUID(int=1)), "price": 2.5}

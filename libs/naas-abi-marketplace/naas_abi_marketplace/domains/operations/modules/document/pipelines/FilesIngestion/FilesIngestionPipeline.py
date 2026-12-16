@@ -315,7 +315,8 @@ class FilesIngestionPipeline(Pipeline):
         description_stream: str = "",
         tags: list[str | Enum] | None = None,
     ) -> None:
-        """No routes of its own: the engine mounts the default ``run()`` route."""
+        """No routes of its own: ``mount_expose_process`` adds the default ``run()`` route
+        to a router that the caller gives. The kernel does not mount it."""
 
     def as_tools(self) -> list[BaseTool]:
         return []

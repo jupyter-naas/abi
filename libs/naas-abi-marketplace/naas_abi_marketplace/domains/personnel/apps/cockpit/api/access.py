@@ -1,33 +1,23 @@
 """Who may read the Personnel Cockpit's datasets.
 
 In Nexus: a signed-in user who belongs to the workspace the cockpit is opened in
-(``?workspace_id=``). Without Nexus (the engine alone): the engine's API key.
+(``?workspace_id=``), with a session or a personal key (``abi_pk_``). Without
+Nexus (the engine alone): no one. There is no shared deployment key.
 """
 
 from __future__ import annotations
 
-import hmac
-import os
 from typing import Any
 
-from fastapi import Depends, HTTPException, Query, Request, status
+from fastapi import Depends, HTTPException, Query, status
 
 
-def _bearer(request: Request) -> str:
-    header = request.headers.get("Authorization") or ""
-    return header[7:].strip() if header.lower().startswith("bearer ") else ""
-
-
-def _api_key_holder(request: Request) -> str:
-    expected = os.environ.get("ABI_API_KEY") or ""
-    token = _bearer(request)
-    if not expected or not token or not hmac.compare_digest(token, expected):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    return "api-key"
+def _no_one() -> str:
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="The Personnel Cockpit opens through Nexus",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 def _nexus() -> tuple[Any, Any] | None:
@@ -42,10 +32,10 @@ def _nexus() -> tuple[Any, Any] | None:
 
 
 def cockpit_access() -> Any:
-    """The router's dependency: a workspace member in Nexus, else the API key."""
+    """The router's dependency: a workspace member in Nexus, else no one."""
     nexus = _nexus()
     if nexus is None:
-        return _api_key_holder
+        return _no_one
     current_user_dependency, require_workspace_access = nexus
 
     async def workspace_member(

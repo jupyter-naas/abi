@@ -1,6 +1,18 @@
 """
 ABI Chat Interface - API-based version
-Clean, minimal chat interface using the ABI API instead of direct module loading
+Clean, minimal chat interface using the ABI API instead of direct module loading.
+
+It calls Nexus's OpenAI-compatible gateway (``/api/v1/chat/completions``, the
+agent is the model) with your own personal API key: ``NEXUS_ACCESS_TOKEN``
+(``abi_pk_...``, made in Nexus under Account, API keys). Nexus decides which
+agents you may use (``module:UseAgent`` in a workspace). ``NEXUS_WORKSPACE_ID``
+optionally names the workspace.
+
+Conversations live in the session only. The gateway keeps the agent's memory
+in a thread of its own, which the hidden marker of its replies names (see
+``call_abi_api``): "New Chat" clears the messages, so the next prompt starts a
+new thread. The page does not list threads from the database: a thread id is
+the key to its conversation.
 """
 
 import os
@@ -127,27 +139,24 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # Configuration
-ABI_API_BASE = os.getenv("ABI_API_BASE", "http://localhost:9879")
-ABI_API_KEY = os.getenv("ABI_API_KEY")
+ABI_API_BASE = os.getenv("ABI_API_BASE", "http://localhost:9879").rstrip("/")
+GATEWAY = f"{ABI_API_BASE}/api/v1"
+NEXUS_ACCESS_TOKEN = os.getenv("NEXUS_ACCESS_TOKEN")
+NEXUS_WORKSPACE_ID = os.getenv("NEXUS_WORKSPACE_ID")
 
-# Check if API key is provided
-if not ABI_API_KEY:
-    st.error("❌ ABI_API_KEY environment variable is required")
+# Check if the personal API key is provided
+if not NEXUS_ACCESS_TOKEN:
+    st.error(
+        "❌ NEXUS_ACCESS_TOKEN is required: your personal API key (abi_pk_...), "
+        "made in Nexus under Account, API keys"
+    )
     st.stop()
 
 # Session state initialization
 if 'messages' not in st.session_state:
     st.session_state.messages = []
-if 'thread_id' not in st.session_state:
-    st.session_state.thread_id = 1
 if 'active_agent' not in st.session_state:
     st.session_state.active_agent = "Abi"
-if 'conversations' not in st.session_state:
-    st.session_state.conversations = {}
-if 'current_conversation_id' not in st.session_state:
-    st.session_state.current_conversation_id = "default"
-if 'conversation_counter' not in st.session_state:
-    st.session_state.conversation_counter = 1
 
 # Agent name mapping for @mentions (maps to actual API endpoint names)
 AGENT_MAPPING = {
@@ -171,235 +180,67 @@ AGENT_AVATARS = {
     "DeepSeek": "https://naasai-public.s3.eu-west-3.amazonaws.com/abi/assets/deepseek.png"
 }
 
-def get_postgres_connection():
-    """Get PostgreSQL connection using the same config as agents"""
-    postgres_url = os.getenv("POSTGRES_URL")
-    if not postgres_url:
-        return None
-    
-    try:
-        import psycopg
-        from psycopg.rows import dict_row
-        conn = psycopg.Connection.connect(
-            postgres_url,
-            autocommit=True,
-            prepare_threshold=0,
-            row_factory=dict_row
-        )
-        return conn
-    except Exception as e:
-        st.error(f"Failed to connect to PostgreSQL: {e}")
-        return None
+# The marker the gateway ends each reply with: ``<!-- abi-chat:<id> -->``.
+CHAT_MARKER = re.compile(r"\s*<!--\s*abi-chat:[0-9a-f]+\s*-->")
 
-def get_conversation_threads():
-    """Get all conversation threads from PostgreSQL"""
-    conn = get_postgres_connection()
-    if not conn:
-        return []
-    
-    try:
-        with conn.cursor() as cur:
-            # Query the checkpoints table to get unique thread_ids with their latest checkpoint
-            cur.execute("""
-                SELECT DISTINCT 
-                    thread_id,
-                    MAX(checkpoint_id) as latest_checkpoint_id,
-                    MAX(checkpoint_ns) as latest_ns
-                FROM checkpoints 
-                WHERE thread_id IS NOT NULL 
-                GROUP BY thread_id 
-                ORDER BY latest_ns DESC
-                LIMIT 50
-            """)
-            threads = cur.fetchall()
-            
-            # Get conversation titles by looking at the first user message in each thread
-            conversations = []
-            for thread in threads:
-                thread_id = thread['thread_id']
-                
-                # Get the first few checkpoints to find user messages
-                cur.execute("""
-                    SELECT checkpoint
-                    FROM checkpoints 
-                    WHERE thread_id = %s 
-                    ORDER BY checkpoint_id ASC 
-                    LIMIT 10
-                """, (thread_id,))
-                
-                checkpoints = cur.fetchall()
-                title = f"Thread {thread_id}"
-                
-                # Try to extract a meaningful title from the conversation
-                for checkpoint in checkpoints:
-                    try:
-                        import json
-                        data = json.loads(checkpoint['checkpoint']) if isinstance(checkpoint['checkpoint'], str) else checkpoint['checkpoint']
-                        
-                        # Look for messages in the checkpoint data
-                        if 'channel_values' in data and 'messages' in data['channel_values']:
-                            messages = data['channel_values']['messages']
-                            for msg in messages:
-                                if isinstance(msg, dict) and msg.get('type') == 'human':
-                                    content = msg.get('content', '')
-                                    if content and len(content.strip()) > 0:
-                                        title = content[:40] + "..." if len(content) > 40 else content
-                                        break
-                            if title != f"Thread {thread_id}":
-                                break
-                    except Exception:
-                        continue
-                
-                conversations.append({
-                    'thread_id': thread_id,
-                    'title': title,
-                    'last_updated': thread['latest_ns']
-                })
-            
-            return conversations
-            
-    except Exception as e:
-        st.error(f"Error querying conversations: {e}")
-        return []
-    finally:
-        conn.close()
 
-def load_conversation_from_db(thread_id: str):
-    """Load a conversation from PostgreSQL and switch to it"""
-    st.session_state.thread_id = int(thread_id)
-    st.session_state.current_conversation_id = thread_id
-    
-    # Load the actual conversation messages from PostgreSQL
-    conn = get_postgres_connection()
-    if not conn:
-        st.error("Cannot connect to PostgreSQL to load conversation")
-        return
-    
-    try:
-        with conn.cursor() as cur:
-            # Get all checkpoints for this thread in order
-            cur.execute("""
-                SELECT checkpoint, checkpoint_id
-                FROM checkpoints 
-                WHERE thread_id = %s 
-                ORDER BY checkpoint_id ASC
-            """, (thread_id,))
-            
-            checkpoints = cur.fetchall()
-            messages = []
-            
-            # Extract messages from checkpoints
-            for checkpoint_data in checkpoints:
-                try:
-                    import json
-                    data = json.loads(checkpoint_data['checkpoint']) if isinstance(checkpoint_data['checkpoint'], str) else checkpoint_data['checkpoint']
-                    
-                    # Look for messages in the checkpoint data
-                    if 'channel_values' in data and 'messages' in data['channel_values']:
-                        checkpoint_messages = data['channel_values']['messages']
-                        
-                        for msg in checkpoint_messages:
-                            if isinstance(msg, dict):
-                                # Convert LangChain message format to our format
-                                if msg.get('type') == 'human':
-                                    messages.append({
-                                        "role": "user",
-                                        "content": msg.get('content', ''),
-                                        "timestamp": datetime.now()
-                                    })
-                                elif msg.get('type') == 'ai':
-                                    # Try to determine which agent responded
-                                    agent_name = "Abi"  # Default
-                                    content = msg.get('content', '')
-                                    
-                                    # Try to extract agent name from content or other fields
-                                    if 'name' in msg:
-                                        agent_name = msg['name']
-                                    
-                                    messages.append({
-                                        "role": "assistant",
-                                        "content": content,
-                                        "agent": agent_name,
-                                        "timestamp": datetime.now()
-                                    })
-                except Exception:
-                    continue
-            
-            # Remove duplicates while preserving order
-            seen = set()
-            unique_messages = []
-            for msg in messages:
-                # Create a simple hash of the message
-                msg_hash = f"{msg['role']}:{msg['content'][:50]}"
-                if msg_hash not in seen:
-                    seen.add(msg_hash)
-                    unique_messages.append(msg)
-            
-            # Set the loaded messages
-            st.session_state.messages = unique_messages
-            
-            if not unique_messages:
-                st.session_state.messages = [{
-                    "role": "assistant",
-                    "content": f"Loaded conversation thread {thread_id}, but no messages found. You can continue the conversation from here.",
-                    "agent": "system",
-                    "timestamp": datetime.now()
-                }]
-                
-    except Exception as e:
-        st.error(f"Error loading conversation: {e}")
-        st.session_state.messages = [{
-            "role": "assistant",
-            "content": f"Error loading conversation thread {thread_id}: {e!s}",
-            "agent": "system",
-            "timestamp": datetime.now()
-        }]
-    finally:
-        conn.close()
+def shown(content: str) -> str:
+    """A reply as the page shows it: without the gateway's thread marker,
+    which stays in the message sent back to the gateway."""
+    return CHAT_MARKER.sub("", content).strip()
+
 
 def create_new_conversation():
-    """Create a new conversation with a new thread ID"""
-    import random
-    new_thread_id = random.randint(10000, 99999)
-    st.session_state.thread_id = new_thread_id
-    st.session_state.current_conversation_id = str(new_thread_id)
+    """Start a new conversation: no earlier reply, so no marker, and the
+    gateway starts a new thread at the next prompt."""
     st.session_state.messages = []
     st.session_state.active_agent = "Abi"
 
 def check_api_status() -> bool:
     """Check if the ABI API is running"""
     try:
-        response = requests.get(f"{ABI_API_BASE}/openapi.json", timeout=3)
+        response = requests.get(f"{ABI_API_BASE}/health", timeout=3)
         return response.status_code == 200
     except Exception:
         return False
 
-def call_abi_api(agent_name: str, prompt: str, thread_id: int = 1) -> dict:
-    """Call the ABI API for agent completion"""
+def call_abi_api(agent_name: str, prompt: str, history: list[dict] | None = None) -> dict:
+    """Ask the agent through the Nexus gateway, as the owner of the personal API key.
+
+    The gateway keeps the conversation. Each reply ends with a hidden marker,
+    ``<!-- abi-chat:<id> -->``; the gateway finds it in an earlier assistant
+    message of ``history`` and runs the agent on its thread ``openai-<id>``,
+    with only the latest user message. Send the replies back unchanged: without
+    the marker, each prompt starts a new thread and the agent forgets the
+    conversation, with no error."""
     try:
         headers = {
-            "Authorization": f"Bearer {ABI_API_KEY}",
+            "Authorization": f"Bearer {NEXUS_ACCESS_TOKEN}",
             "Content-Type": "application/json",
             "User-Agent": "ABI-Streamlit-Chat/1.0"
         }
         
-        data = {
-            "prompt": prompt,
-            "thread_id": str(thread_id)  # API expects string
-        }
-        
-        # Map agent names to API endpoints using the mapping
+        # The agent is the model
         api_agent_name = AGENT_MAPPING.get(agent_name, agent_name.capitalize())
-        url = f"{ABI_API_BASE}/agents/{api_agent_name}/completion"
+        data = {
+            "model": api_agent_name,
+            "messages": [*(history or []), {"role": "user", "content": prompt}],
+            "stream": False,
+        }
+        params = {"workspace_id": NEXUS_WORKSPACE_ID} if NEXUS_WORKSPACE_ID else None
         
-        response = requests.post(url, json=data, headers=headers, timeout=120)
+        response = requests.post(
+            f"{GATEWAY}/chat/completions", json=data, headers=headers, params=params, timeout=120
+        )
         
         if response.status_code == 200:
-            return {"success": True, "content": response.text.strip('"')}
+            choices = response.json().get("choices") or [{}]
+            content = str((choices[0].get("message") or {}).get("content") or "")
+            return {"success": True, "content": content}
         elif response.status_code == 401:
-            return {"success": False, "error": "🔒 Authentication failed. Check your ABI_API_KEY."}
-        elif response.status_code == 404:
-            return {"success": False, "error": f"❓ Agent '{agent_name}' not found."}
+            return {"success": False, "error": "🔒 Authentication failed. Check your NEXUS_ACCESS_TOKEN (personal API key)."}
+        elif response.status_code in (403, 404):
+            return {"success": False, "error": f"❓ Agent '{agent_name}' is not one you may use."}
         else:
             return {"success": False, "error": f"❌ HTTP {response.status_code}: {response.text}"}
             
@@ -461,6 +302,14 @@ def send_message(user_input: str):
     # Process input and determine agent
     agent_name, processed_input = process_user_input(user_input)
     
+    # The conversation so far, replies with their marker: it names the
+    # gateway's thread, which holds the agent's memory (see call_abi_api)
+    history = [
+        {"role": m["role"], "content": m["content"]}
+        for m in st.session_state.messages
+        if m.get("role") in ("user", "assistant") and m.get("agent") != "system"
+    ]
+    
     # Add user message to chat
     st.session_state.messages.append({
         "role": "user",
@@ -470,7 +319,7 @@ def send_message(user_input: str):
     
     # Call API
     with st.spinner(f"{agent_name} is responding..."):
-        result = call_abi_api(agent_name, processed_input, st.session_state.thread_id)
+        result = call_abi_api(agent_name, processed_input, history)
     
     if result["success"]:
         # Clean response content (remove thinking tags, etc.)
@@ -512,50 +361,10 @@ with st.sidebar:
     
     st.markdown("---")
     
-    # Conversation Management
-    col1, col2 = st.columns([2, 1])
-    with col1:
-        st.write("**Conversations**")
-    with col2:
-        if st.button("➕", help="New Chat"):
-            create_new_conversation()
-            st.rerun()
-    
-    # Display conversation list from PostgreSQL
-    try:
-        conversations = get_conversation_threads()
-        if conversations:
-            for conv in conversations:
-                thread_id = str(conv['thread_id'])
-                title = conv['title']
-                is_current = thread_id == st.session_state.current_conversation_id
-                
-                # Highlight current conversation
-                if is_current:
-                    st.markdown(f"**🗨️ {title}**")
-                else:
-                    if st.button(f"💬 {title}", key=f"thread_{thread_id}"):
-                        load_conversation_from_db(thread_id)
-                        st.rerun()
-        else:
-            postgres_url = os.getenv("POSTGRES_URL")
-            if postgres_url:
-                st.write("*No conversations found*")
-                st.caption("Start chatting to create conversations!")
-            else:
-                st.write("*PostgreSQL not configured*")
-                st.caption("Set POSTGRES_URL for persistent conversations")
-    except Exception as e:
-        st.error(f"Error loading conversations: {e}")
-        st.write("*Using session-only conversations*")
-    
-    st.markdown("---")
-    
-    # Clear current chat button
-    if st.button("🗑️ Clear Current Chat"):
-        st.session_state.messages = []
+    # Session-only conversations: a new chat starts a new gateway thread
+    if st.button("➕ New Chat", key="new_chat"):
+        create_new_conversation()
         st.rerun()
-    
 
 
 # Display messages
@@ -570,7 +379,7 @@ for msg in st.session_state.messages:
             avatar_url = AGENT_AVATARS.get(agent_name, None)
             with st.chat_message("assistant", avatar=avatar_url):
                 st.markdown(f'<div class="assistant-label">{agent_name}:</div>', unsafe_allow_html=True)
-                st.write(msg["content"])
+                st.write(shown(msg["content"]))
     else:
         # User message with default user avatar
         with st.chat_message("user"):

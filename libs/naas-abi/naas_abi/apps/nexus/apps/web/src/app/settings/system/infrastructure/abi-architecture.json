@@ -1168,8 +1168,8 @@
       "tests": 3,
       "symbols": 89,
       "sourcePaths": [
-        "naas_abi_core/apps/api/abi_api_key_auth.py",
         "naas_abi_core/apps/api/api.py",
+        "naas_abi_core/apps/api/app_html_auth.py",
         "naas_abi_core/apps/api/openapi_doc.py",
         "naas_abi_core/apps/dagster/dagster.py",
         "naas_abi_core/apps/mcp/mcp_server.py",

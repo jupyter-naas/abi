@@ -2,14 +2,10 @@
 
 ## What it is
 - FastAPI application entrypoint for the Naas ABI Core API.
-- Lazily loads the runtime `Engine`, then dynamically mounts:
-  - agent APIs under `/agents`
-  - workflow/pipeline/tool process APIs when present
-  - module-defined routes and module public assets
-- Serves a simple HTML landing page, and the OpenAPI schema with custom Swagger/ReDoc pages when `api.docs_enabled` allows them (unset: local development only, i.e. `ENV` unset, `local` or `dev`). Otherwise `/openapi.json` answers API key holders only, and there are no Swagger/ReDoc pages.
-- Enforces an API key via bearer auth, accepting the token from either:
-  - `Authorization: Bearer <token>` header, or
-  - `?token=<token>` query parameter.
+- Lazily loads the runtime `Engine`, then dynamically mounts module-defined routes and module public assets.
+- Serves no invocation routes: no `/agents`, `/pipelines`, `/workflows` or `/tools` (404). Agents, workflows and pipelines are called through Nexus, where IAM decides each call.
+- Serves a simple HTML landing page, and the OpenAPI schema with custom Swagger/ReDoc pages when `api.docs_enabled` allows them (unset: local development only, i.e. `ENV` unset, `local` or `dev`). Otherwise none of `/openapi.json`, `/docs` and `/redoc` is mounted.
+- Has no shared key. Module routes and `/app-html/` take only what a registered validator accepts (Nexus: an `abi_gk_` link, on the `/app-html/` path it opens), see `naas_abi_core.apps.api.app_html_auth`.
 
 ## Public API
 
@@ -18,7 +14,7 @@
   - Base FastAPI instance (`docs_url=None`, `redoc_url=None`, `openapi_url=None`); `mount_api_docs` adds the docs routes when they are enabled.
 
 - `get_app() -> fastapi.FastAPI`
-  - Loads runtime routes once (engine/module/agent mounting) and returns the configured `app`.
+  - Logs one warning if the variable of the retired shared key is set (`warn_if_retired_key_is_set`; the API ignores it), loads runtime routes once (engine and module mounting) and returns the configured `app`.
   - In case of startup failure, attempts to shut down and forget the engine.
 
 ### Server runner
@@ -27,38 +23,31 @@
   - Reload mode only with `api.reload: true` or `ABI_API_RELOAD=true`, which `abi dev up` sets (off by default; uses factory string target `naas_abi_core.apps.api.api:get_app`, watches `src/`, logs a warning at startup). In NATS mode without reload, the process exits when NATS is gone for good (`naas_abi_sdk.lifeline`), so its supervisor restarts it.
   - Uvicorn's log level is `api.log_level`, `info` when unset; neither reload nor `LOG_LEVEL` changes it.
 
-### Auth / security
-- `class QueryOrHeaderBearer(HTTPBearer)`
-  - Security scheme extracting a bearer token from header or `token` query parameter.
-
-- `oauth2_scheme`
-  - Alias to `api_key_scheme` kept for backward compatibility with modules importing `oauth2_scheme`.
-
-- `is_token_valid(token: str = Depends(api_key_scheme))`
-  - Dependency that validates the provided token via `naas_abi_core.apps.api.abi_api_key_auth.is_abi_api_token_valid`.
-  - Raises `401` if invalid.
-
-### Routers (mounted dynamically)
-- `agents_router: APIRouter` (prefix `/agents`, protected)
-- `pipelines_router: APIRouter` (prefix `/pipelines`, protected; included only if it has routes)
-- `workflows_router: APIRouter` (prefix `/workflows`, protected; included only if it has routes)
-- `tools_router: APIRouter` (prefix `/tools`, protected; included only if it has routes)
+### Retired shared key
+- `RETIRED_KEY_VARIABLE`
+  - The name of the shared key of earlier releases. Its value is never read.
+- `warn_if_retired_key_is_set(environ=None) -> bool`
+  - Logs one warning (the variable name, never its value) when the variable is set; returns whether it did.
 
 ### Endpoints defined in this module
 - `GET /branding/{name}` (no schema)
   - Serves configured logo/favicon files when they are local files.
 - `GET /openapi.json`, `GET /docs`, `GET /redoc` (no schema)
-  - OpenAPI schema, Swagger UI and ReDoc using configured favicon. Mounted only when `api_docs_enabled(...)` is true; otherwise only `/openapi.json`, behind the API key.
+  - OpenAPI schema, Swagger UI and ReDoc using configured favicon. Mounted only when `api_docs_enabled(...)` is true; otherwise not mounted (404).
 - `GET /` (no schema)
   - HTML landing page rendered from `API_LANDING_HTML`.
 
 ### Utilities
+- `build_boot_agents(modules) -> list`
+  - Builds each module's agents once (`agent.New()`), with no route; skips a `None` agent with a warning.
 - `api_docs_enabled(configuration: ApiConfiguration, env: str | None) -> bool`
   - `api.docs_enabled` when set; otherwise true only for `ENV` unset, `local` or `dev`.
-- `mount_openapi_schema(target: FastAPI, *, dependencies=None) -> None`
-  - Registers `/openapi.json` on `target`, with optional route dependencies.
+- `mount_openapi_schema(target: FastAPI) -> None`
+  - Registers `/openapi.json` on `target`.
 - `mount_api_docs(target: FastAPI, *, title: str, favicon_url: str) -> None`
   - Registers `/openapi.json`, `/docs` and `/redoc` on `target`.
+- `mount_api_docs_if_enabled(target: FastAPI, *, enabled: bool, title: str, favicon_url: str) -> None`
+  - Calls `mount_api_docs` when `enabled`; otherwise mounts nothing.
 - `resolve_branding_asset(configured: str) -> tuple[str, str | None]`
   - Resolves configured branding paths/URLs into a browser URL and optional local file path.
 - `trusted_proxy_ips() -> str`
@@ -97,13 +86,13 @@ Loaded via `EngineConfiguration.load_configuration()`:
 ### Engine / module integration
 Runtime route loading:
 - Instantiates and loads `Engine()` on first use.
+- Builds each module's agents once (`build_boot_agents`), with no route, and keeps them on `app.state.boot_agents`: an agent that cannot be built stops the start, and the warmup finds their intent mappers alive.
+- Does not call `as_api` on agents, workflows, pipelines or tools.
 - For each module:
-  - Instantiates agents (`agent.New()`) and mounts agent APIs via `runtime_agent.as_api(agents_router)`.
-  - Mounts module process APIs via `naas_abi_core.utils.process_api.mount_module_processes(...)`.
   - Optionally mounts module public assets from `<module_root>/assets/public` under:
     - `/modules/<module.__class__.__module__.replace('.', '/')>/assets/public`
-  - Calls `module.api(app)` to add module routes.
-- Adds `AppHtmlAbiKeyMiddleware` (from `naas_abi_core.apps.api.abi_api_key_auth`) after routes are loaded.
+  - Calls `module.api(app)` to add module routes (`module_routes.mount_module_apis`: guarded unless the module opts out).
+- Adds `AppHtmlAuthMiddleware` (from `naas_abi_core.apps.api.app_html_auth`) after routes are loaded.
 - Attempts background warmup via `IntentMapper.warm_all_in_background()` (best-effort).
 
 ## Usage
@@ -120,21 +109,21 @@ api()
 uvicorn naas_abi_core.apps.api.api:get_app --factory
 ```
 
-### Call a protected endpoint (header or query token)
+### Run an agent (through Nexus, not the engine)
 ```python
 import requests
 
-base = "http://localhost:9879"
-token = "your-api-key"
+nexus = "http://localhost:9879"
+personal_key = "abi_pk_..."  # Nexus, Account, API keys
 
-# Header token
-requests.get(f"{base}/agents", headers={"Authorization": f"Bearer {token}"}).raise_for_status()
-
-# Query token
-requests.get(f"{base}/agents", params={"token": token}).raise_for_status()
+requests.post(
+    f"{nexus}/api/v1/chat/completions",
+    headers={"Authorization": f"Bearer {personal_key}"},
+    json={"model": "<agent>", "messages": [{"role": "user", "content": "Hello"}]},
+).raise_for_status()
 ```
 
 ## Caveats
 - Runtime routes are loaded lazily; importing `app` directly does not load engine/module routes until `get_app()` is called.
-- `/pipelines`, `/workflows`, and `/tools` routers are only included if routes were registered (they may not appear at all).
+- `/agents`, `/pipelines`, `/workflows` and `/tools` are not served (404).
 - Engine shutdown is handled in the FastAPI lifespan; if startup fails after engine load, the code attempts to shut the engine down early to release resources.

@@ -32,13 +32,13 @@ import {
   useServersStore,
   type Server as ServerType,
   type ServerType as ServerTypeEnum,
+  type SavedServerType,
   serverTypeLabels,
   serverTypeDescriptions,
 } from '@/stores/servers';
 
 const serverTypeOptions: { id: ServerTypeEnum; label: string; description: string }[] = [
   { id: 'ollama', label: 'Ollama', description: 'Run open-source models locally' },
-  { id: 'abi', label: 'ABI Server', description: 'NEXUS inference server' },
   { id: 'vllm', label: 'vLLM', description: 'High-throughput serving' },
   { id: 'llamacpp', label: 'llama.cpp', description: 'Efficient CPU/GPU inference' },
   { id: 'custom', label: 'Custom', description: 'OpenAI-compatible server' },
@@ -225,7 +225,6 @@ export function ServersPanel({
   const handleTypeChange = (type: ServerTypeEnum) => {
     const defaultEndpoints: Record<ServerTypeEnum, string> = {
       ollama: getOllamaUrl(),
-      abi: getApiUrl(),
       vllm: getApiUrl(),
       llamacpp: 'http://localhost:8080',
       custom: getApiUrl(),
@@ -233,7 +232,6 @@ export function ServersPanel({
 
     const defaultHealthPaths: Record<ServerTypeEnum, string> = {
       ollama: '/api/tags',
-      abi: '/health',
       vllm: '/health',
       llamacpp: '/health',
       custom: '/health',
@@ -241,7 +239,6 @@ export function ServersPanel({
 
     const defaultModelsPaths: Record<ServerTypeEnum, string> = {
       ollama: '/api/tags',
-      abi: '/api/v1/models',
       vllm: '/v1/models',
       llamacpp: '/v1/models',
       custom: '/models',
@@ -255,6 +252,11 @@ export function ServersPanel({
       modelsPath: defaultModelsPaths[type],
     });
   };
+
+  // A type a server can no longer get ('abi'), on rows saved before: filtered too.
+  const savedOnlyTypes = [...new Set(servers.map((server) => server.type))].filter(
+    (type) => !serverTypeOptions.some((opt) => opt.id === type),
+  );
 
   const query = searchQuery.trim().toLowerCase();
   const filteredServers = servers.filter((server) => {
@@ -287,7 +289,7 @@ export function ServersPanel({
   const resetNewServer = () =>
     setNewServer({ name: '', type: 'ollama', endpoint: '', description: '', apiKey: '', healthPath: '', modelsPath: '' });
 
-  const serverIcon = (type: ServerTypeEnum, size: number, className = 'text-muted-foreground') =>
+  const serverIcon = (type: SavedServerType, size: number, className = 'text-muted-foreground') =>
     type === 'ollama' || type === 'llamacpp' ? (
       <HardDrive size={size} className={className} />
     ) : (
@@ -321,7 +323,7 @@ export function ServersPanel({
         <Card title="Add New Server">
           <div className="grid gap-4">
             <Field label="Server Type">
-              <div className="grid grid-cols-5 gap-2">
+              <div className="grid grid-cols-4 gap-2">
                 {serverTypeOptions.map((opt) => {
                   const active = newServer.type === opt.id;
                   return (
@@ -440,6 +442,7 @@ export function ServersPanel({
                 options={[
                   { value: 'all', label: 'All types' },
                   ...serverTypeOptions.map((opt) => ({ value: opt.id, label: opt.label })),
+                  ...savedOnlyTypes.map((type) => ({ value: type, label: serverTypeLabels[type] })),
                 ]}
               />
               <SettingsFilterSelect

@@ -25,7 +25,6 @@ from naas_abi.apps.nexus.apps.api.app.services.chat.chat_file_embeddings import 
 from naas_abi.apps.nexus.apps.api.app.services.chat.port import (
     ChatAgentRecord,
     ChatConversationRecord,
-    ChatInferenceServerRecord,
     ChatMessageRecord,
     ChatPersistencePort,
     ChatSecretRecord,
@@ -1319,7 +1318,6 @@ class ChatService:
                 llm_model = turn_llm_model(
                     turn_models,
                     provider_type=provider.type,
-                    endpoint=provider.endpoint,
                     provider_model=provider.model,
                     llm_model=llm_model,
                     agent_models=lambda: inprocess_agent_model_ids(provider.model),
@@ -1439,9 +1437,6 @@ class ChatService:
         turn asks ``UseAgent`` on the agent's own workspace first."""
         return await self.adapter.get_agent_by_id(agent_id)
 
-    async def get_abi_server(self, workspace_id: str) -> ChatInferenceServerRecord | None:
-        return await self.adapter.get_enabled_workspace_abi_server(workspace_id)
-
     async def get_workspace_secret(
         self,
         workspace_id: str,
@@ -1489,8 +1484,10 @@ class ChatService:
         )
         # A request names a provider type and a model, nothing to connect to:
         # endpoints, keys and accounts come from the workspace's configuration
-        # (its agent rows, secrets and ABI server) or the platform's Ollama.
+        # (its agent rows and secrets) or the platform's Ollama.
         # A remote agent is reached only through its agent row (sync + roster).
+        # An agent of the provider ``abi`` always runs in process: a saved ``abi``
+        # server row is ignored (the ABI server path is removed, #1458).
         if (
             provider
             and getattr(provider, "enabled", False)
@@ -1534,22 +1531,6 @@ class ChatService:
                         inprocess_agent_ref = (
                             agent.class_name or agent.name or agent.model_id or agent.id
                         )
-                        external_agent_ref = (
-                            agent.model_id or agent.class_name or agent.name or agent.id
-                        )
-                        abi_server = await self.get_abi_server(workspace_id)
-                        if abi_server:
-                            return ResolvedProvider(
-                                id=f"abi-{abi_server.id}",
-                                name=f"ABI ({abi_server.name})",
-                                type="abi",
-                                enabled=True,
-                                endpoint=abi_server.endpoint,
-                                api_key=abi_server.api_key,
-                                account_id=None,
-                                model=external_agent_ref,
-                                llm_model=incoming_llm,
-                            )
                         return ResolvedProvider(
                             id=f"abi-inprocess-{agent.id}",
                             name="ABI (In-Process)",
@@ -1615,20 +1596,10 @@ class ChatService:
                                 model=agent.model_id,
                             )
 
-                if not agent and workspace_id and agent_id:
-                    abi_server = await self.get_abi_server(workspace_id)
-                    if abi_server:
-                        return ResolvedProvider(
-                            id=f"abi-{abi_server.id}",
-                            name=f"ABI ({abi_server.name})",
-                            type="abi",
-                            enabled=True,
-                            endpoint=abi_server.endpoint,
-                            api_key=abi_server.api_key,
-                            account_id=None,
-                            model=agent_id,
-                        )
-                if not agent and agent_id:
+                # An agent id with no row is an in-process agent's name, unless the
+                # request named a provider the workspace must configure: that one
+                # is not swapped for an in-process agent (see below).
+                if not agent and agent_id and named in (None, "abi", "ollama", "remote"):
                     return ResolvedProvider(
                         id=f"abi-inprocess-{agent_id}",
                         name="ABI (In-Process)",

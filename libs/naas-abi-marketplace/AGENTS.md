@@ -174,10 +174,16 @@ Each agent, app, workflow and pipeline of a module is a **module scope**, grante
 workspace one item at a time: `module:<type>/<module>/<name>`, where `<module>` is the
 module's configured key (`naas_abi_marketplace.applications.github`), `<name>` the
 agent's `NAME`, the app's folder, or the workflow's name (`workflow.<slug>`,
-`pipeline.<slug>` for a `Workflow` or `Pipeline` class). Workspace admins and owners
-hold every one; viewers and members hold none until a policy grants it, for example
-`module:UseAgent` on `${scope}/module:agent/naas_abi_marketplace.applications.github/GitHub`
-attached at the workspace. Nexus checks it in chat, `/v1`, the agent pickers, the Apps
+`pipeline.<slug>` for a `Workflow` or `Pipeline` class). No built-in role holds a
+module scope, owners included: in Nexus, the access-level policies grant them. "Viewer
+access" holds `module:OpenApp`; "Member access" holds `module:UseAgent` and
+`module:OpenApp`; only "Workspace admin access" holds `module:RunWorkflow` and
+`module:RunPipeline` (every agent, app, workflow and pipeline). So viewers open the apps
+but use no agent, and members use the agents but start no workflow or pipeline. For a
+narrower or wider grant, attach a policy, for example `module:UseAgent` on
+`${scope}/module:agent/naas_abi_marketplace.applications.github/GitHub` at the workspace
+(Nexus [`services/iam/AGENTS.md`](../naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/AGENTS.md),
+levels table). Nexus checks it in chat, `/v1`, the agent pickers, the Apps
 page, app links and workspace workflows; an agent's sub-agents and its tools from a
 module's workflows and pipelines are bounded by the user's scopes too. A module has
 nothing to declare for these, but renaming its key, an agent's `NAME` or a workflow

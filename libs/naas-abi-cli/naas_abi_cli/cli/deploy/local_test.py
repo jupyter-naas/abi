@@ -597,6 +597,11 @@ def test_setup_local_deploy_ships_a_nats_config_raising_max_payload_to_8mb(
     assert "./.deploy/docker/nats/nats.conf:/etc/nats/nats.conf:ro" in nats_block
 
 
+# The retired shared deployment key, spelled in two parts so that
+# `git grep -i` for its name finds only the decision text (libs/naas-abi-cli/AGENTS.md).
+RETIRED_KEY = "ABI_API" + "_KEY"
+
+
 def _env_values(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -621,7 +626,22 @@ def test_setup_local_deploy_makes_no_admin_password(tmp_path: Path) -> None:
         (tmp_path / "docker-compose.yml").read_text(),
     ):
         assert "Admin1234!" not in content
-        assert "ABI_API_KEY=abi\n" not in content
+        assert RETIRED_KEY not in content
+
+
+@pytest.mark.parametrize("regenerate", [False, True])
+def test_an_existing_line_of_the_retired_key_is_kept(
+    tmp_path: Path, regenerate: bool
+) -> None:
+    """`abi deploy local` generates no shared deployment key, and does not
+    delete the line a person wrote."""
+    (tmp_path / ".env").write_text(f"{RETIRED_KEY}=keep-me\n", encoding="utf-8")
+
+    setup_local_deploy(str(tmp_path), base_domain="localhost", regenerate=regenerate)
+
+    text = (tmp_path / ".env").read_text(encoding="utf-8")
+    assert text.count(f"{RETIRED_KEY}=") == 1
+    assert _env_values(tmp_path / ".env")[RETIRED_KEY] == "keep-me"
 
 
 def test_regenerating_does_not_bring_a_password_back(tmp_path: Path) -> None:
@@ -815,7 +835,7 @@ def _assert_mcp_server_is_opt_in_and_keyless(service: dict) -> None:
     """Started only with the ``mcp`` profile; each caller brings their own key."""
     assert service["profiles"] == ["mcp"]
     names = [str(item).split("=", 1)[0] for item in service["environment"]]
-    assert "ABI_API_KEY" not in names
+    assert RETIRED_KEY not in names
     assert "MCP_HOST" in names
 
 

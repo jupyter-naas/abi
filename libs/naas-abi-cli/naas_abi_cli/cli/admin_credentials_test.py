@@ -7,7 +7,6 @@ import pytest
 
 from naas_abi_cli.cli.admin_credentials import (
     ADMIN_EMAIL,
-    ensure_api_key,
     ensure_idp_service_key,
 )
 
@@ -36,47 +35,44 @@ def test_the_seeded_admin_has_no_password() -> None:
         assert not hasattr(admin_credentials, name)
 
 
-@pytest.mark.parametrize("existing", [None, "abi"])
-def test_api_key_is_generated_instead_of_the_old_default(
-    tmp_path: Path, existing: str | None
-) -> None:
-    env = tmp_path / ".env"
-    if existing:
-        env.write_text(f"ABI_API_KEY={existing}\n")
-
-    key = ensure_api_key(env)
-
-    assert key != "abi"
-    assert len(key) >= 32
-    assert _env(env)["ABI_API_KEY"] == key
+# The retired shared deployment key, spelled in two parts so that
+# `git grep -i` for its name finds only the decision text (libs/naas-abi-cli/AGENTS.md).
+RETIRED_KEY = "ABI_API" + "_KEY"
 
 
-def test_a_custom_api_key_is_kept(tmp_path: Path) -> None:
-    env = tmp_path / ".env"
-    env.write_text("ABI_API_KEY=configured-key\n")
+def test_the_cli_generates_no_shared_deployment_key() -> None:
+    """Each caller brings its own credential (#1354): the CLI makes no shared key."""
+    from naas_abi_cli.cli import admin_credentials
 
-    assert ensure_api_key(env) == "configured-key"
+    for name in ("API_KEY", "ensure_api_key", "_is_replaced_api_key"):
+        assert not hasattr(admin_credentials, name)
+    # The data services and the legacy RabbitMQ bus still refuse old defaults.
+    assert admin_credentials._is_shipped_default("abi")
 
 
-def test_api_key_keeps_retired_values_out_of_env(tmp_path: Path, monkeypatch) -> None:
-    """A retired key (the API refuses to start with it) is replaced like a default."""
-    import hashlib
-
-    from naas_abi_core.apps.api import abi_api_key_auth
-
-    retired = "a-key-that-was-published-once"
-    monkeypatch.setattr(
-        abi_api_key_auth,
-        "RETIRED_ABI_API_KEY_SHA256",
-        frozenset({hashlib.sha256(retired.encode()).hexdigest()}),
+def test_an_existing_line_of_the_retired_key_is_kept(tmp_path: Path) -> None:
+    """The CLI does not delete a person's line: the other secrets are added
+    around it, and its value stays as it was."""
+    from naas_abi_cli.cli.admin_credentials import (
+        ensure_data_service_secrets,
+        ensure_idp_client_secret,
+        ensure_nats_callout_seed,
+        ensure_nats_passwords,
+        ensure_rabbitmq_credentials,
     )
+
     env = tmp_path / ".env"
-    env.write_text(f"ABI_API_KEY={retired}\n", encoding="utf-8")
+    env.write_text(f"{RETIRED_KEY}=abi\n", encoding="utf-8")
 
-    key = ensure_api_key(env)
+    ensure_nats_passwords(env)
+    ensure_nats_callout_seed(env)
+    ensure_idp_client_secret(env)
+    ensure_idp_service_key(env)
+    ensure_data_service_secrets(env)
+    ensure_rabbitmq_credentials(env)
 
-    assert key != retired and len(key) >= 32
-    assert retired not in env.read_text(encoding="utf-8")
+    assert _env(env)[RETIRED_KEY] == "abi"
+    assert env.read_text(encoding="utf-8").count(f"{RETIRED_KEY}=") == 1
 
 
 def test_the_callout_seed_is_generated_once_with_its_issuer(tmp_path):

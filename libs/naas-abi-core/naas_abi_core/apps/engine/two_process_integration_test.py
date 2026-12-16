@@ -114,8 +114,8 @@ def test_the_engine_and_the_api_run_as_two_processes(project):
             project / f"naas_abi_core.apps.engine.{engine_port}.log",
         )
         assert ready.json() == {"status": "ready", "mode": "engine"}
-        # The engine process serves no API.
-        assert httpx.get(f"http://127.0.0.1:{engine_port}/agents/").status_code == 404
+        # The engine process serves no API: its probes only.
+        assert httpx.get(f"http://127.0.0.1:{engine_port}/readyz").status_code == 200
         assert httpx.get(f"http://127.0.0.1:{engine_port}/").status_code == 404
 
         with started(
@@ -126,13 +126,9 @@ def test_the_engine_and_the_api_run_as_two_processes(project):
             )
             assert ready.json() == {"status": "ready", "mode": "api"}
             assert httpx.get(f"http://127.0.0.1:{api_port}/healthz").status_code == 200
-            # Its own routes: the landing page, and the engine routes behind the key.
+            # Its own routes: the landing page and the probes. No invocation route.
             assert httpx.get(f"http://127.0.0.1:{api_port}/").status_code == 200
-            assert httpx.get(f"http://127.0.0.1:{api_port}/agents/").status_code in (
-                401,
-                403,
-                404,
-            )
+            assert httpx.get(f"http://127.0.0.1:{api_port}/readyz").status_code == 200
         log = (project / f"naas_abi_core.apps.api.api.{api_port}.log").read_text()
         assert "Engine role is api" in log
         assert "This engine serves the kernel services" not in log
@@ -174,9 +170,12 @@ def test_the_api_serves_two_workers_apart_from_the_engine(project):
                 assert ready.status_code == 200
                 assert ready.json() == {"status": "ready", "mode": "api"}
                 assert httpx.get(f"http://127.0.0.1:{api_port}/").status_code == 200
-                assert httpx.get(
-                    f"http://127.0.0.1:{api_port}/agents/", timeout=5
-                ).status_code in (401, 403, 404)
+                assert (
+                    httpx.get(
+                        f"http://127.0.0.1:{api_port}/healthz", timeout=5
+                    ).status_code
+                    == 200
+                )
     log = api_log.read_text()
     assert "api: 2 workers on 127.0.0.1" in log
     assert log.count("Engine role is api") >= 2

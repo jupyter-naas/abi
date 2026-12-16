@@ -14,7 +14,6 @@ import pytest
 from starlette.testclient import TestClient
 
 GOOD_KEY = "abi_pk_good"
-DEPLOYMENT_KEY = "deployment-key-not-for-callers"
 ACCEPT = "application/json, text/event-stream"
 
 
@@ -58,7 +57,6 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[ModuleType]:
     threading.Thread(target=nexus.serve_forever, daemon=True).start()
     Nexus.seen = []
     monkeypatch.setenv("ABI_API_BASE", f"http://127.0.0.1:{nexus.server_port}")
-    monkeypatch.setenv("ABI_API_KEY", DEPLOYMENT_KEY)
     monkeypatch.setenv("MCP_HOST", "192.0.2.10")  # beyond loopback, as in a container
     monkeypatch.delenv("MCP_ALLOWED_HOSTS", raising=False)
     monkeypatch.delenv("MCP_ALLOWED_ORIGINS", raising=False)
@@ -159,7 +157,6 @@ def test_mcp_server_keeps_to_the_callers_key(server: ModuleType) -> None:
     assert reply["result"]["content"][0]["text"] == "agent answer"
     posts = [s for s in Nexus.seen if s[0] == "POST"]
     assert posts == [("POST", "/api/v1/chat/completions", f"Bearer {GOOD_KEY}")]
-    assert all(DEPLOYMENT_KEY not in (s[2] or "") for s in Nexus.seen)
 
 
 def test_mcp_server_configured_hosts_are_honoured(

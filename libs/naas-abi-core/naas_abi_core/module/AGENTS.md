@@ -4,7 +4,7 @@
 
 ## Purpose
 
-`BaseModule` is the unit of composition. `on_load` walks folders. `on_initialized` constructs what it can. The kernel API then calls `as_api` on the instances.
+`BaseModule` is the unit of composition. `on_load` walks folders. `on_initialized` constructs what it can. The kernel API does not call `as_api` on the instances: the engine serves no invocation routes (`apps/api/AGENTS.md`, "Decision: the engine HTTP API has no shared key").
 
 ## Files
 
@@ -21,13 +21,13 @@
 | `jobs.py` | Job API (`job`, `JobDescriptor`, `Cron`, `Every`, `OnEvent`, `JobContext`), shared with the SDK; `JobsMixin` adds sync workflow handlers |
 | `workflows.py` | Workflow API (`workflow`, `FlowContext`, `SyncFlowContext`, `WorkflowProxy`, `WorkflowRun`), shared with the SDK |
 | `jobs_fallback.py`, `workflows_fallback.py` | Inert stand-ins when `naas-abi-sdk` is not installed |
-| `../utils/process_api.py` | `instantiate_process`, default `run()` POST |
+| `../utils/process_api.py` | `instantiate_process`, slugs, the live `run()` predicate; default `run()` POST on a caller's router |
 
 ## Lifecycle
 
 1. `on_load`: discover classes. Do not touch other modules or services.
 2. `on_initialized`: `instantiate_all` on workflow, pipeline, and tool classes. Call `super().on_initialized()` if you override this hook.
-3. Kernel `_load_runtime_routes`: agents via `New()` + `as_api`; processes via `mount_module_processes`.
+3. Kernel `_load_runtime_routes`: module public assets and each module's `api(app)`. No agent, workflow, pipeline or tool route.
 
 A class that needs constructor config we cannot supply is skipped and logged. That is intentional. Do not invent a fake instance.
 
@@ -59,7 +59,7 @@ class ABIModule(BaseModule):
 
 ### Workflow/Pipeline bridge
 
-In NATS mode with `nats.workflows.bridge` (default `true`), `Engine` declares each instance in `module.workflows` / `module.pipelines` that has a live typed `run()` (the `process_api.process_parameters_type` predicate, the same one that decides `POST /workflows|/pipelines/<slug>`) as a one-step workflow named `workflow.<slug>` / `pipeline.<slug>` (`process_route_slug`), after `on_initialized` and before the hosts start (`engine_loaders/EngineProcessBridge.py`). The input schema is the parameters model, the description the class's own docstring, `max_attempts=1` (pipelines write to the graph, and a retry would write twice) and `max_concurrency=1` (durable runs of one class never overlap; a REST call or an agent tool can still run the same instance at the same time). The handler validates the input, then runs `run(params)` as the step `run` in the worker thread. Result: made plain JSON the way the REST route sends it (pydantic models, datetimes, paths, decimals, sets, enums; NaN and infinity become `null`, anything else its text), so a result the step journal would refuse never fails a run after `run()` did its work; an rdflib `Graph` → `{"format": "text/turtle", "triples": n, "data": "<turtle>"}`, with `data` replaced by a `note` over 60 KiB; any other result over 60 KiB of JSON → `{"omitted": true, "bytes": n, "limit": n, "note": ...}` (a run record keeps only a truncation marker of larger output; the declared output schema admits the marker). Classes that do not qualify (stub `run`, no parameters model, async `run`, a job of that name already declared) are skipped with a debug log. The classes themselves, their agent tools and the REST routes are untouched. Without NATS, or with the switch off, nothing is declared. Bridged workflows are in `Engine.job_owners` like any job, with their input schema.
+In NATS mode with `nats.workflows.bridge` (default `true`), `Engine` declares each instance in `module.workflows` / `module.pipelines` that has a live typed `run()` (the `process_api.process_parameters_type` predicate) as a one-step workflow named `workflow.<slug>` / `pipeline.<slug>` (`process_route_slug`), after `on_initialized` and before the hosts start (`engine_loaders/EngineProcessBridge.py`). The input schema is the parameters model, the description the class's own docstring, `max_attempts=1` (pipelines write to the graph, and a retry would write twice) and `max_concurrency=1` (durable runs of one class never overlap; an agent tool can still run the same instance at the same time). The handler validates the input, then runs `run(params)` as the step `run` in the worker thread. Result: made plain JSON (pydantic models, datetimes, paths, decimals, sets, enums; NaN and infinity become `null`, anything else its text), so a result the step journal would refuse never fails a run after `run()` did its work; an rdflib `Graph` → `{"format": "text/turtle", "triples": n, "data": "<turtle>"}`, with `data` replaced by a `note` over 60 KiB; any other result over 60 KiB of JSON → `{"omitted": true, "bytes": n, "limit": n, "note": ...}` (a run record keeps only a truncation marker of larger output; the declared output schema admits the marker). Classes that do not qualify (stub `run`, no parameters model, async `run`, a job of that name already declared) are skipped with a debug log. The classes themselves and their agent tools are untouched; the engine serves no REST route for them (start them through Nexus `/api/workflows` or `/api/workspaces/{id}/workflows`). Without NATS, or with the switch off, nothing is declared. Bridged workflows are in `Engine.job_owners` like any job, with their input schema.
 
 ### Module scopes
 
@@ -69,7 +69,7 @@ A module may declare actions of its own in `iam_catalog.yaml` beside its class (
 
 ## Tools
 
-`module.tools` is the walk #1195 needs (Nexus list and compose). HTTP is narrower: only an `Expose` with a live `as_api` (or a live `run()`) is mounted under `/tools`. A LangChain `BaseTool` is not given REST.
+`module.tools` is the walk #1195 needs (Nexus list and compose). The engine mounts no tool over HTTP (no `/tools` routes, until the rework of follow-up proposal 259).
 
 ## Tests
 
@@ -90,13 +90,14 @@ in a worker thread with a `SyncFlowContext` (core's handler wrapper, passed to t
 In NATS mode, with `nats.workflows.bridge` on (the default), `EngineProcessBridge` publishes
 every `Workflow`/`Pipeline` instance with a live typed `run()` as a one-step workflow,
 `workflow.<slug>` / `pipeline.<slug>`, with the result encoding and output schemas of
-`naas_abi_sdk.process_workflows` (the same as a remote module's classes). The classes, their
-agent tools and their REST routes do not change.
+`naas_abi_sdk.process_workflows` (the same as a remote module's classes). The classes and
+their agent tools do not change. (The engine's REST routes for them are removed: see
+`apps/api/AGENTS.md`, "Decision: the engine HTTP API has no shared key".)
 
 **Consequences.**
 - A bridged class gets limits it never had: `max_concurrency=1` and `max_attempts=1` (a
   pipeline that wrote to the triple store would write twice on a retry). In-process callers
-  (agent tools, REST) are not limited, and a REST call and a durable run of one class are not
+  (agent tools) are not limited, and an agent tool call and a durable run of one class are not
   serialized against each other.
 - A result over 60 KiB does not come back whole: a graph comes without its Turtle (the
   triple count and a note), anything else as the `omitted` marker, and the run still
@@ -104,8 +105,9 @@ agent tools and their REST routes do not change.
 - The bridge runs once per engine start, from the instances `on_initialized` built; a class
   that could not be instantiated has no workflow, and a changed parameters model changes the
   input schema on the next start (no schema version).
-- `ABI_API_KEY` reaches Nexus' `/api/workflows`: a script holding it can start and cancel
-  workflow runs as an operator (audited as `via: api_key`).
+- A script starts and cancels workflow runs through Nexus `/api/workflows` with the personal
+  key (`abi_pk_`) of a platform admin (audited as `via: api_key`), or in a workspace through
+  `/api/workspaces/{id}/workflows` with the module scope `RunWorkflow` / `RunPipeline`.
 - A sync step blocks the handler's thread, not the host's loop, and cannot be interrupted in
   the middle of a blocking C call, as for sync jobs.
 - Without NATS nothing is published; the classes keep working in process.

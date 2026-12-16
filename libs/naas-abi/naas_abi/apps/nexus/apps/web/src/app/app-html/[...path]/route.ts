@@ -39,7 +39,7 @@ function publicApiBase(): string | null {
 }
 
 /**
- * Forward caller credentials only — never forge ``ABI_API_KEY``.
+ * Forward caller credentials only — never add one of the server's own.
  * Accepts Authorization, ``?token=``, or the scoped app-html cookie.
  * The content type is forwarded too: without it a multipart body loses its
  * boundary and the upstream cannot read any form field.

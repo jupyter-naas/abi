@@ -29,6 +29,9 @@ if TYPE_CHECKING:
     from naas_abi_cli.cli.dev import ServiceSpec
 
 
+# The retired shared deployment key, spelled in two parts so that
+# `git grep -i` for its name finds only the decision text (libs/naas-abi-cli/AGENTS.md).
+RETIRED_KEY = "ABI_API" + "_KEY"
 PORTS = {"oxigraph": 7878, "api": 9879, "dagster": 11000, "nexus-web": 12000}
 
 # Generated: the broker's system password in these tests.
@@ -41,8 +44,8 @@ def _spec(name: str, port: int) -> "ServiceSpec":
 
 @pytest.fixture(autouse=True)
 def _outside_the_repository(monkeypatch, tmp_path) -> None:
-    """Run from an empty folder: launching the api generates ABI_API_KEY into
-    the project's .env, which must not be the repository's own."""
+    """Run from an empty folder: `abi dev up` writes secrets into the project's
+    .env, which must not be the repository's own."""
     monkeypatch.chdir(tmp_path)
 
 
@@ -113,10 +116,11 @@ def test_api_preserves_preexisting_cors_origins(monkeypatch) -> None:
     )
 
 
-def test_api_env_defaults_abi_api_key(monkeypatch, tmp_path) -> None:
-    """Missing ABI_API_KEY must not leave the API child unauthenticated."""
+def test_the_api_child_gets_no_generated_shared_key(monkeypatch, tmp_path) -> None:
+    """Each caller brings its own credential (#1354): `abi dev` makes no shared
+    deployment key, for the API child or in .env."""
     captured: dict = {}
-    monkeypatch.delenv("ABI_API_KEY", raising=False)
+    monkeypatch.delenv(RETIRED_KEY, raising=False)
     monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
     monkeypatch.setattr(
         dev,
@@ -126,36 +130,11 @@ def test_api_env_defaults_abi_api_key(monkeypatch, tmp_path) -> None:
 
     dev._launch_api(_spec("api", PORTS["api"]), PORTS)
 
-    key = captured["env"]["ABI_API_KEY"]
-    assert key and key != "abi"
-    assert f"ABI_API_KEY={key}" in (tmp_path / ".env").read_text()
-
-
-def test_api_env_preserves_explicit_abi_api_key(monkeypatch) -> None:
-    captured: dict = {}
-    monkeypatch.setenv("ABI_API_KEY", "custom-dev-key")
-    monkeypatch.setattr(
-        dev,
-        "_spawn",
-        lambda spec, cmd, cwd, env: captured.update(env=env) or 1234,
-    )
-
-    dev._launch_api(_spec("api", PORTS["api"]), PORTS)
-
-    assert captured["env"]["ABI_API_KEY"] == "custom-dev-key"
-
-
-def test_ensure_default_api_key_writes_env_when_missing(monkeypatch, tmp_path) -> None:
+    assert RETIRED_KEY not in captured["env"]
     env_file = tmp_path / ".env"
-    env_file.write_text("OTHER=1\n")
-    monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
-    monkeypatch.delenv("ABI_API_KEY", raising=False)
-
-    key = dev._ensure_default_api_key_env()
-
-    assert key != "abi" and len(key) >= 32
-    assert f"ABI_API_KEY={key}" in env_file.read_text()
-    assert "OTHER=1" in env_file.read_text()
+    assert not env_file.exists() or RETIRED_KEY not in env_file.read_text()
+    for name in ("ensure_api_key", "_ensure_default_api_key_env"):
+        assert not hasattr(dev, name)
 
 
 def test_up_makes_no_admin_password_and_says_how_to_sign_in() -> None:
@@ -189,21 +168,6 @@ def test_dev_code_prints_the_newest_code_of_the_admin(monkeypatch, tmp_path) -> 
     assert result.output.splitlines()[0] == "222222"
     refused = CliRunner().invoke(dev.dev, ["code", "--email", "nobody@example.com"])
     assert refused.exit_code != 0 and "No sign-in code" in refused.output
-
-
-def test_ensure_default_api_key_does_not_overwrite_env_file(
-    monkeypatch, tmp_path
-) -> None:
-    env_file = tmp_path / ".env"
-    env_file.write_text("ABI_API_KEY=keep-me\n")
-    monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
-    monkeypatch.delenv("ABI_API_KEY", raising=False)
-
-    key = dev._ensure_default_api_key_env()
-
-    assert key == "keep-me"
-    assert env_file.read_text().count("ABI_API_KEY=") == 1
-    assert "ABI_API_KEY=keep-me" in env_file.read_text()
 
 
 # =============================================================================
@@ -324,7 +288,6 @@ def test_dagster_renders_the_same_public_hosts_as_the_api(monkeypatch) -> None:
         "_spawn",
         lambda spec, cmd, cwd, env: envs.update({spec.name: env}) or 1234,
     )
-    monkeypatch.setattr(dev, "ensure_api_key", lambda path: "key")
 
     dev._launch_api(_spec("api", PORTS["api"]), PORTS)
     dev._launch_dagster(_spec("dagster", PORTS["dagster"]), PORTS)
@@ -362,14 +325,12 @@ def test_api_and_dagster_default_to_debug(monkeypatch) -> None:
 
 
 def test_the_dev_api_reloads_on_edits(monkeypatch) -> None:
-    monkeypatch.setenv("ABI_API_KEY", "test-key")  # never touch a real .env
     monkeypatch.delenv("ABI_API_RELOAD", raising=False)
 
     assert _captured_env(monkeypatch, dev._launch_api)["ABI_API_RELOAD"] == "true"
 
 
 def test_an_exported_abi_api_reload_wins(monkeypatch) -> None:
-    monkeypatch.setenv("ABI_API_KEY", "test-key")
     monkeypatch.setenv("ABI_API_RELOAD", "false")
 
     assert _captured_env(monkeypatch, dev._launch_api)["ABI_API_RELOAD"] == "false"
@@ -838,7 +799,6 @@ def test_the_nats_overlay_points_the_engine_at_the_dev_broker(
 
 def test_the_api_reads_the_overlay_only_in_nats_mode(monkeypatch, tmp_path) -> None:
     monkeypatch.delenv("ABI_CONFIG_OVERLAY", raising=False)
-    monkeypatch.setenv("ABI_API_KEY", "test-key")  # never touch a real .env
     overlay = tmp_path / "nats.overlay.yaml"
 
     with_overlay = _captured_env(monkeypatch, dev._launch_api, config_overlay=overlay)
@@ -1096,7 +1056,6 @@ def stack(monkeypatch, tmp_path):
     monkeypatch.setattr(dev, "_dev_dir", lambda: tmp_path)
     monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
     monkeypatch.setattr(dev, "_ensure_storage_layout", lambda: None)
-    monkeypatch.setattr(dev, "_ensure_default_api_key_env", lambda: "key")
     monkeypatch.setattr(dev, "ensure_nats_callout_seed", lambda path: "SA-seed")
     monkeypatch.setattr(dev, "_wait_until_ready", lambda *a, **k: True)
     monkeypatch.setattr(
@@ -1289,6 +1248,37 @@ def test_up_seeds_the_secrets_of_the_project_nats_block(
         "NATS_AUTH_CALLOUT_SEED",
     ):
         assert f"{key}=" in env
+
+
+@pytest.mark.parametrize("existing", [None, "keep-me"])
+def test_up_writes_no_shared_key_and_keeps_an_existing_line(
+    stack, monkeypatch, tmp_path, existing
+) -> None:
+    """`abi dev up` generates no shared deployment key. A line a person wrote
+    stays as it is: the CLI does not delete it."""
+    from naas_abi_cli.cli import admin_credentials
+
+    monkeypatch.delenv(RETIRED_KEY, raising=False)
+    monkeypatch.setattr(dev, "_project_nats", lambda: {"nats_url": ""})
+    monkeypatch.setattr(
+        dev, "ensure_nats_callout_seed", admin_credentials.ensure_nats_callout_seed
+    )
+    monkeypatch.setattr(dev, "_dev_modules", lambda strict=True, **_: {})
+    env = tmp_path / ".env"
+    if existing:
+        env.write_text(f"{RETIRED_KEY}={existing}\n")
+
+    result = _abi("up", "-d")
+
+    assert result.exit_code == 0, result.output
+    text = env.read_text()
+    assert "NATS_ENGINE_PASSWORD=" in text  # .env was written
+    if existing:
+        assert text.count(f"{RETIRED_KEY}=") == 1
+        assert f"{RETIRED_KEY}={existing}\n" in text
+    else:
+        assert RETIRED_KEY not in text
+    assert RETIRED_KEY not in os.environ
 
 
 def test_up_writes_no_nats_secret_for_a_project_without_nats(stack, tmp_path) -> None:

@@ -13,21 +13,15 @@ import html
 import inspect
 import os
 import subprocess
-from collections.abc import Sequence
 from contextlib import asynccontextmanager
-from dataclasses import replace
 from importlib.resources import files
 from typing import Any
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, params, status
+from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
-
-# Authentication
-from fastapi.security import HTTPBearer
-from fastapi.security.utils import get_authorization_scheme_param
 from fastapi.staticfiles import StaticFiles
 
 print(
@@ -298,115 +292,32 @@ def trusted_proxy_ips() -> str:
     return os.environ.get("FORWARDED_ALLOW_IPS") or _DEFAULT_TRUSTED_PROXIES
 
 
-# Bearer scheme that also accepts the API key as a ``?token=`` query parameter.
-# The key is configured out of band (``ABI_API_KEY``); no route ever issues it.
-class QueryOrHeaderBearer(HTTPBearer):
-    async def __call__(self, request: Request) -> str | None:  # type: ignore[override]
-        authorization = request.headers.get("Authorization")
-        # Check header first
-        if authorization:
-            scheme, header_token = get_authorization_scheme_param(authorization)
-            if scheme.lower() == "bearer" and header_token:
-                return header_token
+# The engine serves no invocation routes (``/agents``, ``/pipelines``,
+# ``/workflows``, ``/tools``) and has no shared key. Agents, workflows and
+# pipelines are called through Nexus, where IAM decides each call. ``as_api``
+# stays on agents, workflows and pipelines, but the kernel does not mount it.
+# See AGENTS.md, "Decision: the engine HTTP API has no shared key".
 
-        # Then check query parameter
-        query_token = request.query_params.get("token")
-        if query_token:
-            return query_token
-
-        # No token found in either place
-        if self.auto_error:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Not authenticated",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        return None
+# The variable of the shared key of earlier releases. Its value is never read.
+RETIRED_KEY_VARIABLE = "ABI_API_KEY"
 
 
-api_key_scheme = QueryOrHeaderBearer(scheme_name="ABI API key")
+def warn_if_retired_key_is_set(environ: Any = None) -> bool:
+    """Log one warning when ``ABI_API_KEY`` is set: the API ignores it.
 
-# Former name, kept so modules that import ``oauth2_scheme`` keep loading.
-oauth2_scheme = api_key_scheme
-
-
-# Update the token validation dependency
-async def is_token_valid(token: str = Depends(api_key_scheme)):
-    """The credential of a request to the engine's own API (``/agents``,
-    ``/pipelines``, ``/workflows`` and ``/tools``): the deployment's key
-    (``ABI_API_KEY``) and nothing else.
-
-    Keys of IAM (a person's ``abi_pk_``, a service account's ``abi_sk_``) are
-    refused here on purpose. These routes run an agent, a pipeline, a workflow
-    or a tool and decide nothing themselves: only the core-service calls made
-    further down are checked by IAM, so a key's limit and its owner's policies
-    would not bound what the invocation does, nor what it does with the
-    deployment's own credentials. The deployment key is the one credential
-    here."""
-    from naas_abi_core.apps.api.abi_api_key_auth import is_abi_api_token_valid
-
-    if not is_abi_api_token_valid(token):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    _call_as_api_key_holder()
-    return True
-
-
-def _call_as_api_key_holder() -> None:
-    """The rest of this request runs as ``api``: the deployment's key holder.
-
-    The deployment's one shared key is the credential of these routes, and it
-    calls as ``api``, which holds the enumerated ``builtin.api`` policy. A request
-    already acting for a signed-in user keeps its context. Set in the request's
-    own task, so the endpoint (and a sync endpoint's worker thread, which
-    copies the context) sees it, and no other request does.
-    """
-    from naas_abi_core.engine.call_context import (
-        current_call_context,
-        service_account,
-        set_call_context,
+    The CLI keeps an existing ``.env`` line, and Dokploy loads ``.env`` into
+    the engine, so the variable can still arrive. The API starts all the same.
+    The warning names the variable only, never its value."""
+    environ = os.environ if environ is None else environ
+    if RETIRED_KEY_VARIABLE not in environ:
+        return False
+    logger.warning(
+        f"api: {RETIRED_KEY_VARIABLE} is set, and the API ignores it: the engine has "
+        "no shared key. Remove it from .env. Each caller uses its own credential: "
+        "a personal key (abi_pk_) through Nexus for agents, workflows and "
+        "pipelines, an app link (abi_gk_) for /app-html/."
     )
-
-    context = current_call_context()
-    if context.principal.kind == "anonymous":
-        set_call_context(replace(context, principal=service_account("api")))
-
-
-# Create Agents API Router
-agents_router = APIRouter(
-    prefix="/agents",
-    tags=["Agents"],
-    responses={401: {"description": "Unauthorized"}},
-    dependencies=[Depends(is_token_valid)],  # Apply token verification
-)
-
-# Create Pipelines API Router
-pipelines_router = APIRouter(
-    prefix="/pipelines",
-    tags=["Pipelines"],
-    responses={401: {"description": "Unauthorized"}},
-    dependencies=[Depends(is_token_valid)],  # Apply token verification
-)
-
-# Create Workflows API Router
-workflows_router = APIRouter(
-    prefix="/workflows",
-    tags=["Workflows"],
-    responses={401: {"description": "Unauthorized"}},
-    dependencies=[Depends(is_token_valid)],  # Apply token verification
-)
-
-# Create Tools API Router. Only Expose tools that register routes are mounted.
-# LangChain BaseTool instances stay agent-internal.
-tools_router = APIRouter(
-    prefix="/tools",
-    tags=["Tools"],
-    responses={401: {"description": "Unauthorized"}},
-    dependencies=[Depends(is_token_valid)],
-)
+    return True
 
 
 def get_git_tag():
@@ -459,12 +370,10 @@ def api_docs_enabled(configuration: ApiConfiguration, env: str | None) -> bool:
     return (env or "").strip().lower() in _LOCAL_DEVELOPMENT_ENVS
 
 
-def mount_openapi_schema(
-    target: FastAPI, *, dependencies: Sequence[params.Depends] | None = None
-) -> None:
+def mount_openapi_schema(target: FastAPI) -> None:
     """Serve ``target``'s OpenAPI schema at ``/openapi.json``."""
 
-    @target.get("/openapi.json", include_in_schema=False, dependencies=dependencies)
+    @target.get("/openapi.json", include_in_schema=False)
     def openapi_schema():
         return JSONResponse(target.openapi())
 
@@ -490,12 +399,19 @@ def mount_api_docs(target: FastAPI, *, title: str, favicon_url: str) -> None:
         )
 
 
+def mount_api_docs_if_enabled(
+    target: FastAPI, *, enabled: bool, title: str, favicon_url: str
+) -> None:
+    """Mount the schema and its pages when ``enabled``. Off, ``/openapi.json``,
+    ``/docs`` and ``/redoc`` are not mounted (404): no key reads the schema."""
+    if enabled:
+        mount_api_docs(target, title=title, favicon_url=favicon_url)
+
+
 DOCS_ENABLED = api_docs_enabled(api_runtime_configuration, os.getenv("ENV"))
-if DOCS_ENABLED:
-    mount_api_docs(app, title=TITLE, favicon_url=favicon_url)
-else:
-    # No pages, but callers holding the API key still read the schema.
-    mount_openapi_schema(app, dependencies=[Depends(is_token_valid)])
+mount_api_docs_if_enabled(
+    app, enabled=DOCS_ENABLED, title=TITLE, favicon_url=favicon_url
+)
 
 
 def render_landing_html(
@@ -521,44 +437,36 @@ def root():
     )
 
 
+def build_boot_agents(modules: Any) -> list:
+    """Build each module's agents once at start, with no route.
+
+    The kernel mounts no ``/agents`` route, but the boot still builds every
+    agent: an agent that cannot be built (a tool that fails to import, a model
+    it cannot resolve) stops the start, as before, instead of failing at its
+    first chat; and its intent mapper is alive when the warmup starts, so the
+    index is normally ready before the first chat request. The caller keeps the
+    instances (``app.state.boot_agents``): the warmup holds the mappers weakly.
+    """
+    agents: list = []
+    for module in modules:
+        for agent in getattr(module, "agents", None) or []:
+            if agent is None:
+                logger.warning("Skipping agent (missing API key)")
+                continue
+            agents.append(agent.New())
+    return agents
+
+
 def _load_runtime_routes():
     if getattr(app.state, "runtime_routes_loaded", False):
         return
 
     runtime_engine = engine.get()
 
-    # Add agents to the API
-    all_agents: list = []
-    for module in runtime_engine.modules.values():
-        for agent in module.agents:
-            if agent is not None:
-                all_agents.append(agent.New())
-            else:
-                logger.warning("Skipping agent (missing API key)")
-
-    # Sort agents by name and add to router
-    for runtime_agent in sorted(all_agents, key=lambda item: item.name):
-        logger.debug(f"Adding agent to API: {runtime_agent.name}")
-        runtime_agent.as_api(agents_router)
-
-    from naas_abi_core.utils.process_api import mount_module_processes
-
-    mount_module_processes(
-        runtime_engine.modules.values(),
-        workflows_router=workflows_router,
-        pipelines_router=pipelines_router,
-        tools_router=tools_router,
-    )
-
-    # Include routers only once. Process routers stay out of OpenAPI when
-    # empty so Workflows / Pipelines / Tools tags are not advertised as live.
-    app.include_router(agents_router)
-    if pipelines_router.routes:
-        app.include_router(pipelines_router)
-    if workflows_router.routes:
-        app.include_router(workflows_router)
-    if tools_router.routes:
-        app.include_router(tools_router)
+    # No invocation routes: the kernel does not mount ``as_api`` (agents,
+    # workflows, pipelines, tools). Callers go through Nexus. The agents are
+    # still built once, and kept: see build_boot_agents.
+    app.state.boot_agents = build_boot_agents(runtime_engine.modules.values())
 
     for module in runtime_engine.modules.values():
         public_dir = os.path.join(module.module_root_path, "assets", "public")
@@ -572,22 +480,23 @@ def _load_runtime_routes():
                 name=f"module-{module_url_path.replace('/', '-')}-public",
             )
 
-    # What each module mounts answers only a request with a credential the
-    # engine accepts, unless the module lists the path in unguarded_api_paths.
+    # What each module mounts answers only a request with a credential a
+    # registered validator accepts (an abi_gk_ link), unless the module opts
+    # out (api_checks_its_callers, unguarded_api_paths).
     from naas_abi_core.apps.api.module_routes import mount_module_apis
 
     mount_module_apis(app, runtime_engine.modules.values())
 
-    # Protect /app-html/ with ABI_API_KEY (same channels as /agents). Added last
-    # so it runs outermost — before per-app object-storage middlewares.
-    from naas_abi_core.apps.api.abi_api_key_auth import AppHtmlAbiKeyMiddleware
+    # Protect /app-html/: links (abi_gk_) and their cookie only. Added last so
+    # it runs outermost — before per-app object-storage middlewares.
+    from naas_abi_core.apps.api.app_html_auth import AppHtmlAuthMiddleware
 
-    app.add_middleware(AppHtmlAbiKeyMiddleware)
+    app.add_middleware(AppHtmlAuthMiddleware)
 
-    # Kick off background warmup of every IntentMapper's vector index. We
-    # deferred this work out of agent __init__ to keep boot fast; doing it
-    # now in the background means the index is normally ready before the
-    # first chat request arrives. If a request does race it, the request's
+    # Kick off background warmup of every IntentMapper's vector index (the
+    # mappers of the agents build_boot_agents keeps). We deferred this work
+    # out of agent __init__ to keep boot fast; doing it now in the background
+    # means the index is normally ready before the first chat request arrives. If a request does race it, the request's
     # `_ensure_index` call will block briefly on the same lock and reuse
     # whatever the warmup has already built.
     try:
@@ -601,7 +510,6 @@ def _load_runtime_routes():
 
 
 def get_app() -> FastAPI:
-    from naas_abi_core.apps.api.abi_api_key_auth import refuse_retired_abi_api_key
     from naas_abi_core.engine.call_context import as_service_account
 
     # Before the engine loads: the API apart from the engine (``api``) loads an
@@ -614,8 +522,8 @@ def get_app() -> FastAPI:
         if _nats_configuration is not None
         else "serve",
     )
-    # Before the engine loads: a retired key stops the start, it is not served.
-    refuse_retired_abi_api_key()
+    # The shared key of earlier releases: one warning, and the start goes on.
+    warn_if_retired_key_is_set()
     try:
         # Still boot: agents resolve their models, modules seed data, and the
         # warmup thread starts here. The engine's own work, for no caller.

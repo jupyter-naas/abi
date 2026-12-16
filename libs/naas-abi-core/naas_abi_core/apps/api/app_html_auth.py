@@ -1,12 +1,15 @@
-"""Shared ABI API key (+ optional JWT) checks for ``/app-html/`` assets."""
+"""Credential checks for ``/app-html/`` and the module routes the engine guards.
+
+The engine has no shared key. A request passes only when a registered validator
+accepts the credential it presents: Nexus registers one for app and preview
+links (``abi_gk_``, IAM grants), each for the ``/app-html/`` path it opens. With
+no validator registered, nothing passes.
+"""
 
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import hmac
 import logging
-import os
 from collections.abc import Callable
 from typing import NamedTuple
 
@@ -18,19 +21,21 @@ from starlette.responses import JSONResponse, Response
 
 logger = logging.getLogger(__name__)
 
-# Cookie stamped when a scoped ``?token=`` JWT opens ``/app-html/`` so SPA
-# asset / soft-nav requests keep working without re-attaching the query param.
+# Cookie stamped when a ``?token=`` link opens ``/app-html/`` so SPA asset and
+# soft-nav requests keep working without re-attaching the query param.
 APP_HTML_TOKEN_COOKIE = "abi_app_html_token"
 # A link is an IAM grant, eight hours at most; the cookie matches that ceiling.
 APP_HTML_TOKEN_COOKIE_MAX_AGE = 8 * 60 * 60
 
-# Extra validators (e.g. Nexus JWT) registered at startup. Signature:
+# Validators (e.g. Nexus links) registered at startup. Signature:
 # ``(token, request) -> bool``.
 _EXTRA_APP_HTML_TOKEN_VALIDATORS: list[Callable[[str, Request], bool]] = []
 
 
-def register_app_html_token_validator(validator: Callable[[str, Request], bool]) -> None:
-    """Register an additional ``/app-html/`` token checker (Nexus JWT, etc.)."""
+def register_app_html_token_validator(
+    validator: Callable[[str, Request], bool],
+) -> None:
+    """Register a ``/app-html/`` token checker (Nexus links, etc.)."""
     _EXTRA_APP_HTML_TOKEN_VALIDATORS.append(validator)
 
 
@@ -47,8 +52,8 @@ def routed_path(request: Request) -> str:
     return str(request.scope.get("path") or "")
 
 
-def extract_abi_api_token(request: Request) -> str | None:
-    """Return bearer / ``?token=`` / scoped cookie credential (agent parity)."""
+def extract_app_html_token(request: Request) -> str | None:
+    """Return the bearer, ``?token=`` or scoped cookie credential."""
     authorization = request.headers.get("Authorization")
     if authorization:
         scheme, header_token = get_authorization_scheme_param(authorization)
@@ -65,71 +70,22 @@ def extract_abi_api_token(request: Request) -> str | None:
     return None
 
 
-# SHA-256 of values that are retired as ``ABI_API_KEY``: they were published,
-# so no deployment may use them. Kept as hashes: the values are not in source.
-RETIRED_ABI_API_KEY_SHA256 = frozenset(
-    {
-        "bc51a115e98eb5b83037f309dc191fb933679a10c5d9017534f9f443d6fad8f6",
-    }
-)
-
-
-class RetiredAbiApiKeyError(RuntimeError):
-    """``ABI_API_KEY`` holds a retired value: the API does not start with it."""
-
-
-def is_retired_abi_api_key(value: str | None) -> bool:
-    """Whether ``value`` is a retired API key, compared by hash."""
-    if not value:
-        return False
-    digest = hashlib.sha256(value.strip().encode()).hexdigest()
-    return any(hmac.compare_digest(digest, known) for known in RETIRED_ABI_API_KEY_SHA256)
-
-
-def refuse_retired_abi_api_key() -> None:
-    """Raise when the configured ``ABI_API_KEY`` is a retired value. Called
-    before the API starts: set a new key (``abi`` generates one) and restart."""
-    if is_retired_abi_api_key(os.environ.get("ABI_API_KEY")):
-        raise RetiredAbiApiKeyError(
-            "ABI_API_KEY holds a retired value that was published: set a new, "
-            "random key (for example `python -c 'import secrets; "
-            "print(secrets.token_urlsafe(32))'`) and restart"
-        )
-
-
-def expected_abi_api_key() -> str | None:
-    """The configured ``ABI_API_KEY``; never a retired value."""
-    value = os.environ.get("ABI_API_KEY")
-    if not value or is_retired_abi_api_key(value):
-        return None
-    return value
-
-
-def is_abi_api_token_valid(token: str | None) -> bool:
-    expected = expected_abi_api_key()
-    if not expected or not token:
-        return False
-    return hmac.compare_digest(token.encode(), expected.encode())
-
-
 class AppHtmlCheck(NamedTuple):
     """What a request to ``/app-html/`` presents, checked once."""
 
     token: str | None
     authorized: bool
-    # A scoped credential that arrived as ``?token=`` (not the API key): it is
-    # kept in a cookie so the page's own requests carry it.
+    # A credential that arrived as ``?token=``: it is kept in a cookie so the
+    # page's own requests carry it.
     stamp: bool
 
 
 def check_app_html_request(request: Request) -> AppHtmlCheck:
-    """Whether ``ABI_API_KEY`` matches or a registered validator accepts, and
-    whether the credential is to be stamped into the cookie. The validators may
-    ask IAM: this runs once per request, and off the event loop when called from
-    the middleware."""
-    token = extract_abi_api_token(request)
-    if is_abi_api_token_valid(token):
-        return AppHtmlCheck(token, True, False)
+    """Whether a registered validator accepts the credential, and whether the
+    credential is to be stamped into the cookie. The validators may ask IAM:
+    this runs once per request, and off the event loop when called from the
+    middleware."""
+    token = extract_app_html_token(request)
     if not token:
         return AppHtmlCheck(token, False, False)
     for validator in tuple(_EXTRA_APP_HTML_TOKEN_VALIDATORS):
@@ -144,11 +100,11 @@ def check_app_html_request(request: Request) -> AppHtmlCheck:
 
 
 def is_app_html_request_authorized(request: Request) -> bool:
-    """True when ``ABI_API_KEY`` matches or any registered JWT validator accepts."""
+    """True when a registered validator accepts the request's credential."""
     return check_app_html_request(request).authorized
 
 
-def require_abi_api_token(request: Request) -> None:
+def require_app_html_token(request: Request) -> None:
     """Raise ``401`` when the request is missing a valid app-html credential."""
     if not is_app_html_request_authorized(request):
         raise HTTPException(
@@ -175,13 +131,12 @@ def _stamp_app_html_token_cookie(
     )
 
 
-class AppHtmlAbiKeyMiddleware(BaseHTTPMiddleware):
-    """Require auth for every ``/app-html/`` request.
+class AppHtmlAuthMiddleware(BaseHTTPMiddleware):
+    """Require a credential for every ``/app-html/`` request.
 
-    Accepted credentials (same channels as ``/agents``):
-    * ``Authorization: Bearer <ABI_API_KEY>`` or ``?token=<ABI_API_KEY>``
-    * A registered validator (Nexus user JWT / short-lived ``scope=app-html`` JWT)
-    * HttpOnly cookie ``abi_app_html_token`` stamped from a prior ``?token=`` JWT
+    Accepted credentials, each one checked by a registered validator:
+    * ``Authorization: Bearer <link>`` or ``?token=<link>`` (an ``abi_gk_`` link)
+    * HttpOnly cookie ``abi_app_html_token`` stamped from a prior ``?token=``
 
     CORS preflight (``OPTIONS``) is allowed through.
     """
