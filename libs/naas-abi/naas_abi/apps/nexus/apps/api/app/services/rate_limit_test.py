@@ -113,3 +113,32 @@ async def test_the_purge_drops_what_no_window_counts(engine) -> None:
     await rate_limit.cleanup_old_rate_limit_events()
 
     assert await _left(engine) == ["recent"]
+
+
+@pytest.mark.asyncio
+async def test_a_caller_on_its_own_loop_counts_on_its_own_engine(engine) -> None:
+    """The agent's admin tools run on an event loop of their own, where the API's
+    pool cannot be used: given an engine, the counters use it and never the pool."""
+    own = create_async_engine("sqlite+aiosqlite://")
+    async with own.begin() as conn:
+        await conn.execute(
+            text(
+                "CREATE TABLE rate_limit_events "
+                "(id TEXT PRIMARY KEY, identifier TEXT, endpoint TEXT, created_at TIMESTAMP)"
+            )
+        )
+    try:
+        await rate_limit.check_rate_limit("user:u", "/invite", limit=1, engine=own)
+        await rate_limit.check_invitation_mail_quota("org-1", None, engine=own)
+        with pytest.raises(HTTPException):
+            await rate_limit.check_rate_limit("user:u", "/invite", limit=1, engine=own)
+
+        async def counted(bind) -> list[str]:
+            async with bind.begin() as conn:
+                rows = await conn.execute(text("SELECT identifier FROM rate_limit_events"))
+                return sorted(r.identifier for r in rows)
+
+        assert await counted(own) == ["org:org-1", "user:u"]
+        assert await counted(engine) == []
+    finally:
+        await own.dispose()

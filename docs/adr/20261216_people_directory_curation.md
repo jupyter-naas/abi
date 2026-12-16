@@ -32,8 +32,11 @@ from the graphs.
 3. **Applied on read.** The workspace's store is curated after the datasets are merged
    (`apply_curation`): labels replaced, the duplicate's row folded into the person kept,
    section rows united without repeats, connections re-pointed without self-connections,
-   and a merged slug resolving to the person kept. Read for 5 s per process; a write
-   forgets it at once in the process that made it.
+   and a merged slug resolving to the person kept. A request never waits for the
+   curation graph once a process has read it: the copy kept is answered, and after 5 s
+   a background read replaces it. Only the decisions are read (labels, names, merges,
+   slugs), never the `prov:Activity` history, which grows with every edit. A write
+   replaces the copy at once in the process that made it.
 4. **Who may curate.** A viewer who may write at least one of the workspace's people
    graphs (Nexus's `GraphAccessScope.writable`). A supplementary graph (one's own
    LinkedIn graph) does not count. Outside a workspace the directory is read-only.
@@ -47,11 +50,14 @@ from the graphs.
   same person curated in two workspaces is curated twice.
 - The graph view and the SPARQL runner of a profile query the imported graphs: they show
   the person kept by their own triples and the source's label, not the curated ones.
-- Another API worker sees a change after at most 5 s.
+- Another API worker sees a change after about 5 s (the background read included).
+- Loading the directory and deciding whether its viewer may curate it ask Nexus for the
+  same access scope; a request asks once.
 - Existing data: labels are unchanged and the curation starts empty.
   `scripts/backfill_profile_names.py` states `linkedin:profile_name` for connections
   imported before it existed; datasets get `profile_name` and `iri` at their next sync.
   A merge needs the person's IRI. For a dataset written before `people.iri` existed,
-  the IRI is read from the workspace's graphs.
+  it is one indexed lookup in the triple store over the workspace's graphs
+  (`curation.find_person_iri`), never a load of the graphs.
 - An instance's import workflow (for example Bob's `LinkedInConnectionsImportWorkflow`)
   must pass `merged_people` to keep merges across imports.

@@ -29,7 +29,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -57,13 +57,17 @@ LINKEDIN = Namespace("http://ontology.naas.ai/abi/linkedin/")
 DEFAULT_GRAPH_TEMPLATE = (
     "http://ontology.naas.ai/graph/{workspace_id}/{namespace}/curation"
 )
-# How long a read curation is reused. A write invalidates it at once in the
-# process that made it; another API worker sees it after this many seconds.
+# How long a curation read is taken as current. Past it, the copy kept is still
+# answered and a background read replaces it (load_curation): no request waits
+# for the triple store. A write replaces it at once in the process that made
+# it; another API worker sees it after about this many seconds.
 CACHE_SECONDS = 5.0
 LABEL_MAX = 200
 # Columns a merge never copies from the duplicate onto the person kept.
 _NOT_FILLED = frozenset({"slug", "iri", "search_text", "full_name", "profile_name"})
 _SAFE_ID = re.compile(r"[^A-Za-z0-9_-]")
+# An IRI that may go between <> in a SPARQL query as it is.
+_PLAIN_IRI = re.compile(r'^[^\s<>"{}|^`\\]+$')
 
 
 class CurationError(ValueError):
@@ -182,8 +186,20 @@ def curation_graph_iri(config: dict[str, Any], workspace_id: str) -> str:
     )
 
 
+# What a curation decides. Reading a curation graph reads these only: every
+# change also adds a prov:Activity, a history that grows with each edit and
+# that neither the directory nor a change needs.
+DECISIONS = (
+    ABI.profile_slug,
+    ABI.display_label,
+    LINKEDIN.profile_name,
+    ABI.mergedInto,
+    OWL.sameAs,
+)
+
+
 class CurationRepository(Protocol):
-    """Reads a curation graph whole, and changes it a set of triples at a time."""
+    """Reads a curation graph's decisions, and changes it a set of triples at a time."""
 
     def read(self, graph_iri: str) -> Graph: ...
 
@@ -198,8 +214,10 @@ class MemoryCurationRepository:
 
     def read(self, graph_iri: str) -> Graph:
         copy = Graph()
-        for triple in self.graphs.get(graph_iri, Graph()):
-            copy.add(triple)
+        graph = self.graphs.get(graph_iri, Graph())
+        for predicate in DECISIONS:
+            for triple in graph.triples((None, predicate, None)):
+                copy.add(triple)
         return copy
 
     def change(self, graph_iri: str, *, remove: Graph, add: Graph) -> None:
@@ -217,9 +235,11 @@ class TripleStoreCurationRepository:
         self._store = store
 
     def read(self, graph_iri: str) -> Graph:
+        predicates = " ".join(f"<{predicate}>" for predicate in DECISIONS)
         graph = Graph()
         for triple in self._store.query(
-            f"CONSTRUCT {{ ?s ?p ?o }} WHERE {{ GRAPH <{graph_iri}> {{ ?s ?p ?o }} }}"
+            f"CONSTRUCT {{ ?s ?p ?o }} WHERE {{ GRAPH <{graph_iri}> "
+            f"{{ VALUES ?p {{ {predicates} }} ?s ?p ?o }} }}"
         ):
             graph.add(triple)
         return graph
@@ -231,9 +251,39 @@ class TripleStoreCurationRepository:
             self._store.insert(add, graph_name=URIRef(graph_iri))
 
 
+def find_person_iri(
+    triple_store: Any, graph_iris: Sequence[str], slug: str
+) -> str | None:
+    """The IRI of the person listed under *slug* in one of *graph_iris*.
+
+    One indexed lookup in the triple store, for a dataset written before people
+    carried their IRI: the graphs are never loaded for it.
+    """
+    graphs = [iri for iri in graph_iris if _PLAIN_IRI.match(iri)]
+    if not graphs:
+        return None
+    values = " ".join(f"<{iri}>" for iri in graphs)
+    typed = Literal(slug, datatype=XSD.string).n3()
+    plain = Literal(slug).n3()
+    query = (
+        f"SELECT ?person WHERE {{ VALUES ?g {{ {values} }} GRAPH ?g {{ "
+        f"{{ ?person <{ABI.profile_slug}> {typed} }} UNION "
+        f"{{ ?person <{ABI.profile_slug}> {plain} }} }} }} LIMIT 1"
+    )
+    for row in triple_store.query(query):
+        person = row[0]
+        if isinstance(person, URIRef):
+            return str(person)
+    return None
+
+
 _repository: CurationRepository | None = None
 _cache: dict[str, tuple[float, Curation]] = {}
 _cache_lock = threading.Lock()
+# Graphs a background read is refreshing, and how many times each was written
+# to here: a refresh that read before a write must not replace what it wrote.
+_refreshing: set[str] = set()
+_generation: dict[str, int] = {}
 
 
 def set_repository(repository: CurationRepository | None) -> None:
@@ -242,6 +292,7 @@ def set_repository(repository: CurationRepository | None) -> None:
     _repository = repository
     with _cache_lock:
         _cache.clear()
+        _generation.clear()
 
 
 def repository() -> CurationRepository:
@@ -257,21 +308,53 @@ def repository() -> CurationRepository:
 
 
 def load_curation(graph_iri: str) -> Curation:
-    """The curation of *graph_iri*, reused for ``CACHE_SECONDS``."""
+    """The curation of *graph_iri*. No request waits for the triple store once
+    it has been read: after ``CACHE_SECONDS`` the copy kept is still answered,
+    and a background read replaces it (another worker's change shows within
+    about that long). Only the first read of a graph is waited for.
+    """
     now = time.monotonic()
     with _cache_lock:
         cached = _cache.get(graph_iri)
-        if cached is not None and cached[0] > now:
-            return cached[1]
-    curation = curation_from_graph(repository().read(graph_iri))
+        if cached is not None:
+            fresh_until, curation = cached
+            if fresh_until <= now and graph_iri not in _refreshing:
+                _refreshing.add(graph_iri)
+                threading.Thread(
+                    target=_refresh_quietly,
+                    args=(graph_iri,),
+                    name="people-curation-refresh",
+                    daemon=True,
+                ).start()
+            return curation
+    return _read(graph_iri)
+
+
+def _read(graph_iri: str) -> Curation:
     with _cache_lock:
-        _cache[graph_iri] = (now + CACHE_SECONDS, curation)
+        generation = _generation.get(graph_iri, 0)
+    try:
+        curation = curation_from_graph(repository().read(graph_iri))
+    finally:
+        with _cache_lock:
+            _refreshing.discard(graph_iri)
+    with _cache_lock:
+        if _generation.get(graph_iri, 0) == generation:
+            _cache[graph_iri] = (time.monotonic() + CACHE_SECONDS, curation)
     return curation
+
+
+def _refresh_quietly(graph_iri: str) -> None:
+    try:
+        _read(graph_iri)
+    except Exception as exc:  # noqa: BLE001 - the copy kept is still answered
+        logger.warning(f"people curation: could not refresh {graph_iri}: {exc}")
 
 
 def invalidate(graph_iri: str) -> None:
     with _cache_lock:
         _cache.pop(graph_iri, None)
+        _generation[graph_iri] = _generation.get(graph_iri, 0) + 1
 
 
 # --- The curation, applied -----------------------------------------------

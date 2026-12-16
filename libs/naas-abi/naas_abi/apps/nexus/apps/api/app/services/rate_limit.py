@@ -12,6 +12,15 @@ from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import async_engine
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+
+def _bind(engine: AsyncEngine | None) -> AsyncEngine:
+    """The engine to count on: the caller's, else the API's pool. A caller on an
+    event loop of its own (the agent's admin tools run in ``asyncio.run`` on a
+    worker thread) passes its engine: the pool's connections belong to the API's
+    loop, and asyncpg refuses them anywhere else ("attached to a different loop")."""
+    return engine if engine is not None else async_engine
 
 # The longest window asked for in this process (``event_retention``).
 _longest_window_seconds = 0
@@ -23,7 +32,12 @@ def _remember_window(window_seconds: int) -> None:
 
 
 async def ensure_under_limit(
-    identifier: str, endpoint: str, limit: int, window_seconds: int | None = None
+    identifier: str,
+    endpoint: str,
+    limit: int,
+    window_seconds: int | None = None,
+    *,
+    engine: AsyncEngine | None = None,
 ) -> None:
     """Raise 429 when ``identifier`` already has ``limit`` recorded attempts in the
     window (``rate_limit_window_seconds`` unless given)."""
@@ -33,7 +47,7 @@ async def ensure_under_limit(
     window = settings.rate_limit_window_seconds if window_seconds is None else window_seconds
     _remember_window(window)
     window_start = datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=window)
-    async with async_engine.begin() as conn:
+    async with _bind(engine).begin() as conn:
         result = await conn.execute(
             text("""
                 SELECT COUNT(*) as count
@@ -54,12 +68,14 @@ async def ensure_under_limit(
         )
 
 
-async def record_attempt(identifier: str, endpoint: str) -> None:
+async def record_attempt(
+    identifier: str, endpoint: str, *, engine: AsyncEngine | None = None
+) -> None:
     """Count one attempt by ``identifier`` against ``endpoint``."""
     if not settings.rate_limit_enabled:
         return
 
-    async with async_engine.begin() as conn:
+    async with _bind(engine).begin() as conn:
         await conn.execute(
             text("""
                 INSERT INTO rate_limit_events (id, identifier, endpoint, created_at)
@@ -79,6 +95,8 @@ async def check_rate_limit(
     endpoint: str,
     limit: int | None = None,
     window_seconds: int | None = None,
+    *,
+    engine: AsyncEngine | None = None,
 ) -> None:
     """Refuse once ``identifier`` hit ``limit`` attempts, then count this one.
 
@@ -90,8 +108,9 @@ async def check_rate_limit(
         endpoint,
         settings.rate_limit_attempts if limit is None else limit,
         window_seconds,
+        engine=engine,
     )
-    await record_attempt(identifier, endpoint)
+    await record_attempt(identifier, endpoint, engine=engine)
 
 
 INVITATION_MAIL = "/api/invitations/mail"
@@ -102,12 +121,17 @@ _DAY_SECONDS = 24 * 60 * 60
 
 
 async def check_invitation_mail_quota(
-    organization_id: str | None, workspace_id: str | None
+    organization_id: str | None,
+    workspace_id: str | None,
+    *,
+    engine: AsyncEngine | None = None,
 ) -> None:
     """Count one invitation email against the day's quota of the organization (or of
     the workspace, for one in none): ``invitation_mails_per_day``."""
     scope = f"org:{organization_id}" if organization_id else f"ws:{workspace_id or '-'}"
-    await check_rate_limit(scope, INVITATION_MAIL, settings.invitation_mails_per_day, _DAY_SECONDS)
+    await check_rate_limit(
+        scope, INVITATION_MAIL, settings.invitation_mails_per_day, _DAY_SECONDS, engine=engine
+    )
 
 
 # The shortest time an event is kept: a day, the longest window of this module

@@ -251,6 +251,22 @@ An instance that mounts its own `linkedin/owners` and `linkedin/imports` routes
 can switch on `imports.linkedin` for an "Import LinkedIn data" button on the
 home page and the topbar (`web/components/LinkedInImport.js`).
 
+## Search speed
+
+A directory held in memory (`MemoryPeopleStore`, what a workspace reads) is
+searched through a word index (`scripts/search_index.py`): each person's
+searchable words are folded once, when the store is first searched, and a
+query reads only the words its tokens start. Ranking, facets and paging run on
+arrays; only the page shown becomes result rows. A query takes a few
+milliseconds at 13,600 people (it took 200-320 ms scanning everyone).
+
+Building the index takes about half a second at that size, once per store: after
+a worker starts, after a sync, after a curation change. It runs in the
+background, and until it is there search scans as before, so no request waits
+for it. A directory read through SQL (`DatasetService`) is still scanned.
+`scripts/search_index_test.py` holds the index and the scan side by side:
+same results, same order, same facets, page for page.
+
 ## Names and duplicates (curation)
 
 A LinkedIn import states the name the export gives each connection as

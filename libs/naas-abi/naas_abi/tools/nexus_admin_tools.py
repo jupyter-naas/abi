@@ -222,10 +222,12 @@ async def _invite_limits(
     endpoint: str,
     organization_id: str | None,
     workspace_id: str | None,
+    engine: Any = None,
 ) -> dict[str, Any] | None:
     """The invite routes' limits, for the agent's invitations too: the asking
     user's and the address's, and the organization's day of invitation mail. An
-    error to report when one is reached, else None."""
+    error to report when one is reached, else None. Counted on ``engine``, the
+    tool's own (``_with_db``): the API's pool belongs to another event loop."""
     from fastapi import HTTPException
 
     from naas_abi.apps.nexus.apps.api.app.services.rate_limit import (
@@ -234,9 +236,9 @@ async def _invite_limits(
     )
 
     try:
-        await check_rate_limit(f"user:{user_id}", endpoint)
-        await check_rate_limit(f"email:{email}", endpoint)
-        await check_invitation_mail_quota(organization_id, workspace_id)
+        await check_rate_limit(f"user:{user_id}", endpoint, engine=engine)
+        await check_rate_limit(f"email:{email}", endpoint, engine=engine)
+        await check_invitation_mail_quota(organization_id, workspace_id, engine=engine)
     except HTTPException as exc:
         return {"error": str(exc.detail), "email": email}
     return None
@@ -266,6 +268,7 @@ async def _create_or_link(
         endpoint=limits_endpoint,
         organization_id=kwargs.get("organization_id"),
         workspace_id=workspace_id,
+        engine=db.bind,
     )
     if limited is not None:
         return limited

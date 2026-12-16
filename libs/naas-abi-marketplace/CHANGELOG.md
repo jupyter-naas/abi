@@ -2,6 +2,17 @@
 
 <!-- version list -->
 
+## v6.1.1 (2026-12-16)
+
+### Performance Improvements
+
+- **people**: No request waits for the curation graph
+  ([`6f09e79`](https://github.com/jupyter-naas/abi/commit/6f09e79ea3d924c3217f9e19cac3d237d1d86046))
+
+- **people**: Search a directory in memory through a word index
+  ([`e319efe`](https://github.com/jupyter-naas/abi/commit/e319efec0e49579d778be0ee28af3cf90b8fcac5))
+
+
 ## v6.1.0 (2026-12-16)
 
 ### Bug Fixes

@@ -326,11 +326,11 @@ def test_the_invite_limits_are_the_routes_own(monkeypatch) -> None:
 
     seen: list[tuple[Any, ...]] = []
 
-    async def counted(identifier, endpoint, *_args, **_kwargs):
-        seen.append((identifier, endpoint))
+    async def counted(identifier, endpoint, *_args, engine=None, **_kwargs):
+        seen.append((identifier, endpoint, engine))
 
-    async def quota(organization_id, workspace_id):
-        seen.append(("quota", organization_id, workspace_id))
+    async def quota(organization_id, workspace_id, *, engine=None):
+        seen.append(("quota", organization_id, workspace_id, engine))
 
     monkeypatch.setattr(rate_limit, "check_rate_limit", counted)
     monkeypatch.setattr(rate_limit, "check_invitation_mail_quota", quota)
@@ -342,14 +342,15 @@ def test_the_invite_limits_are_the_routes_own(monkeypatch) -> None:
             endpoint="/api/workspaces/members/invite",
             organization_id="org-1",
             workspace_id="ws-1",
+            engine="tool-engine",
         )
     )
 
     assert out is None
     assert seen == [
-        ("user:user-admin", "/api/workspaces/members/invite"),
-        ("email:a@naas.ai", "/api/workspaces/members/invite"),
-        ("quota", "org-1", "ws-1"),
+        ("user:user-admin", "/api/workspaces/members/invite", "tool-engine"),
+        ("email:a@naas.ai", "/api/workspaces/members/invite", "tool-engine"),
+        ("quota", "org-1", "ws-1", "tool-engine"),
     ]
 
 
@@ -592,3 +593,44 @@ def test_a_limited_credential_reads_no_organization_membership() -> None:
         assert "credential with a limit" in out["error"], (name, out)
     org.list_members.assert_not_called()
     org.list_organizations.assert_not_called()
+
+
+def test_the_invite_limits_are_counted_on_the_tools_own_engine() -> None:
+    """The tool runs in ``asyncio.run`` on a worker thread: the API's pool belongs
+    to the API's event loop (asyncpg: "attached to a different loop"), so the
+    limits are counted on the engine of the tool's session. On this branch the
+    invitation runs once the user approves it (#908, C3)."""
+    from naas_abi_core.services.agent.confirmation import (
+        AWAITING_CONFIRMATION,
+        run_confirmation,
+    )
+
+    db = MagicMock()
+    db.bind = sentinel_engine = object()
+
+    async def fake_with_db(fn):  # type: ignore[no-untyped-def]
+        return await fn(db)
+
+    limits = AsyncMock(
+        return_value={"error": "Too many attempts.", "email": "a@naas.ai"}
+    )
+    auth = MagicMock()
+    auth.get_user = AsyncMock(return_value=MagicMock(email="me@naas.ai", name="Me"))
+    _, store, close = _turn(_auth_service=auth)
+    try:
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(mod, "_with_db", side_effect=fake_with_db))
+            stack.enter_context(patch.object(mod, "_invite_limits", limits))
+            out = _tools_by_name()["invite_workspace_member"].invoke(
+                {"email": "a@naas.ai", "workspace_id": "ws-1"}
+            )
+            assert out["status"] == AWAITING_CONFIRMATION, out
+            limits.assert_not_awaited()
+            done = run_confirmation(
+                out["confirmation_id"], user_id="user-admin", approve=True, store=store
+            )
+    finally:
+        close()
+
+    assert limits.await_args is not None, done
+    assert limits.await_args.kwargs["engine"] is sentinel_engine

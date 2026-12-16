@@ -61,7 +61,9 @@ from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.script
 )
 from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts.people_resolver import (
     WORKSPACE_BACKENDS,
+    begin_request,
     curate_store,
+    find_person_iri,
     is_supplementary_graph,
     may_curate,
     resolve_sparql_snapshot,
@@ -148,6 +150,9 @@ class PeopleRequestContext:
     # was built from, read only by the pages that query triples: a profile's
     # graph and queries, and the network of a search.
     graph_iris: tuple[str, ...] = ()
+    # Every graph the store was built from, a user's LinkedIn graph included:
+    # where a person's IRI is looked up when the dataset does not carry it.
+    source_graphs: tuple[str, ...] = ()
     # The workspace's curation (scripts/curation), already applied to store.
     curation: cur.Curation = cur.EMPTY
     curation_graph: str | None = None
@@ -189,6 +194,8 @@ def build_router(config_path: Path | None = None) -> APIRouter:
         workspace_id: str | None = Query(None, max_length=100),
         current_user: Any = Depends(auth),
     ) -> PeopleRequestContext:
+        # Nexus is asked who may read and write what once for this request.
+        begin_request()
         settings = config()
         user_id = _viewer_id(current_user)
         backend = settings["data"].get("backend")
@@ -213,6 +220,7 @@ def build_router(config_path: Path | None = None) -> APIRouter:
                         for iri in graph_iris
                         if not is_supplementary_graph(settings, iri)
                     ),
+                    source_graphs=tuple(graph_iris),
                     curation=curation,
                     curation_graph=curation_graph,
                     workspace_id=workspace_id,
@@ -487,9 +495,12 @@ def build_router(config_path: Path | None = None) -> APIRouter:
         if not rows:
             raise HTTPException(status_code=404, detail=f"No profile for {slug}")
         iri = rows[0].get("iri") or ctx.curation.iris.get(slug)
+        if not iri and ctx.live_graph is not None:
+            iri = person_iri_in_graph(ctx.live_graph, slug)
         if not iri:
-            # A dataset written before people carried their IRI: ask the graph.
-            iri = person_iri_in_graph(await ctx.graph(), slug)
+            # A dataset written before people carried their IRI: one lookup in
+            # the triple store, never a load of the graphs.
+            iri = await find_person_iri(ctx.source_graphs, slug)
         if not iri:
             raise HTTPException(
                 status_code=409,

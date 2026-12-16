@@ -57,10 +57,15 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Any:
     writable: dict[str, frozenset[str]] = {"ws-a": frozenset({PEOPLE_GRAPH})}
     store = MemoryPeopleStore(TABLES, CONFIG)
 
+    scope_calls: list[str] = []
+
     async def dataset(_config: Any, *, workspace_id: str, user_id: str) -> Any:
+        # As resolve_workspace_dataset: the graphs the workspace may read.
+        await pr.workspace_readable_iris(user_id, workspace_id)
         return store, (PEOPLE_GRAPH, LINKEDIN_GRAPH)
 
     async def scope(_user: str, workspace_id: str) -> Any:
+        scope_calls.append(workspace_id)
         return SimpleNamespace(
             readable=frozenset({PEOPLE_GRAPH, LINKEDIN_GRAPH}),
             writable=writable.get(workspace_id, frozenset()),
@@ -77,6 +82,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Any:
     test_client = TestClient(app)
     test_client.writable = writable  # type: ignore[attr-defined]
     test_client.repo = repo  # type: ignore[attr-defined]
+    test_client.scope_calls = scope_calls  # type: ignore[attr-defined]
     yield test_client
     cur.set_repository(None)
 
@@ -235,3 +241,46 @@ def test_outside_a_workspace_the_directory_is_read_only(client):
         "/api/people/people/li_john_smith/label", json={"label": "Johnny Lee"}
     )
     assert response.status_code == 403
+
+
+def test_a_profile_asks_nexus_who_may_do_what_once(client):
+    client.scope_calls.clear()
+    profile = _get(client, "/people/li_jane_doe").json()
+    assert profile["permissions"] == {"curate": True}
+    assert client.scope_calls == ["ws-a"]
+
+
+def test_an_iri_the_dataset_lacks_is_one_lookup_not_a_load_of_the_graphs(
+    client, monkeypatch
+):
+    without_iri = {
+        name: [{k: v for k, v in row.items() if k != "iri"} for row in rows]
+        for name, rows in TABLES.items()
+    }
+    store = MemoryPeopleStore(without_iri, CONFIG)
+    iris = {row["slug"]: row["iri"] for row in TABLES["people"]}
+    lookups: list[tuple[tuple[str, ...], str]] = []
+
+    async def dataset(_config: Any, *, workspace_id: str, user_id: str) -> Any:
+        return store, (PEOPLE_GRAPH, LINKEDIN_GRAPH)
+
+    async def find(graph_iris: tuple[str, ...], slug: str) -> str | None:
+        lookups.append((graph_iris, slug))
+        return iris.get(slug)
+
+    async def load_graphs(_iris: Any) -> Any:
+        raise AssertionError("the graphs must not be loaded to find one IRI")
+
+    monkeypatch.setattr(routes, "resolve_workspace_dataset", dataset)
+    monkeypatch.setattr(routes, "find_person_iri", find)
+    monkeypatch.setattr(routes, "resolve_workspace_graph", load_graphs)
+
+    response = client.post(
+        "/api/people/people/li_jane_doe/merge",
+        params={"workspace_id": "ws-a"},
+        json={"other": "li_jane_doe_axa"},
+    )
+    assert response.status_code == 200, response.text
+    # The user's LinkedIn graph is asked too: a connection may be only there.
+    assert {graphs for graphs, _ in lookups} == {(PEOPLE_GRAPH, LINKEDIN_GRAPH)}
+    assert sorted(slug for _, slug in lookups) == ["li_jane_doe", "li_jane_doe_axa"]

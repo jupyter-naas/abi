@@ -7,6 +7,8 @@ they do in a workspace, so a test reads what a directory would show.
 from __future__ import annotations
 
 import copy
+import threading
+import time
 from typing import Any
 
 import pytest
@@ -39,7 +41,7 @@ from naas_abi_marketplace.domains.intelligence.modules.people.pipelines.ActOfCon
 from naas_abi_marketplace.domains.intelligence.modules.people.utils.linkedin_connections_csv import (
     read_connections_csv,
 )
-from rdflib import Graph, Literal, URIRef
+from rdflib import Dataset, Graph, Literal, URIRef
 from rdflib.namespace import OWL, PROV, RDF, XSD
 
 CONFIG = load_config()
@@ -440,3 +442,143 @@ def test_profile_name_literal_is_typed():
         LINKEDIN.profile_name,
         Literal("John Smith", datatype=XSD.string),
     ) in graph
+
+
+# --- Fast paths: what a request reads --------------------------------------
+
+
+class DatasetStore:
+    """A triple store that runs SPARQL on named graphs, as the platform's does."""
+
+    def __init__(self) -> None:
+        self.dataset = Dataset()
+        self.queries: list[str] = []
+
+    def query(self, sparql: str) -> Any:
+        self.queries.append(sparql)
+        return self.dataset.query(sparql)
+
+    def insert(self, graph: Graph, graph_name: URIRef) -> None:
+        named = self.dataset.graph(graph_name)
+        for triple in graph:
+            named.add(triple)
+
+    def remove(self, graph: Graph, graph_name: URIRef) -> None:
+        named = self.dataset.graph(graph_name)
+        for triple in graph:
+            named.remove(triple)
+
+
+def test_reading_a_curation_graph_leaves_its_history_out():
+    store = DatasetStore()
+    cur.set_repository(cur.TripleStoreCurationRepository(store))
+    try:
+        tables = _tables(_import())
+        _label(tables, "li_john_smith", "Johnny Lee")
+        curation = _merge(tables, "li_jane_doe", "li_jane_doe_axa")
+        stored = store.dataset.graph(URIRef(GRAPH))
+        assert len(list(stored.subjects(RDF.type, PROV.Activity))) == 2
+
+        read = cur.repository().read(GRAPH)
+        assert not list(read.subjects(RDF.type, PROV.Activity))
+        assert len(read) < len(stored)
+        assert curation.labels == {"li_john_smith": "Johnny Lee"}
+        assert curation.canonical_slug("li_jane_doe_axa") == "li_jane_doe"
+    finally:
+        cur.set_repository(None)
+
+
+def test_a_person_iri_is_one_lookup_in_the_graphs_named():
+    store = DatasetStore()
+    a, b, other = (URIRef(f"http://ontology.naas.ai/graph/{g}") for g in "abc")
+    slug = cur.ABI.profile_slug
+    store.dataset.graph(a).add(
+        (URIRef("urn:p:typed"), slug, Literal("typed", datatype=XSD.string))
+    )
+    store.dataset.graph(b).add((URIRef("urn:p:plain"), slug, Literal("plain")))
+    store.dataset.graph(other).add(
+        (URIRef("urn:p:elsewhere"), slug, Literal("elsewhere"))
+    )
+    graphs = [str(a), str(b), "http://bad> } DROP ALL {"]
+
+    assert cur.find_person_iri(store, graphs, "typed") == "urn:p:typed"
+    assert cur.find_person_iri(store, graphs, "plain") == "urn:p:plain"
+    # Only the graphs named are asked, and an IRI that is not plain is left out.
+    assert cur.find_person_iri(store, graphs, "elsewhere") is None
+    assert cur.find_person_iri(store, graphs, 'x" } } #') is None
+    assert all("DROP" not in query for query in store.queries)
+    assert cur.find_person_iri(store, [], "typed") is None
+
+
+class GatedRepository(cur.MemoryCurationRepository):
+    """Reads that a background refresh can be held in, after reading."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reads = 0
+        self.hold = threading.Event()
+        self.held = threading.Event()
+        self.holding = False
+
+    def read(self, graph_iri: str) -> Graph:
+        self.reads += 1
+        copy = super().read(graph_iri)
+        if (
+            self.holding
+            and threading.current_thread().name == "people-curation-refresh"
+        ):
+            self.held.set()
+            self.hold.wait(5)
+        return copy
+
+
+def _settle() -> None:
+    deadline = time.monotonic() + 5
+    while cur._refreshing and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
+def test_a_stale_curation_is_answered_at_once_and_read_again_in_the_background(
+    monkeypatch,
+):
+    repo = GatedRepository()
+    cur.set_repository(repo)
+    try:
+        tables = _tables(_import())
+        monkeypatch.setattr(cur, "CACHE_SECONDS", 0.0)
+        assert cur.load_curation(GRAPH).is_empty
+        # Another worker edits a label: this one's copy does not know yet.
+        repo.change(
+            GRAPH,
+            remove=Graph(),
+            add=cur.label_change(
+                Graph(), GRAPH, _ref(tables, "li_john_smith"), "Johnny", user_id="u2"
+            )[1],
+        )
+        repo.holding = True
+        assert cur.load_curation(GRAPH).is_empty  # answered without waiting
+        assert repo.held.wait(5)
+        repo.hold.set()
+        _settle()
+        assert cur.load_curation(GRAPH).labels == {"li_john_smith": "Johnny"}
+    finally:
+        cur.set_repository(None)
+
+
+def test_a_refresh_that_read_before_a_write_does_not_hide_the_write(monkeypatch):
+    repo = GatedRepository()
+    cur.set_repository(repo)
+    try:
+        tables = _tables(_import())
+        monkeypatch.setattr(cur, "CACHE_SECONDS", 0.0)
+        cur.load_curation(GRAPH)
+        repo.holding = True
+        cur.load_curation(GRAPH)  # starts a background read
+        assert repo.held.wait(5)  # it read the graph before the write below
+        _label(tables, "li_john_smith", "Johnny Lee")
+        repo.hold.set()
+        _settle()
+        repo.holding = False
+        assert cur.load_curation(GRAPH).labels == {"li_john_smith": "Johnny Lee"}
+    finally:
+        cur.set_repository(None)
