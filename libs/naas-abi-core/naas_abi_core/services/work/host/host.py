@@ -704,7 +704,7 @@ class WorkHost:
             session_id, task_id, card.project_id, owner, card.owner_id
         )
         if takes:
-            self._background(self._see_taken(session_id))
+            self._background(self._see_taken(session_id), settles=False)
         return takes
 
     async def _see_taken(self, session_id: str) -> None:
@@ -898,11 +898,15 @@ class WorkHost:
                 failed,
             )
 
-    def _background(self, work: Coroutine[object, object, None]) -> asyncio.Task[None]:
-        """Work of the host's own, in a task of its own on the loop: `stop` waits for it as for a call."""
+    def _background(
+        self, work: Coroutine[object, object, None], settles: bool = True
+    ) -> asyncio.Task[None]:
+        """Work of the host's own, in a task of its own on the loop: `stop` waits for it as for a call. `settles`:
+        `settled` waits for it too."""
         task = asyncio.get_running_loop().create_task(work)
         self._calls.add(task)  # type: ignore[arg-type]
-        self._side.add(task)
+        if settles:
+            self._side.add(task)
 
         def ended(done: asyncio.Task[None]) -> None:
             self._calls.discard(done)  # type: ignore[arg-type]
@@ -983,7 +987,12 @@ class WorkHost:
         ):
             return
         with as_service_account("engine"):
-            asyncio.run_coroutine_threadsafe(self._reported(session_id), loop)
+            loop.call_soon_threadsafe(self._report, session_id)
+
+    def _report(self, session_id: str) -> None:
+        """A report, read in the host's background on its loop: `settled` and `stop` wait for it."""
+        if self.serving:
+            self._background(self._reported(session_id))
 
     async def _reported(self, session_id: str) -> None:
         if not self.serving:
@@ -1056,15 +1065,21 @@ class WorkHost:
 
     async def settled(self) -> None:
         """Waits for the work the domains and the host started in the background (tests, `stop`): the check of the
-        owners, the sync of a workspace composed late."""
-        while self._side:
-            await asyncio.wait(list(self._side))
-        for work in list(self._workspaces.values()):
-            await work.settled()
-        if self._waits is not None:
-            await self._waits.settled()
-        for org in list(self._organisations.values()):
-            await org.settled()
+        owners, the sync of a workspace composed late, the read of a session it now follows or that the bus reported
+        (each report given before the call). Again until none is left:
+        a domain's work can start the host's (a run's start ends, and the host reads its session). Not the reads of a
+        session whose request wait it took (`_see_taken`): `stop` waits for them as for a call."""
+        while True:
+            while self._side:
+                await asyncio.wait(list(self._side))
+            for work in list(self._workspaces.values()):
+                await work.settled()
+            if self._waits is not None:
+                await self._waits.settled()
+            for org in list(self._organisations.values()):
+                await org.settled()
+            if not self._side:
+                return
 
     def run_settled(self) -> None:
         """`settled`, from another thread (tests)."""

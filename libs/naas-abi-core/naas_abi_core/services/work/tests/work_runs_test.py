@@ -124,15 +124,30 @@ class LocalBus:
     def __init__(self) -> None:
         self._subscribers: list[tuple[str, Callable[[bytes], None]]] = []
         self._lock = threading.Lock()
+        self._idle = threading.Condition(self._lock)
+        self._delivering = 0
         self.dropping = False  # a bus can lose messages
 
     def publish(self, topic: str, routing_key: str, payload: bytes) -> None:
-        if self.dropping:
-            return
         with self._lock:
+            if self.dropping:
+                return
             subscribers = [cb for t, cb in self._subscribers if t == topic]
-        for callback in subscribers:
-            callback(payload)
+            self._delivering += 1
+        try:
+            for callback in subscribers:
+                callback(payload)
+        finally:
+            with self._lock:
+                self._delivering -= 1
+                self._idle.notify_all()
+
+    def drop_from_now(self) -> None:
+        """It loses every message from now on, once the ones it delivers now are given: a report given before stays
+        given, and the host's `settled` waits for its read."""
+        with self._idle:
+            self.dropping = True
+            assert self._idle.wait_for(lambda: self._delivering == 0, 10.0)
 
     def subscribe(
         self, topic: str, routing_key: str, callback: Callable[[bytes], None]
@@ -361,7 +376,8 @@ def test_a_request_and_the_end_of_a_session_reach_the_run(world: World, project)
 
 def test_a_lost_report_is_read_again_by_the_sweep(world: World, project):
     task_id, build = _started_task(world, project)
-    world.bus.dropping = True
+    world.bus.drop_from_now()
+    world.work.host.run_settled()  # the reports given before are read, before the close
     with world.as_("mia"):
         world.agent.close(sid(build))
     world.work.host.run_settled()
@@ -836,7 +852,8 @@ def test_one_run_that_cannot_be_read_does_not_stop_the_follow_up(
 ):
     _, unreadable = _started_task(world, project)
     closed_task, closed = _started_task(world, project)
-    world.bus.dropping = True
+    world.bus.drop_from_now()
+    world.work.host.run_settled()  # the reports given before are read, before the close
     with world.as_("mia"):
         world.agent.close(sid(closed))
     world.work.host.run_settled()

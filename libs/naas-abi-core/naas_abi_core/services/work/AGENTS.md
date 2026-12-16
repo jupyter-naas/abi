@@ -379,7 +379,8 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   `question`, `permission_answer`, `question_answer`), to `WorkHost.session_reported`, from the bus's thread: a
   request that opens on a session that already waits, or an answer that leaves another request open, changes no
   state, but changes which of its open requests the work service took (`Runs.taken`), which the host reads again at
-  each report of a waiting session. The host
+  each report of a waiting session. The host reads each report in its own background on its loop (`_report`):
+  `settled` and `stop` wait for it, as for the read of a session it now follows. The host
   follows the sessions its workspaces started or resumed (`_Followed`; `Runs.resume` takes the run's `task_id` for
   that) and calls `RunService.report` (as the engine) for each: it reads the session's state then and acts on it
   (`session_changed`). A report of a session it does not follow yet is dropped, so the host reads each session once as it
