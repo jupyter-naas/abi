@@ -64,7 +64,8 @@ describe('Explore seeds', () => {
     expect(exploreSeed('focus=urn%3Aa')).toBe('individual:urn:a');
     expect(exploreSeed('seedClass=urn%3AC')).toBe('class:urn:C');
     expect(exploreSeed('')).toBe('graph');
-  });
+    // Its first import compiles the whole Explore mode: slow while other suites compile too.
+  }, 30_000);
 });
 
 describe('Composition › a bar opens its individuals', () => {
