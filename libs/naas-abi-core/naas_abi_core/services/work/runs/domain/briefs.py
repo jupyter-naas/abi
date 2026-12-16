@@ -1835,12 +1835,22 @@ A task an open thread follows is that thread's: its new waits go to the thread, 
 # What an `ended` wait takes, in every waits paragraph: no open request to answer, a session to resume or a reason to
 # escalate.
 ENDED_WAIT = "An agent whose session ended (an `ended` wait: its session closed or failed) has no open request to answer: read how its session ended with `coordinator_show(task)`, its end reason and the notes it left, then `coordinator_resume(task, agent)` (with the `agent` its wake names) when nothing there says it would end again; else escalate it with what you saw."
+# Who decides on a request that could show a secret, in every waits paragraph: the person, never a coordinator.
+SECRET_REQUESTS = (
+    " A request that could show the value of a secret is mine alone: a command that prints one (`cat`, `env`, "
+    "`printenv`, `echo $NAME`, a script that echoes its environment), or one that reads a file that a note, the "
+    "task or its description names as holding a secret, a key, a token or a password. Never allow it, however "
+    "harmless it looks, and never answer it with the file's text: escalate it, `coordinator_escalate(task, why)`, "
+    "saying which secret it would show. A coordinator it reaches hands it on the same way, up to me."
+)
+
 WAITS = (
     """
 
 A wait you're woken with is yours until it ends, you escalate it, or it has been open the wait timeout since it began (10 minutes unless I changed it): then it reaches me anyway, and you may still act on it. Read the waiting agent's session (`coordinator_session(task)`) before you answer it. """
     + ENDED_WAIT
     + """ To escalate, say what you saw and what you'd do: `coordinator_escalate(task, why)`, with that as `why`."""
+    + SECRET_REQUESTS
     + THREADED
 )
 LANDINGS = """
@@ -2180,6 +2190,7 @@ ORGANISATION_WAITS = (
 Escalations reach you up my chain: my project's coordinator escalates to my workspace's when that one is on, else to you; my workspace's coordinator escalates to you. Each wakes you with the waits and the reason ("<coordinator> escalated #N to you: …"), and `coordinator_status` lists first what is escalated to you. A wait escalated to you is yours until it ends, you escalate it, or it has been open the wait timeout since it began (10 minutes unless I changed it, counted across the whole chain): then it reaches me anyway, and you may still act on it. Read the waiting agent's session, and the chat of the coordinator that escalated it, before you answer it. """
     + ENDED_WAIT
     + """ You escalate to me alone: say what you saw and what you'd do, `coordinator_escalate(task, why)`, with that as `why`."""
+    + SECRET_REQUESTS
     + THREADED
 )
 ESCALATES = "coordinator_escalate"
@@ -2294,7 +2305,9 @@ THREAD_WAITS = (
 
 New waits on the tasks this thread follows come to you, not to {coordinator}: an agent of one at a request or whose session ended, the task held, its landing failed. Each wakes you with what the inbox would say and the operations that act on it. A wait is yours until it ends, you escalate it, or it has been open the wait timeout since it began (10 minutes unless I changed it): then it reaches me anyway, and you may still act on it. Waits that began before this thread followed the task stay where they were, and you may act on them too. Read the waiting agent's session before you answer it. """
     + ENDED_WAIT
-    + """ What you can't settle, hand to me: `coordinator_escalate(task, why)`, saying what you saw and what you'd do in `why`. You also wake when a task you follow moves, lands, fails to land or is held: carry its work on from there. You can't unfollow a task while you hold a wait on it."""
+    + """ What you can't settle, hand to me: `coordinator_escalate(task, why)`, saying what you saw and what you'd do in `why`."""
+    + SECRET_REQUESTS
+    + """ You also wake when a task you follow moves, lands, fails to land or is held: carry its work on from there. You can't unfollow a task while you hold a wait on it."""
 )
 THREAD_ENDING = """
 

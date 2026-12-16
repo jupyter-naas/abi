@@ -3579,3 +3579,20 @@ def test_resume_covers_an_agent_that_exited():
         "an agent of one at a request or whose session ended, the task held"
         in _thread_brief()
     )
+
+
+def test_every_coordinator_gives_a_request_that_could_show_a_secret_to_its_person():
+    """A builder's `cat` of a file a note says holds a key was allowed by a coordinator: the decision is the
+    person's alone, whichever coordinator holds the wait, and it is never answered with the file's text."""
+    for brief in (
+        coordinator_brief("acme", "web", []),
+        coordinator_brief("acme", None, ["web"]),
+        organisation_coordinator_brief(["acme"], ORGANISATION_PROJECTS[:1]),
+        _thread_brief("project"),
+        _thread_brief("organisation"),
+    ):
+        assert "A request that could show the value of a secret is mine alone" in brief
+        assert "`cat`, `env`, `printenv`, `echo $NAME`" in brief
+        assert "a note, the task or its description names as holding a secret" in brief
+        assert "Never allow it, however harmless it looks" in brief
+        assert "A coordinator it reaches hands it on the same way, up to me." in brief
