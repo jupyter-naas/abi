@@ -2,8 +2,9 @@
 
 A module adds routes to the engine's API through its ``api(app)`` hook. Each
 route and mount it adds there answers only a request that carries a credential
-the engine accepts: ``ABI_API_KEY``, or one a registered validator vouches for
-(the same check as ``/app-html/``). A module opts out explicitly:
+a registered validator vouches for (the same check as ``/app-html/``; Nexus's
+validator vouches for a link only on the ``/app-html/`` path it opens). The
+engine has no shared key. A module opts out explicitly:
 
 * ``api_checks_its_callers = True``: every route it mounts checks its caller
   itself (Nexus: its sessions, keys and public pages are its own decision);
@@ -25,7 +26,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from fastapi import FastAPI, status
-from naas_abi_core.apps.api.abi_api_key_auth import check_app_html_request
+from naas_abi_core.apps.api.app_html_auth import check_app_html_request
 from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -72,7 +73,8 @@ def routed_to(router: Router, scope: Scope) -> BaseRoute | None:
 
 class ModuleRouteGuardMiddleware:
     """401 (or a closed websocket) for a request routed to a guarded module
-    route without a credential the engine accepts. CORS preflight passes."""
+    route without a credential a registered validator accepts. CORS preflight
+    passes."""
 
     def __init__(
         self, app: ASGIApp, router: Router, routes: Iterable[BaseRoute]

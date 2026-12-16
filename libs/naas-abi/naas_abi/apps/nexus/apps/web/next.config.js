@@ -46,7 +46,8 @@ const nextConfig = {
         destination: '/auth/register',
       },
       // /app-html/* is handled by the route handler (or Caddy → ABI). Do not
-      // rewrite here and never forge ABI_API_KEY for anonymous browsers.
+      // rewrite here and never add a credential for anonymous browsers: only
+      // the caller's own (a session's app link, an ``abi_gk_`` link) opens it.
     ];
   },
   images: {

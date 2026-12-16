@@ -494,9 +494,11 @@ async def create_app_html_access_token(
     body: AppHtmlAccessTokenRequest,
     current_user: User = Depends(get_current_user_required),
 ) -> AppHtmlAccessTokenResponse:
-    """Issue a time-limited link accepted by ``/app-html/`` (alongside ABI_API_KEY):
-    a revocable IAM grant for this user, never a session. It is locked to one
-    app (``path_prefix``), which the user may open in the workspace."""
+    """Issue a time-limited link accepted by ``/app-html/``: a revocable IAM
+    grant for this user, never a session. It is locked to one app
+    (``path_prefix``), which the user may open in the workspace. A script gets
+    its link here with a personal key (``abi_pk_``) that has full access: there
+    is no shared deployment key."""
     app_id, path_prefix = _link_target(body)
     scope = app_scope(app_id)
     if scope is None:

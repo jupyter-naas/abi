@@ -42,7 +42,7 @@ from naas_abi.apps.nexus.apps.api.app.services.ollama import (
     get_ollama_status,
 )
 from naas_abi.apps.nexus.apps.api.app.services.websocket import init_websocket
-from naas_abi_core.apps.api.abi_api_key_auth import routed_path
+from naas_abi_core.apps.api.app_html_auth import routed_path
 from starlette.middleware.base import BaseHTTPMiddleware
 
 
@@ -1368,7 +1368,7 @@ def _register_routes(app: FastAPI) -> None:
         get_current_user_required,
         require_superadmin,
     )
-    from naas_abi_core.apps.api.abi_api_key_auth import require_abi_api_token
+    from naas_abi_core.apps.api.app_html_auth import require_app_html_token
 
     # Status reveals the internal Ollama URL and models: signed-in users only.
     # Pulling models and starting the server act on the host: superadmins only.
@@ -1404,20 +1404,21 @@ def _register_routes(app: FastAPI) -> None:
         serve_remote_app,
     )
 
-    # Every method: a user's request is redirected with a 307, which keeps it,
-    # and an ABI_API_KEY caller's is answered directly.
+    # Every method: a user's request is redirected with a 307, which keeps it.
+    # A request with no user is refused: a script presents an ``abi_gk_`` link
+    # from POST /api/apps/access-token.
     app.add_api_route(
         "/app-html/remote/{module_id}/{app}/{path:path}",
         open_remote_app,
         methods=REMOTE_APP_METHODS,
-        dependencies=[Depends(require_abi_api_token)],
+        dependencies=[Depends(require_app_html_token)],
         include_in_schema=False,
     )
     app.add_api_route(
         "/app-html/remote/{module_id}/{app}",
         open_remote_app,
         methods=REMOTE_APP_METHODS,
-        dependencies=[Depends(require_abi_api_token)],
+        dependencies=[Depends(require_app_html_token)],
         include_in_schema=False,
     )
     app.add_api_route(
@@ -1450,7 +1451,7 @@ def _register_routes(app: FastAPI) -> None:
         "/app-html/{path:path}",
         serve_app_html,
         methods=["GET"],
-        dependencies=[Depends(require_abi_api_token)],
+        dependencies=[Depends(require_app_html_token)],
     )
     from naas_abi.apps.nexus.apps.api.app.services.apps.projects.adapters.primary.app_projects__primary_adapter__FastAPI import (
         redirect_app_preview_root,

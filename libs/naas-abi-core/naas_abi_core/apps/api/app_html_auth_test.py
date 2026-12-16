@@ -1,4 +1,4 @@
-"""Tests for ABI API key auth helpers and /app-html middleware."""
+"""Tests for the /app-html credential helpers and middleware: links only."""
 
 from __future__ import annotations
 
@@ -7,11 +7,10 @@ from collections.abc import Iterator
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from naas_abi_core.apps.api.abi_api_key_auth import (
-    AppHtmlAbiKeyMiddleware,
+from naas_abi_core.apps.api.app_html_auth import (
+    AppHtmlAuthMiddleware,
     clear_app_html_token_validators,
-    extract_abi_api_token,
-    is_abi_api_token_valid,
+    extract_app_html_token,
     is_app_html_request_authorized,
     register_app_html_token_validator,
     routed_path,
@@ -26,22 +25,20 @@ def _reset_validators() -> Iterator[None]:
     clear_app_html_token_validators()
 
 
+# The shared deployment key of earlier releases, spelled in two parts: nothing
+# reads the variable now, and the tests prove its old value opens nothing.
+RETIRED_KEY_VARIABLE = "ABI_API" + "_KEY"
+
+
 @pytest.fixture()
-def api_key(monkeypatch: pytest.MonkeyPatch) -> str:
-    key = "test-abi-api-key"
-    monkeypatch.setenv("ABI_API_KEY", key)
+def old_key(monkeypatch: pytest.MonkeyPatch) -> str:
+    """The variable of the old shared key, still set in the environment."""
+    key = "an-old-deployment-key"
+    monkeypatch.setenv(RETIRED_KEY_VARIABLE, key)
     return key
 
 
-def test_is_abi_api_token_valid(api_key: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert is_abi_api_token_valid(api_key) is True
-    assert is_abi_api_token_valid("wrong") is False
-    assert is_abi_api_token_valid(None) is False
-    monkeypatch.delenv("ABI_API_KEY", raising=False)
-    assert is_abi_api_token_valid(api_key) is False
-
-
-def test_extract_abi_api_token_from_header_and_query() -> None:
+def test_extract_app_html_token_from_header_and_query() -> None:
     header_scope = {
         "type": "http",
         "method": "GET",
@@ -63,15 +60,14 @@ def test_extract_abi_api_token_from_header_and_query() -> None:
         "headers": [(b"cookie", b"abi_app_html_token=cookie-token")],
         "query_string": b"",
     }
-    assert extract_abi_api_token(Request(header_scope)) == "header-token"
-    assert extract_abi_api_token(Request(query_scope)) == "query-token"
-    assert extract_abi_api_token(Request(cookie_scope)) == "cookie-token"
+    assert extract_app_html_token(Request(header_scope)) == "header-token"
+    assert extract_app_html_token(Request(query_scope)) == "query-token"
+    assert extract_app_html_token(Request(cookie_scope)) == "cookie-token"
 
 
 def test_app_html_middleware_stamps_cookie_for_scoped_jwt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("ABI_API_KEY", raising=False)
 
     def _accept_jwt(token: str, request: Request) -> bool:
         return token == "jwt-ok" and request.url.path.startswith("/app-html/")
@@ -79,7 +75,7 @@ def test_app_html_middleware_stamps_cookie_for_scoped_jwt(
     register_app_html_token_validator(_accept_jwt)
 
     app = FastAPI()
-    app.add_middleware(AppHtmlAbiKeyMiddleware)
+    app.add_middleware(AppHtmlAuthMiddleware)
 
     @app.get("/app-html/{path:path}")
     def _html(path: str) -> dict[str, str]:
@@ -95,23 +91,11 @@ def test_app_html_middleware_stamps_cookie_for_scoped_jwt(
     assert second.status_code == 200
 
 
-def test_app_html_middleware_does_not_stamp_cookie_for_api_key(api_key: str) -> None:
+def test_app_html_middleware_refuses_the_old_shared_key(old_key: str) -> None:
+    """The old key value gets 401, in the header and in ``?token=``, and no
+    cookie: the engine has no shared key."""
     app = FastAPI()
-    app.add_middleware(AppHtmlAbiKeyMiddleware)
-
-    @app.get("/app-html/{path:path}")
-    def _html(path: str) -> dict[str, str]:
-        return {"path": path}
-
-    client = TestClient(app)
-    response = client.get(f"/app-html/axi/devops/host/?token={api_key}")
-    assert response.status_code == 200
-    assert "abi_app_html_token" not in response.headers.get("set-cookie", "")
-
-
-def test_app_html_middleware_requires_abi_api_key(api_key: str) -> None:
-    app = FastAPI()
-    app.add_middleware(AppHtmlAbiKeyMiddleware)
+    app.add_middleware(AppHtmlAuthMiddleware)
 
     @app.get("/app-html/{path:path}")
     def _html(path: str) -> dict[str, str]:
@@ -125,24 +109,37 @@ def test_app_html_middleware_requires_abi_api_key(api_key: str) -> None:
 
     assert client.get("/health").status_code == 200
     assert client.get("/app-html/axi/devops/host/").status_code == 401
-    assert (
-        client.get(
-            "/app-html/axi/devops/host/",
-            headers={"Authorization": f"Bearer {api_key}"},
-        ).status_code
-        == 200
+    by_header = client.get(
+        "/app-html/axi/devops/host/", headers={"Authorization": f"Bearer {old_key}"}
     )
-    assert (
-        client.get(f"/app-html/axi/devops/host/?token={api_key}").status_code == 200
-    )
+    assert by_header.status_code == 401
+    by_query = client.get(f"/app-html/axi/devops/host/?token={old_key}")
+    assert by_query.status_code == 401
+    assert "abi_app_html_token" not in by_query.headers.get("set-cookie", "")
     # Preflight must not require a token (CORS).
     assert client.options("/app-html/axi/devops/host/").status_code in {200, 405}
+
+
+def test_a_link_still_opens_app_html_while_the_old_key_is_set(old_key: str) -> None:
+    def _accept_link(token: str, request: Request) -> bool:
+        return token == "abi_gk_link"
+
+    register_app_html_token_validator(_accept_link)
+    client = TestClient(_app_html_app())
+
+    assert client.get("/app-html/a/?token=abi_gk_link").status_code == 200
+    assert client.get(f"/app-html/a/?token={old_key}").status_code == 401
+
+
+def test_nothing_passes_without_a_registered_validator() -> None:
+    client = TestClient(_app_html_app())
+    for token in ("abi", "abi_gk_link", "x"):
+        assert client.get(f"/app-html/a/?token={token}").status_code == 401
 
 
 def test_app_html_middleware_accepts_registered_jwt_validator(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("ABI_API_KEY", raising=False)
 
     def _accept_jwt(token: str, request: Request) -> bool:
         return token == "jwt-ok" and request.url.path.startswith("/app-html/")
@@ -177,7 +174,6 @@ def test_a_link_is_checked_once_per_request_and_off_the_event_loop(
     import asyncio
     import threading
 
-    monkeypatch.delenv("ABI_API_KEY", raising=False)
     calls: list[tuple[str, bool]] = []
 
     def _validator(token: str, request: Request) -> bool:
@@ -191,7 +187,7 @@ def test_a_link_is_checked_once_per_request_and_off_the_event_loop(
 
     register_app_html_token_validator(_validator)
     app = FastAPI()
-    app.add_middleware(AppHtmlAbiKeyMiddleware)
+    app.add_middleware(AppHtmlAuthMiddleware)
 
     @app.get("/app-html/{path:path}")
     def _html(path: str) -> dict[str, str]:
@@ -209,7 +205,7 @@ def test_a_link_is_checked_once_per_request_and_off_the_event_loop(
 
 def _app_html_app() -> FastAPI:
     app = FastAPI()
-    app.add_middleware(AppHtmlAbiKeyMiddleware)
+    app.add_middleware(AppHtmlAuthMiddleware)
 
     @app.get("/app-html/{path:path}")
     def _html(path: str) -> dict[str, str]:
@@ -218,11 +214,13 @@ def _app_html_app() -> FastAPI:
     return app
 
 
-def test_app_html_access_keeps_the_routed_path_whatever_the_host(api_key: str) -> None:
+def test_app_html_access_keeps_the_routed_path_whatever_the_host(old_key: str) -> None:
     """The check covers the path the router serves, whatever ``Host`` says."""
     client = TestClient(_app_html_app(), base_url="http://abi.local")
     for host in ("abi.local/elsewhere?q=", "abi.local/health#", "abi.local"):
-        response = client.get("/app-html/x/apps/x_proxy/index.html", headers={"host": host})
+        response = client.get(
+            "/app-html/x/apps/x_proxy/index.html", headers={"host": host}
+        )
         assert response.status_code in {400, 401}, host
         assert "path" not in response.text
 
@@ -235,7 +233,7 @@ def _url_showing(url: object) -> property:
 
 
 def test_app_html_access_keeps_the_routed_path_when_the_url_differs(
-    api_key: str, monkeypatch: pytest.MonkeyPatch
+    old_key: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A ``request.url`` that names another path changes nothing: the middleware
     and the validators decide on the path the router serves."""
@@ -255,75 +253,3 @@ def test_app_html_access_keeps_the_routed_path_when_the_url_differs(
         assert client.get("/app-html/b/secret.html?token=link-for-a").status_code == 401
         assert client.get("/app-html/a/page.html?token=link-for-a").status_code == 200
     assert set(seen) == {"/app-html/b/secret.html", "/app-html/a/page.html"}
-
-
-@pytest.fixture()
-def retired_key(monkeypatch: pytest.MonkeyPatch) -> str:
-    """A key made retired for the test: only its hash is listed."""
-    import hashlib
-
-    from naas_abi_core.apps.api import abi_api_key_auth
-
-    value = "a-key-that-was-published-once"
-    digest = hashlib.sha256(value.encode()).hexdigest()
-    monkeypatch.setattr(
-        abi_api_key_auth,
-        "RETIRED_ABI_API_KEY_SHA256",
-        abi_api_key_auth.RETIRED_ABI_API_KEY_SHA256 | {digest},
-    )
-    return value
-
-
-def test_retired_api_keys_are_kept_as_hashes_only() -> None:
-    from naas_abi_core.apps.api.abi_api_key_auth import RETIRED_ABI_API_KEY_SHA256
-
-    assert RETIRED_ABI_API_KEY_SHA256
-    for digest in RETIRED_ABI_API_KEY_SHA256:
-        assert len(digest) == 64 and set(digest) <= set("0123456789abcdef")
-
-
-def test_api_key_keeps_retired_values_refused(
-    retired_key: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from naas_abi_core.apps.api.abi_api_key_auth import (
-        RetiredAbiApiKeyError,
-        is_retired_abi_api_key,
-        refuse_retired_abi_api_key,
-    )
-
-    assert is_retired_abi_api_key(retired_key)
-    assert is_retired_abi_api_key(f" {retired_key}\n")
-    assert not is_retired_abi_api_key("a-fresh-random-key")
-    assert not is_retired_abi_api_key(None)
-
-    monkeypatch.setenv("ABI_API_KEY", retired_key)
-    with pytest.raises(RetiredAbiApiKeyError) as raised:
-        refuse_retired_abi_api_key()
-    assert retired_key not in str(raised.value)
-    # Even if something serves anyway, the value opens nothing.
-    assert is_abi_api_token_valid(retired_key) is False
-    client = TestClient(_app_html_app())
-    assert client.get(f"/app-html/a/?token={retired_key}").status_code == 401
-
-    monkeypatch.setenv("ABI_API_KEY", "a-fresh-random-key")
-    refuse_retired_abi_api_key()
-    assert is_abi_api_token_valid("a-fresh-random-key") is True
-
-
-def test_api_keeps_from_starting_with_a_retired_key(
-    retired_key: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The API stops before the engine loads when its key is retired."""
-    from naas_abi_core.apps.api import api as api_module
-    from naas_abi_core.apps.api.abi_api_key_auth import RetiredAbiApiKeyError
-
-    loaded: list[bool] = []
-    monkeypatch.setattr(api_module, "_load_runtime_routes", lambda: loaded.append(True))
-    monkeypatch.setenv("ABI_API_KEY", retired_key)
-    with pytest.raises(RetiredAbiApiKeyError):
-        api_module.get_app()
-    assert loaded == []
-
-    monkeypatch.setenv("ABI_API_KEY", "a-fresh-random-key")
-    assert api_module.get_app() is api_module.app
-    assert loaded == [True]

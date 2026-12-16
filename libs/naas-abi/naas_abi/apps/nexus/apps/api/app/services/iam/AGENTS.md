@@ -174,7 +174,7 @@ module per router family:
 | `files.py`, `datasets.py`, `office.py` | `file` (drive + path; Organization Files' `ListOrgFiles`, `GetOrgFile`, and admin-level `PutOrgFile`, `DeleteOrgFile` on `<org>/nexus:file/organization/<path>`), `my_file`, `user_storage`, `root_storage`, `platform_file` (Platform Files: `ListPlatformFiles`, `GetPlatformFile`, `PutPlatformFile`, `DeletePlatformFile`) and `system_file` (System Files: `ListObjectStoreFiles`, `GetObjectStoreFile`, `PutObjectStoreFile`, `DeleteObjectStoreFile`), both platform-level and `policy_only`; `dataset`; `project` (slides, documents, sheets) |
 | `vectors.py` | `vector_collection` (platform-level, as `dataset`: `ListVectorCollections`, `GetVectorCollection`, `ListCollectionVectors`, `SearchVectorCollection` in `PLATFORM_ACCESS`; `DeleteVectorCollection`, no role's) and `vector_collection_write` (placed, admin: `CreateVectorCollection`, `DeleteCollectionVectors`) |
 | `knowledge.py`, `search.py` | `view`, `graph_cache`, `ontology`, `icon`, `layout`, `layer`, `feed_layer`, `basemap`, `maps_catalog`, `maps_access`; `search`, `topic`, `search_scope` |
-| `code.py`, `settings.py`, `platform.py`, `realtime.py` | `code`, `code_settings`; `secret`, `provider_model`, `abi_server`; `analytics` (deprecated, see below), `analytics_conversation` (`policy_only`), `system`; `presence`, `speech`. Analytics are read in a scope: `ReadOrganizationAnalytics` on the organization, `ReadWorkspaceAnalytics` on the workspace (both `admin`), a conversation's messages `ReadAnalyticsConversation` in its workspace, which no role holds (`docs/adr/20261119_analytics_scoped_rollups.md`) |
+| `code.py`, `settings.py`, `platform.py`, `realtime.py` | `code`, `code_settings`; `secret`, `provider_model`, `abi_server` (deprecated, see below); `analytics` (deprecated, see below), `analytics_conversation` (`policy_only`), `system`; `presence`, `speech`. Analytics are read in a scope: `ReadOrganizationAnalytics` on the organization, `ReadWorkspaceAnalytics` on the workspace (both `admin`), a conversation's messages `ReadAnalyticsConversation` in its workspace, which no role holds (`docs/adr/20261119_analytics_scoped_rollups.md`) |
 | `users.py` | `user` (platform: the platform's accounts, Platform Settings › Users, `services/accounts`): `ListUsers`, `InviteUser`, `UpdateUser`, `SuspendUser`, `ResumeUser`, `DeleteUser`; no role reaches it, the platform admin holds it |
 | `drives.py` | `drive` (platform: the storage backends, Platform Settings › Drives, `services/drives`): `ListDrives`; no role reaches it, the platform admin holds it |
 | `branding.py` | `platform_branding` (platform singleton: the platform's own colors, Platform Settings › General, `services/tenant`): `UpdatePlatformColors` (change or reset them); no role reaches it, the platform admin holds it. The read is the public `GET /api/tenant`; an organization's and a workspace's branding stay `UpdateOrganization` / `UpdateWorkspace` |
@@ -255,6 +255,12 @@ a catalog, run the route matrix.
   nothing, and they stay for the same reason (their description says "Deprecated"). The tracker's
   `POST /api/analytics/events` is any signed-in user's; a like or dislike in the chat is `UpdateConversation` on
   the owner's conversation (`PATCH /api/chat/conversations/{id}/messages/{id}/feedback`).
+- **The ABI server actions stay declared** (catalog 26). `ListAbiServers`, `GetAbiServer`, `CreateAbiServer`,
+  `UpdateAbiServer` and `DeleteAbiServer` (on `abi_server`) decided the routes `/api/abi/workspaces/{id}/abi-servers`.
+  Those routes are removed with the HTTP path of the provider `abi` (#1458, part of #1354): an agent of the provider
+  `abi` always runs in process (`inprocess://abi`), Settings › Servers cannot create a server of the type `abi`, and
+  chat ignores a saved one. No route asks for the actions, so they authorize nothing, and they stay for the same
+  reason (their description says "Deprecated").
 
 ## Access policies and default groups
 

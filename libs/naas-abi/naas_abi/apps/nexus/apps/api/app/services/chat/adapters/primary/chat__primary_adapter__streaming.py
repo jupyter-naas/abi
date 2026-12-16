@@ -694,7 +694,6 @@ async def stream_chat_response(
         routed_llm = turn_llm_model(
             turn_models,
             provider_type=provider.type,
-            endpoint=provider.endpoint,
             provider_model=provider.model,
             llm_model=routed_llm,
             agent_models=lambda: inprocess_agent_model_ids(provider.model),

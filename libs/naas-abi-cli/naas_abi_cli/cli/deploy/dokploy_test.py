@@ -64,6 +64,11 @@ nats:
 _DROPPED = ("caddy", "yasgui", "redis-commander", "service-portal", "graph-explorer")
 
 
+# The retired shared deployment key, spelled in two parts so that
+# `git grep -i` for its name finds only the decision text (libs/naas-abi-cli/AGENTS.md).
+RETIRED_KEY = "ABI_API" + "_KEY"
+
+
 def _project(
     tmp_path: Path, *, nats: bool, name: str = "Demo Project", config: str = _CONFIG
 ) -> Path:
@@ -396,8 +401,27 @@ def test_regenerate_replaces_the_secrets_and_keeps_everything_else(
         assert after[key] == first[key], key
     assert after["NEXUS_WEB_TAG"] == "v2"
     assert after["MY_KEY"] == "kept"
-    for key in ("POSTGRES_PASSWORD", "ABI_API_KEY", "NATS_ENGINE_PASSWORD"):
+    for key in ("POSTGRES_PASSWORD", "NATS_ENGINE_PASSWORD"):
         assert after[key] != first[key], key
+    # No shared deployment key: each caller brings its own credential (#1354).
+    assert RETIRED_KEY not in first and RETIRED_KEY not in after
+
+
+@pytest.mark.parametrize("regenerate", [False, True])
+def test_an_existing_line_of_the_retired_key_is_kept(
+    tmp_path: Path, regenerate: bool
+) -> None:
+    """The CLI does not delete the line a person wrote, and adds none."""
+    project = _project(tmp_path, nats=True)
+    _deploy(project)
+    text = (project / ENV_FILE).read_text(encoding="utf-8")
+    (project / ENV_FILE).write_text(text + f"{RETIRED_KEY}=keep-me\n", encoding="utf-8")
+
+    _deploy(project, domain=None, regenerate=regenerate)
+
+    text = (project / ENV_FILE).read_text(encoding="utf-8")
+    assert text.count(f"{RETIRED_KEY}=") == 1
+    assert _env(project)[RETIRED_KEY] == "keep-me"
 
 
 def test_a_new_domain_moves_the_hosts_and_keeps_the_secrets(tmp_path: Path) -> None:
@@ -967,7 +991,7 @@ def _assert_mcp_server_is_opt_in_and_keyless(service: dict) -> None:
     """Started only with the ``mcp`` profile; each caller brings their own key."""
     assert service["profiles"] == ["mcp"]
     names = [str(item).split("=", 1)[0] for item in service["environment"]]
-    assert "ABI_API_KEY" not in names
+    assert RETIRED_KEY not in names
     assert "MCP_HOST" in names
 
 

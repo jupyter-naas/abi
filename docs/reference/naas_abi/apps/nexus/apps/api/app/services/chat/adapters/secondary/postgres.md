@@ -37,22 +37,20 @@
 - `update_message_content(message_id: str, content: str) -> bool`
   - Update message content; returns `False` if not found.
 
-#### Agent / inference server / secrets
+#### Agent / secrets
 - `get_agent_by_id(agent_id: str) -> ChatAgentRecord | None`
   - Fetch an agent config by id.
 - `list_agent_names_by_ids(agent_ids: set[str]) -> dict[str, str]`
   - Map agent id → agent name for the provided ids (returns `{}` if input is empty).
-- `get_enabled_workspace_abi_server(workspace_id: str) -> ChatInferenceServerRecord | None`
-  - Fetch the enabled inference server of type `"abi"` for a workspace.
 - `get_workspace_secret(workspace_id: str, key: str) -> ChatSecretRecord | None`
   - Fetch a workspace secret by key (returns only `encrypted_value`).
 
 ## Configuration/Dependencies
 - Requires an SQLAlchemy `AsyncSession` (directly or via `db_getter`).
 - Uses ORM models:
-  - `ConversationModel`, `MessageModel`, `AgentConfigModel`, `InferenceServerModel`, `SecretModel`
+  - `ConversationModel`, `MessageModel`, `AgentConfigModel`, `SecretModel`
 - Uses port/DTO types:
-  - `ChatPersistencePort`, `ChatConversationRecord`, `ChatMessageRecord`, `ChatAgentRecord`, `ChatInferenceServerRecord`, `ChatSecretRecord`
+  - `ChatPersistencePort`, `ChatConversationRecord`, `ChatMessageRecord`, `ChatAgentRecord`, `ChatSecretRecord`
 
 ## Usage
 ```python

@@ -126,10 +126,10 @@ abi dev code --email bob@example.com  # an address; --email "" for anyone's
 
 `dev_mail.py` reads the newest `.eml` whose body says "sign-in code is: NNNNNN"; with no
 match it fails and says to ask the login page for a code first. Per-project secrets
-(`ABI_API_KEY`, the client secret Nexus uses at the provider, the broker's passwords and
-auth-callout seed) are generated into `.env` once and never defaulted
+(the client secret Nexus uses at the provider, the broker's passwords and auth-callout
+seed, the data services' credentials) are generated into `.env` once and never defaulted
 (`admin_credentials.py`); `abi deploy local --regenerate` drops the keys of the old
-password login.
+password login. The CLI makes no shared deployment key (see the decision below).
 
 ### Pending invitations become invited users (`abi user migrate-invitations`)
 
@@ -333,3 +333,39 @@ Consequences:
 
 - Scripts that run `abi new project` pass `--admin-email` (`scripts/cli_smoke.sh`).
 - Tests: `new/project_test.py`, `deploy/local_test.py`, `deploy/stack_access_test.py`.
+
+## Decision: no shared deployment key (`ABI_API_KEY`)
+
+The CLI generated `ABI_API_KEY`, one key for all callers of a deployment, into `.env`
+(`abi dev up`, `abi deploy local`, `abi deploy dokploy`). Each caller now uses its own
+credential, and IAM decides each call (#1354):
+
+- a script or an agent caller: a personal key `abi_pk_` (Nexus, Account, API keys), to
+  Nexus `/api/v1/chat/completions`, `/api/workflows` or
+  `/api/workspaces/{workspace_id}/workflows`;
+- an app: an app or preview link `abi_gk_` and its cookie (`POST /api/apps/access-token`);
+- an engine process: an engine token.
+
+Decision:
+
+- `abi dev up`, `abi deploy local` and `abi deploy dokploy` generate no `ABI_API_KEY`, and
+  pass none to a process. `ensure_api_key` and `API_KEY` are gone from
+  `admin_credentials.py`; `_SHIPPED_DEFAULTS` stays for the data services and RabbitMQ.
+- A `.env` that has an `ABI_API_KEY` line keeps it as it is: the CLI does not delete a
+  line a person wrote. `abi deploy local --regenerate` keeps it under "Preserved custom
+  values"; `abi deploy dokploy --regenerate` keeps it like any key it does not generate.
+- The repository's templates, configs (`config*.yaml` `deploy.env`), `docker-compose.yml`,
+  Caddyfiles, `Makefile` and workflows do not name the key. `scripts/publish_remote_agents.py`
+  (the old Naas-space flow, which put the key in a `?token=` URL) is deleted, with its
+  `make publish-remote-agents` targets.
+
+Consequences:
+
+- An existing line is ignored. Remove it by hand once no old caller sends it.
+- A project config that still reads `{{ secret.ABI_API_KEY }}` renders only while `.env`
+  holds the line: remove the reference from the config.
+- Tests spell the name in two parts, so `git grep -i abi_api_key` finds only this text and
+  the CHANGELOGs in the CLI. `repository_stack_test.py` fails if the repository's root
+  files, `.github/`, `scripts/`, `docker/` or the CLI name it again.
+- Tests: `admin_credentials_test.py`, `dev_test.py`, `deploy/local_test.py`,
+  `deploy/dokploy_test.py`, `repository_stack_test.py`.

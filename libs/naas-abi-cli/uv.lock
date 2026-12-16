@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11, <4"
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
@@ -2204,7 +2204,7 @@ wheels = [
 
 [[package]]
 name = "naas-abi"
-version = "7.30.0"
+version = "7.31.2"
 source = { editable = "../naas-abi" }
 dependencies = [
     { name = "aiosqlite" },
@@ -2323,7 +2323,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-core"
-version = "6.14.1"
+version = "6.15.1"
 source = { editable = "../naas-abi-core" }
 dependencies = [
     { name = "click" },
@@ -2500,7 +2500,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-proto"
-version = "0.12.0"
+version = "0.13.1"
 source = { editable = "../naas-abi-proto" }
 dependencies = [
     { name = "protobuf" },
@@ -2517,7 +2517,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-sdk"
-version = "0.14.0"
+version = "0.15.1"
 source = { editable = "../naas-abi-sdk" }
 dependencies = [
     { name = "naas-abi-proto" },

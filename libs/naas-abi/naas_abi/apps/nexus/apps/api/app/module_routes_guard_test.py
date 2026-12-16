@@ -16,8 +16,7 @@ from naas_abi_core.apps.api.module_routes import mount_module_apis
 GUARD_REFUSAL = {"detail": "Invalid authentication credentials"}
 
 
-def test_the_nexus_api_keeps_its_own_caller_checks(monkeypatch) -> None:
-    monkeypatch.setenv("ABI_API_KEY", "deployment-key")
+def test_the_nexus_api_keeps_its_own_caller_checks() -> None:
     config = SimpleNamespace(configuration=SimpleNamespace(nexus_config=NexusConfig()))
     with patch.object(ABIModule, "get_instance", return_value=config):
         from naas_abi.apps.nexus.apps.api.app import main

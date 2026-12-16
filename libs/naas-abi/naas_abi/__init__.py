@@ -474,7 +474,8 @@ class NexusConfig(BaseModel):
         loads: those keys are ignored, with a note saying why; ``secret_key`` and
         two renamed settings keep their value. ``pages_sso_secret``, the secret
         every portal shared, is ignored too: each portal app has its own in
-        ``pages_sso_secrets``."""
+        ``pages_sso_secrets``. So is ``abi_api_key``, the shared deployment key:
+        each caller has its own credential."""
         if not isinstance(data, dict):
             return data
         data = dict(data)
@@ -491,6 +492,13 @@ class NexusConfig(BaseModel):
                 "any more: move the secret under the portal's app id in pages_sso_secrets "
                 '({"<module_path>:<app_dir>": "{{ secret.X }}"}, or the PAGES_SSO_SECRETS '
                 "JSON), and give each portal its own secret."
+            )
+        if "abi_api_key" in data and str(data.pop("abi_api_key") or "").strip():
+            # The shared deployment key (#1354). Empty (old templates): dropped silently.
+            logger.warning(
+                "nexus_config: abi_api_key is ignored. Nexus has no shared deployment "
+                "key any more: each caller uses its own credential (a personal API key "
+                "abi_pk_, an app link abi_gk_). Remove it from the configuration."
             )
         dropped = sorted(k for k in NEXUS_REMOVED_LOGIN_SETTINGS if k in data)
         for key in dropped:
@@ -553,7 +561,6 @@ class NexusConfig(BaseModel):
     content_security_policy: str | None = None
 
     abi_api_url: str = "http://localhost:9879"
-    abi_api_key: str | None = None
     # Origins (``host:port`` or a URL) of model servers on the deployment's own
     # network: a workspace's ABI server, a model gateway. Chat providers reach
     # public addresses only, plus these origins and, for Ollama calls, the
