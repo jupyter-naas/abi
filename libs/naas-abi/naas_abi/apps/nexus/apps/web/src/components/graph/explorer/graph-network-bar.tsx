@@ -21,9 +21,7 @@ export type NetworkBarSlots = {
 };
 
 export function NetworkBar({ mode, onMode, afterModes, count, search, tools }: NetworkBarSlots & { mode: ExplorationMode; onMode: (mode: ExplorationMode) => void }) {
-  const description = EXPLORATION_MODES.find((item) => item.id === mode)?.description;
   return (
-    <>
     <div className="graph-network-bar flex flex-nowrap items-center gap-2 border-b border-border/50 px-0">
       <div className="flex min-w-0 flex-1 items-center">
         <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto" role="tablist" aria-label="Network modes">
@@ -36,6 +34,7 @@ export function NetworkBar({ mode, onMode, afterModes, count, search, tools }: N
                 type="button"
                 role="tab"
                 aria-selected={active}
+                title={item.description}
                 onClick={() => onMode(item.id)}
                 className={cn(
                   'flex h-8 items-center gap-1.5 whitespace-nowrap px-2 text-sm transition-colors',
@@ -62,12 +61,6 @@ export function NetworkBar({ mode, onMode, afterModes, count, search, tools }: N
         {tools}
       </div>
     </div>
-    {description ? (
-      <p className="graph-network-mode-help" aria-live="polite">
-        {description}
-      </p>
-    ) : null}
-    </>
   );
 }
 

@@ -10,7 +10,7 @@ import type { ExplorerClass } from './graph-explorer';
  */
 
 export type ExplorationMode = 'explore' | 'clusters' | 'paths' | 'timeline';
-/** Each mode with what it is for, shown under the bar when it is the one selected; `planned`: when a mode still to come is due. */
+/** Each mode with what it is for (its tab's hover); `planned`: when a mode still to come is due. */
 export const EXPLORATION_MODES: Array<{ id: ExplorationMode; label: string; description: string; planned?: string }> = [
   {
     id: 'explore',

@@ -159,12 +159,19 @@ export function GraphExploreMode({
 
   const selected = state.selected ? state.nodes[state.selected] ?? null : null;
   // What the exploration is about, kept in view: the individuals of the seed, then the one selected.
+  // "Clear all" lets go of the seed's individuals until another seed comes; the canvas stays.
+  const [clearedSeed, setClearedSeed] = useState<string | null>(null);
   const picked = useMemo(() => {
     const [kind, ...rest] = seed.split(':');
-    const seeded = kind === 'individual' ? [rest.join(':')] : kind === 'individuals' ? rest.join(':').split(' ') : [];
+    const seeded = clearedSeed === seed ? [] : kind === 'individual' ? [rest.join(':')] : kind === 'individuals' ? rest.join(':').split(' ') : [];
     const ids = seeded.filter((id) => state.nodes[id]);
     return state.selected && !ids.includes(state.selected) ? [...ids, state.selected] : ids;
-  }, [seed, state.nodes, state.selected]);
+  }, [seed, clearedSeed, state.nodes, state.selected]);
+  const clearPicked = () => {
+    setClearedSeed(seed);
+    setState((current) => ({ ...current, selected: null }));
+    setRight(false);
+  };
 
   /** The first neighbours of an individual: all of them when few, else its groups first. */
   const expand = useCallback(
@@ -367,6 +374,11 @@ export function GraphExploreMode({
             ) : (
               <p className="graph-browser-muted">Click an individual on the canvas to select it.</p>
             )}
+            {picked.length ? (
+              <button type="button" className="graph-link-row graph-clear-picked" onClick={clearPicked}>
+                Clear all instances
+              </button>
+            ) : null}
           </section>
           <section className="graph-workspace-section">
             <h4>Scope</h4>

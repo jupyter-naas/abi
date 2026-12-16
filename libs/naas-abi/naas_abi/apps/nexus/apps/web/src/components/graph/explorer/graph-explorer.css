@@ -521,7 +521,6 @@
 .graph-composition-detail-search { position:relative; display:flex; align-items:center; margin-bottom:8px; }
 .graph-composition-detail-search > svg { position:absolute; left:10px; color:var(--muted-foreground-hex); pointer-events:none; }
 .graph-composition-detail-search input { padding-left:30px; }
-.graph-network-mode-help { margin:6px 0 8px; font-size:12px; line-height:1.45; color:var(--muted-foreground-hex); }
 .graph-workspace-layouts { display:flex; flex-wrap:wrap; gap:4px; margin:0; }
 .graph-composition-detail-item { display:flex; align-items:center; gap:4px; }
 .graph-composition-detail-item .ontology-bfo-bucket-detail-row { flex:1; min-width:0; }
@@ -531,3 +530,4 @@
 .graph-picked-row { display:flex; align-items:center; gap:6px; width:100%; text-align:left; }
 .graph-picked-row[aria-current="true"] { font-weight:600; color:var(--workspace-accent, var(--color-primary)); }
 .graph-workspace-layout-section { margin-top:auto; padding-top:10px; border-top:1px solid var(--border-hex); }
+.graph-clear-picked { margin-top:2px; color:var(--muted-foreground-hex); text-decoration:underline; text-underline-offset:2px; }
