@@ -63,6 +63,7 @@ REGISTERED_SECTION_IDS = (
 PERSON_FIELDS = (
     "slug",
     "full_name",
+    "profile_name",
     "headline",
     "about",
     "quote",
@@ -594,10 +595,30 @@ def _validate_data(data: dict[str, Any], app_root: Path) -> dict[str, Any]:
                 f"default name ({namespace}__<graph>): choose another"
             )
 
+    # Where each workspace's curation (edited labels, merges) is kept:
+    # scripts/curation. {workspace_id} and {namespace} are filled in.
+    curation_graph = data.get("curation_graph")
+    if curation_graph in (None, ""):
+        curation_graph = None
+    else:
+        curation_graph = _text(curation_graph, "data.curation_graph")
+        if "{workspace_id}" not in curation_graph:
+            raise ConfigError(
+                "data.curation_graph must contain {workspace_id}: each workspace "
+                "curates its own directory"
+            )
+        try:
+            curation_graph.format(workspace_id="w", namespace="n")
+        except (KeyError, IndexError, ValueError) as exc:
+            raise ConfigError(
+                "data.curation_graph may only use {workspace_id} and {namespace}"
+            ) from exc
+
     return {
         "backend": backend,
         "namespace": namespace,
         "registry_namespace": registry_namespace,
+        "curation_graph": curation_graph,
         "tables": tables,
         "graph": graph_out,
         "portrait_prefix": portrait_prefix,

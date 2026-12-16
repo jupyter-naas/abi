@@ -196,12 +196,14 @@ intentMapping:findPeopleDirectoryQuery a intentMapping:TemplatableSparqlQuery ;
         PREFIX rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
         PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
         PREFIX abi:  <http://ontology.naas.ai/abi/>
+        PREFIX linkedin: <http://ontology.naas.ai/abi/linkedin/>
 
         SELECT DISTINCT ?person ?personLabel ?slug ?headline ?about ?quote ?yearsOfExperience
                         ?portraitUrl ?portraitPath
                         ?organizationLabel
                         ?officeLabel ?cityName ?countryName ?countryCode
                         ?profileUrl ?emailAddress ?telephoneNumber ?linkedinUrl
+                        ?profileName
         WHERE {
           GRAPH <http://ontology.naas.ai/graph/people> {
             ?person rdf:type abi:Person ;
@@ -223,6 +225,8 @@ intentMapping:findPeopleDirectoryQuery a intentMapping:TemplatableSparqlQuery ;
             OPTIONAL { ?person abi:email_address ?emailAddress . }
             OPTIONAL { ?person abi:telephone_number ?telephoneNumber . }
             OPTIONAL { ?person abi:linkedin_url ?linkedinUrl . }
+            # The name a LinkedIn export gave, kept apart from the label.
+            OPTIONAL { ?person linkedin:profile_name ?profileName . }
             OPTIONAL { ?person abi:worksFor ?org . ?org rdfs:label ?organizationLabel . }
             # abi:hasWorkLocation reaches every site the person has worked
             # at. The one that says where they are based is the one whose place
@@ -254,12 +258,14 @@ intentMapping:findProfileHeaderQuery a intentMapping:TemplatableSparqlQuery ;
         PREFIX rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
         PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
         PREFIX abi:  <http://ontology.naas.ai/abi/>
+        PREFIX linkedin: <http://ontology.naas.ai/abi/linkedin/>
 
         SELECT DISTINCT ?person ?personLabel ?slug ?headline ?about ?quote ?yearsOfExperience
                         ?portraitUrl ?portraitPath
                         ?organizationLabel
                         ?officeLabel ?cityName ?countryName ?countryCode
                         ?profileUrl ?emailAddress ?telephoneNumber ?linkedinUrl
+                        ?profileName
         WHERE {
           GRAPH <http://ontology.naas.ai/graph/people> {
             ?person rdf:type abi:Person ;
@@ -282,6 +288,8 @@ intentMapping:findProfileHeaderQuery a intentMapping:TemplatableSparqlQuery ;
             OPTIONAL { ?person abi:email_address ?emailAddress . }
             OPTIONAL { ?person abi:telephone_number ?telephoneNumber . }
             OPTIONAL { ?person abi:linkedin_url ?linkedinUrl . }
+            # The name a LinkedIn export gave, kept apart from the label.
+            OPTIONAL { ?person linkedin:profile_name ?profileName . }
             OPTIONAL { ?person abi:worksFor ?org . ?org rdfs:label ?organizationLabel . }
             # abi:hasWorkLocation reaches every site the person has worked
             # at. The one that says where they are based is the one whose place

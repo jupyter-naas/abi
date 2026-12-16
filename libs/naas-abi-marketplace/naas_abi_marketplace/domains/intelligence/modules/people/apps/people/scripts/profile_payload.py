@@ -307,6 +307,11 @@ def profile(
     return {
         "slug": person.get("slug"),
         "full_name": person.get("full_name"),
+        # The name the person's LinkedIn export gave, when it is not the label.
+        "profile_name": person.get("profile_name"),
+        "label_edited": bool(person.get("label_edited")),
+        # Slugs of the duplicates merged into this person (scripts/curation).
+        "merged_from": list(person.get("merged_from") or []),
         "headline": person.get("headline"),
         "quote": person.get("quote"),
         "photo_url": person.get("photo_url"),

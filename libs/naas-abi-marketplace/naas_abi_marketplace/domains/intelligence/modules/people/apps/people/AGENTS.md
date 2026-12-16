@@ -174,6 +174,15 @@ Which sections are **process-shaped** (ActOfWorking / ActOfStudying / ActOfCerti
 - **No branding in code.** The logo and the favicon come from `web/assets/` by way
   of `config.yaml`; with neither set, the app draws `brand.mark`. A hardcoded
   logo makes the app one client's, which is the opposite of the point.
+- **A curator's decision is never written into an imported graph.** An import
+  replaces its graph whole; an edited label or a merge written there would be
+  gone at the next one. They go to the workspace's curation graph through
+  `scripts/curation.py` (the only writer), and are applied over the tables on
+  read. The source's name (`rdfs:label`, `linkedin:profile_name`), the IRI and the
+  LinkedIn URL are never changed by a curation. Routes that take a slug resolve
+  it with `ctx.canonical(slug)` first, so a merged person's link opens the
+  person kept. Pinned in `scripts/curation_test.py` and
+  `api/curation_routes_test.py`.
 - **SQL takes no client strings.** Values reaching `ds.sql_literal` are folded
   search words, a slug that matched `SLUG_PATTERN`, or a facet value read back
   out of the people table.

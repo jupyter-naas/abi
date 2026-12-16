@@ -52,6 +52,11 @@ class MemoryPeopleStore:
         export.gate_rows(tables, config)
         return cls(tables, config)
 
+    @property
+    def tables(self) -> dict[str, list[dict[str, Any]]]:
+        """The rows behind this store, by logical table. Not to be modified."""
+        return self._tables
+
     def _people_rows(self) -> list[dict[str, Any]]:
         return list(self._tables.get("people", []))
 

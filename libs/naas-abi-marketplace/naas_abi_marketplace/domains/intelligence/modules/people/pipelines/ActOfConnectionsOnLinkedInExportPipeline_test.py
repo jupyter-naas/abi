@@ -41,6 +41,9 @@ LINKEDIN_TTL = (
     / "processes"
     / "ActOfConnectionProcess.ttl"
 )
+LINKEDIN_MODULE_TTL = (
+    Path(__file__).parents[1] / "ontologies" / "modules" / "LinkedInOntology.ttl"
+)
 WORKING_TTL = (
     Path(__file__).parents[1] / "ontologies" / "processes" / "ActOfWorkingProcess.ttl"
 )
@@ -271,8 +274,11 @@ def test_the_act_of_connection_uses_the_act_of_working_vocabulary():
 
 def test_the_pipeline_output_only_uses_declared_linkedin_terms():
     ontology = Graph().parse(LINKEDIN_TTL)
-    declared = set(ontology.subjects(RDF.type, OWL.Class)) | set(
-        ontology.subjects(RDF.type, OWL.ObjectProperty)
+    ontology.parse(LINKEDIN_MODULE_TTL)
+    declared = (
+        set(ontology.subjects(RDF.type, OWL.Class))
+        | set(ontology.subjects(RDF.type, OWL.ObjectProperty))
+        | set(ontology.subjects(RDF.type, OWL.DatatypeProperty))
     )
     graph, _ = _build()
     used = {
@@ -331,3 +337,92 @@ def test_the_owner_listed_among_their_own_connections_is_not_connected_to_themse
     graph, stats = _build(owner_linkedin_url="https://www.linkedin.com/in/john-smith")
     assert URIRef(f"{ABI}Person/linkedin-john-smith") not in _people(graph)
     assert stats.skipped_reasons.get("owner") == 1
+
+
+# --- linkedin:profile_name (#1402) and merged people (#1403) ---------------
+
+JANE = "https://www.linkedin.com/in/jane-doe"
+JANE_2 = "https://www.linkedin.com/in/jane-doe-2"
+
+
+def test_every_connection_keeps_the_name_the_export_gives_as_profile_name():
+    graph, _ = _build()
+    jane = URIRef(linkedin_person_uri(JANE))
+    john = URIRef(linkedin_person_uri("https://www.linkedin.com/in/john-smith"))
+    assert list(graph.objects(jane, LINKEDIN.profile_name)) == [
+        Literal("Jane Doe", datatype=XSD.string)
+    ]
+    assert list(graph.objects(john, LINKEDIN.profile_name)) == [
+        Literal("John Smith", datatype=XSD.string)
+    ]
+    # The label a new person is displayed under starts as that name.
+    assert graph.value(jane, RDFS.label) == Literal("Jane Doe")
+
+
+def test_the_owner_gets_no_profile_name_from_their_own_export():
+    graph, _ = _build()
+    owner = URIRef(f"{ABI}Person/alice")
+    assert graph.value(owner, LINKEDIN.profile_name) is None
+
+
+def test_a_merged_connection_is_imported_as_the_person_it_was_merged_into():
+    canonical = KnownPerson(uri=linkedin_person_uri(JANE), slug="li_jane_doe")
+    graph, stats = _build(
+        merged_people={linkedin_person_uri(JANE_2): canonical},
+    )
+    merged = URIRef(linkedin_person_uri(JANE_2))
+    assert (merged, None, None) not in graph
+    jane = URIRef(canonical.uri)
+    # Both rows' acts of connection point at the one canonical person, and the
+    # names both rows gave are kept as source names.
+    acts = set(graph.subjects(LINKEDIN.hasConnectedPerson, jane))
+    assert len(acts) == 2
+    assert set(graph.objects(jane, LINKEDIN.profile_name)) == {
+        Literal("Jane Doe", datatype=XSD.string)
+    }
+    assert stats.created == 2 and stats.matched == 1
+
+
+def test_a_known_person_merged_into_another_follows_the_merge_chain():
+    old = "http://ontology.naas.ai/abi/Person/jane-old"
+    middle = KnownPerson(uri="http://ontology.naas.ai/abi/Person/jane-mid", slug="mid")
+    final = KnownPerson(uri="http://ontology.naas.ai/abi/Person/jane", slug="jane")
+    graph, stats = _build(
+        known_people={JANE: KnownPerson(uri=old, slug="old")},
+        merged_people={old: middle, middle.uri: final},
+    )
+    people = _people(graph)
+    assert URIRef(final.uri) in people
+    assert URIRef(old) not in people and URIRef(middle.uri) not in people
+    assert (
+        URIRef(final.uri),
+        URIRef(f"{ABI}profile_slug"),
+        Literal("jane", datatype=XSD.string),
+    ) in graph
+    assert stats.matched == 1
+
+
+def test_a_merge_cycle_does_not_loop():
+    a = KnownPerson(uri=linkedin_person_uri(JANE), slug="a")
+    b = KnownPerson(uri="http://ontology.naas.ai/abi/Person/b", slug="b")
+    graph, _ = _build(merged_people={a.uri: b, b.uri: a})
+    assert _people(graph)
+
+
+def test_an_owner_merged_into_another_person_imports_as_that_person():
+    kept = KnownPerson(
+        uri="http://ontology.naas.ai/abi/Person/alice-kept", slug="alice"
+    )
+    graph, _ = _build(
+        merged_people={"http://ontology.naas.ai/abi/Person/alice": kept},
+    )
+    owner = URIRef(kept.uri)
+    assert set(graph.subjects(LINKEDIN.hasConnectionOwner, owner))
+    assert (URIRef("http://ontology.naas.ai/abi/Person/alice"), None, None) not in graph
+
+
+def test_a_connection_merged_into_the_owner_is_not_connected_to_the_owner():
+    owner = KnownPerson(uri="http://ontology.naas.ai/abi/Person/alice", slug="alice")
+    graph, stats = _build(merged_people={linkedin_person_uri(JANE): owner})
+    assert stats.skipped_reasons.get("owner") == 1
+    assert not set(graph.subjects(LINKEDIN.hasConnectedPerson, URIRef(owner.uri)))

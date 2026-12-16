@@ -13,11 +13,11 @@ config shipped beside this package.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
 from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.api.service import (
     dataset_service,
@@ -31,10 +31,20 @@ from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.script
     profile_payload,
 )
 from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts import (
+    curation as cur,
+)
+from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts import (
+    datasets as ds,
+)
+from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts import (
     search_payload as search_module,
 )
 from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts.datasets import (
     DatasetsMissingError,
+)
+from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts.export_people_from_graph import (
+    PrivacyError,
+    check_privacy,
 )
 from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts.graph_view import (
     graph_view,
@@ -51,7 +61,9 @@ from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.script
 )
 from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts.people_resolver import (
     WORKSPACE_BACKENDS,
+    curate_store,
     is_supplementary_graph,
+    may_curate,
     resolve_sparql_snapshot,
     resolve_workspace_dataset,
     resolve_workspace_graph,
@@ -61,7 +73,39 @@ from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.script
     SparqlExecutionError,
     execute_profile_query,
 )
-from rdflib import Graph
+from pydantic import BaseModel, Field
+from rdflib import Graph, URIRef
+from rdflib import Literal as RdfLiteral
+from rdflib.namespace import XSD
+
+ABI_PROFILE_SLUG = URIRef("http://ontology.naas.ai/abi/profile_slug")
+
+
+class LabelEdit(BaseModel):
+    """The label a person is to be shown under; empty takes it back to their
+    source's name."""
+
+    label: str = Field("", max_length=cur.LABEL_MAX)
+
+
+class MergeRequest(BaseModel):
+    """Merge *other* into the person of the URL, with the values chosen."""
+
+    other: str = Field(..., min_length=1, max_length=64)
+    # None keeps the label and the source name the person kept already has.
+    label: str | None = Field(None, max_length=cur.LABEL_MAX)
+    profile_name: str | None = Field(None, max_length=cur.LABEL_MAX)
+
+
+def person_iri_in_graph(graph: Graph | None, slug: str) -> str | None:
+    """The IRI of the person whose profile slug is *slug*, in *graph*."""
+    if graph is None:
+        return None
+    for literal in (RdfLiteral(slug, datatype=XSD.string), RdfLiteral(slug)):
+        for subject in graph.subjects(ABI_PROFILE_SLUG, literal):
+            if isinstance(subject, URIRef):
+                return str(subject)
+    return None
 
 
 def _bearer(request: Request) -> str:
@@ -107,6 +151,26 @@ class PeopleRequestContext:
     # was built from, read only by the pages that query triples: a profile's
     # graph and queries, and the network of a search.
     graph_iris: tuple[str, ...] = ()
+    # The workspace's curation (scripts/curation), already applied to store.
+    curation: cur.Curation = cur.EMPTY
+    curation_graph: str | None = None
+    workspace_id: str | None = None
+    user_id: str | None = None
+    settings: dict[str, Any] = field(default_factory=dict)
+
+    def canonical(self, slug: str) -> str:
+        """The slug a profile link resolves to: the person kept, after a merge."""
+        return self.curation.canonical_slug(slug)
+
+    async def may_curate(self) -> bool:
+        if self.curation_graph is None:
+            return False
+        try:
+            return await may_curate(
+                self.settings, workspace_id=self.workspace_id, user_id=self.user_id
+            )
+        except PermissionError:
+            return False
 
     async def graph(self) -> Graph | None:
         if self.live_graph is not None:
@@ -143,6 +207,9 @@ def build_router(config_path: Path | None = None) -> APIRouter:
                 store, graph_iris = await resolve_workspace_dataset(
                     settings, workspace_id=workspace_id, user_id=user_id
                 )
+                store, curation, curation_graph = await curate_store(
+                    store, settings, workspace_id
+                )
                 # The graph pages merge these graphs on demand. A user's
                 # LinkedIn graph holds their whole network and adds nothing a
                 # profile's graph shows, so it is not merged in.
@@ -154,6 +221,11 @@ def build_router(config_path: Path | None = None) -> APIRouter:
                         for iri in graph_iris
                         if not is_supplementary_graph(settings, iri)
                     ),
+                    curation=curation,
+                    curation_graph=curation_graph,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    settings=settings,
                 )
             snapshot = await resolve_sparql_snapshot(
                 settings, workspace_id=workspace_id, user_id=user_id
@@ -166,6 +238,19 @@ def build_router(config_path: Path | None = None) -> APIRouter:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         if snapshot is None:
             return PeopleRequestContext(store=dataset_service(), live_graph=None)
+        if backend in WORKSPACE_BACKENDS and workspace_id and user_id:
+            store, curation, curation_graph = await curate_store(
+                snapshot.store, settings, workspace_id
+            )
+            return PeopleRequestContext(
+                store=store,
+                live_graph=snapshot.graph,
+                curation=curation,
+                curation_graph=curation_graph,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                settings=settings,
+            )
         return PeopleRequestContext(store=snapshot.store, live_graph=snapshot.graph)
 
     @router.get("/config")
@@ -240,16 +325,20 @@ def build_router(config_path: Path | None = None) -> APIRouter:
         ctx: PeopleRequestContext = Depends(_people_context),
     ) -> dict:
         settings = config()
+        # A link to a person merged into another opens the person kept; the
+        # page reads ``slug`` to put the right address in the location bar.
+        slug = ctx.canonical(slug)
         try:
             payload = profile_payload.profile(ctx.store, settings, slug=slug)
             payload["related"] = profile_payload.related(ctx.store, settings, slug=slug)
-            return payload
         except profile_payload.ProfileNotFoundError as exc:
             raise HTTPException(
                 status_code=404, detail=f"No profile for {slug}"
             ) from exc
         except DatasetsMissingError as exc:
             raise HTTPException(status_code=404, detail=exc.as_detail()) from exc
+        payload["permissions"] = {"curate": await ctx.may_curate()}
+        return payload
 
     @router.get("/people/{slug}/connections")
     async def get_person_connections(
@@ -257,6 +346,7 @@ def build_router(config_path: Path | None = None) -> APIRouter:
         ctx: PeopleRequestContext = Depends(_people_context),
     ) -> dict:
         """Who the person is connected to: the Connections tab, from datasets."""
+        slug = ctx.canonical(slug)
         try:
             return await asyncio.to_thread(
                 connections_payload.connections, ctx.store, config(), slug=slug
@@ -293,6 +383,7 @@ def build_router(config_path: Path | None = None) -> APIRouter:
         ctx: PeopleRequestContext = Depends(_people_context),
     ) -> dict:
         """The person and their connections only, as a graph page payload."""
+        slug = ctx.canonical(slug)
         try:
             return await asyncio.to_thread(
                 connections_payload.connections_network,
@@ -314,6 +405,7 @@ def build_router(config_path: Path | None = None) -> APIRouter:
     ) -> dict:
         """The person graph page's data, run live on this instance's graph."""
         settings = config()
+        slug = ctx.canonical(slug)
         try:
             live_graph = await ctx.graph()
             if live_graph is not None:
@@ -343,6 +435,7 @@ def build_router(config_path: Path | None = None) -> APIRouter:
         ctx: PeopleRequestContext = Depends(_people_context),
     ) -> dict:
         settings = config()
+        slug = ctx.canonical(slug)
         try:
             profile_payload.profile(ctx.store, settings, slug=slug)
         except profile_payload.ProfileNotFoundError as exc:
@@ -369,6 +462,149 @@ def build_router(config_path: Path | None = None) -> APIRouter:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except SparqlExecutionError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    # --- Curation: display labels and merges (scripts/curation) ----------
+
+    async def _curator(ctx: PeopleRequestContext) -> str:
+        """The curation graph *ctx*'s viewer may write, or 403."""
+        if ctx.curation_graph is None or ctx.user_id is None:
+            raise HTTPException(
+                status_code=403,
+                detail="People can be edited in a workspace directory only",
+            )
+        if not await ctx.may_curate():
+            raise HTTPException(
+                status_code=403,
+                detail="Editing people needs write access to this workspace's people graphs",
+            )
+        return ctx.curation_graph
+
+    async def _person(ctx: PeopleRequestContext, slug: str) -> cur.PersonRef:
+        """The person listed under *slug*, with the IRI a curation names them by."""
+        if not profile_payload.SLUG_PATTERN.match(slug or ""):
+            raise HTTPException(status_code=404, detail=f"No profile for {slug}")
+        data = config()["data"]
+        rows = await asyncio.to_thread(
+            ds.fetch_people,
+            ctx.store,
+            namespace=data["namespace"],
+            table=data["tables"]["people"],
+            where=f"slug = {ds.sql_literal(slug)}",
+            limit=1,
+        )
+        if not rows:
+            raise HTTPException(status_code=404, detail=f"No profile for {slug}")
+        iri = rows[0].get("iri") or ctx.curation.iris.get(slug)
+        if not iri:
+            # A dataset written before people carried their IRI: ask the graph.
+            iri = person_iri_in_graph(await ctx.graph(), slug)
+        if not iri:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"{slug} has no IRI in this directory's dataset: sync the "
+                    "people graphs, then try again"
+                ),
+            )
+        return cur.PersonRef(iri=str(iri), slug=slug)
+
+    def _publishable(value: str | None, where: str) -> str | None:
+        if value is None:
+            return None
+        text = " ".join(value.split())
+        try:
+            check_privacy(text, where=where, config=config())
+        except PrivacyError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{where} reads like contact details and cannot be shown",
+            ) from exc
+        return text
+
+    @router.put("/people/{slug}/label")
+    async def put_person_label(
+        slug: str,
+        body: LabelEdit = Body(...),
+        ctx: PeopleRequestContext = Depends(_people_context),
+    ) -> dict:
+        """Show the person under *label*, or under their source's name again.
+
+        The name their source gave, their IRI and their LinkedIn URL are not
+        changed; a later import does not change the label back.
+        """
+        graph_iri = await _curator(ctx)
+        person = await _person(ctx, ctx.canonical(slug))
+        label = _publishable(body.label, "The label") or None
+        current = await asyncio.to_thread(cur.repository().read, graph_iri)
+        change = cur.label_change(
+            current, graph_iri, person, label, user_id=str(ctx.user_id)
+        )
+        await asyncio.to_thread(cur.record, graph_iri, change)
+        return {"slug": person.slug, "label": label, "label_edited": label is not None}
+
+    @router.get("/people/{slug}/merge-preview")
+    async def get_merge_preview(
+        slug: str,
+        other: str = Query(..., min_length=1, max_length=64),
+        ctx: PeopleRequestContext = Depends(_people_context),
+    ) -> dict:
+        """Two people side by side before *other* is merged into *slug*."""
+        await _curator(ctx)
+        keep, merge = ctx.canonical(slug), ctx.canonical(other)
+        for value in (keep, merge):
+            if not profile_payload.SLUG_PATTERN.match(value):
+                raise HTTPException(status_code=404, detail=f"No profile for {value}")
+        if keep == merge:
+            raise HTTPException(
+                status_code=409, detail=f"{other} is already {keep}: nothing to merge"
+            )
+        try:
+            return await asyncio.to_thread(
+                cur.merge_preview,
+                ctx.store,
+                config(),
+                ctx.curation,
+                keep=keep,
+                merge=merge,
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @router.post("/people/{slug}/merge")
+    async def post_merge(
+        slug: str,
+        body: MergeRequest = Body(...),
+        ctx: PeopleRequestContext = Depends(_people_context),
+    ) -> dict:
+        """Merge *other* into the person of the URL, who is the one kept.
+
+        Repeating a merge that was made already changes nothing and says so.
+        """
+        graph_iri = await _curator(ctx)
+        current = await asyncio.to_thread(cur.repository().read, graph_iri)
+        # Read again rather than trusted from the request's (cached) curation:
+        # two curators merging at once must not make a cycle.
+        fresh = cur.curation_from_graph(current)
+        keep_slug = fresh.canonical_slug(ctx.canonical(slug))
+        merge_slug = fresh.canonical_slug(ctx.canonical(body.other))
+        if keep_slug == merge_slug:
+            return {"slug": keep_slug, "merged": body.other, "already_merged": True}
+        keep = await _person(ctx, keep_slug)
+        merge = await _person(ctx, merge_slug)
+        try:
+            change = cur.merge_change(
+                current,
+                graph_iri,
+                keep=keep,
+                merge=merge,
+                label=_publishable(body.label, "The label"),
+                profile_name=_publishable(body.profile_name, "The profile name"),
+                user_id=str(ctx.user_id),
+            )
+        except cur.CurationError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        await asyncio.to_thread(cur.record, graph_iri, change)
+        return {"slug": keep.slug, "merged": merge.slug, "already_merged": False}
 
     return router
 

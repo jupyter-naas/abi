@@ -509,6 +509,13 @@ linkedin:isPositionOf a owl:ObjectProperty ;
 #    Data properties
 #################################################################
 
+linkedin:profile_name a owl:DatatypeProperty ;
+    rdfs:domain abi:Person ;
+    rdfs:range xsd:string ;
+    rdfs:label "LinkedIn profile name"@en ;
+    skos:definition "The name of a person as a LinkedIn export states it (first and last name of a connection). Kept as the source gave it: the label a directory shows the person under may be edited, this name is not."@en ;
+    skos:example "'Jane Doe' from the First Name and Last Name columns of Connections.csv."@en .
+
 linkedin:id a owl:DatatypeProperty ;
     rdfs:domain linkedin:Page ;
     rdfs:range xsd:string ;
