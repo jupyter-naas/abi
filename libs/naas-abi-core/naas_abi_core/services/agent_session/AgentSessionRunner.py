@@ -2003,6 +2003,7 @@ class AcpRunner:
         if credential is None or not credential.is_login:
             # Before the call: a launch that fails after a grant is revoked too.
             live.credentials_given = True
+            self._keys_given(live, profile, None)
             return await asyncio.to_thread(
                 self.credentials.launch, live.session, profile
             )
@@ -2011,7 +2012,9 @@ class AcpRunner:
         session = live.session
         grant = await asyncio.to_thread(chooser.launch, credential, session, profile)
         live.credentials_given = True
+        replaced = grant.replaces
         try:
+            self._keys_given(live, profile, replaced)
             env = await asyncio.to_thread(
                 self.credentials.launch_login, session, profile, grant
             )
@@ -2019,6 +2022,17 @@ class AcpRunner:
             del grant  # the token: no reference stays in this frame
         await asyncio.to_thread(chooser.used, credential, session)
         return env
+
+    def _keys_given(self, live: _Live, profile: Profile, replaced: str | None) -> None:
+        """Records on the session the key names this launch gives its agent (each
+        of the profile's filled slots, but the one a person's login replaces,
+        ``replaced``), added to those of its earlier launches: the secret scan of
+        its work reads them, and scans no key its sandbox never got."""
+        given = tuple(key for env, _provider, key in profile.secrets if env != replaced)
+        before = live.session.keys_given or ()
+        keys = tuple(dict.fromkeys((*before, *given)))
+        if live.session.keys_given is None or keys != before:
+            self._save(live, keys_given=keys)
 
     async def _choose_credential(self, live: _Live, profile: Profile) -> None:
         """The credential of this start of the agent (``SessionCredentials``),

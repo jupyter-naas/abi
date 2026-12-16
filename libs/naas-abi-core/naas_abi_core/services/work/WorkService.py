@@ -758,11 +758,39 @@ class WorkService(CoordinatorOperations, ServiceBase):
             if secrets is None:
                 return None
             keys = RunSecretKeys(
-                runs, names.profile_of, self._profile_secrets(sessions, workspace)
+                runs,
+                names.profile_of,
+                self._profile_secrets(sessions, workspace),
+                given=self._keys_given(sessions),
             )
             return SecretServiceScan(secrets, keys)
 
         return LandingBinding(services.source_control, scan=scan, acting=CallActing())
+
+    def _keys_given(
+        self, sessions: Any | None
+    ) -> Callable[[str], tuple[str, ...] | None] | None:
+        """The key names a run's session got, as its launches recorded them (`Session.keys_given`), read as the work
+        service's account (it reads every session under a `work:project`); None when not recorded or not read: the
+        scan then takes the keys the run recorded at its start. None without `agent_session`."""
+        if sessions is None:
+            return None
+
+        def read(session_id: str) -> tuple[str, ...] | None:
+            from naas_abi_core.services.iam.roles import WORK_ACCOUNT
+
+            try:
+                with as_service_account(WORK_ACCOUNT):
+                    session = sessions.get(session_id)
+            except Exception:  # noqa: BLE001 - not read: the keys the run recorded stand
+                log.warning(
+                    "work: the keys of agent session %s were not read", session_id
+                )
+                return None
+            given = getattr(session, "keys_given", None)
+            return None if given is None else tuple(given)
+
+        return read
 
     def _profile_secrets(
         self, sessions: Any | None, workspace: str

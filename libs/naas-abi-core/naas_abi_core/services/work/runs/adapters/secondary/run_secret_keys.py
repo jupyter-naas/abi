@@ -2,9 +2,12 @@
 `keys`).
 
 A run's agent session gets the secrets of its `agent_session` profile: the key named in each of the profile's secret
-slots. The session's start records those names on the run (`Run.secret_keys`, read by `AgentSessionRuns`): names only,
-never a value. So the scan of a branch uses the keys its own runs recorded, and a profile deleted later, or a profile of
-another member, stops nothing.
+slots, but the one a person's own login replaces. Each launch of its agent records the names it gave on the session
+(`Session.keys_given`, read by `given`): the scan takes those, so a run on its person's login is never scanned for the
+organisation's key its sandbox never got. Where the session records none (stored before, read in another process, or
+not read), the names its start recorded on the run (`Run.secret_keys`: each slot of its profile) stand. Names only,
+never a value. So the scan of a branch uses the keys its own runs recorded, and a profile deleted later, or a profile
+of another member, stops nothing.
 
 **The runs a branch holds the work of.** The runs of each task whose runs worked on the branch (`Run.branch`), with
 the runs of its subtasks: a run cut from a branch of that set (`Run.base`) brings its own branch into it, as a subtask
@@ -67,13 +70,16 @@ class RunSecretKeys:
         runs: RunRepository,
         profile_of: Callable[[str], str],
         secrets_of: Callable[[str], Mapping[str, str] | None],
+        given: Callable[[str], Sequence[str] | None] | None = None,
     ) -> None:
         """`profile_of`: the profile a run's provider names. `secrets_of(profile)`: the profile's secret slots (slot to
         key), read as the caller from a worker thread; None when the profile is not read. Read only for a run that
-        recorded no keys."""
+        recorded no keys. `given(session_id)`: the key names its session's launches got, from a worker thread; None
+        when not recorded."""
         self._runs = runs
         self._profile_of = profile_of
         self._secrets_of = secrets_of
+        self._given = given
 
     async def __call__(
         self, project_id: int, branch: str | None = None
@@ -84,7 +90,14 @@ class RunSecretKeys:
         keys: list[str] = []
         unknown: set[str] = set()
         for run in runs:
-            if run.secret_keys is not None:
+            got = (
+                await asyncio.to_thread(self._given, run.session_id)
+                if self._given is not None and run.session_id
+                else None
+            )
+            if got is not None:
+                keys.extend(got)
+            elif run.secret_keys is not None:
                 keys.extend(run.secret_keys)
             else:
                 unknown.add(self._profile_of(run.preset.provider))

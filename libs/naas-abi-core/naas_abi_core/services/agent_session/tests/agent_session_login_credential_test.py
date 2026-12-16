@@ -301,6 +301,27 @@ def test_a_session_on_its_owners_login_holds_the_login_and_no_key(rig):
     assert used[0].actor_id == rig.world.alice.id
 
 
+def test_a_session_records_the_keys_its_launches_gave_never_one_a_login_replaced(rig):
+    """The secret scan of a run's work reads the key names its sandbox got: on its
+    owner's login, not the organisation's key the login replaces; once a launch
+    on the key gave it (a resume on ``organisation``), it is recorded for good."""
+    login = rig.world.add(rig.world.alice)
+    session = rig.started(credential=login.id)
+    assert rig.service.store.get_session(session.id).keys_given == ()
+
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice):
+        rig.service.resume(session.id, credential=ORGANISATION)
+    rig.wait(session.id, SessionState.IDLE)
+    assert rig.service.store.get_session(session.id).keys_given == (ORG_KEY,)
+
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice):
+        rig.service.resume(session.id, credential=login.id)
+    rig.wait(session.id, SessionState.IDLE)
+    assert rig.service.store.get_session(session.id).keys_given == (ORG_KEY,)
+
+
 def test_with_no_choice_the_first_entry_of_the_order_with_room_runs_it(rig):
     first = rig.world.add(rig.world.alice, "First")
     second = rig.world.add(rig.world.alice, "Second")

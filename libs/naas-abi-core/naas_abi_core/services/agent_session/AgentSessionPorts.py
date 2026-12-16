@@ -307,6 +307,11 @@ class Session:
     # agent's session on it, also where IAM cannot name an id (an IAM in
     # another process, an account since deleted). None: not named at the start.
     started_by_name: str | None = None
+    # The key names of the secrets its agent's launches got, each launch's
+    # added (names, never a value): on a person's own login, the key of the
+    # slot the login replaces is not among them. None: not recorded (a session
+    # stored before, or launched on an enrolled machine, which gets its node's).
+    keys_given: tuple[str, ...] | None = None
 
     def but(self, **changes: Any) -> Session:
         return replace(self, **changes)
