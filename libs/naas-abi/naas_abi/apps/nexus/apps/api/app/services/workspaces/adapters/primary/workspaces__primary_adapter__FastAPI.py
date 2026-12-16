@@ -21,6 +21,10 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     get_current_user_required,
 )
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.secrets import deprecated_encrypt
+from naas_abi.apps.nexus.apps.api.app.core.accent_contrast import (
+    AccentTooLightError,
+    check_new_accent,
+)
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
@@ -532,6 +536,10 @@ async def create_workspace(
                 status_code=400,
                 detail="The workspace admin must be a person of the organization",
             )
+    try:
+        check_new_accent(workspace.accent_color)
+    except AccentTooLightError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     catalog_seed = (
         workspace.catalog_seed.model_dump(exclude_none=True)
         if workspace.catalog_seed is not None
@@ -648,6 +656,14 @@ async def update_workspace(
             f"POST /api/workspaces/{workspace_id}/move",
         )
     role = await service.get_workspace_role(current_user.id, workspace_id)
+
+    if "accent_color" in changes:
+        # A new accent must read on white; the stored one passes unchanged.
+        stored = await service.get_workspace(workspace_id=workspace_id)
+        try:
+            check_new_accent(changes["accent_color"], stored.accent_color if stored else None)
+        except AccentTooLightError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     if "owner_id" in changes:
         existing = await service.get_workspace(workspace_id=workspace_id)

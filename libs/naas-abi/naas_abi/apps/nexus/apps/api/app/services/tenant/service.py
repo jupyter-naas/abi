@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 
+from naas_abi.apps.nexus.apps.api.app.core.accent_contrast import accent_problem
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.services.tenant.port import (
     PlatformColors,
@@ -46,6 +47,12 @@ class TenantService:
             primary_color=_valid("primary_color", colors.primary_color),
             accent_color=_valid("accent_color", colors.accent_color),
         )
+        # A new accent must read on white; the one in force passes unchanged.
+        in_force = (await self._colors.get()).accent_color or settings.tenant.accent_color
+        if valid.accent_color and valid.accent_color.lower() != (in_force or "").lower():
+            problem = accent_problem(valid.accent_color)
+            if problem:
+                raise InvalidColorError(problem)
         await self._colors.save(valid, user_id=user_id)
         logger.info(
             "Platform colors set by %s: primary %s, accent %s",
