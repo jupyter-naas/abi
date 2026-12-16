@@ -121,6 +121,14 @@
 
 <!-- version list -->
 
+## v8.2.0 (2026-12-16)
+
+### Features
+
+- **nexus**: The OpenAI gateway reaches agents published by remote modules
+  ([`a8a1f76`](https://github.com/jupyter-naas/abi/commit/a8a1f763777aeb9ecf1cc47c66020eeff1c0a1f7))
+
+
 ## v8.1.2 (2026-12-16)
 
 ### Bug Fixes
