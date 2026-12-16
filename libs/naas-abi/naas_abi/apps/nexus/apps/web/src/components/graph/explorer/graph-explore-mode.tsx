@@ -9,10 +9,11 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import dynamic from 'next/dynamic';
-import { ChevronLeft, ChevronRight, Crosshair, EyeOff, Maximize2, Pin, RotateCcw, Search, X } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { ChevronRight, Crosshair, EyeOff, Maximize2, PanelRight, Pin, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ToolbarButton } from '@/components/database-view/primitives';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
-import { Tabs } from '@/components/ui/tabs';
 import { readGraph } from '@/hooks/use-graph-request';
 import type { BfoBucketDef } from '@/lib/bfo-buckets';
 import { explorerRequest, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
@@ -36,6 +37,7 @@ import {
 } from '@/lib/graph-exploration';
 import { InstanceInspector } from '../instance-inspector';
 import { GraphFlowCanvas, type CanvasEdge, type CanvasNode } from './graph-flow-canvas';
+import { NETWORK_SEARCH_INPUT, type NetworkBarSlots } from './graph-network-bar';
 
 const OntologyFileNetworkFlow = dynamic(
   () => import('@/components/ontology/ontology-file-network-flow').then((mod) => mod.OntologyFileNetworkFlow),
@@ -65,6 +67,7 @@ export function exploreSeed(query: string): string {
 }
 
 export function GraphExploreMode({
+  bar,
   target,
   graphUri,
   graphLabel,
@@ -74,6 +77,7 @@ export function GraphExploreMode({
   seed,
   onOpenIndividual,
 }: {
+  bar: (slots?: NetworkBarSlots) => ReactNode;
   target: KnowledgeGraphTarget;
   graphUri: string;
   graphLabel: string;
@@ -88,8 +92,9 @@ export function GraphExploreMode({
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
-  const [left, setLeft] = useState(true);
-  const [right, setRight] = useState(true);
+  // Both panels start closed: the filters open from the bar, the inspector from a click on an individual.
+  const [left, setLeft] = useState(false);
+  const [right, setRight] = useState(false);
   const [hood, setHood] = useState<Neighbourhood | null>(null);
   const [fitKey, setFitKey] = useState(0);
   const root = useRef<HTMLDivElement | null>(null);
@@ -225,6 +230,7 @@ export function GraphExploreMode({
   const select = (id: string | null) => {
     setState((current) => ({ ...current, selected: id }));
     if (id && hood?.uri !== id) setHood(null);
+    setRight(!!id);
   };
 
   const fullscreen = () => {
@@ -272,14 +278,70 @@ export function GraphExploreMode({
       />
     );
 
+  const slots: NetworkBarSlots = {
+    afterModes: (
+      <div className="flex items-center gap-1" role="group" aria-label="Layout">
+        {EXPLORE_LAYOUTS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className="ontology-quick-filter"
+            title={item.title}
+            aria-pressed={state.layout === item.id}
+            onClick={() => setState((current) => ({ ...current, layout: item.id as ExploreLayout }))}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+    ),
+    count: `${visible.nodes.length.toLocaleString()} ${visible.nodes.length === 1 ? 'individual' : 'individuals'} · ${visible.edges.length.toLocaleString()} ${visible.edges.length === 1 ? 'relation' : 'relations'}`,
+    search: (
+      <IndividualSearch
+        read={read}
+        onPick={(item) => {
+          setState((current) => ({ ...addToExploration(current, [item], []), selected: item.uri, focus: item.uri }));
+          setRight(true);
+          void expand(item.uri);
+        }}
+      />
+    ),
+    tools: (
+      <>
+        <ToolbarButton active={left} title="Filters" aria-label="Filters" aria-pressed={left} onClick={() => setLeft((open) => !open)}>
+          <SlidersHorizontal size={13} aria-hidden />
+        </ToolbarButton>
+        <ToolbarButton
+          active={!!selected && right}
+          title={selected ? 'Inspector' : 'Select an individual to inspect it'}
+          aria-label="Inspector"
+          aria-pressed={!!selected && right}
+          disabled={!selected}
+          className={selected ? undefined : 'cursor-not-allowed opacity-40'}
+          onClick={() => setRight((open) => !open)}
+        >
+          <PanelRight size={13} aria-hidden />
+        </ToolbarButton>
+        <ToolbarButton title="Start again from the seed" aria-label="Reset the canvas" onClick={() => setState((current) => ({ ...current, seed: '' }))}>
+          <RotateCcw size={13} aria-hidden />
+        </ToolbarButton>
+        <ToolbarButton title="Full screen" aria-label="Full screen" onClick={fullscreen}>
+          <Maximize2 size={13} aria-hidden />
+        </ToolbarButton>
+      </>
+    ),
+  };
+
   return (
+    <>
+    {bar(slots)}
     <div ref={root} className="graph-workspace-body" data-mode="explore">
       {left ? (
         <aside className="graph-workspace-panel graph-workspace-left" aria-label="Exploration filters">
           <div className="graph-workspace-panel-head">
             <strong>Filters</strong>
-            <button type="button" className="graph-icon-button" aria-label="Collapse the filters" onClick={() => setLeft(false)}>
-              <ChevronLeft size={14} aria-hidden />
+            <button type="button" className="graph-icon-button" aria-label="Close the filters" onClick={() => setLeft(false)}>
+              <X size={14} aria-hidden />
             </button>
           </div>
           <section className="graph-workspace-section">
@@ -364,36 +426,9 @@ export function GraphExploreMode({
             </section>
           ) : null}
         </aside>
-      ) : (
-        <button type="button" className="graph-workspace-rail" aria-label="Show the filters" onClick={() => setLeft(true)}>
-          <ChevronRight size={14} aria-hidden />
-        </button>
-      )}
+      ) : null}
 
       <section className="graph-workspace-centre" aria-label="Explore">
-        <div className="graph-workspace-toolbar">
-          <IndividualSearch read={read} onPick={(item) => {
-            setState((current) => ({ ...addToExploration(current, [item], []), selected: item.uri, focus: item.uri }));
-            void expand(item.uri);
-          }} />
-          <Tabs
-            label="Layout"
-            variant="segmented"
-            items={EXPLORE_LAYOUTS.map((item) => ({ id: item.id, label: <span title={item.title}>{item.label}</span> }))}
-            value={state.layout}
-            onChange={(layout: ExploreLayout) => setState((current) => ({ ...current, layout }))}
-          />
-          <span className="graph-workspace-count" role="status">
-            {visible.nodes.length.toLocaleString()} {visible.nodes.length === 1 ? 'individual' : 'individuals'} · {visible.edges.length.toLocaleString()}{' '}
-            {visible.edges.length === 1 ? 'relation' : 'relations'}
-          </span>
-          <button type="button" className="graph-icon-button" title="Start again from the seed" aria-label="Reset the canvas" onClick={() => setState((current) => ({ ...current, seed: '' }))}>
-            <RotateCcw size={14} aria-hidden />
-          </button>
-          <button type="button" className="graph-icon-button" title="Full screen" aria-label="Full screen" onClick={fullscreen}>
-            <Maximize2 size={14} aria-hidden />
-          </button>
-        </div>
         {state.notice || truncated || (error && visible.nodes.length) || loading ? (
           <p className="graph-workspace-notice" role="status">
             {loading ? `${loading} ` : ''}
@@ -418,10 +453,7 @@ export function GraphExploreMode({
         <aside className="graph-workspace-panel graph-workspace-right" aria-label="Selected individual">
           <div className="graph-workspace-panel-head">
             <strong className="truncate" title={selected.label}>{selected.label}</strong>
-            <button type="button" className="graph-icon-button" aria-label="Collapse the inspector" onClick={() => setRight(false)}>
-              <ChevronRight size={14} aria-hidden />
-            </button>
-            <button type="button" className="graph-icon-button" aria-label="Clear the selection" onClick={() => select(null)}>
+            <button type="button" className="graph-icon-button" aria-label="Close the inspector" onClick={() => setRight(false)}>
               <X size={14} aria-hidden />
             </button>
           </div>
@@ -506,12 +538,9 @@ export function GraphExploreMode({
             </div>
           ) : null}
         </aside>
-      ) : selected ? (
-        <button type="button" className="graph-workspace-rail" aria-label="Show the inspector" onClick={() => setRight(true)}>
-          <ChevronLeft size={14} aria-hidden />
-        </button>
       ) : null}
     </div>
+    </>
   );
 }
 
@@ -550,9 +579,9 @@ function IndividualSearch({
     };
   }, [text, read]);
   return (
-    <div className="graph-workspace-search">
-      <Search size={13} className="graph-workspace-search-icon" aria-hidden />
-      <input value={text} onChange={(event) => setText(event.target.value)} placeholder="Find an individual" aria-label="Find an individual" />
+    <div className="graph-workspace-search relative">
+      <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
+      <input value={text} onChange={(event) => setText(event.target.value)} placeholder="Find an individual" aria-label="Find an individual" className={NETWORK_SEARCH_INPUT} />
       {hits ? (
         <ul className="graph-workspace-hits" role="listbox" aria-label="Individuals found">
           {busy && !hits.length ? <li className="graph-browser-muted">Searching…</li> : null}

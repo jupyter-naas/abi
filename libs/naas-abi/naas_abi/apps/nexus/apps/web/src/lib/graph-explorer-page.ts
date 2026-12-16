@@ -15,7 +15,7 @@ export type GraphTab = 'overview' | 'network' | 'individuals' | 'details';
 
 export const GRAPH_TABS: Array<{ id: GraphTab; label: string }> = [
   { id: 'overview', label: 'Overview' },
-  { id: 'network', label: 'Network' },
+  { id: 'network', label: 'Graphs' },
   { id: 'individuals', label: 'Individuals' },
   { id: 'details', label: 'Details' },
 ];

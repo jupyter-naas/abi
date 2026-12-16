@@ -6,22 +6,24 @@
  * sized by their individuals, with the relations between groups summed from the read model's
  * class links. Every cluster is a real group: nothing is computed by a community algorithm.
  */
-import { useMemo, useState } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { ArrowLeft, Search } from 'lucide-react';
 import { Notice } from '@/components/ui/notice';
-import { Tabs } from '@/components/ui/tabs';
 import type { BfoBucketDef } from '@/lib/bfo-buckets';
 import type { ExplorerOverview } from '@/lib/graph-explorer';
 import { bucketByType, clusterGraph, forceLayout, type ClusterGrouping } from '@/lib/graph-exploration';
 import { GraphFlowCanvas } from './graph-flow-canvas';
+import { NETWORK_SEARCH_INPUT, type NetworkBarSlots } from './graph-network-bar';
 
 export function GraphClustersMode({
+  bar,
   overview,
   labels,
   bucketOf,
   onExploreClass,
   initialWithin = null,
 }: {
+  bar: (slots?: NetworkBarSlots) => ReactNode;
   overview: ExplorerOverview | null;
   /** A BFO category to open on (from the Overview's composition). */
   initialWithin?: string | null;
@@ -33,9 +35,18 @@ export function GraphClustersMode({
   const [within, setWithin] = useState<string | null>(initialWithin);
   const [selected, setSelected] = useState<string | null>(null);
   const [minWeight, setMinWeight] = useState(1);
+  const [search, setSearch] = useState('');
   const classes = useMemo(() => overview?.classes ?? [], [overview]);
   const links = overview?.class_links;
-  const model = useMemo(() => clusterGraph(classes, links, bucketOf, labels, within ? 'class' : grouping, within), [classes, links, bucketOf, labels, grouping, within]);
+  const grouped = useMemo(() => clusterGraph(classes, links, bucketOf, labels, within ? 'class' : grouping, within), [classes, links, bucketOf, labels, grouping, within]);
+  // The search keeps the clusters whose name, or one of whose classes, holds it.
+  const model = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    if (!needle) return grouped;
+    const kept = grouped.clusters.filter((item) => item.label.toLowerCase().includes(needle) || item.classes.some((c) => c.label.toLowerCase().includes(needle)));
+    const ids = new Set(kept.map((item) => item.id));
+    return { ...grouped, clusters: kept, links: grouped.links.filter((link) => ids.has(link.source) && ids.has(link.target)) };
+  }, [grouped, search]);
   const shownLinks = useMemo(() => model.links.filter((link) => link.count >= minWeight), [model.links, minWeight]);
   const heaviest = model.clusters[0]?.count ?? 1;
   const maxLink = model.links[0]?.count ?? 1;
@@ -51,42 +62,71 @@ export function GraphClustersMode({
         .slice(0, 8)
     : [];
 
-  if (!overview) return <p className="ontology-dashboard-empty">Loading the graph&apos;s counts…</p>;
-  if (!model.clusters.length) return <p className="ontology-dashboard-empty">No counted class in this graph yet: its counts are still being computed.</p>;
+  const choices = within ? (
+    <>
+      <button type="button" className="ontology-quick-filter inline-flex items-center gap-1" onClick={() => { setWithin(null); setSelected(within); }}>
+        <ArrowLeft size={12} aria-hidden /> All buckets
+      </button>
+      <span className="text-xs font-medium">{bucketByType(within).label}</span>
+    </>
+  ) : (
+    <div className="flex items-center gap-1" role="group" aria-label="Group by">
+      {(['bucket', 'class'] as const).map((id) => (
+        <button
+          key={id}
+          type="button"
+          className="ontology-quick-filter"
+          aria-pressed={grouping === id}
+          onClick={() => {
+            setGrouping(id);
+            setSelected(null);
+          }}
+        >
+          {id === 'bucket' ? 'BFO buckets' : 'Classes'}
+        </button>
+      ))}
+    </div>
+  );
+  const slots: NetworkBarSlots = {
+    afterModes: (
+      <>
+        {choices}
+        <label className="graph-workspace-weight" title="Hide the links between clusters lighter than this">
+          Links ≥
+          <input type="range" min={1} max={Math.max(1, maxLink)} value={Math.min(minWeight, Math.max(1, maxLink))} onChange={(event) => setMinWeight(Number(event.target.value))} />
+          <span>{minWeight.toLocaleString()}</span>
+        </label>
+      </>
+    ),
+    count: `${model.clusters.length} ${model.clusters.length === 1 ? 'cluster' : 'clusters'} · ${shownLinks.length} ${shownLinks.length === 1 ? 'link' : 'links'}`,
+    search: (
+      <div className="relative">
+        <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
+        <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search" aria-label="Search the clusters" className={NETWORK_SEARCH_INPUT} />
+      </div>
+    ),
+  };
+
+  if (!overview)
+    return (
+      <>
+        {bar()}
+        <p className="ontology-dashboard-empty">Loading the graph&apos;s counts…</p>
+      </>
+    );
+  if (!grouped.clusters.length)
+    return (
+      <>
+        {bar()}
+        <p className="ontology-dashboard-empty">No counted class in this graph yet: its counts are still being computed.</p>
+      </>
+    );
 
   return (
+    <>
+    {bar(slots)}
     <div className="graph-workspace-body" data-mode="clusters">
       <section className="graph-workspace-centre" aria-label="Clusters">
-        <div className="graph-workspace-toolbar">
-          {within ? (
-            <button type="button" className="access-policy-back shrink-0" onClick={() => { setWithin(null); setSelected(within); }}>
-              <ArrowLeft size={14} aria-hidden /> All categories
-            </button>
-          ) : (
-            <Tabs
-              label="Group by"
-              variant="segmented"
-              items={[
-                { id: 'bucket', label: 'BFO category' },
-                { id: 'class', label: 'Class' },
-              ]}
-              value={grouping}
-              onChange={(next: ClusterGrouping) => {
-                setGrouping(next);
-                setSelected(null);
-              }}
-            />
-          )}
-          {within ? <strong className="text-sm">{bucketByType(within).label === within ? within : `${bucketByType(within).label} · ${within}`}</strong> : null}
-          <label className="graph-workspace-weight" title="Hide the links between clusters lighter than this">
-            Links ≥
-            <input type="range" min={1} max={Math.max(1, maxLink)} value={Math.min(minWeight, Math.max(1, maxLink))} onChange={(event) => setMinWeight(Number(event.target.value))} />
-            <span>{minWeight.toLocaleString()}</span>
-          </label>
-          <span className="graph-workspace-count" role="status">
-            {model.clusters.length} {model.clusters.length === 1 ? 'cluster' : 'clusters'} · {shownLinks.length} {shownLinks.length === 1 ? 'link' : 'links'}
-          </span>
-        </div>
         {links == null ? (
           <p className="graph-workspace-notice" role="status">
             The relations between clusters are computed with this graph&apos;s next count refresh. The clusters and their sizes are already real.
@@ -190,12 +230,15 @@ export function GraphClustersMode({
         </aside>
       ) : null}
     </div>
+    </>
   );
 }
 
 /** A mode whose data the graph cannot give yet: what it will show and what it waits for. */
-export function GraphModePending({ title, issue, needs, shows }: { title: string; issue: number; needs: string[]; shows: string[] }) {
+export function GraphModePending({ bar, title, issue, needs, shows }: { bar?: ReactNode; title: string; issue: number; needs: string[]; shows: string[] }) {
   return (
+    <>
+    {bar}
     <div className="graph-mode-pending">
       <Notice tone="info">
         <strong>{title} is not available yet.</strong> It is planned in #{issue}; nothing here is simulated.
@@ -219,5 +262,6 @@ export function GraphModePending({ title, issue, needs, shows }: { title: string
         </section>
       </div>
     </div>
+    </>
   );
 }

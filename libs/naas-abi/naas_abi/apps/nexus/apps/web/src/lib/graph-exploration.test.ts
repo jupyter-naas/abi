@@ -12,6 +12,7 @@ import {
   hideIndividual,
   radialLayout,
   seedExploration,
+  universeFrame,
   universeModel,
   visibleExploration,
 } from './graph-exploration';
@@ -150,5 +151,21 @@ describe('overview and clusters', () => {
     const inside = clusterGraph(classes, links, bucketOf, new Map(), 'class', 'Material Entity');
     expect(inside.clusters.map((c) => c.id)).toEqual(['urn:Person', 'urn:Firm']);
     expect(inside.links).toEqual([{ source: 'urn:Firm', target: 'urn:Person', count: 42 }]);
+  });
+
+  it('draws no class inside another and frames most of them', () => {
+    const classes = [
+      { uri: 'urn:a', label: 'A', count: 90000 },
+      { uri: 'urn:b', label: 'B', count: 80000 },
+      { uri: 'urn:c', label: 'C', count: 3 },
+    ] as unknown as Parameters<typeof universeModel>[0];
+    const links = [{ source: 'urn:a', target: 'urn:b', count: 500000 }];
+    const model = universeModel(classes, links, () => BFO_BUCKET_BY_TYPE.Unknown, new Map(), 300);
+    expect(Math.max(...model.nodes.map((node) => node.radius))).toBe(14);
+    const positions = forceLayout3d(model.nodes, model.links);
+    const [a, b] = [positions['urn:a'], positions['urn:b']];
+    expect(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)).toBeGreaterThanOrEqual(model.nodes[0].radius + model.nodes[1].radius);
+    const frame = universeFrame(model.nodes, positions);
+    expect(frame.reach).toBeGreaterThan(14);
   });
 });

@@ -340,9 +340,10 @@ export function forceLayout(
     }
     for (let i = 0; i < n; i += 1) {
       if (options.fixed?.[ids[i]]) continue;
-      // A weak pull to the centre keeps the parts that link to nothing on the canvas.
-      disp[i].x -= pos[i].x * 0.02 * k / spacing;
-      disp[i].y -= pos[i].y * 0.02 * k / spacing;
+      // A pull to the centre keeps the individuals that link to nothing near the rest, packed
+      // in a disc (a lone one settles where the others' push equals it), not on a far ring.
+      disp[i].x -= pos[i].x * 3;
+      disp[i].y -= pos[i].y * 3;
       const length = Math.max(Math.hypot(disp[i].x, disp[i].y), 0.01);
       pos[i].x += (disp[i].x / length) * Math.min(length, temperature);
       pos[i].y += (disp[i].y / length) * Math.min(length, temperature);
@@ -466,13 +467,15 @@ export function universeModel(
     entry.count += link.count;
     pairs.set(key, entry);
   }
+  // Sizes relative to the largest class: a graph of millions draws like a graph of dozens.
+  const heaviest = kept[0]?.count ?? 1;
   return {
     nodes: kept.map((item) => ({
       id: item.uri,
       label: labels.get(item.uri) || item.label || localName(item.uri),
       count: item.count,
       bucket: bucketOf(item.uri),
-      radius: Math.round((2 + Math.cbrt(item.count) * 1.6) * 10) / 10,
+      radius: Math.round((3 + Math.cbrt(item.count / heaviest) * 11) * 10) / 10,
     })),
     links: [...pairs.values()].map((link) => ({ ...link, width: Math.round((0.15 + Math.log10(1 + link.count) * 0.35) * 100) / 100 })),
     leftOut: counted.length - kept.length,
@@ -483,7 +486,7 @@ export function universeModel(
 export function forceLayout3d(nodes: UniverseNode[], links: UniverseLink[], iterations = 140): Record<string, Point3> {
   const n = nodes.length;
   if (!n) return {};
-  const k = 30;
+  const k = 60;
   const side = k * Math.cbrt(n) * 2;
   const pos = nodes.map((node) => ({ x: (unitHash(node.id, 1) - 0.5) * side, y: (unitHash(node.id, 2) - 0.5) * side, z: (unitHash(node.id, 3) - 0.5) * side }));
   const index = new Map(nodes.map((node, i) => [node.id, i]));
@@ -532,7 +535,84 @@ export function forceLayout3d(nodes: UniverseNode[], links: UniverseLink[], iter
     }
     temperature = Math.max(temperature * 0.95, 0.5);
   }
+  // Seen from the front: depth flattened, and no sphere covering another on the screen.
+  for (const p of pos) p.z *= 0.45;
+  separateSpheres(pos, nodes.map((node) => node.radius), 14, 60, true);
   return Object.fromEntries(nodes.map((node, i) => [node.id, pos[i]]));
+}
+
+/**
+ * Push overlapping spheres apart until none hides another (`gap` between surfaces); `planar`
+ * measures them from the front (x, y), so none covers another on the screen.
+ */
+export function separateSpheres(pos: Point3[], radii: number[], gap = 4, passes = 40, planar = false): void {
+  const n = pos.length;
+  for (let pass = 0; pass < passes; pass += 1) {
+    let moved = false;
+    for (let i = 0; i < n; i += 1)
+      for (let j = i + 1; j < n; j += 1) {
+        let dx = pos[j].x - pos[i].x;
+        let dy = pos[j].y - pos[i].y;
+        let dz = planar ? 0 : pos[j].z - pos[i].z;
+        let dist = Math.hypot(dx, dy, dz);
+        const need = radii[i] + radii[j] + gap;
+        if (dist >= need) continue;
+        if (dist < 0.01) {
+          // Same place: part them along a direction of their own.
+          dx = unitHash(String(i), j) - 0.5;
+          dy = unitHash(String(j), i) - 0.5;
+          dz = planar ? 0 : 0.1;
+          dist = Math.hypot(dx, dy, dz);
+          dx /= dist;
+          dy /= dist;
+          dz /= dist;
+          dist = 0.01;
+        } else {
+          dx /= dist;
+          dy /= dist;
+          dz /= dist;
+        }
+        const push = (need - dist) / 2;
+        pos[i].x -= dx * push;
+        pos[i].y -= dy * push;
+        pos[i].z -= dz * push;
+        pos[j].x += dx * push;
+        pos[j].y += dy * push;
+        pos[j].z += dz * push;
+        moved = true;
+      }
+    if (!moved) return;
+  }
+}
+
+/**
+ * Where the camera looks and how far the view reaches: the centre of the spheres, the
+ * distance holding 90% of them, and how far they all reach across and up (a view is wider
+ * than high, so the two bind apart).
+ */
+export function universeFrame(
+  nodes: UniverseNode[],
+  positions: Record<string, Point3>,
+): { centre: Point3; reach: number; across: number; up: number } {
+  if (!nodes.length) return { centre: { x: 0, y: 0, z: 0 }, reach: 10, across: 10, up: 10 };
+  const centre = { x: 0, y: 0, z: 0 };
+  for (const node of nodes) {
+    const p = positions[node.id];
+    centre.x += p.x / nodes.length;
+    centre.y += p.y / nodes.length;
+    centre.z += p.z / nodes.length;
+  }
+  const reaches = nodes
+    .map((node) => {
+      const p = positions[node.id];
+      return Math.hypot(p.x - centre.x, p.y - centre.y, p.z - centre.z) + node.radius;
+    })
+    .sort((a, b) => a - b);
+  const reach = reaches[Math.min(reaches.length - 1, Math.floor(reaches.length * 0.9))];
+  // Across and up hold every class: the layout keeps them together, so none is far out.
+  const across = Math.max(...nodes.map((node) => Math.abs(positions[node.id].x - centre.x) + node.radius));
+  const up = Math.max(...nodes.map((node) => Math.abs(positions[node.id].y - centre.y) + node.radius));
+  return { centre, reach: Math.max(reach, 12), across: Math.max(across, 12), up: Math.max(up, 12) };
 }
 
 // ── Clusters ─────────────────────────────────────────────────────────────────────────

@@ -7,12 +7,12 @@
  * the canvas as it was left.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Tabs } from '@/components/ui/tabs';
 import type { BfoBucketDef } from '@/lib/bfo-buckets';
 import { explorerQuery, type ExplorerOverview, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import { EXPLORATION_MODES, loadExploration, saveExploration, type ExplorationMode, type ExplorationState } from '@/lib/graph-exploration';
 import { GraphClustersMode, GraphModePending } from './graph-clusters-mode';
 import { GraphExploreMode, exploreSeed } from './graph-explore-mode';
+import { NetworkBar, type NetworkBarSlots } from './graph-network-bar';
 
 export function networkMode(query: string): ExplorationMode {
   const mode = new URLSearchParams(query).get('mode');
@@ -47,16 +47,18 @@ export function GraphNetworkWorkspace({
   const mode = networkMode(query);
   const seed = exploreSeed(query);
   const setMode = (next: ExplorationMode) => onNavigate(explorerQuery(query, { mode: next === 'explore' ? null : next }));
+  const bar = (slots: NetworkBarSlots = {}) => <NetworkBar mode={mode} onMode={setMode} {...slots} />;
   const exploreClass = useCallback(
     (classUri: string) => onNavigate(explorerQuery(query, { mode: null, seedClass: classUri, focus: null })),
     [onNavigate, query],
   );
 
   let body;
-  if (mode === 'clusters') body = <GraphClustersMode overview={overview} labels={labels} bucketOf={bucketOf} onExploreClass={exploreClass} initialWithin={new URLSearchParams(query).get('within')} />;
+  if (mode === 'clusters') body = <GraphClustersMode bar={bar} overview={overview} labels={labels} bucketOf={bucketOf} onExploreClass={exploreClass} initialWithin={new URLSearchParams(query).get('within')} />;
   else if (mode === 'paths')
     body = (
       <GraphModePending
+        bar={bar()}
         title="Paths"
         issue={2027}
         shows={[
@@ -73,6 +75,7 @@ export function GraphNetworkWorkspace({
   else if (mode === 'timeline')
     body = (
       <GraphModePending
+        bar={bar()}
         title="Timeline"
         issue={2028}
         shows={[
@@ -89,6 +92,7 @@ export function GraphNetworkWorkspace({
   else
     body = (
       <GraphExploreMode
+        bar={bar}
         target={target}
         graphUri={graphUri}
         graphLabel={graphLabel}
@@ -102,7 +106,6 @@ export function GraphNetworkWorkspace({
 
   return (
     <div className="graph-network-workspace" data-mode={mode}>
-      <Tabs label="Network modes" variant="segmented" items={EXPLORATION_MODES} value={mode} onChange={setMode} className="graph-network-modes" />
       {body}
     </div>
   );

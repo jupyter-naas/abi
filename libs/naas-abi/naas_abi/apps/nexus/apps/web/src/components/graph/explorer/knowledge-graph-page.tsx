@@ -615,20 +615,6 @@ export function KnowledgeGraphPage({
         query={query}
         onNavigate={go}
         onBack={toList}
-        renderInstances={({ onExporter, onOpenIndividual, bucketOf }) => (
-          <InstancePanel
-            key={JSON.stringify([target, scope.graphs, classes])}
-            target={target}
-            graphs={scope.graphs}
-            classes={classes}
-            catalog={graphsCatalog}
-            allClasses={catalog.data?.classes ?? []}
-            revision={catalog.revision}
-            onExporter={onExporter}
-            onOpenIndividual={onOpenIndividual}
-            bucketOf={bucketOf}
-          />
-        )}
       />
     );
   return (

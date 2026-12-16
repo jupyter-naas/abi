@@ -42,7 +42,8 @@ vi.mock('@/hooks/use-graph-request', () => ({
   // Explore reads its seed and its neighbours step by step, outside the hook.
   readGraph: async (endpoint: string, payload: string) => {
     reads.push({ endpoint, body: JSON.parse(payload) });
-    return endpoint.endsWith('network') ? { items: INSTANCES.items, neighbors: [], relations: [], has_more: false } : { items: [], has_more: false };
+    if (endpoint.endsWith('network')) return { items: INSTANCES.items, neighbors: [], relations: [], has_more: false };
+    return endpoint.endsWith('instances') ? INSTANCES : { items: [], has_more: false };
   },
   useGraphRequest: (endpoint: string, body: Record<string, unknown>, enabled = true) => {
     if (enabled) reads.push({ endpoint, body });
@@ -100,7 +101,7 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     expect(nav.push).toHaveBeenCalledWith('/settings/data/knowledge-graph?browse=1');
   });
 
-  it('opens a graph on its detail page: its KPIs, then its instances as the settings table', async () => {
+  it('opens a graph on its detail page: its KPIs, its universe and composition, no instances table', async () => {
     mounted = await mount(PlatformKnowledgeGraph, {});
     await mounted.click(mounted.host.querySelector('.data-card[data-graph]'));
     const target = nav.push.mock.calls[0][0] as string;
@@ -112,29 +113,24 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     // A graph's page shows the graph, not the store's snapshots.
     expect(mounted.host.querySelector('.kg-snapshots')).toBeNull();
     // Opened as an ontology is: Overview first, with the graph's four figures.
-    expect([...mounted.host.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual(['Overview', 'Network', 'Individuals', 'Details']);
+    expect([...mounted.host.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual(['Overview', 'Graphs', 'Individuals', 'Details']);
     expect(mounted.host.querySelector('[aria-label="Graph KPIs"]')?.textContent).toContain('Relationships');
-    expect(reads.some((r) => r.endpoint === 'admin/explorer/instances' && (r.body.graph_uris as string[])[0] === SALES)).toBe(true);
-    // The platform reads only: the table, no inspector to open.
-    expect(mounted.host.querySelector('[data-instances-table] [data-sort="label"]')).not.toBeNull();
-    expect(mounted.host.querySelector('tbody tr td')?.textContent).toBe('Acme');
-    expect(mounted.host.querySelector('[data-action="open-instance"]')).toBeNull();
-    expect(mounted.host.querySelector('[data-action="export"]')).not.toBeNull();
+    // Then what the graph is made of, from the read model: no instances table, no instances read.
+    expect(mounted.host.querySelector('[aria-label="Knowledge composition"]')?.textContent).toContain('BFO 7 buckets');
+    expect(mounted.host.querySelector('[data-instances-table]')).toBeNull();
+    expect(reads.some((r) => r.endpoint === 'admin/explorer/instances')).toBe(false);
   });
 
-  it('puts Export in the graph\'s heading and the search right above the table', async () => {
-    nav.query = `graph=${encodeURIComponent(SALES)}&view=instances`;
+  it('lists the individuals in Individuals, Table first, with Export', async () => {
+    nav.query = `graph=${encodeURIComponent(SALES)}&view=individuals`;
     mounted = await mount(PlatformKnowledgeGraph, {});
-    const header = mounted.host.querySelector('.graph-tabs-page .ontology-page-heading');
-    expect(header?.querySelector('h2')?.textContent).toBe('Sales');
-    expect(header?.querySelectorAll('[data-action="export"]')).toHaveLength(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mounted.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Individuals');
+    expect(reads.some((r) => r.endpoint === 'admin/explorer/instances' && (r.body.graph_uris as string[])[0] === SALES)).toBe(true);
+    // The platform reads only: the table, Export above it, no individual page to open.
+    expect(mounted.host.querySelector('tbody tr')?.textContent).toContain('Acme');
     expect(mounted.host.querySelectorAll('[data-action="export"]')).toHaveLength(1);
-    expect(mounted.host.querySelector('[data-instances-table] [data-action="export"]')).toBeNull();
-    // The search, then the table, in the same column.
-    const main = mounted.host.querySelector('.knowledge-graph-instances-main');
-    const search = main?.querySelector('form[role="search"]');
-    const table = main?.querySelector('[data-instances-table]');
-    expect(search && table && search.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(mounted.host.querySelector('.graph-tabs-page .ontology-page-heading [data-action="export"]')).toBeNull();
   });
 
   it('shows a class\'s instances alone: no graph KPIs, no overview read', async () => {
@@ -153,7 +149,7 @@ describe('Platform Settings › Data › Knowledge graph', () => {
   it('opens Network and Details as the graph\'s tabs', async () => {
     nav.query = `graph=${encodeURIComponent(SALES)}&view=network`;
     mounted = await mount(PlatformKnowledgeGraph, {});
-    expect(mounted.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Network');
+    expect(mounted.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Graphs');
     // Network is an exploration workspace: four modes, Explore seeded from a page of the graph.
     expect([...mounted.host.querySelectorAll('[aria-label="Network modes"] [role="tab"]')].map((tab) => tab.textContent)).toEqual(['Explore', 'Clusters', 'Paths', 'Timeline']);
     await new Promise((resolve) => setTimeout(resolve, 0));

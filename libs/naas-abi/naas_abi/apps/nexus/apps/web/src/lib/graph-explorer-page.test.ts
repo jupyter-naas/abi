@@ -54,7 +54,7 @@ describe('individual page', () => {
     const first = individualPageQuery(`graph=${G}&view=network`, 'urn:a', { from: 'network' });
     const second = individualPageQuery(first, 'urn:b');
     expect(individualPage(second)?.uri).toBe('urn:b');
-    expect(individualReturn(second).label).toBe('Network');
+    expect(individualReturn(second).label).toBe('Graphs');
   });
 
   it('opened from the sidebar across graphs, carries its graph and goes back to the instances', () => {

@@ -14,7 +14,7 @@ import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRe
 import { Maximize2, RotateCcw } from 'lucide-react';
 import type { BfoBucketDef } from '@/lib/bfo-buckets';
 import type { ExplorerOverview } from '@/lib/graph-explorer';
-import { forceLayout3d, universeModel, type Point3, type UniverseNode } from '@/lib/graph-exploration';
+import { forceLayout3d, universeFrame, universeModel, type Point3, type UniverseNode } from '@/lib/graph-exploration';
 
 /** The super-nodes drawn at most (the heaviest classes). */
 export const UNIVERSE_BUDGET = 300;
@@ -66,13 +66,19 @@ export default function GraphKnowledgeUniverse({
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(50, width / height, 1, 20000);
-    const extent = Math.max(12, ...model.nodes.map((node) => {
-      const p = positions[node.id];
-      return Math.hypot(p.x, p.y, p.z) + node.radius;
-    }));
-    const home = new THREE.Vector3(0, extent * 0.3, extent * 1.9);
+    // Frame the classes: the camera stands far enough for all of them to fit.
+    const { centre, reach, across, up: rise } = universeFrame(model.nodes, positions);
+    const target = new THREE.Vector3(centre.x, centre.y, centre.z);
+    // Far enough for the classes to fill the width or the height, whichever binds first.
+    const half = Math.tan((camera.fov / 2) * (Math.PI / 180));
+    const distance = Math.max(rise / half, across / (half * camera.aspect), reach * 0.8) * 1.12;
+    const home = target.clone().add(new THREE.Vector3(0, distance * 0.12, distance));
     camera.position.copy(home);
+    camera.far = distance * 20;
+    camera.updateProjectionMatrix();
     const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.copy(target);
+    controls.update();
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     scene.add(new THREE.AmbientLight(0xffffff, 0.75));
@@ -164,7 +170,7 @@ export default function GraphKnowledgeUniverse({
     resize.observe(element);
     reset.current = () => {
       camera.position.copy(home);
-      controls.target.set(0, 0, 0);
+      controls.target.copy(target);
       controls.update();
     };
     let raf = 0;
@@ -200,51 +206,66 @@ export default function GraphKnowledgeUniverse({
     else void node.requestFullscreen?.();
   };
 
-  if (!model.nodes.length) return <p className="ontology-dashboard-empty">No counted class yet: the universe appears once the graph&apos;s counts are computed.</p>;
+  if (!model.nodes.length)
+    return (
+      <article className="ontology-hierarchy-bfo-card graph-universe" aria-labelledby="graph-universe-title">
+        <h2 id="graph-universe-title" className="ontology-viz-title">
+          Knowledge universe
+        </h2>
+        <p className="ontology-dashboard-empty">No counted class yet: the universe appears once the graph&apos;s counts are computed.</p>
+      </article>
+    );
 
   return (
-    <div ref={frame} className="graph-universe">
-      <div className="graph-universe-bar">
-        <span className="graph-workspace-count">
-          {model.nodes.length} classes · {model.links.length} links
-          {model.leftOut ? ` · the ${model.nodes.length} largest of ${model.nodes.length + model.leftOut}` : ''}
-        </span>
-        <button type="button" className="graph-icon-button" title="Reset the camera" aria-label="Reset the camera" onClick={() => reset.current()}>
-          <RotateCcw size={14} aria-hidden />
-        </button>
-        <button type="button" className="graph-icon-button" title="Full screen" aria-label="Full screen" onClick={fullscreen}>
-          <Maximize2 size={14} aria-hidden />
-        </button>
-      </div>
-      {webgl ? (
-        <div ref={host} className="graph-universe-stage" role="img" aria-label="Knowledge universe: classes in 3D" />
-      ) : (
-        <UniverseFlat nodes={model.nodes} links={model.links} positions={positions} onSelect={setSelected} />
-      )}
-      {hover ? (
-        <div className="graph-universe-tooltip" style={{ left: hover.x + 12, top: hover.y + 12 }}>
-          <strong>{hover.node.label}</strong>
-          <span>
-            {hover.node.count.toLocaleString()} individuals · {hover.node.bucket.type}
+    <article ref={frame} className="ontology-hierarchy-bfo-card graph-universe" aria-labelledby="graph-universe-title">
+      <div className="ontology-bfo-buckets-head">
+        <h2 id="graph-universe-title" className="ontology-viz-title">
+          Knowledge universe
+        </h2>
+        <div className="graph-universe-tools">
+          <span className="graph-workspace-count">
+            {model.nodes.length} {model.nodes.length === 1 ? 'class' : 'classes'} · {model.links.length} {model.links.length === 1 ? 'link' : 'links'}
+            {model.leftOut ? ` · the ${model.nodes.length} largest of ${model.nodes.length + model.leftOut}` : ''}
           </span>
-        </div>
-      ) : null}
-      {selected ? (
-        <div className="graph-universe-selection">
-          <strong>{selected.label}</strong>
-          <span>
-            {selected.count.toLocaleString()} individuals · {selected.bucket.label === selected.bucket.type ? selected.bucket.type : `${selected.bucket.label} · ${selected.bucket.type}`}
-          </span>
-          <button type="button" className="ontology-quick-filter" onClick={() => onOpenClass(selected.id)}>
-            Explore in Network
+          <button type="button" className="graph-icon-button" title="Reset the camera" aria-label="Reset the camera" onClick={() => reset.current()}>
+            <RotateCcw size={14} aria-hidden />
+          </button>
+          <button type="button" className="graph-icon-button" title="Full screen" aria-label="Full screen" onClick={fullscreen}>
+            <Maximize2 size={14} aria-hidden />
           </button>
         </div>
-      ) : null}
-      <ul className="graph-workspace-legend" aria-label="Legend">
+      </div>
+      <div className="graph-universe-viewport">
+        {webgl ? (
+          <div ref={host} className="graph-universe-stage" role="img" aria-label="Knowledge universe: classes in 3D" />
+        ) : (
+          <UniverseFlat nodes={model.nodes} links={model.links} positions={positions} onSelect={setSelected} />
+        )}
+        {hover ? (
+          <div className="graph-universe-tooltip" style={{ left: hover.x + 12, top: hover.y + 12 }}>
+            <strong>{hover.node.label}</strong>
+            <span>
+              {hover.node.count.toLocaleString()} individuals · {hover.node.bucket.label}
+            </span>
+          </div>
+        ) : null}
+        {selected ? (
+          <div className="graph-universe-selection">
+            <strong>{selected.label}</strong>
+            <span>
+              {selected.count.toLocaleString()} individuals · {selected.bucket.label}
+            </span>
+            <button type="button" className="ontology-quick-filter" onClick={() => onOpenClass(selected.id)}>
+              Explore in Graphs
+            </button>
+          </div>
+        ) : null}
+      </div>
+      <ul className="graph-workspace-legend graph-universe-legend" aria-label="Legend">
         {buckets.map((bucket) => (
           <li key={bucket.type}>
             <span style={{ background: bucket.color }} />
-            {bucket.label === bucket.type ? bucket.type : bucket.label}
+            {bucket.label}
           </li>
         ))}
         <li className="graph-workspace-legend-note">
@@ -252,7 +273,7 @@ export default function GraphKnowledgeUniverse({
           {overview.class_links == null ? ' The links appear with the next count refresh of this graph.' : ''}
         </li>
       </ul>
-    </div>
+    </article>
   );
 }
 

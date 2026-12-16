@@ -2,8 +2,8 @@
 
 /**
  * A graph's individuals as a database, as an ontology's Terms (`ontology-terms-database`):
- * Gallery and Table views, a search, filters, a sort, a grouping and the properties shown,
- * saved per workspace. A tile takes its class's BFO bucket colour; opening one shows the
+ * Table and Gallery views, a search, filters, a sort, a grouping and the properties shown,
+ * saved per workspace, and Export of the view's rows. A tile takes its class's BFO bucket colour; opening one shows the
  * individual's page.
  */
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
@@ -13,6 +13,8 @@ import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/databa
 import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
 import { DatabaseBody } from '@/components/database-view/views';
 import { OntologyTopicIcon } from '@/components/ontology/ontology-topic-icon';
+import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
+import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
 import { readGraph } from '@/hooks/use-graph-request';
@@ -52,16 +54,17 @@ const DEFAULT_VISIBLE: Record<IndividualViewType, IndividualKey[]> = {
   table: ['class', 'bucket', 'iri', 'outgoing', 'incoming', 'properties'],
 };
 const OPTIONS: DatabaseViewsOptions<IndividualKey, IndividualViewType> = {
-  storagePrefix: 'nexus.graph.individuals.views.v1',
+  // v2: Table comes first.
+  storagePrefix: 'nexus.graph.individuals.views.v2',
   viewTypeLabels: VIEW_TYPE_LABELS,
   propertyKeys: PROPERTIES.map((p) => p.key),
   titleKey: 'name',
   createView: (type, name) => ({ name, type, visible: DEFAULT_VISIBLE[type], filters: [], sort: null, groupBy: null }),
-  defaultViews: () => (['gallery', 'table'] as const).map((type) => OPTIONS.createView(type, VIEW_TYPE_LABELS[type])),
+  defaultViews: () => (['table', 'gallery'] as const).map((type) => OPTIONS.createView(type, VIEW_TYPE_LABELS[type])),
 };
 const VIEW_TYPES: ViewTypeDef<IndividualViewType>[] = [
-  { type: 'gallery', label: VIEW_TYPE_LABELS.gallery, icon: LayoutGrid },
   { type: 'table', label: VIEW_TYPE_LABELS.table, icon: Table2 },
+  { type: 'gallery', label: VIEW_TYPE_LABELS.gallery, icon: LayoutGrid },
 ];
 
 function individualGroups(records: IndividualRecord[], view: ViewConfig<IndividualKey, IndividualViewType>, search: string) {
@@ -127,20 +130,28 @@ function IndividualTile({ record, index, visible, onOpen }: { record: Individual
 }
 
 /** Every individual of a graph, page after page, up to `INDIVIDUALS_LIMIT`. */
-export function useGraphIndividuals(target: KnowledgeGraphTarget, graphUri: string) {
+/**
+ * The graph's first individuals, or with `search` those whose label or IRI holds it (the
+ * server's search, over the whole graph); `null` reads nothing.
+ */
+export function useGraphIndividuals(target: KnowledgeGraphTarget, graphUri: string, search: string | null = '') {
   const [attempt, setAttempt] = useState(0);
-  const key = JSON.stringify([target, graphUri, attempt]);
+  const key = JSON.stringify([target, graphUri, attempt, search]);
   const [state, setState] = useState<{ key: string; items: GraphIndividual[]; truncated: boolean; error: string | null; loading: boolean }>({
     key: '', items: [], truncated: false, error: null, loading: true,
   });
   useEffect(() => {
     const controller = new AbortController();
+    if (search === null) {
+      setState({ key, items: [], truncated: false, error: null, loading: false });
+      return () => controller.abort();
+    }
     setState({ key, items: [], truncated: false, error: null, loading: true });
     void (async () => {
       const items: GraphIndividual[] = [];
       let more = true;
       while (more && items.length < INDIVIDUALS_LIMIT) {
-        const read = explorerRequest(target, 'instances', { graph_uris: [graphUri], class_uris: [], search: '', offset: items.length, limit: PAGE });
+        const read = explorerRequest(target, 'instances', { graph_uris: [graphUri], class_uris: [], search, offset: items.length, limit: PAGE });
         const page = await readGraph<{ items: GraphIndividual[]; has_more: boolean }>(read.endpoint, JSON.stringify(read.body), controller.signal);
         items.push(...page.items.map((item) => ({ ...item, graph_uri: item.graph_uri || graphUri })));
         more = page.has_more && page.items.length > 0;
@@ -153,7 +164,7 @@ export function useGraphIndividuals(target: KnowledgeGraphTarget, graphUri: stri
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the target, the graph and the attempt
   }, [key]);
-  const current = state.key === key ? state : { key, items: [], truncated: false, error: null, loading: true };
+  const current = state.key === key ? state : { key, items: [], truncated: false, error: null, loading: search !== null };
   return { ...current, retry: () => setAttempt((value) => value + 1) };
 }
 
@@ -163,15 +174,25 @@ export function GraphIndividualsDatabase({
   loading,
   error,
   truncated,
+  searchedServer = false,
+  onSearch,
   onRetry,
+  exportName = 'individuals',
   onOpen,
 }: {
   workspaceId: string | null;
   records: IndividualRecord[];
   loading: boolean;
   error: string | null;
+  /** The graph holds more individuals than were read. */
   truncated: boolean;
+  /** The records are the server's answer to the search. */
+  searchedServer?: boolean;
+  /** Told what is typed in the search (the page may ask the server). */
+  onSearch?: (search: string) => void;
   onRetry: () => void;
+  /** The export's file name, before its date. */
+  exportName?: string;
   onOpen?: (record: IndividualRecord) => void;
 }) {
   const api = useDatabaseViews(workspaceId, OPTIONS);
@@ -184,6 +205,18 @@ export function GraphIndividualsDatabase({
   const open = onOpen ?? (() => undefined);
   let index = 0;
 
+  /** The rows of the view, every one of them (not only those shown), with its columns. */
+  const exportRows = (format: UsersExportFormat) => {
+    const columns = PROPERTIES.filter((property) => property.key === 'name' || view.type === 'gallery' || view.visible.includes(property.key));
+    downloadTableExport(
+      columns.map((property) => property.label),
+      shown.flatMap((group) => group.records).map((record) => columns.map((property) => property.values(record).join(', '))),
+      format,
+      `${exportName}_${new Date().toISOString().slice(0, 10)}`,
+      'Individuals',
+    );
+  };
+
   return (
     <div className="ontology-page-database graph-individuals-database">
       <ViewBar
@@ -195,7 +228,9 @@ export function GraphIndividualsDatabase({
         onSearchChange={(value) => {
           setSearch(value);
           setLimit(SHOWN);
+          onSearch?.(value);
         }}
+        actions={<UsersExportMenu onExport={exportRows} disabled={total === 0} />}
         count={total}
         countLabel={(n) => `${n.toLocaleString()} ${n === 1 ? 'individual' : 'individuals'}`}
         defaultFilterProperty="class"
@@ -206,7 +241,9 @@ export function GraphIndividualsDatabase({
       />
       {truncated ? (
         <p className="text-xs text-muted-foreground" role="status">
-          The first {INDIVIDUALS_LIMIT.toLocaleString()} individuals of this graph. Search them on Overview to reach the others.
+          {searchedServer
+            ? `The individuals of the whole graph whose name or IRI holds the search${records.length >= INDIVIDUALS_LIMIT ? ` (the first ${INDIVIDUALS_LIMIT.toLocaleString()})` : ''}.`
+            : `The first ${INDIVIDUALS_LIMIT.toLocaleString()} individuals of this graph: the search reads all of them.`}
         </p>
       ) : null}
       {error ? (

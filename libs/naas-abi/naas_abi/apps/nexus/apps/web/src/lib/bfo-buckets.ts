@@ -40,3 +40,8 @@ export function getBfoBucket(uri: string | undefined): BfoBucketDef | null {
   if (!uri) return null;
   return BFO_BUCKET_BY_URI[uri] ?? null;
 }
+
+/** A bucket's name with its question, as the charts show it: "Process (What)"; Unknown and Entity alone. */
+export function bfoBucketName(bucket: Pick<BfoBucketDef, 'type' | 'label'>): string {
+  return bucket.label === bucket.type ? bucket.type : `${bucket.type} (${bucket.label})`;
+}

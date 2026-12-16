@@ -16,7 +16,11 @@ import {
   type ClassBfoBucketBar,
   type OntologyGapReason,
 } from '@/lib/ontology-hierarchy-quality';
+import { BFO_BUCKET_BY_TYPE, bfoBucketName } from '@/lib/bfo-buckets';
 import { OntologyTopicIcon } from './ontology-topic-icon';
+
+/** "Process (What)": the bucket's BFO name with the question it answers. */
+const barName = (bar: { key: string; label: string }) => (BFO_BUCKET_BY_TYPE[bar.key] ? bfoBucketName(BFO_BUCKET_BY_TYPE[bar.key]) : bar.label);
 
 const REASON_CLASS: Record<OntologyGapReason, string> = {
   label: 'is-label',
@@ -32,11 +36,11 @@ function BfoBucketBar({ bar, onSelect }: { bar: ClassBfoBucketBar; onSelect: (ba
   return (
     <li>
       <button type="button" className="ontology-bfo-bucket-row-button" onClick={() => onSelect(bar)}
-        aria-label={`${bar.label}: ${stat} of classes. Show details`}>
+        aria-label={`${barName(bar)}: ${stat} of classes. Show details`}>
         <div className="ontology-metadata-kind-head">
           <span className="ontology-metadata-kind-name ontology-bfo-bucket-title">
             <span className="ontology-bfo-bucket-swatch" style={{ backgroundColor: bar.color, borderColor: bar.border }} aria-hidden />
-            {bar.label}
+            {barName(bar)}
           </span>
           <span className="ontology-metadata-kind-pct">{stat}</span>
         </div>
@@ -71,7 +75,7 @@ function BfoBucketDetailDialog({
       onClose={onClose}
       title={<span className="inline-flex items-center gap-2">
         <span className="ontology-bfo-bucket-swatch mt-0.5" style={{ backgroundColor: bar.color, borderColor: bar.border }} aria-hidden />
-        {bar.label}
+        {barName(bar)}
       </span>}
       description={countLabel}
     >
