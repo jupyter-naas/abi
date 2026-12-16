@@ -2497,6 +2497,38 @@ class GraphService:
         )
 
     @workspace_graph_operation()
+    async def explorer_neighbors(
+        self,
+        workspace_id: str,
+        graph_uris: list[str],
+        instance_uri: str,
+        direction: str,
+        predicate: str,
+        offset: int,
+        limit: int,
+    ) -> dict[str, Any]:
+        """One page of an individual's neighbours in the readable graphs asked for (#2025)."""
+        from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
+            neighbors,
+            resolve_graphs,
+        )
+
+        packs = await self.list_graphs(workspace_id)
+        selected = resolve_graphs(packs, graph_uris) if graph_uris else []
+        return await asyncio.to_thread(
+            lambda: neighbors(
+                self._get_triple_store(),
+                selected,
+                instance_uri,
+                str(SCHEMA_GRAPH_URI),
+                direction=direction,
+                predicate=predicate,
+                offset=offset,
+                limit=limit,
+            ),
+        )
+
+    @workspace_graph_operation()
     async def clear_cache(self, workspace_id: str) -> None:
         """Invalidate this workspace's caches without flushing other workspaces."""
         namespace = self._get_triple_store().cache_namespace

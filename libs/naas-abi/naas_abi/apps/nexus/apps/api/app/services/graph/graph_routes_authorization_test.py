@@ -126,6 +126,13 @@ def routes(g: str) -> dict[str, tuple]:
             None,
         ),
         "explorer-network": ("POST", "/explorer/network", None, {**ws, "graph_uris": [g]}, None),
+        "explorer-neighbors": (
+            "POST",
+            "/explorer/neighbors",
+            None,
+            {**ws, "graph_uris": [g], "instance_uri": THING},
+            None,
+        ),
         "relation-targets": ("POST", "/discovery/relation-targets", None, body, None),
         "properties": ("POST", "/discovery/properties", None, body, None),
         "instances": ("POST", "/discovery/instances", None, body, None),
@@ -400,6 +407,7 @@ PLATFORM_ROUTES = {
     "overview": "/admin/explorer/overview",
     "instances": "/admin/explorer/instances",
     "network": "/admin/explorer/network",
+    "neighbors": "/admin/explorer/neighbors",
 }
 
 
@@ -410,7 +418,10 @@ async def test_only_the_platform_admin_reads_the_platform_explorer(stack) -> Non
     for user in ("root", "owner", "admin", "viewer", "stranger"):
         async with client(app, user) as http:
             for name, path in PLATFORM_ROUTES.items():
-                response = await http.post("/api/graph" + path, json={"graph_uris": [g]})
+                body: dict[str, object] = {"graph_uris": [g]}
+                if name == "neighbors":
+                    body["instance_uri"] = "urn:a"
+                response = await http.post("/api/graph" + path, json=body)
                 expected = 200 if user == "root" else 403
                 assert response.status_code == expected, (user, name, response.text)
 

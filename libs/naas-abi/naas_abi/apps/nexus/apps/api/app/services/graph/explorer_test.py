@@ -10,8 +10,10 @@ import requests
 from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
     catalog,
     catalog_update_dates,
+    graph_class_links,
     graph_snapshot,
     instances,
+    neighbors,
     network,
     overview,
     resolve_graphs,
@@ -230,6 +232,69 @@ class ExplorerProjectionTest(unittest.TestCase):
             next(item["label"] for item in data["neighbors"] if item["uri"] == str(car)),
             "Car one",
         )
+
+    def test_neighbors_distribution_first_then_a_page(self) -> None:
+        car = URIRef("urn:Car1")
+        self.g1.add((ALICE, URIRef("urn:drives"), car))
+        self.g1.add((car, RDFS.label, Literal("Car one")))
+        self.g1.add((car, RDF.type, URIRef("urn:Car")))
+        self.g1.add((ALICE, URIRef("urn:age"), Literal(40)))
+        self.g2.add((ALICE, URIRef("urn:secret"), URIRef("urn:Hidden")))
+        data = neighbors(self.store, [G1], str(ALICE), SCHEMA)
+        # Literals and rdf:type are not relations; G2 is not read.
+        self.assertEqual(
+            {(d["direction"], d["predicate"], d["count"]) for d in data["distribution"]},
+            {("out", "urn:drives", 1), ("out", "urn:knows", 1)},
+        )
+        self.assertEqual(data["total"], 2)
+        self.assertEqual({item["uri"] for item in data["items"]}, {str(CAROL), str(car)})
+        described = next(item for item in data["items"] if item["uri"] == str(car))
+        self.assertEqual(
+            (described["label"], described["class_uri"], described["graph_uri"]),
+            ("Car one", "urn:Car", G1),
+        )
+        self.assertTrue(all(r["source"] == str(ALICE) for r in data["relations"]))
+
+    def test_neighbors_pages_by_predicate_and_direction(self) -> None:
+        for n in range(5):
+            self.g1.add((URIRef(f"urn:Fan{n}"), URIRef("urn:follows"), ALICE))
+        first = neighbors(self.store, [G1], str(ALICE), SCHEMA, direction="in", limit=2)
+        self.assertEqual(first["total"], 5)
+        self.assertTrue(first["has_more"])
+        self.assertEqual([r["target"] for r in first["relations"]], [str(ALICE)] * 2)
+        rest = neighbors(self.store, [G1], str(ALICE), SCHEMA, direction="in", offset=4, limit=2)
+        self.assertFalse(rest["has_more"])
+        self.assertEqual(len(rest["items"]), 1)
+        only = neighbors(self.store, [G1], str(ALICE), SCHEMA, predicate="urn:knows")
+        self.assertEqual([item["uri"] for item in only["items"]], [str(CAROL)])
+        self.assertEqual(only["total"], 1)
+        self.assertEqual(neighbors(self.store, [], str(ALICE), SCHEMA)["items"], [])
+        with self.assertRaises(GraphQuerySpecError):
+            neighbors(self.store, [G1], str(ALICE), SCHEMA, direction="sideways")
+
+    def test_snapshot_keeps_relation_types_and_class_links(self) -> None:
+        snap = graph_snapshot(self.store, G1)
+        self.assertEqual(snap["relation_counts"], {"urn:knows": 1})
+        # Alice is a Person and an Employee: the one triple links both of her classes to Carol's.
+        self.assertEqual(
+            {(link["source"], link["target"], link["count"]) for link in snap["class_links"]},
+            {(str(PERSON), str(PERSON), 1), (str(EMPLOYEE), str(PERSON), 1)},
+        )
+        self.assertEqual(graph_class_links(self.store, G1, limit=1)[0]["count"], 1)
+        data = self.summary([G1, G2])
+        self.assertEqual(
+            data["relation_types"], [{"uri": "urn:knows", "label": "urn:knows", "count": 1}]
+        )
+        self.assertEqual(len(data["class_links"]), 2)
+
+    def test_composition_is_unknown_for_an_older_snapshot(self) -> None:
+        def older(_: Any, uri: str) -> dict[str, Any]:
+            snap = graph_snapshot(self.store, uri)
+            return {k: v for k, v in snap.items() if k not in ("relation_counts", "class_links")}
+
+        data = overview(self.store, self.packs, [G1], SCHEMA, snapshot=older)
+        self.assertIsNone(data["relation_types"])
+        self.assertIsNone(data["class_links"])
 
     def test_network_paging_incoming_edges_and_duplicate_memberships(self) -> None:
         data = network(self.store, [G1], [str(PERSON)], "", 1, 1, SCHEMA)
@@ -639,6 +704,31 @@ class ExplorerEndpointTest(unittest.IsolatedAsyncioTestCase):
                     service,
                 )
             self.assertEqual(caught.exception.status_code, 403)
+
+    async def test_neighbors_workspace_guard_and_forbidden_graph(self) -> None:
+        from fastapi import HTTPException
+        from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.primary import (
+            graph__primary_adapter__FastAPI as api,
+        )
+
+        service: Any = SimpleNamespace(
+            explorer_neighbors=AsyncMock(side_effect=GraphAccessError("denied"))
+        )
+        request = api.ExplorerNeighborsRequest(workspace_id="ws", instance_uri="urn:a")
+        with patch.object(api, "graph_section_service", AsyncMock(side_effect=HTTPException(403))):
+            with self.assertRaises(HTTPException):
+                await api.explorer_neighbors(
+                    request, cast(Any, SimpleNamespace(id="user")), service
+                )
+        service.explorer_neighbors.assert_not_called()
+        with patch.object(api, "graph_section_service", AsyncMock(return_value=service)):
+            with self.assertRaises(HTTPException) as caught:
+                await api.explorer_neighbors(
+                    request, cast(Any, SimpleNamespace(id="user")), service
+                )
+            self.assertEqual(caught.exception.status_code, 403)
+        with self.assertRaises(ValueError):
+            api.ExplorerNeighborsRequest(workspace_id="ws", instance_uri="urn:a", limit=101)
 
     async def test_pagination_validation_and_graph_error(self) -> None:
         from fastapi import HTTPException

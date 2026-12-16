@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
@@ -158,6 +158,16 @@ class ExplorerInstancesRequest(ExplorerRequest):
     limit: int = Field(default=50, ge=1, le=100)
 
 
+class ExplorerNeighborsRequest(ExplorerRequest):
+    """One page of an individual's neighbours, its distribution first (#2025)."""
+
+    instance_uri: str = Field(min_length=1, max_length=2048)
+    direction: Literal["any", "out", "in"] = "any"
+    predicate: str = Field(default="", max_length=2048)
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=50, ge=1, le=100)
+
+
 @router.post("/explorer/catalog", dependencies=READ)
 async def explorer_catalog(
     request: ExplorerRequest,
@@ -233,6 +243,29 @@ async def explorer_network(
             request.graph_uris,
             request.class_uris,
             request.search,
+            request.offset,
+            request.limit,
+        )
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/explorer/neighbors", dependencies=READ)
+async def explorer_neighbors(
+    request: ExplorerNeighborsRequest,
+    user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, Any]:
+    graph_service = await graph_section_service(graph_service, user.id, request.workspace_id)
+    try:
+        return await graph_service.explorer_neighbors(
+            request.workspace_id,
+            request.graph_uris,
+            request.instance_uri,
+            request.direction,
+            request.predicate,
             request.offset,
             request.limit,
         )
@@ -391,6 +424,38 @@ async def platform_explorer_network(
             request.graph_uris,
             request.class_uris,
             request.search,
+            request.offset,
+            request.limit,
+        )
+    )
+
+
+class PlatformExplorerNeighborsRequest(PlatformExplorerRequest):
+    instance_uri: str = Field(min_length=1, max_length=2048)
+    direction: Literal["any", "out", "in"] = "any"
+    predicate: str = Field(default="", max_length=2048)
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=50, ge=1, le=100)
+
+
+@router.post("/admin/explorer/neighbors")
+async def platform_explorer_neighbors(
+    request: PlatformExplorerNeighborsRequest,
+    _admin: User = Depends(require_superadmin),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, Any]:
+    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
+        PLATFORM_SCOPE,
+    )
+
+    service = await _platform_graph_service(graph_service)
+    return await _platform_read(
+        service.explorer_neighbors(
+            PLATFORM_SCOPE,
+            request.graph_uris,
+            request.instance_uri,
+            request.direction,
+            request.predicate,
             request.offset,
             request.limit,
         )

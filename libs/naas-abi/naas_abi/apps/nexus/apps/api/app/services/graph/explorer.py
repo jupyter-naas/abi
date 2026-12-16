@@ -11,6 +11,7 @@ from typing import Any, Protocol
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
     GraphAccessError,
     GraphPackData,
+    GraphQuerySpecError,
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import (
     sparql_iri,
@@ -342,6 +343,11 @@ def graph_snapshot(store: QueryStore, graph_uri: str, skip: Iterable[str] = ()) 
         ),
         **dict.fromkeys(SNAPSHOT_METRICS),
         "unreadable_predicates": [],
+        # The graph's composition (#2024): IRI-object triples per predicate and the
+        # links between classes. `None` until computed; never a KPI.
+        "relation_counts": None,
+        "class_links": None,
+        "composition_unavailable": [],
         "unavailable": [],
         # Failed because the store was unreachable, not because of the data.
         "transient": [],
@@ -376,6 +382,7 @@ def graph_snapshot(store: QueryStore, graph_uri: str, skip: Iterable[str] = ()) 
             raise ValueError("predicate list unavailable")
         relations = literal_values = 0
         readable = 0
+        relation_counts: dict[str, int] = {}
         for predicate in snapshot["predicates"]:
             if predicate == RDF_TYPE:
                 continue  # never a relation; typed objects are IRIs
@@ -404,12 +411,15 @@ def graph_snapshot(store: QueryStore, graph_uri: str, skip: Iterable[str] = ()) 
                 snapshot["unreadable_predicates"].append(predicate)
                 continue
             readable += 1
+            if int(row["iris"]):
+                relation_counts[predicate] = int(row["iris"])
             relations += int(row["iris"])
             literal_values += int(row["literals"])
         if not readable and snapshot["unreadable_predicates"]:
             raise ValueError("no predicate has readable objects")
         snapshot["relations"] = relations
         snapshot["literal_values"] = literal_values
+        snapshot["relation_counts"] = relation_counts
 
     def instance_counts() -> None:
         schema_typed = f"{SCHEMA_TYPES} ?s a ?schemaType"
@@ -464,6 +474,9 @@ def graph_snapshot(store: QueryStore, graph_uri: str, skip: Iterable[str] = ()) 
                 counts[uri] = n
         snapshot["classes"] = counts
 
+    def class_links() -> None:
+        snapshot["class_links"] = graph_class_links(store, graph_uri)
+
     skipped = set(skip)
     for metric, compute, companion in (
         ("predicates", predicates, None),
@@ -480,7 +493,50 @@ def graph_snapshot(store: QueryStore, graph_uri: str, skip: Iterable[str] = ()) 
             snapshot["unavailable"].append(companion)
             if metric in snapshot["transient"]:
                 snapshot["transient"].append(companion)
+    # The composition is a nicety of the Overview: a failure leaves it unknown, never
+    # the graph's figures unavailable.
+    if "class_links" in skipped:
+        snapshot["composition_unavailable"].append("class_links")
+    else:
+        try:
+            class_links()
+        except Exception as exc:
+            if _is_transient(exc):
+                raise
+            logger.warning("Explorer: class links unavailable for %s: %s", graph_uri, exc)
+            snapshot["composition_unavailable"].append("class_links")
     return snapshot
+
+
+# The links between classes a snapshot keeps: the heaviest first.
+CLASS_LINK_LIMIT = 500
+
+
+def graph_class_links(
+    store: QueryStore, graph_uri: str, limit: int = CLASS_LINK_LIMIT
+) -> list[dict[str, Any]]:
+    """The relations of one graph aggregated by the classes of their ends: for each
+    (subject class, object class), the IRI-object triples joining them, `rdf:type` and
+    schema constructs aside. An individual of several classes counts in each pair, so
+    the counts say how strongly two classes are linked, not how many triples there are."""
+    found: list[dict[str, Any]] = []
+    for row in rows(
+        store,
+        f"""
+      SELECT ?sc ?oc (COUNT(*) AS ?n) WHERE {{ GRAPH {sparql_iri(graph_uri)} {{
+        ?s ?p ?o . FILTER(isIRI(?o) && ?p != rdf:type)
+        ?s a ?sc . ?o a ?oc .
+        FILTER(isIRI(?sc) && isIRI(?oc))
+      }} }} GROUP BY ?sc ?oc ORDER BY DESC(?n) ?sc ?oc LIMIT {int(limit) * 2}
+    """,
+    ):
+        source, target = str(row["sc"]), str(row["oc"])
+        if {source, target} & (_SCHEMA_TYPE_URIS | {NAMED}):
+            continue
+        found.append({"source": source, "target": target, "count": int(row["n"])})
+        if len(found) >= limit:
+            break
+    return found
 
 
 def _graph_kpis(snapshot: dict[str, Any]) -> dict[str, int | None]:
@@ -652,6 +708,46 @@ def overview(
         ],
         "unavailable": sorted({m for item in snapshots for m in item["unavailable"]}),
         "pending": pending,
+        **composition(snapshots),
+    }
+
+
+# What the Overview's composition lists of the relation types.
+RELATION_TYPE_LIMIT = 50
+
+
+def composition(snapshots: list[dict[str, Any]]) -> dict[str, Any]:
+    """The selection's composition from its snapshots (#2024): relation types (IRI-object
+    triples per predicate, summed) and the links between classes (summed per pair).
+    `None` when no snapshot has computed it yet (one taken before it existed)."""
+    counted = [s["relation_counts"] for s in snapshots if s.get("relation_counts") is not None]
+    linked = [s["class_links"] for s in snapshots if s.get("class_links") is not None]
+    predicates: dict[str, int] = {}
+    for item in counted:
+        for uri, count in item.items():
+            predicates[uri] = predicates.get(uri, 0) + int(count)
+    pairs: dict[tuple[str, str], int] = {}
+    for links in linked:
+        for link in links:
+            key = (link["source"], link["target"])
+            pairs[key] = pairs.get(key, 0) + int(link["count"])
+    return {
+        "relation_types": [
+            {"uri": uri, "label": local_name(uri), "count": count}
+            for uri, count in sorted(predicates.items(), key=lambda item: (-item[1], item[0]))[
+                :RELATION_TYPE_LIMIT
+            ]
+        ]
+        if counted
+        else None,
+        "class_links": [
+            {"source": source, "target": target, "count": count}
+            for (source, target), count in sorted(
+                pairs.items(), key=lambda item: (-item[1], item[0])
+            )[:CLASS_LINK_LIMIT]
+        ]
+        if linked
+        else None,
     }
 
 
@@ -928,56 +1024,8 @@ def network(
     neighbors = {
         (str(row["g"]), str(row[side])) for row in relations for side in ("s", "o")
     } - seed_keys
-    resources: dict[tuple[str, str], dict[str, str]] = {
-        (graph, uri): {
-            "graph_uri": graph,
-            "uri": uri,
-            "label": local_name(uri),
-            "class_uri": "",
-            "class_label": "",
-        }
-        for graph, uri in sorted(neighbors)
-    }
-    if resources:
-        pairs = (
-            "VALUES (?g ?s) { "
-            + " ".join(f"({sparql_iri(g)} {sparql_iri(s)})" for g, s in resources)
-            + " }"
-        )
-        neighbor_labels: dict[tuple[str, str], str] = {}
-        for row in rows(
-            store,
-            f"""
-            SELECT ?g ?s ?label ?type WHERE {{ {pairs} GRAPH ?g {{
-                {{ ?s rdfs:label ?label . FILTER(isLiteral(?label) && STRLEN(STR(?label)) > 0) }}
-                UNION {{ ?s a ?type . FILTER(isIRI(?type) && ?type != owl:NamedIndividual) }}
-            }} }}
-        """,
-        ):
-            key = str(row["g"]), str(row["s"])
-            item = resources[key]
-            if row.get("label"):
-                label = str(row["label"])
-                neighbor_labels[key] = min(neighbor_labels.get(key, label), label)
-                item["label"] = neighbor_labels[key]
-            if row.get("type"):
-                kind = str(row["type"])
-                item["class_uri"] = min(item["class_uri"] or kind, kind)
-                item["class_label"] = local_name(item["class_uri"])
-    predicates = {str(row["p"]) for row in relations}
-    names: dict[str, str] = {}
-    if predicates:
-        for row in rows(
-            store,
-            f"""
-            SELECT ?p (MIN(STR(?rawLabel)) AS ?label) WHERE {{
-                VALUES ?p {{ {" ".join(map(sparql_iri, sorted(predicates)))} }}
-                {values(sorted(set(graphs + [schema_uri])))}
-                GRAPH ?g {{ ?p rdfs:label ?rawLabel }}
-            }} GROUP BY ?p
-        """,
-        ):
-            names[str(row["p"])] = str(row["label"])
+    resources = describe_resources(store, sorted(neighbors))
+    names = predicate_labels(store, {str(row["p"]) for row in relations}, graphs, schema_uri)
     result["neighbors"] = list(resources.values())
     result["relations"] = [
         {
@@ -989,4 +1037,185 @@ def network(
         }
         for row in relations
     ]
+    return result
+
+
+def describe_resources(
+    store: QueryStore, keys: Iterable[tuple[str, str]]
+) -> dict[tuple[str, str], dict[str, str]]:
+    """`(graph, IRI)` -> the resource as a page lists it: its label (the smallest, else its
+    local name) and its class (the smallest typed IRI other than `owl:NamedIndividual`),
+    each read in that graph only."""
+    resources: dict[tuple[str, str], dict[str, str]] = {
+        (graph, uri): {
+            "graph_uri": graph,
+            "uri": uri,
+            "label": local_name(uri),
+            "class_uri": "",
+            "class_label": "",
+        }
+        for graph, uri in keys
+    }
+    if not resources:
+        return resources
+    pairs = (
+        "VALUES (?g ?s) { "
+        + " ".join(f"({sparql_iri(g)} {sparql_iri(s)})" for g, s in resources)
+        + " }"
+    )
+    labels: dict[tuple[str, str], str] = {}
+    for row in rows(
+        store,
+        f"""
+        SELECT ?g ?s ?label ?type WHERE {{ {pairs} GRAPH ?g {{
+            {{ ?s rdfs:label ?label . FILTER(isLiteral(?label) && STRLEN(STR(?label)) > 0) }}
+            UNION {{ ?s a ?type . FILTER(isIRI(?type) && ?type != owl:NamedIndividual) }}
+        }} }}
+    """,
+    ):
+        key = str(row["g"]), str(row["s"])
+        item = resources[key]
+        if row.get("label"):
+            label = str(row["label"])
+            labels[key] = min(labels.get(key, label), label)
+            item["label"] = labels[key]
+        if row.get("type"):
+            kind = str(row["type"])
+            item["class_uri"] = min(item["class_uri"] or kind, kind)
+            item["class_label"] = local_name(item["class_uri"])
+    return resources
+
+
+def predicate_labels(
+    store: QueryStore, predicates: Iterable[str], graphs: list[str], schema_uri: str
+) -> dict[str, str]:
+    """The `rdfs:label` of each predicate found in the graphs or the schema graph."""
+    wanted = sorted(set(predicates))
+    if not wanted:
+        return {}
+    return {
+        str(row["p"]): str(row["label"])
+        for row in rows(
+            store,
+            f"""
+            SELECT ?p (MIN(STR(?rawLabel)) AS ?label) WHERE {{
+                VALUES ?p {{ {" ".join(map(sparql_iri, wanted))} }}
+                {values(sorted(set(graphs + [schema_uri])))}
+                GRAPH ?g {{ ?p rdfs:label ?rawLabel }}
+            }} GROUP BY ?p
+        """,
+        )
+    }
+
+
+NEIGHBOR_DIRECTIONS = ("any", "out", "in")
+
+
+def neighbors(
+    store: QueryStore,
+    graphs: list[str],
+    instance_uri: str,
+    schema_uri: str,
+    *,
+    direction: str = "any",
+    predicate: str = "",
+    offset: int = 0,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """One page of an individual's direct neighbours in `graphs` (the caller's readable
+    ones), with its distribution first: how many neighbours each (direction, predicate)
+    reaches, so a hub of thousands of links shows its groups before any of them (#2025).
+
+    The page follows `direction` (`out`: the individual is the subject; `in`: the
+    object) and `predicate`, ordered by direction, predicate and IRI; each neighbour is
+    described in one graph that holds the link (its provenance). `rdf:type` and literal
+    objects are not relations."""
+    if direction not in NEIGHBOR_DIRECTIONS:
+        raise GraphQuerySpecError(f"Unknown direction: {direction}")
+    result: dict[str, Any] = {
+        "uri": instance_uri,
+        "distribution": [],
+        "items": [],
+        "relations": [],
+        "total": 0,
+        "has_more": False,
+    }
+    if not graphs:
+        return result
+    node = sparql_iri(instance_uri)
+    out_side = f'{{ {node} ?p ?other . BIND("out" AS ?dir) }}'
+    in_side = f'{{ ?other ?p {node} . BIND("in" AS ?dir) }}'
+
+    def body(sides: list[str], extra: str = "") -> str:
+        return f"""{values(graphs)} GRAPH ?g {{
+            {" UNION ".join(sides)}
+            FILTER(isIRI(?other) && ?p != rdf:type) {extra}
+        }}"""
+
+    distribution = rows(
+        store,
+        f"""
+        SELECT ?dir ?p (COUNT(DISTINCT ?other) AS ?n) WHERE {{ {body([out_side, in_side])} }}
+        GROUP BY ?dir ?p ORDER BY DESC(?n) ?dir ?p
+    """,
+    )
+    sides = (
+        [out_side]
+        if direction == "out"
+        else [in_side]
+        if direction == "in"
+        else [out_side, in_side]
+    )
+    narrow = f"FILTER(?p = {sparql_iri(predicate)})" if predicate else ""
+    page = rows(
+        store,
+        f"""
+        SELECT ?dir ?p ?other (MIN(STR(?g)) AS ?graph) WHERE {{ {body(sides, narrow)} }}
+        GROUP BY ?dir ?p ?other ORDER BY ?dir ?p ?other
+        LIMIT {int(limit) + 1} OFFSET {int(offset)}
+    """,
+    )
+    result["has_more"] = len(page) > limit
+    page = page[:limit]
+    names = predicate_labels(
+        store,
+        {str(row["p"]) for row in distribution} | {str(row["p"]) for row in page},
+        graphs,
+        schema_uri,
+    )
+    result["distribution"] = [
+        {
+            "direction": str(row["dir"]),
+            "predicate": str(row["p"]),
+            "label": names.get(str(row["p"]), local_name(str(row["p"]))),
+            "count": int(row["n"]),
+        }
+        for row in distribution
+    ]
+    result["total"] = sum(
+        item["count"]
+        for item in result["distribution"]
+        if (direction == "any" or item["direction"] == direction)
+        and (not predicate or item["predicate"] == predicate)
+    )
+    described = describe_resources(
+        store, sorted({(str(row["graph"]), str(row["other"])) for row in page})
+    )
+    seen: set[str] = set()
+    for row in page:
+        other, graph, kind = str(row["other"]), str(row["graph"]), str(row["p"])
+        if other not in seen:
+            seen.add(other)
+            result["items"].append(described[(graph, other)])
+        outgoing = str(row["dir"]) == "out"
+        result["relations"].append(
+            {
+                "graph_uri": graph,
+                "source": instance_uri if outgoing else other,
+                "target": other if outgoing else instance_uri,
+                "predicate": kind,
+                "label": names.get(kind, local_name(kind)),
+                "direction": str(row["dir"]),
+            }
+        )
     return result
