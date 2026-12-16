@@ -260,15 +260,7 @@ export function GraphTabsPage({
           <>
           <div className="graph-overview-knowledge">
             <section className="graph-overview-section" aria-label="Knowledge universe">
-              <GraphKnowledgeUniverse
-                target={target}
-                graphUri={graphUri}
-                overview={overview}
-                labels={labels}
-                bucketOf={bucketOf}
-                onOpenClass={exploreClass}
-                onOpenIndividual={(uri) => onNavigate(explorerQuery(graphTabQuery(query, 'network'), { focus: uri }))}
-              />
+              <GraphKnowledgeUniverse overview={overview} labels={labels} bucketOf={bucketOf} onOpenClass={exploreClass} />
             </section>
             <section className="graph-overview-composition" aria-label="Knowledge composition">
             <GraphKnowledgeComposition

@@ -10,7 +10,6 @@ import {
   forceLayout,
   forceLayout3d,
   hideIndividual,
-  individualsUniverse,
   radialLayout,
   seedExploration,
   universeFrame,
@@ -170,15 +169,4 @@ describe('overview and clusters', () => {
     expect(frame.reach).toBeGreaterThan(14);
   });
 
-  it('draws the individuals read, sized by their relations, links once per pair', () => {
-    const pages = [
-      { items: [person(1), person(2)], neighbors: [person(3)], relations: [rel('urn:p1', 'urn:p2'), rel('urn:p2', 'urn:p1', 'urn:likes'), rel('urn:p1', 'urn:p3'), rel('urn:p1', 'urn:out')] },
-      { items: [person(2), person(4)], relations: [] },
-    ];
-    const model = individualsUniverse(pages, bucketOf, 3);
-    expect(model.nodes.map((node) => node.id)).toEqual(['urn:p1', 'urn:p2', 'urn:p4']);
-    expect(model.leftOut).toBe(1);
-    expect(model.links).toEqual([expect.objectContaining({ source: 'urn:p1', target: 'urn:p2', count: 2 })]);
-    expect(model.nodes[0]).toMatchObject({ count: 1, detail: 'Person', bucket: BFO_BUCKET_BY_TYPE['Material Entity'] });
-  });
 });

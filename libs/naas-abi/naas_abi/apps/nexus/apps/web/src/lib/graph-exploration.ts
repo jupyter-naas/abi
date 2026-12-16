@@ -434,8 +434,6 @@ export interface UniverseNode {
   bucket: BfoBucketDef;
   /** Its radius in scene units: the cube root of its individuals, so volume follows the count. */
   radius: number;
-  /** An individual's class (the individuals view); a class has none. */
-  detail?: string;
 }
 export interface UniverseLink {
   source: string;
@@ -481,51 +479,6 @@ export function universeModel(
     })),
     links: [...pairs.values()].map((link) => ({ ...link, width: Math.round((0.15 + Math.log10(1 + link.count) * 0.35) * 100) / 100 })),
     leftOut: counted.length - kept.length,
-  };
-}
-
-/**
- * The universe of individuals (#2024): the individuals the graph's network pages read (each
- * page, its seeds and their neighbours) as spheres coloured by their BFO bucket and sized by
- * the relations drawn, and those relations as links. `budget` caps the spheres, seeds first.
- */
-export function individualsUniverse(
-  pages: Array<{ items: ReadIndividual[]; neighbors?: ReadIndividual[]; relations?: ReadRelation[] }>,
-  bucketOf: (classUri: string) => BfoBucketDef,
-  budget = EXPLORE_BUDGET.subgraph,
-): { nodes: UniverseNode[]; links: UniverseLink[]; leftOut: number } {
-  const seen = new Map<string, ReadIndividual>();
-  for (const page of pages) for (const item of page.items) if (!seen.has(item.uri)) seen.set(item.uri, item);
-  for (const page of pages) for (const item of page.neighbors ?? []) if (!seen.has(item.uri)) seen.set(item.uri, item);
-  const kept = [...seen.values()].slice(0, budget);
-  const ids = new Set(kept.map((item) => item.uri));
-  const pairs = new Map<string, UniverseLink>();
-  const degree = new Map<string, number>();
-  for (const page of pages)
-    for (const relation of page.relations ?? []) {
-      if (!ids.has(relation.source) || !ids.has(relation.target) || relation.source === relation.target) continue;
-      const [a, b] = relation.source < relation.target ? [relation.source, relation.target] : [relation.target, relation.source];
-      const key = `${a}|${b}`;
-      const entry = pairs.get(key) ?? { source: a, target: b, count: 0, width: 0 };
-      if (!pairs.has(key)) {
-        degree.set(a, (degree.get(a) ?? 0) + 1);
-        degree.set(b, (degree.get(b) ?? 0) + 1);
-      }
-      entry.count += 1;
-      pairs.set(key, entry);
-    }
-  const most = Math.max(1, ...degree.values());
-  return {
-    nodes: kept.map((item) => ({
-      id: item.uri,
-      label: item.label || localName(item.uri),
-      count: degree.get(item.uri) ?? 0,
-      bucket: bucketOf(item.class_uri ?? ''),
-      radius: Math.round((4 + Math.cbrt((degree.get(item.uri) ?? 0) / most) * 9) * 10) / 10,
-      detail: item.class_label || (item.class_uri ? localName(item.class_uri) : ''),
-    })),
-    links: [...pairs.values()].map((link) => ({ ...link, width: Math.round((0.15 + Math.log10(1 + link.count) * 0.35) * 100) / 100 })),
-    leftOut: seen.size - kept.length,
   };
 }
 
@@ -644,15 +597,16 @@ export function separateSpheres(pos: Point3[], radii: number[], gap = 4, passes 
 export function universeFrame(
   nodes: UniverseNode[],
   positions: Record<string, Point3>,
-): { centre: Point3; reach: number; across: number; up: number } {
-  if (!nodes.length) return { centre: { x: 0, y: 0, z: 0 }, reach: 10, across: 10, up: 10 };
-  const centre = { x: 0, y: 0, z: 0 };
-  for (const node of nodes) {
-    const p = positions[node.id];
-    centre.x += p.x / nodes.length;
-    centre.y += p.y / nodes.length;
-    centre.z += p.z / nodes.length;
-  }
+): { centre: Point3; reach: number; across: number; up: number; depth: number } {
+  if (!nodes.length) return { centre: { x: 0, y: 0, z: 0 }, reach: 10, across: 10, up: 10, depth: 0 };
+  // The middle of the box the spheres fill, not their mean: a crowded side would pull the mean
+  // off and leave the drawing off centre on screen.
+  const middle = (axis: 'x' | 'y' | 'z') => {
+    const low = Math.min(...nodes.map((node) => positions[node.id][axis] - node.radius));
+    const high = Math.max(...nodes.map((node) => positions[node.id][axis] + node.radius));
+    return (low + high) / 2;
+  };
+  const centre = { x: middle('x'), y: middle('y'), z: middle('z') };
   const reaches = nodes
     .map((node) => {
       const p = positions[node.id];
@@ -663,7 +617,9 @@ export function universeFrame(
   // Across and up hold every class: the layout keeps them together, so none is far out.
   const across = Math.max(...nodes.map((node) => Math.abs(positions[node.id].x - centre.x) + node.radius));
   const up = Math.max(...nodes.map((node) => Math.abs(positions[node.id].y - centre.y) + node.radius));
-  return { centre, reach: Math.max(reach, 12), across: Math.max(across, 12), up: Math.max(up, 12) };
+  // How far the nearest sphere stands out toward the camera: seen closer, it is drawn further out.
+  const depth = Math.max(...nodes.map((node) => positions[node.id].z - centre.z + node.radius));
+  return { centre, reach: Math.max(reach, 12), across: Math.max(across, 12), up: Math.max(up, 12), depth: Math.max(depth, 0) };
 }
 
 // ── Clusters ─────────────────────────────────────────────────────────────────────────

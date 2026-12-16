@@ -1,11 +1,9 @@
 'use client';
 
 /**
- * Overview › Knowledge universe (#2024): the graph in 3D, in two views.
- *   Classes      one super-node per class (its individuals set its size, its BFO bucket its
- *                colour) and the relations between classes summed by the read model.
- *   Individuals  the first pages of the graph's individuals and their neighbours (a few hundred,
- *                read when the view is picked), sized by their relations drawn.
+ * Overview › Knowledge universe (#2024): the graph's classes in 3D, one super-node per class
+ * (its individuals set its size, its BFO bucket its colour) and the relations between classes
+ * summed by the read model.
  * Positions come from a force layout over the links: closeness says two are linked, not that
  * they mean the same. Drawn with three.js; a 2D view of the same layout without WebGL.
  */
@@ -15,27 +13,11 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import { Maximize2, RotateCcw } from 'lucide-react';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
-import { readGraph } from '@/hooks/use-graph-request';
-import { explorerRequest, type ExplorerOverview, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
-import {
-  EXPLORE_BUDGET,
-  forceLayout3d,
-  individualsUniverse,
-  universeFrame,
-  universeModel,
-  type Point3,
-  type ReadIndividual,
-  type ReadRelation,
-  type UniverseNode,
-} from '@/lib/graph-exploration';
+import type { ExplorerOverview } from '@/lib/graph-explorer';
+import { forceLayout3d, universeFrame, universeModel, type Point3, type UniverseNode } from '@/lib/graph-exploration';
 
 /** The super-nodes drawn at most (the heaviest classes). */
 export const UNIVERSE_BUDGET = 300;
-/** The individuals view reads this many network pages of 100 (their neighbours come along). */
-const INDIVIDUAL_PAGES = 3;
-export type UniverseView = 'classes' | 'individuals';
-type NetworkPage = { items: ReadIndividual[]; neighbors?: ReadIndividual[]; relations?: ReadRelation[]; has_more?: boolean; relations_truncated?: boolean };
-type IndividualsRead = { pages: NetworkPage[]; loading: boolean; error: string | null; more: boolean };
 const LABELLED = 14;
 
 function webglAvailable(): boolean {
@@ -48,67 +30,24 @@ function webglAvailable(): boolean {
 }
 
 export default function GraphKnowledgeUniverse({
-  target,
-  graphUri,
   overview,
   labels,
   bucketOf,
   onOpenClass,
-  onOpenIndividual,
 }: {
-  target: KnowledgeGraphTarget;
-  graphUri: string;
   overview: ExplorerOverview;
   labels: Map<string, string>;
   bucketOf: (classUri: string) => BfoBucketDef;
   onOpenClass: (classUri: string) => void;
-  /** Explore an individual in Graphs. */
-  onOpenIndividual: (uri: string) => void;
 }) {
-  const [view, setView] = useState<UniverseView>('classes');
-  const [individuals, setIndividuals] = useState<IndividualsRead | null>(null);
-  const wantIndividuals = view === 'individuals' || individuals !== null;
-  // The individuals are read once, when their view is first picked; each page shows as it comes.
-  useEffect(() => {
-    if (!wantIndividuals) return;
-    const controller = new AbortController();
-    setIndividuals({ pages: [], loading: true, error: null, more: false });
-    void (async () => {
-      const pages: NetworkPage[] = [];
-      const seen = new Set<string>();
-      let more = true;
-      // Pages until the spheres' budget is met: a page brings its seeds and their neighbours.
-      while (more && pages.length < INDIVIDUAL_PAGES && seen.size < EXPLORE_BUDGET.subgraph) {
-        const read = explorerRequest(target, 'network', { graph_uris: [graphUri], class_uris: [], search: '', offset: pages.length * 100, limit: 100 });
-        const page = await readGraph<NetworkPage>(read.endpoint, JSON.stringify(read.body), controller.signal);
-        pages.push(page);
-        for (const item of [...page.items, ...(page.neighbors ?? [])]) seen.add(item.uri);
-        more = !!page.has_more && page.items.length > 0;
-        const going = more && pages.length < INDIVIDUAL_PAGES && seen.size < EXPLORE_BUDGET.subgraph;
-        if (!controller.signal.aborted) setIndividuals({ pages: [...pages], loading: going, error: null, more });
-      }
-    })().catch((reason: unknown) => {
-      if (!controller.signal.aborted)
-        setIndividuals((current) => ({ pages: current?.pages ?? [], loading: false, error: reason instanceof Error ? reason.message : 'Could not read the individuals.', more: false }));
-    });
-    return () => controller.abort();
-  }, [wantIndividuals, target, graphUri]);
-  const model = useMemo(
-    () =>
-      view === 'classes'
-        ? universeModel(overview.classes, overview.class_links, bucketOf, labels, UNIVERSE_BUDGET)
-        : individualsUniverse(individuals?.pages ?? [], bucketOf),
-    [view, overview, bucketOf, labels, individuals],
-  );
-  // Individuals are many and small: they sit closer than classes.
-  const positions = useMemo(() => forceLayout3d(model.nodes, model.links, model.nodes.length > 200 ? 90 : 140, view === 'classes' ? 60 : 26, view === 'classes' ? 0.05 : 4), [model, view]);
+  const model = useMemo(() => universeModel(overview.classes, overview.class_links, bucketOf, labels, UNIVERSE_BUDGET), [overview, bucketOf, labels]);
+  const positions = useMemo(() => forceLayout3d(model.nodes, model.links), [model]);
   const host = useRef<HTMLDivElement | null>(null);
   const frame = useRef<HTMLDivElement | null>(null);
   const reset = useRef<() => void>(() => undefined);
   const [webgl] = useState(() => (typeof window === 'undefined' ? true : webglAvailable()));
   const [hover, setHover] = useState<{ node: UniverseNode; x: number; y: number } | null>(null);
   const [selected, setSelected] = useState<UniverseNode | null>(null);
-  const buckets = useMemo(() => [...new Map(model.nodes.map((node) => [node.bucket.type, node.bucket])).values()], [model.nodes]);
 
   useEffect(() => {
     const element = host.current;
@@ -127,12 +66,13 @@ export default function GraphKnowledgeUniverse({
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(50, width / height, 1, 20000);
     // Frame the classes: the camera stands far enough for all of them to fit.
-    const { centre, reach, across, up: rise } = universeFrame(model.nodes, positions);
+    const { centre, reach, across, up: rise, depth } = universeFrame(model.nodes, positions);
     const target = new THREE.Vector3(centre.x, centre.y, centre.z);
     // Far enough for the classes to fill the width or the height, whichever binds first.
     const half = Math.tan((camera.fov / 2) * (Math.PI / 180));
-    const distance = Math.max(rise / half, across / (half * camera.aspect), reach * 0.8) * 1.12;
-    const home = target.clone().add(new THREE.Vector3(0, distance * 0.12, distance));
+    // Straight in front of the middle, so the drawing sits at the centre of the stage.
+    const distance = (Math.max(rise / half, across / (half * camera.aspect), reach * 0.8) + depth) * 1.08;
+    const home = target.clone().add(new THREE.Vector3(0, 0, distance));
     camera.position.copy(home);
     camera.far = distance * 20;
     camera.updateProjectionMatrix();
@@ -266,42 +206,21 @@ export default function GraphKnowledgeUniverse({
     else void node.requestFullscreen?.();
   };
 
-  const choose = (next: UniverseView) => {
-    setView(next);
-    setSelected(null);
-    setHover(null);
-  };
-  const noun = view === 'classes' ? ['class', 'classes'] : ['individual', 'individuals'];
-  const truncatedRelations = view === 'individuals' && (individuals?.pages ?? []).some((page) => page.relations_truncated);
-  let empty: string | null = null;
-  if (!model.nodes.length)
-    empty =
-      view === 'classes'
-        ? 'No counted class yet: the universe appears once the graph\'s counts are computed.'
-        : individuals?.loading || !individuals
-          ? 'Reading the individuals…'
-          : individuals.error || 'This graph holds no individuals.';
+  const empty = model.nodes.length ? null : "No counted class yet: the universe appears once the graph's counts are computed.";
 
   return (
     <article ref={frame} className="ontology-hierarchy-bfo-card graph-universe" aria-labelledby="graph-universe-title">
       <div className="ontology-bfo-buckets-head">
-        <div className="graph-universe-title">
+        <div className="graph-universe-heading">
           <h2 id="graph-universe-title" className="ontology-viz-title">
             Knowledge universe
-          </h2>          <div className="ontology-hierarchy-gap-quick" role="group" aria-label="Universe view">
-            {(['classes', 'individuals'] as const).map((id) => (
-              <button key={id} type="button" className="ontology-quick-filter" aria-pressed={view === id} onClick={() => choose(id)}>
-                {id === 'classes' ? 'Classes' : 'Individuals'}
-              </button>
-            ))}
-          </div>
+          </h2>
+          <span className="graph-workspace-count graph-universe-meta">
+            {model.nodes.length.toLocaleString()} {model.nodes.length === 1 ? 'class' : 'classes'} · {model.links.length.toLocaleString()} {model.links.length === 1 ? 'link' : 'links'}
+            {model.leftOut ? ` · the ${model.nodes.length} largest of ${model.nodes.length + model.leftOut}` : ''}
+          </span>
         </div>
         <div className="graph-universe-tools">
-          <span className="graph-workspace-count">
-            {model.nodes.length.toLocaleString()} {model.nodes.length === 1 ? noun[0] : noun[1]} · {model.links.length.toLocaleString()} {model.links.length === 1 ? 'link' : 'links'}
-            {view === 'classes' && model.leftOut ? ` · the ${model.nodes.length} largest of ${model.nodes.length + model.leftOut}` : ''}
-            {view === 'individuals' && individuals?.loading ? ' · reading more…' : view === 'individuals' && individuals?.more ? ` · read from the first ${(individuals.pages.length * 100).toLocaleString()} of the graph` : ''}
-          </span>
           <button type="button" className="graph-icon-button" title="Reset the camera" aria-label="Reset the camera" onClick={() => reset.current()}>
             <RotateCcw size={14} aria-hidden />
           </button>
@@ -314,46 +233,33 @@ export default function GraphKnowledgeUniverse({
         {empty ? (
           <p className="ontology-dashboard-empty graph-universe-stage graph-universe-empty">{empty}</p>
         ) : webgl ? (
-          <div ref={host} className="graph-universe-stage" role="img" aria-label={`Knowledge universe: ${noun[1]} in 3D`} />
+          <div ref={host} className="graph-universe-stage" role="img" aria-label="Knowledge universe: classes in 3D" />
         ) : (
           <UniverseFlat nodes={model.nodes} links={model.links} positions={positions} onSelect={setSelected} />
         )}
         {hover ? (
           <div className="graph-universe-tooltip" style={{ left: hover.x + 12, top: hover.y + 12 }}>
             <strong>{hover.node.label}</strong>
-            <span>
-              {view === 'classes'
-                ? `${hover.node.count.toLocaleString()} individuals · ${bfoBucketName(hover.node.bucket)}`
-                : `${hover.node.detail || 'No class'} · ${hover.node.count.toLocaleString()} ${hover.node.count === 1 ? 'relation' : 'relations'} drawn`}
-            </span>
+            <span>{`${hover.node.count.toLocaleString()} individuals · ${bfoBucketName(hover.node.bucket)}`}</span>
           </div>
         ) : null}
         {selected ? (
           <div className="graph-universe-selection">
             <strong>{selected.label}</strong>
             <span>
-              {view === 'classes' ? `${selected.count.toLocaleString()} individuals` : selected.detail || 'No class'} · {bfoBucketName(selected.bucket)}
+              {selected.count.toLocaleString()} individuals · {bfoBucketName(selected.bucket)}
             </span>
-            <button type="button" className="ontology-quick-filter" onClick={() => (view === 'classes' ? onOpenClass(selected.id) : onOpenIndividual(selected.id))}>
+            <button type="button" className="ontology-quick-filter" onClick={() => onOpenClass(selected.id)}>
               Explore in Graphs
             </button>
           </div>
         ) : null}
       </div>
-      <ul className="graph-workspace-legend graph-universe-legend" aria-label="Legend">
-        {buckets.map((bucket) => (
-          <li key={bucket.type}>
-            <span style={{ background: bucket.color }} />
-            {bucket.label}
-          </li>
-        ))}
+      <ul className="graph-workspace-legend graph-universe-legend" aria-label="How to read it">
         <li className="graph-workspace-legend-note">
-          {view === 'classes'
-            ? 'Size: individuals of the class. Thickness: relations between classes.'
-            : 'Size: relations drawn. Links: relations between the individuals read (the first pages of the graph and their neighbours).'}{' '}
-          Positions: a force layout over the links, not a measure of meaning.
-          {view === 'classes' && overview.class_links == null ? ' The links appear with the next count refresh of this graph.' : ''}
-          {truncatedRelations ? ' Some relations were left out (200 per page at most).' : ''}
+          Size: individuals of the class. Thickness: relations between classes. Positions: a force layout over the links, not a measure of
+          meaning.
+          {overview.class_links == null ? ' The links appear with the next count refresh of this graph.' : ''}
         </li>
       </ul>
     </article>
