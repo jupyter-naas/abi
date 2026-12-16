@@ -2513,8 +2513,13 @@ the order is passed over); a session recorded on the organisation's key moves
 to a login at its next start. With none that can run it (no login, none with
 room, logins not offered in the workspace, a delivery that gives no login), the
 start is refused with the reason (`AGENTS_LOGIN`; `no_credential`,
-`usage_limit` or `login_not_offered`). The runner's own moves (`moving`) keep
-to the person's logins as for any session.
+`usage_limit` or `login_not_offered`). A profile whose program takes no
+personal login at all is refused for a work agent too (`AGENTS_NO_LOGIN`,
+`no_credential`, naming the profile and its program), at its start, a resume
+and a recovery or move of the runner: there is no exception that runs a work
+agent on the organisation's key. A person's own session of such a program
+still runs on the key. The runner's own moves (`moving`) keep to the person's
+logins as for any session.
 
 **In the sandbox.** The OpenShell delivery (`takes_logins`) grants the
 login with `coding_environment.grant_login` as the provider type of the

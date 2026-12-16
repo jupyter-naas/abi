@@ -29,7 +29,9 @@ shows on their own key. The session records that account (``started_by``),
 so every start, resume or recovery of it follows this rule, whoever calls
 (its owner in person too). With no login of the person that can run it (none,
 none with room, logins not offered, an engine that gives no login), it is
-refused, saying why (``AGENTS_LOGIN``).
+refused, saying why (``AGENTS_LOGIN``). One whose program takes no personal
+login at all is refused too (``AGENTS_NO_LOGIN``): no exception runs it on the
+organisation's key.
 
 This module imports no adapter.
 """
@@ -79,6 +81,11 @@ NOT_OFFERED = "Your own logins are not offered in this workspace"
 AGENTS_LOGIN = (
     "A coordinator or a Master runs on its person's own login, never on the "
     "organisation's key, and no login of yours can run it."
+)
+AGENTS_NO_LOGIN = (
+    "A coordinator or a Master runs on its person's own login, never on the "
+    "organisation's key, and the program of profile {profile} ({program}) "
+    "takes no personal login: choose a profile whose program takes one."
 )
 NO_ORGANISATION_KEY = (
     "This profile has no organisation key: choose one of your own logins"
@@ -292,7 +299,17 @@ class SessionCredentials:
             return None
         kinds = login_kinds(profile)
         if not kinds:
-            return ORGANISATION_KEY  # its program takes no login
+            # Its program takes no login: the organisation's key, never for a
+            # work agent's session (a start, a resume, a recovery or a move).
+            if self._agents_session(session, context):
+                raise CredentialRefused(
+                    "no_credential",
+                    AGENTS_NO_LOGIN.format(
+                        profile=profile.name or profile.id,
+                        program=profile.program or profile.id,
+                    ),
+                )
+            return ORGANISATION_KEY
         org = organisation_key(profile)
         if not moving and self._agents_session(session, context):
             return self._agents_login(session, kinds, choice)
