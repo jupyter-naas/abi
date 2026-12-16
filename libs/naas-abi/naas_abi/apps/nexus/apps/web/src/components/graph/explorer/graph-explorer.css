@@ -550,7 +550,6 @@
 .knowledge-graph-page .data-card-facts > div { min-width: 0; }
 .knowledge-graph-page .data-card-facts dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The Knowledge tab: the graphs by name (IRI on hover), five then See more. */
-.graphs-knowledge { padding-top: 12px; }
 .graphs-knowledge-name { color: inherit; text-decoration: underline; text-decoration-color: var(--border-hex); text-underline-offset: 2px; }
 .graphs-knowledge-name:hover { color: var(--foreground-hex); text-decoration-color: currentColor; }
 .graphs-knowledge-more { margin-left: 8px; font-size: 12px; color: var(--workspace-accent, var(--primary-hex)); }
