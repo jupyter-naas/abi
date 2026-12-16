@@ -187,3 +187,22 @@ describe('Explore layouts keep cards readable', () => {
     expect(Math.max(...ys)).toBeLessThan(Math.max(...xs));
   });
 });
+
+describe('forceLayout with individuals linked to nothing', () => {
+  it('packs them in a grid under the linked ones, not on a ring around them', () => {
+    const ids = ['a', 'b', 'c', ...Array.from({ length: 12 }, (_, i) => `lone-${i}`)];
+    const at = forceLayout(ids, [{ source: 'a', target: 'b' }, { source: 'b', target: 'c' }], { spacing: 100 });
+    const bottom = Math.max(at.a.y, at.b.y, at.c.y);
+    const lone = ids.slice(3).map((id) => at[id]);
+    expect(lone.every((p) => p.y > bottom)).toBe(true);
+    expect(new Set(lone.map((p) => `${p.x}:${p.y}`)).size).toBe(12);
+    const rows = new Set(lone.map((p) => p.y)).size;
+    expect(rows).toBeGreaterThan(1);
+    expect(rows).toBeLessThan(12);
+  });
+
+  it('lays out a graph with no link at all as before', () => {
+    const at = forceLayout(['x', 'y'], [], { spacing: 100 });
+    expect(Object.keys(at)).toEqual(['x', 'y']);
+  });
+});

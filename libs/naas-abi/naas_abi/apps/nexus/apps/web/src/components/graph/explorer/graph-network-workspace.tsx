@@ -57,7 +57,20 @@ export function GraphNetworkWorkspace({
   );
 
   let body;
-  if (mode === 'clusters') body = <GraphClustersMode bar={bar} overview={overview} labels={labels} bucketOf={bucketOf} onExploreClass={exploreClass} initialWithin={new URLSearchParams(query).get('within')} />;
+  if (mode === 'clusters') body = (
+      <GraphClustersMode
+        bar={bar}
+        target={target}
+        graphUri={graphUri}
+        overview={overview}
+        labels={labels}
+        bucketOf={bucketOf}
+        onExploreClass={exploreClass}
+        onExploreIndividual={(uri) => onNavigate(explorerQuery(query, { mode: null, seedClass: null, focus: uri }))}
+        onOpenIndividual={onOpenIndividual}
+        initialWithin={new URLSearchParams(query).get('within')}
+      />
+    );
   else if (mode === 'paths')
     body = (
       <GraphModePending

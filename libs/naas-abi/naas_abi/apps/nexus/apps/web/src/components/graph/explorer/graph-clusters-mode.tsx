@@ -5,26 +5,88 @@
  * grouped by BFO category (or one cluster per class, within a category after a drill-down),
  * sized by their individuals, with the relations between groups summed from the read model's
  * class links. Every cluster is a real group: nothing is computed by a community algorithm.
+ * "Instances" shows individuals instead: the graph's first ones with their neighbours and
+ * relations (Explore's seed), coloured by BFO category.
  */
-import { useMemo, useState, type ReactNode } from 'react';
-import { ArrowLeft, Search, SlidersHorizontal, X } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ArrowLeft, ArrowUpRight, Search, SlidersHorizontal, X } from 'lucide-react';
 import { ToolbarButton } from '@/components/database-view/primitives';
 import { Notice } from '@/components/ui/notice';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
-import type { ExplorerOverview } from '@/lib/graph-explorer';
-import { bucketByType, clusterGraph, forceLayout, type ClusterGrouping } from '@/lib/graph-exploration';
+import { readGraph } from '@/hooks/use-graph-request';
+import { explorerRequest, type ExplorerOverview, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
+import {
+  EXPLORE_BUDGET,
+  bucketByType,
+  clusterGraph,
+  forceLayout,
+  type ClusterGrouping,
+  type ReadIndividual,
+  type ReadRelation,
+} from '@/lib/graph-exploration';
 import { GraphFlowCanvas } from './graph-flow-canvas';
 import { NETWORK_SEARCH_INPUT, type NetworkBarSlots } from './graph-network-bar';
 
+type Grouping = ClusterGrouping | 'instances';
+const GROUPINGS: Array<{ id: Grouping; label: string }> = [
+  { id: 'class', label: 'Classes' },
+  { id: 'instances', label: 'Instances' },
+  { id: 'bucket', label: 'BFO buckets' },
+];
+type InstancePage = { items: ReadIndividual[]; neighbors?: ReadIndividual[]; relations?: ReadRelation[]; relations_truncated?: boolean };
+
+/** The individuals and relations of a network page, once each, as canvas discs and lines. */
+export function instanceNetwork(page: InstancePage, bucketOf: (classUri: string) => BfoBucketDef, search = '') {
+  const individuals = new Map<string, ReadIndividual>();
+  for (const item of [...page.items, ...(page.neighbors ?? [])]) if (!individuals.has(item.uri)) individuals.set(item.uri, item);
+  const needle = search.trim().toLowerCase();
+  const kept = needle
+    ? new Set([...individuals.values()].filter((item) => (item.label || item.uri).toLowerCase().includes(needle)).map((item) => item.uri))
+    : new Set(individuals.keys());
+  const seen = new Set<string>();
+  const relations: ReadRelation[] = [];
+  const degree = new Map<string, number>();
+  for (const relation of page.relations ?? []) {
+    const key = `${relation.source}|${relation.predicate}|${relation.target}`;
+    if (seen.has(key) || relation.source === relation.target || !kept.has(relation.source) || !kept.has(relation.target)) continue;
+    seen.add(key);
+    relations.push(relation);
+    for (const end of [relation.source, relation.target]) degree.set(end, (degree.get(end) ?? 0) + 1);
+  }
+  const nodes = [...kept].map((uri) => {
+    const item = individuals.get(uri)!;
+    const bucket = bucketOf(item.class_uri ?? '');
+    return {
+      id: uri,
+      label: item.label || uri.split(/[#/]/).pop() || uri,
+      detail: item.class_label || '',
+      color: bucket.color,
+      border: bucket.border,
+      size: 44 + Math.min(degree.get(uri) ?? 0, 12) * 4,
+      classUri: item.class_uri ?? '',
+    };
+  });
+  return { nodes, relations, degree };
+}
+
 export function GraphClustersMode({
   bar,
+  target,
+  graphUri,
   overview,
   labels,
   bucketOf,
   onExploreClass,
+  onExploreIndividual,
+  onOpenIndividual,
   initialWithin = null,
 }: {
   bar: (slots?: NetworkBarSlots) => ReactNode;
+  target: KnowledgeGraphTarget;
+  graphUri: string;
+  /** Opens Explore on one individual. */
+  onExploreIndividual: (uri: string) => void;
+  onOpenIndividual?: (uri: string) => void;
   overview: ExplorerOverview | null;
   /** A BFO category to open on (from the Overview's composition). */
   initialWithin?: string | null;
@@ -32,7 +94,7 @@ export function GraphClustersMode({
   bucketOf: (classUri: string) => BfoBucketDef;
   onExploreClass: (classUri: string) => void;
 }) {
-  const [grouping, setGrouping] = useState<ClusterGrouping>('class');
+  const [grouping, setGrouping] = useState<Grouping>('class');
   const [within, setWithin] = useState<string | null>(initialWithin);
   const [selected, setSelected] = useState<string | null>(null);
   const [minWeight, setMinWeight] = useState(1);
@@ -40,7 +102,7 @@ export function GraphClustersMode({
   const [left, setLeft] = useState(true);
   const classes = useMemo(() => overview?.classes ?? [], [overview]);
   const links = overview?.class_links;
-  const grouped = useMemo(() => clusterGraph(classes, links, bucketOf, labels, within ? 'class' : grouping, within), [classes, links, bucketOf, labels, grouping, within]);
+  const grouped = useMemo(() => clusterGraph(classes, links, bucketOf, labels, within || grouping === 'instances' ? 'class' : grouping, within), [classes, links, bucketOf, labels, grouping, within]);
   // The search keeps the clusters whose name, or one of whose classes, holds it.
   const model = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -64,6 +126,30 @@ export function GraphClustersMode({
         .slice(0, 8)
     : [];
 
+  // Instances: Explore's graph seed, read once when the grouping is first asked for.
+  const showInstances = grouping === 'instances' && !within;
+  const [instancePage, setInstancePage] = useState<{ page: InstancePage | null; error: string | null }>({ page: null, error: null });
+  useEffect(() => {
+    if (!showInstances || instancePage.page) return;
+    const controller = new AbortController();
+    const request = explorerRequest(target, 'network', { graph_uris: [graphUri], class_uris: [], search: '', offset: 0, limit: EXPLORE_BUDGET.seed });
+    readGraph<InstancePage>(request.endpoint, JSON.stringify(request.body), controller.signal)
+      .then((page) => setInstancePage({ page, error: null }))
+      .catch((reason: unknown) => {
+        if (!controller.signal.aborted) setInstancePage({ page: null, error: reason instanceof Error ? reason.message : 'Could not load the individuals.' });
+      });
+    return () => controller.abort();
+  }, [showInstances, instancePage.page, target, graphUri]);
+  const instanceModel = useMemo(() => (instancePage.page ? instanceNetwork(instancePage.page, bucketOf, search) : null), [instancePage.page, bucketOf, search]);
+  const instancePositions = useMemo(
+    () =>
+      instanceModel
+        ? forceLayout(instanceModel.nodes.map((node) => node.id), instanceModel.relations.map((relation) => ({ source: relation.source, target: relation.target, weight: 1 })), { spacing: 110 })
+        : {},
+    [instanceModel],
+  );
+  const instance = showInstances && instanceModel ? instanceModel.nodes.find((node) => node.id === selected) ?? null : null;
+
   const choices = within ? (
     <div className="ontology-hierarchy-gap-quick graph-workspace-layouts">
       <button type="button" className="ontology-quick-filter inline-flex items-center gap-1" onClick={() => { setWithin(null); setSelected(within); }}>
@@ -73,7 +159,7 @@ export function GraphClustersMode({
     </div>
   ) : (
     <div className="ontology-hierarchy-gap-quick graph-workspace-layouts" role="group" aria-label="Group by">
-      {(['class', 'bucket'] as const).map((id) => (
+      {GROUPINGS.map(({ id, label }) => (
         <button
           key={id}
           type="button"
@@ -84,17 +170,21 @@ export function GraphClustersMode({
             setSelected(null);
           }}
         >
-          {id === 'bucket' ? 'BFO buckets' : 'Classes'}
+          {label}
         </button>
       ))}
     </div>
   );
   const slots: NetworkBarSlots = {
-    count: `${model.clusters.length} ${model.clusters.length === 1 ? 'cluster' : 'clusters'} · ${shownLinks.length} ${shownLinks.length === 1 ? 'link' : 'links'}`,
+    count: showInstances
+      ? instanceModel
+        ? `${instanceModel.nodes.length} individuals · ${instanceModel.relations.length} relations`
+        : ''
+      : `${model.clusters.length} ${model.clusters.length === 1 ? 'cluster' : 'clusters'} · ${shownLinks.length} ${shownLinks.length === 1 ? 'link' : 'links'}`,
     search: (
       <div className="relative">
         <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
-        <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search" aria-label="Search the clusters" className={NETWORK_SEARCH_INPUT} />
+        <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search" aria-label={showInstances ? 'Search the individuals' : 'Search the clusters'} className={NETWORK_SEARCH_INPUT} />
       </div>
     ),
     tools: (
@@ -116,6 +206,15 @@ export function GraphClustersMode({
         <h4>Layout</h4>
         {choices}
       </section>
+      {showInstances ? (
+        <section className="graph-workspace-section">
+          <h4>Individuals</h4>
+          <p className="graph-workspace-hint">
+            The graph&apos;s first {EXPLORE_BUDGET.seed} individuals with their neighbours and relations (200 at most), coloured by BFO category. Select one to see its links; open it in
+            Explore to follow them further.
+          </p>
+        </section>
+      ) : (
       <section className="graph-workspace-section">
         <h4>Relations between groups</h4>
         <p className="graph-workspace-hint">A line joins two groups when their individuals are related; its weight is the number of relations. Hide the lighter lines to read the main ones.</p>
@@ -125,9 +224,79 @@ export function GraphClustersMode({
           <span>{minWeight.toLocaleString()}</span>
         </label>
       </section>
+      )}
     </aside>
   ) : null;
 
+  if (showInstances)
+    return (
+      <>
+        {bar(slots)}
+        <div className="graph-workspace-body" data-mode="clusters">
+          {filters}
+          <section className="graph-workspace-centre" aria-label="Instances">
+            {instancePage.page?.relations_truncated ? (
+              <p className="graph-workspace-notice" role="status">Some relations were left out (200 at most): open an individual in Explore to page through its own.</p>
+            ) : null}
+            <div className="graph-workspace-canvas">
+              {instanceModel ? (
+                <GraphFlowCanvas
+                  nodes={instanceModel.nodes}
+                  edges={instanceModel.relations.map((relation) => ({
+                    id: `${relation.source}|${relation.predicate}|${relation.target}`,
+                    source: relation.source,
+                    target: relation.target,
+                    label: relation.label || relation.predicate.split(/[#/]/).pop() || relation.predicate,
+                  }))}
+                  positions={instancePositions}
+                  selectedId={selected}
+                  showEdgeLabels={false}
+                  frameSelection
+                  fitKey={`instances:${instanceModel.nodes.length}`}
+                  onSelect={setSelected}
+                  onOpen={onExploreIndividual}
+                  ariaLabel="Individuals canvas"
+                />
+              ) : instancePage.error ? (
+                <p className="ontology-dashboard-empty" role="alert">{instancePage.error}</p>
+              ) : (
+                <p className="ontology-dashboard-empty" role="status">Loading the individuals…</p>
+              )}
+            </div>
+            <p className="graph-workspace-legend-note">Double click an individual to explore it.</p>
+          </section>
+          {instance ? (
+            <aside className="graph-workspace-panel graph-workspace-right" aria-label="Selected individual">
+              <div className="graph-workspace-panel-head">
+                <strong className="truncate" title={instance.label}>{instance.label}</strong>
+                {onOpenIndividual ? (
+                  <button type="button" className="graph-icon-button" aria-label={`Open the page of ${instance.label}`} title="Open its page" onClick={() => onOpenIndividual(instance.id)}>
+                    <ArrowUpRight size={14} aria-hidden />
+                  </button>
+                ) : null}
+                <span className="flex-1" />
+                <button type="button" className="graph-icon-button" aria-label="Close" onClick={() => setSelected(null)}>
+                  <X size={14} aria-hidden />
+                </button>
+              </div>
+              <p className="graph-inspector-meta">{[instance.detail, bfoBucketName(bucketOf(instance.classUri))].filter(Boolean).join(' · ')}</p>
+              <p className="graph-inspector-uri">{instance.id}</p>
+              <dl className="graph-cluster-figures">
+                <div>
+                  <dt>Relations shown</dt>
+                  <dd>{(instanceModel?.degree.get(instance.id) ?? 0).toLocaleString()}</dd>
+                </div>
+              </dl>
+              <div className="graph-workspace-actions">
+                <button type="button" className="ontology-quick-filter" onClick={() => onExploreIndividual(instance.id)}>
+                  Open in Explore
+                </button>
+              </div>
+            </aside>
+          ) : null}
+        </div>
+      </>
+    );
   if (!overview)
     return (
       <>

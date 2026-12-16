@@ -317,6 +317,31 @@ export function forceLayout(
   links: Array<{ source: string; target: string; weight?: number }>,
   options: { iterations?: number; spacing?: number; fixed?: Record<string, Point> } = {},
 ): Record<string, Point> {
+  // The individuals that link to nothing shown would settle on a wide ring around the others:
+  // they go in a compact grid under the linked ones instead.
+  const known = new Set(ids);
+  const linked = new Set<string>();
+  for (const link of links)
+    if (link.source !== link.target && known.has(link.source) && known.has(link.target)) {
+      linked.add(link.source);
+      linked.add(link.target);
+    }
+  const loose = ids.filter((id) => !linked.has(id) && !options.fixed?.[id]);
+  if (loose.length && loose.length < ids.length) {
+    const spacing = options.spacing ?? 140;
+    const placed = forceLayout(ids.filter((id) => !loose.includes(id)), links, options);
+    const points = Object.values(placed);
+    const left = Math.min(...points.map((p) => p.x));
+    const right = Math.max(...points.map((p) => p.x));
+    const bottom = Math.max(...points.map((p) => p.y));
+    const columns = Math.max(1, Math.min(loose.length, Math.max(Math.floor((right - left) / spacing) + 1, Math.ceil(Math.sqrt(loose.length * 2)))));
+    const width = (columns - 1) * spacing;
+    const start = (left + right) / 2 - width / 2;
+    loose.forEach((id, i) => {
+      placed[id] = { x: Math.round(start + (i % columns) * spacing), y: Math.round(bottom + spacing * (1.5 + Math.floor(i / columns))) };
+    });
+    return placed;
+  }
   const n = ids.length;
   if (!n) return {};
   const spacing = options.spacing ?? 140;
