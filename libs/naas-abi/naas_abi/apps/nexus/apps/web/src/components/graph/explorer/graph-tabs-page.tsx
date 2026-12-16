@@ -232,7 +232,7 @@ export function GraphTabsPage({
   // The Individuals tab's views: the graph's, then the database's, in one bar.
   const view: IndividualsView = individualsView(query);
   const showView = (next: IndividualsView) =>
-    onNavigate(explorerQuery(query, { mode: next === 'explore' ? null : next, seedClass: null, focus: null, within: null }));
+    onNavigate(explorerQuery(query, { mode: next === 'explore' ? null : next, seedClass: null, seedBucket: null, focus: null, within: null }));
   const graphTabs = EXPLORATION_MODES.map((item, index) => (
     <BarTabButton
       key={item.id}

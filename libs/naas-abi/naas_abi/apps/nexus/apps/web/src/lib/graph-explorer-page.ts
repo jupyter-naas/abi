@@ -51,7 +51,7 @@ export function individualsView(query: string): IndividualsView {
 
 /** The query of a tab: an individual's page, its origin and the network's pick are left behind. */
 export function graphTabQuery(query: string, tab: GraphTab): string {
-  return explorerQuery(query, { view: TAB_VIEW[tab], selected: null, selectedGraph: null, from: null, mode: null, seedClass: null, focus: null, within: null });
+  return explorerQuery(query, { view: TAB_VIEW[tab], selected: null, selectedGraph: null, from: null, mode: null, seedClass: null, seedBucket: null, focus: null, within: null });
 }
 
 /** The individual whose page the query opens, with its graph (the sidebar's, or the one it was opened in). */

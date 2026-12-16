@@ -156,6 +156,9 @@ export function useGraphIndividuals(target: KnowledgeGraphTarget, graphUri: stri
         const page = await readGraph<{ items: GraphIndividual[]; has_more: boolean }>(read.endpoint, JSON.stringify(read.body), controller.signal);
         items.push(...page.items.map((item) => ({ ...item, graph_uri: item.graph_uri || graphUri })));
         more = page.has_more && page.items.length > 0;
+        // Each page shows as it lands: the table does not wait for the last one.
+        if (more && items.length < INDIVIDUALS_LIMIT && !controller.signal.aborted)
+          setState({ key, items: [...items], truncated: false, error: null, loading: true });
       }
       if (!controller.signal.aborted) setState({ key, items, truncated: more, error: null, loading: false });
     })().catch((error: unknown) => {
@@ -282,7 +285,7 @@ export function GraphIndividualsDatabase({
             Retry
           </button>
         </Notice>
-      ) : loading || !(api.hydrated || !workspaceId) ? (
+      ) : (loading && records.length === 0) || !(api.hydrated || !workspaceId) ? (
         <Loading label="Loading individuals…" />
       ) : total === 0 ? (
         <p className="ontology-dashboard-empty">{records.length ? 'No individual matches this view. Change the search or the filters.' : 'This graph holds no individuals.'}</p>

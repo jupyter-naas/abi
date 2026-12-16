@@ -30,13 +30,18 @@ PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 PREFIX owl: <http://www.w3.org/2002/07/owl#>
 """
 NAMED = "http://www.w3.org/2002/07/owl#NamedIndividual"
+# An individual's picture: a logo or a portrait URL the graph holds (an absolute path the API
+# serves, or a web URL). Read for the individuals a page draws, so the graph can show them.
+IMAGE_PATTERN = """{ ?s ?imageProperty ?image .
+  FILTER(isLiteral(?image) && REGEX(STR(?imageProperty), "(logo|portrait)_url$")
+    && (STRSTARTS(STR(?image), "/") || STRSTARTS(STR(?image), "http"))) }"""
 # A typed IRI is an instance, except resources declaring schema constructs.
 INSTANCE = """
 ?s a ?instanceType . FILTER(isIRI(?s) && isIRI(?instanceType))
 FILTER(?instanceType NOT IN (owl:Class, rdfs:Class, owl:Ontology,
  owl:ObjectProperty, owl:DatatypeProperty, owl:AnnotationProperty,
  rdf:Property, rdfs:Datatype, owl:Restriction, owl:Axiom))
-FILTER NOT EXISTS { ?s a ?schemaType .
+MINUS { ?s a ?schemaType .
  VALUES ?schemaType { owl:Class rdfs:Class owl:Ontology owl:ObjectProperty
  owl:DatatypeProperty owl:AnnotationProperty rdf:Property rdfs:Datatype owl:Restriction owl:Axiom } }
 """
@@ -851,7 +856,7 @@ def _instance_pairs_one_graph(
         f"""
       SELECT DISTINCT ?s WHERE {{
         GRAPH {sparql_iri(graph_uri)} {{
-          {INSTANCE} {class_filter} {search_filter}
+          {class_filter} {INSTANCE} {search_filter}
         }}
       }} ORDER BY ?s LIMIT {limit} OFFSET {offset}
     """,
@@ -953,15 +958,19 @@ def instances(
     for row in rows(
         store,
         f"""
-      SELECT ?g ?s ?type ?label WHERE {{
+      SELECT ?g ?s ?type ?label ?image WHERE {{
         {pairs} GRAPH ?g {{
           {{ ?s a ?type . FILTER(isIRI(?type)) }}
           UNION {{ ?s rdfs:label ?label . FILTER(isLiteral(?label)) }}
+          UNION {IMAGE_PATTERN}
         }}
       }}
     """,
     ):
         key = str(row["g"]), str(row["s"])
+        if row.get("image"):
+            image = str(row["image"])
+            items[key]["image"] = min(items[key].get("image") or image, image)
         if row.get("type"):
             types.setdefault(key, set()).add(str(row["type"]))
         if row.get("label"):
@@ -1110,14 +1119,18 @@ def describe_resources(
     for row in rows(
         store,
         f"""
-        SELECT ?g ?s ?label ?type WHERE {{ {pairs} GRAPH ?g {{
+        SELECT ?g ?s ?label ?type ?image WHERE {{ {pairs} GRAPH ?g {{
             {{ ?s rdfs:label ?label . FILTER(isLiteral(?label) && STRLEN(STR(?label)) > 0) }}
             UNION {{ ?s a ?type . FILTER(isIRI(?type) && ?type != owl:NamedIndividual) }}
+            UNION {IMAGE_PATTERN}
         }} }}
     """,
     ):
         key = str(row["g"]), str(row["s"])
         item = resources[key]
+        if row.get("image"):
+            image = str(row["image"])
+            item["image"] = min(item.get("image") or image, image)
         if row.get("label"):
             label = str(row["label"])
             labels[key] = min(labels.get(key, label), label)

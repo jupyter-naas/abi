@@ -264,6 +264,19 @@ class ExplorerProjectionTest(unittest.TestCase):
             "Car one",
         )
 
+    def test_network_carries_logos_and_portraits(self) -> None:
+        car = URIRef("urn:Car1")
+        self.g1.add((ALICE, URIRef("urn:abi/portrait_url"), Literal("/api/portraits/alice.png")))
+        self.g1.add((ALICE, URIRef("urn:abi/portrait_path"), Literal("drive/alice.png")))
+        self.g1.add((ALICE, URIRef("urn:drives"), car))
+        self.g1.add((car, URIRef("urn:abi/logo_url"), Literal("https://example.org/car.svg")))
+        # A local file is no URL the browser can read.
+        self.g1.add((CAROL, URIRef("urn:abi/logo_url"), Literal("file:///tmp/carol.png")))
+        data = network(self.store, [G1], [str(EMPLOYEE)], "", 0, 50, SCHEMA)
+        self.assertEqual(data["items"][0]["image"], "/api/portraits/alice.png")
+        images = {item["uri"]: item.get("image") for item in data["neighbors"]}
+        self.assertEqual(images, {str(car): "https://example.org/car.svg", str(CAROL): None})
+
     def test_neighbors_distribution_first_then_a_page(self) -> None:
         car = URIRef("urn:Car1")
         self.g1.add((ALICE, URIRef("urn:drives"), car))

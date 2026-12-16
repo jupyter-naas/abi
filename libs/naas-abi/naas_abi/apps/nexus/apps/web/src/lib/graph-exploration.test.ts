@@ -5,6 +5,7 @@ import {
   addToExploration,
   bucketByType,
   bucketDistribution,
+  classShown,
   clusterGraph,
   collapseIndividual,
   emptyExploration,
@@ -13,7 +14,10 @@ import {
   forceLayout3d,
   hideIndividual,
   radialLayout,
+  resetFilters,
   seedExploration,
+  seedFilters,
+  toggleClassFilter,
   universeFrame,
   universeModel,
   visibleExploration,
@@ -27,6 +31,20 @@ const person = (n: number) => ({ uri: `urn:p${n}`, label: `P${n}`, class_uri: 'u
 const rel = (s: string, t: string, p = 'urn:knows') => ({ source: s, target: t, predicate: p, label: p.slice(4) });
 
 describe('exploration state', () => {
+  it('opens a class or a category from Clusters on it alone; a new seed drops the last filters', () => {
+    const firm = { uri: 'urn:f1', label: 'F1', class_uri: 'urn:Firm', class_label: 'Firm' };
+    const mandate = { uri: 'urn:m1', label: 'M1', class_uri: 'urn:Mandate', class_label: 'Mandate' };
+    const before = { ...emptyExploration(G), hiddenPredicates: ['urn:knows'], hiddenBuckets: ['Realizable'] };
+    const seeded = seedExploration(before, 'class:urn:Person', [person(1), person(2)], [], [firm, mandate]);
+    expect([seeded.hiddenPredicates, seeded.hiddenBuckets]).toEqual([[], []]);
+    expect(seedFilters(seeded, 'class:urn:Person', bucketOf).hiddenClasses.sort()).toEqual(['urn:Firm', 'urn:Mandate']);
+    // A category keeps its classes (Person and Firm are both material entities).
+    expect(seedFilters(seeded, 'bucket:Material Entity', bucketOf).hiddenBuckets).toEqual(['Realizable']);
+    expect(seedFilters(seeded, 'individual:urn:p1', bucketOf)).toBe(seeded);
+    const reset = resetFilters({ ...seedFilters(seeded, 'class:urn:Person', bucketOf), hidden: ['urn:p2'], hiddenPredicates: ['urn:x'] });
+    expect([reset.hiddenBuckets, reset.hiddenClasses, reset.hiddenPredicates, reset.hidden]).toEqual([[], [], [], []]);
+  });
+
   it('adds individuals and only the relations between drawn ones', () => {
     const state = addToExploration(emptyExploration(G), [person(1), person(2)], [rel('urn:p1', 'urn:p2'), rel('urn:p1', 'urn:out')]);
     expect(Object.keys(state.nodes)).toEqual(['urn:p1', 'urn:p2']);
@@ -219,9 +237,18 @@ describe('class filter of an exploration', () => {
     },
   };
 
-  it('lists the classes of the categories kept, by individuals', () => {
+  it('keeps listing the classes of a category left out, unticked', () => {
     expect(explorationFacets(state, bucketOf).classes.map((item) => item.uri).sort()).toEqual(['Act', 'Organization', 'Person']);
-    expect(explorationFacets({ ...state, hiddenBuckets: ['Process'] }, bucketOf).classes.map((item) => item.uri).sort()).toEqual(['Organization', 'Person']);
+    const filters = { hiddenBuckets: ['Process'], hiddenClasses: [] as string[] };
+    const listed = explorationFacets({ ...state, ...filters }, bucketOf).classes;
+    expect(listed.map((item) => item.uri).sort()).toEqual(['Act', 'Organization', 'Person']);
+    expect(listed.filter((item) => classShown(filters, item)).map((item) => item.uri).sort()).toEqual(['Organization', 'Person']);
+  });
+
+  it('ticks a class of a category left out: the category comes back with that class alone', () => {
+    const item = { uri: 'Act', bucket: 'Process' };
+    expect(toggleClassFilter({ hiddenBuckets: ['Process', 'Site'], hiddenClasses: ['Act'] }, item, ['Act', 'Meeting'])).toEqual({ hiddenBuckets: ['Site'], hiddenClasses: ['Meeting'] });
+    expect(toggleClassFilter({ hiddenBuckets: [], hiddenClasses: [] }, item, ['Act'])).toEqual({ hiddenBuckets: [], hiddenClasses: ['Act'] });
   });
 
   it('leaves the individuals of a hidden class out of the drawing', () => {

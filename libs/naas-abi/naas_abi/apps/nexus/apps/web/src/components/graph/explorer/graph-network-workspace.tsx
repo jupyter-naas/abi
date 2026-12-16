@@ -55,8 +55,13 @@ export function GraphNetworkWorkspace({
   const setMode = (next: ExplorationMode) => onNavigate(explorerQuery(query, { mode: next === 'explore' ? null : next }));
   const bar = (slots: NetworkBarSlots = {}) => <NetworkBar mode={mode} onMode={setMode} extraTabs={extraTabs} {...slots} />;
   const exploreClass = useCallback(
-    (classUri: string) => onNavigate(explorerQuery(query, { mode: null, seedClass: classUri, focus: null })),
+    (classUri: string) => onNavigate(explorerQuery(query, { mode: null, seedClass: classUri, seedBucket: null, focus: null })),
     [onNavigate, query],
+  );
+  const exploreBucket = (bucketType: string) => onNavigate(explorerQuery(query, { mode: null, seedClass: null, seedBucket: bucketType, focus: null }));
+  const bucketClasses = useCallback(
+    (bucketType: string) => (overview?.classes ?? []).filter((item) => item.count > 0 && bucketOf(item.uri).type === bucketType).map((item) => item.uri),
+    [overview, bucketOf],
   );
 
   let body;
@@ -69,7 +74,8 @@ export function GraphNetworkWorkspace({
         labels={labels}
         bucketOf={bucketOf}
         onExploreClass={exploreClass}
-        onExploreIndividual={(uri) => onNavigate(explorerQuery(query, { mode: null, seedClass: null, focus: uri }))}
+        onExploreBucket={exploreBucket}
+        onExploreIndividual={(uri) => onNavigate(explorerQuery(query, { mode: null, seedClass: null, seedBucket: null, focus: uri }))}
         onOpenIndividual={onOpenIndividual}
         initialWithin={new URLSearchParams(query).get('within')}
       />
@@ -121,6 +127,7 @@ export function GraphNetworkWorkspace({
         state={state}
         setState={setState}
         seed={seed}
+        bucketClasses={bucketClasses}
         onOpenIndividual={onOpenIndividual}
       />
     );

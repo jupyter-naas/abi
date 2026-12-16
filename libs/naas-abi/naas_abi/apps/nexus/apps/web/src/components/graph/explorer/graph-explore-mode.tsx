@@ -27,7 +27,11 @@ import {
   hideIndividual,
   separateBoxes,
   radialLayout,
+  classShown,
+  resetFilters,
+  toggleClassFilter,
   seedExploration,
+  seedFilters,
   toggleIn,
   togglePinned,
   visibleExploration,
@@ -70,9 +74,11 @@ export function exploreSeed(query: string): string {
   const p = new URLSearchParams(query);
   const focus = p.getAll('focus').filter(Boolean);
   const seedClass = p.get('seedClass');
+  const seedBucket = p.get('seedBucket');
   // Several individuals picked together (IRIs hold no space).
   if (focus.length > 1) return `individuals:${focus.join(' ')}`;
-  return focus.length ? `individual:${focus[0]}` : seedClass ? `class:${seedClass}` : 'graph';
+  if (focus.length) return `individual:${focus[0]}`;
+  return seedClass ? `class:${seedClass}` : seedBucket ? `bucket:${seedBucket}` : 'graph';
 }
 
 export function GraphExploreMode({
@@ -84,8 +90,11 @@ export function GraphExploreMode({
   state,
   setState,
   seed,
+  bucketClasses,
   onOpenIndividual,
 }: {
+  /** The classes of the graph in a BFO category (a `bucket:` seed reads their individuals). */
+  bucketClasses: (bucketType: string) => string[];
   bar: (slots?: NetworkBarSlots) => ReactNode;
   target: KnowledgeGraphTarget;
   graphUri: string;
@@ -131,7 +140,7 @@ export function GraphExploreMode({
         ? { class_uris: [], search: uri, offset: 0, limit: 5 }
         : kind === 'individuals'
           ? { class_uris: [], instance_uris: picked, search: '', offset: 0, limit: picked.length }
-          : { class_uris: kind === 'class' ? [uri] : [], search: '', offset: 0, limit: EXPLORE_BUDGET.seed };
+          : { class_uris: kind === 'class' ? [uri] : kind === 'bucket' ? bucketClasses(uri) : [], search: '', offset: 0, limit: EXPLORE_BUDGET.seed };
     read<NetworkPage>('network', body, controller.signal)
       .then((page) => {
         let items = page.items;
@@ -143,7 +152,7 @@ export function GraphExploreMode({
         }
         setTruncated(!!page.relations_truncated);
         setState((current) => {
-          let next = seedExploration(current, seed, items, relations, page.neighbors ?? []);
+          let next = seedFilters(seedExploration(current, seed, items, relations, page.neighbors ?? []), seed, bucketOf);
           if (kind === 'individual') next = { ...next, selected: uri, focus: uri };
           if (kind === 'individual' && next.nodes[uri]) next.nodes[uri] = { ...next.nodes[uri], expanded: true };
           return next;
@@ -161,6 +170,8 @@ export function GraphExploreMode({
   }, [seed, seeded, graphUri]);
 
   const selected = state.selected ? state.nodes[state.selected] ?? null : null;
+  const classFilters = { hiddenBuckets: state.hiddenBuckets, hiddenClasses: state.hiddenClasses ?? [] };
+  const filtered = !!(state.hiddenBuckets.length || (state.hiddenClasses ?? []).length || state.hiddenPredicates.length || state.hidden.length);
   // What the exploration is about, kept in view: the individuals of the seed, then the one selected.
   // "Clear all" lets go of the seed's individuals until another seed comes; the canvas stays.
   const [clearedSeed, setClearedSeed] = useState<string | null>(null);
@@ -244,6 +255,7 @@ export function GraphExploreMode({
           id: node.id,
           label: node.label,
           detail: node.classLabel,
+          image: node.image,
           color: bucket.color,
           border: bucket.border,
           pinned: state.pinned.includes(node.id),
@@ -357,6 +369,16 @@ export function GraphExploreMode({
               <X size={14} aria-hidden />
             </button>
           </div>
+          <div className="graph-facet-toggle graph-filters-reset">
+            <button
+              type="button"
+              disabled={!filtered}
+              onClick={() => setState(resetFilters)}
+              title="Show every category, class, relationship and hidden individual again"
+            >
+              Reset all filters
+            </button>
+          </div>
           <section className="graph-workspace-section" aria-label="Instances">
             <h4>Instances</h4>
             {picked.length ? (
@@ -425,9 +447,9 @@ export function GraphExploreMode({
           <section className="graph-workspace-section">
             <FacetHead
               title="Classes"
-              all={!facets.classes.some((item) => (state.hiddenClasses ?? []).includes(item.uri))}
-              none={!!facets.classes.length && facets.classes.every((item) => (state.hiddenClasses ?? []).includes(item.uri))}
-              onAll={() => setState((current) => ({ ...current, hiddenClasses: [] }))}
+              all={facets.classes.every((item) => classShown(classFilters, item))}
+              none={!!facets.classes.length && facets.classes.every((item) => !classShown(classFilters, item))}
+              onAll={() => setState((current) => ({ ...current, hiddenClasses: [], hiddenBuckets: [] }))}
               onNone={() => setState((current) => ({ ...current, hiddenClasses: facets.classes.map((item) => item.uri) }))}
             />
             {facets.classes.length ? (
@@ -436,8 +458,16 @@ export function GraphExploreMode({
                   <label key={item.uri} className="graph-check" title={item.uri}>
                     <input
                       type="checkbox"
-                      checked={!(state.hiddenClasses ?? []).includes(item.uri)}
-                      onChange={() => setState((current) => ({ ...current, hiddenClasses: toggleIn(current.hiddenClasses ?? [], item.uri) }))}
+                      checked={classShown(classFilters, item)}
+                      onChange={() =>
+                        setState((current) =>
+                          toggleClassFilter(
+                            { ...current, hiddenClasses: current.hiddenClasses ?? [] },
+                            item,
+                            facets.classes.filter((other) => other.bucket === item.bucket).map((other) => other.uri),
+                          ),
+                        )
+                      }
                     />
                     <span className="graph-check-swatch" style={{ background: item.color }} />
                     <span className="graph-check-label">{item.label}</span>

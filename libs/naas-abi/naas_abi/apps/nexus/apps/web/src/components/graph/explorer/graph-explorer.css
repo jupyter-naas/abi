@@ -474,6 +474,7 @@
 .graph-canvas-card.is-dimmed, .graph-canvas-disc.is-dimmed { opacity: .25; }
 .graph-canvas-card-main { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .graph-canvas-swatch { width: 9px; height: 9px; border-radius: 2px; flex-shrink: 0; }
+.graph-canvas-image { width: 18px; height: 18px; border-radius: 4px; object-fit: contain; flex-shrink: 0; background: var(--background-hex, #fff); }
 .graph-canvas-label { flex: 1; min-width: 0; font-weight: 600; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground-hex); }
 .graph-canvas-flag { font-size: 10px; color: var(--workspace-accent, var(--color-primary)); }
 .graph-canvas-detail { display: block; margin-top: 2px; color: var(--muted-foreground-hex); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -537,3 +538,4 @@
 .graph-facet-toggle { display:flex; gap:6px; margin-bottom:8px; font-size:11px; color:var(--muted-foreground-hex); white-space:nowrap; }
 .graph-facet-toggle button { color:var(--workspace-accent, var(--color-primary)); }
 .graph-facet-toggle button:disabled { color:var(--muted-foreground-hex); opacity:.6; cursor:default; }
+.graph-filters-reset { margin:-2px 0 4px; }

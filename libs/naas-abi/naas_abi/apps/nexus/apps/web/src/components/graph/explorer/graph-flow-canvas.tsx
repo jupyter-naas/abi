@@ -7,7 +7,7 @@
  * straight, labelled when asked. Selecting dims what is not linked to the selection; with
  * `frameSelection` it hides it and frames the selection with its neighbours.
  */
-import { memo, useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Controls,
   Handle,
@@ -21,12 +21,15 @@ import {
   type ReactFlowInstance,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import { getApiUrl } from '@/lib/config';
 import type { Point } from '@/lib/graph-exploration';
 
 export type CanvasNode = {
   id: string;
   label: string;
   detail?: string;
+  /** A logo or a portrait, drawn in place of the colour swatch. */
+  image?: string;
   color: string;
   border: string;
   /** A disc of this diameter (a cluster) instead of a card. */
@@ -48,6 +51,19 @@ type CardData = CanvasNode & { selected: boolean; dimmed: boolean; focus: boolea
 
 const CENTER = { left: '50%', top: '50%', opacity: 0, width: 1, height: 1, minWidth: 0, minHeight: 0, border: 0 };
 
+/** An API path the graph holds (`/api/...`) is read from the API; a web URL as it is. */
+export function imageSource(src: string): string {
+  return src.startsWith('/') ? `${getApiUrl().replace(/\/$/, '')}${src}` : src;
+}
+
+/** The individual's picture; the colour swatch when it cannot be read. */
+function NodeImage({ src, color }: { src: string; color: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <span className="graph-canvas-swatch" style={{ background: color }} />;
+  // eslint-disable-next-line @next/next/no-img-element -- a picture from the graph, any host: no next/image loader
+  return <img className="graph-canvas-image" src={imageSource(src)} alt="" loading="lazy" onError={() => setFailed(true)} />;
+}
+
 const CardNode = memo(function CardNode({ data }: NodeProps<Node<CardData>>) {
   return (
     <div
@@ -58,7 +74,7 @@ const CardNode = memo(function CardNode({ data }: NodeProps<Node<CardData>>) {
       <Handle type="target" position={Position.Top} style={CENTER} isConnectable={false} />
       <Handle type="source" position={Position.Top} style={CENTER} isConnectable={false} />
       <span className="graph-canvas-card-main">
-        <span className="graph-canvas-swatch" style={{ background: data.color }} />
+        {data.image ? <NodeImage src={data.image} color={data.color} /> : <span className="graph-canvas-swatch" style={{ background: data.color }} />}
         <span className="graph-canvas-label">{data.label}</span>
         {data.pinned ? <span className="graph-canvas-flag" title="Pinned">●</span> : null}
         {data.expanded ? <span className="graph-canvas-flag" title="Neighbours loaded">+</span> : null}
@@ -78,6 +94,7 @@ const DiscNode = memo(function DiscNode({ data }: NodeProps<Node<CardData>>) {
     >
       <Handle type="target" position={Position.Top} style={CENTER} isConnectable={false} />
       <Handle type="source" position={Position.Top} style={CENTER} isConnectable={false} />
+      {data.image ? <NodeImage src={data.image} color={data.color} /> : null}
       <span className="graph-canvas-disc-label">{data.label}</span>
       {data.detail ? <span className="graph-canvas-disc-detail">{data.detail}</span> : null}
     </div>

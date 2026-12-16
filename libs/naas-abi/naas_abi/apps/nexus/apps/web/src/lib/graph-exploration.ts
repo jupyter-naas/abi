@@ -60,6 +60,8 @@ export interface ExploreNode {
   classUri: string;
   classLabel: string;
   graphUri: string;
+  /** Its logo or portrait URL, when the graph holds one. */
+  image?: string;
   /** Its neighbours were asked for (at least one page). */
   expanded?: boolean;
 }
@@ -122,6 +124,8 @@ export function emptyExploration(graphUri: string): ExplorationState {
 
 export interface ReadIndividual {
   uri: string;
+  /** Its logo or portrait URL, when the graph holds one. */
+  image?: string;
   label?: string;
   class_uri?: string;
   class_label?: string;
@@ -145,6 +149,7 @@ function toNode(item: ReadIndividual, graphUri: string): ExploreNode {
     classUri: item.class_uri || '',
     classLabel: item.class_label || (item.class_uri ? localName(item.class_uri) : ''),
     graphUri: item.graph_uri || graphUri,
+    ...(item.image ? { image: item.image } : {}),
   };
 }
 
@@ -213,10 +218,62 @@ export function seedExploration(
     focus: null,
     pinned: [],
     hidden: [],
+    // A new seed shows what it asks for: the last seed's filters do not carry over.
+    hiddenBuckets: [],
+    hiddenClasses: [],
+    hiddenPredicates: [],
     seed,
     notice: null,
   };
   return addToExploration(fresh, [...items, ...neighbors], relations);
+}
+
+/**
+ * A seed opened on one class or one BFO category (from Clusters) shows only that: the other
+ * classes, or categories, of the canvas start filtered out. "Reset all filters" brings them back.
+ */
+export function seedFilters(state: ExplorationState, seed: string, bucketOf: (classUri: string) => { type: string }): ExplorationState {
+  const [kind, ...rest] = seed.split(':');
+  const uri = rest.join(':');
+  const nodes = Object.values(state.nodes);
+  if (kind === 'class') {
+    const others = [...new Set(nodes.map((node) => node.classUri))].filter((item) => item !== uri);
+    return { ...state, hiddenClasses: others };
+  }
+  if (kind === 'bucket') {
+    const others = [...new Set(nodes.map((node) => bucketOf(node.classUri).type))].filter((item) => item !== uri);
+    return { ...state, hiddenBuckets: others };
+  }
+  return state;
+}
+
+export type ClassFilters = { hiddenBuckets: string[]; hiddenClasses: string[] };
+
+/** A class is ticked when neither it nor its BFO category is left out. */
+export function classShown(filters: ClassFilters, item: { uri: string; bucket: string }): boolean {
+  return !filters.hiddenClasses.includes(item.uri) && !filters.hiddenBuckets.includes(item.bucket);
+}
+
+/**
+ * Tick or untick a class. A class of a category left out brings the category back with that
+ * class alone: the category's other classes stay unticked.
+ */
+export function toggleClassFilter<T extends ClassFilters>(filters: T, item: { uri: string; bucket: string }, classesOfBucket: string[]): T {
+  if (filters.hiddenBuckets.includes(item.bucket)) {
+    const others = classesOfBucket.filter((uri) => uri !== item.uri);
+    return {
+      ...filters,
+      hiddenBuckets: filters.hiddenBuckets.filter((type) => type !== item.bucket),
+      hiddenClasses: [...new Set([...filters.hiddenClasses.filter((uri) => uri !== item.uri), ...others])],
+    };
+  }
+  const hidden = filters.hiddenClasses.includes(item.uri);
+  return { ...filters, hiddenClasses: hidden ? filters.hiddenClasses.filter((uri) => uri !== item.uri) : [...filters.hiddenClasses, item.uri] };
+}
+
+/** Every filter of the canvas let go: categories, classes, relationships and hidden individuals. */
+export function resetFilters(state: ExplorationState): ExplorationState {
+  return { ...state, hiddenBuckets: [], hiddenClasses: [], hiddenPredicates: [], hidden: [] };
 }
 
 /** Leave an individual out of the drawing, with its relations (it stays in the state). */
@@ -289,12 +346,11 @@ export function explorationFacets(state: ExplorationState, bucketOf: (classUri: 
     entry.count += 1;
     buckets.set(bucket.type, entry);
   }
-  // The classes of the categories kept, so a category left out takes its classes with it.
-  const classes = new Map<string, { uri: string; label: string; color: string; count: number }>();
+  // Every class drawn: those of a category left out stay listed, unticked (`classShown`).
+  const classes = new Map<string, { uri: string; label: string; color: string; bucket: string; count: number }>();
   for (const node of Object.values(state.nodes)) {
     const bucket = bucketOf(node.classUri);
-    if (state.hiddenBuckets.includes(bucket.type)) continue;
-    const entry = classes.get(node.classUri) ?? { uri: node.classUri, label: node.classLabel || localName(node.classUri) || 'No class', color: bucket.color, count: 0 };
+    const entry = classes.get(node.classUri) ?? { uri: node.classUri, label: node.classLabel || localName(node.classUri) || 'No class', color: bucket.color, bucket: bucket.type, count: 0 };
     entry.count += 1;
     classes.set(node.classUri, entry);
   }

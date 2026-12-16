@@ -24,6 +24,8 @@ import {
   type ReadIndividual,
   toggleIn,
   type ReadRelation,
+  classShown,
+  toggleClassFilter,
 } from '@/lib/graph-exploration';
 import { FacetHead } from './graph-facet-head';
 import { GraphFlowCanvas } from './graph-flow-canvas';
@@ -66,6 +68,7 @@ export function instanceNetwork(page: InstancePage, bucketOf: (classUri: string)
       id: uri,
       label: item.label || uri.split(/[#/]/).pop() || uri,
       detail: item.class_label || '',
+      image: item.image,
       color: bucket.color,
       border: bucket.border,
       size: 44 + Math.min(degree.get(uri) ?? 0, 12) * 4,
@@ -83,6 +86,7 @@ export function GraphClustersMode({
   labels,
   bucketOf,
   onExploreClass,
+  onExploreBucket,
   onExploreIndividual,
   onOpenIndividual,
   initialWithin = null,
@@ -99,6 +103,8 @@ export function GraphClustersMode({
   labels: Map<string, string>;
   bucketOf: (classUri: string) => BfoBucketDef;
   onExploreClass: (classUri: string) => void;
+  /** Explore the individuals of one BFO category. */
+  onExploreBucket: (bucketType: string) => void;
 }) {
   const [grouping, setGrouping] = useState<Grouping>('class');
   const [within, setWithin] = useState<string | null>(initialWithin);
@@ -125,12 +131,18 @@ export function GraphClustersMode({
     }
     return {
       buckets: [...buckets.values()].sort((a, b) => b.count - a.count),
+      // Every class: those of a category left out stay listed, unticked.
       classes: counted
-        .filter((item) => !hiddenBuckets.includes(bucketOf(item.uri).type))
-        .map((item) => ({ uri: item.uri, label: labels.get(item.uri) || item.label || item.uri.split(/[#/]/).pop() || item.uri, count: item.count, color: bucketOf(item.uri).color }))
+        .map((item) => ({
+          uri: item.uri,
+          label: labels.get(item.uri) || item.label || item.uri.split(/[#/]/).pop() || item.uri,
+          count: item.count,
+          color: bucketOf(item.uri).color,
+          bucket: bucketOf(item.uri).type,
+        }))
         .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
     };
-  }, [counted, bucketOf, labels, hiddenBuckets]);
+  }, [counted, bucketOf, labels]);
   const classes = useMemo(() => counted.filter((item) => !isHidden(item.uri)), [counted, isHidden]);
   const links = overview?.class_links;
   const grouped = useMemo(() => clusterGraph(classes, links, bucketOf, labels, within || grouping === 'instances' ? 'class' : grouping, within), [classes, links, bucketOf, labels, grouping, within]);
@@ -253,14 +265,26 @@ export function GraphClustersMode({
       <section className="graph-workspace-section">
         <FacetHead
           title="Classes"
-          all={!facets.classes.some((item) => hiddenClasses.includes(item.uri))}
-          none={!!facets.classes.length && facets.classes.every((item) => hiddenClasses.includes(item.uri))}
-          onAll={() => setHiddenClasses([])}
+          all={facets.classes.every((item) => classShown({ hiddenBuckets, hiddenClasses }, item))}
+          none={!!facets.classes.length && facets.classes.every((item) => !classShown({ hiddenBuckets, hiddenClasses }, item))}
+          onAll={() => { setHiddenClasses([]); setHiddenBuckets([]); }}
           onNone={() => setHiddenClasses(facets.classes.map((item) => item.uri))}
         />
         {(allClasses ? facets.classes : facets.classes.slice(0, CLASSES_SHOWN)).map((item) => (
           <label key={item.uri} className="graph-check" title={item.uri}>
-            <input type="checkbox" checked={!hiddenClasses.includes(item.uri)} onChange={() => setHiddenClasses((current) => toggleIn(current, item.uri))} />
+            <input
+              type="checkbox"
+              checked={classShown({ hiddenBuckets, hiddenClasses }, item)}
+              onChange={() => {
+                const next = toggleClassFilter(
+                  { hiddenBuckets, hiddenClasses },
+                  item,
+                  facets.classes.filter((other) => other.bucket === item.bucket).map((other) => other.uri),
+                );
+                setHiddenBuckets(next.hiddenBuckets);
+                setHiddenClasses(next.hiddenClasses);
+              }}
+            />
             <span className="graph-check-swatch" style={{ background: item.color }} />
             <span className="graph-check-label">{item.label}</span>
             <span className="graph-check-count">{item.count.toLocaleString()}</span>
@@ -456,9 +480,14 @@ export function GraphClustersMode({
           </dl>
           <div className="graph-workspace-actions">
             {!within && grouping === 'bucket' ? (
-              <button type="button" className="ontology-quick-filter" onClick={() => { setWithin(cluster.id); setSelected(null); }}>
-                Drill down
-              </button>
+              <>
+                <button type="button" className="ontology-quick-filter" onClick={() => { setWithin(cluster.id); setSelected(null); }}>
+                  Drill down
+                </button>
+                <button type="button" className="ontology-quick-filter" onClick={() => onExploreBucket(cluster.id)}>
+                  Open in Explore
+                </button>
+              </>
             ) : (
               <button type="button" className="ontology-quick-filter" onClick={() => onExploreClass(cluster.id)}>
                 Open in Explore
