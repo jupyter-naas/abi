@@ -241,3 +241,49 @@ def test_why_a_work_agent_s_session_failed_is_its_last_error():
         )
         is None
     )
+
+
+def test_a_session_that_clones_a_repository_makes_its_person_s_forge_user_first():
+    """The clone's git token is the person's forge user's: the work service makes it before a Master's session that
+    clones the project's repository starts, for the person the agent acts for. A session with no clone makes none.
+    When it can't be made, nothing starts, and the start says why."""
+    import dataclasses
+
+    from naas_abi_core.engine.call_context import (
+        current_call_context,
+        service_account,
+        use_call_context,
+        user,
+    )
+    from naas_abi_core.services.work.runs.domain.models import SessionFailed
+
+    made: list[str] = []
+    sessions = CloningSessions()
+
+    def agents(forge_user: Any) -> AgentSessionAgents:
+        return AgentSessionAgents(
+            sessions,
+            lambda workspace, project: f"{workspace}/work:project/{project}",
+            lambda workspace: workspace,
+            _home,
+            repository_of=lambda workspace, project: "acme/work",
+            forge_user=forge_user,
+        )
+
+    context = dataclasses.replace(
+        current_call_context(),
+        principal=service_account("work-agent-master"),
+        on_behalf_of=user("usr_mia"),
+    )
+    with use_call_context(context):
+        asyncio.run(agents(made.append).start(_start(Phase.MASTER, "m1")))
+        asyncio.run(agents(made.append).start(_start(Phase.COORDINATOR, "c1")))
+    assert made == ["usr_mia"]
+    assert len(sessions.starts) == 2
+
+    def refused(person: str) -> None:
+        raise ValueError("your account has no email")
+
+    with use_call_context(context), pytest.raises(SessionFailed, match="no email"):
+        asyncio.run(agents(refused).start(_start(Phase.MASTER, "m2")))
+    assert len(sessions.starts) == 2

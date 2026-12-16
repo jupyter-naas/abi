@@ -52,6 +52,7 @@ from typing import Any
 
 from naas_abi_core.engine.call_context import (
     as_service_account,
+    call_subject,
     current_call_context,
     inside,
 )
@@ -117,7 +118,9 @@ def run_state(state: AgentState) -> SessionState:
 class AgentSessionRuns:
     """`Runs` on the `agent_session` service (`AgentSessions`: the service in process, or its client).
     `project_container(workspace_id, project_id)`: the IAM container of a project, where its runs' sessions are
-    placed. `profiles`: the profile of each agent provider."""
+    placed. `profiles`: the profile of each agent provider. `forge_user(person)`: makes the person's forge user, which
+    the clone of a repository needs, before a session that clones one starts (sync, in the worker thread; it raises
+    why it can't)."""
 
     def __init__(
         self,
@@ -125,11 +128,13 @@ class AgentSessionRuns:
         project_container: Callable[[str, int], str],
         profiles: Mapping[str, str] | None = None,
         repository_of: Callable[[str, int], str | None] | None = None,
+        forge_user: Callable[[str], None] | None = None,
     ) -> None:
         self._sessions = sessions
         self._project_container = project_container
         self._profiles = dict(profiles or {})
         self._repository_of = repository_of
+        self._forge_user = forge_user
         # What each run started here lately gave: a repeat of a start gives it again.
         self._by_run: OrderedDict[str, SessionStarted] = OrderedDict()
 
@@ -161,6 +166,8 @@ class AgentSessionRuns:
                 if repository
                 else {}
             )
+            if clone:
+                self._ensure_forge_user()
             container = self._project_container(workspace_id, project_id)
             with inside(container):
                 session = self._sessions.start(
@@ -178,6 +185,17 @@ class AgentSessionRuns:
         started = dataclasses.replace(started, secret_keys=keys)
         self._remember(spec.run_id, started)
         return started
+
+    def _ensure_forge_user(self) -> None:
+        """The caller's person's forge user, before their session clones a repository: its git token is that forge
+        user's. Raises SessionFailed saying why it can't be made."""
+        person = call_subject()
+        if self._forge_user is None or person is None:
+            return
+        try:
+            self._forge_user(person)
+        except Exception as error:
+            raise SessionFailed(str(error)) from error
 
     def _remember(self, run_id: str, started: SessionStarted) -> None:
         """What a start gave: a repeat of that start gives it again."""

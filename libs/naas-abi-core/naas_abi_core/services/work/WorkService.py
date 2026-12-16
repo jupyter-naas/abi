@@ -54,8 +54,12 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from naas_abi_core.engine.call_context import (
+    as_service_account,
     call_subject,
     current_call_context,
+    service_account,
+    use_call_context,
+    user,
     vouched_by_first_party,
 )
 from naas_abi_core.services.document.DocumentPort import VersionConflict
@@ -244,6 +248,9 @@ class WorkService(CoordinatorOperations, ServiceBase):
         self._coordinator_profile = coordinator_profile
         self._master_profile = master_profile
         self._guard = ServiceGuard.of(CATALOG, self)
+        self._forge_users: set[str] = (
+            set()
+        )  # the people whose forge user this process made sure of
 
     def set_services(self, services: IEngine.Services) -> None:
         super().set_services(services)
@@ -434,6 +441,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 coordinator_profile=self._coordinator_profile,
                 master_profile=self._master_profile,
                 repository_of=self._project_repository,
+                forge_user=self._ensure_forge_user,
             )
 
         def master_git(ctx: OrganisationContext) -> Any:
@@ -853,6 +861,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             self._project_container,
             self._profiles,
             repository_of=self._project_repository,
+            forge_user=self._ensure_forge_user,
         )
 
     def recipe_binding(self, sessions: Any | None) -> RecipeBinding:
@@ -879,6 +888,46 @@ class WorkService(CoordinatorOperations, ServiceBase):
         return self._in(
             workspace_id, lambda work: work.projects.project(project_id)
         ).repository
+
+    def _ensure_forge_user(self, person: str) -> None:
+        """The person's forge user, which the clone of a repository in their session's sandbox needs (its git token is
+        the forge user's), made as the web app's direct session start makes it: with the email and the name IAM has for
+        them, vouched by the `api` account for them. Once per person in this process; safe to repeat. Nothing to do
+        without `source_control` or IAM. Raises WorkInvalid when IAM has no email for them, or the forge refuses."""
+        if person in self._forge_users:
+            return
+        services = self.services
+        iam = self._iam()
+        if iam is None or not services.source_control_available():
+            return
+        with as_service_account("engine"):
+            record = iam.get_principal(person)
+        if record.kind != "user":
+            return
+        email = (record.email or "").strip()
+        if not email:
+            raise WorkInvalid(
+                "Cloning the project's repository needs your forge user, which is made with your email: "
+                "your account has none."
+            )
+        context = dataclasses.replace(
+            current_call_context(),
+            principal=service_account("api"),
+            on_behalf_of=user(person),
+            delegated_token=None,
+        )
+        try:
+            with use_call_context(context):
+                services.source_control.ensure_user(
+                    external_id=person,
+                    email=email,
+                    username=forge_username(record.display_name or "", email),
+                )
+        except Exception as error:
+            raise WorkInvalid(
+                f"The forge did not make your forge user, which cloning the project's repository needs: {error}"
+            ) from error
+        self._forge_users.add(person)
 
     def _project_container(self, workspace_id: str, project_id: int) -> str:
         """The IAM container of a project of the workspace, where its runs' sessions are placed."""
@@ -2992,3 +3041,17 @@ def _schedule(
         files=tuple(_schedule_file(f) for f in schedule.files),
         version=schedule.version,
     )
+
+
+def forge_username(name: str, email: str) -> str:
+    """A person's forge user name, as the web app makes it: their name, else their email's local part, in the letters
+    a forge takes."""
+
+    def slug(raw: str) -> str:
+        return (
+            re.sub(r"[^a-z0-9._-]+", "-", raw.strip().lower())
+            .strip("-._")[:39]
+            .strip("-._")
+        )
+
+    return slug(name) or slug(email.split("@", 1)[0]) or "abi-user"
