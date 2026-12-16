@@ -1142,8 +1142,9 @@ async def test_a_move_over_a_gate_needs_the_right_to_approve_the_stage(shared):
     asked = await shared.ask(gated, ["move:done"])
 
     who = await shared.requests.approvers(asked)
+    # Done lands the task, with landing on: as her own move there would, it needs the right to land too.
     assert (who.needs, who.others) == (
-        ("approve:done",),
+        ("approve:done", "land"),
         frozenset({"user:5", "user:6"}),
     )
     with pytest.raises(RequestRefused, match="needs a right ann doesn't hold"):
@@ -1159,7 +1160,7 @@ async def test_a_move_over_a_gate_needs_the_right_to_approve_the_stage(shared):
         3, "in_progress", owner_id="ann", gates=frozenset({("review", "done")})
     )
     asked = await shared.ask(two, ["move:review", "move:done"])
-    assert (await shared.requests.approvers(asked)).needs == ("approve:done",)
+    assert (await shared.requests.approvers(asked)).needs == ("approve:done", "land")
     plain = await shared.ask(
         shared.tasks.add(3, "in_progress", owner_id="ann"), ["move:review"]
     )
@@ -1198,7 +1199,7 @@ async def test_a_step_is_checked_on_its_own_task_as_the_approver_s_own_action_is
     # The person's own right, denied on the task: the request needs an approver.
     shared.approvers.denied.add(("ann", shared.review, "move:done"))
     other = await shared.ask(shared.review, ["move:done"])
-    assert (await shared.requests.approvers(other)).needs == ("move:done",)
+    assert (await shared.requests.approvers(other)).needs == ("move:done", "land")
 
 
 async def test_who_settles_a_request_is_named_and_each_step_is_theirs():

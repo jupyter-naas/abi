@@ -278,28 +278,42 @@ class RequestTask:
         return next((c.label for c in self.columns if c.id == column_id), column_id)
 
 
-def step_rights(step: Step, stage: str, task: RequestTask | None) -> tuple[str, ...]:
-    """The rights `step` needs from the column `stage`, as `RequestApprovers` checks them: its own name, and
+def step_rights(
+    step: Step, stage: str, task: RequestTask | None, lands: bool | None = None
+) -> tuple[str, ...]:
+    """The rights `step` needs from the column `stage`, as `RequestApprovers` checks them: its own name;
     `approve:<column>` for a move that approves a stage on the task's workflow, as a person's own move needs
-    `work:ApproveStage` there too."""
-    if (
-        step.kind is StepKind.MOVE
-        and step.column is not None
-        and task is not None
-        and (stage, step.column) in task.gates
-    ):
-        return (str(step), approve_right(step.column))
-    return (str(step),)
+    `work:ApproveStage` there too; and `land` for a move into the column that lands while landing is on (`lands`;
+    None: the task's own), which lands the task, as a person's own move needs `work:LandTask` there too."""
+    needed = [str(step)]
+    if step.kind is StepKind.MOVE and step.column is not None and task is not None:
+        if (stage, step.column) in task.gates:
+            needed.append(approve_right(step.column))
+        on = task.lands if lands is None else lands
+        if (
+            on
+            and step.column != stage
+            and any(c.lands and c.id == step.column for c in task.columns)
+        ):
+            needed.append(StepKind.LAND.value)
+    return tuple(needed)
 
 
 def rights(
     steps: tuple[Step, ...], stage: str, task: RequestTask | None
 ) -> tuple[str, ...]:
     """The rights a request's steps need, in order from the column `stage` it was asked in: each move leaves the task
-    in its column for the next step."""
+    in its column for the next step, and a step that turns landing on or off counts for the next moves."""
     needed: list[str] = []
+    lands = task.lands if task is not None else None
     for step in steps:
-        needed.extend(r for r in step_rights(step, stage, task) if r not in needed)
+        needed.extend(
+            r for r in step_rights(step, stage, task, lands) if r not in needed
+        )
         if step.kind is StepKind.MOVE and step.column is not None:
             stage = step.column
+        elif step.kind is StepKind.LANDING_ON:
+            lands = True
+        elif step.kind is StepKind.LANDING_OFF:
+            lands = False
     return tuple(needed)

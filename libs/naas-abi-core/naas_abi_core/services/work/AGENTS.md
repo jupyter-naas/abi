@@ -1233,8 +1233,13 @@ and each document id that holds its key, holds the person: a principal id as `ca
   when it is asked (`Approvers.nobody`), never left open until it goes stale. The request records `by`, and each step runs as the approver (`RequestTasks` gets their `Actor`), never
   as the coordinator. A request needs the rights of its person's own action: a move over a gate
   (`board.domain.workflow.crosses_a_gate`, QA to Done on Standard) needs `approve:<column>` (`work:ApproveStage`) as
-  well as `move:<column>`; the request's task gives its gates (`RequestTask.gates`), and a request of more than one step
-  counts each move from where the step before left the task. Each step is checked again for its approver just before
+  well as `move:<column>`; a move into the column that lands while landing is on lands the task, so it needs `land`
+  (`work:LandTask`) as well, as the person's own move there does (`request_models.step_rights`); the request's task
+  gives its gates (`RequestTask.gates`), and a request of more than one step counts each move from where the step
+  before left the task, and each `landing:on` or `landing:off` for the moves after it. A `land` step and a move that
+  lands run the workspace's landing service (`organisation_adapters._land`, `LandingService.land` with the request's
+  `expect`) in the approver's call: each forge call is the approver's, so the forge refuses a merge they may not make.
+  Without a landing service (no `source_control`) a `land` step is refused, saying why. Each step is checked again for its approver just before
   it runs (`approvers.lacking`): a right they lost, or never held, stops the step and the rest (`failed`, saying which
   right). A step that names a task is checked on that task's own resource (`work:task/<id>`), as the person's own
   action on it is: a Deny on that task alone counts.
@@ -1243,7 +1248,11 @@ and each document id that holds its key, holds the person: a principal id as `ca
   domains in process, so the host asks IAM first, in the tool call's context (the agent's account for its person: the
   account's policy and the person's rights), with the action the person's direct call needs (`MoveTask`, `CreateTask`,
   `StartRun`, `AddNote`, `LinkTasks`; `IamActionRights`, `CheckedTaskAgents`, `Proposals(rights=)`). A refusal says
-  which right, and nothing changes. The work service's own filing of a proposal (its fallback) is not checked so. A request whose task was handed over goes stale. A coordinator's Master request is the step
+  which right, and nothing changes. Its `retry-landing` and `reopen-pr` (a failed landing, a pull request closed on
+  the forge) run on the workspace's landing and pull request services, checked first for `work:LandTask` on the
+  task, as the person's own Retry and Open again are; a held task's landing is never retried (only its owner lifts a
+  hold); without those services (no `source_control`) both are refused, saying why. The work service's own filing of
+  a proposal (its fallback) is not checked so. A request whose task was handed over goes stale. A coordinator's Master request is the step
   `master`.
 
 | Collection | Id | Partition | What |

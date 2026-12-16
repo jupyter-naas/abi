@@ -77,7 +77,7 @@ from naas_abi_core.services.work.waits.domain.models import (
 log = logging.getLogger(__name__)
 
 NO_SESSION = "No agent session {session} of a task here."
-NO_LANDING = "Tasks don't land here yet: landing comes with its own service."
+NO_LANDING = "Tasks don't land here: the engine has no `source_control` service."
 
 
 class Scope(Protocol):
@@ -154,6 +154,12 @@ async def _refuse_land(
     raise ActionRefused(NO_LANDING)
 
 
+def _land(work: WorkspaceWork) -> Any:
+    """How an approved request lands a task: the workspace's landing service, in the approver's call (each forge call
+    is theirs, as the work service's `Acting` makes it); refused without one (no `source_control`)."""
+    return work.landing.land if work.landing is not None else _refuse_land
+
+
 def _joined(work: WorkspaceWork, name: str, make: Callable[[], Any]) -> Any:
     """One adapter of each kind per workspace composition: made at its first use."""
     if name not in work.joined:
@@ -178,6 +184,10 @@ def task_agents(
             _SessionRuns(work, scope),
             sessions.runs,
             requests=sessions.requests,
+            # The person's Retry and the task's pull request: checked for `work:LandTask` on the person's own right
+            # (`CheckedTaskAgents`); refused without a landing service.
+            landings=work.landing,
+            pulls=work.pulls,
             order=work.order,
             session_owners=sessions.owners,
         ),
@@ -410,7 +420,7 @@ class OrganisationRequestTasks:
         if work is None:
             raise ActionRefused(f"No task #{task_id}.")
         return _joined(
-            work, "request_tasks", lambda: BoardRequestTasks(work.board, _refuse_land)
+            work, "request_tasks", lambda: BoardRequestTasks(work.board, _land(work))
         )
 
     async def task(self, task_id: int) -> RequestTask | None:
