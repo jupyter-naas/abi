@@ -16,7 +16,12 @@ every write of "<W> access" drops first what the organization's access denies
 each recorded "<W> access" of a workspace in an organization, what a Deny of its
 organization's access (or of a policy above it) names for the section's action
 (``workspace_offer.without_denied``: module items, features, search sources, ontology files,
-models). Every other name and statement is kept as it is (``with_offer``); a name beyond the
+models). A wildcard a Deny reaches only in part (every model with one model denied, a whole
+module with one of its agents denied), which IAM refuses to write as well, is named item by
+item: what the deployment has of it (``container_defaults.deployment_known``) within the
+organization's allow-lists, less what is denied. One that cannot be named (the models or the
+modules not listed in full) is left and the workspace counted as failed, so the move is not
+recorded and runs again at the next start. Every other name and statement is kept as it is (``with_offer``); a name beyond the
 organization's allow-list, which the chain bounds, stays too. Nobody loses access: what an
 organization denies granted nothing in its workspaces. A name taken out stays out when the
 organization lifts its Deny later, as for a new workspace: the workspace's admins offer it
@@ -36,15 +41,20 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.iam import offer_moves
-from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import organization_chain
+from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
+    deployment_known,
+    organization_chain,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     is_workspace_container,
     org_container,
     org_of,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
+    Known,
     in_offer_form,
     offer_of,
+    partly_denied,
     refused_part,
     with_offer,
     without_denied,
@@ -74,11 +84,13 @@ class Report:
         }
 
 
-def apply(iam: Any, policies: Mapping[str, str]) -> Report:
+def apply(iam: Any, policies: Mapping[str, str], known: Known | None = None) -> Report:
     """Each workspace's "<W> access" of ``policies`` (``{container: access policy id}``, the
-    organizations' among them) without what its organization's access denies. A
-    workspace in no organization, an access policy gone or no allow-list yet (the access
-    migration's) is kept as it is. As ``api``."""
+    organizations' among them) without what its organization's access denies, a wildcard
+    a Deny reaches in part named item by item from ``known``. A workspace in no
+    organization, an access policy gone or no allow-list yet (the access migration's) is
+    kept as it is; one whose wildcard cannot be named is cleaned of the rest and failed
+    (retried at the next start). As ``api``."""
     report = Report()
     with as_service_account("api"):
         for container, policy_id in sorted(policies.items()):
@@ -100,33 +112,44 @@ def apply(iam: Any, policies: Mapping[str, str]) -> Report:
             try:
                 offer = offer_of(policy.document)
                 above = organization_chain(iam, organization_access)
-                met = without_denied(offer, above, container)
-                if met == offer:
+                met = without_denied(offer, above, container, known, unknown="keep")
+                left = partly_denied(met, above, container)
+                if met != offer:
+                    iam.update_policy(
+                        policy.id,
+                        expected_revision=policy.revision,
+                        document=with_offer(policy.document, met),
+                    )
+                    removed = refused_part(offer, met)
+                    report.cleaned[container] = removed
+                    logger.info(
+                        f"{container} ({policy.name}): removed what its organization denies: "
+                        f"{removed}"
+                    )
+                if left:
+                    # IAM still refuses to write it: named at a start that lists them.
+                    logger.warning(
+                        f"{container} ({policy.name}): its organization denies part of "
+                        f"{left}, not named item by item yet"
+                    )
+                    report.failed[container] = f"partly denied, not named yet: {left}"
+                elif met == offer:
                     report.kept.append(container)
-                    continue
-                iam.update_policy(
-                    policy.id,
-                    expected_revision=policy.revision,
-                    document=with_offer(policy.document, met),
-                )
-                removed = refused_part(offer, met)
-                report.cleaned[container] = removed
-                logger.info(
-                    f"{container} ({policy.name}): removed what its organization denies: {removed}"
-                )
             except Exception as exc:  # noqa: BLE001 - reported, retried at the next start
                 logger.exception(f"{container}: what its organization denies is not removed")
                 report.failed[container] = str(exc)
     return report
 
 
-async def migrate(db: AsyncSession, iam: Any) -> Report | None:
-    """Once: what its organization's access denies, out of every recorded workspace's offer.
-    None when recorded."""
+async def migrate(db: AsyncSession, iam: Any, known: Known | None = None) -> Report | None:
+    """Once: what its organization's access denies, out of every recorded workspace's offer
+    (``known``: what the deployment has, read when not given). None when recorded."""
     if await offer_moves.recorded(db, MIGRATION_NAME):
         return None
     policies = await offer_moves.access_policies(db)
-    report = await run_in_threadpool(apply, iam, policies)
+    if known is None:
+        known = await deployment_known()
+    report = await run_in_threadpool(apply, iam, policies, known)
     if report.cleaned:
         from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 

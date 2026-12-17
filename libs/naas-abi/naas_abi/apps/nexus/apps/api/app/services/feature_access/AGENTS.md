@@ -121,9 +121,15 @@ Decision:
 - Every write of "<W> access" here drops first what its organization's access denies (`_healed`,
   logged), then the change applies, as the caller. IAM's check of what a write adds is unchanged: core
   IAM is not touched.
+- A wildcard of the offer a Deny reaches only in part (every model, `*`, with one model denied; a whole
+  module with one of its agents denied) is refused by IAM as well: the write names it item by item first,
+  what the deployment has (`container_defaults.deployment_known`: the engine's chat models, the modules'
+  items) within the organization's allow-lists less what is denied, or drops it when that cannot be
+  listed. What a write drops or names first is in its activity's detail (`healed=...`), and logged.
 - Nobody on a feature the organization refuses (`offered` false) is editable without holding it.
 - `iam/organization_refusals.py` takes what each organization denies out of every recorded "<W> access",
-  once, at start (`iam_migrations` `workspace_offers_without_organization_denies_v1`), logged per workspace.
+  once, at start (`iam_migrations` `workspace_offers_without_organization_denies_v1`), logged per workspace;
+  a wildcard it cannot name item by item yet leaves the move unrecorded, retried at the next start.
 
 Consequences:
 
@@ -137,7 +143,9 @@ Consequences:
 `within_organization_test.py` (issue #2052): in an organization denying Documents, a new workspace (plain
 and from a catalog seed) offers no Documents; `PUT /offer` and `PUT /offer/datasets` succeed on it; a
 workspace the old code wrote is refused by IAM, then saved again (self-heal) and cleaned by the migration;
-Nobody on Documents succeeds; adding what the caller does not hold is still refused.
+Nobody on Documents succeeds; adding what the caller does not hold is still refused; every model with one
+denied, and a whole module with one agent denied, are named item by item by a write and by the migration
+(which is not recorded while it cannot name them).
 `service_test.py` (real IAM, SQLite, the real organization and workspace creation): Everyone and
 Nobody as the offer, Only… refused, a caller who does not hold the feature (and IAM refusing her the
 widening itself), the organization's bound, a Deny elsewhere winning and listed, a statement written on

@@ -38,7 +38,7 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS, PINNED_FEATURES
@@ -81,11 +81,13 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     GRAPH_FIELDS,
     SECTIONS,
     WHOLE_MODULE,
+    Known,
     Offer,
     OrgFiles,
     ceiling_of,
     in_offer_form,
     offer_of,
+    partly_denied,
     refused_part,
     with_offer,
     without_denied,
@@ -105,6 +107,7 @@ from naas_abi_core.services.iam.IAMPorts import (
     IIAMService,
     PermissionDeniedError,
     Policy,
+    ResourceNotFoundError,
 )
 from naas_abi_core.services.iam.IAMService import attachment_resource, policy_resource
 from naas_abi_core.services.iam.names import matches, substitute
@@ -787,14 +790,50 @@ def _default_org_offer_id() -> str | None:
         return default_org_offer.policy_id(runtime.iam())
 
 
-def _healed(policy: Policy, above: tuple[str, list[Any]]) -> Any:
-    """``policy`` ("<W> access") without what its organization's access denies (``above``:
+def _document_as_api(policy_id: str) -> Any:
+    """The document of ``policy_id`` as ``api`` reads it (Nexus reading what it is about
+    to write as the caller, who IAM checks then); None when gone."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import runtime
+
+    try:
+        with as_service_account("api"):
+            return runtime.iam().get_policy(policy_id).document
+    except (IAMNotFoundError, ResourceNotFoundError):
+        return None
+
+
+@dataclass(frozen=True)
+class _Heal:
+    """What a write of a workspace's "<W> access" drops first (``_healed``): the
+    workspace's container, the documents of its organization's "<O> access" and the
+    policies above it (nearest first), what the deployment has (``known``, read only when
+    a wildcard needs naming) and what it removes from the document as read before the
+    write (``removed``, ``refused_part``), for the activity's detail."""
+
+    container: str
+    documents: list[Any]
+    known: Known | None = None
+    removed: dict[str, list[str]] = field(default_factory=dict)
+
+    def detail(self, detail: str) -> str:
+        """``detail``, and what the write drops first (``healed=features:-documents...``)."""
+        if not self.removed:
+            return detail
+        healed = ";".join(
+            f"{section.rstrip('+')}:{'+' if section.endswith('+') else '-'}{','.join(names)}"
+            for section, names in sorted(self.removed.items())
+        )
+        return f"{detail};healed={healed}" if detail else f"healed={healed}"
+
+
+def _healed(policy: Policy, heal: _Heal) -> Any:
+    """``policy`` ("<W> access") without what its organization's access denies (``heal``:
     the workspace's container and its organization's chain, ``workspace_offer.without_denied``):
     a workspace written before its organization denied something (or by an older version,
-    issue #2052) is saved again, narrowed. Its document as it is when nothing is denied."""
-    container, documents = above
+    issue #2052) is saved again, narrowed; a wildcard a Deny reaches in part is named item
+    by item (or dropped when it cannot be). Its document as it is when nothing is denied."""
     offer = offer_of(policy.document)
-    met = without_denied(offer, documents, container)
+    met = without_denied(offer, heal.documents, heal.container, heal.known)
     if met == offer:
         return policy.document
     _log.info(
@@ -826,8 +865,10 @@ class FeatureAccessService:
         ontology_catalog: OntologyCatalog | None = None,
         dataset_catalog: DatasetCatalog | None = None,
         vector_catalog: VectorCatalog | None = None,
+        known: Callable[[], Awaitable[Known]] | None = None,
     ) -> None:
         self._gateway = gateway
+        self._known = known
         self._store = store
         self._audit = audit
         self._container_of = container_of
@@ -1313,12 +1354,13 @@ class FeatureAccessService:
 
     async def _organization_above(
         self, workspace_id: str | None, policy_id: str | None, access_id: str | None
-    ) -> tuple[str, list[Any]] | None:
+    ) -> _Heal | None:
         """For a write of a workspace's "<W> access" (``policy_id`` is ``access_id``), the
         workspace's container and the documents of its organization's "<O> access" and the
         policies above that, nearest first: what the write drops first (``_healed``). Read
         from the organization's record, not the IAM chain of "<W> access", which may not
-        reach it. None for any other write, or a workspace in no organization."""
+        reach it. What the deployment has is read when a wildcard of the offer needs naming
+        item by item. None for any other write, or a workspace in no organization."""
         if (
             not workspace_id
             or not policy_id
@@ -1331,7 +1373,31 @@ class FeatureAccessService:
         if container is None:
             return None
         chain = await self._organization_chain(container, workspace_id)
-        return (container, [policy.document for policy in chain]) if chain else None
+        if not chain:
+            return None
+        documents = [policy.document for policy in chain]
+        current = await run_in_threadpool(_document_as_api, policy_id)
+        if current is None:
+            return _Heal(container, documents)
+        offer = offer_of(current)
+        known = await self._known_items() if partly_denied(offer, documents, container) else None
+        met = without_denied(offer, documents, container, known)
+        return _Heal(container, documents, known, refused_part(offer, met))
+
+    async def _known_items(self) -> Known | None:
+        """What the deployment has (``container_defaults.deployment_known``, or the one
+        given); None when it cannot be read."""
+        try:
+            if self._known is not None:
+                return await self._known()
+            from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
+                deployment_known,
+            )
+
+            return await deployment_known()
+        except Exception:  # noqa: BLE001 - a wildcard not named is dropped, logged
+            _log.warning("What the deployment has is not known", exc_info=True)
+            return None
 
     async def _set_document(
         self,
@@ -1368,6 +1434,8 @@ class FeatureAccessService:
                 document=change(document),
             )
 
+        if above is not None:
+            detail = above.detail(detail)
         await self._change(user, operation, resource_id, write, detail=detail)
         AUTHZ.forget_offers()  # what the workspace's lists show (``filter_scopes``)
 
@@ -2540,6 +2608,8 @@ class FeatureAccessService:
             )
 
         detail = ",".join(f"{key}={level}" for key, level in sorted(changes.items()))
+        if above is not None:
+            detail = above.detail(detail)
         await self._change(user, f"access-levels.{mode}", target.id, write, detail=detail)
         AUTHZ.forget_offers()
         return await self.read_levels(user, workspace_id, kind, policy_id)

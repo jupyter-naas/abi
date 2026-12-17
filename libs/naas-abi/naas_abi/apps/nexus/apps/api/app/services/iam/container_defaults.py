@@ -65,6 +65,8 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     workspace_container,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
+    Item,
+    Known,
     Offer,
     in_offer_form,
     instances_only,
@@ -401,11 +403,17 @@ def organization_chain(iam: Any, policy_id: str | None) -> list[Any]:
 
 
 def within_its_organization(
-    iam: Any, offer: Offer, organization_access: str | None, container: str
+    iam: Any,
+    offer: Offer,
+    organization_access: str | None,
+    container: str,
+    catalog: Known | None = None,
 ) -> Offer:
     """``offer``, a new workspace's (``container``), met with its organization's access
     (``organization_access``, "<O> access"): nothing the organization refuses, by its
-    allow-list or a Deny (issue #2052). What is left out is logged. As ``api``."""
+    allow-list or a Deny (issue #2052); a wildcard a Deny reaches in part named item by
+    item from ``catalog`` (``workspace_offer.without_denied``). What is left out is
+    logged. As ``api``."""
     if not organization_access:
         return offer
     from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
@@ -413,11 +421,54 @@ def within_its_organization(
         within_organization,
     )
 
-    met = within_organization(offer, organization_chain(iam, organization_access), container)
+    above = organization_chain(iam, organization_access)
+    met = within_organization(offer, above, container, catalog)
     refused = refused_part(offer, met)
     if refused:
         logger.info(f"{container}: not offered, its organization refuses it: {refused}")
     return met
+
+
+def known_models() -> frozenset[str] | None:
+    """The chat models of the engine's registry, every one (read as ``api``): what names
+    "every model" item by item where a Deny reaches one of them. None without an engine."""
+    try:
+        from naas_abi import ABIModule
+        from naas_abi_core.models.Model import ChatModel
+
+        with as_service_account("api"):
+            registry = ABIModule.get_instance().engine.services.model_registry
+            return frozenset(
+                cid
+                for cid, model in registry.list_registered_models()
+                if isinstance(model, ChatModel)
+            )
+    except Exception:  # noqa: BLE001 - no engine (a test, a start before it): not known
+        return None
+
+
+async def deployment_known() -> Known:
+    """What the deployment has (``workspace_offer.Known``): its chat models and its
+    modules' items, by section; a section a source could not list in full is not known."""
+    from naas_abi.apps.nexus.apps.api.app.services.modules import scopes
+
+    unavailable: set[str] = set()
+    try:
+        modules = await scopes.gather(unavailable)
+    except Exception:  # noqa: BLE001 - the modules unknown: their wildcards are not named
+        logger.warning("Module items not listed", exc_info=True)
+        return Known(models=known_models())
+    items: dict[str, frozenset[Item]] = {}
+    for kind in ("agents", "apps", "workflows", "pipelines", "jobs"):
+        if kind in unavailable:
+            continue
+        items[kind] = frozenset(
+            (str(entry["module"]), str(item["name"]))
+            for entry in modules
+            for item in entry.get(kind) or ()
+            if entry.get("module") and item.get("name")
+        )
+    return Known(models=known_models(), items=items)
 
 
 def platform_maps() -> Offer:
@@ -1085,6 +1136,7 @@ class ContainerDefaults:
             if ontologies:
                 offer = replace(offer, ontologies_org=offer.ontologies_org | ontologies)
         container = workspace_container(org_id, workspace_id)
+        catalog = await deployment_known() if parent else None
         return await self._record(
             store,
             lambda iam: make_workspace(
@@ -1093,7 +1145,7 @@ class ContainerDefaults:
                 workspace_id,
                 label,
                 parent=parent,
-                offer=within_its_organization(iam, offer, parent, container),
+                offer=within_its_organization(iam, offer, parent, container, catalog),
             ),
         )
 
@@ -1365,6 +1417,9 @@ def apply_seeded_offers(
     records: Mapping[str, DefaultsRecord],
     offers: Mapping[str, Offer],
     report: Report,
+    *,
+    widen_orgs: bool = True,
+    catalog: Known | None = None,
 ) -> None:
     """A configured workspace's seed (``offers``: ``{workspace id: Offer}``, the
     configuration's own entries) is in its organization's allow-list and its own:
@@ -1374,8 +1429,10 @@ def apply_seeded_offers(
     its instances alone and met with its organization's access (nothing it refuses,
     issue #2052): the workspace's features are its Features setting's (its own were set
     when it was made). A ceiling of an older version is left to the access migration.
+    ``widen_orgs`` False: the organizations were widened already (``plan_and_apply``).
     As ``api``."""
-    widen_configured_orgs(iam, workspaces, records, offers, report)
+    if widen_orgs:
+        widen_configured_orgs(iam, workspaces, records, offers, report)
     for workspace_id, offer in sorted(offers.items()):
         if workspace_id not in workspaces:
             continue
@@ -1388,7 +1445,7 @@ def apply_seeded_offers(
             wanted = instances_only(offer)
             if org_record is not None:
                 wanted = within_its_organization(
-                    iam, wanted, org_record.access_policy_id, record.container
+                    iam, wanted, org_record.access_policy_id, record.container, catalog
                 )
             if widen_offer(iam, record.access_policy_id, wanted):
                 report.offered.append(record.container)
@@ -1447,13 +1504,16 @@ def plan_and_apply(
     its own (``apply_seeded_offers``). As ``api``; pure of the database."""
     offers = offers or {}
     report = Report(notes=list(NOTES))
+    # What names "every model" item by item where an organization denies one (a whole
+    # module's items are not listed at start: such a wildcard is dropped, logged).
+    catalog = Known(models=known_models()) if offers else None
     missing_orgs = [o for o in sorted(orgs) if org_container(o) not in known]
     missing_workspaces = [
         w for w in sorted(workspaces) if workspace_container(workspaces[w][0], w) not in known
     ]
     if not missing_orgs and not missing_workspaces:
         reparent_workspace_access(iam, workspaces, known, report)
-        apply_seeded_offers(iam, workspaces, known, offers, report)
+        apply_seeded_offers(iam, workspaces, known, offers, report, catalog=catalog)
         return [], report
     # Every policy, listed once: what the move made, and what an attempt made before.
     policies = _pages(iam.list_policies)
@@ -1504,7 +1564,7 @@ def plan_and_apply(
                     parent=parent,
                     made_before=made_before,
                     offer=(
-                        within_its_organization(iam, offer, parent, container)
+                        within_its_organization(iam, offer, parent, container, catalog)
                         if offer is not None
                         else None
                     ),
@@ -1516,7 +1576,7 @@ def plan_and_apply(
             logger.exception(f"No access policy and groups for {container}")
             report.failed.append(f"{container}: {exc}")
     reparent_workspace_access(iam, workspaces, records, report)
-    apply_seeded_offers(iam, workspaces, records, offers, report)
+    apply_seeded_offers(iam, workspaces, records, offers, report, widen_orgs=False, catalog=catalog)
     # The groups are made empty (#1585): who belongs where is theirs from now on, and
     # the roles held before stay attachments until the access move (#1587).
     return made, report
@@ -1719,6 +1779,8 @@ __all__ = [
     "organization_chain",
     "widen_configured_orgs",
     "within_its_organization",
+    "known_models",
+    "deployment_known",
     "configured_offers",
     "migrate",
     "moves_pending",

@@ -43,11 +43,14 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     org_container,
+    scoped_resource,
     workspace_container,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
+    Known,
     Offer,
+    item_pattern,
     offer_document,
     offer_of,
 )
@@ -120,7 +123,16 @@ async def stuck(nexus, acme, acme_denies_documents):
 
 
 @pytest.fixture
-def service(nexus_db, audit) -> FeatureAccessService:
+def known() -> Known | None:
+    """What the deployment has, as the service reads it; None: what the engine lists."""
+    return None
+
+
+@pytest.fixture
+def service(nexus_db, audit, known) -> FeatureAccessService:
+    async def deployment() -> Known:
+        return known
+
     return FeatureAccessService(
         EngineIamGateway(),
         SqlFeaturePolicyStore(nexus_db),
@@ -128,6 +140,7 @@ def service(nexus_db, audit) -> FeatureAccessService:
         container_of=AUTHZ.container_of,
         defaults_of=CONTAINER_DEFAULTS.record_of,
         features=lambda: FEATURES,
+        known=deployment if known is not None else None,
     )
 
 
@@ -314,6 +327,108 @@ async def test_nobody_takes_back_a_feature_the_organization_denies(
     state = await service.save("olivia", "alpha", [FeatureChange("documents", "everyone")])
     assert set(state["errors"]) == {"documents"}
     assert "documents" not in _features(nexus, acme)
+
+
+# -- (f) a wildcard its organization denies in part (review of #2054) ----------------------
+
+KNOWN = Known(
+    models=frozenset({"gpt-a", "gpt-x"}),
+    items={
+        "agents": frozenset({("acme.sales", "SalesAgent"), ("acme.sales", "Other")}),
+        "apps": frozenset(),
+        "workflows": frozenset(),
+        "pipelines": frozenset(),
+        "jobs": frozenset(),
+    },
+)
+DENY_MODEL = {
+    "sid": "DenyModel",
+    "effect": "Deny",
+    "actions": ["nexus:UseModel"],
+    "resources": [scoped_resource("model", "gpt-x")],
+}
+DENY_AGENT = {
+    "sid": "DenyAgent",
+    "effect": "Deny",
+    "actions": ["module:UseAgent"],
+    "resources": [item_pattern("agents", "acme.sales", "SalesAgent")],
+}
+# Acme's access and Alpha's as the old code wrote it (not under Acme's), by case: every
+# model with one denied, the whole module acme.sales with one of its agents denied.
+WILDCARDS = {
+    "models": (Offer.of(features=["chat", "files"], models=["*"]), DENY_MODEL),
+    "module": (Offer.of(features=["chat", "files"], modules=["acme.sales"]), DENY_AGENT),
+}
+
+
+async def _partly_denied(nexus, acme, nexus_db, case: str) -> None:
+    offer, deny = WILDCARDS[case]
+    async with nexus_db() as db:
+        org = await SqlDefaultsStore(db).get(org_container("acme"))
+    document = offer_document(offer)
+    _write(
+        nexus,
+        "root",
+        org.access_policy_id,
+        {**document, "statements": [*document["statements"], deny]},
+    )
+    _write(nexus, "api", acme.access_policy_id, offer_document(offer), parent="")
+
+
+def _named(nexus, acme, case: str) -> None:
+    after = offer_of(_policy(nexus, acme.access_policy_id).document)
+    if case == "models":
+        assert after.models == {"gpt-a"}
+    else:
+        assert after.agents == {("acme.sales", "Other")}
+        assert after.apps == {("acme.sales", "*")}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("known", [KNOWN])
+@pytest.mark.parametrize("case", ["models", "module"])
+async def test_a_wildcard_the_organization_denies_in_part_is_named_and_saved(
+    nexus, acme, nexus_db, api, audit, case
+):
+    """IAM refuses a wildcard a Deny reaches even in part: a write names it item by item
+    first, and says so in the activity's detail."""
+    await _partly_denied(nexus, acme, nexus_db, case)
+    closed = api.put(
+        "/api/workspaces/alpha/offer/datasets", json={"changes": {"people": False}}, headers=OLIVIA
+    )
+    assert closed.status_code == 200, closed.text
+    _named(nexus, acme, case)
+    assert offer_of(_policy(nexus, acme.access_policy_id).document).datasets_closed == {"people"}
+    detail = audit.records[-1].action.detail
+    assert (
+        "healed=" in detail
+        and ("models:-*" if case == "models" else "agents:-acme.sales/*") in detail
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["models", "module"])
+async def test_the_migration_names_a_wildcard_the_organization_denies_in_part(
+    nexus, acme, nexus_db, case
+):
+    await _partly_denied(nexus, acme, nexus_db, case)
+    # What the deployment has is not known: not recorded, retried at the next start.
+    async with nexus_db() as db:
+        report = await organization_refusals.migrate(db, nexus.iam, Known())
+    assert report is not None and ALPHA in report.failed
+    async with nexus_db() as db:
+        report = await organization_refusals.migrate(db, nexus.iam, KNOWN)
+    assert report is not None and not report.failed
+    assert report.cleaned == {
+        ALPHA: (
+            {"models": ["*"], "models+": ["gpt-a"]}
+            if case == "models"
+            else {"agents": ["acme.sales/*"], "agents+": ["acme.sales/Other"]}
+        )
+    }
+    _named(nexus, acme, case)
+    async with nexus_db() as db:
+        assert await organization_refusals.migrate(db, nexus.iam, KNOWN) is None
 
 
 # -- (e) what the caller does not hold is still refused --------------------------------------

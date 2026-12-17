@@ -20,11 +20,13 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     nexus_resource,
     org_container,
+    scoped_resource,
     workspace_container,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     WHOLE_MODULE,
+    Known,
     Offer,
     OrgFiles,
     ceiling_of,
@@ -35,6 +37,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     offer_from_seed,
     offer_of,
     offer_section,
+    partly_denied,
     refused_part,
     with_offer,
     within_ceiling,
@@ -805,6 +808,8 @@ def test_an_offer_within_its_organization_keeps_what_it_allows_and_nothing_it_de
     )
     assert refused_part(offer, met) == {
         "agents": ["acme.sales/Secret", "other/x", "people/*"],
+        # The whole module people, named by what Acme allows of it.
+        "agents+": ["people/a"],
         "features": ["documents", "marketplace"],
         "search_sources": ["web.wikipedia"],
         "ontologies": ["y:b.ttl"],
@@ -826,6 +831,71 @@ def test_a_write_drops_only_what_a_deny_of_its_organization_names():
     assert refused_part(offer, met) == {"features": ["documents"]}
     # Another workspace's container is named by the Deny the same way (``${scope}``).
     assert without_denied(offer, [organization], W2) == met
+
+
+def _with_deny(document: dict, action: str, resource: str) -> dict:
+    deny = {"sid": "ByHand", "effect": "Deny", "actions": [action], "resources": [resource]}
+    return {**document, "statements": [*document["statements"], deny]}
+
+
+def test_every_model_a_deny_reaches_in_part_is_named_model_by_model():
+    """IAM refuses to write ``nexus:model/*`` where a Deny of the organization refuses one
+    model (review of #2054): every model the deployment has but that one is named."""
+    organization = _with_deny(
+        offer_document(Offer.of(features=["chat"], models=["*"])),
+        "nexus:UseModel",
+        scoped_resource("model", "gpt-x"),
+    )
+    offer = Offer.of(features=["chat"], models=["*"])
+    known = Known(models=frozenset({"gpt-a", "gpt-b", "gpt-x"}))
+    met = without_denied(offer, [organization], W, known)
+    assert met.models == {"gpt-a", "gpt-b"}
+    assert refused_part(offer, met) == {"models": ["*"], "models+": ["gpt-a", "gpt-b"]}
+    assert partly_denied(met, [organization], W) == {}
+    assert within_organization(offer, [organization], W, known).models == {"gpt-a", "gpt-b"}
+    # Not known: dropped (a write goes through), or kept and found (the migration retries).
+    assert without_denied(offer, [organization], W).models == frozenset()
+    kept = without_denied(offer, [organization], W, unknown="keep")
+    assert kept.models == {"*"}
+    assert partly_denied(kept, [organization], W) == {"models": ["*"]}
+    # An organization naming its models: those, less the denied one, whatever is known.
+    naming = _with_deny(
+        offer_document(Offer.of(models=["gpt-a", "gpt-x"], default_model="gpt-a")),
+        "nexus:UseModel",
+        scoped_resource("model", "gpt-x"),
+    )
+    assert without_denied(offer, [naming], W).models == {"gpt-a"}
+    assert without_denied(offer, [naming], W, known).models == {"gpt-a"}
+
+
+def test_a_whole_module_a_deny_reaches_in_part_is_named_item_by_item():
+    """A whole module where the organization denies one of its agents: its other agents,
+    by name; its apps, workflows... (no Deny reaches them) stay whole."""
+    organization = _with_deny(
+        offer_document(Offer.of(modules=["acme.sales"])),
+        "module:UseAgent",
+        item_pattern("agents", "acme.sales", "Secret"),
+    )
+    offer = Offer.of(modules=["acme.sales"])
+    known = Known(
+        items={
+            "agents": frozenset(
+                {("acme.sales", "Secret"), ("acme.sales", "SalesAgent"), ("other", "x")}
+            )
+        }
+    )
+    met = without_denied(offer, [organization], W, known)
+    assert met.agents == {("acme.sales", "SalesAgent")}
+    assert met.apps == met.workflows == {("acme.sales", WHOLE_MODULE)}
+    assert refused_part(offer, met) == {
+        "agents": ["acme.sales/*"],
+        "agents+": ["acme.sales/SalesAgent"],
+    }
+    assert partly_denied(met, [organization], W) == {}
+    # Not known: dropped, or kept and found.
+    assert without_denied(offer, [organization], W).agents == frozenset()
+    kept = without_denied(offer, [organization], W, unknown="keep")
+    assert partly_denied(kept, [organization], W) == {"agents": ["acme.sales/*"]}
 
 
 def test_every_model_and_every_ontology_file_are_kept_within_an_organization_offering_them():
