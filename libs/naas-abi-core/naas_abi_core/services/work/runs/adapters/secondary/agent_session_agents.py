@@ -189,6 +189,14 @@ class AgentSessionAgents(AgentSessionRuns):
             return
         await self.cancel(session_id)
 
+    async def close(self, session_id: str) -> None:
+        """Its agent stops, its waits close and its sandbox is removed (`AgentSessions.close`): it never resumes. One
+        closed already, or gone, is nothing to close."""
+        state = await self.state(session_id)
+        if state is None or state is SessionState.CLOSED:
+            return
+        await _as_caller(lambda: self._sessions.close(session_id))
+
     async def state(self, session_id: str) -> SessionState | None:
         try:
             session = await _as_caller(lambda: self._sessions.get(session_id))

@@ -35,6 +35,7 @@ class InMemoryRuns:
         self.prompted: list[tuple[str, str]] = []
         self.cancelled: list[str] = []
         self.stopped: list[str] = []
+        self.closed: list[str] = []
         # What the next calls do instead: an error raised, by operation ("start", "resume", "prompt", "stop",
         # "cancel"), once each. A start or resume that stops at a request first (`waiting`).
         self.failures: dict[str, SessionFailed] = {}
@@ -154,6 +155,14 @@ class InMemoryRuns:
         if not session.state.ended:
             session.state = SessionState.CLOSED
             self.stopped.append(session_id)
+
+    async def close(self, session_id: str) -> None:
+        """Its agent and its sandbox stop, for good: it never resumes."""
+        session = self._session(session_id)
+        self._raise("close")
+        if session.state is not SessionState.CLOSED:
+            session.state = SessionState.CLOSED
+            self.closed.append(session_id)
 
     async def state(self, session_id: str) -> SessionState | None:
         session = self.sessions.get(session_id)

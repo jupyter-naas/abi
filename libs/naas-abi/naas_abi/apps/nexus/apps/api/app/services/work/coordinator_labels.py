@@ -5,14 +5,18 @@ in its labels and in the titles of its agent sessions: it keeps no workspace's n
 The routes that show them (the coordinators panel, the Agents page) name it as Nexus
 does now, with this one rule. A name that is not read leaves the id: the names are a
 hint, never a failure.
+
+The briefs of a person's coordinators and Masters name each workspace where the person has
+a role by its name: Nexus gives the work service its names at start
+(``install_workspace_names``).
 """
 
 from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable, Iterable, Sequence
-from typing import Protocol
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from typing import Any, Protocol
 
 from fastapi import Depends
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
@@ -88,3 +92,44 @@ async def _read(names: WorkspaceNames, ids: set[str]) -> dict[str, str]:
     except Exception:  # noqa: BLE001 - the names are a hint: the read goes on without them
         logger.warning("work: the workspaces of coordinators were not named", exc_info=True)
         return {}
+
+
+# How long the work service waits for a workspace's name before it names it by its id.
+READ_SECONDS = 5.0
+
+
+def workspace_namer(
+    loop: Any, read: Callable[[str], Awaitable[str | None]] | None = None
+) -> Callable[[str], str | None]:
+    """The names of workspaces for the work service's agents (``WorkService.use_workspace_names``):
+    read in Nexus's database, on ``loop``, where its sessions live, from the service's worker
+    thread, which waits. On the loop's own thread a wait would block it: None then, as for a
+    name not read, and the work service names the workspace by its id. ``read``: how one
+    name is read (Nexus's database by default)."""
+    import asyncio
+
+    async def from_database(workspace_id: str) -> str | None:
+        from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
+
+        async with AsyncSessionLocal() as db:
+            return (await SqlWorkspaceNames(db)([workspace_id])).get(workspace_id)
+
+    reader = read or from_database
+
+    def name(workspace_id: str) -> str | None:
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is loop:
+            return None
+        return asyncio.run_coroutine_threadsafe(reader(workspace_id), loop).result(READ_SECONDS)
+
+    return name
+
+
+def install_workspace_names(service: Any, loop: Any) -> None:
+    """Give the work service the workspaces' names, for its coordinators' and Masters' briefs."""
+    use = getattr(service, "use_workspace_names", None)
+    if callable(use):
+        use(workspace_namer(loop))

@@ -187,6 +187,7 @@ def test_the_work_account_reads_and_cancels_the_sessions_of_runs_and_reads_pull_
             "agent_session:GetSession",
             "agent_session:ReadEvents",
             "agent_session:Cancel",
+            "agent_session:CloseSession",  # the Master of a person who left
         },
         ("abi:*/work:project/*/agent_session:session/*",),
     )

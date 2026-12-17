@@ -734,6 +734,26 @@ def _install_agent_session_offer_check() -> None:
     )
 
 
+def _install_work_workspace_names() -> None:
+    """The work service names workspaces in its coordinators' and Masters' briefs by the
+    names Nexus keeps (``coordinator_labels.install_workspace_names``), read on this loop.
+    With no engine, or no work service, nothing to register: it names them by their ids."""
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.work import coordinator_labels
+
+    try:
+        from naas_abi import ABIModule
+
+        services = ABIModule.get_instance().engine.services
+        if not services.work_available():
+            return
+        service = services.work
+    except Exception:  # noqa: BLE001 - no engine here: no work agents either
+        return
+    coordinator_labels.install_workspace_names(service, asyncio.get_running_loop())
+
+
 async def _offer_moves() -> None:
     """What moves into each access policy, once each (``search_sources_offer``,
     ``ontologies_offer``, ``files_offer``, ``graphs_offer``, ``models_offer``,
@@ -909,6 +929,7 @@ async def _boot_section(app: FastAPI) -> None:
     await _offer_moves()
     _install_workspace_models()
     _install_agent_session_offer_check()
+    _install_work_workspace_names()
     _watch_upgrade()
     await _hint_unlinked_users()
     _warn_of_the_shared_pages_sso_secret()

@@ -259,18 +259,26 @@ def _system() -> CallContext:
     )
 
 
-async def _stop_as(inner: Any, session_id: str, context: CallContext | None) -> None:
-    """A stop as the agent's account; one it may no longer make (its person lost the right to the place) is the
-    system's."""
+async def _stop_as(
+    inner: Any, session_id: str, context: CallContext | None, close: bool = False
+) -> None:
+    """A stop (`close`: a close) as the agent's account; one it may no longer make (its person lost the right to the
+    place) is the system's."""
+    end = inner.close if close else inner.stop
     if context is not None:
         try:
             with use_call_context(context):
-                await inner.stop(session_id)
+                await end(session_id)
             return
-        except (PermissionDeniedError, SessionFailed, SessionUnavailable) as refused:
-            log.info("work: %s stops as the system: %s", session_id, refused)
+        except (
+            PermissionDeniedError,
+            SessionFailed,
+            SessionUnavailable,
+            MasterRefused,
+        ) as refused:
+            log.info("work: %s ends as the system: %s", session_id, refused)
     with use_call_context(_system()):
-        await inner.stop(session_id)
+        await end(session_id)
 
 
 class _Sessions:
@@ -469,6 +477,24 @@ class ActingAgentLauncher:
             self._acting.record(
                 "master_stopped", context, master=str(found[0]), session_id=session_id
             )
+
+    async def close(self, session_id: str) -> None:
+        """As `stop`, but its agent session closes: its sandbox is removed, and it never resumes. Its account's close,
+        else the system's: the account of a person who left may no longer act."""
+        found = await self._sessions.of(session_id)
+        context: CallContext | None = None
+        if found is not None:
+            try:
+                context = await self._acting.master(found[0], found[1], False)
+            except CANT_MINT as refused:
+                log.info("work: a Master closes as the system: %s", _why(refused))
+        await _stop_as(self._inner, session_id, context, close=True)
+        self._acting.record(
+            "master_closed",
+            context or _system(),
+            master=str(found[0]) if found is not None else None,
+            session_id=session_id,
+        )
 
     async def brief(self, session_id: str, text: str) -> bool:
         found = await self._sessions.of(session_id)

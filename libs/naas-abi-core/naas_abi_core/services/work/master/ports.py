@@ -116,6 +116,12 @@ class AgentLauncher(Protocol):
         """Its state as last reported; None for a session the service doesn't know."""
         ...
 
+    async def close(self, session_id: str) -> None:
+        """Ends its agent session for good, for a Master no longer its person's to run (they left): its agent and its
+        sandbox stop, and it never resumes. Ended or gone already is fine. Raises StartRefused when the service doesn't
+        answer or refuses."""
+        ...
+
 
 @runtime_checkable
 class RequestLog(Protocol):

@@ -102,6 +102,17 @@ class Runs(Protocol):
 
 
 @runtime_checkable
+class SessionCloser(Protocol):
+    """The work agents' sessions (`AgentSessionAgents`) close too: a Master no longer its person's to run (they left)
+    has its agent and its sandbox stopped for good."""
+
+    async def close(self, session_id: str) -> None:
+        """Closes the session: its agent stops, its waits close and its sandbox is removed; it never resumes. One
+        closed already, or gone, is nothing to close. Raises SessionFailed."""
+        ...
+
+
+@runtime_checkable
 class SessionFailures(Protocol):
     """Why an agent session failed (`SessionState.FAILED`: its agent never started, for example no login of its person
     can run it), as the agent session service said it. The work agents' launchers read it, so a coordinator or a Master

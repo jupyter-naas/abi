@@ -230,6 +230,7 @@ OPERATIONS = {
     "secret": ["get", "set", "remove", "list"],
     "source_control": [
         "ensure_user",
+        "own_forge_user",
         "ensure_repo",
         "create_repo",
         "list_repos",

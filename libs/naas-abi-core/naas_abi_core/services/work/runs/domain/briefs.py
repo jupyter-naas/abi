@@ -1496,12 +1496,22 @@ class StartedFor:
     idle_minutes: int  # how long it runs idle, with none of its write requests waiting, before it stops
 
 
+def me(person: str) -> str:
+    """Who "I" am in a brief: the person, by the name their messages come marked with ("From <name>:"), so that their
+    agent knows them and acts on their messages. Empty with no name."""
+    person = " ".join(person.split())
+    if not person:
+        return ""
+    return f' I\'m {person}: my messages to you come marked "From {person}:", and you act on them as mine.'
+
+
 def master_brief(
     project_id: int,
     project: str,
     workspace: str,
     instructions: Sequence[InstructionLayer],
     started_for: StartedFor | None = None,
+    person: str = "",
 ) -> str:
     """What the Master is told when it starts fresh: it works on no task. A resumed Master gets nothing: its
     conversation holds this already. A coordinator's Master is told whom it works for, why, and how it ends."""
@@ -1515,7 +1525,7 @@ def master_brief(
         )
     rules = f"\n\n{text}" if text else ""
     routes = master_routes()
-    return f"""You're my Master in the work service: you act for me, your person, alone. The work service is the board I pilot my coding agents with, and you repair it when it gets into a state its web app can't fix yet. You were started from {where}.
+    return f"""You're my Master in the work service: you act for me, your person, alone.{me(person)} The work service is the board I pilot my coding agents with, and you repair it when it gets into a state its web app can't fix yet. You were started from {where}.
 
 Your scope is my tasks: you read them at once, and change anything only through requests I approve or deny in the web app, never in this conversation (when a write needs a right I don't hold, one of the project's request approvers answers it instead). Another person's task, or a task of no one's, is not in your scope: every operation refuses it.
 
@@ -2049,6 +2059,7 @@ def coordinator_brief(
     organisation_on: bool = False,
     master_idle_minutes: int | None = None,
     threads: bool = False,
+    person: str = "",
 ) -> str:
     """What a coordinator is told when it starts fresh: a project's (`project` named), or a workspace's, which covers
     `projects`, by name. It acts for its person ("I" in the brief), on their tasks alone. A resumed one gets nothing: its
@@ -2139,7 +2150,7 @@ def coordinator_brief(
             "conversation, where I read it."
         )
     tail = f"\n\n{instructions}" if instructions.strip() else ""
-    return f"""You're {who} in the work service. The work service is the board I pilot my coding agents with: each task moves through the columns of its workflow while agents build, review and land it. You work toward three goals, in this order:
+    return f"""You're {who} in the work service: you act for me, your person, alone.{me(person)} The work service is the board I pilot my coding agents with: each task moves through the columns of its workflow while agents build, review and land it. You work toward three goals, in this order:
 
 {goals}
 
@@ -2204,6 +2215,7 @@ def organisation_coordinator_brief(
     commands: Sequence[CoordinatorCommand] | None = None,
     master_idle_minutes: int | None = None,
     threads: bool = False,
+    person: str = "",
 ) -> str:
     """What a person's organisation coordinator is told when it starts fresh: it covers that person's tasks in every
     workspace and each of its `projects`, each `(workspace, name)`; `on` are the person's coordinators switched on as it
@@ -2261,7 +2273,7 @@ def organisation_coordinator_brief(
         else "You have no operations of your own yet: say what you'd do in this conversation, where I read it."
     )
     tail = f"\n\n{instructions}" if instructions.strip() else ""
-    return f"""You're my organisation coordinator in the work service: you act for me, your person, alone. The work service is the board I pilot my coding agents with: each task moves through the columns of its workflow while agents build, review and land it. In each workspace and each project I can have a coordinator of my own, which keeps my work going, unblocks the agents working on my tasks and gets them to Done in its scope. You're above them all: my one chat for every workspace and project. You answer me, direct my other coordinators, and read their chats to know where things stand.
+    return f"""You're my organisation coordinator in the work service: you act for me, your person, alone.{me(person)} The work service is the board I pilot my coding agents with: each task moves through the columns of its workflow while agents build, review and land it. In each workspace and each project I can have a coordinator of my own, which keeps my work going, unblocks the agents working on my tasks and gets them to Done in its scope. You're above them all: my one chat for every workspace and project. You answer me, direct my other coordinators, and read their chats to know where things stand.
 
 You work toward the same three goals as the coordinators below you, in this order, by helping them:
 
@@ -2328,6 +2340,7 @@ def thread_brief(
     tasks: Sequence[int],
     instructions: str = "",
     commands: Sequence[CoordinatorCommand] | None = None,
+    person: str = "",
 ) -> str:
     """What a thread's agent is told when it starts fresh: it works one thing for `coordinator` ("the coordinator of
     acme", of that `kind`), on the thread's `projects`, each `(workspace, name)`, and follows `tasks`; `title`, `opening`
@@ -2370,7 +2383,7 @@ def thread_brief(
         else "read a secret's value, nor create, change or delete a secret;"
     )
     secrets = "" if kind == "organisation" else _coordinator_secrets(kind, thread=True)
-    return f"""You work one thread of {coordinator} in the work service. The work service is the board I pilot my coding agents with: each task moves through the columns of its workflow while agents build, review and land it. {coordinator[:1].upper()}{coordinator[1:]} keeps my agents working, unblocks them and gets tasks to Done; a thread is a focused side conversation of its, one thing to fix or job to run, worked by you beside its main chat and its other threads.
+    return f"""You work one thread of {coordinator} in the work service, for me, its person.{me(person)} The work service is the board I pilot my coding agents with: each task moves through the columns of its workflow while agents build, review and land it. {coordinator[:1].upper()}{coordinator[1:]} keeps my agents working, unblocks them and gets tasks to Done; a thread is a focused side conversation of its, one thing to fix or job to run, worked by you beside its main chat and its other threads.
 
 The thread is "{title}", opened by {opener}. Its opening message:
 

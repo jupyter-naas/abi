@@ -1881,14 +1881,16 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 - **Only the owner acts.** A write by anyone else, a platform admin included,
   is `NotOwnerError` (a `PermissionDeniedError`; over NATS, a
   `PermissionDeniedError`); a platform admin lists every session and reads
-  it. One exception: a `Cancel` by a built-in account of `CANCELS_FOR_OWNERS`
-  (the work service's `work`), in process and for no user, needs only its IAM
-  grant. In process, a built-in account's principal id is its name
+  it. One exception: a `Cancel` or a `CloseSession` by a built-in account of
+  `CANCELS_FOR_OWNERS` (the work service's `work`), in process and for no user,
+  needs only its IAM grant. In process, a built-in account's principal id is its name
   (`as_service_account`); a token carries the stored account's id, so a
   remote caller, or an account that only has the name, is not one of them. `builtin.work` gives that account `GetSession`,
-  `ReadEvents` and `Cancel` on the sessions under a `work:project` (a run's
-  session), so the work service stops a run and gives its events to whoever
-  may read the task; it never prompts, answers, resumes or closes a session.
+  `ReadEvents`, `Cancel` and `CloseSession` on the sessions under a
+  `work:project` (a run's session, a Master's), so the work service stops a run
+  and gives its events to whoever may read the task, and closes the Master of a
+  person who left when that Master's own account may no longer act; it never
+  prompts, answers or resumes a session.
 - A session the caller cannot see: `SessionNotFoundError` (404); one it sees
   but cannot act on: `PermissionDeniedError` (403).
 - `machine/<owner principal id>/<machine id>` is **personal** too, at the

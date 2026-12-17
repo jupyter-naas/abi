@@ -220,7 +220,11 @@ Actions by resource (the NATS subject is the operation under
   (`find_user` for it), checked as `ensure_user` (`EnsureUser` on its own
   `forge_user`): None before any. A caller that grants something to a person's
   forge user reads it there, never a name it kept: the user may have been renamed
-  since, and its old name taken by another principal.
+  since, and its old name taken by another principal. Over NATS it is its own
+  operation (`abi.svc.source_control.v1.own_forge_user`): the request names no
+  principal, and the owning service reads the one of the verified caller. The
+  NATS client's `find_user` asks it for the call's own principal only, and
+  refuses any other (`NotImplementedError`).
 - **The principal is the call's**, never a request field: the call's user, or the
   actor when the call is on behalf of no one. `ensure_user` binds the forge user to
   it (`ISourceControlAdapter.find_user`, persisted by Forgejo in the user's local

@@ -1127,7 +1127,8 @@ def work_policy() -> Policy:
         WORK,
         "Work service",
         "What the work service's account holds: it reads the agent sessions of runs, "
-        "cancels their turns, and reads the pull requests of tasks.",
+        "cancels their turns, closes the Master of a person who left, and reads the "
+        "pull requests of tasks.",
         [
             Statement(
                 effect="Allow",
@@ -1135,6 +1136,7 @@ def work_policy() -> Policy:
                     "agent_session:GetSession",
                     "agent_session:ReadEvents",
                     "agent_session:Cancel",
+                    "agent_session:CloseSession",
                 ),
                 resources=("abi:*/work:project/*/agent_session:session/*",),
                 sid="RunSessions",

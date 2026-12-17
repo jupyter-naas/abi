@@ -58,6 +58,16 @@ class AgentLauncherContract:
         seen = await launcher.seen(launched.session_id)
         assert seen is None or seen.ended
 
+    async def test_a_closed_session_has_ended_and_a_second_close_is_fine(self, make):
+        launcher = make()
+        launched = await launcher.launch(FRESH)
+
+        await launcher.close(launched.session_id)
+        await launcher.close(launched.session_id)
+
+        seen = await launcher.seen(launched.session_id)
+        assert seen is None or seen.ended
+
     async def test_a_prompt_is_taken(self, make):
         launcher = make()
         launched = await launcher.launch(FRESH)

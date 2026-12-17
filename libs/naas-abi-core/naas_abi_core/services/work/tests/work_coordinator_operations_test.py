@@ -956,3 +956,35 @@ def test_a_role_not_read_denies_no_master_request_and_the_next_good_read_decides
     assert _master_state(world, asked).state.value == "denied"
     with world.as_("ada"):
         assert world.work.get_task(task.id).task.title == "Write docs"
+
+
+def test_an_agent_names_a_workspace_by_its_name_only_where_its_person_has_a_role(
+    world: World,
+):
+    """A coordinator's or a Master's brief names its person, as their messages come marked, and each workspace where the
+    person has a role by its name (the host's, `use_workspace_names`). Another workspace keeps its id: an agent never
+    learns the name of a workspace its person can't see. A name or a role not read keeps the id too."""
+    work = world.work
+    assert work._workspace_label_for(world.id("mia"), WS) is None  # no names given yet
+
+    names = {WS: "Acme  Web", "ws-2": "Secret Team"}
+    work.use_workspace_names(names.get)
+
+    assert work._workspace_label_for(world.id("mia"), WS) == "Acme Web"
+    assert work._workspace_label_for(world.id("otto"), "ws-2") == "Secret Team"
+    assert (
+        work._workspace_label_for(world.id("mia"), "ws-2") is None
+    )  # mia has no role there
+    assert (
+        work._workspace_label_for(world.id("olga"), "ws-2") == "Secret Team"
+    )  # org-wide role
+
+    def failing(workspace_id: str) -> str | None:
+        raise TimeoutError("the names did not answer")
+
+    work.use_workspace_names(failing)
+    assert work._workspace_label_for(world.id("mia"), WS) is None
+
+    lena = world.h.user("lena", email="lena@example.com", display_name="Lena Park")
+    assert work._person_label(lena.id) == "Lena Park"
+    assert work._person_label("usr_nobody") == ""  # not read: no name, never a refusal

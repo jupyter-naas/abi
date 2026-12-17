@@ -30,6 +30,7 @@ from naas_abi_core.services.work.master.domain.models import (
     IDLE_STOP_MINUTES,
     MAX_OUTCOME,
     MAX_REASON,
+    AgentState,
     CoordinatorMasterState,
     InvalidRequest,
     MasterEnd,
@@ -304,6 +305,35 @@ class MasterAgent:
                 raise StartRefused(STARTING)
             await self._stop(key)
         return await self.state(person)
+
+    async def end(self, key: MasterKey) -> bool:
+        """Ends a Master that is no longer its person's to run (they left): as a stop, and its agent session closes too,
+        so that its agent and its sandbox stop and it never resumes. A Master stopped before whose session is still
+        open (it waits idle for a resume) is closed too. Whether it closed a session. Raises StartRefused while it
+        starts, or when the service doesn't answer or refuses: asked again at the next check."""
+        runtime = self._runtime(key)
+        async with runtime.lock:
+            if runtime.starting:
+                raise StartRefused(STARTING)
+            current = await self._sessions.get(key)
+            if current is None:
+                return False
+            if current.live:
+                await self._stop(
+                    key, None if key.personal else MasterEnd.STOPPED, close=True
+                )
+                return bool(current.session_id)
+            if not current.session_id:
+                return False
+            seen = await self._launcher.seen(current.session_id)
+            if seen is None or seen.state is AgentState.CLOSED:
+                return False
+            await self._launcher.close(current.session_id)
+            return True
+
+    def saved(self) -> list[MasterSession]:
+        """Every Master ever started, live or not, as last saved: those of a person who left are ended (`end`)."""
+        return sorted(self._saved.values(), key=lambda s: s.key)
 
     # Coordinators' Masters
 
@@ -639,8 +669,11 @@ class MasterAgent:
         # The service's reports during the start went unheard: what it says now.
         self._spawn(self._reconcile(key))
 
-    async def _stop(self, key: MasterKey, ended: MasterEnd | None = None) -> None:
-        """Under its lock. `ended`: how a coordinator's Master ends, told to listeners."""
+    async def _stop(
+        self, key: MasterKey, ended: MasterEnd | None = None, close: bool = False
+    ) -> None:
+        """Under its lock. `ended`: how a coordinator's Master ends, told to listeners. `close`: its agent session
+        closes, never to resume (`end`)."""
         self._runtime(
             key
         ).resuming = (
@@ -662,7 +695,10 @@ class MasterAgent:
         if not current.session_id:
             return
         try:
-            await self._launcher.stop(current.session_id)
+            if close:
+                await self._launcher.close(current.session_id)
+            else:
+                await self._launcher.stop(current.session_id)
         except Exception:
             if not key.personal:
                 self._runtime(key).leftover = True  # the next look stops it again

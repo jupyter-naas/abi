@@ -182,11 +182,14 @@ DIRECT_MISSING = {
     "organisation": "the organisation does not allow direct mode on enrolled machines",
     "machine": "the machine's node was not started with --allow-direct",
 }
-# The service accounts that cancel the turn of a session they do not own, when IAM
-# lets them (``Cancel`` on it): the work service's, for the people who stop a run
-# through its task (``builtin.work``: sessions under a ``work:project`` only). A
-# user, a platform admin included, acts on its own sessions only.
+# The service accounts that cancel the turn of a session they do not own, or close it,
+# when IAM lets them (``Cancel``, ``CloseSession`` on it): the work service's, for the
+# people who stop a run through its task, and to end the Master of a person who left
+# (``builtin.work``: sessions under a ``work:project`` only). A user, a platform admin
+# included, acts on its own sessions only.
 CANCELS_FOR_OWNERS = frozenset({WORK_ACCOUNT})
+# The actions an account of ``CANCELS_FOR_OWNERS`` takes on a session it does not own.
+FOR_OWNERS_ACTIONS = frozenset({"Cancel", "CloseSession"})
 NO_OFFER_CHECK = (
     "Agent sessions are refused: no offer check is registered on this engine "
     "(the host that knows the workspaces' offers registers it at its start; "
@@ -1003,14 +1006,14 @@ class AgentSessionService(ServiceBase, AgentSessions):
 
     def _act(self, action: str, session_id: str) -> tuple[Session, str]:
         """A write: IAM, then only the owner (a platform admin reads only). A
-        ``Cancel`` by an account of ``CANCELS_FOR_OWNERS`` for no user is IAM's
-        alone."""
+        ``Cancel`` or a ``CloseSession`` by an account of ``CANCELS_FOR_OWNERS``
+        for no user is IAM's alone."""
         session = self._check(action, session_id)
         principal = self._principal(action)
         if (
             self._guard.enforcing
             and principal != session.owner
-            and not (action == "Cancel" and _cancels_for_owners())
+            and not (action in FOR_OWNERS_ACTIONS and _cancels_for_owners())
         ):
             raise NotOwnerError(
                 CATALOG.qualified(action),

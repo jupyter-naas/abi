@@ -435,11 +435,10 @@ def test_who_reads_a_run_s_session_and_who_prompts_it(world: World, project):
     with as_service_account("work"):
         assert world.agent.events(session_id)
         assert world.agent.get(session_id).id == session_id
-        # It prompts nothing, answers nothing, closes nothing.
+        # It prompts nothing and answers nothing. (It may close a session under a project, for the Master of a person
+        # who left whose own account may no longer act: `work_agent_tools_test`.)
         with pytest.raises(PermissionDeniedError):
             world.agent.prompt(session_id, "text")
-        with pytest.raises(PermissionDeniedError):
-            world.agent.close(session_id)
     with world.as_("max"), pytest.raises((PermissionDeniedError, SessionNotFoundError)):
         world.agent.prompt(session_id, "text")
     # Its owner does.

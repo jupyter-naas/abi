@@ -2444,7 +2444,9 @@ def test_only_a_builder_is_told_a_fix_stays_a_fix():
 def test_a_project_s_coordinator_is_told_its_scope_its_hard_limits_and_to_escalate():
     brief = coordinator_brief("acme", "web", ["web"])
 
-    assert brief.startswith("You're my coordinator of acme / web in the work service.")
+    assert brief.startswith(
+        "You're my coordinator of acme / web in the work service: you act for me, your person, alone."
+    )
     assert (
         "Your scope is my tasks in the project web of acme, and the agents working on them."
         in brief
@@ -2486,7 +2488,9 @@ def test_a_coordinator_without_commands_is_told_so():
 def test_a_workspace_s_coordinator_covers_every_project_of_the_workspace():
     brief = coordinator_brief("acme", None, ["web", "api"], "# For acme\n\nBe brief.")
 
-    assert brief.startswith("You're my coordinator of acme in the work service.")
+    assert brief.startswith(
+        "You're my coordinator of acme in the work service: you act for me, your person, alone."
+    )
     assert "- web\n- api\n\nYour hard limits" in brief
     assert "escalate the rest, to me." in brief
     assert "coordinator_send(project, text)" in brief
@@ -2999,7 +3003,7 @@ def test_a_thread_s_agent_is_told_its_one_thing_its_projects_and_who_opened_it()
     brief = _thread_brief()
 
     assert brief.startswith(
-        "You work one thread of the coordinator of acme in the work service."
+        "You work one thread of the coordinator of acme in the work service, for me, its person."
     )
     assert (
         'The thread is "Fix the CI", opened by Ada. Its opening message:\n\n> The CI fails on main.\n>\n> Find why.'

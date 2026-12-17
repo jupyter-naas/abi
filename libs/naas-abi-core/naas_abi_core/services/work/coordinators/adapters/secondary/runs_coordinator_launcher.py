@@ -1,6 +1,7 @@
 """Coordinators started, stopped and prompted through the stage engine's `Runs` port: an agent session of its own kind
 (phase `coordinator`), on no task, its scope a project, a workspace or an organisation."""
 
+import asyncio
 import dataclasses
 import time
 from collections.abc import Callable
@@ -11,6 +12,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     Launched,
     NotDelivered,
     ResumeRefused,
+    ScopeProject,
     SeenAgent,
     StartRefused,
 )
@@ -46,8 +48,17 @@ class RunsCoordinatorLauncher:
         runs: Runs,
         clock: Callable[[], float] = time.time,
         failures: SessionFailures | None = None,
+        person_name: Callable[[str], str] = lambda person: "",
+        workspace_name: Callable[[str, str], str | None] = lambda person, workspace: (
+            None
+        ),
     ) -> None:
+        """For a fresh brief, read on a worker thread, and never raising: `person_name`, the name a person's messages
+        come marked with ("From <name>:"), "" for none; `workspace_name(person, workspace_id)`, the name the brief gives
+        a workspace: None keeps the place's own (the work service gives a name only where the person has a role)."""
         self._runs = runs
+        self._person_name = person_name
+        self._workspace_name = workspace_name
         self._clock = clock
         self._failures = failures or (
             runs if isinstance(runs, SessionFailures) else None
@@ -68,7 +79,8 @@ class RunsCoordinatorLauncher:
             if launch.resume is not None:
                 started = await self._runs.resume(launch.resume, "")
             else:
-                started = await self._runs.start(_start(launch))
+                named, person = await asyncio.to_thread(self._named, launch)
+                started = await self._runs.start(_start(launch, person, named))
         except SessionGone as gone:
             raise ResumeRefused(
                 f"It couldn't resume its conversation: {gone}"
@@ -80,6 +92,52 @@ class RunsCoordinatorLauncher:
             SessionState.WAITING if started.waiting else SessionState.RUNNING,
         )
         return Launched(started.session_id, started.waiting)
+
+    def _named(self, launch: CoordinatorLaunch) -> tuple[CoordinatorLaunch, str]:
+        """The launch as its brief names it: each workspace by `workspace_name` for its person, and the person's
+        name."""
+        person = launch.place.person
+        names: dict[str, str | None] = {}
+        place = launch.place
+        known = {place.workspace_id: place.workspace} if place.workspace_id else {}
+        known.update({w.id: w.name for w in place.workspaces})
+        known.update(
+            {p.workspace_id: p.workspace for p in place.projects if p.workspace_id}
+        )
+
+        def name(workspace_id: str | None, current: str) -> str:
+            if not workspace_id:
+                return current
+            if workspace_id not in names:
+                names[workspace_id] = self._workspace_name(person, workspace_id)
+            return names[workspace_id] or current
+
+        def project(p: ScopeProject) -> ScopeProject:
+            return dataclasses.replace(p, workspace=name(p.workspace_id, p.workspace))
+
+        place = dataclasses.replace(
+            place,
+            workspace=name(place.workspace_id, place.workspace),
+            projects=tuple(project(p) for p in place.projects),
+            workspaces=tuple(
+                dataclasses.replace(w, name=name(w.id, w.name))
+                for w in place.workspaces
+            ),
+        )
+        # `on` names each workspace as the place did: its new name, by its id.
+        by_name = {current: workspace_id for workspace_id, current in known.items()}
+        thread = launch.thread
+        if thread is not None:
+            thread = dataclasses.replace(
+                thread, projects=tuple(project(p) for p in thread.projects)
+            )
+        named = dataclasses.replace(
+            launch,
+            place=place,
+            on=tuple((name(by_name.get(w), w), p) for w, p in launch.on),
+            thread=thread,
+        )
+        return named, self._person_name(person)
 
     async def stop(self, session_id: str) -> None:
         try:
@@ -114,7 +172,12 @@ class RunsCoordinatorLauncher:
         return seen
 
 
-def _start(launch: CoordinatorLaunch) -> SessionStart:
+def _start(
+    launch: CoordinatorLaunch,
+    person: str = "",
+    named: CoordinatorLaunch | None = None,
+) -> SessionStart:
+    """`named`: the launch as its brief names it (`RunsCoordinatorLauncher._named`); its label stays the launch's."""
     place = launch.place
     key = place.key
     return SessionStart(
@@ -126,13 +189,13 @@ def _start(launch: CoordinatorLaunch) -> SessionStart:
         phase=Phase.COORDINATOR,
         preset=AgentPreset(launch.provider, launch.model, launch.effort),
         label=launch.label,
-        brief=_brief(launch),
+        brief=_brief(named or launch, person),
         instructions=place.instructions,
         organisation_id=place.organisation_id,
     )
 
 
-def _brief(launch: CoordinatorLaunch) -> str:
+def _brief(launch: CoordinatorLaunch, person: str = "") -> str:
     place = launch.place
     if launch.thread is not None:
         # A thread's agent: its coordinator's limits and operations, on the thread's projects.
@@ -156,6 +219,7 @@ def _brief(launch: CoordinatorLaunch) -> str:
             [(p.workspace or place.workspace, p.name) for p in launch.thread.projects],
             thread.tasks,
             place.instructions,
+            person=person,
         )
     if place.key.kind is Kind.ORGANISATION:
         return organisation_coordinator_brief(
@@ -165,6 +229,7 @@ def _brief(launch: CoordinatorLaunch) -> str:
             place.instructions,
             master_idle_minutes=MASTER_IDLE_MINUTES,
             threads=launch.threads,
+            person=person,
         )
     return coordinator_brief(
         place.workspace,
@@ -174,4 +239,5 @@ def _brief(launch: CoordinatorLaunch) -> str:
         organisation_on=launch.organisation_on,
         master_idle_minutes=MASTER_IDLE_MINUTES,
         threads=launch.threads,
+        person=person,
     )

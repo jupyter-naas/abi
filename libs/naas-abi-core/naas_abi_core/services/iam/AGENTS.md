@@ -1395,12 +1395,13 @@ attachment per scope.
   Nexus's `enabled_features` is usable by nobody, the platform admin included, is Nexus's
   rule, applied before it asks IAM (`services/iam/authz.py` there).
 - **The work service's account.** `work` holds `builtin.work`: `agent_session:GetSession`,
-  `ReadEvents` and `Cancel` on `abi:*/work:project/*/agent_session:session/*` (sid
+  `ReadEvents`, `Cancel` and `CloseSession` on `abi:*/work:project/*/agent_session:session/*` (sid
   `RunSessions`), and `iam:CreateAgentAccount`, `UpdateAgentAccount` and `DeleteAgentAccount` on
   the names of its agents' accounts (sid `AgentAccounts`, sealed to it: "Principals"), and nothing else. The work service reads the agent session of a run and
   cancels its turn as `work`, after its own check on the task (`work:GetTask`,
   `work:StopRun`); the `agent_session` service lets it cancel a session it does not own
-  (`CANCELS_FOR_OWNERS`, in process only). It is not a first-party account: it vouches for no user.
+  (`CANCELS_FOR_OWNERS`, in process only), and close one: the Master of a person who left, whose own account
+  may no longer act. It is not a first-party account: it vouches for no user.
 - **Built-in account names are reserved.** `create_service_account` refuses each name of
   `roles.SERVICE_ACCOUNTS`. IAM makes a built-in account with a fixed id
   (`roles.builtin_account_id(name)`, the same in every engine), so two engines that boot at

@@ -13,6 +13,13 @@ class SourceControlClient:
             "abi.svc.source_control.v1.ensure_user", request, pb.EnsureUserResponse
         )
 
+    async def own_forge_user(
+        self, request: pb.OwnForgeUserRequest
+    ) -> pb.OwnForgeUserResponse:
+        return await self._transport.call(
+            "abi.svc.source_control.v1.own_forge_user", request, pb.OwnForgeUserResponse
+        )
+
     async def ensure_repo(self, request: pb.EnsureRepoRequest) -> pb.EnsureRepoResponse:
         return await self._transport.call(
             "abi.svc.source_control.v1.ensure_repo", request, pb.EnsureRepoResponse

@@ -250,6 +250,71 @@ class WorkService(CoordinatorOperations, ServiceBase):
         self._coordinator_profile = coordinator_profile
         self._master_profile = master_profile
         self._guard = ServiceGuard.of(CATALOG, self)
+        self._workspace_names: Callable[[str], str | None] | None = None
+
+    def use_workspace_names(self, names: Callable[[str], str | None]) -> None:
+        """How the host names its workspaces (Nexus: the names in its database), for what agents read: the
+        coordinators' and the Masters' briefs, and the places they name. `names` takes a workspace's id and gives its
+        name, or None; it is called on a worker thread. Without it, or when it fails, a workspace is named by its id."""
+        self._workspace_names = names
+
+    def _workspace_label(self, workspace_id: str) -> str:
+        """The workspace's name for an agent (`use_workspace_names`), its id when there is none. Never raises: a name is
+        never a reason to refuse a start."""
+        names = self._workspace_names
+        if names is not None:
+            try:
+                name = names(workspace_id)
+            except Exception:
+                log.warning(
+                    "No name read for workspace %s: its id names it",
+                    workspace_id,
+                    exc_info=True,
+                )
+                name = None
+            name = " ".join((name or "").split())
+            if name:
+                return name
+        return workspace_id
+
+    def _workspace_label_for(self, person: str, workspace_id: str) -> str | None:
+        """The name an agent of `person` gives a workspace: its name (`use_workspace_names`) where the person has a role
+        (in the workspace or its organisation); else None, and the agent keeps the id: it never learns the name of a
+        workspace its person can't see. A role not read gives None."""
+        names = self._workspace_names
+        if names is None:
+            return None
+        try:
+            seen = self._member(
+                self.organisation_of(workspace_id), workspace_id, person=person
+            )
+        except Exception:
+            log.warning(
+                "No role read for %s in %s: its id names it",
+                person,
+                workspace_id,
+                exc_info=True,
+            )
+            return None
+        if not seen:
+            return None
+        name = self._workspace_label(workspace_id)
+        return name if name != workspace_id else None
+
+    def _person_label(self, person: str) -> str:
+        """The name a person's messages to their coordinators and Masters come marked with ("From <name>:"): the
+        display name IAM keeps, else IAM's name of them; "" when IAM has none or does not answer. Never raises: a name is
+        never a reason to refuse a start."""
+        iam = self._iam()
+        if iam is None:
+            return ""
+        try:
+            with as_service_account("engine"):
+                record = iam.get_principal(person)
+        except Exception:
+            log.warning("No name read for %s", person, exc_info=True)
+            return ""
+        return str(record.display_name or record.name or "")
 
     def set_services(self, services: IEngine.Services) -> None:
         super().set_services(services)
@@ -500,7 +565,13 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 return session.chat if session is not None else None
 
             return ActingCoordinatorLauncher(
-                RunsCoordinatorLauncher(agents_of(ctx)), ctx.acting, resolve
+                RunsCoordinatorLauncher(
+                    agents_of(ctx),
+                    person_name=self._person_label,
+                    workspace_name=self._workspace_label_for,
+                ),
+                ctx.acting,
+                resolve,
             )
 
         def agent_launcher(ctx: OrganisationContext) -> Any:
@@ -521,7 +592,12 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 return None
 
             return ActingAgentLauncher(
-                RunsAgentLauncher(agents_of(ctx), OrganisationProjects(ctx.scope)),
+                RunsAgentLauncher(
+                    agents_of(ctx),
+                    OrganisationProjects(ctx.scope),
+                    person_name=self._person_label,
+                    workspace_name=self._workspace_label_for,
+                ),
                 ctx.acting,
                 resolve,
                 key_of,

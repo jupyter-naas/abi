@@ -26,6 +26,7 @@ class InMemoryAgentLauncher:
         self.sends = True  # False: prompts wait at a request and take nothing
         self.launches: list[MasterLaunch] = []
         self.stops: list[str] = []
+        self.closes: list[str] = []
         self.briefs: list[tuple[str, str]] = []
         self.states: dict[str, SeenAgent] = {}
         self._ids = itertools.count(first)
@@ -74,6 +75,12 @@ class InMemoryAgentLauncher:
     async def stop(self, session_id: str) -> None:
         self._answer()
         self.stops.append(session_id)
+        if session_id in self.states:
+            self.report(session_id, AgentState.CLOSED)
+
+    async def close(self, session_id: str) -> None:
+        self._answer()
+        self.closes.append(session_id)
         if session_id in self.states:
             self.report(session_id, AgentState.CLOSED)
 

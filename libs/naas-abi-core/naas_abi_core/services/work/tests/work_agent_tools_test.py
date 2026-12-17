@@ -358,9 +358,81 @@ def test_a_master_stops_once_its_person_has_no_role_left_in_the_organisation(wor
     wait_for(live, what="Mia's Master")
     world.on_loop(check)
     assert live()
+    session_id = world.on_loop(lambda: org.master_agent.state(mia)).session_id
     world.h.grant(mia, statement("Deny", ["work:ListProjects"], ["*"]))
     world.on_loop(check)
     assert not live()
+    # Its agent session closes too, not only the record: its agent and its sandbox stop, and it never resumes.
+    with as_service_account("engine"):
+        assert world.agent.get(session_id).state.value == "closed"
+
+
+def test_a_master_whose_account_may_no_longer_act_is_closed_by_the_work_service(
+    world, monkeypatch
+):
+    """The account of a person who left may no longer act for them (its delegation is refused): the work service's own
+    account closes the Master's session (`CloseSession` for the owner, on a work project's sessions only)."""
+    mia = world.people["mia"].id
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("home"))
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def start() -> Any:
+        await org.master_agent.configure(MasterSettings(project.id))
+        return await org.master_agent.start(Actor(mia, "Mia"))
+
+    def state() -> Any:
+        return world.on_loop(lambda: org.master_agent.state(mia))
+
+    world.on_loop(start, "mia")
+    wait_for(lambda: state().live, what="Mia's Master")
+    session_id = state().session_id
+    acting = org.master_agent._launcher._acting
+
+    async def refused(*args: Any, **kwargs: Any) -> Any:
+        raise PermissionDeniedError("work:ActAs", "mia", message="Mia left")
+
+    monkeypatch.setattr(acting, "master", refused)
+    world.h.grant(mia, statement("Deny", ["work:ListProjects"], ["*"]))
+
+    async def check() -> None:
+        await org.check_rights()
+
+    world.on_loop(check)
+    assert not state().live
+    with as_service_account("engine"):
+        assert world.agent.get(session_id).state.value == "closed"
+
+
+def test_a_master_stopped_before_its_person_left_has_its_open_session_closed(world):
+    """A Master its person stopped waits idle for a resume: once they have no role left, its session closes too."""
+    mia = world.people["mia"].id
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("home"))
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def start() -> Any:
+        await org.master_agent.configure(MasterSettings(project.id))
+        return await org.master_agent.start(Actor(mia, "Mia"))
+
+    async def check() -> None:
+        await org.check_rights()
+
+    def state() -> Any:
+        return world.on_loop(lambda: org.master_agent.state(mia))
+
+    world.on_loop(start, "mia")
+    wait_for(lambda: state().live, what="Mia's Master")
+    session_id = state().session_id
+    world.on_loop(lambda: org.master_agent.stop(mia), "mia")
+    with as_service_account("engine"):
+        assert (
+            world.agent.get(session_id).state.value != "closed"
+        )  # it waits for a resume
+    world.h.grant(mia, statement("Deny", ["work:ListProjects"], ["*"]))
+    world.on_loop(check)
+    with as_service_account("engine"):
+        assert world.agent.get(session_id).state.value == "closed"
 
 
 def _live_master(world: World, start: Any, read: Any) -> tuple[Any, Any, Any]:

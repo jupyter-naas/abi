@@ -584,32 +584,42 @@ class OrganisationWork:
             log.info("work host: %s Master requests of people gone were denied", denied)
 
     async def _stop_masters_of_people_gone(self) -> None:
-        """A live Master stops when it is no longer its person's to run: every Master (a person's own, and each of
-        their coordinators') of a person with no role left in the organisation (`member`), whose role could not be
-        read at `ROLE_UNREAD_CHECKS` checks in a row, and a coordinator's Master whose coordinator is halted. IAM's
-        personal grant alone reaches a person's Masters anywhere; their tool calls are refused already, and this ends
-        their sessions too. The log says why."""
+        """A live Master stops when it is no longer its person's to run: a coordinator's Master whose coordinator is
+        halted stops, and every Master (a person's own, and each of their coordinators') of a person with no role left
+        in the organisation (`member`), or whose role could not be read at `ROLE_UNREAD_CHECKS` checks in a row, ends:
+        its agent session closes, so that its agent and its sandbox stop and it never resumes (`MasterAgent.end`), a
+        Master stopped before whose session still waits idle for a resume too. IAM's personal grant alone reaches a
+        person's Masters anywhere; their tool calls are refused already, and this ends their sessions too. The log
+        says why. One that does not end is asked again at the next check."""
         roles: dict[str, str | None] = {}
-        for master in sorted(
-            self.master_agent.sessions().values(), key=lambda m: m.key
-        ):
+        live = {m.key for m in self.master_agent.sessions().values()}
+        for master in self.master_agent.saved():
             key = master.key
-            why = self._coordinator_halted(key)
+            if key.person not in roles:
+                roles[key.person] = await self._role_gone(key.person)
+            why = roles[key.person]
             if why is None:
-                if key.person not in roles:
-                    roles[key.person] = await self._role_gone(key.person)
-                why = roles[key.person]
-            if why is None:
+                halted = self._coordinator_halted(key) if key in live else None
+                if halted is None:
+                    continue
+                try:
+                    await self.master_agent.stop_for(key, by=key.person)
+                except Exception:
+                    log.warning(
+                        "work host: the Master %s did not stop", key, exc_info=True
+                    )
+                    continue
+                log.info("work host: the Master %s stops: %s", key, halted)
                 continue
             try:
-                if key.personal:
-                    await self.master_agent.stop(key.person)
-                else:
-                    await self.master_agent.stop_for(key, by=key.person)
+                closed = await self.master_agent.end(key)
             except Exception:
-                log.warning("work host: the Master %s did not stop", key, exc_info=True)
+                log.warning("work host: the Master %s did not end", key, exc_info=True)
                 continue
-            log.info("work host: the Master %s stops: %s", key, why)
+            if closed:
+                log.info(
+                    "work host: the Master %s ends, its session closed: %s", key, why
+                )
 
     async def _close_requests_of_people_gone(
         self, checked: set[CoordinatorKey]

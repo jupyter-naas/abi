@@ -220,3 +220,54 @@ async def test_a_failed_session_is_seen_with_why_it_failed():
 
     assert seen is not None and seen.failed and seen.lasting
     assert seen.error == "No login of yours can run this profile"
+
+
+@pytest.mark.parametrize(
+    ("launch", "person"),
+    [
+        (MasterLaunch("r1", 4, "claude", by=Actor("ann", "Ann")), "ann"),
+        (
+            MasterLaunch(
+                "r1", 4, "claude", coordinator=FOR_ACME, request_id=3, reason="x"
+            ),
+            "ann",
+        ),
+    ],
+)
+async def test_a_master_s_brief_names_its_person_and_the_workspace_where_they_have_a_role(
+    launch, person
+):
+    """Its person's messages come marked "From <name>:": the brief names them, and the workspace by its name where they
+    have a role."""
+    runs = InMemoryRuns()
+    asked: list[tuple[str, str]] = []
+
+    def workspace_name(who: str, workspace_id: str) -> str | None:
+        asked.append((who, workspace_id))
+        return "Acme Web"
+
+    await RunsAgentLauncher(
+        runs,
+        Projects(),
+        person_name=lambda who: {"ann": "Ann Lee"}[who],
+        workspace_name=workspace_name,
+    ).launch(launch)
+
+    [spec] = runs.started
+    assert (
+        'alone. I\'m Ann Lee: my messages to you come marked "From Ann Lee:", and you act on them as mine.'
+        in spec.brief
+    )
+    assert "You were started from Acme Web / web." in spec.brief
+    assert asked == [(person, "w1")]
+
+
+async def test_a_master_whose_person_sees_no_name_keeps_the_project_s():
+    runs = InMemoryRuns()
+
+    await RunsAgentLauncher(
+        runs, Projects(), person_name=lambda who: "", workspace_name=lambda who, w: None
+    ).launch(MasterLaunch("r1", 4, "claude", by=Actor("ann", "Ann")))
+
+    [spec] = runs.started
+    assert "You were started from acme / web." in spec.brief and "I'm" not in spec.brief

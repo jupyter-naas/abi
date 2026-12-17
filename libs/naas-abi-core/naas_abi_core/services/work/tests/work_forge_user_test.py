@@ -220,3 +220,63 @@ def test_a_forge_user_renamed_since_the_last_clone_gets_the_grant_never_the_name
 
     work._ensure_forge_user(mia.id, REPO)
     assert _collaborators(forge) == {"mia-new": "write"}
+
+
+# -- over NATS, as in production: the forge is another engine's service ----------------------------------------
+
+
+@pytest.fixture
+def nats_url():
+    from naas_abi_core.services.iam.tests.authorization_contract import nats_server
+
+    with nats_server() as url:
+        yield url
+
+
+def test_over_nats_a_new_person_s_clone_makes_reads_and_grants_their_forge_user(
+    nats_url,
+):
+    """In NATS mode the work service calls `source_control` through its NATS client: the owner reads the forge user
+    bound to the verified caller (`own_forge_user`), never one a request names. Before, the client could not read it
+    and no Master or build could clone ("Forge users are resolved by the owning service")."""
+    from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
+    from naas_abi_core.services.source_control.adapters.secondary.SourceControlSecondaryAdapterNATSClient import (
+        SourceControlSecondaryAdapterNATSClient,
+    )
+    from naas_abi_core.services.source_control.adapters.secondary.SourceControlSecondaryAdapterNATSClient_test import (
+        JWT_SECRET,
+        _PrimaryAdapterServer,
+    )
+
+    iam = contract_iam()
+    forge = InMemoryAdapter()
+    forge.ensure_repo(owner="acme", name="app")
+    owner = wire(SourceControlService(forge), iam)
+    server = _PrimaryAdapterServer(nats_url, JWT_SECRET, owner)
+    server.start()
+    client = SourceControlSecondaryAdapterNATSClient(
+        nats_url=nats_url, credentials=TEST_TOKENS.source("api"), timeout_seconds=10.0
+    )
+    try:
+        work = WorkService(None)
+        # The API engine's container: IAM is the owner, source_control a facade on the NATS client.
+        work.set_services(
+            IEngine.Services(iam=iam, source_control=SourceControlService(client))
+        )
+        h = IAMHarness(iam)
+        noa = h.user("noa", email="noa@example.com", display_name="Noa Fresh")
+        h.grant(noa.id, statement("Allow", ["source_control:UpsertFile"], [REPO_NAME]))
+        max_ = h.user("max", email="max@example.com", display_name="Max Read")
+        h.grant(
+            max_.id, statement("Allow", ["source_control:ListContents"], [REPO_NAME])
+        )
+
+        work._ensure_forge_user(noa.id, REPO)  # made, then read again over the wire
+        work._ensure_forge_user(noa.id, REPO)  # bound already: read, not made again
+        work._ensure_forge_user(max_.id, REPO)
+
+        assert _collaborators(forge) == {"noa-fresh": "write", "max-read": "read"}
+        assert forge.find_user(external_id=noa.id) == "noa-fresh"
+    finally:
+        client.close()
+        server.stop()
