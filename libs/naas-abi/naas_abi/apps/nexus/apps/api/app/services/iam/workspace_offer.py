@@ -71,7 +71,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam import (
 from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import Mode
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import scoped_resource
 from naas_abi_core.services.iam import module_scopes
-from naas_abi_core.services.iam.names import PLATFORM
+from naas_abi_core.services.iam.names import PLATFORM, matches, substitute
 from naas_abi_core.services.iam.policy import MAX_PATTERNS, POLICY_VERSION
 
 USE_FEATURE = "nexus:UseFeature"
@@ -699,6 +699,9 @@ __all__ = [
     "with_features",
     "with_offer",
     "within_ceiling",
+    "within_organization",
+    "without_denied",
+    "refused_part",
     "without_graphs_fields",
     "without_maps_fields",
 ]
@@ -849,6 +852,150 @@ def within_ceiling(offer: Offer, ceiling: Offer) -> Offer:
         datasets_closed=offer.datasets_closed | ceiling.datasets_closed,
         vectors_closed=offer.vectors_closed | ceiling.vectors_closed,
     )
+
+
+# -- what its organization refuses (issue #2052) ------------------------------------------
+
+
+def _bounds_sections(statements: Sequence[tuple[Any, str, list[str], list[str]]]) -> bool:
+    """Whether every Allow of a policy is a section of the offer's form (or the ``Nothing``
+    placeholder, or an organization's every ontology file): then its sections bound those
+    of an offer below it. A ceiling of an older version (a wildcard) bounds no section."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import NOTHING_SID
+    from naas_abi.apps.nexus.apps.api.app.services.iam.ontologies_offer import EVERY_FILE_SID
+
+    return all(
+        effect != "Allow" or offer_section(sid) is not None or sid in (NOTHING_SID, EVERY_FILE_SID)
+        for sid, effect, _actions, _resources in statements
+    )
+
+
+def _use_action(kind: str) -> str:
+    """The action a section of module items is used by (``module:UseAgent``...)."""
+    return f"{module_scopes.SERVICE}:{SECTIONS[kind][1][0]}"
+
+
+def within_organization(offer: Offer, above: Sequence[Any], scope: str) -> Offer:
+    """``offer``, a new workspace's, less everything its organization refuses (issue #2052):
+    what no allow-list among ``above`` allows and what a Deny of theirs names
+    (``without_denied``). ``above``: its organization's "<O> access" and the policies above
+    that, nearest first (dicts or ``PolicyDocument``); ``scope``: the workspace's container.
+
+    Of its module items, features, search sources, ontology files and models it keeps
+    those every allow-list among ``above`` allows too (by name or whole module: ``_meet``;
+    an organization offering every ontology file keeps its files, ``*`` models stay ``*``,
+    bounded by the chain); its default model while the organization allows it. What it
+    gives outside the workspace and what it closes are its own: kept. A policy above in an
+    older form (Allows in no section) bounds no section. Pure."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.ontologies_offer import EVERY_FILE_SID
+
+    met = offer
+    for document in above:
+        statements = [_statement_parts(s) for s in _statements_of(document)]
+        if not _bounds_sections(statements):
+            continue
+        theirs = offer_of(document)
+        every_file = any(sid == EVERY_FILE_SID and e == "Allow" for sid, e, _a, _r in statements)
+        default = met.default_model
+        if default is not None and not (
+            EVERY_MODEL in theirs.models
+            or default in theirs.models
+            or default == theirs.default_model
+        ):
+            default = None
+        met = replace(
+            met,
+            **{kind: frozenset(_meet(met.items(kind), theirs.items(kind))) for kind in SECTIONS},
+            features=met.features & theirs.features,
+            search_sources=met.search_sources & theirs.search_sources,
+            ontologies=met.ontologies if every_file else met.ontologies & theirs.ontologies,
+            models=(
+                met.models
+                if EVERY_MODEL in met.models or EVERY_MODEL in theirs.models
+                else met.models & theirs.models
+            ),
+            default_model=default,
+        )
+    return without_denied(met, above, scope)
+
+
+def without_denied(offer: Offer, above: Sequence[Any], scope: str) -> Offer:
+    """``offer``, a workspace's, less what a Deny of its organization's access (or of a
+    policy above it, ``above`` as for ``within_organization``) names for the section's
+    action at ``scope``, the workspace's container: a feature whose access level is capped
+    to none, a module item, a search source, an ontology file or a model denied by hand.
+    The rest is kept as it is (a name beyond the organization's allow-list grants nothing
+    and blocks no write: the chain bounds it). Pure.
+
+    Why (issue #2052): such a name grants nothing, yet a write of "<W> access" that keeps
+    it is refused by IAM's "grant only what you hold" when the caller's holdings deny it
+    and the chain does not take it back (a workspace whose access is not under its
+    organization's), so nobody could save the offer again, not even to take it back. Every
+    write of "<W> access" drops it first (``FeatureAccessService``, a self-heal), and
+    ``organization_refusals`` cleaned the offers written before."""
+    denies = [
+        (actions, resources)
+        for document in above
+        for _sid, effect, actions, resources in map(_statement_parts, _statements_of(document))
+        if effect == "Deny"
+    ]
+    if not denies:
+        return offer
+    values: dict[str, str | None] = {"scope": scope}
+
+    def refused(action: str, pattern: str) -> bool:
+        named = substitute(pattern, values)
+        if named is None:
+            return False
+        for actions, resources in denies:
+            if not any(matches(a, action) for a in actions):
+                continue
+            for resource in resources:
+                denied = substitute(resource, values)
+                if denied is not None and matches(denied, named):
+                    return True
+        return False
+
+    def kept_ids(field_name: str) -> frozenset[str]:
+        _sid, action, type_name = ID_SECTIONS[field_name]
+        return frozenset(
+            i for i in offer.ids(field_name) if not refused(action, id_resource(type_name, i))
+        )
+
+    default = offer.default_model
+    if default is not None and refused(USE_MODEL, scoped_resource("model", default)):
+        default = None
+    return replace(
+        offer,
+        **{
+            kind: frozenset(
+                item
+                for item in offer.items(kind)
+                if not refused(_use_action(kind), item_pattern(kind, *item))
+            )
+            for kind in SECTIONS
+        },
+        **{f: kept_ids(f) for f in ID_SECTIONS},
+        default_model=default,
+    )
+
+
+def refused_part(offer: Offer, met: Offer) -> dict[str, list[str]]:
+    """What ``within_organization`` or ``without_denied`` took out of ``offer`` (``met``), by section, for a log
+    or a report: ``{"features": ["documents"], "agents": ["module/Name"]...}``; empty when
+    nothing."""
+    found: dict[str, list[str]] = {}
+    for kind in SECTIONS:
+        gone = offer.items(kind) - met.items(kind)
+        if gone:
+            found[kind] = sorted(f"{module}/{name}" for module, name in gone)
+    for field_name in ID_SECTIONS:
+        gone_ids = offer.ids(field_name) - met.ids(field_name)
+        if gone_ids:
+            found[field_name] = sorted(gone_ids)
+    if offer.default_model is not None and met.default_model != offer.default_model:
+        found["default_model"] = [offer.default_model]
+    return found
 
 
 def ceiling_of(documents: Sequence[Any]) -> Offer | None:

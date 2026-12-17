@@ -35,8 +35,11 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     offer_from_seed,
     offer_of,
     offer_section,
+    refused_part,
     with_offer,
     within_ceiling,
+    within_organization,
+    without_denied,
 )
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
 from naas_abi_core.services.iam import module_scopes
@@ -709,3 +712,157 @@ def test_an_offer_within_a_ceiling_keeps_what_both_allow_and_what_either_closes(
     assert (
         within_ceiling(offer, replace(ceiling, models=frozenset({"gpt-y"}))).default_model is None
     )
+
+
+# -- what its organization refuses (issue #2052) ---------------------------------------------
+
+
+def _denying_documents(offer: Offer) -> dict:
+    """An organization's access offering ``offer``, Documents capped to none (a Deny of
+    ``UseFeature`` on it, as its access levels write it)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import access_levels
+
+    return access_levels.with_levels(offer_document(offer), "cap", {"feature:documents": "none"})
+
+
+def test_an_offer_within_its_organization_keeps_what_it_allows_and_nothing_it_denies():
+    organization = _denying_documents(
+        Offer.of(
+            modules=["acme.sales"],
+            agents=[("people", "a")],
+            features=["chat", "files", "documents"],
+            search_sources=["chat"],
+            ontologies=["x:a.ttl"],
+            models=["m1"],
+        )
+    )
+    organization["statements"].append(
+        {
+            "sid": "ByHand",
+            "effect": "Deny",
+            "actions": ["module:UseAgent"],
+            "resources": ["${scope}/module:agent/acme.sales/Secret"],
+        }
+    )
+    offer = Offer.of(
+        agents=[
+            ("acme.sales", "SalesAgent"),
+            ("acme.sales", "Secret"),
+            ("people", WHOLE_MODULE),
+            ("other", "x"),
+        ],
+        features=["chat", "documents", "marketplace"],
+        search_sources=["chat", "web.wikipedia"],
+        ontologies=["x:a.ttl", "y:b.ttl"],
+        models=["m1", "m2"],
+        default_model="m2",
+        datasets_closed=["hr"],
+        vectors_closed=["docs"],
+        platform_files="read",
+    )
+    met = within_organization(offer, [organization], W)
+    assert met == replace(
+        offer,
+        # By name or whole module, within Acme's; never one a Deny of Acme's names.
+        agents=frozenset({("acme.sales", "SalesAgent"), ("people", "a")}),
+        features=frozenset({"chat"}),
+        search_sources=frozenset({"chat"}),
+        ontologies=frozenset({"x:a.ttl"}),
+        models=frozenset({"m1"}),
+        default_model=None,
+    )
+    # What it closes and gives outside the workspace is its own.
+    assert (met.datasets_closed, met.vectors_closed, met.platform_files) == (
+        {"hr"},
+        {"docs"},
+        "read",
+    )
+    assert refused_part(offer, met) == {
+        "agents": ["acme.sales/Secret", "other/x", "people/*"],
+        "features": ["documents", "marketplace"],
+        "search_sources": ["web.wikipedia"],
+        "ontologies": ["y:b.ttl"],
+        "models": ["m2"],
+        "default_model": ["m2"],
+    }
+    # Met again, nothing changes.
+    assert within_organization(met, [organization], W) == met
+    assert refused_part(met, met) == {}
+
+
+def test_a_write_drops_only_what_a_deny_of_its_organization_names():
+    """The self-heal of a write and the migration (``without_denied``): a name beyond the
+    organization's allow-list stays (the chain bounds it), a denied one goes."""
+    organization = _denying_documents(Offer.of(features=["chat", "documents"]))
+    offer = Offer.of(features=["chat", "documents", "marketplace"], agents=[("other", "x")])
+    met = without_denied(offer, [organization], W)
+    assert met == Offer.of(features=["chat", "marketplace"], agents=[("other", "x")])
+    assert refused_part(offer, met) == {"features": ["documents"]}
+    # Another workspace's container is named by the Deny the same way (``${scope}``).
+    assert without_denied(offer, [organization], W2) == met
+
+
+def test_every_model_and_every_ontology_file_are_kept_within_an_organization_offering_them():
+    from naas_abi.apps.nexus.apps.api.app.services.iam.ontologies_offer import with_every_file
+
+    organization = with_every_file(
+        offer_document(Offer.of(features=["chat"], models=["m1"], default_model="m1")), True
+    )
+    offer = Offer.of(features=["chat"], models=["*"], ontologies=["y:b.ttl"], default_model="m1")
+    assert within_organization(offer, [organization], W) == offer
+
+
+def test_a_policy_above_of_an_older_form_bounds_nothing_but_its_denies_refuse():
+    older = {
+        "version": "2026-10-13",
+        "statements": [
+            {"effect": "Allow", "actions": ["*"], "resources": ["${scope}/*"]},
+            {
+                "effect": "Deny",
+                "actions": ["nexus:*"],
+                "resources": ["${scope}/nexus:feature/documents"],
+            },
+        ],
+    }
+    offer = Offer.of(features=["chat", "documents"], agents=[("other", "x")])
+    assert within_organization(offer, [older], W) == Offer.of(
+        features=["chat"], agents=[("other", "x")]
+    )
+    # Nothing above: nothing refused.
+    assert within_organization(offer, [], W) == offer
+
+
+def test_a_configured_workspace_offers_nothing_its_organization_denies(world):
+    """A configured workspace made at a start is met with its organization's access as the
+    configuration widens it first: what the seed names is offered, what the organization
+    denies (Documents, capped to none) is not, and a re-seed never adds it."""
+    with as_service_account("api"):
+        made, _report = plan_and_apply(world.iam, {"acme": "Acme"}, {}, {}, {})
+        org = made[0]
+        policy = world.iam.get_policy(org.access_policy_id)
+        world.iam.update_policy(
+            policy.id,
+            expected_revision=policy.revision,
+            document=_denying_documents(Offer.of(features=["documents"])),
+        )
+    seeded = Offer.of(modules=["acme.sales"], features=["chat", "documents"])
+    workspaces = {"w": ("acme", "W")}
+    with as_service_account("api"):
+        made, report = plan_and_apply(
+            world.iam, {"acme": "Acme"}, workspaces, {org.container: org}, {"w": seeded}
+        )
+        assert not report.failed
+        w = next(record for record in made if record.container == W)
+        assert offer_of(world.iam.get_policy(w.access_policy_id).document) == Offer.of(
+            modules=["acme.sales"], features=["chat"]
+        )
+        # Acme takes the seed, its Deny stays.
+        org_document = world.iam.get_policy(org.access_policy_id).document
+        assert offer_of(org_document).features == {"chat", "documents"}
+        assert any(s.effect == "Deny" for s in org_document.statements)
+        plan_and_apply(
+            world.iam, {"acme": "Acme"}, workspaces, {org.container: org, W: w}, {"w": seeded}
+        )
+        assert (
+            "documents" not in offer_of(world.iam.get_policy(w.access_policy_id).document).features
+        )
