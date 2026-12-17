@@ -21,6 +21,8 @@ import {
   toggleValue,
   TECHNICAL_GRAPHS,
   graphModule,
+  instanceGraphsHint,
+  mergeInstanceHits,
 } from '@/lib/graph-explorer';
 import { useGraphExplorer, useGraphExplorerStore, useWorkspaceGraphList } from '@/stores/graph-explorer';
 import { useGraphSearch, useIndividualsListing } from '@/hooks/use-graph-search';
@@ -62,6 +64,8 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
   // A-Z previews the individuals themselves (Hierarchy and BFO 7B keep the classes).
   const az = !scope.hierarchy && !scope.bfo;
   const listing = useIndividualsListing(workspaceId, scope.graphs, scope.classes, az && !searching);
+  // An instance in several graphs is one row, its graphs counted.
+  const listingRows = useMemo(() => mergeInstanceHits(listing.items), [listing.items]);
   const workspaceGraphs = useMemo(() => {
     const seen = new Set<string>();
     const merged: typeof list.graphs = [];
@@ -484,7 +488,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
                           (group.instances.length ? (
                             <ul>
                               {group.instances.map((hit) => (
-                                <li key={`${hit.graph_uri}:${hit.uri}`} data-ontology-tree-row>
+                                <li key={hit.uri} data-ontology-tree-row>
                                   <div className="graph-explorer-tree-row">
                                     <button
                                       type="button"
@@ -507,11 +511,11 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
                                         }}
                                       />
                                       <span>{hit.label}</span>
-                                      {showSearchGraphHint && (
-                                        <small className="graph-explorer-graph-hint">
-                                          {graphLabels[hit.graph_uri] || hit.graph_uri}
+                                      {showSearchGraphHint || (hit.graph_uris?.length ?? 0) > 1 ? (
+                                        <small className="graph-explorer-graph-hint" title={instanceGraphsHint(hit.graph_uris ?? [hit.graph_uri], graphLabels).title} data-instance-graphs={(hit.graph_uris ?? [hit.graph_uri]).length}>
+                                          {instanceGraphsHint(hit.graph_uris ?? [hit.graph_uri], graphLabels).text}
                                         </small>
-                                      )}
+                                      ) : null}
                                     </button>
                                   </div>
                                 </li>
@@ -587,19 +591,24 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
           ) : !listing.unindexed ? (
             <>
               <ul aria-label="Instances A-Z">
-                {listing.items.map((hit) => (
-                  <li key={`${hit.graph_uri}:${hit.uri}`} data-ontology-tree-row>
+                {listingRows.map((hit) => (
+                  <li key={hit.uri} data-ontology-tree-row>
                     <div className="graph-explorer-tree-row graph-explorer-flat-row">
                       <button
                         type="button"
                         data-ontology-tree-item={`${hit.graph_uri}:${hit.uri}`}
                         data-ontology-tree-select
                         aria-current={selectedUri === hit.uri ? 'page' : undefined}
-                        title={`${hit.label}\n${hit.class_label} · ${graphLabels[hit.graph_uri] || hit.graph_uri}`}
+                        title={`${hit.label}\n${hit.class_label} · ${instanceGraphsHint(hit.graph_uris, graphLabels).title.replace(/\n/g, ', ')}`}
                         onClick={() => openInstance(hit)}
                       >
                         <OntologyTopicIcon subject={{ id: hit.class_uri, name: hit.class_label, type: 'entity' }} />
                         <span>{hit.label}</span>
+                        {hit.graph_uris.length > 1 ? (
+                          <small className="graph-explorer-graph-hint" data-instance-graphs={hit.graph_uris.length}>
+                            {instanceGraphsHint(hit.graph_uris, graphLabels).text}
+                          </small>
+                        ) : null}
                       </button>
                     </div>
                   </li>

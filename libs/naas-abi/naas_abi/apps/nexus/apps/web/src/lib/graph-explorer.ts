@@ -132,6 +132,28 @@ export interface ExplorerInstanceHit {
   graph_uri: string;
   class_uri: string;
   class_label: string;
+  /** Every graph it is in, once merged (`mergeInstanceHits`): `graph_uri` is the first. */
+  graph_uris?: string[];
+}
+
+/**
+ * One row per instance: an IRI found in several graphs is listed once, its graphs gathered
+ * in `graph_uris` (in the order found), at the place of its first row.
+ */
+export function mergeInstanceHits<T extends { uri: string; graph_uri?: string }>(hits: T[]): Array<T & { graph_uris: string[] }> {
+  const merged = new Map<string, T & { graph_uris: string[] }>();
+  for (const hit of hits) {
+    const found = merged.get(hit.uri);
+    if (!found) merged.set(hit.uri, { ...hit, graph_uris: hit.graph_uri ? [hit.graph_uri] : [] });
+    else if (hit.graph_uri && !found.graph_uris.includes(hit.graph_uri)) found.graph_uris.push(hit.graph_uri);
+  }
+  return [...merged.values()];
+}
+
+/** A row's graph hint: its graph's name, or "N graphs" when it is in several. */
+export function instanceGraphsHint(graphUris: string[], graphLabels: Record<string, string>): { text: string; title: string } {
+  const names = graphUris.map((uri) => graphLabels[uri] || uri);
+  return { text: names.length > 1 ? `${names.length} graphs` : names[0] || '', title: names.join('\n') };
 }
 
 export interface ClassInstanceGroup {
@@ -209,6 +231,7 @@ export function groupSearchHitsByClass(
     });
   }
   for (const item of groups.values()) {
+    item.instances = mergeInstanceHits(item.instances);
     item.instances.sort((a, b) => a.label.localeCompare(b.label) || a.uri.localeCompare(b.uri));
   }
   return [...groups.values()].sort(
