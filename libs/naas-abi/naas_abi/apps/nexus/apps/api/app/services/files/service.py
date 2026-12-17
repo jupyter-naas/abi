@@ -234,85 +234,11 @@ class FilesService:
 
         return FileListResponseData(files=files, path=normalized_path, total=total)
 
-    # A recursive listing reads at most this many objects: a drive holding more
-    # lists the first ones the storage returns, and says it stopped (``truncated``).
-    RECURSIVE_MAX_OBJECTS = 10_000
-
-    def list_files_recursive(
-        self,
-        path: str = "",
-        search: str | None = None,
-        include_hidden: bool = True,
-        max_objects: int | None = None,
-    ) -> tuple[list[FileInfoData], bool]:
-        """Every file beneath ``path``, at any depth, in one recursive listing of
-        the storage (sizes and modification times come with it: no per-file stat).
-
-        Folders and folder markers are left out; ``include_hidden=False`` also
-        leaves out any file with a path segment starting with "." below ``path``;
-        ``search`` keeps the files whose name holds it (case-insensitive). At most
-        ``max_objects`` objects (``RECURSIVE_MAX_OBJECTS`` by default) are read;
-        the second value says whether the listing stopped there. Unsorted: the
-        caller orders and pages (``page_files``), after any filter of its own.
-        """
-        normalized_path = self.normalize_relative_path(path, allow_empty=True)
-        cap = max_objects if max_objects is not None else self.RECURSIVE_MAX_OBJECTS
-        objects, truncated = self._list_tree(normalized_path, max_objects=cap)
-        needle = search.strip().lower() if search else ""
-        base = f"{normalized_path}/" if normalized_path else ""
-        files: list[FileInfoData] = []
-        for obj in objects:
-            if self._is_folder_marker(obj.path) or (base and not obj.path.startswith(base)):
-                continue
-            below = obj.path[len(base) :]
-            if not include_hidden and any(part.startswith(".") for part in below.split("/")):
-                continue
-            name = obj.path.split("/")[-1]
-            if not name or (needle and needle not in name.lower()):
-                continue
-            files.append(
-                FileInfoData(
-                    name=name,
-                    path=obj.path,
-                    type="file",
-                    size=obj.size,
-                    modified=obj.modified,
-                    content_type=self._content_types.get(
-                        PurePosixPath(name).suffix.lower(), "application/octet-stream"
-                    ),
-                )
-            )
-        return files, truncated
-
-    def page_files(
-        self,
-        files: list[FileInfoData],
-        *,
-        path: str = "",
-        limit: int | None = None,
-        offset: int = 0,
-        sort_by: str = "name",
-        sort_dir: str = "asc",
-    ) -> FileListResponseData:
-        """``files`` ordered as ``list_files`` orders a folder (name, size or
-        modified), then the page at ``offset``/``limit``; ``total`` counts them all."""
-        sort_key = sort_by if sort_by in self._SORT_KEYS else "name"
-        reverse = sort_dir == "desc"
-        ordered = list(files)
-        if sort_key == "name":
-            ordered.sort(key=lambda info: info.path.lower(), reverse=reverse)
-        elif sort_key == "size":
-            ordered.sort(
-                key=lambda info: info.size if info.size is not None else -1, reverse=reverse
-            )
-        else:
-            ordered.sort(key=_modified_sort_key, reverse=reverse)
-        start = max(offset, 0)
-        page = ordered[start : start + limit] if limit is not None else ordered[start:]
-        return FileListResponseData(
-            files=page,
-            path=self.normalize_relative_path(path, allow_empty=True),
-            total=len(ordered),
+    def content_type_of(self, path: str) -> str:
+        """The content type a file's extension gives (``application/octet-stream``
+        for one it does not know)."""
+        return self._content_types.get(
+            PurePosixPath(path).suffix.lower(), "application/octet-stream"
         )
 
     def _build_file_info(self, entry: str) -> FileInfoData | None:

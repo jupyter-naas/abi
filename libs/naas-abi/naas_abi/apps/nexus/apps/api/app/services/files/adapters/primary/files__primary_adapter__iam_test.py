@@ -56,7 +56,9 @@ def storage(tmp_path) -> ObjectStorageService:
     return storage
 
 
-def _client_factory(storage: ObjectStorageService, limits: ArchiveLimits | None = None):
+def _client_factory(
+    storage: ObjectStorageService, limits: ArchiveLimits | None = None, events=None
+):
     app = FastAPI()
     register_service_exception_handlers(app)
     app.include_router(files_api.router, prefix="/api/files")
@@ -72,6 +74,8 @@ def _client_factory(storage: ObjectStorageService, limits: ArchiveLimits | None 
     app.dependency_overrides[get_files_service] = lambda: FilesService(
         storage=storage, archive_limits=limits
     )
+    # The engine's event log (Recents): none unless a test gives one.
+    app.dependency_overrides[files_api._events_log] = lambda: events
 
     def as_(user_id: str) -> AsyncClient:
         user["id"] = user_id
@@ -454,43 +458,64 @@ async def test_the_organization_drive_keeps_its_system_files_read_only(client, o
         assert (await http.post("/api/files/", json=org_body(".manifest.json"))).status_code == 403
 
 
+@pytest.fixture
+def event_log(tmp_path):
+    from naas_abi.apps.nexus.apps.api.app.services.files.recents_test import EventLog
+
+    return EventLog(str(tmp_path / "events.db"))
+
+
 @pytest.mark.asyncio
-async def test_a_recursive_listing_gives_every_file_of_the_workspace_drive(client, storage) -> None:
-    storage.put_object(f"{WS1}/docs/.hidden", "x.txt", b"x")
-    async with client("viewer") as http:
-        response = await http.get(
-            "/api/files/",
-            params=ws(
-                recursive="true", include_hidden="false", sort_by="modified", sort_dir="desc"
-            ),
-        )
+async def test_recents_come_from_the_object_storage_log_newest_first(
+    team, storage, event_log
+) -> None:
+    event_log.put(WS1, "readme.md")
+    event_log.put(f"{WS1}/docs", "a.txt", size=3)
+    event_log.put(f"{WS1}/docs", ".nexus_folder")
+    event_log.put(WS2, "secret.md")
+    async with _client_factory(storage, events=event_log)("viewer") as http:
+        response = await http.get("/api/files/recents", params=ws())
     assert response.status_code == 200
     body = response.json()
-    assert sorted(f["path"] for f in body["files"]) == [f"{WS1}/docs/a.txt", f"{WS1}/readme.md"]
+    assert [f["path"] for f in body["files"]] == [f"{WS1}/docs/a.txt", f"{WS1}/readme.md"]
+    assert body["files"][0]["size"] == 3 and body["files"][0]["type"] == "file"
+    assert body["files"][0]["content_type"] == "text/plain"
     assert body["total"] == 2
-    assert {f["type"] for f in body["files"]} == {"file"}
 
 
 @pytest.mark.asyncio
-async def test_a_recursive_listing_is_for_workspace_files_only(client) -> None:
+async def test_recents_are_twenty_at_most(team, storage, event_log) -> None:
+    for i in range(30):
+        event_log.put(WS1, f"f{i:02d}.txt")
+    async with _client_factory(storage, events=event_log)("member") as http:
+        assert len((await http.get("/api/files/recents", params=ws())).json()["files"]) == 20
+        few = await http.get("/api/files/recents", params=ws(limit="3"))
+        assert [f["name"] for f in few.json()["files"]] == ["f29.txt", "f28.txt", "f27.txt"]
+        assert (await http.get("/api/files/recents", params=ws(limit="21"))).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_a_stranger_has_no_recents(team, storage, event_log) -> None:
+    event_log.put(WS1, "readme.md")
+    async with _client_factory(storage, events=event_log)("stranger") as http:
+        assert (await http.get("/api/files/recents", params=ws())).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_without_an_event_log_there_are_no_recents(client) -> None:
     async with client("member") as http:
-        response = await http.get("/api/files/", params=ws(recursive="true", scope="my_drive"))
-    assert response.status_code == 400
+        response = await http.get("/api/files/recents", params=ws())
+    assert response.status_code == 200 and response.json()["files"] == []
 
 
 @pytest.mark.asyncio
-async def test_a_stranger_lists_nothing_recursively(client) -> None:
-    async with client("stranger") as http:
-        response = await http.get("/api/files/", params=ws(recursive="true"))
-    assert response.status_code == 403
-
-
-@pytest.mark.asyncio
-async def test_a_recursive_listing_keeps_out_the_folders_the_caller_may_not_list(
-    client, monkeypatch
+async def test_recents_keep_out_the_folders_the_caller_may_not_list(
+    team, storage, event_log, monkeypatch
 ) -> None:
     """Each file is kept only when its folder may be listed: a policy that closes
-    ``docs`` keeps ``docs/a.txt`` out of a listing of the drive's root."""
+    ``docs`` keeps ``docs/a.txt`` out."""
+    event_log.put(WS1, "readme.md")
+    event_log.put(f"{WS1}/docs", "a.txt")
     real_filter = files_api.authz.AUTHZ.filter
     asked: list[str] = []
 
@@ -501,8 +526,14 @@ async def test_a_recursive_listing_keeps_out_the_folders_the_caller_may_not_list
         return [folder for folder in allowed if not folder.endswith("/docs")]
 
     monkeypatch.setattr(files_api.authz.AUTHZ, "filter", closed_docs)
-    async with client("member") as http:
-        response = await http.get("/api/files/", params=ws(recursive="true"))
-    assert response.status_code == 200
+    async with _client_factory(storage, events=event_log)("member") as http:
+        response = await http.get("/api/files/recents", params=ws())
     assert [f["path"] for f in response.json()["files"]] == [f"{WS1}/readme.md"]
     assert sorted(asked) == [WS1, f"{WS1}/docs"]
+
+
+@pytest.mark.asyncio
+async def test_a_file_named_recents_is_still_read_through_raw(client, storage) -> None:
+    storage.put_object(WS1, "recents", b"mine")
+    async with client("member") as http:
+        assert (await http.get("/api/files/raw/recents", params=ws())).content == b"mine"

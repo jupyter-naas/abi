@@ -9,6 +9,7 @@ import type { FileInfo } from '@/stores/files';
 import { shellTokens } from '../tokens';
 import {
   RECENTS_FIRST,
+  RECENTS_MAX,
   matchesExplorerQuery,
   nextRecentsCount,
   recentFilesQuery,
@@ -17,8 +18,9 @@ import {
 
 /**
  * Recents, under Starred: the workspace's most recently changed files (Workspace
- * Files, any folder), three first, five more per "See more". Hidden when the caller
- * may not list Workspace Files. `refreshKey` changes reload it (File → Refresh).
+ * Files, any folder, from the object storage's log of writes), 20 at most, fetched
+ * once: three shown first, five more per "See more". Hidden when the caller may not
+ * list Workspace Files. `refreshKey` changes reload it (File → Refresh).
  * The parent keys it by workspace: another workspace starts afresh (three, nothing
  * of the previous one shown).
  */
@@ -40,7 +42,6 @@ export function FilesRecents({
   const [expanded, setExpanded] = useState(true);
   const [shown, setShown] = useState(RECENTS_FIRST);
   const [files, setFiles] = useState<FileInfo[]>([]);
-  const [total, setTotal] = useState(0);
   const [status, setStatus] = useState<'loading' | 'ready' | 'closed' | 'error'>('loading');
   const [retry, setRetry] = useState(0);
 
@@ -50,23 +51,22 @@ export function FilesRecents({
       return;
     }
     let cancelled = false;
-    // A "See more" or a refresh keeps the rows shown until the reply.
+    // A refresh keeps the rows shown until the reply.
     setStatus((previous) => (previous === 'ready' ? previous : 'loading'));
     (async () => {
       try {
         const response = await authFetch(
-          `${getApiUrl()}/api/files/?${recentFilesQuery(workspaceId, shown)}`,
+          `${getApiUrl()}/api/files/recents?${recentFilesQuery(workspaceId)}`,
         );
         if (cancelled) return;
         if (!response.ok) {
           setStatus(recentsFailure(response.status));
           return;
         }
-        const data = (await response.json()) as { files?: FileInfo[]; total?: number };
+        const data = (await response.json()) as { files?: FileInfo[] };
         if (cancelled) return;
         const listed = Array.isArray(data.files) ? data.files : [];
-        setFiles(listed.filter((file) => file.type === 'file'));
-        setTotal(typeof data.total === 'number' ? data.total : listed.length);
+        setFiles(listed.filter((file) => file.type === 'file').slice(0, RECENTS_MAX));
         setStatus('ready');
       } catch {
         if (!cancelled) setStatus(recentsFailure(null));
@@ -75,13 +75,16 @@ export function FilesRecents({
     return () => {
       cancelled = true;
     };
-  }, [workspaceId, shown, refreshKey, retry]);
+  }, [workspaceId, refreshKey, retry]);
 
   if (status === 'closed') return null;
 
   const filtering = query.trim().length > 0;
-  const visible = filtering ? files.filter((file) => matchesExplorerQuery(file.name, query)) : files;
-  const more = !filtering && status === 'ready' && files.length < total;
+  // A search looks through all of them; otherwise the first `shown`.
+  const visible = filtering
+    ? files.filter((file) => matchesExplorerQuery(file.name, query))
+    : files.slice(0, shown);
+  const more = !filtering && shown < files.length;
 
   return (
     <div className="mb-2 space-y-0.5 border-b border-border/50 pb-2" data-testid="files-explorer-recents">
@@ -148,7 +151,7 @@ export function FilesRecents({
             <button
               type="button"
               data-testid="files-explorer-recents-more"
-              onClick={() => setShown((value) => nextRecentsCount(value, total))}
+              onClick={() => setShown((value) => nextRecentsCount(value, files.length))}
               className="w-full rounded-md px-2 py-1 text-left text-[11px] text-muted-foreground hover:bg-workspace-accent-10 hover:text-foreground"
             >
               See more

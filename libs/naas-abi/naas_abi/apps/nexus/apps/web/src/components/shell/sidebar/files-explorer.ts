@@ -320,26 +320,17 @@ export function placeExplorerMenu(
   return { top, left, placement };
 }
 
-/** Recents: the files shown first, and how many more each "See more" adds. */
+/** Recents: the files shown first, how many more each "See more" adds, the most there are. */
 export const RECENTS_FIRST = 3;
 export const RECENTS_STEP = 5;
+export const RECENTS_MAX = 20;
 
 /**
- * The query of the sidebar's Recents: every file of the workspace's Workspace Files,
- * at any depth, newest first (`GET /api/files/?recursive=true`), system files left out.
+ * The query of the sidebar's Recents (`GET /api/files/recents`): the workspace's most
+ * recently changed Workspace Files, from the object storage's log of writes, at most 20.
  */
-export function recentFilesQuery(workspaceId: string, limit: number): string {
-  const params = new URLSearchParams({
-    path: '',
-    scope: 'workspace',
-    workspace_id: workspaceId,
-    recursive: 'true',
-    include_hidden: 'false',
-    sort_by: 'modified',
-    sort_dir: 'desc',
-    limit: String(limit),
-  });
-  return params.toString();
+export function recentFilesQuery(workspaceId: string): string {
+  return new URLSearchParams({ workspace_id: workspaceId, limit: String(RECENTS_MAX) }).toString();
 }
 
 /**
@@ -351,7 +342,7 @@ export function recentsFailure(status: number | null): 'closed' | 'error' {
   return status === 401 || status === 403 || status === 404 ? 'closed' : 'error';
 }
 
-/** How many Recents a "See more" shows: five more, never past what there is. */
+/** How many Recents a "See more" shows: five more, never past what there is (20 at most). */
 export function nextRecentsCount(shown: number, total: number): number {
-  return Math.min(shown + RECENTS_STEP, Math.max(total, shown));
+  return Math.min(shown + RECENTS_STEP, Math.max(Math.min(total, RECENTS_MAX), shown));
 }

@@ -24,6 +24,7 @@ import {
   EXPLORER_MENU_SIZE,
   placeExplorerMenu,
   RECENTS_FIRST,
+  RECENTS_MAX,
   RECENTS_STEP,
   nextRecentsCount,
   recentFilesQuery,
@@ -300,26 +301,22 @@ describe('placeExplorerMenu', () => {
 });
 
 describe('Recents', () => {
-  it('asks for every Workspace File, newest first, system files out', () => {
-    const params = new URLSearchParams(recentFilesQuery('ws-1', RECENTS_FIRST));
-    expect(Object.fromEntries(params)).toEqual({
-      path: '',
-      scope: 'workspace',
+  it('asks the recents of the workspace, twenty at most', () => {
+    expect(RECENTS_MAX).toBe(20);
+    expect(Object.fromEntries(new URLSearchParams(recentFilesQuery('ws-1')))).toEqual({
       workspace_id: 'ws-1',
-      recursive: 'true',
-      include_hidden: 'false',
-      sort_by: 'modified',
-      sort_dir: 'desc',
-      limit: '3',
+      limit: '20',
     });
   });
 
-  it('shows three, then five more per "See more", never past the total', () => {
+  it('shows three, then five more per "See more", never past what there is', () => {
     expect(RECENTS_FIRST).toBe(3);
     expect(RECENTS_STEP).toBe(5);
     expect(nextRecentsCount(3, 20)).toBe(8);
-    expect(nextRecentsCount(8, 20)).toBe(13);
-    expect(nextRecentsCount(13, 15)).toBe(15);
+    expect(nextRecentsCount(13, 20)).toBe(18);
+    expect(nextRecentsCount(18, 20)).toBe(20);
+    expect(nextRecentsCount(18, 40)).toBe(20);
+    expect(nextRecentsCount(3, 6)).toBe(6);
     expect(nextRecentsCount(3, 2)).toBe(3);
   });
 

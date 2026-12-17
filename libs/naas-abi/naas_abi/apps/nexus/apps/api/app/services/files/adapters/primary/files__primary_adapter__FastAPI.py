@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable
+from itertools import islice
+from typing import Any
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Response, status
 from fastapi import File as FastAPIFile
@@ -72,6 +74,11 @@ from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import (
 from naas_abi.apps.nexus.apps.api.app.services.files.placement import (
     ensure_organization_drive_placed,
     ensure_workspace_drive_placed,
+)
+from naas_abi.apps.nexus.apps.api.app.services.files.recents import (
+    MAX_RECENTS,
+    RecentFile,
+    recent_files,
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
@@ -639,65 +646,84 @@ async def list_file_views(
     return FileViewsResponse(views=[view for view in found if view is not None])
 
 
-async def _list_workspace_files_recursive(
-    current_user: User,
-    files_service: FilesService,
-    *,
-    path: str,
-    workspace_id: str | None,
-    limit: int | None,
-    offset: int,
-    search: str | None,
-    sort_by: str,
-    sort_dir: str,
-    include_hidden: bool,
-) -> FileListResponse:
-    """Every file beneath ``path`` in a workspace's Workspace Files (the sidebar's
-    Recents: ``sort_by=modified``). Listing ``path`` is checked as a folder
-    listing is; then each file is kept only when the caller may list the folder
-    it is in (``ListFiles`` there, one IAM filter over the folders), so a folder
-    a policy closes stays closed at any depth. The storage is read once, at most
-    ``FilesService.RECURSIVE_MAX_OBJECTS`` objects."""
-    scoped_path = await _authorize_path(
-        current_user, path, workspace_id, SCOPE_WORKSPACE, "list", files_service=files_service
-    )
-    workspace, _ = _resolve_workspace_scoped_path(path, workspace_id)
-    files, _truncated = await run_in_threadpool(
-        files_service.list_files_recursive, scoped_path, search, include_hidden
-    )
-    container = await authz.AUTHZ.where(workspace=workspace)
-    if container is None:
-        files = []
-    elif files:
-        root = workspace_drive_root(workspace)
-        action = _ACTIONS["list"][SCOPE_WORKSPACE]
-        type_name = TYPE_OF[action]
-        folders = sorted({_parent_folder(info.path) for info in files})
-        open_folders = set(
-            await authz.AUTHZ.filter(
-                action,
-                folders,
-                user=current_user,
-                resource_of=lambda folder: nexus_resource(
-                    type_name, container=container, id=("workspace", *_below(folder, root))
-                ),
-            )
-        )
-        files = [info for info in files if _parent_folder(info.path) in open_folders]
-    return _to_file_list_response_schema(
-        files_service.page_files(
-            files,
-            path=scoped_path,
-            limit=limit,
-            offset=offset,
-            sort_by=sort_by,
-            sort_dir=sort_dir,
-        )
-    )
-
-
 def _parent_folder(path: str) -> str:
     return path.rsplit("/", 1)[0] if "/" in path else ""
+
+
+def _events_log() -> Any | None:
+    """The engine's event log, None when this deployment keeps none."""
+    try:
+        from naas_abi import ABIModule
+
+        services = ABIModule.get_instance().engine.services
+        return services.events if services.events_available() else None
+    except Exception:  # noqa: BLE001 - no engine (tests, a bare API): no recents
+        return None
+
+
+@_user_router.get("/recents", response_model=FileListResponse, dependencies=_declares("list"))
+async def list_recent_files(
+    workspace_id: str = Query(max_length=100),
+    limit: int = Query(default=MAX_RECENTS, ge=1, le=MAX_RECENTS),
+    current_user: User = Depends(get_current_user_required),
+    files_service: FilesService = Depends(get_files_service),
+    events: Any = Depends(_events_log),
+) -> FileListResponse:
+    """The workspace's recently changed Workspace Files (the sidebar's Recents), newest
+    first, at most ``MAX_RECENTS``: read from the object storage's log of writes and
+    deletions (``files/recents.py``), never from a listing of the storage.
+
+    Listing the drive's root is checked as a folder listing is; then each file is kept
+    only when the caller may list the folder it is in (``ListFiles`` there, one IAM
+    filter over the folders), so a closed folder stays closed at any depth. The log is
+    read as Nexus (``api``), which holds ``event:*``, never as the caller."""
+    root = await _authorize_path(
+        current_user, "", workspace_id, SCOPE_WORKSPACE, "list", files_service=files_service
+    )
+    root = root.strip("/")
+    if events is None:
+        return FileListResponse(files=[], path=root, total=0)
+    workspace = _normalize_workspace_id(workspace_id)
+    container = await authz.AUTHZ.where(workspace=workspace)
+    if container is None:
+        return FileListResponse(files=[], path=root, total=0)
+    drive_root = workspace_drive_root(workspace)
+    action = _ACTIONS["list"][SCOPE_WORKSPACE]
+    type_name = TYPE_OF[action]
+
+    def resource(folder: str) -> str:
+        return nexus_resource(
+            type_name, container=container, id=("workspace", *_below(folder, drive_root))
+        )
+
+    def candidates() -> list[RecentFile]:
+        # A few more than asked, for the ones IAM keeps from the caller.
+        with as_service_account("api"):
+            return list(islice(recent_files(events, root), limit * 3))
+
+    found = await run_in_threadpool(candidates)
+    folders = sorted({_parent_folder(item.path) for item in found})
+    open_folders = (
+        set(await authz.AUTHZ.filter(action, folders, user=current_user, resource_of=resource))
+        if folders
+        else set()
+    )
+    kept = [item for item in found if _parent_folder(item.path) in open_folders][:limit]
+    return FileListResponse(
+        files=[
+            FileInfo(
+                name=item.path.rsplit("/", 1)[-1],
+                path=item.path,
+                type="file",
+                size=item.size,
+                modified=item.modified,
+                content_type=files_service.content_type_of(item.path),
+            )
+            for item in kept
+        ],
+        path=root,
+        total=len(kept),
+    )
 
 
 @_user_router.get("/", response_model=FileListResponse, dependencies=_declares("list"))
@@ -731,34 +757,9 @@ async def list_files(
         default=True,
         description='List system entries (names starting with ".")',
     ),
-    recursive: bool = Query(
-        default=False,
-        description=(
-            "Workspace Files only: every file beneath path, at any depth (no folders), "
-            "in the folders the caller may list; search, sort and paging apply to them"
-        ),
-    ),
     current_user: User = Depends(get_current_user_required),
     files_service: FilesService = Depends(get_files_service),
 ):
-    if recursive:
-        if scope != SCOPE_WORKSPACE:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="A recursive listing is for Workspace Files only",
-            )
-        return await _list_workspace_files_recursive(
-            current_user,
-            files_service,
-            path=path,
-            workspace_id=workspace_id,
-            limit=limit,
-            offset=offset,
-            search=search,
-            sort_by=sort_by,
-            sort_dir=sort_dir,
-            include_hidden=include_hidden,
-        )
     if viewing() and scope in (SCOPE_MY_DRIVE, SCOPE_SYSTEM_DRIVE):
         # The person's My Files is private to them, and System Files holds it: an empty
         # listing, the page still opens.
