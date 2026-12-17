@@ -260,12 +260,18 @@ async def test_the_platform_admin_edits_the_default_within_what_the_platform_off
 
 
 @pytest.mark.asyncio
-async def test_an_organization_admin_does_not_change_the_default(nexus, acme, service):
-    _make(nexus)
-    state = await service.save(
-        "olivia", DEFAULT_ORGANIZATION, [FeatureChange("chat", "everyone", ())]
-    )
-    assert state["errors"].get("chat")
+async def test_an_organization_admin_does_not_change_the_default(nexus, acme, service, audit):
+    """Olivia may not change "Default organization access": a save is refused before
+    anything of it is read, a change that changes nothing too, and the refusal names no
+    policy (#1342)."""
+    made = _make(nexus)
+    before = _policy(nexus, made)
+    for change in (FeatureChange("chat", "everyone", ()), FeatureChange("chat", "nobody", ())):
+        with pytest.raises(PermissionDeniedError) as refused:
+            await service.save("olivia", DEFAULT_ORGANIZATION, [change])
+        assert before.name not in str(refused.value) and made not in str(refused.value)
+    assert _policy(nexus, made).revision == before.revision
+    assert audit.records == []
 
 
 @pytest.mark.asyncio

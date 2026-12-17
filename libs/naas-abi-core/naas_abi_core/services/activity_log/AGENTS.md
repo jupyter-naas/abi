@@ -184,7 +184,10 @@ newest event, written create-only. A batch is one `put_batch` transaction:
 its events, then each actor document by compare-and-set, all stored or none.
 On a conflict (another engine wrote first) nothing is stored: the adapter
 reads the batch's actors again by key and retries, so two engines recording
-for one actor lose nothing and reuse no seq. The module docstring of
+for one actor lose nothing and reuse no seq. Before each retry it waits a
+random time that doubles at each conflict (2 ms, at most 100 ms): the writer
+that won writes again at once, and without the pause the one that lost can
+lose all `MAX_ATTEMPTS` (20) tries. The module docstring of
 `ActivityLogDocumentAdapter.py` has the rules.
 
 ## Copying the SQLite logs into documents

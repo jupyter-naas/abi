@@ -41,6 +41,25 @@ async def test_without_a_name_the_tenant_has_none(monkeypatch: pytest.MonkeyPatc
     assert (await TenantService(store).get_tenant_config()).name is None
 
 
+@pytest.mark.asyncio
+async def test_the_tenant_names_the_default_theme(monkeypatch: pytest.MonkeyPatch, store) -> None:
+    monkeypatch.setattr(config.settings, "tenant", TenantConfig(default_theme="light"))
+    assert (await TenantService(store).get_tenant_config()).default_theme == "light"
+    monkeypatch.setattr(config.settings, "tenant", TenantConfig())
+    assert (await TenantService(store).get_tenant_config()).default_theme is None
+
+
+def test_the_default_theme_is_light_dark_or_system() -> None:
+    from naas_abi import TenantConfig as ModuleTenantConfig
+    from pydantic import ValidationError
+
+    assert ModuleTenantConfig(default_theme="system").default_theme == "system"
+    with pytest.raises(ValidationError):
+        ModuleTenantConfig(default_theme="blue")
+    with pytest.raises(ValidationError):
+        TenantConfig(default_theme="blue")
+
+
 def test_the_module_configuration_accepts_a_name() -> None:
     from naas_abi import TenantConfig as ModuleTenantConfig
 
@@ -170,3 +189,24 @@ async def test_only_hex_colors_are_stored(service, store, color: str) -> None:
     with pytest.raises(InvalidColorError):
         await service.set_colors(PlatformColors(accent_color=color), user_id="root")
     assert await store.get() == PlatformColors()
+
+
+@pytest.mark.asyncio
+async def test_a_new_accent_too_light_to_read_is_refused(service, store) -> None:
+    with pytest.raises(InvalidColorError, match="too light"):
+        await service.set_colors(
+            PlatformColors(primary_color="#003366", accent_color="#FCE500"), user_id="u-1"
+        )
+    assert (await store.get()).accent_color is None
+
+
+@pytest.mark.asyncio
+async def test_the_accent_in_force_passes_unchanged(monkeypatch: pytest.MonkeyPatch, store) -> None:
+    # A configuration with a pale accent: changing only the primary still saves.
+    monkeypatch.setattr(
+        config.settings, "tenant", TenantConfig(primary_color="#003366", accent_color="#1FA574")
+    )
+    tenant = await TenantService(store).set_colors(
+        PlatformColors(primary_color="#112233", accent_color="#1FA574"), user_id="u-1"
+    )
+    assert (tenant.primary_color, tenant.accent_color) == ("#112233", "#1FA574")

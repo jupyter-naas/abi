@@ -11,6 +11,13 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     get_current_user_required,
 )
 from naas_abi.apps.nexus.apps.api.app.core.config import FeatureFlagsConfig
+from naas_abi.apps.nexus.apps.api.app.services.agents.remote.adapters.in_memory import (
+    InMemoryRemoteAgentDirectory,
+)
+from naas_abi.apps.nexus.apps.api.app.services.agents.remote.port import (
+    RemoteAgent,
+    RemoteAgentUnavailable,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import ModuleScope
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
@@ -65,7 +72,12 @@ def _client(monkeypatch: pytest.MonkeyPatch, user_id: str = "admin") -> TestClie
         lambda model: (_AIA_KEY, _AIA) if model == "aia" else None,
     )
     monkeypatch.setattr(shim, "_agent_classes", lambda: ({_AIA_KEY: aia}, {_AIA_KEY: "naas_abi"}))
+    monkeypatch.setattr(shim, "_remote_agents", _no_remote_agents)
     return TestClient(app)
+
+
+async def _no_remote_agents() -> dict:
+    return {}
 
 
 PROCESSES: list = []
@@ -329,3 +341,216 @@ def test_a_turn_runs_on_the_models_of_the_workspace_it_is_decided_in(
         assert resp.status_code == 200, resp.text
     assert MODELS == [only_qwen, only_qwen]
     assert seen and all(seen)
+
+
+# --- Agents published by remote modules (jupyter-naas/abi#2039) ---
+
+_RESEARCHER = RemoteAgent("acme.research", "Researcher", "Answers research questions.")
+_WRITER = RemoteAgent("acme.writing", "Writer")
+_RESEARCHER_SCOPE = ModuleScope("agent", "acme.research", "Researcher")
+
+
+class _RecordingDirectory(InMemoryRemoteAgentDirectory):
+    """The in-memory directory, keeping each run's prompt and placement."""
+
+    def __init__(self, agents: dict) -> None:
+        super().__init__(agents)
+        self.runs: list[dict] = []
+
+    async def stream(self, key, prompt, *, thread_id, invocation_id=None, workspace_id=None):
+        self.runs.append(
+            {"key": key, "prompt": prompt, "thread_id": thread_id, "workspace_id": workspace_id}
+        )
+        async for event in super().stream(
+            key, prompt, thread_id=thread_id, invocation_id=invocation_id, workspace_id=workspace_id
+        ):
+            yield event
+
+
+class _FailingDirectory(InMemoryRemoteAgentDirectory):
+    async def stream(self, key, prompt, *, thread_id, invocation_id=None, workspace_id=None):
+        raise RemoteAgentUnavailable(key, "NATS 503 on agent.invoke.v1 replica 7")
+        yield {}  # pragma: no cover - makes this an async generator
+
+
+async def _research(prompt: str, thread_id: str) -> str:
+    return "Found 3 papers"
+
+
+async def _write(prompt: str, thread_id: str) -> str:
+    return "Drafted"
+
+
+def _remote_client(
+    monkeypatch: pytest.MonkeyPatch, user: str = "member", directory=None
+) -> tuple[TestClient, InMemoryRemoteAgentDirectory]:
+    from naas_abi.apps.nexus.apps.api.app.services.agents.remote import factory
+
+    client = _client(monkeypatch, user)
+    directory = directory or _RecordingDirectory({_RESEARCHER: _research, _WRITER: _write})
+
+    async def published() -> dict:
+        return {agent.key: agent for agent in await directory.list_agents()}
+
+    monkeypatch.setattr(shim, "_remote_agents", published)
+    monkeypatch.setattr(factory, "get_remote_agent_directory", lambda: directory)
+    return client, directory
+
+
+def _streamed_text(body: str) -> str:
+    contents: list[str] = []
+    for line in body.splitlines():
+        if line.startswith("data: ") and "[DONE]" not in line:
+            payload = json.loads(line[len("data: ") :])
+            assert payload["object"] == "chat.completion.chunk"
+            delta = payload["choices"][0]["delta"]
+            if "content" in delta:
+                contents.append(delta["content"])
+    return shim._CHAT_MARKER_RE.sub("", "".join(contents)).strip()
+
+
+def test_models_lists_the_remote_agents_the_caller_may_use(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    team.allow_scope("member", _RESEARCHER_SCOPE, WS1)
+    client, _ = _remote_client(monkeypatch)
+
+    assert [m["id"] for m in client.get("/v1/models").json()["data"]] == [
+        "acme.research/Researcher"
+    ]
+
+
+@pytest.mark.parametrize("model", ["acme.research/Researcher", "Researcher"])
+def test_a_remote_agent_answers_a_completion_by_its_key_or_its_name(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch, model: str
+) -> None:
+    team.allow_scope("member", _RESEARCHER_SCOPE, WS1)
+    client, directory = _remote_client(monkeypatch)
+
+    resp = client.post(
+        "/v1/chat/completions",
+        json={"model": model, "messages": [{"role": "user", "content": "papers on BFO?"}]},
+    )
+
+    assert resp.status_code == 200, resp.text
+    content = resp.json()["choices"][0]["message"]["content"]
+    assert shim._CHAT_MARKER_RE.sub("", content).strip() == "Found 3 papers"
+    [run] = directory.runs
+    assert run["key"] == "acme.research/Researcher"
+    # Placed in the workspace the turn is decided in, on the conversation's thread.
+    assert run["workspace_id"] == "ws-1"
+    assert run["thread_id"].startswith("openai-")
+    # The caller's profile reaches the remote agent on its first turn, as in Nexus.
+    assert "User One" in run["prompt"] and run["prompt"].endswith("papers on BFO?")
+
+
+def test_a_remote_agent_streams_openai_chunks_and_keeps_its_thread(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    team.allow_scope("member", _RESEARCHER_SCOPE, WS1)
+    client, directory = _remote_client(monkeypatch)
+    first = {"model": "Researcher", "stream": True, "messages": [{"role": "user", "content": "hi"}]}
+
+    resp = client.post("/v1/chat/completions?workspace_id=ws-1", json=first)
+
+    assert resp.status_code == 200, resp.text
+    assert "data: [DONE]" in resp.text
+    assert _streamed_text(resp.text) == "Found 3 papers"
+    reply = "".join(
+        json.loads(line[len("data: ") :])["choices"][0]["delta"].get("content", "")
+        for line in resp.text.splitlines()
+        if line.startswith("data: ") and "[DONE]" not in line
+    )
+    follow_up = {
+        **first,
+        "messages": [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": reply},
+            {"role": "user", "content": "more"},
+        ],
+    }
+    assert client.post("/v1/chat/completions", json=follow_up).status_code == 200
+    assert directory.runs[0]["thread_id"] == directory.runs[1]["thread_id"]
+    assert directory.runs[1]["prompt"] == "more"
+
+
+def test_a_remote_agent_the_caller_may_not_use_is_refused(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    team.allow_scope("member", _RESEARCHER_SCOPE, WS1)
+    client, directory = _remote_client(monkeypatch)
+
+    writer = {"model": "acme.writing/Writer", "messages": [{"role": "user", "content": "hi"}]}
+    assert client.post("/v1/chat/completions", json=writer).status_code == 403
+    assert client.post("/v1/chat/completions", json={**writer, "stream": True}).status_code == 403
+    assert directory.runs == []
+
+
+def test_no_role_uses_a_remote_agent_without_a_policy(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, directory = _remote_client(monkeypatch, "owner")
+
+    assert client.get("/v1/models").json()["data"] == []
+    researcher = {"model": "Researcher", "messages": [{"role": "user", "content": "hi"}]}
+    assert client.post("/v1/chat/completions", json=researcher).status_code == 403
+    assert directory.runs == []
+
+
+def test_a_bare_name_two_remote_agents_share_is_not_found(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    twin = RemoteAgent("acme.other", "Researcher")
+    team.allow("member", ["module:UseAgent"], ["${scope}/module:agent/acme.research/*"], WS1)
+    client, _ = _remote_client(
+        monkeypatch,
+        directory=_RecordingDirectory({_RESEARCHER: _research, twin: _research}),
+    )
+
+    bare = {"model": "Researcher", "messages": [{"role": "user", "content": "hi"}]}
+    assert client.post("/v1/chat/completions", json=bare).status_code == 404
+    keyed = {**bare, "model": "acme.research/Researcher"}
+    assert client.post("/v1/chat/completions", json=keyed).status_code == 200
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_failed_remote_run_ends_with_a_generic_message(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch, stream: bool
+) -> None:
+    team.allow_scope("member", _RESEARCHER_SCOPE, WS1)
+    client, _ = _remote_client(monkeypatch, directory=_FailingDirectory({_RESEARCHER: _research}))
+
+    resp = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "Researcher",
+            "stream": stream,
+            "messages": [{"role": "user", "content": "hi"}],
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+    text = (
+        _streamed_text(resp.text)
+        if stream
+        else shim._CHAT_MARKER_RE.sub("", resp.json()["choices"][0]["message"]["content"]).strip()
+    )
+    assert text == shim.REMOTE_AGENT_FAILED.strip()
+    assert "NATS" not in resp.text and "replica" not in resp.text
+
+
+def test_an_engine_agent_wins_over_a_remote_agent_of_the_same_name(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _grant_every_agent(team, "member")
+    team.allow("member", ["module:UseAgent"], ["${scope}/module:agent/acme.research/*"], WS1)
+    same_name = RemoteAgent("acme.research", "aia")
+    client, directory = _remote_client(
+        monkeypatch, directory=_RecordingDirectory({same_name: _research})
+    )
+
+    resp = client.post("/v1/chat/completions", json=_COMPLETION)
+
+    assert resp.status_code == 200, resp.text
+    assert directory.runs == []
+    assert STREAMED == [frozenset({_AIA_KEY})]

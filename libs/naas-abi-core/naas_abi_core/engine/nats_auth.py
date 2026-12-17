@@ -642,7 +642,7 @@ class RenewingTokenSource(TokenSource):
 
     ``fetch`` is an in-process issuer (the serving engine) or a service-key
     exchange over NATS. A failed renewal keeps the current token while it is
-    still valid and raises once it is not.
+    still valid and not revoked, and raises once it is not.
     """
 
     def __init__(
@@ -651,19 +651,21 @@ class RenewingTokenSource(TokenSource):
         fetch: Callable[[], IssuedToken],
         *,
         delegate: Callable[[Any, str | None, Any], IssuedToken] | None = None,
-        revoked: Callable[[Any, IssuedToken], bool] | None = None,
+        revoked: Callable[[IssuedToken], bool] | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         """``delegate(user, recipient, scope)``: a token carrying ``user`` (token
         exchange). Without one, ``token_for`` is the source's own token.
-        ``revoked(user, issued)``: whether a delegation held in the cache has
-        been revoked since (the user's tokens were), so it is made again."""
+        ``revoked(issued)``: whether IAM now refuses a token the source holds
+        (its own, or a delegation in the cache), because its subject's or its
+        actor's tokens were revoked since: the source never hands out such a
+        token, it gets a new one."""
         if not identity:
             raise ValueError("A token source names its identity")
         self.identity = identity
         self._fetch = fetch
         self._delegate = delegate
-        self._delegation_revoked = revoked
+        self._revoked = revoked
         self._clock = clock
         self._lock = threading.Lock()
         self._current: IssuedToken | None = None
@@ -675,19 +677,31 @@ class RenewingTokenSource(TokenSource):
             tuple[IssuedToken, float],
         ] = OrderedDict()
 
+    def _is_revoked(self, issued: IssuedToken) -> bool:
+        return self._revoked is not None and self._revoked(issued)
+
     def token(self) -> str:
+        # The hook runs under the lock, like ``fetch``: both are in process
+        # where the hook is given (the serving engine's IAM).
         with self._lock:
             now = self._clock()
-            if self._current is None or now >= self._renew_at:
-                try:
-                    issued = self._fetch()
-                except Exception:
-                    if self._current is not None and now < self._current.expires_at - 5:
-                        return self._current.token
-                    raise
-                self._current = issued
-                self._renew_at = now + max(1.0, (issued.expires_at - now) / 2)
-            return self._current.token
+            held = self._current
+            if held is not None and now < self._renew_at and not self._is_revoked(held):
+                return held.token
+            try:
+                issued = self._fetch()
+            except Exception:
+                # A failed renewal keeps a valid held token, never a revoked one.
+                if (
+                    held is not None
+                    and now < held.expires_at - 5
+                    and not self._is_revoked(held)
+                ):
+                    return held.token
+                raise
+            self._current = issued
+            self._renew_at = now + max(1.0, (issued.expires_at - now) / 2)
+            return issued.token
 
     def token_for(
         self,
@@ -713,10 +727,7 @@ class RenewingTokenSource(TokenSource):
                 kept = None
         # The revocation check and the exchange are calls to IAM: neither runs
         # with the lock held, so a slow or re-entrant one blocks no other user.
-        if kept is not None and not (
-            self._delegation_revoked is not None
-            and self._delegation_revoked(user, kept)
-        ):
+        if kept is not None and not self._is_revoked(kept):
             return kept.token
         # A delegation that cannot be made or renewed is an error, never the
         # held token (the user may be suspended) and never the source's own

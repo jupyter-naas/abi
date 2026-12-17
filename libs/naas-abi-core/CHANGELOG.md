@@ -24,6 +24,67 @@
 
 <!-- version list -->
 
+## v7.1.2 (2026-12-17)
+
+### Bug Fixes
+
+- **engine**: Token sources drop held tokens that IAM refuses
+  ([`94f4323`](https://github.com/jupyter-naas/abi/commit/94f43234c7acef9467d46a6f1736503f1d6249e5))
+
+- **iam**: A Deny of a sub-policy's chain takes from what it grants
+  ([`56e8d50`](https://github.com/jupyter-naas/abi/commit/56e8d5027954c04caf8797f60c03a8e8763be3cf))
+
+- **iam**: Take a chain Deny's exact forms only, and search it after the overlap
+  ([`c120c5f`](https://github.com/jupyter-naas/abi/commit/c120c5f6e1fb01330d9e92a015ed3b780a080f89))
+
+
+## v7.1.1 (2026-12-16)
+
+### Bug Fixes
+
+- **core**: Annotate the subclass lists that mypy 2 asks for
+  ([`172a840`](https://github.com/jupyter-naas/abi/commit/172a840d87f5722ac8ef4ee9e6a901e2d8836535))
+
+- **core**: The activity log waits a random time after a write conflict
+  ([`149c4c7`](https://github.com/jupyter-naas/abi/commit/149c4c76f12447e5f8f7767c8a4dee5981a171ff))
+
+
+## v7.1.0 (2026-12-16)
+
+### Features
+
+- **nexus**: The OpenAI gateway reaches agents published by remote modules
+  ([`a8a1f76`](https://github.com/jupyter-naas/abi/commit/a8a1f763777aeb9ecf1cc47c66020eeff1c0a1f7))
+
+
+## v7.0.0 (2026-12-16)
+
+### Documentation
+
+- **core, sdk, marketplace**: Remove the engine invocation routes from the text
+  ([`b022054`](https://github.com/jupyter-naas/abi/commit/b0220540ee2af3d9e50f1ed54e8d54f5b1d2eb57))
+
+### Features
+
+- **core, nexus**: Remove the engine invocation routes and ABI_API_KEY
+  ([`c742e75`](https://github.com/jupyter-naas/abi/commit/c742e75321dff7da03c594da489cc8da6d19723f))
+
+### Breaking Changes
+
+- **core, nexus**: The engine routes /agents, /pipelines, /workflows and /tools are removed (404),
+  and the engine ignores ABI_API_KEY (one warning at start). Replacements: for /agents, Nexus
+  /api/v1/chat/completions with a personal key abi_pk_ (module:UseAgent in a workspace); for
+  /workflows and /pipelines, Nexus /api/workflows (platform admins) or
+  /api/workspaces/{id}/workflows (module:RunWorkflow, module:RunPipeline) with a personal key,
+  through the workflow.<slug> / pipeline.<slug> bridge (NATS mode only); for /tools, none until the
+  rework (follow-up proposal 259). Guarded module routes and /app-html/ accept only a registered
+  validator (an abi_gk_ link and its cookie on /app-html/); the old key gets 401. /openapi.json is
+  not mounted when the docs are off. Code that imports naas_abi_core.apps.api.abi_api_key_auth,
+  oauth2_scheme, api_key_scheme or is_token_valid must change: app_html_auth has routed_path,
+  extract_app_html_token, require_app_html_token, AppHtmlAuthMiddleware and
+  register_app_html_token_validator.
+
+
 ## v6.15.1 (2026-12-15)
 
 ### Bug Fixes

@@ -72,9 +72,20 @@ describe('Create user in a workspace', () => {
       level: 'member',
       admin: true,
       capabilities: [],
+      notify: true,
     });
     expect(set).toHaveBeenCalledWith({ kind: 'workspace', id: 'ws-1' }, 'usr_new', { groups: ['grp_w', 'grp_m', 'grp_wa'], policies: ['pol_a'] });
     expect(onCreated).toHaveBeenCalledWith(CREATED, null);
+  });
+
+  it('creates them with no email when the invitation is unchecked', async () => {
+    const { createInWorkspace } = await render();
+    await mounted!.click(mounted!.host.querySelector('[data-field="notify"] input[type="checkbox"]'));
+    await mounted!.click(mounted!.host.querySelector('[data-action="create"]'));
+    await mounted!.flush();
+    expect(createInWorkspace).toHaveBeenCalledWith('ws-1', expect.objectContaining({ notify: false }));
+    // Nexus's mails only: the admin is told a provider may still mail.
+    expect(mounted!.host.querySelector('[data-field="notify"]')?.textContent).toMatch(/Keycloak/);
   });
 
   it('creates nothing for a Role that would give nothing', async () => {

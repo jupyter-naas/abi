@@ -61,6 +61,10 @@ class TenantConfig(BaseModel):
     show_terms_footer: bool = False
     show_powered_by: bool = False
     login_footer_text: str | None = None
+    # The theme of a browser that has none yet, on the pages outside a workspace
+    # (sign-in landing, account, organization): a workspace applies its
+    # organization's. Unset keeps the web app's own default (dark).
+    default_theme: Literal["light", "dark", "system"] | None = None
     apps: list["ExternalAppConfig"] = Field(default_factory=list)
 
     @field_validator("domain")
@@ -734,10 +738,9 @@ class Settings(BaseSettings):
 
     # ABI Engine
     abi_api_url: str = "http://localhost:8001"
-    abi_api_key: str | None = None
 
     # Origins (``host:port`` or a URL) of model servers on the deployment's own
-    # network: a workspace's ABI server, a model gateway. Chat providers reach
+    # network: an inference server, a model gateway. Chat providers reach
     # public addresses only, plus these origins and, for Ollama calls, the
     # platform Ollama's origin.
     provider_allowed_origins: list[str] = Field(default_factory=list)

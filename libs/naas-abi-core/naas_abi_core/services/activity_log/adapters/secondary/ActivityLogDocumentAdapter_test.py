@@ -303,6 +303,47 @@ def test_an_older_writer_never_moves_the_actor_document_back(root):
     assert [e.attributes["i"] for e in a.query(actor)] == [1, 0]
 
 
+def test_a_writer_waits_a_random_time_after_a_conflict(root, monkeypatch):
+    # The writer that won keeps its version and writes again at once; the one
+    # that lost reads again first. Without a pause it can lose every attempt.
+    from naas_abi_core.services.activity_log.adapters.secondary import (
+        ActivityLogDocumentAdapter as module,
+    )
+
+    pauses: list[float] = []
+    monkeypatch.setattr(module, "_sleep", pauses.append)
+    actor = f"user:{uuid4()}"
+    a, a_spy = spied(root)
+    b = wired(root)
+    record(a, actor, 0)  # no conflict: no pause
+    assert pauses == []
+
+    a_spy.before_batch = lambda: record(b, actor, 1)
+    record(a, actor, 2)
+
+    assert len(pauses) == 1
+    assert 0 <= pauses[0] <= module.CONFLICT_PAUSE_FIRST
+    assert [e.attributes["i"] for e in a.query(actor)] == [0, 1, 2]
+
+
+def test_the_pause_after_a_conflict_doubles_up_to_its_cap(monkeypatch):
+    from naas_abi_core.services.activity_log.adapters.secondary import (
+        ActivityLogDocumentAdapter as module,
+    )
+
+    monkeypatch.setattr(module.random, "uniform", lambda low, high: high)
+    pauses: list[float] = []
+    monkeypatch.setattr(module, "_sleep", pauses.append)
+
+    for attempt in range(module.MAX_ATTEMPTS):
+        module._pause_after_conflict(attempt)
+
+    first = module.CONFLICT_PAUSE_FIRST
+    assert pauses[:3] == [first, 2 * first, 4 * first]
+    assert max(pauses) == module.CONFLICT_PAUSE_MAX
+    assert sum(pauses) < 2.0  # a writer gives up within two seconds
+
+
 def test_many_writers_on_one_actor_converge(root):
     actor = f"user:{uuid4()}"
     engines = [wired(root) for _ in range(4)]

@@ -313,6 +313,54 @@ def test_nexus_urls_follow_the_environment_unless_yaml_sets_them(
     assert configured.api_url == "https://abi.example"
 
 
+def test_a_nexus_config_without_the_deployment_key_loads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nexus does not read or accept the old shared deployment key: its config
+    has no field for it, and the variable left in the environment changes
+    nothing. The name is spelled in two parts: nothing reads it now."""
+    from naas_abi import nexus_settings_kwargs
+    from naas_abi.apps.nexus.apps.api.app.core.config import Settings
+
+    monkeypatch.setenv("ABI_API" + "_KEY", "deployment-key")
+
+    config = NexusConfig.model_validate({"abi_api_url": "http://localhost:9879"})
+    settings = Settings(**nexus_settings_kwargs(config))
+
+    field = "abi_api" + "_key"
+    assert field not in NexusConfig.model_fields
+    assert field not in Settings.model_fields
+    assert field not in nexus_settings_kwargs(config)
+    assert "deployment-key" not in settings.model_dump_json()
+
+
+def test_a_nexus_config_that_still_sets_the_deployment_key_loads_and_ignores_it() -> (
+    None
+):
+    """A project config written before the key was removed still loads: the
+    setting is dropped with one warning that names it, never its value. An
+    empty value (old templates) is dropped without a word."""
+    from naas_abi_core import logger
+
+    from naas_abi import nexus_settings_kwargs
+
+    field = "abi_api" + "_key"
+    said: list[str] = []
+    sink = logger.add(lambda message: said.append(str(message)), level="WARNING")
+    try:
+        config = NexusConfig.model_validate({field: "old-deployment-key"})
+        for empty in ("", "  ", None):
+            quiet = NexusConfig.model_validate({field: empty})
+            assert field not in nexus_settings_kwargs(quiet)
+    finally:
+        logger.remove(sink)
+    assert field not in nexus_settings_kwargs(config)
+    warnings = [line for line in said if field in line]
+    assert len(warnings) == 1, said
+    assert "ignored" in warnings[0]
+    assert not any("old-deployment-key" in line for line in said)
+
+
 def test_the_shared_pages_sso_secret_loads_and_is_ignored() -> None:
     """``pages_sso_secret`` signed every portal's token; a project that still
     sets it loads (``NexusConfig`` forbids unknown keys), and nothing signs with it."""

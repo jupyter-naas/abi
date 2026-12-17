@@ -121,6 +121,123 @@
 
 <!-- version list -->
 
+## v8.4.0 (2026-12-17)
+
+### Bug Fixes
+
+- **nexus**: Bound the root layout's tenant fetch
+  ([`f634730`](https://github.com/jupyter-naas/abi/commit/f6347309916db26071fe262602ca586ef94f54d5))
+
+### Features
+
+- **nexus**: A platform default theme for the pages outside a workspace
+  ([`5a7afe7`](https://github.com/jupyter-naas/abi/commit/5a7afe7a935d82ee318a382b2d79495912509c6c))
+
+- **nexus**: Branded invitation and "added" mails
+  ([`411b2c1`](https://github.com/jupyter-naas/abi/commit/411b2c1de7e8780b9ac9bb9811362960e9f4da4d))
+
+
+## v8.3.0 (2026-12-17)
+
+### Documentation
+
+- **nexus**: Say that notify governs Nexus's own mails only
+  ([`bbb1144`](https://github.com/jupyter-naas/abi/commit/bbb1144fbd413e450a2762cbf2169d4fa2b80014))
+
+### Features
+
+- **nexus**: Invite someone without emailing them (notify: false)
+  ([`b077b31`](https://github.com/jupyter-naas/abi/commit/b077b31fe9214e3180ee127bd6f5932928477400))
+
+
+## v8.2.1 (2026-12-16)
+
+### Bug Fixes
+
+- **nexus**: Give Turbopack the embedpdf alias, ready for Next 16
+  ([`3c70468`](https://github.com/jupyter-naas/abi/commit/3c7046800054e381efb7bffea9a9cfdb44ff53e1))
+
+- **nexus**: Install pnpm with npm in the Nexus images, not Corepack
+  ([`6a5c366`](https://github.com/jupyter-naas/abi/commit/6a5c3664e848cf579086f050ee7b35d9d226ca5d))
+
+
+## v8.2.0 (2026-12-16)
+
+### Features
+
+- **nexus**: The OpenAI gateway reaches agents published by remote modules
+  ([`a8a1f76`](https://github.com/jupyter-naas/abi/commit/a8a1f763777aeb9ecf1cc47c66020eeff1c0a1f7))
+
+
+## v8.1.2 (2026-12-16)
+
+### Bug Fixes
+
+- **nexus**: The agent's invite tools count the invite limits on their own engine
+  ([`17401b1`](https://github.com/jupyter-naas/abi/commit/17401b1a9d8752f0dbcd0c10ab397c72cf62acf9))
+
+### Chores
+
+- **deps**: Bump the python-minor-and-patch group across 2 directories with 28 updates
+  ([`37dd3b4`](https://github.com/jupyter-naas/abi/commit/37dd3b44a62289ebb824822f05b7789126f60f84))
+
+
+## v8.1.1 (2026-12-16)
+
+### Bug Fixes
+
+- **feature_access**: A PUT answers no state before the caller is checked
+  ([`900fa1e`](https://github.com/jupyter-naas/abi/commit/900fa1e918f2c5dd3a2ecbaa93bcb212222c513e))
+
+### Testing
+
+- **feature_access**: A PUT answers no state to a caller who may not read its target
+  ([`d7d64fd`](https://github.com/jupyter-naas/abi/commit/d7d64fd6a052c835ef0658b6b95d84e2a888dcbe))
+
+
+## v8.1.0 (2026-12-16)
+
+### Features
+
+- **nexus**: Refuse accent colors too light to read on white
+  ([#2033](https://github.com/jupyter-naas/abi/pull/2033),
+  [`a46191c`](https://github.com/jupyter-naas/abi/commit/a46191cdbd4de9d3d75106e53da83956b0ed8201))
+
+
+## v8.0.0 (2026-12-16)
+
+### Bug Fixes
+
+- **nexus**: Ignore abi_api_key in a Nexus config, with one warning
+  ([`e8bf104`](https://github.com/jupyter-naas/abi/commit/e8bf104431cf48f331414c74ad79edb006d00b80))
+
+### Features
+
+- **core, nexus**: Remove the engine invocation routes and ABI_API_KEY
+  ([`c742e75`](https://github.com/jupyter-naas/abi/commit/c742e75321dff7da03c594da489cc8da6d19723f))
+
+- **nexus**: Remove the ABI server paths
+  ([`8863e99`](https://github.com/jupyter-naas/abi/commit/8863e99941400c28b10561151d205f359445c3c8))
+
+- **nexus, marketplace**: Stop reading and accepting ABI_API_KEY
+  ([`df3e2e8`](https://github.com/jupyter-naas/abi/commit/df3e2e860535bff1f2f8176570e71055903c1d99))
+
+### Breaking Changes
+
+- **core, nexus**: The engine routes /agents, /pipelines, /workflows and /tools are removed (404),
+  and the engine ignores ABI_API_KEY (one warning at start). Replacements: for /agents, Nexus
+  /api/v1/chat/completions with a personal key abi_pk_ (module:UseAgent in a workspace); for
+  /workflows and /pipelines, Nexus /api/workflows (platform admins) or
+  /api/workspaces/{id}/workflows (module:RunWorkflow, module:RunPipeline) with a personal key,
+  through the workflow.<slug> / pipeline.<slug> bridge (NATS mode only); for /tools, none until the
+  rework (follow-up proposal 259). Guarded module routes and /app-html/ accept only a registered
+  validator (an abi_gk_ link and its cookie on /app-html/); the old key gets 401. /openapi.json is
+  not mounted when the docs are off. Code that imports naas_abi_core.apps.api.abi_api_key_auth,
+  oauth2_scheme, api_key_scheme or is_token_valid must change: app_html_auth has routed_path,
+  extract_app_html_token, require_app_html_token, AppHtmlAuthMiddleware and
+  register_app_html_token_validator.
+
+
 ## v7.31.2 (2026-12-15)
 
 ### Bug Fixes

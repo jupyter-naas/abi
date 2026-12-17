@@ -368,6 +368,31 @@ async def test_inviting_a_member_again_is_a_conflict(api) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_workspace_invite_without_notify_mails_nobody(api, monkeypatch) -> None:
+    """Made and given the workspace, no mail: so no address limit and no mail quota;
+    Resend sends the invitation later."""
+    counted: list[str] = []
+
+    async def count(identifier: str, *_args, **_kwargs) -> None:
+        counted.append(identifier)
+
+    monkeypatch.setattr(workspaces_module, "check_invitation_mail_quota", count)
+    monkeypatch.setattr(workspaces_module, "check_rate_limit", count)
+    async with api.as_("admin") as http:
+        invited = await http.post(
+            "/api/workspaces/ws-1/members/invite",
+            json={"email": "new@example.org", "level": "viewer", "notify": False},
+        )
+    assert invited.status_code == 200, invited.text
+    assert invited.json()["sign_in_email_sent"] is False
+    (asked,) = api.people.named("create_or_link")
+    assert asked["notify"] is False
+    assert await role(invited.json()["user"]["id"], WS1) == "viewer"
+    # Only the inviting user's own limit: an account was made.
+    assert counted == ["user:admin"]
+
+
+@pytest.mark.asyncio
 async def test_the_people_services_refusals_are_http_answers(api, monkeypatch) -> None:
     for error, status in (
         (NoProviderError("none"), 422),
@@ -412,6 +437,33 @@ async def test_an_org_invite_names_workspaces_each_with_admin(api) -> None:
     assert (await role("outsider", WS1), await role("outsider", WS2)) == ("admin", "member")
     (asked,) = api.people.named("create_or_link")
     assert asked["profile"] == {"job_title": "Analyst"}
+
+
+@pytest.mark.asyncio
+async def test_an_org_invite_without_notify_mails_nobody(api, monkeypatch) -> None:
+    counted: list[str] = []
+
+    async def count(identifier, *_args, **_kwargs) -> None:
+        counted.append(str(identifier))
+
+    monkeypatch.setattr(organizations_module, "check_invitation_mail_quota", count)
+    monkeypatch.setattr(organizations_module, "check_rate_limit", count)
+    async with api.as_("admin") as http:
+        invited = await http.post(
+            "/api/organizations/org-1/members/invite",
+            json={
+                "email": "outsider@example.com",
+                "level": "member",
+                "workspaces": [{"id": "ws-2"}],
+                "notify": False,
+            },
+        )
+    assert invited.status_code == 200, invited.text
+    assert invited.json()["sign_in_email_sent"] is False
+    (asked,) = api.people.named("create_or_link")
+    assert asked["notify"] is False
+    assert await role("outsider", WS2) == "member"
+    assert counted == ["user:admin"]
 
 
 @pytest.mark.asyncio
