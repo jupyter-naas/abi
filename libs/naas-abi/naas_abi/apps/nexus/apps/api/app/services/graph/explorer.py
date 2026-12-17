@@ -249,6 +249,40 @@ def term_definitions(store: QueryStore, iris: list[str], schema_uri: str) -> dic
     return {term: definition for term, (_, definition) in found.items()}
 
 
+_EXAMPLE_PREDICATES = (
+    "http://www.w3.org/2004/02/skos/core#example",
+    "http://purl.obolibrary.org/obo/IAO_0000112",
+)
+
+
+def term_examples(store: QueryStore, iris: list[str], schema_uri: str) -> dict[str, list[str]]:
+    """``{IRI: [example, ...]}`` for the terms the schema graph gives examples of: their
+    ``skos:example`` and IAO's example of usage, sorted. A term without one is left out; a
+    failed read gives none."""
+    found: dict[str, set[str]] = {}
+    schema = values([schema_uri])
+    predicates = " ".join(map(sparql_iri, _EXAMPLE_PREDICATES))
+    unique = sorted(set(iris))
+    for offset in range(0, len(unique), _CATALOG_LABEL_BATCH):
+        batch = " ".join(map(sparql_iri, unique[offset : offset + _CATALOG_LABEL_BATCH]))
+        for row in _try_rows(
+            store,
+            f"""
+          SELECT DISTINCT ?term (STR(?raw) AS ?example) WHERE {{
+            VALUES ?term {{ {batch} }} VALUES ?p {{ {predicates} }} {schema}
+            GRAPH ?g {{
+              ?term ?p ?raw .
+              FILTER(isLiteral(?raw) && STRLEN(STR(?raw)) > 0)
+            }}
+          }}
+        """,
+        ):
+            if row.get("example") is None:
+                continue
+            found.setdefault(str(row["term"]), set()).add(str(row["example"]))
+    return {term: sorted(examples) for term, examples in found.items()}
+
+
 def catalog(
     store: QueryStore,
     packs: list[GraphPackData],

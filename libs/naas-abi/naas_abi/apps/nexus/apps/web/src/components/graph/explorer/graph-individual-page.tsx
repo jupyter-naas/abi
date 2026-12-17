@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, ImageOff, Pencil, Save, Trash2, X } from 'lucide-react';
+import { ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight, ImageOff, Pencil, Save, Trash2, X } from 'lucide-react';
 import { InstanceHeader } from '@/components/access/instance-header';
 import { ImageSquare } from '@/components/image-square';
 import { OntologyTopicIcon } from '@/components/ontology/ontology-topic-icon';
@@ -53,6 +53,7 @@ import {
   saveChanges,
   type ValuesDraft,
 } from '@/lib/instance-page-draft';
+import { groupRelations, type RelationGroup } from '@/lib/instance-relations';
 import { cn } from '@/lib/utils';
 import { authFetch } from '@/stores/auth';
 import type { InstanceDetail } from '../instance-detail-editor';
@@ -262,7 +263,7 @@ function FieldName({
   label,
   iri,
   count,
-  definition,
+  expandable,
   open,
   onToggle,
 }: {
@@ -271,7 +272,8 @@ function FieldName({
   label: string;
   iri: string;
   count?: number;
-  definition?: string;
+  /** It has a definition or examples: clicking its name opens them. */
+  expandable?: boolean;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -282,7 +284,7 @@ function FieldName({
       {count && count > 1 ? <span className="text-xs font-normal text-muted-foreground"> · {count} values</span> : null}
     </>
   );
-  if (!definition) {
+  if (!expandable) {
     return htmlFor ? (
       <label className="account-profile-field-label" htmlFor={htmlFor} title={iri}>
         {label}
@@ -306,12 +308,159 @@ function FieldName({
   );
 }
 
+/** A property's definition and examples in the schema graph, once its name is clicked. */
+function FieldNotes({ iri, definition, examples }: { iri: string; definition?: string; examples?: string[] }) {
+  if (!definition && !examples?.length) return null;
+  return (
+    <div className="graph-individual-field-definition" data-field-definition={iri}>
+      {definition ? <p>{definition}</p> : null}
+      {examples?.length ? (
+        <ul className="graph-individual-field-examples" data-field-examples={examples.length}>
+          {examples.map((example) => (
+            <li key={example}>
+              <span className="graph-individual-field-example-label">Example</span> {example}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 /** A field's property as namespace:id, after its name. */
 function FieldCurie({ iri }: { iri: string }) {
   return (
     <span className="ml-1 font-mono text-xs font-normal text-muted-foreground" data-field-curie>
       {curie(iri)}
     </span>
+  );
+}
+
+/**
+ * A relationship's property, as a data property's field: its name and namespace:id (its
+ * definition and examples on click), then the instances it links, each a link to its page.
+ */
+function RelationField({
+  group,
+  definition,
+  examples,
+  individualHref,
+  onOpenIndividual,
+}: {
+  group: RelationGroup;
+  definition?: string;
+  examples?: string[];
+  individualHref?: (uri: string) => string;
+  onOpenIndividual: (uri: string) => void;
+}) {
+  const [defined, setDefined] = useState(false);
+  const labelId = `relation-${group.uri}`;
+  return (
+    <div className="account-profile-field access-policy-description-field" data-relation-property={group.uri}>
+      <FieldName
+        id={labelId}
+        count={group.instances.length}
+        label={group.label}
+        iri={group.uri}
+        expandable={Boolean(definition || examples?.length)}
+        open={defined}
+        onToggle={() => setDefined((old) => !old)}
+      />
+      {defined ? <FieldNotes iri={group.uri} definition={definition} examples={examples} /> : null}
+      <ul className="graph-individual-values" aria-labelledby={labelId}>
+        {group.instances.map((item) => (
+          <li key={item.uri} className="graph-individual-value">
+            <a
+              className="graph-individual-value-text graph-individual-relation-link"
+              href={individualHref?.(item.uri) ?? '#'}
+              title={item.uri}
+              data-related-instance={item.uri}
+              onClick={(event) => {
+                // A plain click opens it here; with a modifier, the browser opens the link.
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                event.preventDefault();
+                onOpenIndividual(item.uri);
+              }}
+            >
+              {item.label}
+              <ArrowUpRight size={12} aria-hidden />
+            </a>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Outgoing or incoming relationships: its direction drawn (this instance → property → instance, or the reverse), then its properties. */
+function RelationDirection({
+  direction,
+  title,
+  groups,
+  definitions,
+  examples,
+  individualHref,
+  onOpenIndividual,
+}: {
+  direction: 'outgoing' | 'incoming';
+  title: string;
+  groups: RelationGroup[];
+  definitions: Record<string, string>;
+  examples: Record<string, string[]>;
+  individualHref?: (uri: string) => string;
+  onOpenIndividual: (uri: string) => void;
+}) {
+  const links = groups.reduce((sum, group) => sum + group.instances.length, 0);
+  const self = <strong className="graph-individual-relation-self" title={title}>{shortenInstanceTitle(title, 40)}</strong>;
+  const flow =
+    direction === 'outgoing' ? (
+      <>
+        {self}
+        <ArrowRight size={14} aria-hidden />
+        <span>property</span>
+        <ArrowRight size={14} aria-hidden />
+        <span>instance</span>
+      </>
+    ) : (
+      <>
+        <span>instance</span>
+        <ArrowRight size={14} aria-hidden />
+        <span>property</span>
+        <ArrowRight size={14} aria-hidden />
+        {self}
+      </>
+    );
+  return (
+    <section className="graph-individual-relations" data-relations={direction} aria-label={direction === 'outgoing' ? 'Outgoing relationships' : 'Incoming relationships'}>
+      <header className="graph-individual-relations-head">
+        <h3 className="graph-individual-relations-title">
+          {direction === 'outgoing' ? <ArrowUpRight size={16} aria-hidden /> : <ArrowDownLeft size={16} aria-hidden />}
+          {direction === 'outgoing' ? 'Outgoing' : 'Incoming'}
+          <span className="text-xs font-normal text-muted-foreground">
+            {' '}· {groups.length} {groups.length === 1 ? 'property' : 'properties'}, {links} {links === 1 ? 'link' : 'links'}
+          </span>
+        </h3>
+        <p className="graph-individual-relations-flow" data-relations-flow>
+          {flow}
+        </p>
+      </header>
+      {groups.length ? (
+        <div className="account-profile-form-grid graph-individual-fields">
+          {groups.map((group) => (
+            <RelationField
+              key={group.uri}
+              group={group}
+              definition={definitions[group.uri]}
+              examples={examples[group.uri]}
+              individualHref={individualHref}
+              onOpenIndividual={onOpenIndividual}
+            />
+          ))}
+        </div>
+      ) : (
+        <p className="access-policy-muted">{direction === 'outgoing' ? 'This instance links to no other instance.' : 'No other instance links to this one.'}</p>
+      )}
+    </section>
   );
 }
 
@@ -328,6 +477,7 @@ function PropertyField({
   workspaceId,
   holder,
   definition,
+  examples,
   onChange,
 }: {
   index: number;
@@ -340,14 +490,15 @@ function PropertyField({
   holder?: { graphUri: string; uri: string; revision?: number };
   /** Its definition in the schema graph: shown under its name once that is clicked. */
   definition?: string;
+  examples?: string[];
   onChange: (values: string[]) => void;
 }) {
   const [editing, setEditing] = useState<number | null>(null);
   const [defined, setDefined] = useState(false);
   const name = (labelId?: string, count?: number) => (
-    <FieldName id={labelId} htmlFor={labelId ? undefined : id} count={count} label={group.label} iri={group.uri} definition={definition} open={defined} onToggle={() => setDefined((old) => !old)} />
+    <FieldName id={labelId} htmlFor={labelId ? undefined : id} count={count} label={group.label} iri={group.uri} expandable={Boolean(definition || examples?.length)} open={defined} onToggle={() => setDefined((old) => !old)} />
   );
-  const definitionText = definition && defined ? <p className="graph-individual-field-definition" data-field-definition={group.uri}>{definition}</p> : null;
+  const definitionText = defined ? <FieldNotes iri={group.uri} definition={definition} examples={examples} /> : null;
   const id = `individual-property-${index}`;
   const thumb = (value: string) =>
     preview && value.trim() ? <LogoThumb key={holder?.revision ?? 0} workspaceId={workspaceId} source={{ kind: preview, value: value.trim() }} holder={holder} /> : null;
@@ -632,6 +783,7 @@ export function GraphIndividualPage({
   onBack,
   onClose,
   onOpenIndividual,
+  individualHref,
 }: {
   workspaceId: string;
   graphUri: string;
@@ -643,6 +795,8 @@ export function GraphIndividualPage({
   onBack: () => void;
   onClose: () => void;
   onOpenIndividual: (uri: string) => void;
+  /** The address of an instance's page: its relationships link there (a new tab on Ctrl/Cmd-click). */
+  individualHref?: (uri: string) => string;
 }) {
   const detail = useGraphRequest<InstanceDetail>('discovery/instance-detail', {
     workspace_id: workspaceId,
@@ -658,15 +812,21 @@ export function GraphIndividualPage({
   const classLabel = data?.class_label || (classUri ? localName(classUri) : '');
   const groups = useMemo(() => groupProperties(data?.data_properties ?? []), [data]);
   const fields = useMemo(() => orderFields(groups), [groups]);
-  // The schema graph's definitions of its properties, shown under a field's name on demand.
-  const definitionsRead = useGraphRequest<{ definitions: Record<string, string> }>(
+  const relations = useMemo(() => data?.relations ?? [], [data]);
+  const relationGroups = useMemo(() => groupRelations(relations), [relations]);
+  // The schema graph's definitions and examples of its properties (data and object), shown under a field's name on demand.
+  const termIris = useMemo(
+    () => [...new Set([...groups.map((group) => group.uri), ...relations.map((relation) => relation.predicate_uri).filter(Boolean)])].sort(),
+    [groups, relations],
+  );
+  const definitionsRead = useGraphRequest<{ definitions: Record<string, string>; examples?: Record<string, string[]> }>(
     'nodes/definitions',
-    { workspace_id: workspaceId, graph_uri: graphUri, iris: groups.map((group) => group.uri) },
-    groups.length > 0,
+    { workspace_id: workspaceId, graph_uri: graphUri, iris: termIris },
+    termIris.length > 0,
   );
   const definitions = definitionsRead.data?.definitions ?? {};
+  const examples = definitionsRead.data?.examples ?? {};
   const setField = (predicate: string) => (next: string[]) => setValues((old) => ({ ...old, [predicate]: next }));
-  const relations = data?.relations ?? [];
 
   const [values, setValues] = useState<ValuesDraft>({});
   const [type, setType] = useState('');
@@ -868,6 +1028,7 @@ export function GraphIndividualPage({
                     workspaceId={workspaceId}
                     holder={{ graphUri, uri, revision }}
                     definition={definitions[fields.label.uri]}
+                    examples={examples[fields.label.uri]}
                     onChange={setField(fields.label.uri)}
                   />
                 ) : null}
@@ -903,6 +1064,7 @@ export function GraphIndividualPage({
                     workspaceId={workspaceId}
                     holder={{ graphUri, uri, revision }}
                     definition={definitions[fields.altLabel.uri]}
+                    examples={examples[fields.altLabel.uri]}
                     onChange={setField(fields.altLabel.uri)}
                   />
                 ) : null}
@@ -924,6 +1086,7 @@ export function GraphIndividualPage({
                     workspaceId={workspaceId}
                     holder={{ graphUri, uri, revision }}
                     definition={definitions[group.uri]}
+                    examples={examples[group.uri]}
                     preview={isLogoUrlProperty(group.uri, group.label) ? 'url' : isLogoPathProperty(group.uri, group.label) ? 'path' : undefined}
                     onChange={setField(group.uri)}
                   />
@@ -933,41 +1096,32 @@ export function GraphIndividualPage({
                 <p className="access-policy-muted">No other data property recorded for this instance.</p>
               )}
             </Card>
-            <Card flush title="Relationships" description={`${relations.length} ${relations.length === 1 ? 'link' : 'links'} to other instances of this graph.`}>
+            <Card
+              title="Relationships"
+              description={relations.length ? 'Its links to other instances of this graph: the ones it points to, then the ones pointing to it.' : 'No relationships recorded for this instance.'}
+            >
               {relations.length ? (
-                <div className="overflow-x-auto">
-                  <table className="access-policy-table ontology-term-table">
-                    <thead>
-                      <tr>
-                        <th>Direction</th>
-                        <th>Property</th>
-                        <th>Instance</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {relations.map((relation, index) => (
-                        <tr key={`${relation.role}:${relation.predicate_uri}:${relation.other_uri}:${index}`}>
-                          <td className="text-xs text-muted-foreground">{relation.role === 'domain' ? 'Outgoing' : 'Incoming'}</td>
-                          <td title={relation.predicate_uri}>{relation.predicate_label || localName(relation.predicate_uri)}</td>
-                          <td>
-                            <button
-                              type="button"
-                              className="inline-flex items-center gap-1 text-workspace-accent hover:underline"
-                              title={relation.other_uri}
-                              onClick={() => onOpenIndividual(relation.other_uri)}
-                            >
-                              {relation.other_label || localName(relation.other_uri)}
-                              <ArrowUpRight size={12} aria-hidden />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="graph-individual-relations-groups" data-relationships>
+                  <RelationDirection
+                    direction="outgoing"
+                    title={title}
+                    groups={relationGroups.outgoing}
+                    definitions={definitions}
+                    examples={examples}
+                    individualHref={individualHref}
+                    onOpenIndividual={onOpenIndividual}
+                  />
+                  <RelationDirection
+                    direction="incoming"
+                    title={title}
+                    groups={relationGroups.incoming}
+                    definitions={definitions}
+                    examples={examples}
+                    individualHref={individualHref}
+                    onOpenIndividual={onOpenIndividual}
+                  />
                 </div>
-              ) : (
-                <p className="access-policy-muted p-4">No relationships recorded for this instance.</p>
-              )}
+              ) : null}
             </Card>
             <InstanceExplore
               workspaceId={workspaceId}

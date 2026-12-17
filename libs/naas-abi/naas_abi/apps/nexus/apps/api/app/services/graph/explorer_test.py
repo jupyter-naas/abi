@@ -18,6 +18,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
     overview,
     resolve_graphs,
     term_definitions,
+    term_examples,
     with_owners,
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
@@ -122,6 +123,23 @@ class ExplorerProjectionTest(unittest.TestCase):
         self.g1.add((PERSON, RDFS.comment, Literal("Not the schema's.")))
         found = term_definitions(self.store, [str(knows), str(age), str(PERSON)], SCHEMA)
         self.assertEqual(found, {str(knows): "Knows.", str(age): "Years lived."})
+
+    def test_term_examples_come_from_the_schema_sorted(self) -> None:
+        schema = self.store.graph(URIRef(SCHEMA))
+        knows = URIRef("urn:knows")
+        skos_example = URIRef("http://www.w3.org/2004/02/skos/core#example")
+        schema.add((knows, skos_example, Literal("Bob knows Alice.")))
+        schema.add(
+            (
+                knows,
+                URIRef("http://purl.obolibrary.org/obo/IAO_0000112"),
+                Literal("Alice knows Carol."),
+            )
+        )
+        schema.add((knows, skos_example, Literal("")))
+        self.g1.add((PERSON, skos_example, Literal("Not the schema's.")))
+        found = term_examples(self.store, [str(knows), str(PERSON)], SCHEMA)
+        self.assertEqual(found, {str(knows): ["Alice knows Carol.", "Bob knows Alice."]})
 
     def test_independent_counts_handle_multiple_types_labels_and_graphs(self) -> None:
         self.g1.add((ALICE, RDFS.label, Literal("Another label")))

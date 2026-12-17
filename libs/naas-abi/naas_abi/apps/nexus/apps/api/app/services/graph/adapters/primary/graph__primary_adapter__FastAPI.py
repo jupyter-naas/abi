@@ -1045,21 +1045,26 @@ async def term_definitions(
     payload: TermDefinitionsRequest,
     current_user: User = Depends(get_current_user_required),
     graph_service: GraphService = Depends(get_graph_service),
-) -> dict[str, dict[str, str]]:
-    """``{definitions: {IRI: definition}}``: the schema graph's definitions of the terms
-    an instance of ``graph_uri`` uses."""
+) -> dict[str, Any]:
+    """``{definitions: {IRI: definition}, examples: {IRI: [example]}}``: the schema
+    graph's definitions and examples of the terms an instance of ``graph_uri`` uses."""
     graph_service = await graph_section_service(
         graph_service, current_user.id, payload.workspace_id
     )
     try:
-        found = await graph_service.term_definitions(
-            workspace_id=payload.workspace_id, graph_uri=payload.graph_uri, iris=payload.iris
+        found, examples = await asyncio.gather(
+            graph_service.term_definitions(
+                workspace_id=payload.workspace_id, graph_uri=payload.graph_uri, iris=payload.iris
+            ),
+            graph_service.term_examples(
+                workspace_id=payload.workspace_id, graph_uri=payload.graph_uri, iris=payload.iris
+            ),
         )
     except GraphQuerySpecError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphAccessError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    return {"definitions": found}
+    return {"definitions": found, "examples": examples}
 
 
 @router.post("/nodes/save", dependencies=REPLACE)

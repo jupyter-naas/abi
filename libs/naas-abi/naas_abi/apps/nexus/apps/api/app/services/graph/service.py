@@ -3208,6 +3208,20 @@ class GraphService:
         return await asyncio.to_thread(term_definitions, store, list(iris), str(SCHEMA_GRAPH_URI))
 
     @workspace_graph_operation()
+    async def term_examples(
+        self, workspace_id: str, graph_uri: str, iris: list[str]
+    ) -> dict[str, list[str]]:
+        """The examples the schema graph gives the terms an instance of ``graph_uri``
+        uses: shown with their definition."""
+        from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import term_examples
+
+        _require_iri(graph_uri)
+        for iri in iris:
+            _require_iri(iri)
+        store = self._get_catalog_store()
+        return await asyncio.to_thread(term_examples, store, list(iris), str(SCHEMA_GRAPH_URI))
+
+    @workspace_graph_operation()
     async def individual_holds_path(
         self, workspace_id: str, graph_uri: str, individual_uri: str, path: str
     ) -> bool:
@@ -4186,6 +4200,19 @@ class GraphService:
         # Outgoing relations (instance is domain/subject)
         inspector_relations: list[DiscoveryInspectorRelation] = []
         seen_relations: set[tuple[str, str, str]] = set()
+        # A property's name is the schema graph's label, as a data property's is.
+        predicate_names: dict[str, str] = {}
+
+        def predicate_name(pred_uri: str, found: object) -> str:
+            if found is not None:
+                return str(found)
+            if pred_uri not in predicate_names:
+                try:
+                    predicate_names[pred_uri] = _get_ontology_label(store, pred_uri)
+                except Exception:
+                    predicate_names[pred_uri] = _uri_fragment(pred_uri)
+            return predicate_names[pred_uri]
+
         out_query = f"""
         PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
         PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
@@ -4220,9 +4247,7 @@ class GraphService:
                     DiscoveryInspectorRelation(
                         role="domain",
                         predicate_uri=pred_uri,
-                        predicate_label=str(p_label_val)
-                        if p_label_val is not None
-                        else _uri_fragment(pred_uri),
+                        predicate_label=predicate_name(pred_uri, p_label_val),
                         other_uri=other_uri,
                         other_label=str(o_label_val)
                         if o_label_val is not None
@@ -4267,9 +4292,7 @@ class GraphService:
                     DiscoveryInspectorRelation(
                         role="range",
                         predicate_uri=pred_uri,
-                        predicate_label=str(p_label_val)
-                        if p_label_val is not None
-                        else _uri_fragment(pred_uri),
+                        predicate_label=predicate_name(pred_uri, p_label_val),
                         other_uri=other_uri,
                         other_label=str(s_label_val)
                         if s_label_val is not None

@@ -677,6 +677,7 @@ export function KnowledgeGraphPage({
         onBack={() => go(back.query)}
         onClose={() => (single ? go(explorerQuery(back.query, { view: 'instances' })) : toList())}
         onOpenIndividual={(uri) => go(individualPageQuery(query, uri))}
+        individualHref={(uri) => `${basePath}?${individualPageQuery(query, uri)}`}
       />
     );
   }

@@ -144,6 +144,87 @@
   white-space: pre-wrap;
 }
 
+.graph-individual-field-definition > p {
+  margin: 0;
+}
+
+.graph-individual-field-examples {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: var(--space-1, 4px) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.graph-individual-field-definition > p + .graph-individual-field-examples {
+  margin-top: var(--space-2, 8px);
+}
+
+.graph-individual-field-example-label {
+  font-size: var(--font-size-xs, 12px);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: hsl(var(--primary));
+}
+
+/* An instance's relationships: outgoing, then incoming, each with its direction drawn. */
+.graph-individual-relations-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5, 20px);
+}
+
+.graph-individual-relations + .graph-individual-relations {
+  padding-top: var(--space-5, 20px);
+  border-top: 1px solid var(--border-hex);
+}
+
+.graph-individual-relations-head {
+  margin-bottom: var(--space-3, 12px);
+}
+
+.graph-individual-relations-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--font-size-sm, 14px);
+  font-weight: 600;
+}
+
+.graph-individual-relations-title > svg {
+  color: hsl(var(--primary));
+}
+
+.graph-individual-relations-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: var(--space-1, 4px) 0 0;
+  font-size: var(--font-size-xs, 12px);
+  color: var(--muted-foreground-hex);
+}
+
+.graph-individual-relation-self {
+  color: var(--foreground-hex, inherit);
+  font-weight: 600;
+}
+
+.graph-individual-relation-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: hsl(var(--primary));
+  text-decoration: none;
+}
+
+.graph-individual-relation-link:hover {
+  text-decoration: underline;
+}
+
 /* An instance's Type: a menu of its graph's classes, each with its description and IRI. */
 .graph-individual-type-trigger {
   display: flex;
