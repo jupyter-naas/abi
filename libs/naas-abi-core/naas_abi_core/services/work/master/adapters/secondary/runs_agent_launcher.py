@@ -155,14 +155,15 @@ class RunsAgentLauncher:
             instructions=instructions_text(project.instructions),
         )
 
-    async def close(self, session_id: str) -> None:
+    async def close(self, session_id: str) -> bool:
         if not isinstance(self._runs, SessionCloser):
             raise StartRefused("It couldn't be closed: its sessions don't close.")
         try:
-            await self._runs.close(session_id)
+            closed = await self._runs.close(session_id)
         except SessionFailed as failed:
             raise StartRefused(f"It couldn't be closed: {failed}") from None
         self._seen.pop(session_id, None)
+        return closed
 
     def _names(self, person: str, workspace_id: str | None) -> tuple[str, str]:
         """The person's name and how they name the workspace ("": the project's own), for the brief."""

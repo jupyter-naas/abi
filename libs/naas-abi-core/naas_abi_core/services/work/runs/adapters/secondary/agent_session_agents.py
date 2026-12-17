@@ -24,6 +24,7 @@ from typing import Any
 
 from naas_abi_core.engine.call_context import as_service_account, inside
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    FINAL_STATES,
     Answer,
     EventKind,
     SessionNotFoundError,
@@ -189,24 +190,31 @@ class AgentSessionAgents(AgentSessionRuns):
             return
         await self.cancel(session_id)
 
-    async def close(self, session_id: str) -> None:
-        """Its agent stops, its waits close and its sandbox is removed (`AgentSessions.close`): it never resumes. One
-        closed already, or gone, is nothing to close."""
-        state = await self.state(session_id)
-        if state is None or state is SessionState.CLOSED:
-            return
+    async def close(self, session_id: str) -> bool:
+        """Its agent stops, its waits close and its sandbox is removed (`AgentSessions.close`): it never resumes.
+        Whether it closed one still open. Read as the service reads it, not as `state` does: one it stopped when idle
+        (`stopped`, which `state` reads `CLOSED`) keeps its sandbox for a resume, so it closes too. One closed already,
+        failed, or gone, is nothing to close."""
+        session = await self._session(session_id)
+        if session is None or session.state in FINAL_STATES:
+            return False
         await _as_caller(lambda: self._sessions.close(session_id))
+        return True
 
-    async def state(self, session_id: str) -> SessionState | None:
+    async def _session(self, session_id: str) -> Any:
+        """The session, read as the caller; None when the service doesn't know it."""
         try:
-            session = await _as_caller(lambda: self._sessions.get(session_id))
+            return await _as_caller(lambda: self._sessions.get(session_id))
         except SessionUnavailable:
             raise
         except SessionFailed as failed:
             if isinstance(failed.__cause__, SessionNotFoundError):
                 return None
             raise SessionUnavailable(str(failed)) from failed.__cause__
-        return run_state(session.state)
+
+    async def state(self, session_id: str) -> SessionState | None:
+        session = await self._session(session_id)
+        return None if session is None else run_state(session.state)
 
     async def failure(self, session_id: str) -> SessionFailure | None:
         """Why the session failed: the message and the code of its last `error` event (a start refused for want of a

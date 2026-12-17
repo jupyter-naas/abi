@@ -30,8 +30,9 @@ class RefusingRuns:
     async def stop(self, session_id: str) -> None:
         """A session this adapter never started is not running: nothing to stop."""
 
-    async def close(self, session_id: str) -> None:
+    async def close(self, session_id: str) -> bool:
         """A session this adapter never started is not running: nothing to close."""
+        return False
 
     async def state(self, session_id: str) -> SessionState | None:
         return None

@@ -11,6 +11,7 @@ call of Mia's, a module's delegation for her or a work agent's own account gets 
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import pytest
@@ -433,6 +434,41 @@ def test_a_master_stopped_before_its_person_left_has_its_open_session_closed(wor
     world.on_loop(check)
     with as_service_account("engine"):
         assert world.agent.get(session_id).state.value == "closed"
+
+
+def test_a_master_the_service_stopped_when_idle_is_closed_once_its_person_left(world):
+    """The agent session service stops an idle agent (`stopped`): the work service reads that as ended, but the session
+    keeps its sandbox for a resume. Once its person has no role left, it closes too, so that its sandbox goes."""
+    mia = world.people["mia"].id
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("home"))
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def start() -> Any:
+        await org.master_agent.configure(MasterSettings(project.id))
+        return await org.master_agent.start(Actor(mia, "Mia"))
+
+    async def check() -> None:
+        await org.check_rights()
+
+    def agent_state() -> str:
+        with as_service_account("engine"):
+            return world.agent.get(session_id).state.value
+
+    world.on_loop(start, "mia")
+    wait_for(
+        lambda: world.on_loop(lambda: org.master_agent.state(mia)).live,
+        what="Mia's Master",
+    )
+    session_id = world.on_loop(lambda: org.master_agent.state(mia)).session_id
+    wait_for(lambda: agent_state() == "idle", what="Mia's Master idle")
+    runner = world.agent.runner
+    runner.settings = dataclasses.replace(runner.settings, idle_stop_seconds=0)
+    runner._call(runner._stop_idle())
+    wait_for(lambda: agent_state() == "stopped", what="the idle stop")
+    world.h.grant(mia, statement("Deny", ["work:ListProjects"], ["*"]))
+    world.on_loop(check)
+    assert agent_state() == "closed"
 
 
 def _live_master(world: World, start: Any, read: Any) -> tuple[Any, Any, Any]:

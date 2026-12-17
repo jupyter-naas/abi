@@ -501,6 +501,12 @@ when the owner lost the right (no sandbox, a `start_failed` error).
   it stays. The template is not checked: a sandbox made before a change of
   it goes too. A session that cannot be read keeps its sandbox. A refused
   list is a warning: the next lease tries again.
+- **A sandbox whose owner left still goes** (`_delete_ended`): the close and
+  the sweep delete a session's sandbox for its owner first. One its owner may
+  no longer delete (a person with no role left: their sandbox is not found to
+  them) goes as the engine's own, as the service made it for a session that
+  has ended. Its grants go with it. Without this, a person who left would
+  keep a running sandbox.
 
 **The agent process** (`AgentTransportOpenShellAdapter`):
 `coding_environment.open_process` with argv `[command, *args]`, the launch

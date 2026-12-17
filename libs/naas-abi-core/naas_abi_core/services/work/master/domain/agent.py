@@ -30,7 +30,6 @@ from naas_abi_core.services.work.master.domain.models import (
     IDLE_STOP_MINUTES,
     MAX_OUTCOME,
     MAX_REASON,
-    AgentState,
     CoordinatorMasterState,
     InvalidRequest,
     MasterEnd,
@@ -309,7 +308,8 @@ class MasterAgent:
     async def end(self, key: MasterKey) -> bool:
         """Ends a Master that is no longer its person's to run (they left): as a stop, and its agent session closes too,
         so that its agent and its sandbox stop and it never resumes. A Master stopped before whose session is still
-        open (it waits idle for a resume) is closed too. Whether it closed a session. Raises StartRefused while it
+        open (it waits idle for a resume, or the service stopped it when idle and keeps its sandbox) is closed too.
+        Whether it closed a session. Raises StartRefused while it
         starts, or when the service doesn't answer or refuses: asked again at the next check."""
         runtime = self._runtime(key)
         async with runtime.lock:
@@ -325,11 +325,8 @@ class MasterAgent:
                 return bool(current.session_id)
             if not current.session_id:
                 return False
-            seen = await self._launcher.seen(current.session_id)
-            if seen is None or seen.state is AgentState.CLOSED:
-                return False
-            await self._launcher.close(current.session_id)
-            return True
+            # Not by `seen`: a session the service stopped when idle is reported CLOSED, and keeps its sandbox.
+            return await self._launcher.close(current.session_id)
 
     def saved(self) -> list[MasterSession]:
         """Every Master ever started, live or not, as last saved: those of a person who left are ended (`end`)."""

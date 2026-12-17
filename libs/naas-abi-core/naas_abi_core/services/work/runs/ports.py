@@ -106,9 +106,11 @@ class SessionCloser(Protocol):
     """The work agents' sessions (`AgentSessionAgents`) close too: a Master no longer its person's to run (they left)
     has its agent and its sandbox stopped for good."""
 
-    async def close(self, session_id: str) -> None:
-        """Closes the session: its agent stops, its waits close and its sandbox is removed; it never resumes. One
-        closed already, or gone, is nothing to close. Raises SessionFailed."""
+    async def close(self, session_id: str) -> bool:
+        """Closes the session: its agent stops, its waits close and its sandbox is removed; it never resumes. Whether
+        it closed one still open, as the agent session service reads it: one it stopped when idle (`state` reads it
+        `CLOSED`) is still open, its sandbox kept for a resume. One closed already, or gone, is nothing to close
+        (False). Raises SessionFailed."""
         ...
 
 

@@ -116,10 +116,11 @@ class AgentLauncher(Protocol):
         """Its state as last reported; None for a session the service doesn't know."""
         ...
 
-    async def close(self, session_id: str) -> None:
+    async def close(self, session_id: str) -> bool:
         """Ends its agent session for good, for a Master no longer its person's to run (they left): its agent and its
-        sandbox stop, and it never resumes. Ended or gone already is fine. Raises StartRefused when the service doesn't
-        answer or refuses."""
+        sandbox stop, and it never resumes. Whether it closed one still open: a session the agent session service
+        stopped when idle is still open (its sandbox stays for a resume), though `seen` reports it ended. Closed or gone
+        already is fine (False). Raises StartRefused when the service doesn't answer or refuses."""
         ...
 
 

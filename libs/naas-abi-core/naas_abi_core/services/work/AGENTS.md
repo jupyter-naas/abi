@@ -566,7 +566,10 @@ composed (the host tests that need none).
   `ROLE_UNREAD_CHECKS` checks in a row (a principal deleted), and a coordinator's Master whose coordinator is halted.
   A Master of a person with no role left ends (`MasterAgent.end`): its agent session closes, not only its turn, so its
   agent and its sandbox stop and it never resumes; a Master its person stopped before, whose session still waits idle
-  for a resume, is closed too. The close is the Master's account's, else the work service's own (`CloseSession` for
+  for a resume, is closed too, and so is one whose session the agent session service stopped when idle (`stopped`:
+  the work service reads it as ended, but its sandbox stays for a resume). So the close is asked of the agent session
+  service, which reads the session's own state, not of `seen` (`AgentLauncher.close`, `SessionCloser.close` say
+  whether they closed one still open). The close is the Master's account's, else the work service's own (`CloseSession` for
   the owner, on a work project's sessions only): the account of a person who left may no longer act. One that does not
   close is asked again at the next check. The log says why.
 

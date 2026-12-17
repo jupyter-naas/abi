@@ -36,6 +36,8 @@ class InMemoryRuns:
         self.cancelled: list[str] = []
         self.stopped: list[str] = []
         self.closed: list[str] = []
+        # Stopped (read CLOSED) and still open, as the service's stop and idle stop leave a session: a close ends them.
+        self.still_open: set[str] = set()
         # What the next calls do instead: an error raised, by operation ("start", "resume", "prompt", "stop",
         # "cancel"), once each. A start or resume that stops at a request first (`waiting`).
         self.failures: dict[str, SessionFailed] = {}
@@ -154,15 +156,19 @@ class InMemoryRuns:
         self._raise("stop")
         if not session.state.ended:
             session.state = SessionState.CLOSED
+            self.still_open.add(session_id)
             self.stopped.append(session_id)
 
-    async def close(self, session_id: str) -> None:
-        """Its agent and its sandbox stop, for good: it never resumes."""
+    async def close(self, session_id: str) -> bool:
+        """Its agent and its sandbox stop, for good: it never resumes. Whether it closed one still open."""
         session = self._session(session_id)
         self._raise("close")
-        if session.state is not SessionState.CLOSED:
-            session.state = SessionState.CLOSED
-            self.closed.append(session_id)
+        if session.state is SessionState.CLOSED and session_id not in self.still_open:
+            return False
+        session.state = SessionState.CLOSED
+        self.still_open.discard(session_id)
+        self.closed.append(session_id)
+        return True
 
     async def state(self, session_id: str) -> SessionState | None:
         session = self.sessions.get(session_id)
