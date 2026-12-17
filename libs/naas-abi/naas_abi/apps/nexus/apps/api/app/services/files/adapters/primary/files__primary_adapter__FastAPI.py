@@ -75,13 +75,14 @@ from naas_abi.apps.nexus.apps.api.app.services.files.placement import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
+from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import TYPE_OF
 from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import (
     OFF,
     ORG_FILES,
     PLATFORM_FILES,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
-from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_of
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import nexus_resource, org_of
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
     record_activity,
@@ -638,6 +639,67 @@ async def list_file_views(
     return FileViewsResponse(views=[view for view in found if view is not None])
 
 
+async def _list_workspace_files_recursive(
+    current_user: User,
+    files_service: FilesService,
+    *,
+    path: str,
+    workspace_id: str | None,
+    limit: int | None,
+    offset: int,
+    search: str | None,
+    sort_by: str,
+    sort_dir: str,
+    include_hidden: bool,
+) -> FileListResponse:
+    """Every file beneath ``path`` in a workspace's Workspace Files (the sidebar's
+    Recents: ``sort_by=modified``). Listing ``path`` is checked as a folder
+    listing is; then each file is kept only when the caller may list the folder
+    it is in (``ListFiles`` there, one IAM filter over the folders), so a folder
+    a policy closes stays closed at any depth. The storage is read once, at most
+    ``FilesService.RECURSIVE_MAX_OBJECTS`` objects."""
+    scoped_path = await _authorize_path(
+        current_user, path, workspace_id, SCOPE_WORKSPACE, "list", files_service=files_service
+    )
+    workspace, _ = _resolve_workspace_scoped_path(path, workspace_id)
+    files, _truncated = await run_in_threadpool(
+        files_service.list_files_recursive, scoped_path, search, include_hidden
+    )
+    container = await authz.AUTHZ.where(workspace=workspace)
+    if container is None:
+        files = []
+    elif files:
+        root = workspace_drive_root(workspace)
+        action = _ACTIONS["list"][SCOPE_WORKSPACE]
+        type_name = TYPE_OF[action]
+        folders = sorted({_parent_folder(info.path) for info in files})
+        open_folders = set(
+            await authz.AUTHZ.filter(
+                action,
+                folders,
+                user=current_user,
+                resource_of=lambda folder: nexus_resource(
+                    type_name, container=container, id=("workspace", *_below(folder, root))
+                ),
+            )
+        )
+        files = [info for info in files if _parent_folder(info.path) in open_folders]
+    return _to_file_list_response_schema(
+        files_service.page_files(
+            files,
+            path=scoped_path,
+            limit=limit,
+            offset=offset,
+            sort_by=sort_by,
+            sort_dir=sort_dir,
+        )
+    )
+
+
+def _parent_folder(path: str) -> str:
+    return path.rsplit("/", 1)[0] if "/" in path else ""
+
+
 @_user_router.get("/", response_model=FileListResponse, dependencies=_declares("list"))
 async def list_files(
     path: str = Query("", description="Directory path to list"),
@@ -669,9 +731,34 @@ async def list_files(
         default=True,
         description='List system entries (names starting with ".")',
     ),
+    recursive: bool = Query(
+        default=False,
+        description=(
+            "Workspace Files only: every file beneath path, at any depth (no folders), "
+            "in the folders the caller may list; search, sort and paging apply to them"
+        ),
+    ),
     current_user: User = Depends(get_current_user_required),
     files_service: FilesService = Depends(get_files_service),
 ):
+    if recursive:
+        if scope != SCOPE_WORKSPACE:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A recursive listing is for Workspace Files only",
+            )
+        return await _list_workspace_files_recursive(
+            current_user,
+            files_service,
+            path=path,
+            workspace_id=workspace_id,
+            limit=limit,
+            offset=offset,
+            search=search,
+            sort_by=sort_by,
+            sort_dir=sort_dir,
+            include_hidden=include_hidden,
+        )
     if viewing() and scope in (SCOPE_MY_DRIVE, SCOPE_SYSTEM_DRIVE):
         # The person's My Files is private to them, and System Files holds it: an empty
         # listing, the page still opens.

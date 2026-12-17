@@ -1,0 +1,147 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { ChevronRight, Clock, File } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { authFetch } from '@/stores/auth';
+import { getApiUrl } from '@/lib/config';
+import type { FileInfo } from '@/stores/files';
+import { shellTokens } from '../tokens';
+import {
+  RECENTS_FIRST,
+  matchesExplorerQuery,
+  nextRecentsCount,
+  recentFilesQuery,
+} from './files-explorer';
+
+/**
+ * Recents, under Starred: the workspace's most recently changed files (Workspace
+ * Files, any folder), three first, five more per "See more". Hidden when the caller
+ * may not list Workspace Files. `refreshKey` changes reload it (File → Refresh).
+ */
+export function FilesRecents({
+  workspaceId,
+  query,
+  refreshKey,
+  rowClassName,
+  iconSize,
+  onOpen,
+}: {
+  workspaceId: string | null;
+  query: string;
+  refreshKey: number;
+  rowClassName: string;
+  iconSize: number;
+  onOpen: (file: FileInfo) => void;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const [shown, setShown] = useState(RECENTS_FIRST);
+  const [files, setFiles] = useState<FileInfo[]>([]);
+  const [total, setTotal] = useState(0);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'closed'>('loading');
+
+  // Another workspace starts again at three.
+  useEffect(() => {
+    setShown(RECENTS_FIRST);
+  }, [workspaceId]);
+
+  useEffect(() => {
+    if (!workspaceId) {
+      setStatus('closed');
+      return;
+    }
+    let cancelled = false;
+    setStatus((previous) => (previous === 'ready' ? previous : 'loading'));
+    (async () => {
+      try {
+        const response = await authFetch(
+          `${getApiUrl()}/api/files/?${recentFilesQuery(workspaceId, shown)}`,
+        );
+        if (cancelled) return;
+        if (!response.ok) {
+          setStatus('closed');
+          return;
+        }
+        const data = (await response.json()) as { files?: FileInfo[]; total?: number };
+        if (cancelled) return;
+        const listed = Array.isArray(data.files) ? data.files : [];
+        setFiles(listed.filter((file) => file.type === 'file'));
+        setTotal(typeof data.total === 'number' ? data.total : listed.length);
+        setStatus('ready');
+      } catch {
+        if (!cancelled) setStatus('closed');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceId, shown, refreshKey]);
+
+  if (status === 'closed') return null;
+
+  const filtering = query.trim().length > 0;
+  const visible = filtering ? files.filter((file) => matchesExplorerQuery(file.name, query)) : files;
+  const more = !filtering && status === 'ready' && files.length < total;
+
+  return (
+    <div className="mb-2 space-y-0.5 border-b border-border/50 pb-2" data-testid="files-explorer-recents">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((value) => !value)}
+        className={cn(
+          'flex w-full items-center gap-1 rounded-md px-1 py-1 hover:text-foreground',
+          shellTokens.sidebar.sectionLabel,
+        )}
+      >
+        <ChevronRight size={12} className={cn('transition-transform', expanded && 'rotate-90')} />
+        <Clock size={11} className="text-muted-foreground" />
+        <span className="flex-1 truncate text-left">Recents</span>
+      </button>
+      {expanded && (
+        <div className="ml-3 space-y-0.5">
+          {status === 'loading' && files.length === 0 ? (
+            <p className="px-2 py-1 text-[11px] text-muted-foreground" role="status">
+              Loading…
+            </p>
+          ) : files.length === 0 ? (
+            <p className="px-2 py-1 text-[11px] text-muted-foreground">No recent files</p>
+          ) : visible.length === 0 ? (
+            <p className="px-2 py-1 text-[11px] text-muted-foreground">No matching recent files</p>
+          ) : (
+            visible.map((file) => (
+              <div key={file.path} data-ontology-tree-row className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  data-ontology-tree-item={`recent:${file.path}`}
+                  data-ontology-tree-select
+                  data-testid="files-explorer-recent"
+                  onClick={() => onOpen(file)}
+                  className={cn(
+                    'flex flex-1 items-center gap-1 rounded-md transition-colors',
+                    rowClassName,
+                    'hover:bg-workspace-accent-10',
+                  )}
+                  title={file.path.split('/').slice(3).join('/') || file.name}
+                >
+                  <File size={iconSize} className="flex-shrink-0 text-muted-foreground" />
+                  <span className="flex-1 truncate text-left">{file.name}</span>
+                </button>
+              </div>
+            ))
+          )}
+          {more && (
+            <button
+              type="button"
+              data-testid="files-explorer-recents-more"
+              onClick={() => setShown((value) => nextRecentsCount(value, total))}
+              className="w-full rounded-md px-2 py-1 text-left text-[11px] text-muted-foreground hover:bg-workspace-accent-10 hover:text-foreground"
+            >
+              See more
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

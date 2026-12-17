@@ -319,3 +319,30 @@ export function placeExplorerMenu(
 
   return { top, left, placement };
 }
+
+/** Recents: the files shown first, and how many more each "See more" adds. */
+export const RECENTS_FIRST = 3;
+export const RECENTS_STEP = 5;
+
+/**
+ * The query of the sidebar's Recents: every file of the workspace's Workspace Files,
+ * at any depth, newest first (`GET /api/files/?recursive=true`), system files left out.
+ */
+export function recentFilesQuery(workspaceId: string, limit: number): string {
+  const params = new URLSearchParams({
+    path: '',
+    scope: 'workspace',
+    workspace_id: workspaceId,
+    recursive: 'true',
+    include_hidden: 'false',
+    sort_by: 'modified',
+    sort_dir: 'desc',
+    limit: String(limit),
+  });
+  return params.toString();
+}
+
+/** How many Recents a "See more" shows: five more, never past what there is. */
+export function nextRecentsCount(shown: number, total: number): number {
+  return Math.min(shown + RECENTS_STEP, Math.max(total, shown));
+}

@@ -23,6 +23,10 @@ import {
   EXPLORER_MENU_FOOTER_PX,
   EXPLORER_MENU_SIZE,
   placeExplorerMenu,
+  RECENTS_FIRST,
+  RECENTS_STEP,
+  nextRecentsCount,
+  recentFilesQuery,
 } from './files-explorer';
 
 describe('normalizeExplorerPath', () => {
@@ -291,5 +295,30 @@ describe('placeExplorerMenu', () => {
     expect(placed.placement).toBe('above');
     expect(placed.top + EXPLORER_MENU_SIZE.height).toBeLessThanOrEqual(viewport.height - EXPLORER_MENU_FOOTER_PX);
     expect(placed.top).toBeLessThan(bottom);
+  });
+});
+
+describe('Recents', () => {
+  it('asks for every Workspace File, newest first, system files out', () => {
+    const params = new URLSearchParams(recentFilesQuery('ws-1', RECENTS_FIRST));
+    expect(Object.fromEntries(params)).toEqual({
+      path: '',
+      scope: 'workspace',
+      workspace_id: 'ws-1',
+      recursive: 'true',
+      include_hidden: 'false',
+      sort_by: 'modified',
+      sort_dir: 'desc',
+      limit: '3',
+    });
+  });
+
+  it('shows three, then five more per "See more", never past the total', () => {
+    expect(RECENTS_FIRST).toBe(3);
+    expect(RECENTS_STEP).toBe(5);
+    expect(nextRecentsCount(3, 20)).toBe(8);
+    expect(nextRecentsCount(8, 20)).toBe(13);
+    expect(nextRecentsCount(13, 15)).toBe(15);
+    expect(nextRecentsCount(3, 2)).toBe(3);
   });
 });

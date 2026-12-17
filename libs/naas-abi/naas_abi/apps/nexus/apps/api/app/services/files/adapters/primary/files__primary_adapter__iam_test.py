@@ -452,3 +452,57 @@ async def test_a_deny_at_the_organization_hides_a_folder(client, team, org_stora
 async def test_the_organization_drive_keeps_its_system_files_read_only(client, org_storage) -> None:
     async with client("owner") as http:
         assert (await http.post("/api/files/", json=org_body(".manifest.json"))).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_recursive_listing_gives_every_file_of_the_workspace_drive(client, storage) -> None:
+    storage.put_object(f"{WS1}/docs/.hidden", "x.txt", b"x")
+    async with client("viewer") as http:
+        response = await http.get(
+            "/api/files/",
+            params=ws(
+                recursive="true", include_hidden="false", sort_by="modified", sort_dir="desc"
+            ),
+        )
+    assert response.status_code == 200
+    body = response.json()
+    assert sorted(f["path"] for f in body["files"]) == [f"{WS1}/docs/a.txt", f"{WS1}/readme.md"]
+    assert body["total"] == 2
+    assert {f["type"] for f in body["files"]} == {"file"}
+
+
+@pytest.mark.asyncio
+async def test_a_recursive_listing_is_for_workspace_files_only(client) -> None:
+    async with client("member") as http:
+        response = await http.get("/api/files/", params=ws(recursive="true", scope="my_drive"))
+    assert response.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_a_stranger_lists_nothing_recursively(client) -> None:
+    async with client("stranger") as http:
+        response = await http.get("/api/files/", params=ws(recursive="true"))
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_recursive_listing_keeps_out_the_folders_the_caller_may_not_list(
+    client, monkeypatch
+) -> None:
+    """Each file is kept only when its folder may be listed: a policy that closes
+    ``docs`` keeps ``docs/a.txt`` out of a listing of the drive's root."""
+    real_filter = files_api.authz.AUTHZ.filter
+    asked: list[str] = []
+
+    async def closed_docs(action, items, *, user=None, resource_of):
+        folders = list(items)
+        asked.extend(folders)
+        allowed = await real_filter(action, folders, user=user, resource_of=resource_of)
+        return [folder for folder in allowed if not folder.endswith("/docs")]
+
+    monkeypatch.setattr(files_api.authz.AUTHZ, "filter", closed_docs)
+    async with client("member") as http:
+        response = await http.get("/api/files/", params=ws(recursive="true"))
+    assert response.status_code == 200
+    assert [f["path"] for f in response.json()["files"]] == [f"{WS1}/readme.md"]
+    assert sorted(asked) == [WS1, f"{WS1}/docs"]
