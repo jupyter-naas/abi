@@ -7,7 +7,12 @@ services:
     sweep_seconds: 300    # how often the holder runs the sweep rules
     profiles:             # the agent_session profile of each agent provider (default: the provider's id)
       claude: claude-code # given when not set: Standard's agents start the built-in profile `claude-code`
+    coordinator_profile: coordinator  # the profile of every coordinator's session (default: its provider's)
+    master_profile: master            # the profile of every Master's session (default: its provider's)
 ```
+
+A coordinator's or a Master's profile names the tool group `coordinator` or `master` (``agent_session`` profiles'
+``tools``): its agent then calls the coordinator's or the Master's operations as MCP tools.
 
 Its documents are in the engine's document service (namespace ``naas_abi_core.services.work``), its file bytes in
 the engine's object storage, and who did what in the activity log. A run starts an agent session of
@@ -35,6 +40,8 @@ class WorkServiceConfiguration(BaseModel):
     profiles: dict[str, str] = Field(
         default_factory=lambda: dict(DEFAULT_PROFILES), validate_default=True
     )
+    coordinator_profile: str | None = Field(default=None, min_length=1)
+    master_profile: str | None = Field(default=None, min_length=1)
 
     @field_validator("profiles", mode="after")
     @classmethod
@@ -58,6 +65,8 @@ class WorkServiceConfiguration(BaseModel):
             lease_seconds=self.lease_seconds,
             sweep_seconds=self.sweep_seconds,
             profiles=self.profiles,
+            coordinator_profile=self.coordinator_profile,
+            master_profile=self.master_profile,
         )
 
     def local_storage(self, *, document: str | None = None) -> str | None:

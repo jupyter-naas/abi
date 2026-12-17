@@ -179,3 +179,60 @@ async def test_the_runtime_resolves_a_secret_without_a_user(world) -> None:
     service = SecretsService(adapter=world.store)
     assert await service.resolve_runtime_secret("ws-1", "OPENAI_API_KEY") == "sk-123456789"
     assert await service.resolve_runtime_secret("ws-2", "OPENAI_API_KEY") is None
+
+
+# -- each change is a configuration change of the settings (#1868) -------------------
+
+
+@pytest.mark.asyncio
+async def test_each_change_is_recorded_as_a_configuration_change_never_its_value(
+    world, admin_changes
+) -> None:
+    async with world.as_("admin") as http:
+        assert (await http.post("/api/secrets", json=NEW)).status_code == 200
+        assert (
+            await http.put("/api/secrets/s1", json={"value": "rotated-value"})
+        ).status_code == 200
+        assert (await http.post("/api/secrets/import", json=IMPORT)).status_code == 200
+        assert (await http.delete("/api/secrets/s1")).status_code == 200
+    records = [
+        (r.action.operation, r.action.resource_id, r.phase, r.action.actor_id)
+        for r in admin_changes.records
+    ]
+    assert records == [
+        ("create_secret", "NEW_KEY", "requested", "admin"),
+        ("create_secret", "NEW_KEY", "succeeded", "admin"),
+        ("update_secret", "s1", "requested", "admin"),
+        ("update_secret", "s1", "succeeded", "admin"),
+        ("import_secrets", "ws-1", "requested", "admin"),
+        ("import_secrets", "ws-1", "succeeded", "admin"),
+        ("delete_secret", "s1", "requested", "admin"),
+        ("delete_secret", "s1", "succeeded", "admin"),
+    ]
+    assert {r.action.service for r in admin_changes.records} == {"secrets"}
+    update = admin_changes.records[2].action
+    assert update.detail == "OPENAI_API_KEY in ws-1: value"
+    written = " ".join(f"{r.action.resource_id} {r.action.detail}" for r in admin_changes.records)
+    assert "a-long-secret-value" not in written and "rotated-value" not in written
+
+
+@pytest.mark.asyncio
+async def test_no_record_no_change(world, admin_changes) -> None:
+    admin_changes.fail = "no event log"
+    async with world.as_("admin") as http:
+        refused = await http.post("/api/secrets", json=NEW)
+        assert refused.status_code == 503
+        assert refused.json()["detail"] == "The audit log is unavailable: nothing was changed"
+        assert (await http.delete("/api/secrets/s1")).status_code == 503
+    assert set(world.store.rows) == {"s1", "s2"}
+
+
+@pytest.mark.asyncio
+async def test_a_refused_change_is_recorded_failed(world, admin_changes) -> None:
+    async with world.as_("admin") as http:
+        taken = {**NEW, "key": "OPENAI_API_KEY"}
+        assert (await http.post("/api/secrets", json=taken)).status_code == 409
+    assert [(r.phase, r.error) for r in admin_changes.records] == [
+        ("requested", ""),
+        ("failed", "SecretAlreadyExistsError"),
+    ]

@@ -8,7 +8,7 @@ which nothing binds: landing is forge only."""
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from contextlib import AbstractContextManager
 from datetime import datetime
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.runs.domain.models import (
@@ -39,6 +39,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     RetargetSpec,
     Run,
     SecretInfo,
+    SessionFailure,
     SessionStart,
     SessionStarted,
     SessionState,
@@ -91,6 +92,36 @@ class Runs(Protocol):
     async def state(self, session_id: str) -> SessionState | None:
         """The session's state as last reported; None for a session it doesn't know. Raises SessionUnavailable when it
         cannot tell (the service does not answer, or refuses the read)."""
+        ...
+
+    async def taken(self, session_id: str) -> bool:
+        """Whether the work service took the wait of every open request of the session as it opened: the agent session
+        service recorded it with each request, and opened no "Needs you" item for any (`Session.taken_requests`).
+        False with no open request, or for a session it doesn't know. Raises SessionUnavailable as `state` does."""
+        ...
+
+
+@runtime_checkable
+class SessionCloser(Protocol):
+    """The work agents' sessions (`AgentSessionAgents`) close too: a Master no longer its person's to run (they left)
+    has its agent and its sandbox stopped for good."""
+
+    async def close(self, session_id: str) -> bool:
+        """Closes the session: its agent stops, its waits close and its sandbox is removed; it never resumes. Whether
+        it closed one still open, as the agent session service reads it: one it stopped when idle (`state` reads it
+        `CLOSED`) is still open, its sandbox kept for a resume. One closed already, or gone, is nothing to close
+        (False). Raises SessionFailed."""
+        ...
+
+
+@runtime_checkable
+class SessionFailures(Protocol):
+    """Why an agent session failed (`SessionState.FAILED`: its agent never started, for example no login of its person
+    can run it), as the agent session service said it. The work agents' launchers read it, so a coordinator or a Master
+    that cannot start shows why."""
+
+    async def failure(self, session_id: str) -> SessionFailure | None:
+        """Its last error, with its code; None when it gave none, or when it can't be read."""
         ...
 
 

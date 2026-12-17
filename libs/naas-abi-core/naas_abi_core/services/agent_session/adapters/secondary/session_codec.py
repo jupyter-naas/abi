@@ -58,7 +58,11 @@ def session_to_data(session: Session) -> dict[str, Any]:
         "mode": session.mode,
         "current_turn_id": session.current_turn_id,
         "open_requests": [
-            {"id": request_id, "kind": kind}
+            {
+                "id": request_id,
+                "kind": kind,
+                "taken": request_id in session.taken_requests,
+            }
             for request_id, kind in session.open_requests
         ],
         "last_seq": session.last_seq,
@@ -68,6 +72,11 @@ def session_to_data(session: Session) -> dict[str, Any]:
         "last_activity_at": _utc(session.last_activity_at),
         "machine_id": session.machine_id,
         "direct": session.direct,
+        # The account that started it for its owner (a work agent's), by id.
+        "started_by": session.started_by,
+        "started_by_name": session.started_by_name,
+        # The key names its launches got (names, never a value); None: not recorded.
+        "keys_given": None if session.keys_given is None else list(session.keys_given),
         "environment_id": session.environment_id,
         "repository": session.repository,
         "branch": session.branch,
@@ -186,6 +195,9 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         open_requests=tuple(
             (str(r["id"]), str(r["kind"])) for r in data.get("open_requests") or ()
         ),
+        taken_requests=tuple(
+            str(r["id"]) for r in data.get("open_requests") or () if r.get("taken")
+        ),
         last_seq=int(data.get("last_seq") or 0),
         runner=data.get("runner"),
         created_at=_utc(data["created_at"]),
@@ -194,6 +206,13 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         # Absent in a session stored before machines: ABI (hosted).
         machine_id=data.get("machine_id"),
         direct=bool(data.get("direct")),
+        # Absent in a session stored before it was recorded: its owner's.
+        started_by=data.get("started_by"),
+        started_by_name=data.get("started_by_name"),
+        # Absent in a session stored before it was recorded: not known.
+        keys_given=None
+        if data.get("keys_given") is None
+        else tuple(str(k) for k in data["keys_given"]),
         # Absent in a session stored before sandboxes: none.
         environment_id=data.get("environment_id"),
         repository=data.get("repository"),

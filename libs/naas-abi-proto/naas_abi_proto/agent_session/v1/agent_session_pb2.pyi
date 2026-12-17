@@ -23,12 +23,14 @@ class AgentInfo(_message.Message):
     def __init__(self, name: _Optional[str] = ..., version: _Optional[str] = ..., protocol_version: _Optional[int] = ..., load_session: bool = ...) -> None: ...
 
 class RequestRef(_message.Message):
-    __slots__ = ("request_id", "kind")
+    __slots__ = ("request_id", "kind", "taken")
     REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
+    TAKEN_FIELD_NUMBER: _ClassVar[int]
     request_id: str
     kind: str
-    def __init__(self, request_id: _Optional[str] = ..., kind: _Optional[str] = ...) -> None: ...
+    taken: bool
+    def __init__(self, request_id: _Optional[str] = ..., kind: _Optional[str] = ..., taken: bool = ...) -> None: ...
 
 class AgentSession(_message.Message):
     __slots__ = ("id", "owner", "workspace_id", "profile_id", "state", "created_at", "updated_at", "last_activity_at", "container", "title", "acp_session_id", "agent", "mode", "current_turn_id", "open_requests", "last_seq", "runner", "version", "machine_id", "direct", "environment_id", "repository", "branch", "lease", "credential", "usage_wait_until")

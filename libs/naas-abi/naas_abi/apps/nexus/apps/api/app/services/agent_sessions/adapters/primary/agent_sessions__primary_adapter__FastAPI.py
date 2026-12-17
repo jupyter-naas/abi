@@ -107,10 +107,16 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.prima
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__guard import (  # noqa: E501
     KernelRoute,
+    get_iam,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
+from naas_abi.apps.nexus.apps.api.app.services.work.coordinator_labels import (
+    WorkspaceNames,
+    get_workspace_names,
+    name_own,
+)
 from naas_abi_core.engine.call_context import current_call_context, use_call_context
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentSessionError,
@@ -126,7 +132,11 @@ from naas_abi_core.services.agent_session.paste_files import (
     FILE_CHUNK_BYTES,
     max_file_bytes_of,
 )
-from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam.IAMPorts import IIAMService, PermissionDeniedError
+from naas_abi_core.services.source_control.repo_access import (
+    RepositoryAccessRefused,
+    grant_repository_access,
+)
 from naas_abi_core.services.source_control.SourceControlPorts import SourceControlError
 from naas_abi_core.services.source_control.SourceControlService import SourceControlService
 from pydantic import BaseModel, ConfigDict, Field
@@ -194,10 +204,18 @@ async def _require_feature(user: User, workspace_id: str) -> None:
         raise _not_found()
 
 
-async def _ensure_forge_user(source_control: SourceControlService | None, user: User) -> None:
+async def _ensure_forge_user(
+    source_control: SourceControlService | None,
+    iam: IIAMService | None,
+    user: User,
+    repository: str,
+) -> None:
     """The caller's forge user, which the clone of a repository needs (its git
-    token is the forge user's). ``source_control`` makes it with the user's email
-    and name, which the core service does not have; safe to repeat."""
+    token is the forge user's), and its access to ``repository``. ``source_control``
+    makes it with the user's email and name, which the core service does not have;
+    the access is core's rule (``grant_repository_access``): write or read as IAM
+    lets the caller, granted as ``api``; nothing when IAM lets them neither (404,
+    as for a repository that does not exist). Safe to repeat."""
     if source_control is None:
         raise HTTPException(
             status_code=422,
@@ -206,14 +224,32 @@ async def _ensure_forge_user(source_control: SourceControlService | None, user: 
                 "message": "This deployment has no source control: it clones no repository",
             },
         )
+    if iam is None:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "AUTHORIZATION_UNAVAILABLE",
+                "message": "Authorization is unavailable: no repository is cloned",
+            },
+        )
     email = str(user.email)
+    username = _forge_username(user.name or "", email)
     try:
         await run_in_threadpool(
             source_control.ensure_user,
             external_id=user.id,
             email=email,
-            username=_forge_username(user.name or "", email),
+            username=username,
         )
+        await run_in_threadpool(grant_repository_access, source_control, iam, repository, username)
+    except RepositoryAccessRefused as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "REPOSITORY_NOT_FOUND",
+                "message": f"Repository {repository} is not found, or you may not read it",
+            },
+        ) from exc
     except SourceControlError as exc:
         raise HTTPException(
             status_code=502,
@@ -240,6 +276,19 @@ async def _session(service: AgentSessions, user: User, session_id: str) -> Sessi
 
 
 # -- shapes ------------------------------------------------------------------------
+
+
+async def _titled(names: WorkspaceNames, sessions: list[Session]) -> list[dict[str, Any]]:
+    """``session_json`` of each, a work coordinator's title naming its workspace by
+    its name rather than its id. Only the session's own workspace is named (a
+    session runs in a workspace its start was allowed in): a title its owner chose
+    names no other workspace."""
+    shown = [session_json(session) for session in sessions]
+    titled = await name_own(names, [(s.title or "", s.workspace_id) for s in sessions])
+    for item, title in zip(shown, titled, strict=True):
+        if isinstance(item["title"], str):
+            item["title"] = title
+    return shown
 
 
 def session_json(session: Session) -> dict[str, Any]:
@@ -381,6 +430,7 @@ class AnswerRequest(BaseModel):
     dependencies=[
         declares("agent_session:StartSession"),
         declares("source_control:EnsureUser"),
+        declares("source_control:ListContents"),
     ],
 )
 async def start_session(
@@ -388,10 +438,12 @@ async def start_session(
     user: User = Depends(get_current_user_required),
     service: AgentSessions = Depends(_service),
     source_control: SourceControlService | None = Depends(_get_source_control_service),
+    iam: IIAMService | None = Depends(get_iam),
 ) -> dict[str, Any]:
     """Start a session in ``workspace_id``; it is ``starting`` and the agent starts
     in the background, then takes ``prompt`` if given. With a ``repository``, the
-    caller's forge user is ensured first: the sandbox clones with its token."""
+    caller's forge user is ensured first, with the access IAM lets them have: the
+    sandbox clones with its token."""
     container = await authz.AUTHZ.container_of(body.workspace_id)
     if container is None:
         raise _not_found()
@@ -400,7 +452,7 @@ async def start_session(
     if body.repository is not None and body.machine_id is None:
         # A repository on a machine is the service's INVALID_REQUEST: no forge
         # user for it.
-        await _ensure_forge_user(source_control, user)
+        await _ensure_forge_user(source_control, iam, user, body.repository)
 
     def start() -> Session:
         # In the named workspace's container (the body carries it, which the identity
@@ -430,8 +482,10 @@ async def list_sessions(
     limit: int = Query(default=50, ge=1, le=200),
     user: User = Depends(get_current_user_required),
     service: AgentSessions = Depends(_service),
+    names: WorkspaceNames = Depends(get_workspace_names),
 ) -> dict[str, Any]:
-    """The caller's own sessions in ``workspace_id``, newest first."""
+    """The caller's own sessions in ``workspace_id``, newest first. A work
+    coordinator's title names its workspace by its name (``coordinator_labels``)."""
     await _require_feature(user, workspace_id)
     if viewing():
         return {"items": [], "cursor": None}
@@ -441,7 +495,7 @@ async def list_sessions(
         )
     except ValueError as exc:  # a cursor of another query, or none at all
         raise HTTPException(status_code=422, detail="Invalid cursor") from exc
-    return {"items": [session_json(s) for s in page.items], "cursor": page.cursor}
+    return {"items": await _titled(names, page.items), "cursor": page.cursor}
 
 
 @router.get("/{session_id}", dependencies=[declares("agent_session:GetSession")])
@@ -449,8 +503,9 @@ async def get_session(
     session_id: str,
     user: User = Depends(get_current_user_required),
     service: AgentSessions = Depends(_service),
+    names: WorkspaceNames = Depends(get_workspace_names),
 ) -> dict[str, Any]:
-    return session_json(await _session(service, user, session_id))
+    return (await _titled(names, [await _session(service, user, session_id)]))[0]
 
 
 @router.post(

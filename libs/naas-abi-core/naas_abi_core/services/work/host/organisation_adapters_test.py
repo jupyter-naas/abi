@@ -1,0 +1,226 @@
+"""`HostWaitFacts`: the platform's wait facts over every composed workspace. A workspace whose facts fail to read
+gives its last ones, and never stops the others'."""
+
+from dataclasses import dataclass
+
+import pytest
+
+from naas_abi_core.services.work.host import organisation_adapters
+from naas_abi_core.services.work.host.organisation_adapters import HostWaitFacts
+from naas_abi_core.services.work.waits.domain.models import Facts, ProjectFact
+
+pytestmark = pytest.mark.anyio
+
+
+@dataclass
+class Work:
+    workspace: str
+
+
+class Readings:
+    """Each workspace's facts, or the failure of their read."""
+
+    def __init__(self) -> None:
+        self.failing: set[str] = set()
+        self.reads = 0
+
+    def facts_of(self, work: Work) -> "Reading":
+        return Reading(self, work.workspace)
+
+
+@dataclass
+class Reading:
+    readings: Readings
+    workspace: str
+
+    async def facts(self) -> Facts:
+        self.readings.reads += 1
+        if self.workspace in self.readings.failing:
+            raise RuntimeError("the board does not answer")
+        project = 1 if self.workspace == "ws-1" else 2
+        return Facts(projects=(ProjectFact(project, self.workspace),))
+
+
+async def no_agents() -> list:
+    return []
+
+
+async def test_a_workspace_that_fails_gives_its_last_facts_and_the_others_go_on(
+    monkeypatch,
+):
+    readings = Readings()
+    monkeypatch.setattr(organisation_adapters, "wait_facts", readings.facts_of)
+    workspaces = [Work("ws-1"), Work("ws-2")]
+    facts = HostWaitFacts(lambda: workspaces, no_agents)  # type: ignore[arg-type,return-value]
+
+    first = await facts.facts()
+    assert [p.workspace_id for p in first.projects] == ["ws-1", "ws-2"]
+
+    readings.failing.add("ws-2")
+    kept = await facts.facts()
+    assert [p.workspace_id for p in kept.projects] == ["ws-1", "ws-2"]
+
+
+async def test_a_workspace_that_never_read_is_left_out(monkeypatch):
+    readings = Readings()
+    readings.failing.add("ws-2")
+    monkeypatch.setattr(organisation_adapters, "wait_facts", readings.facts_of)
+    facts = HostWaitFacts(lambda: [Work("ws-1"), Work("ws-2")], no_agents)  # type: ignore[arg-type,return-value]
+
+    read = await facts.facts()
+    assert [p.workspace_id for p in read.projects] == ["ws-1"]
+
+
+# A coordinator's own writes, checked as its person's own action
+
+
+@dataclass
+class Card:
+    project_id: int
+
+
+class Board:
+    async def task(self, task_id: int) -> Card:
+        return Card(7)
+
+
+@dataclass
+class TaskWork:
+    board: Board
+
+
+class TaskScope:
+    """Task 44 in project 7; session `s-44` is its agent's."""
+
+    def __init__(self) -> None:
+        self.work = TaskWork(Board())
+
+    async def of_task(self, task_id: int):
+        return self.work if task_id == 44 else None
+
+    async def of_session(self, session_id: str):
+        return (self.work, 44) if session_id == "s-44" else None
+
+
+class Recording:
+    """The board's task agents: what ran."""
+
+    def __init__(self) -> None:
+        self.ran: list[str] = []
+
+    async def restart(self, task_id, agent):
+        self.ran.append("restart")
+
+    async def resume(self, session_id):
+        self.ran.append("resume")
+
+    async def remind(self, session_id):
+        self.ran.append("remind")
+
+    async def link(self, task_id, other_id, lands, who):
+        self.ran.append("link")
+        return True
+
+    async def subtask(self, parent_id, title, description, after, who):
+        self.ran.append("subtask")
+        return 45
+
+    async def retry_landing(self, task_id):
+        self.ran.append("retry_landing")
+
+    async def reopen_pull(self, task_id):
+        self.ran.append("reopen_pull")
+        return 3
+
+
+class Rights:
+    def __init__(self, *denied: str) -> None:
+        self.denied = set(denied)
+        self.asked: list[tuple[str, int, int | None]] = []
+
+    async def may(self, action, project_id, task_id=None):
+        self.asked.append((action, project_id, task_id))
+        return action not in self.denied
+
+
+@pytest.mark.parametrize(
+    ("verb", "call"),
+    [
+        ("restart", lambda agents: agents.restart(44, "builder")),
+        ("resume", lambda agents: agents.resume("s-44")),
+        ("remind", lambda agents: agents.remind("s-44")),
+    ],
+)
+async def test_a_coordinator_starts_no_agent_its_person_may_not_start(
+    monkeypatch, verb, call
+):
+    """Its person may not start a run (`StartRun`) on the task: a restart, a resume or a reminder of its agent is
+    refused, saying which right, and nothing runs. Allowed, it runs."""
+    inner = Recording()
+    monkeypatch.setattr(organisation_adapters, "task_agents", lambda *a: inner)
+    denied = Rights("StartRun")
+    agents = organisation_adapters.CheckedTaskAgents(TaskScope(), None, denied)  # type: ignore[arg-type]
+
+    with pytest.raises(organisation_adapters.ActionRefused, match="work:StartRun"):
+        await call(agents)
+    assert inner.ran == [] and denied.asked == [("StartRun", 7, 44)]
+
+    allowed = organisation_adapters.CheckedTaskAgents(TaskScope(), None, Rights())  # type: ignore[arg-type]
+    await call(allowed)
+    assert inner.ran == [verb]
+
+
+async def test_a_coordinator_s_subtask_is_asked_on_a_new_task_of_the_project(
+    monkeypatch,
+):
+    """A subtask is a create in the parent's project: checked on that project's new task (`task/-`), as a person's own
+    create is, never on the parent's own resource."""
+    inner = Recording()
+    monkeypatch.setattr(organisation_adapters, "task_agents", lambda *a: inner)
+    rights = Rights()
+    agents = organisation_adapters.CheckedTaskAgents(TaskScope(), None, rights)  # type: ignore[arg-type]
+
+    await agents.subtask(44, "A part", "", (), "usr_mia")
+    assert rights.asked == [("CreateTask", 7, None)] and inner.ran == ["subtask"]
+
+
+@pytest.mark.parametrize(
+    ("verb", "call"),
+    [
+        ("retry_landing", lambda agents: agents.retry_landing(44)),
+        ("reopen_pull", lambda agents: agents.reopen_pull(44)),
+    ],
+)
+async def test_a_coordinator_lands_nothing_its_person_may_not_land(
+    monkeypatch, verb, call
+):
+    """A landing tried again, or a pull request opened again, needs `LandTask` on the task, as its person's own Retry
+    does. The agent's account never holds it: the refusal says to ask a request with a `land` step."""
+    inner = Recording()
+    monkeypatch.setattr(organisation_adapters, "task_agents", lambda *a: inner)
+    denied = Rights("LandTask")
+    agents = organisation_adapters.CheckedTaskAgents(TaskScope(), None, denied)  # type: ignore[arg-type]
+
+    with pytest.raises(
+        organisation_adapters.ActionRefused, match="work:LandTask"
+    ) as refused:
+        await call(agents)
+    assert "a request that has a `land` step" in str(refused.value)
+    assert inner.ran == [] and denied.asked == [("LandTask", 7, 44)]
+
+    allowed = organisation_adapters.CheckedTaskAgents(TaskScope(), None, Rights())  # type: ignore[arg-type]
+    await call(allowed)
+    assert inner.ran == [verb]
+
+
+async def test_a_coordinator_links_only_to_a_task_its_person_reads(monkeypatch):
+    """As the person's own link: `LinkTasks` on the task, and `GetTask` on the other one."""
+    inner = Recording()
+    monkeypatch.setattr(organisation_adapters, "task_agents", lambda *a: inner)
+    denied = Rights("GetTask")
+    agents = organisation_adapters.CheckedTaskAgents(TaskScope(), None, denied)  # type: ignore[arg-type]
+
+    with pytest.raises(organisation_adapters.ActionRefused, match="work:GetTask"):
+        await agents.link(44, 44, True, "usr_mia")
+    assert inner.ran == []
+    assert denied.asked == [("LinkTasks", 7, 44), ("GetTask", 7, 44)]

@@ -24,7 +24,7 @@
 .graph-browser-icon-button { flex-shrink:0; padding:4px; color:var(--muted-foreground-hex); }
 .graph-browser-icon-button:hover { background:var(--muted-bg-hex); color:var(--foreground-hex); }
 .graph-browser-actions { display:flex; flex-wrap:wrap; gap:8px 16px; padding:10px 16px; font-size:12px; }
-.graph-browser-actions a, .graph-browser-class-link, .graph-inspector-footer a { display:inline-flex; align-items:center; gap:4px; color:var(--workspace-accent,var(--color-primary)); }
+.graph-browser-actions a, .graph-browser-class-link, .graph-inspector-footer a, .graph-inspector-footer button { display:inline-flex; align-items:center; gap:4px; color:var(--workspace-accent,var(--color-primary)); }
 .graph-browser-class-link { font-size:12px; }
 .graph-instance-search { margin:0 16px 12px; font-size:12px; flex-shrink:0; }
 .graph-instance-results { flex:1; min-height:0; overflow:auto; }
@@ -43,6 +43,7 @@
 .graph-inspector-content > .graph-browser-scope { padding:12px 0; }
 .graph-inspector-section { padding:12px 0; border-top:1px solid var(--border-hex); }
 .graph-inspector-section h3 { display:flex; justify-content:space-between; margin:0 0 12px; font-size:13px; font-weight:500; }
+.graph-inspector-graph-uri { overflow-wrap:anywhere; }
 .graph-inspector-section h3 small { font-size:11px; font-weight:400; color:var(--muted-foreground-hex); }
 .graph-inspector-properties { margin:0; }
 .graph-inspector-properties > div { padding:0 0 12px; }

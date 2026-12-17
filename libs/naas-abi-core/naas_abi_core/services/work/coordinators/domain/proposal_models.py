@@ -1,4 +1,4 @@
-"""The tasks agents file for their project's coordinator. A refusal reaches the coordinator as `CoordinatorError`."""
+"""The tasks agents file for their person's coordinator of their project. A refusal reaches the coordinator as `CoordinatorError`."""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -7,7 +7,7 @@ from enum import StrEnum
 from naas_abi_core.services.work.coordinators.domain.models import (
     CoordinatorError,
     CoordinatorKey,
-    Kind,
+    project_key,
 )
 
 MAX_NOTE = 20_000  # the most a note on a task holds (the board's own limit): a fold's note fits in it
@@ -33,14 +33,16 @@ class Settled(StrEnum):
 
 @dataclass(frozen=True)
 class ProposalDraft:
-    """A task an agent filed with `task.new` in a project whose coordinator is on: its title and description,
-    the task it came from (`origin_id`), and the agent that made it, as notes name it ("the Builder agent of task 42")."""
+    """A task an agent filed with `task.new` in a project: its title and description, the task it came from
+    (`origin_id`), the agent that made it, as notes name it ("the Builder agent of task 42"), and `person`, the owner of
+    the agent's session, whose coordinator of the project settles it (None: no one's, filed as before)."""
 
     project_id: int
     origin_id: int
     by: str
     title: str
     description: str = ""
+    person: str | None = None
 
 
 @dataclass(frozen=True)
@@ -60,8 +62,9 @@ class Proposal:
     task_id: int | None = None
     reason: str | None = None
     by_work: bool = False
+    person: str = ""  # whose agent filed it: the person whose coordinator of the project settles it
 
     @property
     def key(self) -> CoordinatorKey:
-        """The coordinator that settles it: its project's."""
-        return CoordinatorKey(Kind.PROJECT, self.project_id)
+        """The coordinator that settles it: its person's of its project."""
+        return project_key(self.project_id, self.person)

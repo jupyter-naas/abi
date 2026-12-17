@@ -1,6 +1,7 @@
 'use client';
 
 import { Brush, Check } from 'lucide-react';
+import { MIN_ACCENT_CONTRAST, accentProblem } from '@/lib/accent-contrast';
 import { cn } from '@/lib/utils';
 
 export interface ColorChoice {
@@ -25,6 +26,7 @@ export function ColorChoices({
   custom = false,
   disabled = false,
   size = 18,
+  accent = false,
 }: {
   choices: ColorChoice[];
   /** The color chosen, `#rrggbb`. */
@@ -35,9 +37,13 @@ export function ColorChoices({
   disabled?: boolean;
   /** The check's size. */
   size?: number;
+  /** An accent: say when the color is too light to read on white, and offer a darker one. */
+  accent?: boolean;
 }) {
   const isCustom = !choices.some((c) => same(c.value, value));
+  const problem = accent ? accentProblem(value) : null;
   return (
+    <div className="space-y-2">
     <div className="flex flex-wrap gap-3">
       {choices.map((color) => {
         const selected = same(value, color.value);
@@ -85,5 +91,42 @@ export function ColorChoices({
         </div>
       )}
     </div>
+    {problem && (
+      <AccentTooLight color={value} ratio={problem.ratio} suggestion={problem.suggestion} onUse={onChange} disabled={disabled} />
+    )}
+    </div>
+  );
+}
+
+/** A pale accent: its contrast on white, and the darker one of the same hue to use instead. */
+export function AccentTooLight({
+  color,
+  ratio,
+  suggestion,
+  onUse,
+  disabled = false,
+}: {
+  color: string;
+  ratio: number;
+  suggestion: string;
+  onUse: (color: string) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <p role="alert" data-accent-too-light={color} className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+      <span>
+        {color} is too light to read: {ratio.toFixed(2)}:1 on white, {MIN_ACCENT_CONTRAST}:1 is needed.
+      </span>
+      <button
+        type="button"
+        onClick={() => onUse(suggestion)}
+        disabled={disabled}
+        data-accent-suggestion={suggestion}
+        className="inline-flex items-center gap-1.5 border border-border px-2 py-0.5 text-foreground hover:bg-muted disabled:cursor-not-allowed"
+      >
+        <span className="h-3 w-3" style={{ backgroundColor: suggestion }} />
+        Use {suggestion}
+      </button>
+    </p>
   );
 }

@@ -113,9 +113,12 @@ def agent_fact(
     coordinator_of: tuple[str, int | str] | None = None,
     coordinator: bool = False,
     background: str | None = None,
+    owner: str | None = None,
+    taken: bool = False,
 ) -> AgentFact | None:
     """A live agent session as the rules read it; None for one that ended. `coordinator_of`: a coordinator's session,
-    with its coordinator's place, ("project", id), ("workspace", id) or ("organisation", id)."""
+    with its coordinator's place, ("project", id), ("workspace", id) or ("organisation", id). `owner`: the person the
+    session belongs to, whom its wait is on. `taken`: the work service took the wait of each of its open requests."""
     status = STATUS.get(state)
     if status is None:
         return None
@@ -128,6 +131,8 @@ def agent_fact(
         coordinator or coordinator_of is not None,
         background,
         coordinator_of,
+        owner,
+        taken,
     )
 
 
@@ -185,6 +190,7 @@ class BoardWaitFacts:
                     tuple(link.session_id for link in task.agents),
                     ballot_fact(ballots[task.id]),
                     after.get(task.id),
+                    task.owner_id,
                 )
                 for task in tasks
             ),

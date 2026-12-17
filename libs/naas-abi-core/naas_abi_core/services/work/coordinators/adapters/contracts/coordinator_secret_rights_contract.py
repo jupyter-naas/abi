@@ -13,9 +13,9 @@ from naas_abi_core.services.work.coordinators.domain.models import (
 )
 from naas_abi_core.services.work.coordinators.domain.secret_models import ScopeSecret
 
-WEB = project_key(3)
-ACME = workspace_key("w1")
-ORG = organisation_key("o1")
+WEB = project_key(3, "ann")
+ACME = workspace_key("w1", "ann")
+ORG = organisation_key("o1", "ann")
 
 
 class CoordinatorSecretRightsContract:

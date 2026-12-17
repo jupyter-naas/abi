@@ -45,6 +45,13 @@ class BoardProposalTasks:
             return None
         return None if task.archived else task.project_id
 
+    async def owner_of(self, task_id: int) -> str | None:
+        try:
+            task = await self._board.task(task_id)
+        except TaskNotFound:
+            return None
+        return None if task.archived else task.owner_id
+
     async def file(self, proposal: Proposal, author: str, note: str) -> tuple[int, str]:
         with _refused():
             first_owner = self._first_owner

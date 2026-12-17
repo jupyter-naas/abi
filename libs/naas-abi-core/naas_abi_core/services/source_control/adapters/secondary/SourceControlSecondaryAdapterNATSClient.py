@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from naas_abi_core.engine.call_context import call_subject
 from naas_abi_core.engine.nats_auth import TokenSource
 from naas_abi_core.engine.nats_rpc import NatsRPCClient
 from naas_abi_core.proto.common.v1 import common_pb2
@@ -320,9 +321,23 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         return response.user_id
 
     def find_user(self, *, external_id: str) -> str | None:
-        raise NotImplementedError(
-            "Forge users are resolved by the owning service, from the call's user"
+        """The forge user bound to the call's own principal, as the owning
+        service reads it from the verified caller (``own_forge_user``): no
+        request names a principal. Another principal's is never asked."""
+        if external_id != call_subject():
+            raise NotImplementedError(
+                "Forge users are resolved by the owning service, from the call's"
+                " user: only the call's own one is read"
+            )
+        request = source_control_pb2.OwnForgeUserRequest(context=self._context())
+        response = self._call(
+            f"{SUBJECT_PREFIX}.own_forge_user",
+            request,
+            source_control_pb2.OwnForgeUserResponse,
         )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+        return response.username or None
 
     def ensure_repo(
         self,

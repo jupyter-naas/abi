@@ -1,0 +1,275 @@
+/* The coordinators panel: the person's coordinators and the open chat side by side, the
+   requests, the Master, Settings › Coordinators. The page frame (.work-page) is in ../work.css. */
+
+.work-coordinators-mine {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .work-coordinators-mine {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.work-coordinators-column {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.work-coordinators-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-hex);
+}
+
+.work-coordinators-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+}
+
+.work-coordinators-row + .work-coordinators-row {
+  border-top: 1px solid var(--border-hex);
+}
+
+.work-coordinators-row[data-open] {
+  background: var(--muted-hex, rgba(0, 0, 0, 0.03));
+  box-shadow: inset 2px 0 0 var(--workspace-accent, var(--color-primary));
+}
+
+.work-coordinators-row-main {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.work-coordinators-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.work-coordinators-icon {
+  margin-top: 2px;
+  flex-shrink: 0;
+  color: var(--muted-foreground-hex);
+}
+
+.work-coordinators-title {
+  display: block;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--foreground-hex);
+}
+
+.work-coordinators-meta {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+.work-coordinators-meta a,
+.work-coordinators-link {
+  color: inherit;
+  font-size: var(--font-size-xs);
+  text-decoration: underline;
+}
+
+.work-coordinators-reason {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--font-size-xs);
+  color: var(--destructive-hex, #b91c1c);
+}
+
+.work-coordinators-reason-text {
+  margin-top: var(--space-1);
+  font-size: var(--font-size-sm);
+  color: var(--foreground-hex);
+  white-space: pre-wrap;
+}
+
+.work-coordinators-steps {
+  margin: var(--space-1) 0 0 var(--space-4);
+  list-style: decimal;
+  font-size: var(--font-size-sm);
+}
+
+.work-coordinators-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.work-coordinators-section-title {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.work-coordinators-code {
+  font-family: var(--font-mono, monospace);
+  font-size: var(--font-size-sm);
+  word-break: break-all;
+}
+
+.work-coordinators-output {
+  max-height: 16rem;
+  overflow: auto;
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border-hex);
+  font-family: var(--font-mono, monospace);
+  font-size: var(--font-size-xs);
+  white-space: pre-wrap;
+}
+
+/* The chat */
+
+.work-coordinator-chat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 24rem;
+  padding: var(--space-3);
+  border: 1px solid var(--border-hex);
+}
+
+.work-coordinator-chat-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.work-coordinator-threads {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.work-coordinator-threads-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+.work-coordinator-threads-head > span {
+  flex: 1;
+}
+
+.work-coordinator-thread {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-hex);
+  font-size: var(--font-size-sm);
+  text-align: left;
+}
+
+.work-coordinator-thread:hover,
+.work-coordinator-thread:focus-visible {
+  background: var(--muted-hex, rgba(0, 0, 0, 0.03));
+}
+
+.work-coordinator-thread[data-ended] {
+  color: var(--muted-foreground-hex);
+}
+
+.work-coordinator-log {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 32rem;
+  overflow-y: auto;
+}
+
+.work-coordinator-entry header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+.work-coordinator-entry-author {
+  font-weight: var(--font-weight-medium);
+  color: var(--foreground-hex);
+}
+
+.work-coordinator-entry p {
+  font-size: var(--font-size-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.work-coordinator-entry:not([data-kind='you']):not([data-kind='coordinator']) p {
+  color: var(--muted-foreground-hex);
+}
+
+.work-coordinator-unread {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--workspace-accent, var(--color-primary));
+}
+
+.work-coordinator-unread::before,
+.work-coordinator-unread::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid currentColor;
+}
+
+.work-coordinator-composer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.work-coordinator-composer textarea {
+  flex: 1;
+  min-width: 12rem;
+}
+
+/* Settings › Coordinators */
+
+.work-coordinators-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 40rem;
+  margin-top: var(--space-4);
+}
+
+.work-coordinators-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.work-coordinators-fieldset legend {
+  margin-bottom: var(--space-2);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.work-coordinators-recipe {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-2);
+}

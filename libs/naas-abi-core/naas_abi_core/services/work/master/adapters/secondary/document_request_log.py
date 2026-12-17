@@ -10,7 +10,9 @@ once. A save with an output writes the output first, then the request, through `
 `has_output` before the output is there.
 
 From shape 2, a request holds `running_until`: until when the process that runs it holds it. A request of shape 1 holds
-none."""
+none. From shape 3, it holds `person` (indexed): the person of the Master that asked, so `latest_of` reads one
+person's requests before its limit. A read gives an older one its person from `master`; one stored before shape 3 and
+never saved since has no stored `person`, and `latest_of` reads those apart."""
 
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ from typing import Any
 
 from naas_abi_core.services.document.DocumentPort import (
     FieldSpec,
+    Predicate,
     Value,
     VersionConflict,
 )
@@ -34,6 +37,7 @@ from naas_abi_core.services.work.master.domain.models import (
     RequestState,
     key_of,
     key_text,
+    valid_person,
 )
 from naas_abi_core.services.work.store.documents import (
     Collection,
@@ -53,11 +57,30 @@ REQUESTS = Collection(
         FieldSpec(name="created_at", type="datetime"),
         FieldSpec(name="decided_at", type="datetime"),
         FieldSpec(name="finished_at", type="datetime"),
+        FieldSpec(name="person", type="string", indexed=True),
     ),
-    schema=2,
-    upcasts={1: lambda data: {**data, "running_until": None}},
+    schema=3,
+    upcasts={
+        1: lambda data: {**data, "running_until": None},
+        2: lambda data: {**data, "person": key_of(data["master"]).person},
+    },
+    # A delete names no person (its id is `<org>:<n>`): no request is deleted.
+    person=lambda _id, data: _person_of(data),
 )
 OUTPUTS = Collection("master_request_outputs", "organisation")
+
+
+def _person_of(data: Any) -> str | None:
+    """The person of a Master's request (`Collection.person`): its `person` field's, else its Master's."""
+    if data is None:
+        return None
+    person = data.get("person")
+    if not isinstance(person, str):
+        master = data.get("master")
+        person = key_of(master).person if isinstance(master, str) else None
+    return person if valid_person(person) else None
+
+
 COUNTER = "master_requests"
 
 
@@ -72,6 +95,7 @@ def _action_data(action: Action) -> dict[str, Value]:
                     "project_id": place.project_id,
                     "task_id": place.task_id,
                     "label": place.label,
+                    "session_id": place.session_id,
                 },
                 "argv": list(argv),
             }
@@ -83,7 +107,13 @@ def _action(data: dict[str, Any]) -> Action:
         return ApiAction(data["method"], data["path"], data.get("body"))
     place = data["place"]
     return GitAction(
-        Place(place["project_id"], place.get("task_id"), place.get("label", "")),
+        Place(
+            place["project_id"],
+            place.get("task_id"),
+            place.get("label", ""),
+            # Absent in a request stored before checkouts were sandboxes: none.
+            place.get("session_id"),
+        ),
         tuple(data["argv"]),
     )
 
@@ -94,6 +124,7 @@ def _data(
     """`asked`: the stored request, whose Master stays as it was added."""
     outcome = request.outcome
     by = request.decided_by
+    master = asked["master"] if asked else key_text(request.master)
     return {
         "number": number,
         "action": _action_data(request.action),
@@ -112,7 +143,8 @@ def _data(
         "has_output": bool(
             outcome is not None and (outcome.output or outcome.output_omitted)
         ),
-        "master": asked["master"] if asked else key_text(request.master),
+        "master": master,
+        "person": key_of(master).person,
         "master_label": asked.get("master_label") if asked else request.master_label,
         "master_run": asked.get("master_run") if asked else request.master_run,
         "running_until": request.running_until,
@@ -265,6 +297,26 @@ class DocumentRequestLog:
             limit=limit,
         )
         return [await self._read(stored, outputs) for stored in found]
+
+    async def latest_of(
+        self, person: str, limit: int, outputs: bool = True
+    ) -> list[MasterRequest]:
+        org: Predicate = ("organisation", "eq", self._organisation)
+        found, _ = await self._store.find(
+            REQUESTS,
+            [org, ("person", "eq", person)],
+            order_by=("number", "desc"),
+            limit=limit,
+        )
+        # Stored before shape 3 and never saved since: no stored `person` (the read's upcast gives it one).
+        older = await self._store.all(
+            REQUESTS, [org, ("person", "exists", False)], order_by=("number", "desc")
+        )
+        mine = [s for s in older if s.data["person"] == person]
+        newest = sorted(
+            [*found, *mine], key=lambda stored: stored.data["number"], reverse=True
+        )[:limit]
+        return [await self._read(stored, outputs) for stored in newest]
 
     async def _read(self, stored: Stored, outputs: bool) -> MasterRequest:
         if not stored.data.get("has_output"):

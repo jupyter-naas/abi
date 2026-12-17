@@ -13,14 +13,17 @@ from naas_abi_core.services.work.coordinators.domain.proposal_models import (
 )
 
 T0 = datetime(2026, 11, 13, 9, 0, tzinfo=UTC)
-WEB = project_key(3)
-API = project_key(4)
-ACME = workspace_key("w1")
-ORG = organisation_key("o1")
+WEB = project_key(3, "ann")
+API = project_key(4, "ann")
+ACME = workspace_key("w1", "ann")
+ORG = organisation_key("o1", "ann")
 
 
 def draft(
-    title: str = "Fix the login redirect", project_id: int = 3, origin_id: int = 42
+    title: str = "Fix the login redirect",
+    project_id: int = 3,
+    origin_id: int = 42,
+    person: str = "ann",
 ) -> ProposalDraft:
     return ProposalDraft(
         project_id,
@@ -28,6 +31,7 @@ def draft(
         "the Builder agent of task 42",
         title,
         "It loops on /login.\n\n« quoted » 🚀",
+        person,
     )
 
 
@@ -37,6 +41,21 @@ class ProposalStoreContract:
         assert await store.get(1) is None
         assert await store.made_from(42) == 0
         assert await store.open_counts([WEB]) == {WEB: 0}
+
+    async def test_each_person_s_coordinator_of_a_project_reads_their_proposals_alone(
+        self, store
+    ):
+        ann = await store.add(draft(), T0)
+        bob = await store.add(draft("Bob's", person="bob"), T0)
+
+        assert (ann.person, bob.person) == ("ann", "bob")
+        assert await store.open(WEB) == [ann]
+        assert await store.open(project_key(3, "bob")) == [bob]
+        assert await store.open_counts([WEB, project_key(3, "bob"), API]) == {
+            WEB: 1,
+            project_key(3, "bob"): 1,
+            API: 0,
+        }
 
     async def test_a_proposal_is_kept_open_as_it_was_written(self, store):
         kept = await store.add(draft(), T0)

@@ -28,6 +28,7 @@ def _uris(*names: str) -> dict[str, str]:
         "creator": "http://purl.org/dc/terms/creator",
         "label": "http://www.w3.org/2000/01/rdf-schema#label",
         "user": f"{_NS}user",
+        "actor": f"{_NS}actor",
         "session_id": f"{_NS}sessionId",
     }
     camel = {
@@ -76,6 +77,16 @@ class _AgentSessionEvent(LogProcess, RDFEntity):
         | None
     ) = None
     user: Annotated[str, Field(description="The principal who acted.")] | None = None
+    actor: (
+        Annotated[
+            str,
+            Field(
+                description="The service account that acted on behalf of the user "
+                "(a work agent's account), by id; none when the user acted."
+            ),
+        ]
+        | None
+    ) = None
     session_id: Annotated[str, Field(description="The agent session.")] | None = None
 
 

@@ -1,17 +1,23 @@
 """Coordinators take waits first: whom each open wait is on, and the coordinator woken with it.
 
-The waits service asks `route` for every open wait each time it reads them. A wait on a task of a project whose
-coordinator is on goes to that coordinator, which is woken with it: the task, the kind of wait, the agent, and what the
-inbox would have said. It stays yours when:
+Each wait is on one person (`Wait.person`): a run session's wait on the session's owner, a task's own wait (an approval,
+a landing failed, a hold) on the task's owner. It goes to that person's chain of coordinators alone. "You", below, is
+that person. The waits service asks `route` for every open wait each time it reads them. A wait on a task of a project
+whose coordinator of that person is on goes to that coordinator, which is woken with it: the task, the kind of wait,
+the agent, and what the inbox would have said. It stays yours when:
 
 - its task is in a column where tasks split (Scoping), or it is a coordinator's own session, or an agent's on no task;
-- its project's coordinator is off, or the wait was already open longer than the timeout when it came.
+- its task has no owner (no coordinator's), or its task is not that person's (a person's session on another person's
+  task: no coordinator acts on a task its person doesn't own);
+- that person's coordinator of its project is off, or the wait was already open longer than the timeout when it came.
 
-A wait put on a coordinator then only moves on, never back: up the chain when the coordinator escalates it, to the next
-coordinator up that is on, else to you (a project's to its workspace's coordinator, else the organisation coordinator,
-else you; a workspace's to the organisation's, else you; the organisation's to you), and to you, marked, once it has been
-open the timeout (10 minutes, a setting) since it began, across the whole chain. The chain stays in one organisation: one
-routing serves the coordinators of one organisation. The organisation coordinator takes no wait first-hand: only those
+A wait put on a coordinator then only moves on, never back: up its person's chain when the coordinator escalates it, to
+the next coordinator up that is on, else to you (a project's to your workspace's coordinator, else your organisation
+coordinator, else you; a workspace's to your organisation's, else you; the organisation's to you), and to you, marked,
+once it has been open the timeout (10 minutes, a setting) since it began, across the whole chain. The chain stays in one
+person and one organisation: one routing serves the coordinators of one organisation. A task handed over to another
+person (`handed_over`) leaves the chain of its old owner: a wait of it kept there is dropped, and taken again by the new
+owner's chain when it is theirs. The organisation coordinator takes no wait first-hand: only those
 escalated to it. It also reaches you at once when its coordinator can't take it: switched off, refused at its start, or
 failed to start.
 A coordinator may still act on a wait that reached you. A wait that ends while on a coordinator was unblocked by it: the
@@ -48,8 +54,8 @@ hands them (`_hand_unhanded`)."""
 
 import asyncio
 import dataclasses
+import json
 import logging
-import shlex
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
@@ -58,7 +64,10 @@ from naas_abi_core.services.work.coordinators.domain.conversations import (
     Conversations,
     message_text,
 )
-from naas_abi_core.services.work.coordinators.domain.coordinators import Coordinators
+from naas_abi_core.services.work.coordinators.domain.coordinators import (
+    ANYONE,
+    Coordinators,
+)
 from naas_abi_core.services.work.coordinators.domain.models import (
     MAX_REASON,
     WAIT_TIMEOUT_MINUTES,
@@ -75,6 +84,9 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     SessionView,
     TaskView,
     ThreadStatus,
+    organisation_key,
+    project_key,
+    workspace_key,
 )
 from naas_abi_core.services.work.coordinators.domain.threads import ThreadRefused
 from naas_abi_core.services.work.coordinators.ports import (
@@ -94,7 +106,7 @@ from naas_abi_core.services.work.waits.domain.rules import exited_worker
 
 log = logging.getLogger(__name__)
 
-YOU = "the owner"
+YOU = "your person"
 SAID = 1_000  # what the inbox says of a wait, in a wake: an error or a held reason can be long
 RETRY = 5.0  # seconds before the coordinators are read again after a failed read
 # What each kind of wait is, as a coordinator's wake says it.
@@ -156,7 +168,7 @@ class WaitRouting:
         self._read_once = False  # the coordinators' states were read: until then routing takes nothing new
         self._writing: set[asyncio.Task] = set()  # saves: `close` lets them finish
         self._states: dict[CoordinatorKey, CoordinatorState] = {}
-        self._labels: dict[CoordinatorKey, str] = {}
+        self._labels: dict[tuple[Kind, int | str], str] = {}  # each place's, by scope
         self._projects: dict[int, str] = {}  # each project's name, for what a wake says
         self._timeout = timedelta(minutes=WAIT_TIMEOUT_MINUTES)
         self._started: datetime | None = None
@@ -253,11 +265,11 @@ class WaitRouting:
         self.coordinators_changed()
 
     async def _read(self) -> None:
-        states = await self._coordinators.states()
+        states = await self._coordinators.every_state()
         settings = await self._coordinators.settings()
-        places = await self._places.places()
+        places = await self._places.places(ANYONE)
         self._states = {state.key: state for state in states}
-        self._labels = {place.key: place.label for place in places}
+        self._labels = {place.key.scope: place.label for place in places}
         self._projects = {
             place.key.project_id: place.project or ""
             for place in places
@@ -348,12 +360,45 @@ class WaitRouting:
                 [wait.id]
             )  # another wait under the same id: the one kept closed meanwhile
             record = None
+        if record is not None and not _ours(wait, record.holder.person):
+            # Its task was handed over, or it is on someone else now: it leaves this person's chain.
+            self._drop([wait.id])
+            record = None
         now = self._now()
         if record is None:
             record = self._take(wait, wait.task_id, wait.project_id, now)
             if record is None:
                 return Route()
         return self._route_of(self._follow(record, now, wait.project_id))
+
+    def would_take(
+        self,
+        wait_id: str,
+        task_id: int,
+        project_id: int,
+        person: str | None,
+        task_owner: str | None,
+    ) -> bool:
+        """Whether a wait of `person`'s on the task, under `wait_id`, is or would be their chain's: a wait kept under
+        that id is (it stays on its chain, or reached them from it), and a new one is when the task is theirs and a
+        thread of theirs follows the task or their coordinator of the project is on. What the agent sessions ask when
+        a request opens, before the waits are read again: an answer that `route` then contradicts (a column where tasks
+        split, a coordinator switched meanwhile) changes only who opens the one item of the wait."""
+        if self._started is None or not self._read_once or person is None:
+            return False
+        record = self._records.get(wait_id)
+        if (
+            record is not None
+            and record.task_id == task_id
+            and record.holder.person == person
+        ):
+            return True
+        if task_owner != person:
+            return False
+        if self._thread_for(task_id, self._now(), person) is not None:
+            return True
+        key = project_key(project_id, person)
+        return self._unable(key, self._states.get(key)) is None
 
     def _drop(self, wait_ids: list[str]) -> None:
         for wait_id in wait_ids:
@@ -392,14 +437,18 @@ class WaitRouting:
     def _take(
         self, wait: Wait, task_id: int, project_id: int, now: datetime
     ) -> RoutedWait | None:
-        """A wait new to routing: the open thread's that followed its task before it began, when that thread can take
-        it; else its project's coordinator's when that one is on; else None (yours, nothing kept)."""
+        """A wait new to routing: the open thread of its person's that followed its task before it began, when that
+        thread can take it; else its person's coordinator of its project when that one is on; else None (yours, nothing
+        kept). A wait on no person, or on a person who doesn't own its task, is no coordinator's."""
         began = wait.began.astimezone(UTC)
+        person = wait.person
+        if person is None or not _ours(wait, person):
+            return None
         if now - began >= self._timeout:
             return (
                 None  # it was open too long before anyone could take it: plainly yours
             )
-        if (thread := self._thread_for(task_id, began)) is not None:
+        if (thread := self._thread_for(task_id, began, person)) is not None:
             record = RoutedWait(
                 wait.id,
                 task_id,
@@ -413,7 +462,7 @@ class WaitRouting:
             self._keep(record)
             self._spawn(self._hand(record))
             return record
-        key = CoordinatorKey(Kind.PROJECT, project_id)
+        key = project_key(project_id, person)
         state = self._states.get(key)
         if state is None or not state.enabled:
             return None
@@ -464,10 +513,10 @@ class WaitRouting:
     def _off_thread(
         self, record: RoutedWait, now: datetime, project_id: int, why: str
     ) -> RoutedWait:
-        """A wait its thread can't hold, as if the thread didn't exist: its project's coordinator's when that one is
-        on (woken with it), else yours, saying why. Never back to the thread."""
+        """A wait its thread can't hold, as if the thread didn't exist: its person's coordinator of its project when
+        that one is on (woken with it), else yours, saying why. Never back to the thread."""
         self._refused.pop(record.wait_id, None)
-        key = CoordinatorKey(Kind.PROJECT, project_id)
+        key = project_key(project_id, record.holder.person)
         state = self._states.get(key)
         if self._unable(key, state) is None:
             moved = dataclasses.replace(
@@ -483,12 +532,15 @@ class WaitRouting:
 
     # Threads
 
-    def _thread_for(self, task_id: int, began: datetime) -> CoordinatorThread | None:
-        """The open thread that takes a wait on the task that began at `began`: the one following it since before then,
-        when it can take a wait now. None: routing works as if it didn't exist."""
+    def _thread_for(
+        self, task_id: int, began: datetime, person: str
+    ) -> CoordinatorThread | None:
+        """The open thread of the person's that takes a wait on the task that began at `began`: the one following it
+        since before then, when it can take a wait now. None: routing works as if it didn't exist."""
         thread = self._following.get(task_id)
         if (
             thread is None
+            or thread.key.person != person
             or (since := thread.follows_since(task_id)) is None
             or began < since.astimezone(UTC)
         ):
@@ -530,8 +582,8 @@ class WaitRouting:
             return
         listed = ", ".join(f"#{r.task_id} ({KINDS.get(r.kind, r.kind)})" for r in held)
         raise ThreadRefused(
-            f"This thread holds {len(held)} wait{'s' if len(held) != 1 else ''}: {listed}. Settle each, or hand it to the "
-            "owner with `coordinator.escalate <task>`, saying why on stdin, then wrap up."
+            f"This thread holds {len(held)} wait{'s' if len(held) != 1 else ''}: {listed}. Settle each, or hand it to "
+            "your person with `coordinator_escalate(task, why)`, saying why, then wrap up."
         )
 
     async def check_unfollow(self, thread: CoordinatorThread, task_id: int) -> None:
@@ -546,8 +598,8 @@ class WaitRouting:
         kinds = ", ".join(KINDS.get(r.kind, r.kind) for r in held)
         raise ThreadRefused(
             f"This thread holds {len(held)} wait{'s' if len(held) != 1 else ''} on #{task_id} ({kinds}). Settle "
-            f"{'it' if len(held) == 1 else 'each'}, or hand it to the owner with `coordinator.escalate "
-            f"{task_id}`, saying why on stdin, then unfollow."
+            f"{'it' if len(held) == 1 else 'each'}, or hand it to your person with "
+            f"`coordinator_escalate(task={task_id}, why=...)`, saying why, then unfollow."
         )
 
     def holds(self, thread_id: int, task_id: int, kinds: frozenset[str]) -> bool:
@@ -577,6 +629,22 @@ class WaitRouting:
         if held:
             self._tell()
 
+    def handed_over(self, task_id: int, before: str | None, after: str | None) -> None:
+        """The board's owner change hook: the task left `before`'s chain for `after`'s. Each wait of it that `before`'s
+        coordinators or threads hold is dropped from their chain now, and the waits are read again: one that is the new
+        owner's goes to their chain (a task's own wait), and a wait of `before`'s session stays theirs, with no
+        coordinator."""
+        if before == after:
+            return
+        gone = [
+            record.wait_id
+            for record in self._records.values()
+            if record.task_id == task_id and record.holder.person != after
+        ]
+        if gone:
+            self._drop(gone)
+        self._tell()
+
     def _route_of(self, record: RoutedWait) -> Route:
         title = None
         if record.thread is not None:
@@ -587,6 +655,7 @@ class WaitRouting:
             self._label(record.holder),
             record.thread,
             title,
+            record.holder.person,
         )
         on = On.YOU if record.on_you else On.COORDINATOR
         return Route(on, holder, record.timed_out, record.escalated_by, record.why)
@@ -662,8 +731,9 @@ class WaitRouting:
             return
         self._update(record, handed=True)
 
-    def _update(self, record: RoutedWait, **changes) -> None:
-        """Changes the kept wait if it is still where `record` put it: an escalation or a timeout meanwhile wins."""
+    def _still(self, record: RoutedWait) -> RoutedWait | None:
+        """The kept wait as it is now, if it is still where `record` put it (its holder and thread, not on you): an
+        escalation, a timeout or a Close meanwhile wins; a hand-over meanwhile (`handed`) does not."""
         current = self._records.get(record.wait_id)
         if (
             current is None
@@ -671,6 +741,13 @@ class WaitRouting:
             or current.thread != record.thread
             or current.on_you
         ):
+            return None
+        return current
+
+    def _update(self, record: RoutedWait, **changes) -> None:
+        """Changes the kept wait if it is still where `record` put it: an escalation or a timeout meanwhile wins."""
+        current = self._still(record)
+        if current is None:
             return
         self._keep(
             dataclasses.replace(
@@ -723,7 +800,7 @@ class WaitRouting:
                     f"{label} holds #{task_id}'s wait: leave it to that thread, or Close it to have it handed to you."
                 )
             raise InvalidRequest(
-                f"No wait of #{task_id} is on you: `coordinator.status` lists what waits. To raise something "
+                f"No wait of #{task_id} is on you: `coordinator_status` lists what waits. To raise something "
                 "else, say it in a reply."
             )
         now = self._now()
@@ -735,9 +812,9 @@ class WaitRouting:
                 place.key, EntryKind.ESCALATION, f"To {to}: {why}", now, task_id=task_id
             )
         )
-        held = [
-            self._records[r.wait_id] for r in held if self._records.get(r.wait_id) == r
-        ]  # a timeout meanwhile wins
+        # A timeout meanwhile wins. Its hand-over ending meanwhile (the agent woken with it may escalate at once) does
+        # not: the wait is still this coordinator's.
+        held = [current for r in held if (current := self._still(r)) is not None]
         for record in held:
             if up is not None:
                 moved_up = dataclasses.replace(
@@ -785,7 +862,8 @@ class WaitRouting:
                     )
                 except Exception:
                     log.exception(
-                        "could not log that #%s's escalation reached the owner", task_id
+                        "could not log that #%s's escalation reached its person",
+                        task_id,
                     )
             else:
                 try:
@@ -808,7 +886,7 @@ class WaitRouting:
         ]
         if not held:
             raise InvalidRequest(
-                f"No wait of #{task_id} is on this thread: `coordinator.status` lists what waits, and on whom. "
+                f"No wait of #{task_id} is on this thread: `coordinator_status` lists what waits, and on whom. "
                 "To raise something else, say it in a reply."
             )
         now = self._now()
@@ -826,12 +904,11 @@ class WaitRouting:
         label = _thread_label(thread.id, thread.title)
         moved = 0
         for record in held:
-            if (
-                self._records.get(record.wait_id) == record
-            ):  # a timeout or a Close meanwhile wins
+            # A timeout or a Close meanwhile wins; its hand-over ending meanwhile does not.
+            if (current := self._still(record)) is not None:
                 self._keep(
                     dataclasses.replace(
-                        record, on_you=True, at=now, escalated_by=label, why=why
+                        current, on_you=True, at=now, escalated_by=label, why=why
                     )
                 )
                 moved += 1
@@ -839,16 +916,17 @@ class WaitRouting:
         return YOU, moved
 
     def _up(self, place: Place) -> CoordinatorKey | None:
-        """The next coordinator up the chain from `place`'s that is on, or None, you: a project's workspace's
-        coordinator, then the organisation coordinator; a workspace's, the organisation's; the organisation's, none. The
-        chain stays in this routing's organisation."""
-        organisation = self._places.organisation
+        """The next coordinator up its person's chain from `place`'s that is on, or None, you: a project's, your
+        workspace's coordinator, then your organisation coordinator; a workspace's, your organisation's; the
+        organisation's, none. The chain stays in one person and in this routing's organisation."""
+        person = place.person
+        organisation = organisation_key(self._places.organisation_id, person)
         chain: list[CoordinatorKey]
         match place.key.kind:
             case Kind.PROJECT:
                 chain = [organisation]
                 if place.workspace_id is not None:
-                    chain.insert(0, CoordinatorKey(Kind.WORKSPACE, place.workspace_id))
+                    chain.insert(0, workspace_key(place.workspace_id, person))
             case Kind.WORKSPACE:
                 chain = [organisation]
             case _:
@@ -862,7 +940,7 @@ class WaitRouting:
 
     async def describe(self, record: RoutedWait, task: TaskView | None = None) -> str:
         """The wait as a coordinator is woken with it: its task (read here unless given), the kind of wait, its agent,
-        what the inbox would have said (cut short past `SAID` characters), when it reaches the owner, and the commands
+        what the inbox would have said (cut short past `SAID` characters), when it reaches your person, and the commands
         that act on it."""
         if task is None:
             task = await self._task(record.task_id)
@@ -874,30 +952,30 @@ class WaitRouting:
         ]
         if task is not None and (said := _inbox_line(record, task)):
             lines.append(
-                f"The inbox says: {cut_short(said, SAID, f'`coordinator.show {record.task_id}` has it whole')}"
+                f"The inbox says: {cut_short(said, SAID, f'`coordinator_show(task={record.task_id})` has it whole')}"
             )
         due = record.began + self._timeout
         lines.append(
-            f"It began at {_hhmm(record.began)} UTC; it reaches the owner at {_hhmm(due)} UTC unless it ends first or you "
-            "escalate it."
+            f"It began at {_hhmm(record.began)} UTC; it reaches your person at {_hhmm(due)} UTC unless it ends first or "
+            "you escalate it."
         )
         n = record.task_id
-        up = "hand it to the owner" if record.thread is not None else "hand it up"
+        up = "hand it to your person" if record.thread is not None else "hand it up"
         if record.kind == WaitKind.LANDING.value and task is not None and task.held:
             # Held at its landing refusal limit (a final column adds no wait of its own for the hold): a retry is refused.
             lines.append(
-                f"#{n} is held, a hold only the owner lifts: only the owner goes on. Read why with "
-                f"`coordinator.show {n}`, then {up} with `coordinator.escalate {n}`, saying why on "
-                "stdin, or leave it to the owner."
+                f"#{n} is held, a hold only your person lifts: only they go on. Read why with "
+                f"`coordinator_show(task={n})`, then {up} with `coordinator_escalate(task={n}, why=...)`: `why` says what "
+                "you saw. Or leave it to your person."
             )
         elif (
             record.kind == WaitKind.LANDING.value
         ):  # what a landing that failed takes, not an agent's request
             lines.append(
-                f"Read why it failed with `coordinator.show {n}`. When a retry can clear it, run "
-                f"`coordinator.retry-landing {n}` (its pull request closed on the forge: `coordinator.reopen-pr {n}` "
+                f"Read why it failed with `coordinator_show(task={n})`. When a retry can clear it, run "
+                f"`coordinator_retry_landing(task={n})` (its pull request closed on the forge: `coordinator_reopen_pr(task={n})` "
                 "first); "
-                f"else {up} with `coordinator.escalate {n}`, saying why on stdin."
+                f"else {up} with `coordinator_escalate(task={n}, why=...)`, saying why."
             )
         elif (
             record.kind == WaitKind.ENDED.value
@@ -905,20 +983,21 @@ class WaitRouting:
             # Named, since `resume` alone refuses a column with several agents' sessions.
             exited = _exited_session(task) if task is not None else None
             agent = (
-                f" --agent {shlex.quote(exited.agent)}"
+                f", agent={json.dumps(exited.agent)}"
                 if exited is not None and exited.agent
                 else ""
             )
             lines.append(
-                f"Its agent session ended. Read how it ended with `coordinator.show {n}` (its end reason, and "
-                f"the notes and summary it left). When nothing says it would exit again, run `coordinator.resume "
-                f"{n}{agent}`; else {up} with `coordinator.escalate {n}`, saying what you saw on stdin."
+                f"Its agent session ended. Read how it ended with `coordinator_show(task={n})` (its end reason, and "
+                f"the notes and summary it left). When nothing says it would exit again, run "
+                f"`coordinator_resume(task={n}{agent})`; else {up} with `coordinator_escalate(task={n}, why=...)`, "
+                "saying what you saw."
             )
         else:
             lines.append(
-                f"Read the agent's session with `coordinator.session {n}`, answer it with `coordinator.answer {n} …` or "
-                f"`coordinator.tell {n}`, "
-                f"or {up} with `coordinator.escalate {n}`, saying why on stdin."
+                f"Read the agent's session with `coordinator_session(task={n})`, answer it with `coordinator_answer(task={n}, request=..., answer=...)` or "
+                f"`coordinator_tell(task={n}, text=...)`, "
+                f"or {up} with `coordinator_escalate(task={n}, why=...)`, saying why."
             )
         return "\n".join(lines)
 
@@ -932,7 +1011,7 @@ class WaitRouting:
     # Helpers
 
     def _label(self, key: CoordinatorKey) -> str:
-        return self._labels.get(key) or (
+        return self._labels.get(key.scope) or (
             state.label if (state := self._states.get(key)) else str(key)
         )
 
@@ -1013,13 +1092,13 @@ def _escalation(label: str, task_id: int, why: str, texts: list[str]) -> str:
     MAX_REASON. The reason is cut first, keeping at least a few lines of it; past that, the waits that don't fit are
     left out, named by their count."""
     head = f"{label} escalated #{task_id} to you: "
-    whole = f"`coordinator.log` of {label} has it whole"
+    whole = f"`coordinator_log` of {label} has it whole"
     room = MAX_REASON - len(head) - 2 - len("\n\n".join(texts))
     if room >= 1_000 or len(why) <= room:
         return head + cut_short(why, max(room, 0), whole) + "\n\n" + "\n\n".join(texts)
     why = cut_short(why, 1_000, whole)
     kept: list[str] = []
-    more = f"\n\n(and more waits of #{task_id}: `coordinator.status` lists them)"
+    more = f"\n\n(and more waits of #{task_id}: `coordinator_status` lists them)"
     for text in texts:
         if (
             len(head) + len(why) + 2 + len("\n\n".join([*kept, text])) + len(more)
@@ -1029,6 +1108,11 @@ def _escalation(label: str, task_id: int, why: str, texts: list[str]) -> str:
         kept.append(text)
     tail = more if len(kept) < len(texts) else ""
     return head + why + "\n\n" + "\n\n".join(kept) + tail
+
+
+def _ours(wait: Wait, person: str) -> bool:
+    """Whether the wait may go to `person`'s chain: it is on them, and its task is theirs."""
+    return wait.person == person and wait.task_owner == person
 
 
 def _thread_label(thread_id: int, title: str | None) -> str:

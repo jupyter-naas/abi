@@ -175,7 +175,7 @@ def request_json(request: CoordinatorRequest) -> dict[str, Any]:
 
 
 def master_view_json(view: MasterView) -> dict:
-    """A coordinator's Master, as `coordinator.master-status` reads it."""
+    """A coordinator's Master, as `coordinator_master_status` reads it."""
     return {
         "request_id": view.request_id,
         "live": view.live,

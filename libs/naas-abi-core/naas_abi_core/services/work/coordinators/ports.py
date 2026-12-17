@@ -115,21 +115,24 @@ class CoordinatorReasons(Protocol):
 
 @runtime_checkable
 class CoordinatorPlaces(Protocol):
-    """Projects and workspaces of one organisation, as coordinators cover them. Shared tests in
+    """Projects and workspaces of one organisation, as coordinators cover them: a place is the same for every person,
+    and each person's coordinator of it has it with its own key. Shared tests in
     `adapters/contracts/coordinator_places_contract.py`."""
 
     @property
-    def organisation(self) -> CoordinatorKey:
-        """The organisation coordinator's key: the one organisation these places are in."""
+    def organisation_id(self) -> str:
+        """The one organisation these places are in."""
         ...
 
     async def place(self, key: CoordinatorKey) -> Place:
-        """Raises LookupError for an unknown project or workspace, or another organisation."""
+        """The place of `key`, holding `key` itself (its person too). Raises LookupError for an unknown project or
+        workspace, or another organisation."""
         ...
 
-    async def places(self) -> list[Place]:
-        """The organisation coordinator's, every workspace's, then every project's. The organisation's leaves its
-        instructions out (empty): only `place(organisation)`, which a start reads, holds them."""
+    async def places(self, person: str) -> list[Place]:
+        """The organisation coordinator's, every workspace's, then every project's, each keyed for `person`. The
+        organisation's leaves its instructions out (empty): only `place(organisation)`, which a start reads, holds
+        them."""
         ...
 
 
@@ -161,6 +164,13 @@ class CoordinatorLauncher(Protocol):
     async def stop(self, session_id: str) -> None:
         """Stops its agent session for good: its conversation stays, for a resume. Gone already is fine. Raises
         StartRefused when the service doesn't answer."""
+        ...
+
+    async def close_session(self, session_id: str) -> bool:
+        """Ends its agent session for good, for a coordinator whose person has no role left: its agent and its sandbox
+        stop, and it never resumes. Whether it closed one still open (a session the service stopped when idle is still
+        open: its sandbox stays for a resume). Closed or gone already is fine (False). Raises StartRefused when the
+        service doesn't answer or refuses."""
         ...
 
     async def brief(self, session_id: str, text: str) -> bool:
@@ -215,8 +225,23 @@ class RoutedWaits(Protocol):
 
 
 @runtime_checkable
+class ActionRights(Protocol):
+    """Whether the call may do a work action as its person's own action would be checked: the coordinator's agent's
+    call runs as its account for its person, so IAM checks the account's narrow policy and the person's own rights. On
+    the task's own resource (`task_id`), or on a new task of the project (a create)."""
+
+    async def may(
+        self, action: str, project_id: int, task_id: int | None = None
+    ) -> bool:
+        """`action`: the work action's name (`MoveTask`, `CreateTask`, `StartRun`, `AddNote`, `LinkTasks`)."""
+        ...
+
+
+@runtime_checkable
 class TaskAgents(Protocol):
-    """A task and its agents, as coordinators' operations act on them: only these acts exist, each one the owner can do.
+    """A task and its agents, as coordinators' operations act on them: only these acts exist, each one the task's owner
+    can do. `task` gives the task's owner (`TaskView.owner_id`) and each run's session owner (`SessionView.owner`): the
+    operations act only on a task of the coordinator's person, and on that person's own agent sessions.
     Each raises ActionRefused, saying why, when the work service or the agent session service refuses. Shared tests in
     `adapters/contracts/task_agents_contract.py`."""
 
@@ -228,8 +253,9 @@ class TaskAgents(Protocol):
         """The agent session's open request, if any, and its latest `events` events, as text."""
         ...
 
-    async def answer(self, session_id: str, answer: str) -> None:
-        """Answers the agent session's open request, as the owner's answer in the web app does."""
+    async def answer(self, session_id: str, request_id: str, answer: str) -> None:
+        """Answers the agent session's open request `request_id` (as `session` gives it), as its owner's answer in the
+        web app does. Refused (ActionRefused) when that request is not open any more."""
         ...
 
     async def tell(self, session_id: str, text: str) -> bool:
@@ -269,11 +295,12 @@ class TaskAgents(Protocol):
         column: str | None,
         who: str,
         idempotency_key: str | None = None,
+        owner: str | None = None,
     ) -> CreatedTask:
         """A task created at once in the project, never as a proposal: in its workflow's Incoming, or in `column` (an
         id or label) left of the first column whose agent builds, where it starts as yours would. It gets a note signed
-        coordinator naming `who` ("The organisation coordinator"). A repeat with the same `idempotency_key` gives the
-        task the first one made. Refused, saying why, for an unknown project, a workflow with no Incoming when no column
+        coordinator naming `who` ("The organisation coordinator"). It is `owner`'s, the coordinator's person (None: the
+        project's first owner's). A repeat with the same `idempotency_key` gives the task the first one made. Refused, saying why, for an unknown project, a workflow with no Incoming when no column
         is named, or a column further on (`TaskBoard.coordinator_create_task`)."""
         ...
 
@@ -307,7 +334,7 @@ class TaskAgents(Protocol):
 
 @runtime_checkable
 class ConversationLog(Protocol):
-    """Each coordinator's conversation log, and how far the owner read it. Each of its threads has a log of its own,
+    """Each coordinator's conversation log, and how far its person read it. Each of its threads has a log of its own,
     apart from the main chat: every read takes `thread` (None, the main chat). Shared tests in
     `adapters/contracts/conversation_log_contract.py`."""
 
@@ -344,7 +371,7 @@ class ConversationLog(Protocol):
     async def addressed(
         self, key: CoordinatorKey, after: int, thread: int | None = None
     ) -> int:
-        """How many entries said to it (`NewEntry.addressed`: the owner's, a message it got) have an id above `after`."""
+        """How many entries said to it (`NewEntry.addressed`: its person's, a message it got) have an id above `after`."""
         ...
 
     async def last(
@@ -354,7 +381,7 @@ class ConversationLog(Protocol):
         ...
 
     async def read_up_to(self, key: CoordinatorKey, thread: int | None = None) -> int:
-        """The id of the last entry the owner read in its chat, 0 before they read any."""
+        """The id of the last entry its person read in its chat, 0 before they read any."""
         ...
 
     async def thread_tallies(
@@ -374,7 +401,7 @@ class ConversationLog(Protocol):
     async def mark_read(
         self, key: CoordinatorKey, entry_id: int, thread: int | None = None
     ) -> None:
-        """The owner read its chat up to `entry_id`: an older mark never moves it back."""
+        """Its person read its chat up to `entry_id`: an older mark never moves it back."""
         ...
 
 

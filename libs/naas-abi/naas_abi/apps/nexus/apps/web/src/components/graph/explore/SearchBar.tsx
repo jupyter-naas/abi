@@ -128,7 +128,7 @@ export function SearchBar({ workspaceId, graphUris, onPick }: SearchBarProps) {
               inputRef.current?.blur()
             }
           }}
-          placeholder="Search the graph — find a class or an individual by name…"
+          placeholder="Search the graph — find a class or an instance by name…"
           data-testid="explore-search-input"
           className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
         />
@@ -176,7 +176,7 @@ export function SearchBar({ workspaceId, graphUris, onPick }: SearchBarProps) {
                 </Group>
               )}
               {individuals.length > 0 && (
-                <Group title="Individuals">
+                <Group title="Instances">
                   {individuals.map((h, i) => {
                     const idx = classes.length + i
                     return (

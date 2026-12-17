@@ -2,9 +2,18 @@
 `keys`).
 
 A run's agent session gets the secrets of its `agent_session` profile: the key named in each of the profile's secret
-slots. The session's start records those names on the run (`Run.secret_keys`, read by `AgentSessionRuns`): names only,
-never a value. So the scan of a branch uses the keys its own runs recorded, and a profile deleted later, or a profile of
-another member, stops nothing.
+slots, but the one a person's own login replaces. Each launch of its agent records the names it gave on the session
+(`Session.keys_given`, read by `given`): the scan takes those, so a run on its person's login is never scanned for the
+organisation's key its sandbox never got. A launch records only the keys the session's owner may `Use`, before it sends
+anything: a key the delivery refuses never reaches the record. Where the session records none (stored before, read in
+another process, or not read), the names its start recorded on the run (`Run.secret_keys`: each slot of its profile)
+count only for those its starter may `Use` (`usable`): a slot naming a key they may not use was refused, never sent.
+Names only, never a value. So the scan of a branch, the work service's own check, uses only keys that the people who
+started its runs could hand to a sandbox, and a profile deleted later, or a profile of another member, stops nothing.
+
+**A starter not known** (a run with no session, or a session that is not read): its keys are checked for the person
+who moves the task instead; a key they may not use either stops the scan by its name (`SecretsUnopened`), as nothing
+lands unchecked and the work service scans no key for someone who could not use it.
 
 **The runs a branch holds the work of.** The runs of each task whose runs worked on the branch (`Run.branch`), with
 the runs of its subtasks: a run cut from a branch of that set (`Run.base`) brings its own branch into it, as a subtask
@@ -67,13 +76,23 @@ class RunSecretKeys:
         runs: RunRepository,
         profile_of: Callable[[str], str],
         secrets_of: Callable[[str], Mapping[str, str] | None],
+        given: Callable[[str], Sequence[str] | None] | None = None,
+        usable: Callable[
+            [str | None, Sequence[str]], tuple[Sequence[str], Sequence[str]]
+        ]
+        | None = None,
     ) -> None:
         """`profile_of`: the profile a run's provider names. `secrets_of(profile)`: the profile's secret slots (slot to
         key), read as the caller from a worker thread; None when the profile is not read. Read only for a run that
-        recorded no keys."""
+        recorded no keys. `given(session_id)`: the key names its session's launches got, from a worker thread; None
+        when not recorded. `usable(session_id, keys)`, from a worker thread, for keys a session did not record: those
+        to scan (its starter may `Use` them; with no starter known, the caller may) and those that stop the scan (no
+        starter known, and the caller may not use them). None: every key counts (no secret service to ask)."""
         self._runs = runs
         self._profile_of = profile_of
         self._secrets_of = secrets_of
+        self._given = given
+        self._usable = usable
 
     async def __call__(
         self, project_id: int, branch: str | None = None
@@ -82,19 +101,44 @@ class RunSecretKeys:
         if branch is not None:
             runs = runs_on(runs, branch)
         keys: list[str] = []
-        unknown: set[str] = set()
-        for run in runs:
-            if run.secret_keys is not None:
-                keys.extend(run.secret_keys)
-            else:
-                unknown.add(self._profile_of(run.preset.provider))
         refused: list[str] = []
-        for profile in sorted(unknown):
-            slots = await asyncio.to_thread(self._secrets_of, profile)
-            if slots is None:
-                refused.append(unread(profile))
+        # Keys no launch recorded, by the session that may have got them (None: no session).
+        unrecorded: dict[str | None, list[str]] = {}
+        profiles: dict[str, Mapping[str, str] | None] = {}
+        for run in runs:
+            got = (
+                await asyncio.to_thread(self._given, run.session_id)
+                if self._given is not None and run.session_id
+                else None
+            )
+            if got is not None:
+                keys.extend(
+                    got
+                )  # recorded by its launches: only keys its owner may use
+                continue
+            if run.secret_keys is not None:
+                slots: Sequence[str] = run.secret_keys
             else:
-                keys.extend(key for key in slots.values() if key)
+                profile = self._profile_of(run.preset.provider)
+                if profile not in profiles:
+                    profiles[profile] = await asyncio.to_thread(
+                        self._secrets_of, profile
+                    )
+                read = profiles[profile]
+                if read is None:
+                    if unread(profile) not in refused:
+                        refused.append(unread(profile))
+                    continue
+                slots = [key for key in read.values() if key]
+            unrecorded.setdefault(run.session_id or None, []).extend(slots)
+        for session_id, slots in unrecorded.items():
+            wanted = tuple(dict.fromkeys(key for key in slots if key))
+            if self._usable is None:
+                keys.extend(wanted)
+                continue
+            scanned, stopped = await asyncio.to_thread(self._usable, session_id, wanted)
+            keys.extend(scanned)
+            refused.extend(key for key in stopped if key not in refused)
         if refused:
             raise SecretsUnopened(tuple(refused))
         return tuple(dict.fromkeys(key for key in keys if key))

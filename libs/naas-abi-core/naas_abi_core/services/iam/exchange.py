@@ -50,7 +50,7 @@ from naas_abi_core.engine.nats_auth import (
     IssuedToken,
     TokenClaims,
 )
-from naas_abi_core.services.iam import modules
+from naas_abi_core.services.iam import agent_accounts, modules
 from naas_abi_core.services.iam.IAMPorts import (
     SUBJECT_TOKEN_TYPES,
     TOKEN_TYPE_ACCESS_TOKEN,
@@ -354,7 +354,7 @@ class TokenExchanger:
         if subject.renewing is not None:
             return subject.renewing.actor, subject.renewing.actor_name
         if resource:
-            account = self._module_account(resource)
+            account = self._module_account(resource, subject)
             return account.id, account.name
         requester = self._iam.resolve_principal(ctx.principal)
         if requester is None or requester.kind != "service_account":
@@ -363,11 +363,14 @@ class TokenExchanger:
             )
         return requester.id, requester.name
 
-    def _module_account(self, resource: str) -> PrincipalRecord:
+    def _module_account(self, resource: str, subject: _Subject) -> PrincipalRecord:
         """The account of the module a resource names: a discovery module,
         agent, app, model or job of it, or the module's own account
         (``abi:-:-:iam:principal/<sa id>``), which is how a caller that only
-        knows the host it is calling (its ``<sa>``) names it."""
+        knows the host it is calling (its ``<sa>``) names it. The account of a
+        work agent (``agent_accounts``: a coordinator, a thread's agent, a
+        Master) named so acts for its own person alone: the subject must be the
+        person its account is owned by."""
         try:
             parsed = parse_resource_name(resource)
         except ValueError as exc:
@@ -378,11 +381,14 @@ class TokenExchanger:
                 found = self._iam.store.get_principal(parts[0])
             except IAMNotFoundError:
                 raise KeyRefusedError() from None
-            if (
-                found.kind != "service_account"
-                or not found.active
-                or modules.parse_account(found.name) is None
-            ):
+            if found.kind != "service_account" or not found.active:
+                raise KeyRefusedError()
+            agent = agent_accounts.parse_account(found.name)
+            if agent is not None:
+                if subject.user_id != agent.person or found.owner_id != agent.person:
+                    raise KeyRefusedError()
+                return found
+            if modules.parse_account(found.name) is None:
                 raise KeyRefusedError()
             return found
         if (

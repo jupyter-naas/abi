@@ -47,6 +47,7 @@ def team():
 def ontology_app():
     service = AsyncMock()
     service.list_ontology_files.return_value = []
+    service.workspace_dictionary.return_value = {}
     app = FastAPI()
     app.include_router(http.router, prefix="/api/ontology")
     app.dependency_overrides[get_ontology_service] = lambda: service
@@ -222,6 +223,7 @@ async def test_a_deny_on_one_ontology_takes_it_out_of_every_read(team) -> None:
 
     service = SimpleNamespace(
         list_ontology_files=AsyncMock(side_effect=list_ontology_files),
+        ontology_stats=AsyncMock(return_value={}),
         list_classes=AsyncMock(side_effect=list_classes),
         workspace_dictionary=AsyncMock(return_value={}),
         list_items=AsyncMock(return_value=[]),
@@ -666,13 +668,19 @@ def test_ontology_writes_are_the_workspaces_activity(workspace_activity):
         created_at=datetime(2026, 12, 2),
         updated_at=datetime(2026, 12, 2),
     )
+    # A class goes to an ontology the workspace made (#1718): the service resolves it.
     service = SimpleNamespace(
-        create_entity=AsyncMock(return_value=item), delete_item=AsyncMock(return_value=None)
+        editable_ontology=AsyncMock(return_value=SimpleNamespace(iri="https://example.org/Sales")),
+        add_class=AsyncMock(return_value=item),
+        delete_item=AsyncMock(return_value=None),
     )
 
     async def run() -> None:
         await http.create_entity(
-            EntityCreate(name="Invoice"), workspace_id="ws-1", ontology_service=service
+            EntityCreate(name="Invoice"),
+            workspace_id="ws-1",
+            ontology_service=service,
+            catalog_refs=[],
         )
         await http.delete_item("abi:Invoice", workspace_id="ws-1", ontology_service=service)
 

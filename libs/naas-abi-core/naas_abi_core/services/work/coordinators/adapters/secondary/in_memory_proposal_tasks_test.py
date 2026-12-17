@@ -14,8 +14,8 @@ class Harness:
     def __init__(self, tasks: InMemoryProposalTasks) -> None:
         self._tasks = tasks
 
-    async def add(self, project_id, archived=False, stage="in_progress"):
-        return self._tasks.add(project_id, archived, stage)
+    async def add(self, project_id, archived=False, stage="in_progress", owner_id=None):
+        return self._tasks.add(project_id, archived, stage, owner_id)
 
     async def archive(self, task_id):
         self._tasks.archive(task_id)

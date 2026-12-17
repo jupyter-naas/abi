@@ -10,7 +10,8 @@ export type AccessSection = AccessPage;
  * whoever may create one too (they build it without the list), and to whoever may list the
  * attachments (they see the policies held here and who holds each: rights come from
  * policies). Nothing here depends on the level: the API answers the platform-only actions
- * (service accounts, approvals, the simulator, the audit) false at an org or a workspace.
+ * (service accounts, approvals, the simulator) false at an org or a workspace. The audit is
+ * Activity's Administration filter (`/settings/activity?view=events&scope=admin`, #1862).
  */
 export const ACCESS_SECTIONS: { id: AccessSection; label: string; needs: string[] }[] = [
   // Groups first: a person's access is the groups they are in (their workspaces, their level);
@@ -20,7 +21,6 @@ export const ACCESS_SECTIONS: { id: AccessSection; label: string; needs: string[
   { id: 'service-accounts', label: 'Service accounts', needs: ['iam:ListPrincipals'] },
   { id: 'approvals', label: 'Module approvals', needs: ['iam:ListManifests'] },
   { id: 'simulator', label: 'Simulator', needs: ['iam:Explain'] },
-  { id: 'audit', label: 'Audit', needs: ['nexus:ReadSystem'] },
 ];
 
 /** The pages of each level's Access: an organization and a workspace have Groups and Policies. */

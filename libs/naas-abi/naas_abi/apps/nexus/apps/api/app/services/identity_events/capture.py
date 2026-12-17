@@ -65,6 +65,27 @@ _BOOKKEEPING = {"id", "created_at", "updated_at"}
 # Named in changed_fields, value never logged.
 _PERSONAL: dict[str, set[str]] = {
     "user": {"name", "email", "avatar", "organization", "job_title", "bio"},
+    # A member's profile in an organization: who they are, in their words.
+    "organization_member": {
+        "name",
+        "avatar",
+        "organization_name",
+        "service_line",
+        "country",
+        "interest",
+        "job_title",
+        "bio",
+    },
+    # How to reach the organization: its contact and postal address.
+    "organization": {
+        "contact_email",
+        "website",
+        "address_line1",
+        "address_line2",
+        "postal_code",
+        "city",
+        "country",
+    },
     "agent": {"system_prompt"},
 }
 _FIELD_ALIASES: dict[str, dict[str, str]] = {
@@ -144,6 +165,11 @@ def build_identity_event(
     if kind == "user":
         user_id = values["id"]
         name = verb(("CreateUser", "UpdateUser", "DeleteUser"))
+        # An account is deleted by retiring its row (``deleted_at`` set): its
+        # deletion, not an update of it (#1868).
+        retired = changes.get("deleted_at")
+        if op == "update" and retired is not None and retired[0] is None and retired[1]:
+            name, record_key = "DeleteUser", "deletes"
         return EVENT_CLASSES[name](
             label=EVENT_CLASSES[name]._name,
             target_user_id=user_id,

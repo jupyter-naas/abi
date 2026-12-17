@@ -5,6 +5,7 @@ organisation's `MasterAgent` writes them, under each Master's lock, so a save re
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from naas_abi_core.services.document.DocumentPort import FieldSpec, Value
@@ -16,6 +17,7 @@ from naas_abi_core.services.work.master.domain.models import (
     MasterSession,
     key_of,
     key_text,
+    valid_person,
 )
 from naas_abi_core.services.work.store.documents import (
     Collection,
@@ -33,11 +35,22 @@ SESSIONS = Collection(
     ),
     schema=2,
     upcasts={1: lambda data: {**data, "by": None}},  # shape 2: the admin it runs for
+    person=lambda document_id, data: person_of(document_id, data),
 )
 
 
+def person_of(document_id: str, data: Mapping[str, Any] | None) -> str | None:
+    """The person a Master's document is of (`Collection.person`): its key's (its id, `key_text`)."""
+    text = data.get("key") if data is not None else None
+    try:
+        person = key_of(text if isinstance(text, str) else document_id).person
+    except ValueError:
+        return None
+    return person if valid_person(person) else None
+
+
 def partition_of(key: MasterKey) -> Partition:
-    """Where a Master's documents live: its coordinator's scope, the owner's in its organisation."""
+    """Where a Master's documents live: its coordinator's scope, a person's own in its organisation."""
     if key.kind is MasterKind.PROJECT:
         assert isinstance(key.id, int)
         return Partition.project(key.id)
@@ -111,13 +124,13 @@ class DocumentMasterSessions:
             SESSIONS, [("organisation", "eq", self._organisation)]
         )
         return sorted(
-            (_session(s) for s in found), key=lambda s: (not s.key.owners, s.key)
+            (_session(s) for s in found), key=lambda s: (not s.key.personal, s.key)
         )
 
     async def save(self, session: MasterSession) -> None:
         key = session.key
         if (
-            key.kind in (MasterKind.OWNER, MasterKind.ORGANISATION)
+            key.kind in (MasterKind.PERSON, MasterKind.ORGANISATION)
             and key.id != self._organisation
         ):
             raise ValueError(

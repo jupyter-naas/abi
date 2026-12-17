@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from naas_abi_core.services.work.runs.domain.models import (
     SessionBlocked,
     SessionFailed,
+    SessionFailure,
+    SessionGone,
     SessionStart,
     SessionStarted,
     SessionState,
@@ -26,15 +28,25 @@ class Session:
 class InMemoryRuns:
     def __init__(self) -> None:
         self.sessions: dict[str, Session] = {}
+        # The sessions whose open requests the work service took (`Runs.taken`).
+        self.taken_sessions: set[str] = set()
         self.started: list[SessionStart] = []
         self.resumed: list[tuple[str, str]] = []
         self.prompted: list[tuple[str, str]] = []
         self.cancelled: list[str] = []
         self.stopped: list[str] = []
+        self.closed: list[str] = []
+        # Stopped (read CLOSED) and still open, as the service's stop and idle stop leave a session: a close ends them.
+        self.still_open: set[str] = set()
         # What the next calls do instead: an error raised, by operation ("start", "resume", "prompt", "stop",
         # "cancel"), once each. A start or resume that stops at a request first (`waiting`).
         self.failures: dict[str, SessionFailed] = {}
+        # Why a session failed, as the agent session service says it (`fail_session`).
+        self.reasons: dict[str, SessionFailure] = {}
         self.waiting = False
+        # The state a new session reports first, when not RUNNING (or WAITING with `waiting`): STARTING, as the
+        # service reports an agent still coming up.
+        self.start_state: SessionState | None = None
         # What a build's sandbox says it cut the task's branch from, when not what it was asked for.
         self.cut: SessionStarted | None = None
         self._ids = itertools.count(1)
@@ -43,6 +55,14 @@ class InMemoryRuns:
     def set_state(self, session_id: str, state: SessionState) -> None:
         """What the agent session service reports next: a turn ended (`IDLE`), a request opened (`WAITING`)…"""
         self.sessions[session_id].state = state
+
+    def fail_session(
+        self, session_id: str, reason: str | None = None, code: str | None = None
+    ) -> None:
+        """The session failed (its agent never started), saying `reason` with its `code`, as the service reports it."""
+        self.sessions[session_id].state = SessionState.FAILED
+        if reason is not None or code is not None:
+            self.reasons[session_id] = SessionFailure(reason, code)
 
     def fail(self, operation: str, error: SessionFailed | str) -> None:
         self.failures[operation] = (
@@ -64,6 +84,8 @@ class InMemoryRuns:
         self._raise("start")
         session_id = f"session-{next(self._ids)}"
         state = SessionState.WAITING if self.waiting else SessionState.RUNNING
+        if self.start_state is not None:
+            state = self.start_state
         self.sessions[session_id] = Session(session_id, spec, state, [spec.brief])
         self._by_run[spec.run_id] = session_id
         self.started.append(spec)
@@ -97,6 +119,9 @@ class InMemoryRuns:
     ) -> SessionStarted:
         session = self._session(session_id)
         self._raise("resume")
+        if session.state is SessionState.FAILED:
+            # As the service says it: a failed session never runs again.
+            raise SessionGone(f"Session {session_id} is failed")
         session.state = (
             SessionState.WAITING
             if self.waiting
@@ -131,8 +156,26 @@ class InMemoryRuns:
         self._raise("stop")
         if not session.state.ended:
             session.state = SessionState.CLOSED
+            self.still_open.add(session_id)
             self.stopped.append(session_id)
+
+    async def close(self, session_id: str) -> bool:
+        """Its agent and its sandbox stop, for good: it never resumes. Whether it closed one still open."""
+        session = self._session(session_id)
+        self._raise("close")
+        if session.state is SessionState.CLOSED and session_id not in self.still_open:
+            return False
+        session.state = SessionState.CLOSED
+        self.still_open.discard(session_id)
+        self.closed.append(session_id)
+        return True
 
     async def state(self, session_id: str) -> SessionState | None:
         session = self.sessions.get(session_id)
         return session.state if session is not None else None
+
+    async def taken(self, session_id: str) -> bool:
+        return session_id in self.taken_sessions
+
+    async def failure(self, session_id: str) -> SessionFailure | None:
+        return self.reasons.get(session_id)

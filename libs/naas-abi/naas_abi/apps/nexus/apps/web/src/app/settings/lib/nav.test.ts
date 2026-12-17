@@ -74,7 +74,6 @@ describe('platformSettingsGroups', () => {
       ['Service accounts', '/settings/access/service-accounts'],
       ['Module approvals', '/settings/access/approvals'],
       ['Simulator', '/settings/access/simulator'],
-      ['Audit', '/settings/access/audit'],
       ['Models', '/settings/models'],
     ]);
     // The detail of a feature, as a workspace's Features group (#1911): an organization's, picked atop.
@@ -161,7 +160,6 @@ describe('platformSettingsGroups', () => {
       'access-service-accounts': ['iam:ListPrincipals'],
       'access-approvals': ['iam:ListManifests'],
       'access-simulator': ['iam:Explain'],
-      'access-audit': ['nexus:ReadSystem'],
     };
     const single: Record<string, string> = { drives: 'nexus:ListDrives', models: 'iam:ListPolicies' };
     for (const item of platformSettingsGroups.flatMap((group) => group.items)) {
@@ -182,8 +180,8 @@ describe('what the caller sees', () => {
   it('shows a platform admin everything, General first', () => {
     // 48: Live traffic became the Live mode of Traces (#1872), the Event store Activity's Types (#1871);
     // Datasets and Vectors moved from Access to the Features group (#1911); 51: Agents, Apps and
-    // Orchestrations joined it (#1982).
-    expect(ids(platformAdmin)).toHaveLength(51);
+    // Orchestrations joined it (#1982); 50: Access › Audit is Activity's Administration filter (#1862).
+    expect(ids(platformAdmin)).toHaveLength(50);
     expect(ids(platformAdmin)).toContain('users');
     expect(ids(platformAdmin)).toContain('drives');
     expect(visiblePlatformSettingsGroups(platformAdmin).map((group) => group.label)).toEqual(GROUPS);
@@ -202,12 +200,11 @@ describe('what the caller sees', () => {
     expect(firstPlatformSettingsPath(holdingsLister)).toBe('/settings/users');
   });
 
-  it('shows a reader of the system everything but Users and the IAM pages of Access, its Audit included', () => {
+  it('shows a reader of the system everything but Users and the IAM pages of Access', () => {
     expect(ids(systemReader).filter((id) => id.startsWith('access-'))).toEqual([
       'access-features',
       'access-core-services',
       'access-modules',
-      'access-audit',
     ]);
     expect(ids(systemReader).filter((id) => id.startsWith('features-'))).toEqual([
       'features-agents',
@@ -229,7 +226,7 @@ describe('what the caller sees', () => {
     const groups = visiblePlatformSettingsGroups(systemReader);
     expect(groups.map((group) => group.label)).toEqual(GROUPS);
     expect(groups[0].items.map((item) => item.label)).toEqual(['General', 'Theme', 'Organizations']);
-    expect(groups[1].items.map((item) => item.label)).toEqual(['Features', 'Core Services', 'Modules', 'Audit']);
+    expect(groups[1].items.map((item) => item.label)).toEqual(['Features', 'Core Services', 'Modules']);
     expect(groups[2].items.map((item) => item.label)).toEqual([
       'Agents',
       'Apps',

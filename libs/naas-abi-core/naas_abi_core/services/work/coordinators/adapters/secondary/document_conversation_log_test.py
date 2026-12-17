@@ -33,7 +33,7 @@ async def test_an_entry_and_a_read_mark_live_in_their_coordinator_s_partition(
     await log.mark_read(ACME, added.id, thread=7)
 
     raw = work_store.documents.get(ENTRIES.name, f"o1:{added.id}").data
-    read = work_store.documents.get(READS.name, "workspace:3:thread:7").data
+    read = work_store.documents.get(READS.name, "workspace:3:ann:thread:7").data
     assert (raw["_partition"], raw["_schema"], raw["organisation"]) == (
         "workspace:3",
         1,

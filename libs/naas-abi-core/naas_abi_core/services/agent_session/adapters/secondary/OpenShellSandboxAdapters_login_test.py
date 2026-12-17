@@ -69,8 +69,9 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
     CodingEnvironmentService,
 )
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam.names import anywhere
 from naas_abi_core.services.iam.tests.authorization_contract import contract_iam, wire
-from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness
+from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness, statement
 from naas_abi_core.services.secret.Secret import Secret
 
 KEY_PROVIDER = "abi-claude-code"
@@ -363,3 +364,32 @@ def test_an_error_of_a_login_grant_never_holds_the_value(world, running, monkeyp
     assert ("sk-ant-" in text) is False
     # Not chained: the original error (with the value) is not shown with it.
     assert failed.value.__suppress_context__ is True
+
+
+def test_a_launch_records_only_a_key_its_owner_may_use_before_it_grants_it(
+    world, running
+):
+    """The sandbox's delivery checks ``secret:Use`` for the session's owner
+    before the launch records a key: a key its owner may use is recorded (the
+    secret scan of the work checks it); one they may not use is never recorded,
+    and its start is refused with nothing granted."""
+    alice = _owner(world)
+    session = _start(world, running, alice, credential=ORGANISATION)
+    wait_state(running.service, session.id, "idle")
+    stored = running.service.store.get_session(session.id)
+    assert stored.keys_given == (KEY,)
+
+    bob = world.h.user("bob")  # may make sandboxes, may not use the key
+    world.h.grant(
+        bob.id,
+        statement(
+            "Allow",
+            ["coding_environment:*"],
+            anywhere(f"coding_environment:environment/{bob.id}/*"),
+        ),
+    )
+    granted = dict(world.state.providers)  # alice's grant
+    refused = _start(world, running, bob, credential=ORGANISATION)
+    wait_state(running.service, refused.id, "failed")
+    assert running.service.store.get_session(refused.id).keys_given == ()
+    assert world.state.providers == granted  # nothing granted for bob

@@ -923,3 +923,45 @@ def test_a_stream_keeps_the_scope_it_was_opened_with(monkeypatch):
         client.close()
     assert len(seen) >= 4  # open, start, read, close
     assert all(who == "usr-ada" and scope == read_only for who, scope in seen)
+
+
+@pytest.mark.parametrize(
+    ("name", "for_person", "agent"),
+    [
+        # A work agent's account, named: always one.
+        ("agent-name", True, True),
+        # Its id only, acting for a person: it may be one, so it counts as one (fails closed).
+        (None, True, True),
+        # Its id only, for no person: no delegation to use, nothing to widen.
+        (None, False, False),
+        # A module's account, named: not one.
+        ("module-x", True, False),
+    ],
+)
+def test_an_account_named_by_its_id_only_counts_as_a_work_agent(
+    name, for_person, agent
+):
+    """A work agent's account calls over NATS with its delegation for its person only: one whose context carries
+    only its id is not taken for a module, which would get the engine's token for that person."""
+    from naas_abi_core.engine.call_context import CallContext, Principal
+    from naas_abi_core.engine.nats_rpc import _Acting
+    from naas_abi_core.services.iam.agent_accounts import coordinator_account_name
+
+    if name == "agent-name":
+        name = coordinator_account_name("org-1", "usr_mia", "project:3")
+    context = CallContext(
+        principal=Principal(id="sa_1", kind="service_account", name=name),
+        on_behalf_of=Principal(id="usr_mia", kind="user") if for_person else None,
+    )
+    assert _Acting(context).agent is agent
+
+
+def test_a_first_party_account_named_by_its_id_is_not_a_work_agent():
+    from naas_abi_core.engine.call_context import CallContext, Principal
+    from naas_abi_core.engine.nats_rpc import _Acting
+
+    context = CallContext(
+        principal=Principal(id="api", kind="service_account"),
+        on_behalf_of=Principal(id="usr_mia", kind="user"),
+    )
+    assert _Acting(context).agent is False

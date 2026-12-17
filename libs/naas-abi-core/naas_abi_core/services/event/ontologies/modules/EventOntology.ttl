@@ -79,3 +79,25 @@ abi:triggeredVia a owl:DatatypeProperty ;
     rdfs:domain abi:LogProcess ;
     rdfs:range xsd:string ;
     skos:definition "Channel that triggered the event, e.g. api, configuration, system. Populated by EventService.publish() from the request context if not set by the caller."@en .
+
+# The actor in the one form every store uses (#1864): the IAM principal id of the
+# call, as the activity log's actor_id names it.
+abi:actorId a owl:DatatypeProperty ;
+    rdfs:label "actor id"@en ;
+    rdfs:domain abi:LogProcess ;
+    rdfs:range xsd:string ;
+    skos:definition "IAM principal id of whom the event happened for: the call's user, else the service account that made the call. The same identifier as the activity log's actor. Populated by EventService.publish() from the request context if not set by the caller."@en .
+
+# The correlation key of the event (#1864): a request's spans, its events and its
+# activity log row share it.
+abi:traceId a owl:DatatypeProperty ;
+    rdfs:label "trace id"@en ;
+    rdfs:domain abi:LogProcess ;
+    rdfs:range xsd:string ;
+    skos:definition "W3C trace id (32 hex digits) of the work the event happened in: the key shared by its spans, its events and its activity log row. Populated by EventService.publish() from the call's trace if not set by the caller."@en .
+
+abi:spanId a owl:DatatypeProperty ;
+    rdfs:label "span id"@en ;
+    rdfs:domain abi:LogProcess ;
+    rdfs:range xsd:string ;
+    skos:definition "W3C span id (16 hex digits) of the span current when the event was published, in the trace of trace id. Populated by EventService.publish() if not set by the caller."@en .

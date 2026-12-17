@@ -159,6 +159,27 @@ def test_custom_endpoint_still_rejects_private_lan_ip() -> None:
         validated_provider_endpoint(config)
 
 
+def _abi_config(endpoint: str | None) -> ProviderConfig:
+    return ProviderConfig(
+        id="p1", name="Abi", type="abi", enabled=True, endpoint=endpoint, model="Abi"
+    )
+
+
+def test_an_abi_endpoint_is_in_process_or_none() -> None:
+    """The ABI server path is removed (#1458): ``inprocess://`` is the one ``abi``
+    endpoint, whatever origins the deployment lists."""
+    assert validated_provider_endpoint(_abi_config("inprocess://abi")) == "inprocess://abi"
+    assert validated_provider_endpoint(_abi_config(None)) is None
+    for endpoint in ("https://abi.example.com", "http://abi-server:9879", "inprocess"):
+        with pytest.raises(UnsafeProviderEndpointError):
+            validated_provider_endpoint(_abi_config(endpoint))
+
+
+def test_the_abi_server_calls_are_gone() -> None:
+    assert not hasattr(provider_runtime, "stream_with_abi")
+    assert not hasattr(provider_runtime, "agent_path_segment")
+
+
 @pytest.mark.asyncio
 async def test_complete_chat_carries_the_injection_preamble_into_the_abi_agent(
     monkeypatch,

@@ -313,6 +313,20 @@ class EnsureUserResponse(_message.Message):
     error: _common_pb2.CallError
     def __init__(self, user_id: _Optional[str] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
+class OwnForgeUserRequest(_message.Message):
+    __slots__ = ("context",)
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ...) -> None: ...
+
+class OwnForgeUserResponse(_message.Message):
+    __slots__ = ("error", "username")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    USERNAME_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    username: str
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., username: _Optional[str] = ...) -> None: ...
+
 class EnsureRepoRequest(_message.Message):
     __slots__ = ("context", "owner", "name", "private", "auto_init", "forge")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]

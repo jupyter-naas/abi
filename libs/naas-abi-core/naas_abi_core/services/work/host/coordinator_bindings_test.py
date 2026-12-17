@@ -1,0 +1,176 @@
+"""The bindings of coordinators and Masters to the platform: the right each request step needs, the offer of the
+organisation's workspaces, and secrets that never give a value."""
+
+import pytest
+
+from naas_abi_core.services.work.coordinators.domain.models import (
+    InvalidRequest,
+    Recipe,
+)
+from naas_abi_core.services.work.coordinators.domain.secret_models import SecretsScope
+from naas_abi_core.services.work.host.coordinator_bindings import (
+    NamedCoordinatorSecrets,
+    OfferCoordinatorModels,
+    OfferMasterModels,
+    step_action,
+)
+from naas_abi_core.services.work.master.domain.models import (
+    InvalidRequest as MasterInvalid,
+)
+from naas_abi_core.services.work.runs.adapters.secondary.in_memory_offered_models import (
+    InMemoryOfferedModels,
+)
+from naas_abi_core.services.work.runs.domain.models import OfferedModel
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.mark.parametrize(
+    ("step", "action"),
+    [
+        ("land", "work:LandTask"),
+        ("move:review", "work:MoveTask"),
+        ("lift-hold", "work:StartRun"),
+        ("landing:on", "work:LandTask"),
+        ("landing:off", "work:LandTask"),
+        ("master", None),
+        ("api:POST /api/work/tasks/4/notes", "work:AddNote"),
+        ("api:POST /api/work/tasks/4/move", "work:MoveTask"),
+        ("api:POST /api/work/projects/2/tasks", "work:CreateTask"),
+        ("api:DELETE /api/work/tasks/4/links/5", "work:LinkTasks"),
+        ("api:POST /api/work/tasks/4/runs/r1/stop", "work:StopRun"),
+        ("api:PATCH /api/work/tasks/4", "work:UpdateTask"),
+        ("git:push", "work:LandTask"),
+    ],
+)
+def test_each_step_needs_its_right(step, action):
+    assert step_action(step) == action
+
+
+def test_each_write_route_a_master_calls_needs_its_own_right():
+    """Each write of `api_routes.ROUTES`, by its method and path, needs the work action of the web app's route that does
+    the same (a landing, `work:LandTask`), never only the right to change a task: a new route without its action
+    fails here."""
+    from naas_abi_core.services.work.api_routes import ROUTES
+
+    expected = {
+        ("POST", "/api/work/projects/{project_id}/tasks"): "work:CreateTask",
+        ("PATCH", "/api/work/tasks/{task_id}"): "work:UpdateTask",
+        ("POST", "/api/work/tasks/{task_id}/notes"): "work:AddNote",
+        ("POST", "/api/work/tasks/{task_id}/move"): "work:MoveTask",
+        ("POST", "/api/work/tasks/{task_id}/approve"): "work:ApproveStage",
+        ("POST", "/api/work/tasks/{task_id}/land"): "work:LandTask",
+        ("POST", "/api/work/tasks/{task_id}/archive"): "work:ArchiveTask",
+        ("POST", "/api/work/tasks/{task_id}/unarchive"): "work:ArchiveTask",
+        ("POST", "/api/work/tasks/{task_id}/links"): "work:LinkTasks",
+        ("DELETE", "/api/work/tasks/{task_id}/links/{other_id}"): "work:LinkTasks",
+        ("POST", "/api/work/tasks/{task_id}/runs"): "work:StartRun",
+        ("POST", "/api/work/tasks/{task_id}/runs/{run_id}/stop"): "work:StopRun",
+    }
+    ids = {"{task_id}": "44", "{project_id}": "4", "{run_id}": "r1", "{other_id}": "45"}
+    writes = {}
+    for route in ROUTES:
+        if route.method == "GET":
+            continue
+        path = route.path
+        for name, value in ids.items():
+            path = path.replace(name, value)
+        writes[(route.method, route.path)] = step_action(f"api:{route.method} {path}")
+    assert writes == expected
+
+
+def offer() -> InMemoryOfferedModels:
+    models = InMemoryOfferedModels()
+    models.offer = {"ws-2": {"claude": (OfferedModel("claude", "opus"),)}}
+    return models
+
+
+async def workspaces() -> list[str]:
+    return ["ws-1", "ws-2"]
+
+
+async def test_a_recipe_takes_a_model_one_workspace_of_the_organisation_offers():
+    models = OfferCoordinatorModels(offer(), workspaces)
+    assert await models.check_recipe(Recipe("claude", "opus")) == Recipe(
+        "claude", "opus", None
+    )
+    assert await models.check_recipe(Recipe("claude")) == Recipe("claude", None, None)
+    with pytest.raises(InvalidRequest, match="No workspace of the organisation"):
+        await models.check_recipe(Recipe("claude", "haiku"))
+
+
+async def test_a_masters_recipe_takes_its_workspaces_offer():
+    models = OfferMasterModels(offer(), workspaces)
+    assert await models.check_recipe("claude", "opus", None, "ws-2") == (
+        "claude",
+        "opus",
+        None,
+    )
+    assert await models.check_recipe("claude", "opus", None, None) == (
+        "claude",
+        "opus",
+        None,
+    )
+    with pytest.raises(MasterInvalid, match="The workspace offers no"):
+        await models.check_recipe("claude", "opus", None, "ws-1")
+
+
+async def test_secrets_never_give_a_value():
+    secrets = NamedCoordinatorSecrets()
+    scope = SecretsScope("ws-1", 3, "acme/web")
+    assert await secrets.available(scope) == []
+    assert await secrets.masks(None) == []
+    with pytest.raises(InvalidRequest, match="no secret's value"):
+        await secrets.values(scope, ["TOKEN"])
+
+
+async def test_an_action_is_asked_on_the_task_s_own_resource_or_a_new_one_of_the_project():
+    """As the work service asks a person's direct action: a task's own resource, a create's new task of the project.
+    A project IAM does not know is refused."""
+    from naas_abi_core.services.work.host.coordinator_bindings import IamActionRights
+
+    asked: list[tuple[str, str]] = []
+
+    def authorize(action: str, resource: str) -> bool:
+        asked.append((action, resource))
+        return not resource.endswith("/44")
+
+    rights = IamActionRights(
+        authorize,
+        lambda project: (
+            "abi:nexus:workspace/w1/work:project/7" if project == 7 else None
+        ),
+    )
+
+    assert await rights.may("MoveTask", 7, 44) is False
+    assert await rights.may("CreateTask", 7) is True
+    assert await rights.may("AddNote", 8, 1) is False
+    assert asked == [
+        ("work:MoveTask", "abi:nexus:workspace/w1/work:project/7/work:task/44"),
+        ("work:CreateTask", "abi:nexus:workspace/w1/work:project/7/work:task/-"),
+    ]
+
+
+def test_a_step_on_no_project_is_asked_on_the_organisation_s_new_task_never_a_task_id_there():
+    """No task lives in the organisation's own container: a step with no project is checked on its new task
+    (`task/-`), whatever task it names."""
+    from naas_abi_core.services.work.host.coordinator_bindings import (
+        IamRequestApprovers,
+    )
+
+    approvers = IamRequestApprovers(
+        authorizer=None,
+        project_container=lambda project: (
+            f"abi:nexus:workspace/w1/work:project/{project}"
+        ),
+        organisation_container=lambda: "abi:nexus:organization/o1",
+        members=lambda containers: set(),
+        workspace_containers=lambda project: [],
+    )
+
+    assert approvers._task_resource(None, 44) == (
+        "abi:nexus:organization/o1/work:task/-"
+    )
+    assert approvers._task_resource(7, 44) == (
+        "abi:nexus:workspace/w1/work:project/7/work:task/44"
+    )

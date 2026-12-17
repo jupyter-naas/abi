@@ -13,6 +13,7 @@ from typing import Any, TypeVar
 
 from naas_abi.apps.nexus.apps.api.app.services.oidc.port import (
     IdentityGateway,
+    IdentityServiceNotLoaded,
     PrincipalGateway,
     UserConflictError,
     UserSuspendedError,
@@ -21,7 +22,6 @@ from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.identity.IdentityPorts import (
     IIdentityService,
     ProviderInfo,
-    ProviderUnavailableError,
     SignIn,
 )
 from starlette.concurrency import run_in_threadpool
@@ -55,7 +55,7 @@ class EngineIdentityGateway(IdentityGateway):
     def _service(self) -> IIdentityService:
         service = self._identity()
         if service is None:
-            raise ProviderUnavailableError("The engine's identity service is not loaded")
+            raise IdentityServiceNotLoaded("The engine's identity service is not loaded")
         return service
 
     async def providers(self) -> tuple[list[ProviderInfo], str | None]:

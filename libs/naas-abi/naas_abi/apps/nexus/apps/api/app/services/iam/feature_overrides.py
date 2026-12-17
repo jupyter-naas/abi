@@ -24,7 +24,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import NO_ORG
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.iam import roles
 from naas_abi_core.services.iam.policy import PolicyDocument, Statement
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -228,7 +228,18 @@ async def migrate_feature_overrides(db: AsyncSession, flags: Any) -> int:
         # Not recorded: the next start moves them again (each step may), and
         # the overrides stay until then.
         return len(moves) - len(failed)
-    await db.execute(text("UPDATE workspaces SET feature_overrides = NULL"))
+    # Cleared through the ORM, not a text UPDATE: each workspace whose overrides
+    # moved is an UpdateWorkspace in the identity events (#1956).
+    from naas_abi.apps.nexus.apps.api.app.models import WorkspaceModel
+
+    kept = (
+        await db.execute(
+            select(WorkspaceModel).where(WorkspaceModel.feature_overrides.is_not(None))
+        )
+    ).scalars()
+    for workspace in kept:
+        workspace.feature_overrides = None  # type: ignore[assignment]
+    await db.flush()
     await db.execute(
         text("INSERT INTO iam_migrations (name, applied_at, report) VALUES (:n, :at, :r)"),
         {

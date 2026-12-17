@@ -37,7 +37,10 @@ class WaitNotifierNoopAdapter(WaitNotifier):
 
 
 class WaitNotifierRecordingAdapter(WaitNotifier):
-    """Records the waits (tests): ``open`` holds the keys still open."""
+    """Records the waits (tests): ``open`` holds the keys still open. A wait
+    that another service took (``session.taken_requests``) is recorded as
+    ``taken``, and opens no key, as the notification adapter opens no item for
+    it."""
 
     def __init__(self) -> None:
         self.open_keys: set[str] = set()
@@ -50,6 +53,9 @@ class WaitNotifierRecordingAdapter(WaitNotifier):
     def open(
         self, session: Session, request_id: str, kind: EventKind, title: str
     ) -> None:
+        if request_id in session.taken_requests:
+            self.history.append(("taken", self.key(session, request_id)))
+            return
         self.open_keys.add(self.key(session, request_id))
         self.history.append(("open", self.key(session, request_id)))
 

@@ -25,7 +25,9 @@ is the platform admin's (``DeleteVectorCollection``).
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -62,21 +64,47 @@ def conversation_of(name: str) -> str | None:
     return None
 
 
-async def _conversation_owners(conversation_ids: list[str]) -> dict[str, str]:
-    """The owner (``conversations.user_id``) of each conversation that exists."""
-    if not conversation_ids:
-        return {}
-    from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
+# The Nexus DB session of a call that runs on an event loop of its own (an agent tool,
+# ``run_db``): such a call must not use the API process's pool (``AsyncSessionLocal``),
+# whose connections belong to the API's loop.
+_session: ContextVar[Any | None] = ContextVar("vectors_access_session", default=None)
+
+
+@contextmanager
+def reading_on(db: Any) -> Iterator[None]:
+    """In this context, read the owners of conversations on ``db``, not on the API's
+    pool. The VectorsAgent tools call the routes in it, with the session of their call."""
+    token = _session.set(db)
+    try:
+        yield
+    finally:
+        _session.reset(token)
+
+
+async def _owners_on(db: Any, conversation_ids: list[str]) -> dict[str, str]:
     from naas_abi.apps.nexus.apps.api.app.models import ConversationModel
     from sqlalchemy import select
 
-    async with AsyncSessionLocal() as db:
-        rows = await db.execute(
-            select(ConversationModel.id, ConversationModel.user_id).where(
-                ConversationModel.id.in_(conversation_ids)
-            )
+    rows = await db.execute(
+        select(ConversationModel.id, ConversationModel.user_id).where(
+            ConversationModel.id.in_(conversation_ids)
         )
-        return {str(conversation): str(owner) for conversation, owner in rows.all()}
+    )
+    return {str(conversation): str(owner) for conversation, owner in rows.all()}
+
+
+async def _conversation_owners(conversation_ids: list[str]) -> dict[str, str]:
+    """The owner (``conversations.user_id``) of each conversation that exists: on the
+    session of ``reading_on``, else on the API's pool (a route)."""
+    if not conversation_ids:
+        return {}
+    db = _session.get()
+    if db is not None:
+        return await _owners_on(db, conversation_ids)
+    from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as db:
+        return await _owners_on(db, conversation_ids)
 
 
 async def _is_platform_admin(user_id: str) -> bool:
@@ -91,7 +119,9 @@ async def _readers_of_indexes(names: list[str], user_id: str) -> frozenset[str]:
     """The conversation indexes among ``names`` the user may see: all of them for the
     platform admin, else those of the user's own conversations."""
     indexes = {name: conversation_of(name) for name in names}
-    wanted = {name: conversation for name, conversation in indexes.items() if conversation}
+    wanted = {
+        name: conversation for name, conversation in indexes.items() if conversation is not None
+    }
     if not wanted:
         return frozenset()
     if await _is_platform_admin(user_id):
@@ -217,6 +247,7 @@ __all__ = [
     "closed_collections",
     "conversation_of",
     "placements_of",
+    "reading_on",
     "require_shown",
     "scope_of",
     "visible",

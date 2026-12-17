@@ -1,28 +1,31 @@
-"""Requests the owner approves.
+"""Requests a coordinator's person approves.
 
-A coordinator may ask the owner for what it may never do alone, from its main session or one of its threads:
-`coordinator.ask <task> --step …` holds 1 to `MAX_STEPS` steps on one task of its scope, run in order once
-approved: `land`, `move:<column>`, `lift-hold`, `landing:on`, `landing:off`. Its reason holds its diagnosis and what
-each step will do. Its chat logs the request as a `request` entry, which the owner hasn't read until they open the chat.
+A coordinator may ask its person for what it may never do alone, from its main session or one of its threads:
+`coordinator_ask(task, steps, reason)` holds 1 to `MAX_STEPS` steps on one task of its scope (its person's), run in order
+once approved: `land`, `move:<column>`, `lift-hold`, `landing:on`, `landing:off`. Its reason holds its diagnosis and
+what each step will do. Its chat logs the request as a `request` entry, which its person hasn't read until they open
+the chat.
 
-Only the owner settles a request, from the web app (`approve`, `decline`): no op of a coordinator, and no route the
-Master's `api` reaches, does. On Approve, a task gone, archived, or moved or changed since it was asked makes the request
-`stale`, and nothing runs. Otherwise each step goes through the owner's own path, in order, and the first refusal stops
-the rest: the request ends `failed`, saying why and which steps ran. Either way the task gets a note, the chat a `request`
+Who settles a request comes from `RequestApprovers` (`work.approvers`), asked per step: its person, and the project's
+request approvers too when a step needs a right the person doesn't hold; then only those approve it. They settle it
+from the web app (`approve`, `decline`, with who they are as `by`, which the request records): no op of a coordinator,
+and no route the Master's `api` reaches, does. On Approve, a task gone, archived, handed over to another person, or
+moved or changed since it was asked makes the request `stale`, and nothing runs. Otherwise each step runs as its
+approver, through their own path, never as the coordinator, in order, and the first refusal stops the rest: the request ends `failed`, saying why and which steps ran. Either way the task gets a note, the chat a `request`
 entry with how it ended as fields, and the coordinator wakes with the outcome. A request whose task is archived or
 deleted meanwhile goes stale on the 30 s tick. A thread's request keeps its entries in the thread's log, and its outcome
 wakes the thread; one that can't take it any more (wrapped up, closed) leaves it to the coordinator's main session.
 
 One open request per task: asking again replaces the coordinator's own open one there (`replaced`). At most
-`MAX_OPEN_REQUESTS` open per coordinator. An open request is the owner's to settle, not the coordinator's: it is no open
-item, so a coordinator doesn't stay up waiting for the owner.
+`MAX_OPEN_REQUESTS` open per coordinator. An open request is its approvers' to settle, not the coordinator's: it is no
+open item, so a coordinator doesn't stay up waiting for its person.
 
-A coordinator of any kind may ask for a Master of its own: `coordinator.master-ask [--task N]`, its
+A coordinator of any kind may ask for a Master of its own: `coordinator_master_ask(reason, task?)`, its
 diagnosis and what it needs the Master for as its reason. Such a request (kind `master`) has no steps and names a task
 only when given one; it counts toward `MAX_OPEN_REQUESTS`, and takes no part in the one-per-task rule. Each coordinator
 has one open Master request or one Master, live or starting: asking again replaces its open one, and asking while its
 Master runs is refused. Approve starts the Master (`CoordinatorMasters.start`): a start refused before anything starts
-leaves the request open and says why, so the owner can fix it and approve again; otherwise it ends `approved`, and its Master
+leaves the request open and says why, so it can be fixed and approved again; otherwise it ends `approved`, and its Master
 starts. Its task moving changes nothing: a Master's request goes stale only once its coordinator is
 switched off, found on Approve or by the tick.
 
@@ -39,18 +42,27 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from naas_abi_core.services.work.actor import Actor
+from naas_abi_core.services.work.approvers import (
+    LACKS,
+    Approvers,
+    RequestApprovers,
+    approvers_of,
+    lacking,
+)
 from naas_abi_core.services.work.coordinators.domain.conversations import (
     Conversations,
     your_master,
 )
 from naas_abi_core.services.work.coordinators.domain.coordinators import Coordinators
 from naas_abi_core.services.work.coordinators.domain.models import (
+    NOT_THEIRS,
     ActionRefused,
     CoordinatorError,
     CoordinatorKey,
     CoordinatorNotFound,
     EntryKind,
     InvalidRequest,
+    Kind,
     NewEntry,
     OutOfScope,
     Place,
@@ -73,10 +85,13 @@ from naas_abi_core.services.work.coordinators.domain.request_models import (
     RequestRefused,
     RequestState,
     RequestTask,
+    RightsUnread,
     Step,
     StepKind,
     parse_step,
+    rights,
     says,
+    step_rights,
 )
 from naas_abi_core.services.work.coordinators.ports import CoordinatorPlaces
 from naas_abi_core.services.work.coordinators.request_ports import (
@@ -90,11 +105,13 @@ log = logging.getLogger(__name__)
 TICK_SECONDS = 30.0
 FOLLOW_UP_LEASE = 60.0  # seconds after a settle before the sweep runs what it still owes: an approval in flight runs its own
 PREFIX = "Coordinator · "  # how a project's or workspace's label starts
-USAGE = "ask takes a task number and 1 to {n} steps, like `coordinator.ask 44 --step landing:off --step move:done`."
-MASTER_USAGE = "--task takes a task number, like `coordinator.master-ask --task 44`."
-SEND = "coordinator.master-send"
-MASTER_ASK = "coordinator.master-ask"
-STATUS = "coordinator.master-status"
+USAGE = '`coordinator_ask` takes a task number and 1 to {n} steps, like `coordinator_ask(task=44, steps=["landing:off", "move:done"], reason=...)`.'
+MASTER_USAGE = (
+    "`task` takes a task number, like `coordinator_master_ask(task=44, reason=...)`."
+)
+SEND = "coordinator_master_send"
+MASTER_ASK = "coordinator_master_ask"
+STATUS = "coordinator_master_status"
 NO_MASTERS = "This work service starts no Master for a coordinator."
 # How a settled request reads, in the chat (`entry`) and in what wakes its coordinator (`wake`).
 ENDED = {
@@ -115,7 +132,7 @@ def reason_text(text: object, what: str = STEPS_REASON) -> str:
     MAX_REQUEST_REASON."""
     if not isinstance(text, str) or not text.strip():
         raise InvalidRequest(
-            f"Give your reason as the text: {what}, which the owner reads before answering."
+            f"Give your reason as the text: {what}, which your person reads before answering."
         )
     text = text.strip()
     if len(text) > MAX_REQUEST_REASON:
@@ -126,7 +143,7 @@ def reason_text(text: object, what: str = STEPS_REASON) -> str:
 
 
 def decline_text(text: object) -> str | None:
-    """Why the owner declined, if they said: trimmed, None when empty, within MAX_DECLINE_REASON."""
+    """Why it was declined, if they said: trimmed, None when empty, within MAX_DECLINE_REASON."""
     if text is None:
         return None
     if not isinstance(text, str):
@@ -150,10 +167,17 @@ class Requests:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         every: float = TICK_SECONDS,
         masters: CoordinatorMasters | None = None,
+        approvers: RequestApprovers | None = None,
+        rights: Callable[[CoordinatorKey], Awaitable[str | None]] | None = None,
     ) -> None:
         """`masters`: the coordinators' Masters, which an approved Master's request starts. Without them, no
-        coordinator asks for one."""
+        coordinator asks for one. `approvers`: the rights each step needs; without them, its person alone settles a
+        request, and may do each step. `rights(key)`: why its coordinator may no longer act for its person (its person
+        left, lost the right, or their account can't act), None while it may: checked again at each approval, so a
+        request of a person who lost their role is never run (None: never asked)."""
         self._masters = masters
+        self._rights = rights
+        self._approvers = approvers
         self._store = store
         self._coordinators = coordinators
         self._conversations = conversations
@@ -177,6 +201,18 @@ class Requests:
         self._following: set[int] = (
             set()
         )  # requests whose follow-ups this process runs now: the sweep leaves them
+        self._listeners: list[Callable[[], None]] = []
+
+    def on_change(self, listener: Callable[[], None]) -> None:
+        """Hears each request kept open (asked, or asked again in place of another) and each one settled."""
+        self._listeners.append(listener)
+
+    def _changed(self) -> None:
+        for listener in list(self._listeners):
+            try:
+                listener()
+            except Exception:
+                log.exception("a listener of the requests failed")
 
     # Reading
 
@@ -219,6 +255,8 @@ class Requests:
                 raise InvalidRequest(f"No task #{number}.")
             if task.project_id not in {p.id for p in place.projects}:
                 raise OutOfScope(f"#{number} is in a project outside your scope.")
+            if not place.owns(task.owner_id):
+                raise OutOfScope(NOT_THEIRS.format(task=number))
             if task.archived:
                 raise InvalidRequest(f"#{number} is archived: it takes no changes.")
             resolved = tuple(_resolve(task, kind, column) for kind, column in parsed)
@@ -230,8 +268,8 @@ class Requests:
             others = [r for r in here if r.key != place.key]
             if others:
                 raise RequestRefused(
-                    f"#{number} has request {others[0].id} of another coordinator open: one open request per task. The "
-                    "owner settles it first."
+                    f"#{number} has request {others[0].id} of another coordinator open: one open request per task. "
+                    "It is settled first."
                 )
             # One chat's request replaces only its own: another chat of the same coordinator, its main session or
             # one of its threads, waits for the outcome of its own, which a replacement would never bring it.
@@ -239,13 +277,13 @@ class Requests:
             if elsewhere:
                 raise RequestRefused(
                     f"#{number} has request {elsewhere[0].id} open from {_chat(elsewhere[0].thread_id)}: one open request "
-                    "per task. The owner settles it first."
+                    "per task. Your person settles it first."
                 )
             replaced = here[0] if here else None
             mine = [r for r in opened if r.key == place.key and r is not replaced]
             if len(mine) >= MAX_OPEN_REQUESTS:
                 raise RequestRefused(
-                    f"You have {len(mine)} requests open, as many as a coordinator may: the owner settles some first."
+                    f"You have {len(mine)} requests open, as many as a coordinator may: your person settles some first."
                 )
             draft = RequestDraft(
                 place.key,
@@ -255,6 +293,12 @@ class Requests:
                 task.stage,
                 task.changed_at,
                 thread_id=thread,
+            )
+            await self._settleable(
+                place.person,
+                task.project_id,
+                rights(resolved, task.stage, task),
+                task.id,
             )
             request, replaced = await self._keep(draft, replaced)
         if replaced is not None:
@@ -282,6 +326,8 @@ class Requests:
                     raise InvalidRequest(f"No task #{number}.")
                 if task.project_id not in {p.id for p in place.projects}:
                     raise OutOfScope(f"#{number} is in a project outside your scope.")
+                if not place.owns(task.owner_id):
+                    raise OutOfScope(NOT_THEIRS.format(task=number))
                 if task.archived:
                     raise InvalidRequest(
                         f"#{number} is archived: name a task on the board, or none."
@@ -290,7 +336,7 @@ class Requests:
             if master is not None and master.running:
                 raise RequestRefused(
                     f"Y{your_master(master.request_id)[1:]} is {'live' if master.live else 'starting'}: one Master "
-                    f"at a time. Talk to it with `{SEND}`, your message as its text."
+                    f"at a time. Talk to it with `{SEND}`."
                 )
             async with self._asking:
                 mine = await self._store.open(place.key)
@@ -298,7 +344,7 @@ class Requests:
                 others = [r for r in mine if r is not replaced]
                 if len(others) >= MAX_OPEN_REQUESTS:
                     raise RequestRefused(
-                        f"You have {len(others)} requests open, as many as a coordinator may: the owner settles some first."
+                        f"You have {len(others)} requests open, as many as a coordinator may: your person settles some first."
                     )
                 draft = RequestDraft(
                     place.key,
@@ -308,6 +354,15 @@ class Requests:
                     task.stage if task else None,
                     None,
                     RequestKind.MASTER,
+                )
+                await self._settleable(
+                    place.person,
+                    task.project_id
+                    if task is not None
+                    else (
+                        place.key.project_id if place.key.kind is Kind.PROJECT else None
+                    ),
+                    ("master",),
                 )
                 request, replaced = await self._keep(draft, replaced)
         if replaced is not None:
@@ -327,8 +382,11 @@ class Requests:
         replaced as settled (as it was read, when it was settled already)."""
         now = self._clock()
         if replaced is None:
-            return await self._store.add(draft, now), None
+            kept = await self._store.add(draft, now)
+            self._changed()
+            return kept, None
         request, settled = await self._store.replace(replaced.id, draft, now)
+        self._changed()
         return request, settled or replaced
 
     async def master_request(self, key: CoordinatorKey) -> CoordinatorRequest | None:
@@ -340,27 +398,92 @@ class Requests:
             raise RequestRefused(NO_MASTERS)
         return self._masters
 
-    # Settling, by the owner
+    # Settling, by its person or an approver
 
-    async def approve(
-        self, request_id: int, by: Actor | None = None
-    ) -> CoordinatorRequest:
-        """Runs its steps in order through the owner's own paths, unless its task is gone, archived, or moved or changed
-        since it was asked (`stale`, nothing runs). The first refusal stops the rest (`failed`). The request as it ended.
-        `by`: who approved it: each step is theirs, as made by hand, and the chat entry, the coordinator's wake
-        text and the task's note name them. Raises RequestNotFound, or RequestRefused once it is settled already.
+    async def approvers(self, request: CoordinatorRequest) -> Approvers:
+        """Who may settle the request: its person, and the project's request approvers when a step needs a right the
+        person doesn't hold (a move over a gate needs `approve:<column>` too, as the person's own move does). Without
+        `approvers`, its person alone."""
+        if self._approvers is None:
+            return Approvers(request.person)
+        task = await self._task_of(request)
+        needed = (
+            rights(request.steps, request.stage, task)
+            if request.stage is not None and not request.for_master
+            else request.step_names
+        )
+        return await approvers_of(
+            self._approvers,
+            request.person,
+            self._project(request, task),
+            needed,
+            request.task_id,
+        )
+
+    async def project_of(self, request: CoordinatorRequest) -> int | None:
+        """The project a request is on: its task's, else its project coordinator's; None for one of a workspace or
+        organisation coordinator on no task (the organisation's approvers answer it)."""
+        return self._project(request, await self._task_of(request))
+
+    async def _task_of(self, request: CoordinatorRequest) -> RequestTask | None:
+        if request.task_id is None:
+            return None
+        return await self._tasks.task(request.task_id)
+
+    @staticmethod
+    def _project(request: CoordinatorRequest, task: RequestTask | None) -> int | None:
+        if task is not None:
+            return task.project_id
+        return request.key.project_id if request.key.kind is Kind.PROJECT else None
+
+    async def _settleable(
+        self,
+        person: str,
+        project_id: int | None,
+        steps: tuple[str, ...],
+        task_id: int | None = None,
+    ) -> None:
+        """Raises RequestRefused when nobody could approve a request of `person`'s with those steps on the project
+        (on its task, when it names one)."""
+        if self._approvers is None:
+            return
+        why = (
+            await approvers_of(self._approvers, person, project_id, steps, task_id)
+        ).nobody
+        if why is not None:
+            raise RequestRefused(why)
+
+    async def _may(self, request: CoordinatorRequest, by: Actor, approve: bool) -> None:
+        """Raises RequestRefused, saying why, when `by` may not settle it that way."""
+        why = (await self.approvers(request)).refusal(request.id, by.id, approve)
+        if why is not None:
+            raise RequestRefused(why)
+
+    async def approve(self, request_id: int, *, by: Actor) -> CoordinatorRequest:
+        """Runs its steps in order, each as `by`'s own (the approver's, never the coordinator's), unless its task is
+        gone, archived, handed over to another person, or moved or changed since it was asked (`stale`, nothing runs).
+        The first refusal stops the rest (`failed`). The request as it ended. `by`: who approved it, which the request
+        records and the chat entry, the coordinator's wake text and the task's note name. Raises RequestNotFound, or
+        RequestRefused when `by` may not approve it (`approvers`) or once it is settled already.
 
         A Master's request starts its Master instead: see `_approve_master`."""
         async with self._lock_of(await self.get(request_id)):
             request = await self._open(request_id)
+            await self._may(request, by, approve=True)
+            gone = await self._not_acting(request.key)
+            if gone is not None:
+                # Its person may no longer have it act for them: nothing runs, whoever approves.
+                settled = await self._settle(request, RequestState.STALE, gone, 0, by)
+                await self._ended(settled)
+                return settled
             if request.for_master:
                 # Logged and its wake queued under its coordinator's lock, which its Master's life waits on
                 # (`master_lock`): a start that fails, or runs, at once is told after "approved", never before.
                 settled = await self._approve_master(request, by)
-                await self._ended(settled, by_you=True)
+                await self._ended(settled, by_you=by.id == settled.person)
                 return settled
             settled = await self._approve_steps(request, by)
-        await self._ended(settled, by_you=True)
+        await self._ended(settled, by_you=by.id == settled.person)
         return settled
 
     async def _approve_steps(
@@ -396,18 +519,19 @@ class Requests:
         )
 
     async def decline(
-        self, request_id: int, reason: object = None, by: Actor | None = None
+        self, request_id: int, reason: object = None, *, by: Actor
     ) -> CoordinatorRequest:
         """Nothing runs: the coordinator wakes with the reason of whoever declined (`by`, named in its chat and its
-        wake text), if they gave one. Raises RequestNotFound, RequestRefused once it is settled already,
-        InvalidRequest for an overlong reason."""
+        wake text), if they gave one. Raises RequestNotFound, RequestRefused when `by` may not decline it or once it
+        is settled already, InvalidRequest for an overlong reason."""
         why = decline_text(reason)
         async with self._lock_of(await self.get(request_id)):
             request = await self._open(request_id)
+            await self._may(request, by, approve=False)
             settled = await self._settle(
                 request, RequestState.DECLINED, why or "", 0, by
             )
-        await self._ended(settled, by_you=True)
+        await self._ended(settled, by_you=by.id == settled.person)
         return settled
 
     async def _approve_master(
@@ -415,8 +539,8 @@ class Requests:
     ) -> CoordinatorRequest:
         """Under its coordinator's lock: starts the coordinator's Master, unless the coordinator was switched off or is
         gone (`stale`). The request as it ended. A start refused before anything starts leaves the request open and
-        raises StartRefused with why, for the owner to fix (Settings → Master) and approve again. It starts for `by`,
-        the admin who approved it."""
+        raises StartRefused with why, to fix (Settings → Master) and approve again. It starts for `by`, who approved
+        it."""
         masters = self._masters_or_refuse()
         stale = await self._coordinator_off(request.key)
         if stale is not None:
@@ -428,13 +552,55 @@ class Requests:
         )
 
     async def _coordinator_off(self, key: CoordinatorKey) -> str | None:
-        """Why a Master's request can't be approved any more: its coordinator switched off, or gone. None
+        """Why a Master's request can't be approved any more: its coordinator switched off, halted, or gone. None
         otherwise."""
+        if (halted := self._coordinators.halted(key)) is not None:
+            return _halted(halted)
         try:
             state = await self._coordinators.state(key)
         except CoordinatorNotFound:
             return "its coordinator is gone"
         return None if state.enabled else "its coordinator was switched off"
+
+    async def _not_acting(self, key: CoordinatorKey) -> str | None:
+        """Why no request of this coordinator may run any more: it is halted (`Coordinators.halt`), or its person may
+        no longer have it act for them (`rights`, asked now). None while it may. Raises RightsUnread when the right
+        can't be read: nothing is decided then."""
+        if (halted := self._coordinators.halted(key)) is not None:
+            return _halted(halted)
+        if self._rights is None:
+            return None
+        try:
+            why = await self._rights(key)
+        except Exception as fault:
+            # A read error decides nothing: the request stays open, and the next approval asks again.
+            log.exception("the right of %s was not read at an approval", key)
+            raise RightsUnread(
+                "The right of its coordinator's person could not be read now, so nothing changed and the request is "
+                "still open: approve it again later."
+            ) from fault
+        return None if why is None else _halted(why)
+
+    async def stale_of(self, key: CoordinatorKey, why: str) -> int:
+        """Each open request of a coordinator that may no longer act for its person goes stale, with `why`: nothing of
+        it runs, and its "Needs you" item closes. The number settled here."""
+        count = 0
+        for request in await self._store.open(key):
+            try:
+                async with self._lock_of(request):
+                    current = await self._store.get(request.id)
+                    if current is None or current.state is not RequestState.OPEN:
+                        continue
+                    settled = await self._settle(
+                        current, RequestState.STALE, _halted(why), 0
+                    )
+                await self._ended(settled)
+                count += 1
+            except Exception:
+                log.exception(
+                    "request %s did not go stale with its coordinator", request.id
+                )
+        return count
 
     def master_lock(self, key: CoordinatorKey):
         """The lock of a coordinator's Master requests: its Master's life is told under it too (`Masters.told`),
@@ -468,13 +634,13 @@ class Requests:
     async def _run(
         self, request: CoordinatorRequest, task: RequestTask, by: Actor | None = None
     ) -> tuple[list[str], bool, "Refusal | None"]:
-        """Each step in order, through the owner's own paths: what came of each that ran, whether any changed the task,
+        """Each step in order, as its approver's own (`by`), through their own paths: what came of each that ran, whether any changed the task,
         and the first that didn't run (which stops the rest).
 
         Each change is checked and made in one operation, under the board's lock (the landing's, for `land`): the first
         expects the task in the column it was asked in and saved last when it was asked, each later one in the column the
         steps left it in. A task that moved or changed in between refuses the step with nothing changed. Any other error
-        of a step ends the request too, with what ran: the owner's click never leaves it open with half its steps
+        of a step ends the request too, with what ran: an approver's click never leaves it open with half its steps
         done."""
         assert (
             request.task_id is not None and request.stage is not None
@@ -501,6 +667,8 @@ class Requests:
                         changed,
                         Refusal(index, _moved(current, expect), stale=True),
                     )
+                if (lacked := await self._lacking(current, step, by)) is not None:
+                    return done, changed, Refusal(index, lacked)
                 said, changes = await self._step(current, step, expect, since, by)
             except ChangedMeanwhile:
                 return (
@@ -535,6 +703,24 @@ class Requests:
                 )
                 since = None
         return done, changed, None
+
+    async def _lacking(
+        self, task: RequestTask, step: Step, by: Actor | None
+    ) -> str | None:
+        """Why the approver may not run `step` now, None when they may: each right it needs from where the task is,
+        checked for them as it runs, as their own action would be. A right lost since the approval stops it."""
+        if by is None or self._approvers is None:
+            return None
+        right = await lacking(
+            self._approvers,
+            by.id,
+            task.project_id,
+            step_rights(step, task.stage, task),
+            task.id,
+        )
+        return (
+            None if right is None else LACKS.format(who=by.name or by.id, right=right)
+        )
 
     async def _step(
         self,
@@ -608,6 +794,7 @@ class Requests:
             request.id, state, self._clock(), outcome, ran, follow_ups, by
         )
         assert settled is not None  # under its task's lock, nothing else settles it
+        self._changed()
         return settled
 
     async def _note(self, request: CoordinatorRequest) -> None:
@@ -636,10 +823,10 @@ class Requests:
     async def _ended(self, request: CoordinatorRequest, by_you: bool = False) -> None:
         """What a settled request owes, in order: the task's note, the chat's entry, and the coordinator woken with the
         outcome. None fails what was settled. The wake runs in the background: starting a coordinator that slept waits on
-        its agent session, and the owner's click doesn't. An entry of the owner's own click (`by_you`) isn't news to them:
+        its agent session, and its approver's click doesn't. An entry of its person's own click (`by_you`) isn't news to them:
         it doesn't count as unread. Each names who settled it."""
         self._following.add(request.id)
-        settler = _settler(request.settled_by)
+        settler = _speaker(request)
         if FollowUp.NOTE in request.follow_ups:
             await self._note(request)
         if FollowUp.ENTRY in request.follow_ups:
@@ -674,7 +861,7 @@ class Requests:
             ):
                 continue
             try:
-                # The owner's click, unless the work service settled it (a stale request found by the tick).
+                # The approver's click, unless the work service settled it (a stale request found by the tick).
                 by_you = (
                     request.settled_by is not None
                     or request.state is not RequestState.STALE
@@ -713,13 +900,19 @@ class Requests:
         self,
         request: CoordinatorRequest,
         by_you: bool = False,
-        settler: str = "The owner",
+        settler: str = "Your person",
     ) -> None:
         """Its coordinator wakes with the outcome; a thread's request wakes that thread, or, when it can't take it
         (wrapped up, closed, its agent unable to start), the coordinator's main session, told which thread asked, its
         main chat logging the outcome too, so it sits where that session acts on it. A coordinator switched off isn't
         woken, nor are its threads, which is logged: waking it would only show it refused as off."""
         try:
+            if self._coordinators.halted(request.key) is not None:
+                log.info(
+                    "request %s: its coordinator is halted, so it isn't woken",
+                    request.id,
+                )
+                return
             if not (await self._coordinators.state(request.key)).enabled:
                 log.info(
                     "request %s: its coordinator is switched off, so it isn't woken",
@@ -828,13 +1021,20 @@ class Requests:
     # Settling, by the work service
 
     async def tick(self) -> None:
-        """An open request whose task was archived or deleted goes stale, and a Master's request whose coordinator
-        was switched off. Then the sweep runs what settled requests still owe."""
+        """An open request whose task was archived or deleted goes stale, each request of a halted coordinator, and a
+        Master's request whose coordinator was switched off. Then the sweep runs what settled requests still owe."""
         try:
             await self.sweep()
         except Exception:
             log.exception("sweeping the requests' follow-ups failed")
+        halted: set[CoordinatorKey] = set()
         for request in await self._store.open():
+            why = self._coordinators.halted(request.key)
+            if why is not None:
+                if request.key not in halted:
+                    halted.add(request.key)
+                    await self.stale_of(request.key, why)
+                continue
             if request.for_master:
                 await self._tick_master(request)
                 continue
@@ -975,10 +1175,13 @@ def _gone(task_id: int, task: RequestTask | None) -> str:
 
 
 def _stale(request: CoordinatorRequest, task: RequestTask | None) -> str | None:
-    """Why the request can't run as asked, or None: its task gone, archived, moved, or changed since."""
+    """Why the request can't run as asked, or None: its task gone, archived, handed over to another person, moved, or
+    changed since."""
     assert request.task_id is not None and request.stage is not None
     if task is None or task.archived:
         return _gone(request.task_id, task)
+    if task.owner_id != request.person:
+        return f"#{task.id} was handed over to another person"
     if task.stage != request.stage:
         return _moved(task, request.stage)
     if task.changed_at != request.changed_at:
@@ -1017,15 +1220,22 @@ def _nothing(request: CoordinatorRequest) -> str:
 
 
 def _settler(by: Actor | None) -> str:
-    """Who settled a request, as its texts name them: the person, else "The owner" as before users."""
-    return by.name if by is not None else "The owner"
+    """Who settled a request, as its texts name them: the person who did, else "Your person"."""
+    return by.name if by is not None else "Your person"
+
+
+def _speaker(request: CoordinatorRequest) -> str:
+    """Who settled a request, as its coordinator's chat and wake text name them: "Your person" when its person did
+    (or no one named did), else the approver's name."""
+    by = request.settled_by
+    return "Your person" if by is None or by.id == request.person else by.name
 
 
 def _lower(settler: str) -> str:
-    return "the owner" if settler == "The owner" else settler
+    return "your person" if settler == "Your person" else settler
 
 
-def _entry_text(request: CoordinatorRequest, settler: str = "The owner") -> str:
+def _entry_text(request: CoordinatorRequest, settler: str = "Your person") -> str:
     """How a settled request reads in its coordinator's chat, of either kind, naming who settled it."""
     head = _head(request, "Request")
     who = _lower(settler)
@@ -1039,7 +1249,7 @@ def _entry_text(request: CoordinatorRequest, settler: str = "The owner") -> str:
     return f"{head} went stale: {request.outcome}. {_nothing(request)}"
 
 
-def _wake_text(request: CoordinatorRequest, settler: str = "The owner") -> str:
+def _wake_text(request: CoordinatorRequest, settler: str = "Your person") -> str:
     """What wakes its coordinator once its request ended, of either kind, naming who settled it: an approved
     Master's request says how to talk to its Master."""
     head = _head(request, "your request")
@@ -1063,7 +1273,14 @@ def _talking(request: CoordinatorRequest) -> str:
     """How a coordinator talks to the Master its approved request started."""
     return (
         f'It is briefed with your reason and writes to you, marked "From {your_master(request.id)}:". Talk to it with '
-        f"`{SEND}`, your message as its text, once `{STATUS}` says it is live. Every write it "
-        f"makes waits for the owner's approval too. It ends with its outcome, which reaches you, after "
-        f"{MASTER_IDLE_MINUTES} minutes idle, or when the owner stops it: you're told which."
+        f"`{SEND}` once `{STATUS}` says it is live. Every write it "
+        f"makes waits for your person's approval too. It ends with its outcome, which reaches you, after "
+        f"{MASTER_IDLE_MINUTES} minutes idle, or when your person stops it: you're told which."
     )
+
+
+def _halted(why: str) -> str:
+    """The outcome of a request whose coordinator may no longer act for its person (`why`: a halt's reason, "It
+    stopped: ...", or the reason the check gives)."""
+    why = why.removeprefix("It stopped: ").rstrip(".")
+    return f"its coordinator stopped acting for its person: {why}"

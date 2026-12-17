@@ -39,7 +39,10 @@ class CredentialDeliveryInMemoryAdapter(CredentialDelivery):
     ``held``: what each session's "sandbox" holds now, as a sandbox's
     providers would (variable -> ``secret:<key>`` or ``login:<id>``), until
     ``revoke``. ``login_tokens``: the token each session got last (in
-    memory, for the tests' checks; its ``repr`` shows ``***``)."""
+    memory, for the tests' checks; its ``repr`` shows ``***``). ``unusable``:
+    the keys the owner may not ``Use``: ``usable`` leaves them out, and a
+    launch that names one is refused before it gives anything. ``broken``:
+    each launch fails after it was asked, as a restart in the middle would."""
 
     def __init__(
         self,
@@ -61,10 +64,28 @@ class CredentialDeliveryInMemoryAdapter(CredentialDelivery):
         # The key each session's agent uses now: the one of its header, or of
         # its last rotation (the agent's MCP calls read it).
         self.current: dict[str, str] = {}
+        self.unusable: set[str] = set()
+        self.broken = False
         self._lock = threading.Lock()
+
+    def usable(self, session: Session, profile: Profile) -> tuple[str, ...]:
+        return tuple(
+            key for _env, _provider, key in profile.secrets if key not in self.unusable
+        )
+
+    def _refuse(self, keys: list[str]) -> None:
+        """Before anything is given: a key its owner may not use, or a broken delivery."""
+        refused = [key for key in keys if key in self.unusable]
+        if refused:
+            raise PermissionError(
+                f"The secret {refused[0]} is not available to this session"
+            )
+        if self.broken:
+            raise RuntimeError("The delivery stopped before it gave anything")
 
     def launch(self, session: Session, profile: Profile) -> dict[str, str]:
         refuse_on_machine(session)
+        self._refuse([key for _env, _provider, key in profile.secrets])
         with self._lock:
             self.launched.append((session.id, tuple(k for _, _, k in profile.secrets)))
             held = self.held.setdefault(session.id, {})
@@ -85,6 +106,7 @@ class CredentialDeliveryInMemoryAdapter(CredentialDelivery):
             raise NotImplementedError("This adapter gives no agent a login")
         if login.owner != session.owner:
             raise PermissionError("A login goes only to its owner's session")
+        self._refuse([key for env, _p, key in profile.secrets if env != login.replaces])
         env = {
             name: self.values.get(key, f"credential:{key}")
             for name, _provider, key in profile.secrets
@@ -143,6 +165,11 @@ class CredentialDeliveryLocalAdapter(CredentialDelivery):
 
     def wire_services(self, services: Any) -> None:
         self._secrets = services.secret if services.secret_available() else None
+
+    def usable(self, session: Session, profile: Profile) -> tuple[str, ...] | None:
+        if self._secrets is None:
+            return None
+        return tuple(self._secrets.usable([key for _e, _p, key in profile.secrets]))
 
     def launch(self, session: Session, profile: Profile) -> dict[str, str]:
         refuse_on_machine(session)

@@ -1,5 +1,6 @@
 import pytest
 
+from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.coordinators.adapters.contracts.coordinator_masters_contract import (
     ACME,
     ORG,
@@ -38,7 +39,7 @@ async def agent(parts):
 
 
 def master_key(place) -> MasterKey:
-    return MasterKey(MasterKind(place.key.kind.value), place.key.id)
+    return MasterKey(MasterKind(place.key.kind.value), place.key.id, "ann")
 
 
 class TestAgentCoordinatorMasters(CoordinatorMastersContract):
@@ -59,7 +60,7 @@ class TestAgentCoordinatorMasters(CoordinatorMastersContract):
             sessions = {
                 s.session_id
                 for s in agent.sessions().values()
-                if s.key == MasterKey(MasterKind(key.kind.value), key.id)
+                if s.key == MasterKey(MasterKind(key.kind.value), key.id, "ann")
             }
             return [
                 text
@@ -154,8 +155,8 @@ async def test_a_prompt_the_agent_session_service_doesn_t_take_is_not_delivered(
         await masters.tell(WEB.key, "Hello")
 
 
-async def test_the_owner_s_master_is_no_coordinator_s(agent):
-    await agent.start()
+async def test_a_person_s_own_master_is_no_coordinator_s(agent):
+    await agent.start(by=Actor("ann", "Ann"))
     await agent.settled()
 
     assert await AgentCoordinatorMasters(lambda: agent).master(ORG.key) is None

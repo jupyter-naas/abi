@@ -70,11 +70,12 @@ def request_json(request: MasterRequest, output: bool = True) -> dict[str, Any]:
 
 
 def master_json(key: MasterKey, label: str | None) -> dict[str, Any]:
-    """A Master as the web app names it: `{kind, id, label}`, the label None for the owner's."""
+    """A Master as the web app names it: `{kind, id, person, label}`, the label None for a person's own."""
     return {
         "kind": key.kind.value,
         "id": key.id,
-        "label": None if key.owners else label,
+        "person": key.person,
+        "label": None if key.personal else label,
     }
 
 

@@ -28,8 +28,6 @@
   - Workspace identity, theming, drive feature flags, and relations to members/conversations/graph/secrets/servers.
 - `CodingEnvironmentModel` (`coding_environments`)
   - Records binding between a Coder workspace and repo/label plus optional sidecar connection fields.
-- `ABIServerModel` (`abi_servers`)
-  - External ABI server configuration per workspace; unique `(workspace_id, endpoint)`.
 - `InferenceServerModel` (`inference_servers`)
   - Generic inference server configuration per workspace (type, endpoint, optional paths).
 - `WorkspaceMemberModel` (`workspace_members`)

@@ -5,6 +5,7 @@ import pytest
 from naas_abi_core.services.email.EmailPorts import IEmailAdapter
 from naas_abi_core.services.email.EmailService import EmailService
 from naas_abi_core.services.email.ontologies.modules.EmailEventOntology import (
+    EmailDeleted,
     EmailError,
     EmailSent,
 )
@@ -102,3 +103,65 @@ def test_adapter_exception_emits_email_error_and_reraises() -> None:
     assert err.subject == "hi"
     assert "SMTP down" in (err.message or "")
     assert not any(isinstance(e, EmailSent) for e in events.published)
+
+
+# -- deleting a kept copy (#1868) ------------------------------------------------
+
+
+def _kept(tmp_path, events, iam=None) -> tuple[EmailService, str]:
+    from naas_abi_core.engine.call_context import as_service_account
+    from naas_abi_core.engine.IEngine import IEngine
+    from naas_abi_core.services.email.adapters.secondary.FilesystemAdapter import (
+        FilesystemAdapter,
+    )
+
+    svc = EmailService(FilesystemAdapter(directory=str(tmp_path)))
+    svc.set_services(IEngine.Services(iam=iam, events=events))
+    with as_service_account("engine"):
+        message_id = svc.send(
+            to_email="alice@example.com",
+            subject="hi",
+            text_body="hello",
+            from_email="bot@example.com",
+        )
+    assert message_id is not None
+    events.published.clear()
+    return svc, message_id
+
+
+def test_delete_sent_emits_email_deleted(tmp_path) -> None:
+    events = _FakeEventService()
+    svc, message_id = _kept(tmp_path, events)
+
+    svc.delete_sent(message_id)
+
+    (deleted,) = events.published
+    assert isinstance(deleted, EmailDeleted)
+    assert deleted.message_id == message_id
+
+
+def test_a_failed_delete_emits_nothing() -> None:
+    from naas_abi_core.services.email.EmailPorts import SentEmailsNotKept
+
+    events = _FakeEventService()
+    svc = EmailService(_RecordingAdapter())
+    svc.set_services(_FakeServices(events))
+
+    with pytest.raises(SentEmailsNotKept):
+        svc.delete_sent("m-1")
+
+    assert events.published == []
+
+
+def test_a_refused_delete_emits_nothing(tmp_path) -> None:
+    from naas_abi_core.engine.call_context import as_service_account
+    from naas_abi_core.services.email.EmailPorts import SentEmailNotFound
+    from naas_abi_core.services.iam.tests.authorization_contract import contract_iam
+
+    events = _FakeEventService()
+    svc, message_id = _kept(tmp_path, events, iam=contract_iam())
+
+    with as_service_account("nobody"), pytest.raises(SentEmailNotFound):
+        svc.delete_sent(message_id)
+
+    assert events.published == []

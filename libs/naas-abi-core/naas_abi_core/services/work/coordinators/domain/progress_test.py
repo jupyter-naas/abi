@@ -19,7 +19,7 @@ from naas_abi_core.services.work.coordinators.domain.progress import (
 
 pytestmark = pytest.mark.anyio
 
-KEY = CoordinatorKey(Kind.PROJECT, 3)
+KEY = CoordinatorKey(Kind.PROJECT, 3, "ann")
 STANDARD = (
     ("incoming", False),
     ("scoping", False),

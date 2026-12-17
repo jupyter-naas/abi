@@ -51,12 +51,12 @@ class TestInMemoryTaskAgents(TaskAgentsContract):
 
 async def test_each_act_is_recorded_and_a_refusal_says_why():
     agents = InMemoryTaskAgents([task_44()])
-    await agents.answer("a7", "y")
+    await agents.answer("a7", "r1", "y")
     agents.refuse["remind"] = "This session has ended."
 
     with pytest.raises(Exception, match="has ended"):
         await agents.remind("a7")
-    assert agents.done == [("answer", "a7", "y")]
+    assert agents.done == [("answer", "a7", "r1", "y")]
 
 
 @pytest.mark.parametrize("landing", ["landing", "landed", "discarding", "discarded"])

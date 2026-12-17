@@ -58,7 +58,8 @@ model_registry, discovery, source_control, coding_environment) use
 | File | Role |
 |---|---|
 | `names.py` | Canonical names, paths of containers `abi:<service>:<type>/<id>/…/<service>:<type>/<id>`, id encoding, scopes and owners, `*`/`?` matching, variables |
-| `catalog.py` | `ActionCatalog` (with its `publisher`), `ResourceType`, `ActionSpec`, `CatalogRegistry` (catalog format) |
+| `catalog.py` | `ActionCatalog` (with its `publisher`), `ResourceType`, `ActionSpec` (with its `events`), `CatalogRegistry` (catalog format) |
+| `action_types.py` | Every registered action as an `abi:ActionType` subclass: rendering, the committed engine file and its check ("Action catalogs", "Action types") |
 | `listing.py` | The lister port (`ResourceLister`, `ListingQuery`, `ListedPage`, `ListerDirectory`) and the listing as the caller (`run_listing`, `ResourcePage`) |
 | `publishers.py` | Catalogs and what the caller may grant, grouped by publisher (`by_publisher`) |
 | `policy.py` | Policy documents: schema, validation (every error listed), `Statement` |
@@ -75,6 +76,7 @@ model_registry, discovery, source_control, coding_environment) use
 | `tokens.py` | `TokenIssuer`: ES256 signing keys, their rotation, the JWKS and the tokens it signs |
 | `modules.py` | Module accounts `module/<project>/<module_id>`, manifest hashing, variable binding, namespace placements |
 | `machines.py` | Enrolled machines `machine/<name>`: the name pattern, the account name |
+| `agent_accounts.py` | The accounts of the work agents (`coordinator/…`, `thread/…`, `master/…`): their forms, their seal, their reach and their one managed policy |
 | `broker.py` | `BrokerPermissions` of an account, derived from its effective policy |
 | `IAMPorts.py` | Records, errors, `IAMStore`, `IAuthorizer`, `PolicySource`, `IIAMService` |
 | `IAMService.py` | The domain service: decisions, cached effective policies and records (`CachedRecords`), self-authorized CRUD, bootstrap |
@@ -98,6 +100,7 @@ model_registry, discovery, source_control, coding_environment) use
 | `IAMService_record_cache_test.py` | Principal, attachment and policy records through the caches (#1833): read once, decided per caller, a change here seen at once, another service's within the revision check, never past `cache_ttl_seconds`, immutable, `_TTLCache.get_many` |
 | `IAMService_membership_cache_test.py` | Who is in which group through the caches (#1850): read once, a batch reads only what is not cached, one read for concurrent readers, decided per caller, adds, removals, group and principal deletion and container changes seen at once here and by another service (SQLite, PostgreSQL) within the revision check and not before, never past `cache_ttl_seconds`, an unreadable revision drops them, immutable |
 | `IAMService_move_container_test.py` | Moving a container (#1857), on the memory, SQLite and PostgreSQL stores: what it holds keeps its access under the new path, the old parent's policies stop reaching it, the refusals, a failure midway changes nothing, re-registering at start; the store side is in `IAMStoreContract` |
+| `agent_accounts_test.py` | The work agents' accounts, on the memory, SQLite and PostgreSQL stores: the forms, only `work` makes and changes one, the managed policy, a refusal outside the scope, where the person lacks the right (the account holds it), after a switch-off, for a suspended person, a delegation for its own person only, the personal `ApproveRequest` |
 | `IAMService_membership_test.py` | Membership and level groups and `${my workspaces}`: equal to the role at W for every catalog action at viewer, member and admin level, freshness, the ceiling's Deny, no reach without a membership, `explain`, grant only what you hold and the level-group exception, markers, listing, `grantable` |
 
 ## Ports
@@ -259,11 +262,62 @@ created it, for scripts, CI and enrolled machines).
 | `ci/<name>` | `ci/nightly-export` | Scripts and CI |
 | `machine/<name>` | `machine/ada-laptop` | An enrolled machine outside the host (a laptop, a devbox), over the broker's WebSocket listener (`machines.py`) |
 | `job/<module_id>` | | The jobs of an engine module (`builtin.job`) |
+| `coordinator/<org>/<person>/<key>` | `coordinator/org-1/usr_01j…/project:3` | A person's coordinator of a project, a workspace or an organisation (the work service) |
+| `thread/<org>/<person>/<key>` | `thread/org-1/usr_01j…/org-1:7` | The agent of one of a person's coordinator threads (the work service) |
+| `master/<org>/<person>` | `master/org-1/usr_01j…` | A person's Master in an organisation (the work service) |
 
 A machine's `<name>` is strict (`machines.MACHINE_NAME`): lowercase letters, digits, `-`,
 `_` and `.`, starting with a letter or a digit, 63 characters at most, never a `/`.
 `create_service_account` refuses a `machine/` name that does not match. Other names are
 free text. Keys and manifests: "Service accounts, keys, tokens and manifests".
+
+**The work agents' accounts** (`agent_accounts.py`). Each coordinator, each thread's agent and
+each Master has its own account, which **acts on behalf of its person**: its owner (`owner_id`),
+named in its name. `<org>`, `<person>` and `<key>` are each one token (letters, digits and `.`,
+`_`, `:`, `@`, `+`, `-`, 128 characters at most; no `:` in a person); `<key>` names the
+coordinator (`project:3`, `workspace:w1`, `organisation:o1`) or the thread.
+
+- **Only the work service makes and changes them.** `create_agent_account(name, reach=)`
+  (`iam:CreateAgentAccount`; an account that exists suspended is made active again, with its
+  reach), `set_agent_account_reach` and `suspend_agent_account` (`iam:UpdateAgentAccount`),
+  `delete_agent_account` (`iam:DeleteAgentAccount`; its policy goes, its id stays). Each is decided
+  on the account's name, `abi:iam:agent_account/<form>/<org>/<person>[/<key>]`, which is **sealed
+  to `work`** (`agent_accounts.SEALS`): `builtin.work` names these forms only (sid
+  `AgentAccounts`), and no other principal, the platform admin included, gets one; acting for a
+  user never opens it. In process only (no subject). The generic paths refuse them
+  (`IAMConflictError`): `create_service_account` of such a name, `suspend_principal`,
+  `resume_principal`, `delete_principal`, a key (it holds none, and never connects), an
+  attachment to it or of its policy to anyone, a group. A service account that holds such a name
+  from before (`create_service_account` took them) and that `create_agent_account` did not make
+  (another owner than the person, a key not revoked, a group, an attachment but its own policy)
+  is never taken over: it is renamed `previous-<id>/<name>` with all it holds (no longer of an
+  agent's form, so an admin manages it again), and the agent's account is made new.
+- **Its one managed policy** (`agent.<account id>`), which IAM writes from its form and its
+  **reach** (one to 64 registered containers of its organisation: a Master's is its organisation
+  alone, a thread's are projects; a thread's follows its tasks to another project with
+  `set_agent_account_reach`). A coordinator or a thread: `work:ListProjects`, `GetProject`,
+  `ListTasks`, `GetTask`, `AddNote`, `MoveTask`, `CreateTask`, `LinkTasks`, `StartRun`,
+  `StopRun` on its reach and below (`PersonTasks`); `GetCoordinator` and `TalkToCoordinator` on its
+  person's coordinators there and its person's Master (`PersonChain`). A Master: every `list`
+  and `read` action of the registered catalogs but IAM's and the secrets', in its organisation
+  (what its person reads, as of the last write of its policy); it writes nothing itself (its
+  writes are requests, which run as their approver). Each: its person's agent sessions in its
+  reach (`GetSession`, `ReadEvents`, `Prompt`, `Answer`, `Cancel`, `Resume`, `StartSession`,
+  `CloseSession`: its own and its person's run sessions; the person id is written in the policy,
+  so another person's are not) and the profiles there (`ListProfiles`, `GetProfile`,
+  `UseProfile`). Always a Deny of every approval (`work:ApproveStage`, `ApproveRequest`,
+  `LandTask`, `agent_session:ApproveAccess`), of a coordinator's switch
+  (`work:ConfigureCoordinator`), of `iam:*` and of `secret:*`.
+- **Both decide.** It is not first party: a call it makes for its person is allowed only when its
+  policy and the person's own rights both allow it (a Member made Viewer stops its coordinator's
+  moves). It acts for its own person only (its policy names their sessions; a delegation for
+  anyone else is refused). Its suspension (a switch-off), its deletion, or its person's suspension
+  or deletion denies every check at once, a delegation already made included.
+- **The consent and the delegation** are the work service's (`services/work/AGENTS.md`): for each
+  of its actions the engine mints in process an `abi:delegated:agent` token, the account as
+  `act`, the person as `sub` ("Token exchange"), never stored. The engine's token source renews
+  it at half its life (a JWT exchange as `engine`: same actor, user and start, eight hours at
+  most), and a host that serves it keeps it for its next hop (engine `AGENTS.md`).
 
 **Status.** Every principal is `active`, `suspended` or `deleted`. Suspending
 takes effect at once: every check for that principal, as actor or as OBO user,
@@ -979,6 +1033,9 @@ actions:
     resource_types: [graph]
     owner_only: false           # true: an admin action no role below owner holds
     deletes: false              # true, on a container type: deleting one (iam.delete_container)
+    events:                     # the event types a run records (LogProcess class IRIs), "Action types"
+      - http://ontology.naas.ai/abi/triple_store/GraphDropped
+      - http://ontology.naas.ai/abi/triple_store/TripleStoreError
 platform_access:                # first-party catalogs only: what the roles' platform companions reach
   - resources: ["view/*"]       # <type>/<id>, named abi:<service>:<type>/<id>
     viewer: [QueryView]         # builtin.platform.viewer and .member
@@ -1048,6 +1105,20 @@ service's actions or types in its roles (`roles.py`):
   service's actions are no role's for a moment), never widens, before or after a
   registration that fails. A module's catalog has no flags to read.
 
+**Action types** (`action_types.py`, ADR `docs/adr/20261209_activity_permissions_bridge.md`).
+Every registered action is an ontology process type: the class
+`<http://ontology.naas.ai/abi/action/<service>/<Action>>`, a subclass of `abi:ActionType`
+(a BFO process, `ontologies/modules/ActionOntology.ttl`), labelled with its qualified name
+(`abi:iamAction`) and level (`abi:actionLevel`). The classes are generated from the
+catalogs and committed: `ontologies/modules/EngineActionTypes.ttl` for IAM's own and the
+kernel catalogs (`python -m naas_abi_core.services.iam.action_types`), Nexus's next to its
+catalog in naas_abi; a test fails when one is stale. An event type (`abi:LogProcess`
+subclass) names the actions it realizes with the annotation `abi:realizesAction` in its
+own ontology, and an action names its event types in `ActionSpec.events` (`events` in the
+format, `ActionSpec.events`, field 9, on the wire; left out of the format when empty, so
+no module manifest changes hash); `action_types_test.py` keeps the two equal and lists the
+event types that realize no action yet.
+
 Rules: action names are unique within a service; a new version may only
 add actions or resource types, and removing one is refused while a policy still names
 it explicitly; `subjects` drives broker permissions (stream actions list their
@@ -1094,7 +1165,7 @@ operations map):
 | `coding_environment` | `environment` (path, personal, placed), `template` (platform), `coder_user` (personal, platform) |
 | `agent_session` | `session` (path, personal, placed), `machine` (path, personal, platform), `service` (singleton, platform) |
 | `identity` | `provider` (opaque, platform) |
-| `iam` | `attachment` (path, at its scope's container), `policy` and `group` (opaque, at their owner); `principal`, `key` (personal for personal keys), `manifest`, `placement`, `container`, `catalog`, `audience` (platform); `scope` (deprecated, authorizes nothing) |
+| `iam` | `attachment` (path, at its scope's container), `policy` and `group` (opaque, at their owner); `principal`, `key` (personal for personal keys), `manifest`, `placement`, `container`, `catalog`, `audience`, `agent_account` (path: a work agent's account by its name, sealed to `work`) (platform); `scope` (deprecated, authorizes nothing) |
 | `module` | `agent`, `app`, `workflow`, `pipeline` (path, module scopes): see "Module scopes" |
 | `<module service>` | a module's own catalog (`acme_people` for `acme.people`), every type a module scope: see "Module scopes" |
 | `nexus` | registered by Nexus at start, not by core: `organization` and `workspace` are its containers; see `libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam_admin/AGENTS.md` |
@@ -1292,7 +1363,7 @@ attachment per scope.
 | `builtin.admin` | member, plus every `admin` action, except on the `iam` `attachment` type; the scope's policies and groups (`ListPolicies`, `GetPolicy`, `CreatePolicy`, `UpdatePolicy`, `DeletePolicy`, `ListGroups`, `GetGroup`, `CreateGroup`, `UpdateGroup`, `DeleteGroup`, `AddGroupMember`, `RemoveGroupMember` on `${scope}/iam:policy/*` and `${scope}/iam:group/*`); `iam:ListAttachments` on `${scope}/iam:attachment/*`, and `iam:AttachPolicy` and `iam:DetachPolicy` on `${scope}/iam:attachment/builtin.admin/*`, `…/builtin.member/*`, `…/builtin.viewer/*` and `…/pol_*/*` (customer policies: the scope's own and those above it, IAM refusing one owned elsewhere; one owned above is listed there only where it is attached at the scope or above, "Service API"); `iam:ViewAs` on `${scope}/iam:view_as/*` (a statement of its own: "Viewing as a principal") | every `policy_only` type; every module scope type; anything on `attachment/builtin.owner/*` and the other managed policies; `iam:MapIdpGroup`, `iam:UnmapIdpGroup`; every `owner_only` action |
 | `builtin.owner` | admin (`iam:ViewAs` included), plus every action on every `attachment/…` (owner included) and every `owner_only` action | every `policy_only` type; every module scope type; `iam:MapIdpGroup`, `iam:UnmapIdpGroup` |
 | `builtin.platform_admin` | `*` on `*` (attached without scope) | sealed resources |
-| `builtin.self` | held implicitly by every user (no attachment row, unknown users included; `explain` shows it with no attachment id): the catalogs' `self_` rows, plus the deployment's **self grants** (`set_self_grants`, `roles.SelfGrant`, stored as `GrantSelf…` statements and read back by every regeneration, as the platform grants are: Nexus's personal workspaces when its configuration allows them) | none |
+| `builtin.self` | held implicitly by every user (no attachment row, unknown users included; `explain` shows it with no attachment id): the catalogs' `self_` rows, the **personal rows of placed types** (`roles.PERSONAL_PLACED`: `work:ApproveRequest` on the person's own `abi:*/work:coordinator/${principal.id}/*` and `abi:*/work:master/${principal.id}`, so a person answers their own coordinator's and Master's requests whatever their role), plus the deployment's **self grants** (`set_self_grants`, `roles.SelfGrant`, stored as `GrantSelf…` statements and read back by every regeneration, as the platform grants are: Nexus's personal workspaces when its configuration allows them) | none |
 | `builtin.machine` | attached by `create_service_account` to each `machine/<name>` account: `iam:ListKeys`, `iam:CreateKey`, `iam:RevokeKey` on `abi:iam:key/${principal.id}/*` (its own keys, for rotation) | everything else |
 
 - **IAM administration is the admins' and owners'.** Viewers and members hold nothing
@@ -1342,11 +1413,13 @@ attachment per scope.
   Nexus's `enabled_features` is usable by nobody, the platform admin included, is Nexus's
   rule, applied before it asks IAM (`services/iam/authz.py` there).
 - **The work service's account.** `work` holds `builtin.work`: `agent_session:GetSession`,
-  `ReadEvents` and `Cancel` on `abi:*/work:project/*/agent_session:session/*` (sid
-  `RunSessions`), and nothing else. The work service reads the agent session of a run and
+  `ReadEvents`, `Cancel` and `CloseSession` on `abi:*/work:project/*/agent_session:session/*` (sid
+  `RunSessions`), and `iam:CreateAgentAccount`, `UpdateAgentAccount` and `DeleteAgentAccount` on
+  the names of its agents' accounts (sid `AgentAccounts`, sealed to it: "Principals"), and nothing else. The work service reads the agent session of a run and
   cancels its turn as `work`, after its own check on the task (`work:GetTask`,
   `work:StopRun`); the `agent_session` service lets it cancel a session it does not own
-  (`CANCELS_FOR_OWNERS`, in process only). It is not a first-party account: it vouches for no user.
+  (`CANCELS_FOR_OWNERS`, in process only), and close one: the Master of a person who left, whose own account
+  may no longer act. It is not a first-party account: it vouches for no user.
 - **Built-in account names are reserved.** `create_service_account` refuses each name of
   `roles.SERVICE_ACCOUNTS`. IAM makes a built-in account with a fixed id
   (`roles.builtin_account_id(name)`, the same in every engine), so two engines that boot at
@@ -1620,7 +1693,8 @@ when there is one, plus an actor that is not first-party, as in "Grant only what
   whether a parent exists.
 
 **Grant only what you hold** checks the sub-policy's effective grant: its own Allows
-intersected with its chain's, at every scope it is checked at (see there).
+intersected with its chain's, less what its chain's Denies refuse, at every scope it is
+checked at (see there).
 
 **Write-time checks read the store.** A chain is read from the policy cache when IAM
 decides, and from the store when it checks a write (attaching, inviting, binding, creating,
@@ -1805,6 +1879,27 @@ On every resource:
 - **No Deny of the caller may overlap it.** A Deny's variables are also taken bound to the
   caller's ids, so a Deny on `…/${principal.id}/*` refuses a grant of the caller's own literal
   id. A Deny statement of the grant never needs cover: it only narrows.
+- **A Deny of a sub-policy's chain takes from its grant.** What a Deny of a policy of the
+  chain refuses the action on, the sub-policy never grants: it needs no cover, and no Deny
+  of the caller refuses it. A workspace's people policy is given on by one of its people,
+  whom the workspace's own Deny binds too (`grants._chain_denies`).
+  - What is taken may say less than the evaluator refuses, never more: the Deny's exact
+    held forms at the scope checked (`over=False`), not the wider ones a Deny of the caller
+    is read in. Below a container C, a Deny on `${scope}` takes C alone, not `C/*`; one on
+    `${scope}/x*` takes `C/x*`, not `C/*x*`.
+  - For an action kept as a pattern (a service with no catalog), a Deny counts only when
+    its actions are shown to take every action the pattern names.
+  - A Deny of the caller is first searched against the grant alone (the pruned overlap);
+    only one that meets it is searched again, against the chain's Denies.
+  - Still refused, as before: a chain Deny naming `${principal.id}` or `${user.id}` (taken
+    as a mark, while the caller's own copy of it is bound to their literal ids), and one on
+    a bus topic (the caller's Deny also holds the topic's `.*` sub-topics and its spellings
+    as written, which the chain's exact forms do not).
+  - Freshness: the check reads the chain from the store, decisions read it from the policy
+    cache. A process that still caches a parent from before a Deny was added lets the
+    sub-policy through for that name until it sees the store's revision move: at most
+    `revision_check_seconds` (2) after the write, sooner on the change event ("Freshness").
+    The same bound already held for a parent's Allows, which bound the grant the same way.
 - **What a sub-policy of the caller holds** is its Allows within its chain's, shown without
   a search (`grants.within_chain`): pairs of action and resource patterns, each a pattern
   of the sub-policy that a pattern of a policy of the chain embeds, or the other way round,
@@ -2012,7 +2107,9 @@ Administration (each needs its `iam:*` action): `ensure_user`, `link_user`
 identity, `iam_identity_links`, which `find_user` answers first, so its principal, roles, groups and keys follow it
 to an identity provider; the user a first sign-in made for that identity is merged into it, retired, and one
 holding keys refuses the link; `identity_at(principal, issuer)` names the subject by which a provider knows a
-user, its own or linked), `create_service_account`, `get_principal`, `list_principals`
+user, its own or linked), `create_service_account`, `get_principal`, `resolve_user` (the user a
+call names by its principal id or, not yet linked, its Nexus id; over NATS only one the caller may
+`iam:GetPrincipal`, else none), `list_principals`
 (`text=`: only those whose id, name, email or display name holds it, in any case, the text
 and each column folded by the same function: Python's `str.lower` in memory, SQLite's
 registered `abi_lower` (every letter; its own `lower()` folds ASCII only), PostgreSQL's
@@ -2238,7 +2335,8 @@ add a permission.
 - **Agent tokens** (`abi:delegated:agent`): `sub` the user, `act` the actor with
   its account name, `abi_res` the target. The actor is the module that owns
   `resource` (a discovery module, agent, app, model or job, or the module's account
-  `abi:iam:principal/<sa id>`), else the requester; never a request field. App,
+  `abi:iam:principal/<sa id>`; there, a work agent's account too, for its own person only: the
+  subject must be the person who owns it), else the requester; never a request field. App,
   preview, coding and API-key tokens have no actor. Kernel
   endpoints accept `abi:nats` and this audience (`nats_auth.KERNEL_AUDIENCES`), and
   evaluate it as the module for the user: both sides must allow. The module's side
@@ -2277,10 +2375,20 @@ add a permission.
   Nexus `/api/*` but not on the account (`/api/auth/`) or key management (`/api/iam/`)
   routes, so a key can neither make another key nor widen itself, and not on the WebSocket;
   a coding key only at the OpenAI gateway; an agent session's key only on the agent
-  sessions' MCP route. The engine's own HTTP routes (`/agents`,
-  `/pipelines`, `/workflows`, `/tools`) take the deployment's `ABI_API_KEY` only: they make
-  no IAM decision of their own, so a key's limit would not bound them. A service key
-  serves its account over NATS only.
+  sessions' MCP route. A link (`abi_gk_`) and its cookie open
+  the `/app-html/` path the link names, nothing else (not a module route the engine guards). A service key serves
+  its account over NATS only. No credential is shared by all callers of a deployment: the
+  engine serves no invocation routes and reads no shared key (`apps/api/AGENTS.md`,
+  "Decision: the engine HTTP API has no shared key"). Each caller uses its own:
+  - an agent caller (script, MCP, demo): a personal key to Nexus `/api/v1/chat/completions`;
+    its owner holds `module:UseAgent` on `${workspace}/module:agent/<module>/<agent>`;
+  - a workflow or pipeline caller: a personal key to Nexus `/api/workflows` (a platform
+    admin) or `/api/workspaces/{id}/workflows` (`module:RunWorkflow` or `module:RunPipeline`
+    on `${workspace}/module:workflow/<module>/<name>` or `module:pipeline/...`), NATS mode only;
+  - an app caller: a personal key with full access (no limits) calls Nexus
+    `POST /api/apps/access-token`, which returns an `abi_gk_` link (8 hours at most);
+    opening the app also needs `module:OpenApp`;
+  - an engine process: its engine token.
 - **Revocation**: see "Tokens". A password change or `revoke_all_user_tokens` revokes
   sessions, links, coding keys and agent session keys; API keys stay unless
   `include_keys`.
@@ -2790,8 +2898,11 @@ module is the module. A run outlives its token by renewing it through the module
 hours. Links are revocable IAM grants.
 *Consequences.* Nothing that is not a session can be a session. A key's scope narrows every
 IAM decision made for its owner, in process and over NATS. `api` and `engine` must keep
-`iam:ExchangeToken`. The deployment's `ABI_API_KEY` stays the one credential of the engine's
-invocation routes until they enforce IAM. A delegation cache holds a token per user, scope and recipient for half its
+`iam:ExchangeToken`. No credential is shared by a deployment's callers: the engine's
+invocation routes (`/agents`, `/pipelines`, `/workflows`, `/tools`) and its shared key
+`ABI_API_KEY` are removed (#1354); agents, workflows and pipelines are called through Nexus
+with a personal key, apps with a link, engine processes with their engine token (see "Where a
+key may be used"). A delegation cache holds a token per user, scope and recipient for half its
 life (2048 at most); a delegation that cannot be renewed fails the call rather than calling as the
 account alone.
 
@@ -2826,12 +2937,14 @@ Nexus's members list, read as `api`). A user leaving an org leaves its groups, s
 group never keeps granting a former member. An existing store upgrades in place
 (schema 2).
 
-**Module scopes are a catalog of their own; viewers and members hold none.**
+**Module scopes are a catalog of their own; no built-in role holds one.**
 *Decision.* What modules expose is the `module` catalog, `module:<type>/<module>/<name>`
 with `module_scope` types, placed in the container of the call; the module is named by
 its stable identifier (an engine module's configured key, a remote module's id). The
-built-in viewer and member roles leave every module scope type out, admin and owner
-hold them all, with no migration grant. Nexus decides a module's agents and apps with
+built-in roles hold no module scope, owners included (`roles.py`: a policy grants each
+one), with no migration grant. In Nexus, the access-level policies grant them ("Viewer
+access": `OpenApp`; "Member access": `UseAgent`, `OpenApp`; "Workspace admin access":
+agents, apps, workflows and pipelines; Nexus `services/iam/AGENTS.md`, levels table). Nexus decides a module's agents and apps with
 it (`nexus:UseAgent` stays for agents a workspace builds itself; `nexus:UseApp` is
 deprecated, still declared and asked by no route): one source of truth. Discovery keeps its platform
 grants as the broker-side check. Members hold `TriggerJob` on module workflows only
@@ -2915,9 +3028,12 @@ Rejected:
   installed SDK and no `naas-abi-sdk` bound moves; the context never crosses NATS (the
   receiver re-verifies the token). A double holds epoch microseconds exactly enough to recover
   the integer by `round(x * 1_000_000)` until 2106, and IAM converts back before comparing.
-- The delegation cache (`engine/nats_credentials`) asks `revoked_since` with the instant too,
-  so a delegation re-made in the second of its user's revocation is reused, not re-made on
-  every call.
+- The delegation cache (`engine/nats_credentials`) asks `token_revoked`, the rule of every
+  verifier: it checks the floor of the user and the floor of the actor (`api`, `engine`, or the
+  module of the call's recipient). The source's own token gets the same check. A token made
+  again in the second of a revocation is past the floor to the microsecond, so it is used again,
+  not made again on every call. A source that gets its token from a key exchange
+  (`service_key_source`) cannot ask the floors yet (#1461).
 - A clock that steps back can let a token outlive a revocation, and an issuer clock behind
   the revoker's refuses fresh tokens for a while: see "Known limits and open questions".
 

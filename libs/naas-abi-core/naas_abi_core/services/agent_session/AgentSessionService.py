@@ -12,7 +12,8 @@ import queue
 import threading
 import time
 from collections import deque
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from naas_abi_core import logger
@@ -22,6 +23,7 @@ from naas_abi_core.engine.call_context import (
     call_subject,
     current_call_context,
     use_call_context,
+    vouched_by_first_party,
 )
 from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts import (
     SCOPE_SANDBOX,
@@ -69,6 +71,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     TerminalSize,
     TerminalStream,
     WaitNotifier,
+    WaitTaker,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import (
     AcpRunner,
@@ -153,6 +156,10 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     branch_name_ok,
     repository_ok,
 )
+from naas_abi_core.services.iam.agent_accounts import (
+    is_agent_account,
+    principal_name,
+)
 from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
@@ -175,11 +182,14 @@ DIRECT_MISSING = {
     "organisation": "the organisation does not allow direct mode on enrolled machines",
     "machine": "the machine's node was not started with --allow-direct",
 }
-# The service accounts that cancel the turn of a session they do not own, when IAM
-# lets them (``Cancel`` on it): the work service's, for the people who stop a run
-# through its task (``builtin.work``: sessions under a ``work:project`` only). A
-# user, a platform admin included, acts on its own sessions only.
+# The service accounts that cancel the turn of a session they do not own, or close it,
+# when IAM lets them (``Cancel``, ``CloseSession`` on it): the work service's, for the
+# people who stop a run through its task, and to end the Master of a person who left
+# (``builtin.work``: sessions under a ``work:project`` only). A user, a platform admin
+# included, acts on its own sessions only.
 CANCELS_FOR_OWNERS = frozenset({WORK_ACCOUNT})
+# The actions an account of ``CANCELS_FOR_OWNERS`` takes on a session it does not own.
+FOR_OWNERS_ACTIONS = frozenset({"Cancel", "CloseSession"})
 NO_OFFER_CHECK = (
     "Agent sessions are refused: no offer check is registered on this engine "
     "(the host that knows the workspaces' offers registers it at its start; "
@@ -605,6 +615,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 and getattr(self.credentials, "takes_logins", False)
             ),
             clock=self.clock,
+            agent_account=self._is_agent_account,
         )
         self.runner.session_credentials = self.session_credentials
         self.logins.on_token_end = self.runner.stop_on_login
@@ -779,8 +790,22 @@ class AgentSessionService(ServiceBase, AgentSessions):
         offers = self.offers
         if offers is None:
             raise FeatureNotOfferedError(NO_OFFER_CHECK)
+        context = current_call_context()
+        if context.on_behalf_of is not None and self._is_agent_account(
+            context.principal
+        ):
+            # A work agent's account uses the feature as its person: the person
+            # is checked (the account's own side is its policy, on the session).
+            context = replace(
+                context,
+                principal=context.on_behalf_of,
+                on_behalf_of=None,
+                audience=None,
+                delegated_token=None,
+            )
         try:
-            allowed = bool(offers.caller_may_use(container))
+            with use_call_context(context):
+                allowed = bool(offers.caller_may_use(container))
         except Exception as exc:  # noqa: BLE001 - refused, never let through
             logger.warning(
                 "agent_session: the caller's use of the feature could not be "
@@ -805,6 +830,21 @@ class AgentSessionService(ServiceBase, AgentSessions):
             return False
 
     # -- the runner (the serving engine) ------------------------------------------------
+
+    def take_waits_with(self, taker: WaitTaker | None) -> None:
+        """The work service, which takes the waits of sessions under a
+        ``work:project`` that a coordinator of their owner holds: the runner
+        asks it as a request opens (async, at most ``TAKE_SECONDS``) and
+        records the answer with the request (``Session.taken_requests``); such
+        a request opens no "Needs you" item here. None: it takes none."""
+        self.waits.take_with(taker)
+
+    def on_logins_changed(self, listener: Callable[[str], object]) -> None:
+        """``listener`` is called with a person's principal id once their logins
+        may run more than before (a login added, a token replaced, a new order,
+        room again): the work service starts again their coordinators refused
+        for want of a login. In process only; it never raises into the write."""
+        self.logins.on_logins_changed(listener)
 
     def start_runner(self, instance_id: str, *, reconcile: bool = False) -> None:
         """This engine serves: run agents, and clean a crashed runner's
@@ -868,9 +908,52 @@ class AgentSessionService(ServiceBase, AgentSessions):
 
     # -- who ----------------------------------------------------------------------
 
-    @staticmethod
-    def _principal() -> str:
+    def _principal(self, action: str) -> str:
+        """Whose the call is: its user, else its actor. A work agent's account
+        (``iam.agent_accounts``: a coordinator, a thread's agent, a Master) acts
+        for its person only: alone, it owns nothing (``PermissionDeniedError``
+        on ``action``, the operation refused)."""
+        context = current_call_context()
+        if context.on_behalf_of is None and self._is_agent_account(context.principal):
+            raise PermissionDeniedError(
+                CATALOG.qualified(action),
+                "agent_session",
+                message=(
+                    "A work agent's account acts on behalf of its person: it never "
+                    "owns a session"
+                ),
+            )
         return call_subject() or ANONYMOUS_PRINCIPAL.id
+
+    def _is_agent_account(self, principal: Any) -> bool:
+        if principal.kind != "service_account":
+            return False
+        # Named by its id only (an engine token names its account too): the
+        # name is IAM's (``agent_accounts.principal_name``).
+        return is_agent_account(principal_name(principal, self._guard.iam))
+
+    def _acting_account(self) -> str | None:
+        """The service account that acts on behalf of the call's user, by id
+        (a work agent's account, or any actor that is not first party); None
+        when the user acts, or a first-party service (``api``, ``engine``) for
+        them. Recorded on a session it starts and in the audit events."""
+        context = current_call_context()
+        principal = context.principal
+        if (
+            context.on_behalf_of is None
+            or principal.kind != "service_account"
+            or vouched_by_first_party(context)
+        ):
+            return None
+        return principal.id
+
+    def _acting_account_name(self) -> str | None:
+        """The name of `_acting_account`, read at the start (its delegation
+        carries it, else IAM's record); None when there is none or it has no
+        name."""
+        if self._acting_account() is None:
+            return None
+        return principal_name(current_call_context().principal, self._guard.iam)
 
     def _emit(self, event: object) -> None:
         if self.services_wired and self.services.events_available():
@@ -887,15 +970,20 @@ class AgentSessionService(ServiceBase, AgentSessions):
         return None
 
     def _record_activity(self, event_type: str, attributes: dict[str, Any]) -> None:
-        """One entry of the activity log, by the call's actor (fail-open)."""
+        """One entry of the activity log, by the call's user, else its actor
+        (fail-open); ``acting_account``: the service account that acted for that
+        user (a work agent's), as in the audit events' ``actor``."""
         if not (self.services_wired and self.services.activity_log_available()):
             return
         from naas_abi_core.services.activity_log.ActivityLogPort import ActivityEvent
 
         try:
+            acting = self._acting_account()
+            if acting is not None:
+                attributes = {**attributes, "acting_account": acting}
             self.services.activity_log.record(
                 ActivityEvent(
-                    actor_id=self._principal(),
+                    actor_id=call_subject() or ANONYMOUS_PRINCIPAL.id,
                     event_type=event_type,
                     attributes=attributes,
                 )
@@ -918,14 +1006,14 @@ class AgentSessionService(ServiceBase, AgentSessions):
 
     def _act(self, action: str, session_id: str) -> tuple[Session, str]:
         """A write: IAM, then only the owner (a platform admin reads only). A
-        ``Cancel`` by an account of ``CANCELS_FOR_OWNERS`` for no user is IAM's
-        alone."""
+        ``Cancel`` or a ``CloseSession`` by an account of ``CANCELS_FOR_OWNERS``
+        for no user is IAM's alone."""
         session = self._check(action, session_id)
-        principal = self._principal()
+        principal = self._principal(action)
         if (
             self._guard.enforcing
             and principal != session.owner
-            and not (action == "Cancel" and _cancels_for_owners())
+            and not (action in FOR_OWNERS_ACTIONS and _cancels_for_owners())
         ):
             raise NotOwnerError(
                 CATALOG.qualified(action),
@@ -972,7 +1060,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         order: the caller sees the machine and owns it (else 404), it is
         active (``MACHINE_REMOVED``), it is online (``MACHINE_OFFLINE``); then
         the mode."""
-        principal = self._principal()
+        principal = self._principal("StartSession")
         self._guard.create(
             "StartSession",
             "session",
@@ -1058,6 +1146,11 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 repository=repository,
                 branch=branch,
                 cut_from=cut_from,
+                started_by=self._acting_account(),
+                started_by_name=self._acting_account_name(),
+                # None: not recorded, as for a session stored before, or one on an
+                # enrolled machine, whose node gives its own credentials.
+                keys_given=() if machine is None else None,
             )
         )
         self._guard.place_new("session", [principal, session.id], action="StartSession")
@@ -1074,6 +1167,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         self._emit(
             AgentSessionStarted(
                 user=principal,
+                actor=session.started_by,
                 session_id=session.id,
                 workspace_id=workspace_id,
                 profile_id=profile_id,
@@ -1289,7 +1383,12 @@ class AgentSessionService(ServiceBase, AgentSessions):
         if direct_on is not None:
             self._audit_direct_start(principal, session, direct_on)
         self._emit(
-            AgentSessionPrompted(user=principal, session_id=session_id, turn_id=turn_id)
+            AgentSessionPrompted(
+                user=principal,
+                actor=self._acting_account(),
+                session_id=session_id,
+                turn_id=turn_id,
+            )
         )
         return turn_id
 
@@ -1363,7 +1462,11 @@ class AgentSessionService(ServiceBase, AgentSessions):
         path, written = self.runner.put_file(session, clean, chunks)
         self._emit(
             AgentSessionFileAdded(
-                user=principal, session_id=session_id, file_name=clean, size=written
+                user=principal,
+                actor=self._acting_account(),
+                session_id=session_id,
+                file_name=clean,
+                size=written,
             )
         )
         return resource_link(path, clean, content_type_ok(content_type), written)
@@ -1410,6 +1513,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         self._emit(
             AgentSessionAnswered(
                 user=principal,
+                actor=self._acting_account(),
                 session_id=session_id,
                 request_id=request_id,
                 request_kind=kind.value,
@@ -1425,7 +1529,13 @@ class AgentSessionService(ServiceBase, AgentSessions):
         self.runner._require_loop()  # UNAVAILABLE
         cancelled = self.runner.cancel(session.id, principal)
         if cancelled:
-            self._emit(AgentSessionCancelled(user=principal, session_id=session_id))
+            self._emit(
+                AgentSessionCancelled(
+                    user=principal,
+                    actor=self._acting_account(),
+                    session_id=session_id,
+                )
+            )
         return cancelled
 
     def resume(self, session_id: str, *, credential: str | None = None) -> SessionState:
@@ -1463,7 +1573,11 @@ class AgentSessionService(ServiceBase, AgentSessions):
         closed = self.runner.close(session, principal)
         self._close_access_requests(session_id)
         self._release_on_machine(closed)
-        self._emit(AgentSessionClosed(user=principal, session_id=session_id))
+        self._emit(
+            AgentSessionClosed(
+                user=principal, actor=self._acting_account(), session_id=session_id
+            )
+        )
         return closed
 
     # -- terminal takeover ------------------------------------------------------------
@@ -1516,7 +1630,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
     ) -> SessionPage:
         """The caller's own sessions, newest first."""
         page = self.store.list_sessions(
-            owner=self._principal(),
+            owner=self._principal("ListSessions"),
             workspace_id=workspace_id,
             state=state,
             cursor=cursor,
@@ -1593,12 +1707,16 @@ class AgentSessionService(ServiceBase, AgentSessions):
         except StoredSessionNotFound:
             raise McpKeyRefusedError() from None
         key = session.mcp_key
+        try:
+            principal = self._principal("GetSession")
+        except PermissionDeniedError:
+            raise McpKeyRefusedError() from None
         if (
             key is None
             or key.accepts(ref, self.clock.now()) is None
             or session.state not in LIVE_STATES
             or session.runner is None
-            or (self._guard.enforcing and self._principal() != session.owner)
+            or (self._guard.enforcing and principal != session.owner)
         ):
             raise McpKeyRefusedError()
         try:

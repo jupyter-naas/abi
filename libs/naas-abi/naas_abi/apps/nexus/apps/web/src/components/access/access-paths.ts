@@ -13,7 +13,7 @@ import { PLATFORM_USERS_PATH } from '@/app/settings/users/users-model';
 import { parseScope, PLATFORM } from './access-scope';
 
 /** The Access pages; an organization and a workspace have Policies and Groups. */
-export type AccessPage = 'policies' | 'groups' | 'service-accounts' | 'approvals' | 'simulator' | 'audit';
+export type AccessPage = 'policies' | 'groups' | 'service-accounts' | 'approvals' | 'simulator';
 
 /** The pages an organization and a workspace have. */
 export type ContainerAccessPage = Extract<AccessPage, 'policies' | 'groups'>;
@@ -87,7 +87,7 @@ export function accessPathAt(scope: string | null | undefined, page: ContainerAc
  *  what it had open, or nothing named (the level's first page). */
 type OldTarget = { people: true; person: string | null } | { people: false; page: AccessPage | null; id: string | null };
 
-const PLATFORM_ONLY: readonly AccessPage[] = ['service-accounts', 'approvals', 'simulator', 'audit'];
+const PLATFORM_ONLY: readonly AccessPage[] = ['service-accounts', 'approvals', 'simulator'];
 const OLD_QUERY = ['section', 'person', 'group', 'policy'];
 
 function oldTarget(params: URLSearchParams): OldTarget {

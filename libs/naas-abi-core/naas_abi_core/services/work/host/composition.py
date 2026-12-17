@@ -138,6 +138,7 @@ from naas_abi_core.services.work.runs.domain.service import STOP_WAIT, RunServic
 from naas_abi_core.services.work.runs.ports import (
     Acting,
     BranchHeads,
+    LandingRepository,
     OfferedModels,
     RunRepository,
     Runs,
@@ -272,7 +273,12 @@ class WorkspaceWork:
     # The landing, with a `LandingBinding`: None without one (no task lands, no pull request opens).
     landing: LandingService | None = None
     pulls: PullRequestService | None = None
+    # The task landings' records (the organisation's coordinators read them).
+    landings: LandingRepository | None = None
     _project_locks: dict[int, asyncio.Lock] = field(default_factory=dict)
+    # The adapters that join this board to the coordinators, the waits and the Masters of its organisation, made at
+    # their first use (`organisation_adapters.py`).
+    joined: dict[str, Any] = field(default_factory=dict)
 
     def project_lock(self, project_id: int) -> asyncio.Lock:
         """Held by a task's create and a project's delete: no task is added to a project between the check that it
@@ -525,6 +531,7 @@ def compose(
         recipes.seed_agent,
         landing_service,
         pull_requests,
+        landings,
     )
 
 

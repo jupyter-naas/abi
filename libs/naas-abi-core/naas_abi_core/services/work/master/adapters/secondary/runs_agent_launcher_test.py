@@ -35,7 +35,7 @@ LAYERS = (
 )
 WEB = ProjectInfo(4, "web", "acme", LAYERS, workspace_id="w1")
 FOR_ACME = MasterFor(
-    MasterKind.WORKSPACE, "w1", "Coordinator · acme", "the acme coordinator"
+    MasterKind.WORKSPACE, "w1", "Coordinator · acme", "the acme coordinator", "ann"
 )
 
 
@@ -98,7 +98,8 @@ async def test_a_fresh_master_is_an_agent_session_on_no_task_in_its_project_with
         "high",
     )
     assert (
-        "You're the work service's Master" in spec.brief and "acme / web" in spec.brief
+        "You're my Master in the work service" in spec.brief
+        and "acme / web" in spec.brief
     )
     assert (
         "Write in plain English." in spec.instructions
@@ -188,3 +189,85 @@ async def test_a_session_waiting_at_a_request_takes_no_prompt():
 
     assert await launcher.brief(launched.session_id, "Hello") is False
     assert runs.prompted == []
+
+
+async def test_a_conversation_that_never_runs_again_gives_way_to_a_fresh_one():
+    """Start on a Master whose last session failed (its agent never started): the service refuses to resume it, so a
+    fresh conversation starts, with its brief, in the same call."""
+    runs = InMemoryRuns()
+    launcher = RunsAgentLauncher(runs, Projects())
+    first = await launcher.launch(FRESH)
+    runs.fail_session(first.session_id, "No login of yours can run this profile")
+
+    launched = await launcher.launch(
+        MasterLaunch("r2", 4, "claude", resume=first.session_id)
+    )
+
+    assert launched.session_id != first.session_id
+    assert runs.resumed == [] and len(runs.started) == 2
+    assert "web" in runs.started[-1].brief
+
+
+async def test_a_failed_session_is_seen_with_why_it_failed():
+    runs = InMemoryRuns()
+    launcher = RunsAgentLauncher(runs, Projects())
+    launched = await launcher.launch(FRESH)
+    runs.fail_session(
+        launched.session_id, "No login of yours can run this profile", "no_credential"
+    )
+
+    seen = await launcher.seen(launched.session_id)
+
+    assert seen is not None and seen.failed and seen.lasting
+    assert seen.error == "No login of yours can run this profile"
+
+
+@pytest.mark.parametrize(
+    ("launch", "person"),
+    [
+        (MasterLaunch("r1", 4, "claude", by=Actor("ann", "Ann")), "ann"),
+        (
+            MasterLaunch(
+                "r1", 4, "claude", coordinator=FOR_ACME, request_id=3, reason="x"
+            ),
+            "ann",
+        ),
+    ],
+)
+async def test_a_master_s_brief_names_its_person_and_the_workspace_where_they_have_a_role(
+    launch, person
+):
+    """Its person's messages come marked "From <name>:": the brief names them, and the workspace by its name where they
+    have a role."""
+    runs = InMemoryRuns()
+    asked: list[tuple[str, str]] = []
+
+    def workspace_name(who: str, workspace_id: str) -> str | None:
+        asked.append((who, workspace_id))
+        return "Acme Web"
+
+    await RunsAgentLauncher(
+        runs,
+        Projects(),
+        person_name=lambda who: {"ann": "Ann Lee"}[who],
+        workspace_name=workspace_name,
+    ).launch(launch)
+
+    [spec] = runs.started
+    assert (
+        'alone. I\'m "Ann Lee": my messages to you come marked "From Ann Lee:", and you act on them as mine.'
+        in spec.brief
+    )
+    assert "You were started from Acme Web / web." in spec.brief
+    assert asked == [(person, "w1")]
+
+
+async def test_a_master_whose_person_sees_no_name_keeps_the_project_s():
+    runs = InMemoryRuns()
+
+    await RunsAgentLauncher(
+        runs, Projects(), person_name=lambda who: "", workspace_name=lambda who, w: None
+    ).launch(MasterLaunch("r1", 4, "claude", by=Actor("ann", "Ann")))
+
+    [spec] = runs.started
+    assert "You were started from acme / web." in spec.brief and "I'm" not in spec.brief

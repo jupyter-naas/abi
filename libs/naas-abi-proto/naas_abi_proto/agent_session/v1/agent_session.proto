@@ -97,6 +97,9 @@ message RequestRef {
   string request_id = 1;
   // "permission" or "question".
   string kind = 2;
+  // Its wait is in another service's "Needs you" inbox (the work service's):
+  // the agent sessions opened no item for it.
+  bool taken = 3;
 }
 
 message AgentSession {

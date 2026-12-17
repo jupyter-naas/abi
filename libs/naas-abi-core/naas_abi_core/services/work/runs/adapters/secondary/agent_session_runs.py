@@ -47,11 +47,12 @@ import asyncio
 import dataclasses
 import logging
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from naas_abi_core.engine.call_context import (
     as_service_account,
+    call_subject,
     current_call_context,
     inside,
 )
@@ -64,6 +65,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
     NotOwnerError,
     ServiceNotRunningError,
+    SessionClosedError,
     SessionEventStream,
     SessionNotFoundError,
     TurnRunningError,
@@ -76,6 +78,7 @@ from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.work.runs.domain.models import (
     SessionBlocked,
     SessionFailed,
+    SessionGone,
     SessionStart,
     SessionStarted,
     SessionState,
@@ -115,7 +118,9 @@ def run_state(state: AgentState) -> SessionState:
 class AgentSessionRuns:
     """`Runs` on the `agent_session` service (`AgentSessions`: the service in process, or its client).
     `project_container(workspace_id, project_id)`: the IAM container of a project, where its runs' sessions are
-    placed. `profiles`: the profile of each agent provider."""
+    placed. `profiles`: the profile of each agent provider. `forge_user(person, repository)`: makes the person's forge
+    user, which the clone of a repository needs, and gives it the access to `repository` IAM lets the person have,
+    before a session that clones one starts (sync, in the worker thread; it raises why it can't)."""
 
     def __init__(
         self,
@@ -123,11 +128,13 @@ class AgentSessionRuns:
         project_container: Callable[[str, int], str],
         profiles: Mapping[str, str] | None = None,
         repository_of: Callable[[str, int], str | None] | None = None,
+        forge_user: Callable[[str, str], None] | None = None,
     ) -> None:
         self._sessions = sessions
         self._project_container = project_container
         self._profiles = dict(profiles or {})
         self._repository_of = repository_of
+        self._forge_user = forge_user
         # What each run started here lately gave: a repeat of a start gives it again.
         self._by_run: OrderedDict[str, SessionStarted] = OrderedDict()
 
@@ -159,6 +166,8 @@ class AgentSessionRuns:
                 if repository
                 else {}
             )
+            if repository:
+                self._ensure_forge_user(repository)
             container = self._project_container(workspace_id, project_id)
             with inside(container):
                 session = self._sessions.start(
@@ -174,10 +183,25 @@ class AgentSessionRuns:
         session, cloned, keys = await _as_caller(start)
         started = _started(session.id, spec) if cloned else SessionStarted(session.id)
         started = dataclasses.replace(started, secret_keys=keys)
-        self._by_run[spec.run_id] = started
+        self._remember(spec.run_id, started)
+        return started
+
+    def _ensure_forge_user(self, repository: str) -> None:
+        """The caller's person's forge user and its access to `repository`, before their session clones it: its git
+        token is that forge user's. Raises SessionFailed saying why it can't be made."""
+        person = call_subject()
+        if self._forge_user is None or person is None:
+            return
+        try:
+            self._forge_user(person, repository)
+        except Exception as error:
+            raise SessionFailed(str(error)) from error
+
+    def _remember(self, run_id: str, started: SessionStarted) -> None:
+        """What a start gave: a repeat of that start gives it again."""
+        self._by_run[run_id] = started
         while len(self._by_run) > REMEMBERED_STARTS:
             self._by_run.popitem(last=False)
-        return started
 
     def _secret_keys(
         self, session: Any, profile: str, workspace_id: str
@@ -202,12 +226,30 @@ class AgentSessionRuns:
     async def resume(
         self, session_id: str, prompt: str, task_id: int | None = None
     ) -> SessionStarted:
-        if prompt:
-            # A prompt starts a stopped session's agent again first.
-            await self.prompt(session_id, prompt)
-            return SessionStarted(session_id)
-        state = await _as_caller(lambda: self._sessions.resume(session_id))
+        try:
+            if prompt:
+                # A prompt starts a stopped session's agent again first.
+                await self.prompt(session_id, prompt)
+                return SessionStarted(session_id)
+            state = await _as_caller(lambda: self._sessions.resume(session_id))
+        except SessionFailed as failed:
+            # Closed or failed: the service answered, and this session never runs again.
+            if isinstance(failed.__cause__, SessionClosedError):
+                raise SessionGone(str(failed)) from failed.__cause__
+            # Not found is no proof alone: IAM says so too to a caller who may not read the session (a right missing,
+            # or a check that failed). The account reads every session under a project: when it finds none either,
+            # the session is gone (a store reset, a move to another store).
+            if isinstance(failed.__cause__, SessionNotFoundError) and await self._gone(
+                session_id
+            ):
+                raise SessionGone(str(failed)) from failed.__cause__
+            raise
         return SessionStarted(session_id, waiting=state == AgentState.WAITING)
+
+    async def _gone(self, session_id: str) -> bool:
+        """Whether the account finds no such session either: a run's session is always under a `work:project`, where
+        the account reads every one. Any other answer (it reads it, a refusal, no service) is not proof: False."""
+        return await _not_found(_as_account, lambda: self._sessions.get(session_id))
 
     async def prompt(self, session_id: str, text: str) -> None:
         try:
@@ -253,6 +295,18 @@ class AgentSessionRuns:
             raise SessionUnavailable(str(failed)) from failed.__cause__
         return run_state(session.state)
 
+    async def taken(self, session_id: str) -> bool:
+        try:
+            session = await _as_account(lambda: self._sessions.get(session_id))
+        except SessionUnavailable:
+            raise
+        except SessionFailed as failed:
+            if isinstance(failed.__cause__, SessionNotFoundError):
+                return False
+            raise SessionUnavailable(str(failed)) from failed.__cause__
+        open_ids = set(session.open_request_ids)
+        return bool(open_ids) and open_ids <= set(session.taken_requests)
+
     def events(self, session_id: str, after_seq: int = 0) -> SessionEventStream:
         """The session's events after `after_seq`, stored then live, opened as the work service's account (a
         blocking stream: read it in a thread of its own). `SessionFailed` for a session it may not read or that is
@@ -295,6 +349,21 @@ def _first_prompt(spec: SessionStart) -> str:
     return f"{spec.instructions}\n\n{spec.brief}" if spec.instructions else spec.brief
 
 
+async def _not_found(
+    reader: Callable[[Callable[[], Any]], Awaitable[Any]], read: Callable[[], Any]
+) -> bool:
+    """Whether `read`, by `reader` (`_as_account`, `_as_caller`), answers that there is no such session. Any other
+    answer (the session, a refusal, no service) is not proof: False."""
+    try:
+        await reader(read)
+    except SessionFailed as failed:
+        return isinstance(failed.__cause__, SessionNotFoundError)
+    except Exception:  # unavailable, or any other failure: no telling
+        log.warning("A session was not read again", exc_info=True)
+        return False
+    return False
+
+
 async def _as_caller(call: Callable[[], Any]) -> Any:
     """`call` in a worker thread, with the caller's `CallContext`; its refusals as `SessionFailed`. A refusal to a
     person who does not own the session says so (`NOT_THE_OWNER`). Over NATS that refusal comes as a plain
@@ -328,16 +397,31 @@ def _failing(call: Callable[[], Any], not_the_owner: str | None = None) -> Any:
         raise SessionFailed(str(exc)) from exc
 
 
+# The events that report a change of a session for the work service: its state (`status`), and each request that
+# opens or is answered. A request on a session that already waits, and an answer that leaves another request open,
+# change no state but change its open requests, and which of them the work service took (`Runs.taken`).
+REPORTED = frozenset(
+    {
+        EventKind.STATUS,
+        EventKind.PERMISSION,
+        EventKind.QUESTION,
+        EventKind.PERMISSION_ANSWER,
+        EventKind.QUESTION_ANSWER,
+    }
+)
+
+
 class AgentSessionRunEvents:
-    """The states of agent sessions as their `status` events report them, from the `agent_session` bus topic: one
-    subscription in this process, made by `follow`."""
+    """The changes of agent sessions as their events report them (`REPORTED`: each `status`, each request and each
+    answer), from the `agent_session` bus topic: one subscription in this process, made by `follow`. The agent
+    session service stores the session before it publishes an event: a read after the report reads the change."""
 
     def __init__(self, bus: Any) -> None:
         self._bus = bus
         self._callback: Callable[[str], None] | None = None
 
     def follow(self, callback: Callable[[str], None]) -> None:
-        """Gives `callback` the session id of each `status` event, from the bus's thread. Once per process: a bus
+        """Gives `callback` the session id of each `REPORTED` event, from the bus's thread. Once per process: a bus
         subscription has no end; a later call only replaces the callback."""
         first = self._callback is None
         self._callback = callback
@@ -351,7 +435,7 @@ class AgentSessionRunEvents:
             log.warning("work: an unreadable agent session event: %s", exc)
             return
         callback = self._callback
-        if event.kind is EventKind.STATUS and callback is not None:
+        if event.kind in REPORTED and callback is not None:
             try:
                 callback(event.session_id)
             except Exception:

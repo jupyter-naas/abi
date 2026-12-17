@@ -1,9 +1,13 @@
 """Per-project credentials written to a project's ``.env``.
 
-ABI ships no default passwords or API keys. The local API key, the secret of the
-client Nexus signs in to the built-in identity provider with, and the broker's
-passwords are generated once per project and stored in ``.env``; a value that is
-one of the defaults older versions wrote is replaced in place.
+ABI ships no default passwords or API keys. The secret of the client Nexus signs
+in to the built-in identity provider with, the broker's passwords and the data
+services' credentials are generated once per project and stored in ``.env``; a
+value that is one of the defaults older versions wrote is replaced in place.
+
+There is no shared deployment key: each caller brings its own credential (a
+personal key, an app link, an engine token). A line a person wrote for the old
+key stays in ``.env`` as it is, and nothing reads it.
 
 The seeded admin has no password: Nexus has no login of its own, and the admin
 signs in at the built-in identity provider with the code it mails to
@@ -32,7 +36,6 @@ _PLACEHOLDER_DOMAINS = frozenset(
     {"example.com", "example.net", "example.org", "localhost"}
 )
 _PLACEHOLDER_SUFFIXES = (".example", ".invalid", ".test", ".localhost", ".local")
-API_KEY = "ABI_API_KEY"
 # The secret of the client ABI (Nexus, as a relying party) signs in to the
 # built-in IdP with: read by the engine (identity.providers) and by the IdP
 # module, which hashes it. Generated once per project.
@@ -60,7 +63,8 @@ NATS_CALLOUT_SEED = "NATS_AUTH_CALLOUT_SEED"
 NATS_CALLOUT_ISSUER = "NATS_AUTH_CALLOUT_ISSUER"
 _MIN_NATS_PASSWORD = 16
 
-# Values older CLI versions wrote as the API key.
+# Defaults older CLI versions wrote: a data service or RabbitMQ password that is
+# one of them is replaced.
 _SHIPPED_DEFAULTS = frozenset(
     v.casefold() for v in ("Admin1234!", "admin", "admin1234", "admin1234!", "abi")
 )
@@ -68,13 +72,6 @@ _SHIPPED_DEFAULTS = frozenset(
 
 def _is_shipped_default(value: str | None) -> bool:
     return (value or "").strip().casefold() in _SHIPPED_DEFAULTS
-
-
-def _is_replaced_api_key(value: str | None) -> bool:
-    """A default, or a value the API refuses to start with (retired)."""
-    from naas_abi_core.apps.api.abi_api_key_auth import is_retired_abi_api_key
-
-    return _is_shipped_default(value) or is_retired_abi_api_key(value)
 
 
 def _read(env_path: Path) -> list[str]:
@@ -109,18 +106,6 @@ def _set(lines: list[str], key: str, value: str) -> list[str]:
 def _write(env_path: Path, lines: list[str]) -> None:
     private_file(env_path)
     env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
-def ensure_api_key(env_path: Path) -> str:
-    """Return ``ABI_API_KEY`` from ``.env``, generating it when missing, a
-    default or a retired value."""
-    lines = _read(env_path)
-    key = _value(lines, API_KEY)
-    if key and not _is_replaced_api_key(key):
-        return key
-    key = secrets.token_urlsafe(32)
-    _write(env_path, _set(lines, API_KEY, key))
-    return key
 
 
 def ensure_idp_client_secret(env_path: Path) -> str:

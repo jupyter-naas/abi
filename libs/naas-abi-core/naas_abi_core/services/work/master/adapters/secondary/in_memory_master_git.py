@@ -1,3 +1,4 @@
+from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.master.domain.models import (
     GitResult,
     GitRun,
@@ -9,8 +10,9 @@ from naas_abi_core.services.work.master.domain.models import (
 
 class InMemoryMasterGit:
     """git answered from memory: `answers[argv]` for each argv, else `default`. Records each run with its place. A place
-    whose project is not in `projects` is refused; with `available` False, every run is unavailable. The agent session
-    service's sandboxes bind the port where they run."""
+    whose project is not in `projects` is refused; with `available` False, every run is unavailable. `acting_as`: the
+    approver each run was given (None for a read). The sandboxes of the agent sessions bind the port where they run
+    (`SandboxMasterGit`)."""
 
     def __init__(
         self,
@@ -23,8 +25,11 @@ class InMemoryMasterGit:
         self.default = default
         self.available = True
         self.runs: list[tuple[Place, GitRun]] = []
+        self.acting_as: list[Actor | None] = []
 
-    async def run(self, place: Place, run: GitRun) -> GitResult:
+    async def run(
+        self, place: Place, run: GitRun, *, by: Actor | None = None
+    ) -> GitResult:
         if place.project_id not in self.projects:
             raise PlaceRefused(f"Project {place.project_id} has no checkout here.")
         if not self.available:
@@ -32,4 +37,5 @@ class InMemoryMasterGit:
                 f"The sandbox of {place.label or 'that place'} can't run git now."
             )
         self.runs.append((place, run))
+        self.acting_as.append(by)
         return self.answers.get(run.argv, self.default)

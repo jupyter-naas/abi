@@ -6,10 +6,12 @@ events is the last N that match, not N read and then thinned in the browser.
 
 Each facet reads an event as the rest of the page does, and the filters are built to agree:
 
-- its **actor** is ``actor_user_id``, else ``user_id`` (``summary.actor_of``);
+- its **actor** is ``actor_id`` (the call's IAM principal id, #1864), else ``actor_user_id``,
+  else ``user_id`` (events recorded before) (``summary.actor_of``);
 - its **service** is the first segment of its type under the ABI namespace, else
-  ``platform`` (``summary.service_of``). A service is a prefix of the type; ``platform``
-  is the known types without one, listed;
+  ``platform`` (``summary.service_of``). A service is a prefix of the type, plus the types
+  ``SERVICE_OF_TYPE`` gives it (IAM's action records are ``iam``'s); ``platform`` is the
+  known types without one, listed;
 - its **workspace** is the one it is about (``target_workspace_id``), else the one of the
   container it happened in (``actor_container``), else the id events recorded before
   container paths (``actor_workspace_id``, then ``workspace_id``) (``summary.event_workspace``).
@@ -30,6 +32,7 @@ from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import (
     ABI_NAMESPACE,
     ACTOR_KEYS,
     PLATFORM_SERVICE,
+    SERVICE_OF_TYPE,
     WORKSPACE_KEYS,
     event_workspace,
     service_of,
@@ -73,24 +76,27 @@ def _present(key: str) -> dict[str, Any]:
 
 
 def actor_filter(ids: Sequence[str]) -> dict[str, Any]:
-    """The event's actor is one of ``ids``."""
-    first, then = ACTOR_KEYS
-    return {
-        "$or": [
-            {first: {"in": list(ids)}},
-            {"$not": _present(first), then: {"in": list(ids)}},
-        ]
-    }
+    """The event's actor is one of ``ids``: the first of ``ACTOR_KEYS`` it holds."""
+    branches: list[dict[str, Any]] = []
+    for index, key in enumerate(ACTOR_KEYS):
+        branch: dict[str, Any] = {key: {"in": list(ids)}}
+        if index:
+            branch["$not"] = {"$or": [_present(k) for k in ACTOR_KEYS[:index]]}
+        branches.append(branch)
+    return {"$or": branches}
 
 
 def service_filter(services: Sequence[str], known_types: Iterable[str]) -> dict[str, Any]:
     """The event's service is one of ``services``: a named one is its types' prefix,
     ``platform`` the known types of none (``known_types``: every type the log holds)."""
-    branches: list[dict[str, Any]] = [
-        {"$type": {"prefix": f"{ABI_NAMESPACE}{service}/"}}
-        for service in services
-        if service != PLATFORM_SERVICE
-    ]
+    branches: list[dict[str, Any]] = []
+    for service in services:
+        if service == PLATFORM_SERVICE:
+            continue
+        branches.append({"$type": {"prefix": f"{ABI_NAMESPACE}{service}/"}})
+        own = sorted(t for t, s in SERVICE_OF_TYPE.items() if s == service)
+        if own:
+            branches.append({"$type": {"in": own}})
     if PLATFORM_SERVICE in services:
         platform = sorted({t for t in known_types if service_of(t) == PLATFORM_SERVICE})
         branches.append({"$type": {"in": platform}})

@@ -1,14 +1,15 @@
 """Starting, resuming and stopping the Masters of one organisation, and their settings.
 
-The owner has one Master of their own per organisation (`owner_key`). It runs in the sandbox of the project Settings
-chose (the one holding the work service's code), with the agent recipe Settings chose. Start picks its last
+Each person has one Master of their own per organisation (`person_key`), which acts for them alone: on their tasks, and
+through their coordinators. It runs in the sandbox of the project Settings chose (the home project, holding the work
+service's code), with the agent recipe Settings chose, both an Org Admin's. Its person's Start picks its last
 conversation up again when there is one with the same provider and project; New stops it and starts a fresh one; Stop
 ends it. It never stops on its own.
 
 Each coordinator may have one Master of its own too, keyed as the coordinator is, with no total cap. `start_for` starts
 it, always fresh, on the same project and recipe, for a request of its coordinator and with its reason, which its brief
-quotes. It ends with `finish` (its outcome), after the idle stop with none of its write requests waiting, by the
-owner's Stop (`stop_for`), or when its agent session ends; listeners hear each (`MasterEvents`).
+quotes. It acts for its coordinator's person. It ends with `finish` (its outcome), after the idle stop with none of its
+write requests waiting, by its person's Stop (`stop_for`), or when its agent session ends; listeners hear each (`MasterEvents`).
 
 Each Master's agent session, once started, is what `master.*` answers: the gate reads the sessions this saves. The
 agent session service's reports (`sessions_changed`) keep it live, or end it when its session ends. A start is saved
@@ -29,6 +30,7 @@ from naas_abi_core.services.work.master.domain.models import (
     IDLE_STOP_MINUTES,
     MAX_OUTCOME,
     MAX_REASON,
+    AgentState,
     CoordinatorMasterState,
     InvalidRequest,
     MasterEnd,
@@ -43,7 +45,7 @@ from naas_abi_core.services.work.master.domain.models import (
     MasterState,
     NotMaster,
     StartRefused,
-    owner_key,
+    person_key,
 )
 from naas_abi_core.services.work.master.ports import (
     AgentLauncher,
@@ -59,9 +61,25 @@ log = logging.getLogger(__name__)
 
 NO_PROJECT = "Choose the Master's project in Settings first: the one holding the work service's code."
 STARTING = "The Master is starting: try again once it runs."
-OWNERS_FINISH = "Only a coordinator's Master finishes: the owner stops their own Master from its panel."
-NOT_A_COORDINATOR = "That is the owner's Master: Stop it from its panel."
+OWNERS_FINISH = "Only a coordinator's Master finishes: a person stops their own Master from its panel."
+NOT_A_COORDINATOR = "That is a person's own Master: Stop it from its panel."
+NOT_YOURS = "Only its person stops a coordinator's Master."
 NONE_LIVE = "No Master of yours is live."
+FAILED = (
+    "It couldn't start: {why} Start starts a fresh conversation, once that is fixed."
+)
+# A coordinator's Master that couldn't start: a refusal a retry cannot clear waits for a change; any other, for a wait
+# that doubles each time. Its coordinator's next request for a Master is refused until then, saying why.
+LASTING_FOR = (
+    "It couldn't start: {why} Its coordinator may ask again in 30 minutes, or once that changes (its person's logins, "
+    "the Master's settings), or its person approves a request for one."
+)
+# A lasting refusal is checked again this often: its coordinator's next request after it starts one.
+LASTING_RECHECK = 30 * 60.0
+RETRY_FOR = "It couldn't start: {why} Ask again in {wait} or later."
+RETRY_FIRST = 30.0
+RETRY_LIMIT = 30 * 60.0
+FAILED_UNSAID = "its agent session failed."
 
 
 @dataclass
@@ -78,10 +96,20 @@ class _Runtime:
     )
     unseen_until: float = 0.0  # in the loop's time: until then, a session the service doesn't know means nothing
     recheck: asyncio.Task | None = None
-    clear_since: float = 0.0  # in epoch seconds: when it was last seen with a write request waiting for the owner
+    clear_since: float = 0.0  # in epoch seconds: when it was last seen with a write request waiting for an answer
     # A coordinator's Master saved ended whose agent session may still run: its stop was refused or failed, or a restart
     # cut it. The next look stops that session again.
     leftover: bool = False
+    # A coordinator's Master's last start was refused in a way a retry cannot clear: only a change starts it again.
+    lasting: bool = False
+    failures: int = 0  # a coordinator's Master's starts that failed in a row
+    retry_at: float = 0.0  # in epoch seconds: no coordinator's request starts it before
+    # The session a start resumes, until the service answers: its agent may start and list its tools before that answer
+    # comes back, and it is this Master's from the start (`sessions`).
+    resuming: str | None = None
+    # Its session ended by the service (an idle stop, a restart), not by a stop of the work service: a report that it
+    # runs again is a resume from outside (`sessions_changed`).
+    service_stopped: bool = False
 
 
 class MasterAgent:
@@ -102,13 +130,14 @@ class MasterAgent:
         idle_stop: float = IDLE_STOP_MINUTES * 60,
         finish_grace: float = 2.0,
     ) -> None:
-        """`organisation_id`: the organisation whose Masters these are; the owner's is `owner_key(organisation_id)`.
+        """`organisation_id`: the organisation whose Masters these are; a person's own is `person_key(organisation_id,
+        person)`.
         `sight_grace` is how long a Master just started may be unknown to the service before that means it ended.
         `requests`: whose write requests wait, which keeps a coordinator's Master from its idle stop; `events` hears a
         coordinator's Master start and end; `clock` gives epoch seconds, as the service reports since when an agent is
         idle; `every`, how often coordinators' Masters are looked at for the idle stop (`watch`), as coordinators are;
         `finish_grace`, how long a Master that finished has to hear the answer before its session stops."""
-        self._owner = owner_key(organisation_id)
+        self._organisation = organisation_id
         self._settings = settings
         self._sessions = sessions
         self._projects = projects
@@ -133,11 +162,13 @@ class MasterAgent:
         )
         self._listeners: list[Callable[[], None]] = []
         self._session_listeners: list[Callable[[], None]] = []
+        # Whether a person's own Master whose session was started again from outside (a prompt on the agent sessions
+        # page) may be live again: the host says no for one ended because its person left (`sessions_changed`).
+        self.revivable: Callable[[MasterKey, str], bool] = lambda key, session_id: True
 
-    @property
-    def owner(self) -> MasterKey:
-        """The owner's Master of this organisation."""
-        return self._owner
+    def person(self, person: str) -> MasterKey:
+        """The person's own Master of this organisation."""
+        return person_key(self._organisation, person)
 
     def on_change(self, listener: Callable[[], None]) -> None:
         """Hears a Master start, stop, fail to start or change settings."""
@@ -153,7 +184,7 @@ class MasterAgent:
         is stopped again."""
         for session in await self._sessions.all():
             self._saved[session.key] = session
-            if not session.key.owners and session.ended in (
+            if not session.key.personal and session.ended in (
                 MasterEnd.FINISHED,
                 MasterEnd.IDLE,
                 MasterEnd.STOPPED,
@@ -168,16 +199,24 @@ class MasterAgent:
             elif session.live:
                 self._spawn(self._reconcile(session.key))
 
-    def owner_session(self) -> str | None:
-        """The owner's live Master's agent session."""
-        session = self._saved.get(self._owner)
+    def person_session(self, person: str) -> str | None:
+        """The person's own live Master's agent session."""
+        session = self._saved.get(self.person(person))
         return session.session_id if session is not None and session.live else None
 
     def sessions(self) -> dict[str, MasterSession]:
         """Every live Master by its agent session, for the waits and the board: that session is a Master's, no task's."""
-        return {
+        live = {
             s.session_id: s for s in self._saved.values() if s.live and s.session_id
         }
+        for key, runtime in self._runtimes.items():
+            saved = self._saved.get(key)
+            if runtime.resuming and saved is not None:
+                live.setdefault(
+                    runtime.resuming,
+                    replace(saved, session_id=runtime.resuming, live=True),
+                )
+        return live
 
     # Settings
 
@@ -185,8 +224,19 @@ class MasterAgent:
         return await self._settings.get()
 
     async def configure(self, settings: MasterSettings) -> MasterSettings:
-        """Checks the recipe against what the project's workspace offers, as stage recipes are. Live Masters keep running
-        as they were: the next start follows the new settings. Raises InvalidRequest."""
+        """Checks the recipe against what the project's workspace offers, as stage recipes are (`check`). Live Masters
+        keep running as they were: the next start follows the new settings, and a refusal of the last start no longer
+        stands. Raises InvalidRequest."""
+        settings = await self.check(settings)
+        await self._settings.save(settings)
+        for runtime in self._runtimes.values():
+            _clear_failures(runtime)
+        self._changed()
+        return settings
+
+    async def check(self, settings: MasterSettings) -> MasterSettings:
+        """The settings as `configure` would save them, its project and recipe checked; nothing saved. Raises
+        InvalidRequest."""
         workspace_id = None
         if settings.project_id is not None:
             try:
@@ -200,21 +250,19 @@ class MasterAgent:
         provider, model, effort = await self._models.check_recipe(
             settings.provider, settings.model, settings.effort, workspace_id
         )
-        settings = MasterSettings(settings.project_id, provider, model, effort)
-        await self._settings.save(settings)
-        self._changed()
-        return settings
+        return MasterSettings(settings.project_id, provider, model, effort)
 
-    # The owner's Master
+    # A person's own Master
 
-    async def state(self) -> MasterState:
-        return (await self.overview())[0]
+    async def state(self, person: str) -> MasterState:
+        return (await self.overview(person))[0]
 
-    async def overview(self) -> tuple[MasterState, MasterSettings]:
-        """The owner's Master's state and the settings, read once: what the board's snapshot carries."""
-        session = await self._sessions.get(self._owner)
+    async def overview(self, person: str) -> tuple[MasterState, MasterSettings]:
+        """The person's own Master's state and the settings, read once: what their board's snapshot carries."""
+        key = self.person(person)
+        session = await self._sessions.get(key)
         settings = await self._settings.get()
-        runtime = self._runtime(self._owner)
+        runtime = self._runtime(key)
         live = session is not None and session.live
         shown = session if live else None
         resumes = not live and _resumable(session, settings) is not None
@@ -230,36 +278,79 @@ class MasterAgent:
             error=runtime.error,
         ), settings
 
-    async def start(self, by: Actor | None = None) -> MasterState:
-        """Resumes the owner's Master's last conversation, or starts a fresh one. The live Master, or one starting, is
-        returned as it is. Raises StartRefused before anything starts; a failure of the service shows in the state's
-        `error`. It runs for the admin who starts it, `by`."""
-        async with self._runtime(self._owner).lock:
-            await self._start(self._owner, fresh=False, by=by)
-        return await self.state()
+    async def start(self, by: Actor) -> MasterState:
+        """Resumes `by`'s own Master's last conversation, or starts a fresh one: each person starts their own. The live
+        Master, or one starting, is returned as it is. Raises StartRefused before anything starts; a failure of the
+        service shows in the state's `error`. It runs for `by`."""
+        key = self.person(by.id)
+        async with self._runtime(key).lock:
+            await self._start(key, fresh=False, by=by)
+        return await self.state(by.id)
 
-    async def new(self, by: Actor | None = None) -> MasterState:
-        """Stops the owner's live Master, then starts a fresh conversation. Raises StartRefused."""
-        runtime = self._runtime(self._owner)
+    async def new(self, by: Actor) -> MasterState:
+        """Ends `by`'s own Master's conversation, then starts a fresh one. The earlier agent session closes, live or not
+        (a session stopped waits for a resume, and keeps its sandbox): no conversation is left behind. A close that
+        fails is logged, and the fresh one starts all the same. Raises StartRefused."""
+        key = self.person(by.id)
+        runtime = self._runtime(key)
         async with runtime.lock:
             if runtime.starting:
                 raise StartRefused(STARTING)
             await self._where(
                 await self._settings.get()
             )  # refused before the live one stops
-            await self._stop(self._owner)
-            await self._start(self._owner, fresh=True, by=by)
-        return await self.state()
+            current = await self._sessions.get(key)
+            try:
+                if current is not None and current.live:
+                    await self._stop(key, close=True)
+                elif current is not None and current.session_id:
+                    await self._launcher.close(current.session_id)
+            except Exception:
+                log.warning(
+                    "the earlier session of %s's Master was not closed",
+                    by.id,
+                    exc_info=True,
+                )
+            await self._start(key, fresh=True, by=by)
+        return await self.state(by.id)
 
-    async def stop(self) -> MasterState:
-        """Ends the owner's live Master; nothing to do without one. Raises StartRefused while it starts, or when the
+    async def stop(self, person: str) -> MasterState:
+        """Ends the person's own live Master; nothing to do without one. Raises StartRefused while it starts, or when the
         service doesn't answer: it no longer answers as the Master all the same."""
-        runtime = self._runtime(self._owner)
+        key = self.person(person)
+        runtime = self._runtime(key)
         async with runtime.lock:
             if runtime.starting:
                 raise StartRefused(STARTING)
-            await self._stop(self._owner)
-        return await self.state()
+            await self._stop(key)
+        return await self.state(person)
+
+    async def end(self, key: MasterKey) -> bool:
+        """Ends a Master that is no longer its person's to run (they left): as a stop, and its agent session closes too,
+        so that its agent and its sandbox stop and it never resumes. A Master stopped before whose session is still
+        open (it waits idle for a resume, or the service stopped it when idle and keeps its sandbox) is closed too.
+        Whether it closed a session: False when there was none, or the service had closed it or no longer knows it.
+        Raises StartRefused while it starts, or when the service doesn't answer or refuses: asked again at the next
+        check."""
+        runtime = self._runtime(key)
+        async with runtime.lock:
+            if runtime.starting:
+                raise StartRefused(STARTING)
+            current = await self._sessions.get(key)
+            if current is None:
+                return False
+            if current.live:
+                return await self._stop(
+                    key, None if key.personal else MasterEnd.STOPPED, close=True
+                )
+            if not current.session_id:
+                return False
+            # Not by `seen`: a session the service stopped when idle is reported CLOSED, and keeps its sandbox.
+            return await self._launcher.close(current.session_id)
+
+    def saved(self) -> list[MasterSession]:
+        """Every Master ever started, live or not, as last saved: those of a person who left are ended (`end`)."""
+        return sorted(self._saved.values(), key=lambda s: s.key)
 
     # Coordinators' Masters
 
@@ -268,14 +359,14 @@ class MasterAgent:
         return [
             self._coordinator_state(s)
             for s in await self._sessions.all()
-            if not s.key.owners
+            if not s.key.personal
         ]
 
     async def coordinator(self, key: MasterKey) -> CoordinatorMasterState | None:
         session = await self._sessions.get(key)
         return (
             self._coordinator_state(session)
-            if session is not None and not key.owners
+            if session is not None and not key.personal
             else None
         )
 
@@ -305,12 +396,13 @@ class MasterAgent:
         by: Actor | None = None,
     ) -> CoordinatorMasterState:
         """Starts a fresh Master for the coordinator, never resumed, on Settings -> Master's project and recipe, briefed
-        with the request it was started for and the coordinator's reason. It starts in the background: listeners hear
-        when it runs, or why it couldn't. Raises StartRefused before anything starts, as the owner's Start does, and
-        when that coordinator has a Master live or starting; InvalidRequest for a reason that is empty or too long. `by`:
-        the admin who approved its request, for whom it runs."""
+        with the request it was started for and the coordinator's reason. It acts for the coordinator's person. It starts
+        in the background: listeners hear when it runs, or why it couldn't. Raises StartRefused before anything starts,
+        as a person's Start does, and when that coordinator has a Master live or starting; InvalidRequest for a reason
+        that is empty or too long. `by`: who approved its request; an approval, a person's own act, starts it even after
+        a failed start (a lasting refusal, the wait after a failure), which a start with no approver waits for."""
         key = coordinator.key
-        if key.owners:
+        if key.personal:
             raise InvalidRequest(
                 "A coordinator's Master is a project's, a workspace's or the organisation's."
             )
@@ -322,7 +414,16 @@ class MasterAgent:
             raise InvalidRequest(
                 f"That is {len(reason):,} characters: keep the reason under {MAX_REASON:,}."
             )
-        async with self._runtime(key).lock:
+        runtime = self._runtime(key)
+        async with runtime.lock:
+            if by is not None:
+                # A person approved its request: their own act, as their Start of their own Master.
+                _clear_failures(runtime)
+            if self._clock() < runtime.retry_at:
+                # Its last start failed: never again at once, or it would fail again, over and over.
+                raise StartRefused(
+                    runtime.error or f"{coordinator.label}'s Master couldn't start."
+                )
             await self._start(
                 key,
                 fresh=True,
@@ -336,12 +437,14 @@ class MasterAgent:
             raise StartRefused(f"{coordinator.label}'s Master didn't start.")
         return state
 
-    async def stop_for(self, key: MasterKey) -> CoordinatorMasterState | None:
-        """The owner stops a coordinator's Master; nothing to do when it doesn't run. Raises InvalidRequest for the
-        owner's own, StartRefused while it starts, or when the service doesn't answer: it no longer answers as a Master
-        all the same."""
-        if key.owners:
+    async def stop_for(self, key: MasterKey, by: str) -> CoordinatorMasterState | None:
+        """Its person (`by`, always given: the caller's principal id) stops a coordinator's Master; nothing to do when
+        it doesn't run. Raises InvalidRequest for a person's own Master or another person's coordinator's, StartRefused
+        while it starts, or when the service doesn't answer: it no longer answers as a Master all the same."""
+        if key.personal:
             raise InvalidRequest(NOT_A_COORDINATOR)
+        if by != key.person:
+            raise InvalidRequest(NOT_YOURS)
         runtime = self._runtime(key)
         async with runtime.lock:
             if runtime.starting:
@@ -353,19 +456,24 @@ class MasterAgent:
         """Sends `text` to a coordinator's live Master as a prompt: False when it took nothing (it waits at a request).
         Raises NotMaster when that coordinator has none live, StartRefused when the service doesn't take it."""
         session = await self._sessions.get(key)
-        if key.owners or session is None or not session.live or not session.session_id:
+        if (
+            key.personal
+            or session is None
+            or not session.live
+            or not session.session_id
+        ):
             raise NotMaster(NONE_LIVE)
         return await self._launcher.brief(session.session_id, text)
 
     async def finish(self, key: MasterKey, outcome: object) -> MasterSession:
         """A coordinator's Master is done: its outcome is saved and told, it is saved not live (so its session no longer
-        answers as a Master), then its agent session stops, as Stop does. Raises InvalidRequest for the owner's Master,
-        which the owner stops, or an outcome empty or too long; NotMaster once it no longer runs."""
-        if key.owners:
+        answers as a Master), then its agent session stops, as Stop does. Raises InvalidRequest for a person's own
+        Master, which its person stops, or an outcome empty or too long; NotMaster once it no longer runs."""
+        if key.personal:
             raise InvalidRequest(OWNERS_FINISH)
         if not isinstance(outcome, str) or not outcome.strip():
             raise InvalidRequest(
-                "finish takes your outcome as its text: what you found and did, for your coordinator."
+                "`master_finish` takes your `outcome`: what you found and did, for your coordinator."
             )
         if len(outcome := outcome.strip()) > MAX_OUTCOME:
             raise InvalidRequest(
@@ -386,7 +494,7 @@ class MasterAgent:
         return finished
 
     async def _close_later(self, session: MasterSession) -> None:
-        """Its session stops once `master.finish` had time to hear its answer."""
+        """Its session stops once `master_finish` had time to hear its answer."""
         await asyncio.sleep(self._finish_grace)
         if not session.session_id:
             return
@@ -468,7 +576,10 @@ class MasterAgent:
         )
         await self._save(session)
         runtime.starting, runtime.launching, runtime.error = True, True, None
+        runtime.service_stopped = False
         runtime.leftover = False  # the earlier Master's session is stopped, or no longer this key's to stop
+        # Under its lock: the session it resumes is its Master's from now on, until the service answers or it stops.
+        runtime.resuming = launch.resume
         self._spawn(self._launch(key, launch, current))
         self._changed()
         self._tell_event(session, MasterLife.STARTING)
@@ -491,9 +602,13 @@ class MasterAgent:
             self._runtime(key).starting = False
             return
         coordinator = None
-        if not key.owners:
+        if not key.personal:
             coordinator = MasterFor(
-                key.kind, key.id, session.label or str(key), session.sender or ""
+                key.kind,
+                key.id,
+                session.label or str(key),
+                session.sender or "",
+                key.person,
             )
         launch = MasterLaunch(
             session.run_id,
@@ -507,7 +622,8 @@ class MasterAgent:
             reason=session.reason,
             by=session.by,
         )
-        self._runtime(key).launching = True
+        runtime = self._runtime(key)
+        runtime.launching, runtime.resuming = True, launch.resume
         await self._launch(key, launch, None)
 
     async def _launch(
@@ -517,6 +633,7 @@ class MasterAgent:
         try:
             launched = await self._launcher.launch(launch)
         except Exception as error:
+            runtime.resuming = None
             if not isinstance(error, StartRefused):
                 log.exception("could not start the Master (%s)", key)
             said = (
@@ -526,7 +643,7 @@ class MasterAgent:
             )
             async with runtime.lock:
                 current = await self._sessions.get(key)
-                if key.owners and before is not None:
+                if key.personal and before is not None:
                     await self._save(
                         before
                     )  # back to the Master before this start, whose conversation Start resumes
@@ -534,11 +651,13 @@ class MasterAgent:
                     current = replace(
                         current,
                         launching=False,
-                        ended=None if key.owners else MasterEnd.FAILED,
+                        ended=None if key.personal else MasterEnd.FAILED,
                     )
                     await self._save(current)
                 runtime.starting = runtime.launching = False
                 runtime.error = said
+                if not key.personal:
+                    self._failed_once(runtime)  # its coordinator's next request waits
             self._changed()
             if current is not None:
                 self._tell_event(current, MasterLife.FAILED, said)
@@ -549,6 +668,7 @@ class MasterAgent:
             current = await self._sessions.get(key)
             if current is None:  # it can't be: saved before the start
                 runtime.starting = runtime.launching = False
+                runtime.resuming = None
                 return
             session = replace(
                 current,
@@ -557,22 +677,33 @@ class MasterAgent:
                 launching=False,
                 resume=False,
             )
-            await self._save(session)
+            try:
+                await self._save(session)
+            finally:
+                runtime.resuming = None
             runtime.starting = runtime.launching = False
         self._changed()
         self._tell_event(session, MasterLife.STARTED)
         # The service's reports during the start went unheard: what it says now.
         self._spawn(self._reconcile(key))
 
-    async def _stop(self, key: MasterKey, ended: MasterEnd | None = None) -> None:
-        """Under its lock. `ended`: how a coordinator's Master ends, told to listeners."""
+    async def _stop(
+        self, key: MasterKey, ended: MasterEnd | None = None, close: bool = False
+    ) -> bool:
+        """Under its lock. `ended`: how a coordinator's Master ends, told to listeners. `close`: its agent session
+        closes, never to resume (`end`), and whether it closed one still open."""
+        runtime = self._runtime(key)
+        runtime.resuming = (
+            None  # a resume still asked for is no longer its: no work tools for it
+        )
+        runtime.service_stopped = False
         current = await self._sessions.get(key)
         if current is None or not current.live:
-            return
+            return False
         # Saved first: from now on its session gets no answer from `master.*`.
         stopped = (
             replace(current, live=False)
-            if key.owners
+            if key.personal
             else replace(current, live=False, ended=ended, outcome=None)
         )
         await self._save(stopped)
@@ -580,11 +711,14 @@ class MasterAgent:
         if ended is not None:
             self._tell_event(stopped, MasterLife(ended.value))
         if not current.session_id:
-            return
+            return False
         try:
+            if close:
+                return await self._launcher.close(current.session_id)
             await self._launcher.stop(current.session_id)
+            return False
         except Exception:
-            if not key.owners:
+            if not key.personal:
                 self._runtime(key).leftover = True  # the next look stops it again
             raise
 
@@ -602,10 +736,10 @@ class MasterAgent:
 
     async def tick(self) -> None:
         """One look at every coordinator's Master: one with nothing to do for the idle stop, and none of its write
-        requests waiting for the owner, stops; one that ended but may still run is stopped again. The owner's never
+        requests waiting for an answer, stops; one that ended but may still run is stopped again. A person's own never
         stops on its own."""
         for session in list(self._saved.values()):
-            if session.key.owners:
+            if session.key.personal:
                 continue
             try:
                 if session.live:
@@ -658,7 +792,9 @@ class MasterAgent:
     # The agent session service's reports
 
     def sessions_changed(self, session_ids: Iterable[str]) -> None:
-        """The service reported a change of these agent sessions: each Master's is looked at again."""
+        """The service reported a change of these agent sessions: each Master's is looked at again. A person's own
+        Master saved not live, whose session runs again, was started again from outside: it is looked at to be live
+        again (`_back`)."""
         changed = set(session_ids)
         for session in list(self._saved.values()):
             if session.session_id not in changed:
@@ -667,6 +803,40 @@ class MasterAgent:
                 self._spawn(self._reconcile(session.key))
             elif self._runtime(session.key).leftover:
                 self._spawn(self._close_leftover(session.key))
+            elif session.key.personal and not session.launching:
+                self._spawn(self._back(session.key))
+
+    async def _back(self, key: MasterKey) -> None:
+        """A person's own Master whose stopped session was started again from outside the work service (a prompt on
+        the agent sessions page): the service resumes it, and its agent lists its tools as it starts. It is live again,
+        as a Start makes it, so that its agent gets its work tools and its calls answer; each call is still checked.
+        Only when the service now says its agent starts (or, for a session the service had stopped itself, that it
+        runs), never one starting or stopped by the work service, and never one the host refuses (`revivable`: its
+        person left)."""
+        runtime = self._runtime(key)
+        async with runtime.lock:
+            current = await self._sessions.get(key)
+            if (
+                current is None
+                or current.live
+                or current.launching
+                or not current.session_id
+                or runtime.starting
+            ):
+                return
+            if not self.revivable(key, current.session_id):
+                return
+            seen = await self._launcher.seen(current.session_id)
+            if seen is None or seen.ended:
+                return
+            starts = seen.state in (AgentState.STARTING, AgentState.RESUMING)
+            if not starts and not runtime.service_stopped:
+                return
+            runtime.service_stopped = False
+            runtime.unseen_until = asyncio.get_running_loop().time() + self._sight_grace
+            await self._save(replace(current, live=True, resume=True))
+            log.info("the Master of %s runs again: its session was resumed", key)
+        self._changed()
 
     async def _close_leftover(self, key: MasterKey) -> None:
         """A coordinator's Master that ended but may still run: its agent session is stopped again, unless the service
@@ -711,13 +881,18 @@ class MasterAgent:
     async def _reconcile(self, key: MasterKey) -> None:
         """What the service says of its session now: it ended, or it runs on. A start the restart cut is asked again."""
         runtime = self._runtime(key)
-        gone = None
+        gone = failed = None
+        said = ""
         async with runtime.lock:
             current = await self._sessions.get(key)
             if current is None or not current.live or not current.session_id:
                 return
             seen = await self._launcher.seen(current.session_id)
             if seen is not None and not seen.ended:
+                if seen.up:
+                    # Its agent really started: the next failure waits the least again. Not one still starting,
+                    # which may fail yet: the wait after each failure grows.
+                    runtime.failures = 0
                 return
             if (
                 seen is None
@@ -727,14 +902,61 @@ class MasterAgent:
                 if runtime.recheck is None:
                     runtime.recheck = self._spawn(self._reconcile_later(key, left))
                 return
-            gone = (
-                replace(current, live=False)
-                if key.owners
-                else replace(current, live=False, ended=MasterEnd.GONE)
-            )
-            await self._save(gone)
+            if seen is not None and seen.failed:
+                # Its agent never started (no login of its person can run it, …): that conversation never runs again,
+                # so Start starts a fresh one, and the panel says why.
+                why = _sentence(seen.error)
+                if key.personal:
+                    said = FAILED.format(why=why)  # its person's Start always tries
+                elif seen.lasting:
+                    runtime.lasting = True
+                    runtime.retry_at = self._clock() + LASTING_RECHECK
+                    said = LASTING_FOR.format(why=why)
+                else:
+                    said = RETRY_FOR.format(
+                        why=why, wait=_duration(self._failed_once(runtime))
+                    )
+                runtime.error = said
+                failed = replace(
+                    current,
+                    live=False,
+                    session_id=None,
+                    resume=False,
+                    ended=None if key.personal else MasterEnd.FAILED,
+                )
+                await self._save(failed)
+                log.info("the Master of %s couldn't start: %s", failed.label, said)
+            else:
+                gone = (
+                    replace(current, live=False)
+                    if key.personal
+                    else replace(current, live=False, ended=MasterEnd.GONE)
+                )
+                runtime.service_stopped = True
+                await self._save(gone)
         self._changed()
-        self._tell_event(gone, MasterLife.GONE)
+        if failed is not None:
+            self._tell_event(failed, MasterLife.FAILED, said)
+        elif gone is not None:
+            self._tell_event(gone, MasterLife.GONE)
+
+    def logins_changed(self, person: str) -> None:
+        """The person's logins changed: a refusal of their coordinators' Masters for want of a login no longer stands."""
+        changed = False
+        for key, runtime in self._runtimes.items():
+            if key.person == person and runtime.lasting:
+                _clear_failures(runtime)
+                runtime.error = None
+                changed = True
+        if changed:
+            self._changed()
+
+    def _failed_once(self, runtime: _Runtime) -> float:
+        """One more failed start in a row: the wait before the next, in seconds."""
+        runtime.failures += 1
+        wait = min(RETRY_FIRST * 2 ** (runtime.failures - 1), RETRY_LIMIT)
+        runtime.retry_at = self._clock() + wait
+        return wait
 
     # Helpers
 
@@ -777,7 +999,7 @@ class MasterAgent:
         self, session: MasterSession, life: MasterLife, detail: str | None = None
     ) -> None:
         """Tells listeners of a coordinator's Master, one event after the other, outside every lock."""
-        if self._events is None or session.key.owners:
+        if self._events is None or session.key.personal:
             return
         event = MasterEvent(
             session.key,
@@ -814,7 +1036,7 @@ class MasterAgent:
 
 
 def _resumable(session: MasterSession | None, settings: MasterSettings) -> str | None:
-    """The conversation the owner's Start picks up again: the last one, by the same provider in the same project."""
+    """The conversation a person's Start picks up again: the last one, by the same provider in the same project."""
     if session is None or not session.session_id:
         return None
     if (
@@ -838,3 +1060,20 @@ def _stop_error(error: Exception) -> str:
         if isinstance(error, StartRefused)
         else f"Its agent session couldn't be stopped: {error}"
     )
+
+
+def _sentence(text: str | None) -> str:
+    """The service's reason as a sentence of its own."""
+    said = (text or "").strip() or FAILED_UNSAID
+    return said if said.endswith((".", "!", "?")) else f"{said}."
+
+
+def _clear_failures(runtime: _Runtime) -> None:
+    runtime.lasting, runtime.failures, runtime.retry_at = False, 0, 0.0
+
+
+def _duration(seconds: float) -> str:
+    minutes = round(seconds / 60)
+    if minutes < 1:
+        return f"{round(seconds)} seconds"
+    return "1 minute" if minutes == 1 else f"{minutes} minutes"

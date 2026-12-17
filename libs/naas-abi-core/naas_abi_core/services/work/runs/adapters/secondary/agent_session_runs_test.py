@@ -1,27 +1,138 @@
-"""`AgentSessionRuns.start` and the clone: a run on a branch starts its session with the project's repository, its
+"""`AgentSessionRuns.taken`: what the agent sessions recorded with each open request of a session, read from their
+store (the same on every engine, and after a restart). `AgentSessionRunEvents`: the events that report a change.
+
+`AgentSessionRuns.start` and the clone: a run on a branch starts its session with the project's repository, its
 branch and where the branch is cut from, and reports the base it asked for. A project with no repository, or a run
 with no branch, starts with no clone."""
 
 import asyncio
 import dataclasses
+from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
 from naas_abi_core.engine.call_context import CallContext, use_call_context, user
+from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapters import (
+    encode_event,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    EventKind,
+    ServiceNotRunningError,
+    Session,
+    SessionClosedError,
+    SessionEvent,
+    SessionNotFoundError,
+    SessionState,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
+    AgentSessionRunEvents,
     AgentSessionRuns,
     cut_points,
 )
 from naas_abi_core.services.work.runs.domain.models import (
     Phase,
+    SessionFailed,
+    SessionGone,
     SessionStart,
     SessionStarted,
 )
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 
+NOW = datetime(2026, 12, 1, tzinfo=UTC)
+
 
 class Sessions:
+    def __init__(self, *sessions: Session) -> None:
+        self.sessions = {session.id: session for session in sessions}
+
+    def get(self, session_id: str) -> Session:
+        try:
+            return self.sessions[session_id]
+        except KeyError:
+            raise SessionNotFoundError(session_id) from None
+
+
+def a_session(**values) -> Session:
+    return Session(
+        id="s1",
+        owner="usr_mia",
+        workspace_id="ws-1",
+        profile_id="fake",
+        state=SessionState.WAITING,
+        created_at=NOW,
+        updated_at=NOW,
+        last_activity_at=NOW,
+        **values,
+    )
+
+
+def runs(*sessions: Session) -> AgentSessionRuns:
+    return AgentSessionRuns(Sessions(*sessions), lambda w, p: f"{w}/{p}")
+
+
+@pytest.mark.anyio
+async def test_a_session_is_taken_when_each_of_its_open_requests_is():
+    one = a_session(open_requests=(("r1", "permission"),), taken_requests=("r1",))
+
+    assert await runs(one).taken("s1")
+
+
+@pytest.mark.anyio
+async def test_a_request_that_was_not_taken_keeps_the_session_the_agent_sessions():
+    """The work service did not take the first request (no coordinator on then), then took the second: the first
+    one's item is the agent sessions', so the session's wait is no item of the work service's."""
+    two = a_session(
+        open_requests=(("r1", "permission"), ("r2", "permission")),
+        taken_requests=("r2",),
+    )
+
+    assert not await runs(two).taken("s1")
+    # Its first request answered: the wait is the second one's, which the work service took.
+    answered = replace(two, open_requests=(("r2", "permission"),))
+    assert await runs(answered).taken("s1")
+
+
+@pytest.mark.anyio
+async def test_no_open_request_or_no_session_is_not_taken():
+    assert not await runs(a_session()).taken("s1")
+    assert not await runs().taken("s1")
+
+
+class Bus:
+    def __init__(self) -> None:
+        self.handler: Any = None
+
+    def subscribe(self, topic: str, key: str, handler: Any) -> None:
+        self.handler = handler
+
+
+@pytest.mark.parametrize(
+    ("kind", "reported"),
+    [
+        (EventKind.STATUS, True),
+        # A request that opens or is answered changes the open requests, and which of them were taken, also when the
+        # session's state stays `waiting`.
+        (EventKind.PERMISSION, True),
+        (EventKind.QUESTION, True),
+        (EventKind.PERMISSION_ANSWER, True),
+        (EventKind.QUESTION_ANSWER, True),
+        (EventKind.TEXT, False),
+        (EventKind.TOOL_CALL, False),
+    ],
+)
+def test_the_events_that_report_a_change_of_a_session(kind, reported):
+    bus = Bus()
+    heard: list[str] = []
+    AgentSessionRunEvents(bus).follow(heard.append)
+
+    bus.handler(encode_event(SessionEvent("s1", 3, NOW, kind, {"request_id": "r1"})))
+
+    assert heard == (["s1"] if reported else [])
+
+
+class StartedSessions:
     """The `agent_session` service: what each start was given."""
 
     def __init__(self) -> None:
@@ -55,7 +166,7 @@ def _start(runs: AgentSessionRuns, spec: SessionStart) -> SessionStarted:
 
 
 def _runs(
-    sessions: Sessions, repository: str | None = "github:acme/app"
+    sessions: StartedSessions, repository: str | None = "github:acme/app"
 ) -> AgentSessionRuns:
     return AgentSessionRuns(
         sessions,
@@ -65,7 +176,7 @@ def _runs(
 
 
 def test_a_build_starts_with_the_project_s_repository_on_its_branch():
-    sessions = Sessions()
+    sessions = StartedSessions()
     started = _start(_runs(sessions), _spec(base_remote="origin"))
     (start,) = sessions.starts
     assert start["repository"] == "github:acme/app"
@@ -75,7 +186,7 @@ def test_a_build_starts_with_the_project_s_repository_on_its_branch():
 
 
 def test_a_subtask_s_branch_is_cut_from_its_family_branch_then_from_the_base():
-    sessions = Sessions()
+    sessions = StartedSessions()
     started = _start(_runs(sessions), _spec(family="family/7-job"))
     assert sessions.starts[0]["cut_from"] == ("family/7-job", "main")
     # A subtask's base is its family branch's.
@@ -83,7 +194,7 @@ def test_a_subtask_s_branch_is_cut_from_its_family_branch_then_from_the_base():
 
 
 def test_a_new_branch_is_made_from_the_branch_the_task_names():
-    sessions = Sessions()
+    sessions = StartedSessions()
     started = _start(_runs(sessions), _spec(new_branch=True, new_from="develop"))
     assert sessions.starts[0]["cut_from"] == ("develop",)
     assert started.made_from == "develop" and started.base == "main"
@@ -100,29 +211,117 @@ def test_with_no_base_the_remote_s_default_branch_is_cut_from():
     ids=["no repository", "no branch"],
 )
 def test_without_a_repository_or_a_branch_nothing_is_cloned(repository, spec):
-    sessions = Sessions()
+    sessions = StartedSessions()
     started = _start(_runs(sessions, repository), spec)
     (start,) = sessions.starts
     assert not {"repository", "branch", "cut_from"} & set(start)
     assert started == SessionStarted("s1")
 
 
+def test_a_build_that_clones_makes_its_person_s_forge_user_first():
+    """The clone's git token is the person's forge user's: it is made, with its access to the repository, before their
+    run's session starts, and only for a session that clones."""
+    made: list[tuple[str, str]] = []
+    sessions = StartedSessions()
+    runs = AgentSessionRuns(
+        sessions,
+        lambda workspace, project: "c",
+        repository_of=lambda workspace, project: "github:acme/app",
+        forge_user=lambda person, repository: made.append((person, repository)),
+    )
+    _start(runs, _spec())
+    _start(runs, _spec(run_id="r2", branch=None, base=None))
+    assert made == [("u-1", "github:acme/app")]
+    assert len(sessions.starts) == 2
+
+
 def test_a_runs_adapter_with_no_repository_reader_clones_nothing():
-    sessions = Sessions()
+    sessions = StartedSessions()
     runs = AgentSessionRuns(sessions, lambda workspace, project: "c")
     assert _start(runs, _spec()) == SessionStarted("s1")
     assert "repository" not in sessions.starts[0]
 
 
 def test_a_repeated_start_gives_the_same_report_and_starts_nothing():
-    sessions = Sessions()
+    sessions = StartedSessions()
     runs = _runs(sessions)
     first = _start(runs, _spec())
     assert _start(runs, _spec()) == first
     assert len(sessions.starts) == 1
 
 
-class Copied(Sessions):
+class Refusing:
+    """An agent session service whose `resume` refuses as it is told; a read (the account's) gives `read`, or raises
+    it when it is an error."""
+
+    def __init__(self, error: Exception, read: Any = None) -> None:
+        self.error = error
+        self.read = read
+        self.reads: list[str] = []
+
+    def resume(self, session_id: str) -> None:
+        raise self.error
+
+    def get(self, session_id: str) -> Any:
+        self.reads.append(session_id)
+        if isinstance(self.read, Exception):
+            raise self.read
+        if self.read is None:
+            raise AttributeError("no read")
+        return self.read
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("error", "gone"),
+    [
+        (SessionClosedError("Session s1 is failed"), True),
+        (SessionClosedError("Session s1 is closed"), True),
+        # Not found is also what IAM says to a caller who may not read it: never "gone".
+        (SessionNotFoundError("s1"), False),
+        (ServiceNotRunningError("not here"), False),
+    ],
+)
+async def test_a_resume_of_a_session_that_is_closed_or_failed_says_so(error, gone):
+    """The service answered: this session never runs again (`SessionGone`), and a new one starts. Any other refusal
+    stays a plain failure."""
+    adapter = AgentSessionRuns(Refusing(error), lambda w, p: f"{w}/{p}")
+
+    with (
+        use_call_context(CallContext(principal=user("usr_mia"))),
+        pytest.raises(SessionFailed) as refused,
+    ):
+        await adapter.resume("s1", "")
+    assert isinstance(refused.value, SessionGone) is gone
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("read", "gone"),
+    [
+        (SessionNotFoundError("s1"), True),  # the account finds none either: gone
+        ("a session", False),  # the account reads it: the caller may not
+        (ServiceNotRunningError("not here"), False),  # no telling
+    ],
+)
+async def test_a_session_not_found_is_gone_only_when_the_account_finds_none_either(
+    read, gone
+):
+    """Not found alone is no proof (IAM says so to a caller who may not read it). The work account reads every
+    session under a project: when it finds none either, the session is gone (a store reset), and a new one starts."""
+    service = Refusing(SessionNotFoundError("s1"), read)
+    adapter = AgentSessionRuns(service, lambda w, p: f"{w}/{p}")
+
+    with (
+        use_call_context(CallContext(principal=user("usr_mia"))),
+        pytest.raises(SessionFailed) as refused,
+    ):
+        await adapter.resume("s1", "")
+    assert isinstance(refused.value, SessionGone) is gone
+    assert service.reads == ["s1"]
+
+
+class Copied(StartedSessions):
     """A session service that gives each session its copy of the profile, as the in-process one does."""
 
     def start(self, **kwargs: Any) -> Any:
@@ -141,7 +340,7 @@ class Copied(Sessions):
         return session
 
 
-class Read(Sessions):
+class Read(StartedSessions):
     """A session service over NATS: no copy of the profile on the session; `get_profile` reads it, or fails."""
 
     def __init__(self, fails: bool = False) -> None:

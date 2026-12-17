@@ -101,6 +101,7 @@ class PeopleServicePort(Protocol):
         by: Any,
         profile: Mapping[str, str] | None = None,
         organization_id: str | None = None,
+        notify: bool = True,
     ) -> CreateOrLinkResult: ...
 
     async def add_existing(

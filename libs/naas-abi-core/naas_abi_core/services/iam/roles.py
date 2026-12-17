@@ -556,6 +556,50 @@ class SelfGrant:
     resources: tuple[str, ...]
 
 
+# What a person holds on their own resources of a placed personal type, wherever they are placed, above the level
+# of their role there: a built-in personal policy, part of ``builtin.self``. A person answers the requests of their
+# own coordinators and Master (``work:ApproveRequest``, an admin action), whatever role they hold; each step of a
+# request still runs as them, so IAM decides each step. ``(service, ids, actions)``: each id names a resource of the
+# service in any container (``abi:*/<service>:<id>``), ``${principal.id}`` being the person.
+PERSONAL_PLACED: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
+    (
+        "work",
+        ("coordinator/${principal.id}/*", "master/${principal.id}"),
+        ("ApproveRequest",),
+    ),
+    # A person's organisation coordinator and Master, placed at the organisation, are theirs whatever their role
+    # there: they help the person manage their own workspace and project coordinators and act within the person's
+    # own rights. The work service keeps them to the organisations where the person has a role (at it, or in one of
+    # its workspaces). A coordinator's key is a path part of its name: ":" is "%3A" there.
+    (
+        "work",
+        ("coordinator/${principal.id}/organisation%3A*",),
+        ("GetCoordinator", "TalkToCoordinator", "ConfigureCoordinator"),
+    ),
+    ("work", ("master/${principal.id}",), ("GetCoordinator", "TalkToCoordinator")),
+)
+
+
+def _personal_placed_statements(registry: CatalogRegistry) -> list[Statement]:
+    statements: list[Statement] = []
+    for index, (service, ids, names) in enumerate(PERSONAL_PLACED):
+        actions = tuple(
+            f"{service}:{name}"
+            for name in names
+            if registry.is_registered(f"{service}:{name}")
+        )
+        if actions:
+            statements.append(
+                Statement(
+                    effect="Allow",
+                    actions=actions,
+                    resources=tuple(f"abi:*/{service}:{id_}" for id_ in ids),
+                    sid=_sid("personal", service, str(index)),
+                )
+            )
+    return statements
+
+
 def _self_grant_statements(
     registry: CatalogRegistry, grants: Sequence[SelfGrant]
 ) -> list[Statement]:
@@ -1056,7 +1100,9 @@ def machine_policy() -> Policy:
 
 
 def work_policy() -> Policy:
-    """Held by the work service's account (``work``): it reads the agent sessions of
+    """Held by the work service's account (``work``): it makes, suspends, resumes and
+    deletes the accounts of its agents (``agent_accounts.py``, statement
+    ``AgentAccounts``); it reads the agent sessions of
     runs (``GetSession``, ``ReadEvents``) and cancels their turns (``Cancel``), for the
     people who read a run through its task (``work:GetTask``) and stop it
     (``work:StopRun``): the work service checks those on the task first. Only on the
@@ -1068,12 +1114,21 @@ def work_policy() -> Policy:
     lease: a proposal and its checks (``GetProposal``, ``ListChecks``), and, for a pull
     request merged by hand, the branches and the diff that tell whether the task's
     branch holds more (``ListBranches``, ``GetDiff``). No ``source_control`` write: a
-    merge, a close, a branch made or deleted is the person's who moved the task."""
+    merge, a close, a branch made or deleted is the person's who moved the task.
+
+    It scans a branch for the values of the secrets its task's runs got, before a pull
+    request opens and before anything lands (``secret:Scan``, ``SecretServiceScan``):
+    the check is the work service's own, so the person who moves the task needs no
+    ``secret:Scan``. Scan only: no ``Get`` and no ``Use``, so it never reads or hands
+    out a value; a sealed secret (the identity provider's, IAM's, the logins' key)
+    stays out of its reach. A person's own call of ``Secret.scan`` still needs their
+    own ``secret:Scan``."""
     return _managed(
         WORK,
         "Work service",
         "What the work service's account holds: it reads the agent sessions of runs, "
-        "cancels their turns, and reads the pull requests of tasks.",
+        "cancels their turns, closes the Master of a person who left, and reads the "
+        "pull requests of tasks.",
         [
             Statement(
                 effect="Allow",
@@ -1081,9 +1136,27 @@ def work_policy() -> Policy:
                     "agent_session:GetSession",
                     "agent_session:ReadEvents",
                     "agent_session:Cancel",
+                    "agent_session:CloseSession",
                 ),
                 resources=("abi:*/work:project/*/agent_session:session/*",),
                 sid="RunSessions",
+            ),
+            # The accounts of its agents (coordinators, threads, Masters), by their
+            # form only: their names are sealed to this account. IAM writes their one
+            # managed policy; nothing else is attached to them.
+            Statement(
+                effect="Allow",
+                actions=(
+                    "iam:CreateAgentAccount",
+                    "iam:UpdateAgentAccount",
+                    "iam:DeleteAgentAccount",
+                ),
+                resources=(
+                    "abi:iam:agent_account/coordinator/*",
+                    "abi:iam:agent_account/thread/*",
+                    "abi:iam:agent_account/master/*",
+                ),
+                sid="AgentAccounts",
             ),
             Statement(
                 effect="Allow",
@@ -1095,6 +1168,12 @@ def work_policy() -> Policy:
                 ),
                 resources=("*",),
                 sid="PullRequestReads",
+            ),
+            Statement(
+                effect="Allow",
+                actions=("secret:Scan",),
+                resources=("abi:secret:secret/*", "abi:*/secret:secret/*"),
+                sid="LandingSecretScan",
             ),
         ],
     )
@@ -1129,6 +1208,7 @@ def builtin_policies(
             "What every user may do on their own principal, keys and records.",
             [
                 *_platform_statements(registry, "self", "self"),
+                *_personal_placed_statements(registry),
                 *_self_grant_statements(registry, self_grants),
             ],
         ),

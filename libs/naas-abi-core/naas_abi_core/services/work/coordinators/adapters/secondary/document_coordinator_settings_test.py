@@ -33,7 +33,7 @@ async def test_settings_are_one_document_of_the_organisation_and_configs_live_wi
     await store.save_config(CoordinatorConfig(ACME, True, Recipe("codex")))
 
     settings = work_store.documents.get(SETTINGS.name, "o1").data
-    config = work_store.documents.get(CONFIGS.name, "workspace:w1").data
+    config = work_store.documents.get(CONFIGS.name, "workspace:w1:ann").data
     assert (settings["_partition"], settings["_schema"], settings["organisation"]) == (
         "organisation:o1",
         1,

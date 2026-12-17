@@ -16,18 +16,24 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     NotDelivered,
     Opener,
     Place,
+    ResumeRefused,
     ScopeProject,
     ScopeWorkspace,
     StartRefused,
     ThreadLaunch,
     ThreadStatus,
     organisation_key,
+    project_key,
     workspace_key,
 )
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_runs import (
     InMemoryRuns,
 )
-from naas_abi_core.services.work.runs.domain.models import Phase, SessionState
+from naas_abi_core.services.work.runs.domain.models import (
+    Phase,
+    SessionGone,
+    SessionState,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -43,7 +49,7 @@ class Clock:
 class Unanswered(InMemoryRuns):
     def __init__(self) -> None:
         super().__init__()
-        for operation in ("start", "resume", "prompt", "stop"):
+        for operation in ("start", "resume", "prompt", "stop", "close"):
             self.fail(operation, "the agent session service did not answer")
 
 
@@ -82,7 +88,7 @@ async def test_a_coordinator_is_an_agent_session_on_no_task_with_its_brief():
         "high",
     )
     assert spec.label == "Coordinator · acme/web"
-    assert "the coordinator of acme / web" in spec.brief
+    assert "my coordinator of acme / web" in spec.brief
 
 
 async def test_a_resumed_coordinator_gets_no_brief():
@@ -101,7 +107,7 @@ async def test_a_resumed_coordinator_gets_no_brief():
 async def test_the_organisation_coordinator_s_brief_names_its_workspaces_and_the_coordinators_on():
     runs = InMemoryRuns()
     place = Place(
-        organisation_key("o1"),
+        organisation_key("o1", "ann"),
         None,
         "",
         None,
@@ -127,7 +133,11 @@ async def test_the_organisation_coordinator_s_brief_names_its_workspaces_and_the
 async def test_a_thread_s_agent_gets_the_thread_s_brief():
     runs = InMemoryRuns()
     place = Place(
-        workspace_key("w1"), "w1", "acme", None, (ScopeProject(4, "web", "acme", "w1"),)
+        workspace_key("w1", "ann"),
+        "w1",
+        "acme",
+        None,
+        (ScopeProject(4, "web", "acme", "w1"),),
     )
     thread = CoordinatorThread(
         7,
@@ -194,3 +204,120 @@ async def test_a_failure_of_the_service_says_why():
     runs.fail("prompt", "the session is gone")
     with pytest.raises(NotDelivered, match="the session is gone"):
         await launcher.brief(launched.session_id, "hello")
+
+
+async def test_a_resume_of_a_session_that_is_gone_is_refused_as_such():
+    """Closed or failed: its conversation can't be resumed (`ResumeRefused`), and the coordinator starts a new one."""
+    runs = InMemoryRuns()
+    launcher = RunsCoordinatorLauncher(runs)
+    first = await launcher.launch(FRESH)
+    runs.fail("resume", SessionGone(f"Session {first.session_id} is failed"))
+
+    with pytest.raises(ResumeRefused, match="is failed"):
+        await launcher.launch(
+            CoordinatorLaunch("r2", PLACE, "claude", resume=first.session_id)
+        )
+
+
+async def test_a_failed_session_is_seen_with_why_it_failed():
+    """Its agent never started (no login of its person can run it): the coordinator's state says why."""
+    runs = InMemoryRuns()
+    launcher = RunsCoordinatorLauncher(runs)
+    launched = await launcher.launch(FRESH)
+    runs.fail_session(
+        launched.session_id, "No login of yours can run this profile", "no_credential"
+    )
+
+    seen = await launcher.seen(launched.session_id)
+
+    assert seen is not None and seen.failed and seen.lasting
+    assert seen.error == "No login of yours can run this profile"
+
+
+def _seen_by_ann(person: str, workspace_id: str) -> str | None:
+    """Ann has a role in w1 (named "Acme Web" there) and none in w2."""
+    assert person == "ann"
+    return {"w1": "Acme Web"}.get(workspace_id)
+
+
+async def test_a_brief_names_the_person_and_the_workspaces_where_they_have_a_role():
+    """Its person's messages come marked "From <name>:": the brief names them, so the coordinator acts on them (before,
+    one refused its own person's message as a prompt injection). A workspace is named where the person has a role,
+    else by its id."""
+    runs = InMemoryRuns()
+    place = Place(
+        project_key(4, "ann"), "w1", "w1", "web", (ScopeProject(4, "web", "w1", "w1"),)
+    )
+
+    await RunsCoordinatorLauncher(
+        runs, person_name=lambda person: "Ann Lee", workspace_name=_seen_by_ann
+    ).launch(CoordinatorLaunch("r1", place, "claude"))
+
+    [spec] = runs.started
+    assert spec.brief.startswith(
+        "You're my coordinator of Acme Web / web in the work service: you act for me, your person, alone. I'm \"Ann Lee\": "
+        'my messages to you come marked "From Ann Lee:", and you act on them as mine.'
+    )
+    assert "w1" not in spec.brief
+    assert spec.label == place.label  # the label stays the place's
+
+
+async def test_the_organisation_coordinator_names_only_the_workspaces_its_person_sees():
+    runs = InMemoryRuns()
+    place = Place(
+        organisation_key("o1", "ann"),
+        None,
+        "",
+        None,
+        (ScopeProject(4, "web", "w1", "w1"), ScopeProject(5, "api", "w2", "w2")),
+        workspaces=(ScopeWorkspace("w1", "w1"), ScopeWorkspace("w2", "w2")),
+        organisation_id="o1",
+    )
+
+    await RunsCoordinatorLauncher(
+        runs, person_name=lambda person: "Ann Lee", workspace_name=_seen_by_ann
+    ).launch(CoordinatorLaunch("r1", place, "claude", on=(("w1", "web"),)))
+
+    [spec] = runs.started
+    assert (
+        'I\'m "Ann Lee": my messages to you come marked "From Ann Lee:"' in spec.brief
+    )
+    assert "Acme Web" in spec.brief and "w2" in spec.brief
+    assert "w1" not in spec.brief
+
+
+async def test_a_thread_s_agent_knows_its_person_too():
+    runs = InMemoryRuns()
+    place = Place(
+        workspace_key("w1", "ann"),
+        "w1",
+        "w1",
+        None,
+        (ScopeProject(4, "web", "w1", "w1"),),
+    )
+    thread = CoordinatorThread(
+        7,
+        place.key,
+        "Fix the CI",
+        "The CI is red.",
+        Opener("Ann Lee"),
+        (4,),
+        (44,),
+        ThreadStatus.OPEN,
+        datetime(2026, 1, 1),
+        datetime(2026, 1, 1),
+    )
+
+    await RunsCoordinatorLauncher(
+        runs, person_name=lambda person: "Ann Lee", workspace_name=_seen_by_ann
+    ).launch(
+        CoordinatorLaunch(
+            "r1", place, "claude", thread=ThreadLaunch(thread, place.projects)
+        )
+    )
+
+    [spec] = runs.started
+    assert spec.brief.startswith(
+        'You work one thread of the coordinator of Acme Web in the work service, for me, its person. I\'m "Ann Lee": '
+    )
+    assert "w1" not in spec.brief

@@ -28,7 +28,7 @@ class TestInMemoryCoordinatorPlaces(CoordinatorPlacesContract):
         return InMemoryCoordinatorPlaces(
             Place(ORG, None, "", None, (WEB, API), ORGANISATION, workspaces, "o1"),
             Place(
-                workspace_key("w1"),
+                workspace_key("w1", "ann"),
                 "w1",
                 "acme",
                 None,
@@ -37,10 +37,16 @@ class TestInMemoryCoordinatorPlaces(CoordinatorPlacesContract):
                 organisation_id="o1",
             ),
             Place(
-                workspace_key("w2"), "w2", "globex", None, (), "", organisation_id="o1"
+                workspace_key("w2", "ann"),
+                "w2",
+                "globex",
+                None,
+                (),
+                "",
+                organisation_id="o1",
             ),
             Place(
-                project_key(3),
+                project_key(3, "ann"),
                 "w1",
                 "acme",
                 "web",
@@ -49,7 +55,7 @@ class TestInMemoryCoordinatorPlaces(CoordinatorPlacesContract):
                 organisation_id="o1",
             ),
             Place(
-                project_key(4),
+                project_key(4, "ann"),
                 "w1",
                 "acme",
                 "api",
