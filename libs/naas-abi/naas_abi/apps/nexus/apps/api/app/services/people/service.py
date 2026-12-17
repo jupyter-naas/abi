@@ -198,9 +198,11 @@ class PeopleService:
         them ``grant`` (their level and groups) on behalf of ``by``. None: an
         account with no access (a platform invitation). ``organization_id``: the
         organization the profile is written in and the mail names (the grant's by
-        default). ``notify`` False: no mail at all, neither the invitation nor the
-        notice; the person is made (or linked) and given access the same, and
-        ``resend`` mails them the invitation when the admin chooses."""
+        default). ``notify`` False: Nexus mails nothing, neither the invitation nor
+        the notice; the person is made (or linked) and given access the same, and
+        ``resend`` mails them the invitation when the admin chooses. Provisioning
+        still runs: a provider that mails on account creation (Keycloak's
+        ``send_actions``) still sends its verification link."""
         email = _email(email)
         name = " ".join((name or "").split()) or None
         access = await self._plan(grant)

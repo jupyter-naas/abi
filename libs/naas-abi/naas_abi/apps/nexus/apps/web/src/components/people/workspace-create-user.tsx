@@ -210,7 +210,7 @@ export function WorkspaceCreateUserForm({
             onCheckedChange={setNotify}
             disabled={creating}
           />
-          <p className="org-settings-footnote">Unchecked: they are created and given access with no email; Resend on their row sends the invitation when they should sign in.</p>
+          <p className="org-settings-footnote">Unchecked: Nexus sends no email; they are created and given access, and Resend on their row sends the invitation when they should sign in. An identity provider that mails its own verification link (Keycloak) still sends it when it creates the account.</p>
         </div>
       </AccountSectionCard>
     </div>

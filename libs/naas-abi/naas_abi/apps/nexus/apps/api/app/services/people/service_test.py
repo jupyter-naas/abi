@@ -487,6 +487,8 @@ async def test_a_new_email_without_notify_is_made_and_given_access_with_no_mail(
     assert user.status == UserStatus.INVITED
     assert world.access.seats[user.id] == {Seat(WS_SCOPE, MEMBERSHIP)}
     assert world.mailer.invitations == [] and world.mailer.notices == []
+    # Nexus's mails only: the account is still made at the provider (which may mail).
+    assert world.idp.calls
     # The admin sends the invitation when they choose.
     assert await world.service.resend(user_id=user.id, by=ADMIN) is True
     assert [m[0] for m in world.mailer.invitations] == ["bob@example.com"]

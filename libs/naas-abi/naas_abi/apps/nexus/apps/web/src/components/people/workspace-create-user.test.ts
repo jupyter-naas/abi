@@ -84,6 +84,8 @@ describe('Create user in a workspace', () => {
     await mounted!.click(mounted!.host.querySelector('[data-action="create"]'));
     await mounted!.flush();
     expect(createInWorkspace).toHaveBeenCalledWith('ws-1', expect.objectContaining({ notify: false }));
+    // Nexus's mails only: the admin is told a provider may still mail.
+    expect(mounted!.host.querySelector('[data-field="notify"]')?.textContent).toMatch(/Keycloak/);
   });
 
   it('creates nothing for a Role that would give nothing', async () => {

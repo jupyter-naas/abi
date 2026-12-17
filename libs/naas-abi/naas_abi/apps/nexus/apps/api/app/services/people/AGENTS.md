@@ -51,7 +51,12 @@ workspace routes code against).
   "Send them an invitation email now" unchecked) makes or links the person and gives them access the same way, and
   mails nobody: no invitation, no "added" notice. The routes then check neither the address's limit nor the mail
   quota (the inviting user's limit still counts: an account is made). `resend` sends the invitation later, as
-  `add_existing(notify=False)` already allowed for someone of the directory.
+  `add_existing(notify=False)` already allowed for someone of the directory. Two limits:
+  - `notify` governs Nexus's own mails only. Provisioning still runs, and a provider that mails on account
+    creation still does: Keycloak's `execute-actions-email` (`send_actions`, on by default) sends its
+    verification link. The built-in IdP sends nothing at creation (its codes go out at sign-in).
+  - A link with `notify=False` gives an existing account access without telling them, whether or not they are
+    in the organization's directory (audited as any join, `GroupChange`).
 - **Levels and admins.** `set_level` changes a person's level everywhere; IAM allows it to org admins, platform
   admins and the admins of any of the person's workspaces, and audits it. `set_workspace_admin` joins or leaves
   "<W> admins" (a Viewer made admin becomes a Member). `change_access` changes org admin, the level, the workspaces
