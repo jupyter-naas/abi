@@ -14,3 +14,9 @@ CVE-2026-104873
 # setuptools.package_index, which pip does not vendor; the venv's setuptools
 # is 84.2.1.
 CVE-2025-47273
+# login and passwd 1:4.13+dfsg1-4ubuntu3.4 (shadow-utils, Ubuntu 24.04 base): a
+# symlink race in the --prefix path of the account tools, reached through
+# AccountsService as root. The image installs neither AccountsService nor sudo,
+# runs as uid 1001, and runs no account tool after the build. No fixed Ubuntu
+# release yet (2026-12-17): remove this line when `apt-get upgrade` brings one.
+CVE-2026-150246
