@@ -153,6 +153,7 @@ function InstanceExplore({
           graphBuckets={graphBuckets}
           onOpenIndividual={onOpenIndividual}
           filtersOpen={false}
+          ctrlWheelZoom
         />
       </div>
     </Card>

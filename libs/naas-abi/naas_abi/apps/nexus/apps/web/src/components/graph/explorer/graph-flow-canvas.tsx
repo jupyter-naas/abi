@@ -118,7 +118,10 @@ export function GraphFlowCanvas({
   onSelect,
   onOpen,
   ariaLabel,
+  ctrlWheelZoom = false,
 }: {
+  /** The wheel scrolls the page; Ctrl + wheel (or a pinch) zooms the canvas. */
+  ctrlWheelZoom?: boolean;
   nodes: CanvasNode[];
   edges: CanvasEdge[];
   positions: Record<string, Point>;
@@ -224,6 +227,9 @@ export function GraphFlowCanvas({
         maxZoom={2.5}
         proOptions={{ hideAttribution: true }}
         zoomOnDoubleClick={false}
+        zoomOnScroll={!ctrlWheelZoom}
+        preventScrolling={!ctrlWheelZoom}
+        zoomActivationKeyCode={ctrlWheelZoom ? 'Control' : undefined}
       >
         <Controls showInteractive={false} />
         <MiniMap pannable zoomable nodeColor={(node) => String((node.data as CardData | undefined)?.color ?? '#9ca3af')} />

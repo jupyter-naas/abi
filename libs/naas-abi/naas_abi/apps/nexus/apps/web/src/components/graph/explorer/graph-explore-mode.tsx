@@ -94,9 +94,12 @@ export function GraphExploreMode({
   graphBuckets = [],
   onOpenIndividual,
   filtersOpen = true,
+  ctrlWheelZoom = false,
 }: {
   /** Whether the filters show at first (an instance's page starts with them closed). */
   filtersOpen?: boolean;
+  /** Ctrl + wheel zooms the canvas, the wheel alone scrolls the page (an instance's page). */
+  ctrlWheelZoom?: boolean;
   /** The graph's BFO categories, by individuals: those not drawn are listed unticked. */
   graphBuckets?: { bucket: BfoBucketDef; count: number }[];
   /** The classes of the graph in a BFO category (a `bucket:` seed reads their individuals). */
@@ -347,6 +350,7 @@ export function GraphExploreMode({
         onSelect={select}
         onOpen={(id) => void expand(id)}
         ariaLabel="Explore canvas"
+        ctrlWheelZoom={ctrlWheelZoom}
       />
     );
 
