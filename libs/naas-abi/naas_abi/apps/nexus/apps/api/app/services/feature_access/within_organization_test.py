@@ -33,6 +33,7 @@ from naas_abi.apps.nexus.apps.api.app.services.feature_access.port import Featur
 from naas_abi.apps.nexus.apps.api.app.services.feature_access.service import (
     FeatureAccessService,
     OfferChange,
+    WildcardNotNamedError,
 )
 from naas_abi.apps.nexus.apps.api.app.services.feature_access.service_test import ALPHA
 from naas_abi.apps.nexus.apps.api.app.services.iam import access_levels, organization_refusals
@@ -429,6 +430,124 @@ async def test_the_migration_names_a_wildcard_the_organization_denies_in_part(
     _named(nexus, acme, case)
     async with nexus_db() as db:
         assert await organization_refusals.migrate(db, nexus.iam, KNOWN) is None
+
+
+# -- (g) a wildcard that cannot be named is never taken out whole (#2055) -----------------
+
+# What the deployment lists when it cannot name the wildcard: no model (a registry that
+# answered nothing), or the modules without acme.sales (its worker not seen yet).
+UNNAMED = {
+    "models": Known(models=frozenset(), items=KNOWN.items),
+    "module": Known(
+        models=KNOWN.models,
+        items={**dict(KNOWN.items or {}), "agents": frozenset({("other.mod", "Agent")})},
+    ),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["models", "module"])
+async def test_a_write_that_cannot_name_the_wildcard_keeps_it_and_is_refused(
+    nexus, acme, nexus_db, audit, case
+):
+    await _partly_denied(nexus, acme, nexus_db, case)
+    before = _policy(nexus, acme.access_policy_id)
+
+    async def unnamed() -> Known:
+        return UNNAMED[case]
+
+    service = FeatureAccessService(
+        EngineIamGateway(),
+        SqlFeaturePolicyStore(nexus_db),
+        audit,
+        container_of=AUTHZ.container_of,
+        defaults_of=CONTAINER_DEFAULTS.record_of,
+        features=lambda: FEATURES,
+        known=unnamed,
+    )
+    with pytest.raises(WildcardNotNamedError, match="could not be read") as refused:
+        await service.set_datasets("olivia", "alpha", {"people": False})
+    assert "denies part of" in str(refused.value)
+    after = _policy(nexus, acme.access_policy_id)
+    assert after.revision == before.revision
+    offer, _deny = WILDCARDS[case]
+    assert offer_of(after.document) == offer
+    if case == "models":
+        # A change that takes the wildcard out itself goes: nothing is left to name.
+        await service.set_models("olivia", "alpha", ["gpt-a"], "gpt-a")
+        assert offer_of(_policy(nexus, acme.access_policy_id).document).models == {"gpt-a"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["models", "module"])
+async def test_the_migration_keeps_a_wildcard_it_cannot_name_until_a_start_that_can(
+    nexus, acme, nexus_db, case
+):
+    """At a start where the module's worker is not seen yet (or the registry lists no
+    model), the wildcard is kept and the move not recorded; the next start, which lists
+    them, names it and records the move, though nothing else was removed."""
+    await _partly_denied(nexus, acme, nexus_db, case)
+    offer, _deny = WILDCARDS[case]
+    async with nexus_db() as db:
+        report = await organization_refusals.migrate(db, nexus.iam, UNNAMED[case])
+    assert report is not None and ALPHA in report.failed and report.cleaned == {}
+    assert offer_of(_policy(nexus, acme.access_policy_id).document) == offer
+    async with nexus_db() as db:
+        report = await organization_refusals.migrate(db, nexus.iam, KNOWN)
+    assert report is not None and not report.failed and ALPHA in report.cleaned
+    _named(nexus, acme, case)
+    async with nexus_db() as db:
+        assert await organization_refusals.migrate(db, nexus.iam, KNOWN) is None
+
+
+@pytest.mark.asyncio
+async def test_what_the_deployment_has_is_read_only_for_a_wildcard_denied_in_part(
+    nexus, acme, acme_denies_documents, nexus_db, monkeypatch
+):
+    """Reading it lists the modules over NATS and asks the model registry: the migration
+    and a new workspace do it only when a wildcard needs naming (#2055)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import container_defaults
+
+    calls: list[str] = []
+
+    async def deployment_known() -> Known:
+        calls.append("read")
+        return KNOWN
+
+    monkeypatch.setattr(organization_refusals, "deployment_known", deployment_known)
+    monkeypatch.setattr(container_defaults, "deployment_known", deployment_known)
+    # Acme denies Documents only: nothing to name.
+    _write(
+        nexus,
+        "api",
+        acme.access_policy_id,
+        offer_document(Offer.of(features=["chat", "files", "documents"], models=["*"])),
+        parent="",
+    )
+    await _create(nexus_db, "beta")
+    async with nexus_db() as db:
+        report = await organization_refusals.migrate(db, nexus.iam)
+    assert report is not None and not report.failed
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_a_new_workspace_reads_what_the_deployment_has_for_every_model_denied_in_part(
+    nexus, acme, nexus_db, monkeypatch
+):
+    from naas_abi.apps.nexus.apps.api.app.services.iam import container_defaults
+
+    calls: list[str] = []
+
+    async def deployment_known() -> Known:
+        calls.append("read")
+        return KNOWN
+
+    monkeypatch.setattr(container_defaults, "deployment_known", deployment_known)
+    await _partly_denied(nexus, acme, nexus_db, "models")
+    beta = await _create(nexus_db, "beta")
+    assert calls == ["read"]
+    assert offer_of(_policy(nexus, beta.access_policy_id).document).models == {"gpt-a"}
 
 
 # -- (e) what the caller does not hold is still refused --------------------------------------

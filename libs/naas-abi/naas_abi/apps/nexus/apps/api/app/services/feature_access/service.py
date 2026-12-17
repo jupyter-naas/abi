@@ -191,6 +191,30 @@ class NotAnAllowListError(IAMConflictError):
     is changed (409)."""
 
 
+class WildcardNotNamedError(IAMConflictError):
+    """A write of "<W> access" would keep a wildcard its organization denies in part (every
+    model with one denied, a whole module with one agent denied), which IAM refuses, and
+    what the deployment has could not be read (or listed nothing) to name the rest item by
+    item: nothing is changed (409, issue #2055), rather than taking the wildcard out
+    whole."""
+
+    def __init__(self, policy_name: str, left: Mapping[str, Sequence[str]]) -> None:
+        self.left = {section: list(names) for section, names in left.items()}
+        what = "; ".join(
+            "every model (*)"
+            if section == "models"
+            else f"{section} of " + ", ".join(n.removesuffix("/*") for n in names)
+            for section, names in sorted(self.left.items())
+        )
+        super().__init__(
+            f"No change made to {policy_name}: its organization denies part of {what}, and "
+            "the deployment's list of models and module items could not be read (or listed "
+            "none) to offer the rest one by one. Try again once it can be read (the "
+            "module's worker running, the model registry reachable), or take that wildcard "
+            "out of the offer."
+        )
+
+
 def _allow_list(target: Policy | None, access_id: str | None) -> bool:
     """Whether the policy a page reads (``target``) narrows by its sections: always for
     another policy of the container (what it grants its holders), for the container's own
@@ -831,7 +855,8 @@ def _healed(policy: Policy, heal: _Heal) -> Any:
     the workspace's container and its organization's chain, ``workspace_offer.without_denied``):
     a workspace written before its organization denied something (or by an older version,
     issue #2052) is saved again, narrowed; a wildcard a Deny reaches in part is named item
-    by item (or dropped when it cannot be). Its document as it is when nothing is denied."""
+    by item, or kept when it cannot be (the write is then refused: ``_require_named``,
+    issue #2055). Its document as it is when nothing is denied."""
     offer = offer_of(policy.document)
     met = without_denied(offer, heal.documents, heal.container, heal.known)
     if met == offer:
@@ -841,6 +866,16 @@ def _healed(policy: Policy, heal: _Heal) -> Any:
         f"{refused_part(offer, met)}"
     )
     return with_offer(policy.document, met)
+
+
+def _require_named(document: Any, heal: _Heal, policy_name: str) -> None:
+    """Refuse (``WildcardNotNamedError``, 409) to write ``document`` while it holds a
+    wildcard its organization denies in part that could not be named item by item: IAM
+    would refuse it, and taking it out whole would take every model or a whole module from
+    the workspace (issue #2055). A change that takes the wildcard out itself goes."""
+    left = partly_denied(offer_of(document), heal.documents, heal.container)
+    if left:
+        raise WildcardNotNamedError(policy_name, left)
 
 
 @dataclass(frozen=True)
@@ -1395,7 +1430,7 @@ class FeatureAccessService:
             )
 
             return await deployment_known()
-        except Exception:  # noqa: BLE001 - a wildcard not named is dropped, logged
+        except Exception:  # noqa: BLE001 - a wildcard not named is kept, the write refused
             _log.warning("What the deployment has is not known", exc_info=True)
             return None
 
@@ -1428,10 +1463,13 @@ class FeatureAccessService:
             if policy.id == access_id and not is_allow_list(policy.document):
                 raise NotAnAllowListError(older_form(policy.name))
             document = _healed(policy, above) if above is not None else policy.document
+            final = change(document)
+            if above is not None:
+                _require_named(final, above, policy.name)
             session.update_policy(
                 policy.id,
                 expected_revision=policy.revision,
-                document=change(document),
+                document=final,
             )
 
         if above is not None:
@@ -2601,10 +2639,13 @@ class FeatureAccessService:
                 raise NotAnAllowListError(older_form(policy.name))
             document = _healed(policy, above) if above is not None else policy.document
             levels = {**access_levels.levels_of(document, mode), **changes}
+            final = access_levels.with_levels(document, mode, levels)
+            if above is not None:
+                _require_named(final, above, policy.name)
             session.update_policy(
                 policy.id,
                 expected_revision=policy.revision,
-                document=access_levels.with_levels(document, mode, levels),
+                document=final,
             )
 
         detail = ",".join(f"{key}={level}" for key, level in sorted(changes.items()))

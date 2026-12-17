@@ -124,12 +124,23 @@ Decision:
 - A wildcard of the offer a Deny reaches only in part (every model, `*`, with one model denied; a whole
   module with one of its agents denied) is refused by IAM as well: the write names it item by item first,
   what the deployment has (`container_defaults.deployment_known`: the engine's chat models, the modules'
-  items) within the organization's allow-lists less what is denied, or drops it when that cannot be
-  listed. What a write drops or names first is in its activity's detail (`healed=...`), and logged.
+  items, read only then) within the organization's allow-lists less what is denied. When that list cannot
+  be read, or lists nothing (a registry that answered nothing, a module whose worker is not seen yet), the
+  wildcard is kept and the write refused (`WildcardNotNamedError`, 409, naming what the organization
+  denies; issue #2055), never taken out whole: that would take every model, or a whole module, from the
+  workspace. A change that takes the wildcard out itself (an explicit model list) goes. What a write drops
+  or names first is in its activity's detail (`healed=...`), and logged.
+- **A wildcard named item by item is a list as of then.** Once `*` is written as `gpt-a, gpt-b` (or
+  `module/*` as its agents), a model or an agent the deployment adds later does not reach the workspace,
+  as `*` would have: its admins add it. Why: IAM refuses to write a wildcard a Deny reaches even in part
+  (core's "grant only what you hold"), and the offer's sections have no "every one but" form. It concerns
+  only organizations that deny one model or one agent; lifting that in core (a wildcard whose denied part
+  the chain takes back) would make the naming unnecessary.
 - Nobody on a feature the organization refuses (`offered` false) is editable without holding it.
 - `iam/organization_refusals.py` takes what each organization denies out of every recorded "<W> access",
   once, at start (`iam_migrations` `workspace_offers_without_organization_denies_v1`), logged per workspace;
-  a wildcard it cannot name item by item yet leaves the move unrecorded, retried at the next start.
+  a wildcard it cannot name item by item yet (the list unreadable or empty) is kept and leaves the move
+  unrecorded, retried at the next start; what the deployment has is read only when a workspace needs it.
 
 Consequences:
 

@@ -20,8 +20,10 @@ models). A wildcard a Deny reaches only in part (every model with one model deni
 module with one of its agents denied), which IAM refuses to write as well, is named item by
 item: what the deployment has of it (``container_defaults.deployment_known``) within the
 organization's allow-lists, less what is denied. One that cannot be named (the models or the
-modules not listed in full) is left and the workspace counted as failed, so the move is not
-recorded and runs again at the next start. Every other name and statement is kept as it is (``with_offer``); a name beyond the
+modules not listed in full, or listed empty: a module whose worker is not seen yet) is left
+and the workspace counted as failed, so the move is not recorded and runs again at the next
+start (issue #2055). What the deployment has is read only when a wildcard needs it. Every
+other name and statement is kept as it is (``with_offer``); a name beyond the
 organization's allow-list, which the chain bounds, stays too. Nobody loses access: what an
 organization denies granted nothing in its workspaces. A name taken out stays out when the
 organization lifts its Deny later, as for a new workspace: the workspace's admins offer it
@@ -36,7 +38,7 @@ organization its one access policy.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -84,35 +86,58 @@ class Report:
         }
 
 
+def _offers(
+    iam: Any, policies: Mapping[str, str], report: Report
+) -> Iterator[tuple[str, Any, list[Any]]]:
+    """Each workspace's "<W> access" of ``policies`` in offer form, with its organization's
+    chain (``organization_chain``): ``(container, policy, above)``. A workspace in no
+    organization, an access policy gone or no allow-list yet (the access migration's) is
+    kept as it is (``report.kept``). As the caller (``api``)."""
+    for container, policy_id in sorted(policies.items()):
+        if not is_workspace_container(container):
+            continue
+        org_id = org_of(container)
+        organization_access = policies.get(org_container(org_id)) if org_id else None
+        if not organization_access:
+            report.kept.append(container)
+            continue
+        try:
+            policy = iam.get_policy(policy_id)
+        except (IAMNotFoundError, ResourceNotFoundError):
+            report.kept.append(container)
+            continue
+        if not in_offer_form(policy.document):
+            report.kept.append(container)
+            continue
+        yield container, policy, organization_chain(iam, organization_access)
+
+
+def partly_denied_anywhere(iam: Any, policies: Mapping[str, str]) -> list[str]:
+    """The workspaces whose offer holds a wildcard their organization denies in part:
+    only then is what the deployment has read (``deployment_known``: the modules over
+    NATS, the model registry), never at a start that does not need it. As ``api``."""
+    found: list[str] = []
+    with as_service_account("api"):
+        for container, policy, above in _offers(iam, policies, Report()):
+            if partly_denied(offer_of(policy.document), above, container):
+                found.append(container)
+    return found
+
+
 def apply(iam: Any, policies: Mapping[str, str], known: Known | None = None) -> Report:
     """Each workspace's "<W> access" of ``policies`` (``{container: access policy id}``, the
     organizations' among them) without what its organization's access denies, a wildcard
     a Deny reaches in part named item by item from ``known``. A workspace in no
     organization, an access policy gone or no allow-list yet (the access migration's) is
-    kept as it is; one whose wildcard cannot be named is cleaned of the rest and failed
-    (retried at the next start). As ``api``."""
+    kept as it is; one whose wildcard cannot be named (what the deployment has not known,
+    or listed empty: a module whose worker is not seen yet) keeps it, is cleaned of the
+    rest and failed, retried at the next start (issue #2055). As ``api``."""
     report = Report()
     with as_service_account("api"):
-        for container, policy_id in sorted(policies.items()):
-            if not is_workspace_container(container):
-                continue
-            org_id = org_of(container)
-            organization_access = policies.get(org_container(org_id)) if org_id else None
-            if not organization_access:
-                report.kept.append(container)
-                continue
-            try:
-                policy = iam.get_policy(policy_id)
-            except (IAMNotFoundError, ResourceNotFoundError):
-                report.kept.append(container)
-                continue
-            if not in_offer_form(policy.document):
-                report.kept.append(container)
-                continue
+        for container, policy, above in _offers(iam, policies, report):
             try:
                 offer = offer_of(policy.document)
-                above = organization_chain(iam, organization_access)
-                met = without_denied(offer, above, container, known, unknown="keep")
+                met = without_denied(offer, above, container, known)
                 left = partly_denied(met, above, container)
                 if met != offer:
                     iam.update_policy(
@@ -130,7 +155,8 @@ def apply(iam: Any, policies: Mapping[str, str], known: Known | None = None) -> 
                     # IAM still refuses to write it: named at a start that lists them.
                     logger.warning(
                         f"{container} ({policy.name}): its organization denies part of "
-                        f"{left}, not named item by item yet"
+                        f"{left}, not named item by item yet (the deployment's list is not "
+                        "readable or empty)"
                     )
                     report.failed[container] = f"partly denied, not named yet: {left}"
                 elif met == offer:
@@ -143,11 +169,12 @@ def apply(iam: Any, policies: Mapping[str, str], known: Known | None = None) -> 
 
 async def migrate(db: AsyncSession, iam: Any, known: Known | None = None) -> Report | None:
     """Once: what its organization's access denies, out of every recorded workspace's offer
-    (``known``: what the deployment has, read when not given). None when recorded."""
+    (``known``: what the deployment has; read only when a workspace's wildcard is denied
+    in part, when not given). None when recorded; not recorded while a workspace failed."""
     if await offer_moves.recorded(db, MIGRATION_NAME):
         return None
     policies = await offer_moves.access_policies(db)
-    if known is None:
+    if known is None and await run_in_threadpool(partly_denied_anywhere, iam, policies):
         known = await deployment_known()
     report = await run_in_threadpool(apply, iam, policies, known)
     if report.cleaned:
@@ -167,4 +194,4 @@ async def migrate(db: AsyncSession, iam: Any, known: Known | None = None) -> Rep
     return report
 
 
-__all__ = ["MIGRATION_NAME", "Report", "apply", "migrate"]
+__all__ = ["MIGRATION_NAME", "Report", "apply", "migrate", "partly_denied_anywhere"]
