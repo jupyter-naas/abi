@@ -101,7 +101,12 @@ has no Nexus session of the person and must not hold one.
   app with ten times the per-address limit, once the app is authenticated; only the
   unauthenticated failures (`invalid_client`, `invalid_request`) count against the
   caller's address. All of a portal's exchanges come from its server: one refused
-  person (suspended, never signed in, a session retrying) must not lock the others out.
+  person (suspended, never signed in) must not lock the others out. Only an ID token
+  that verifies names a person: an expired or otherwise unverifiable one is counted per
+  app. So a session that keeps retrying with an expired ID token spends the app's
+  allowance, and enough of them lock all its people out for the window. The app must
+  refresh the person's ID token at the provider (or sign them in again) before it
+  exchanges it, and must not retry an `invalid_grant`: it is final for that ID token.
 - Once gateway turns are recorded as Nexus conversations (#2050), that write is decided
   within the token's scope too: an app whose scope does not include `nexus:SendMessage`
   on the workspace's conversations has its people's turns answered but not listed in

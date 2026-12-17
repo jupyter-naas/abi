@@ -11,8 +11,10 @@ of the person signed in to it: ``grant_type=urn:ietf:params:oauth:grant-type:
 token-exchange``, the person's ID token from the app's identity provider as
 ``subject_token`` (``subject_token_type=urn:ietf:params:oauth:token-type:id_token``)
 and the app's service key (``abi_sk_``) as ``client_secret`` (or HTTP Basic, with
-the app's id as ``client_id``). See ``services/relying_apps``. Failed exchanges of
-both grants count against the caller's address.
+the app's id as ``client_id``). See ``services/relying_apps``. A personal key's failed
+exchanges, and a relying app's unauthenticated ones (``invalid_client``,
+``invalid_request``), count against the caller's address; a relying app's refused
+grants (``invalid_grant``) count per person, else per app (``_relying_app_token``).
 """
 
 from __future__ import annotations

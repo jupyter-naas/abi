@@ -20,17 +20,24 @@ or by its bare name when no other agent has it. An engine agent of the same name
 wins. The run is placed in the workspace the turn is decided in, and only the
 prompt crosses to the module. A failure before the answer ends as a generic
 message; the reason is logged, never sent.
+
+An External viewer's turn is kept as their Nexus conversation ``openai-<chat id>`` in the
+workspace it is decided in (``conversations.record_turn``, after the answer, waited for
+at most ``conversations.RECORD_SECONDS``: the response is unchanged), so a portal's
+chats are listed with the person's Nexus chats (#2047). The agent's memory thread is
+another id, bound to the caller (``_thread_id``).
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 import re
 import time
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -56,6 +63,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.authz import (
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_of
+from naas_abi.apps.nexus.apps.api.app.services.openai_gateway import conversations
 from naas_abi_core.services.agent.context import (
     agent_usable_module_scopes,
     agent_workspace_enabled_class_names,
@@ -398,6 +406,22 @@ async def _sse(
     yield "data: [DONE]\n\n"
 
 
+# The records still being written after their answer ended (kept from the collector).
+_RECORDS: set[asyncio.Future[Any]] = set()
+
+
+async def _recorded(
+    deltas: AsyncIterator[str], record: Callable[[str], Awaitable[None]]
+) -> AsyncGenerator[str, None]:
+    """``deltas`` as they come, then the whole answer recorded (``record``) once
+    they end."""
+    parts: list[str] = []
+    async for delta in deltas:
+        parts.append(delta)
+        yield delta
+    await record("".join(parts))
+
+
 # A hidden chat-id marker embedded in each assistant reply. The client (Continue)
 # resends prior assistant messages verbatim, so the id round-trips back to us; the
 # markdown renderer hides the HTML comment from the user.
@@ -595,15 +619,42 @@ async def chat_completions(
             models=models,
         )
 
+    prompt = next((m.content for m in reversed(body.messages) if m.role == "user"), "")
+    # Kept as a Nexus conversation for a portal's people only (``RECORDED_LEVELS``).
+    keep = await conversations.kept_for(current_user)
+
+    async def record(answer: str) -> None:
+        if not keep:
+            return
+        write = asyncio.ensure_future(
+            conversations.record_turn(
+                user=current_user,
+                workspace_id=where,
+                chat_id=chat_id,
+                agent=body.model,
+                prompt=prompt,
+                answer=answer,
+            )
+        )
+        _RECORDS.add(write)
+        write.add_done_callback(_RECORDS.discard)
+        try:
+            # Awaited before the answer ends, at most RECORD_SECONDS: a slow write goes
+            # on without holding the stream.
+            await asyncio.wait_for(asyncio.shield(write), conversations.RECORD_SECONDS)
+        except TimeoutError:
+            logger.warning(f"Gateway chat {chat_id}: still recording, the answer ends")
+
     if body.stream:
         return StreamingResponse(
-            _sse(completion_id, body.model, deltas, marker),
+            _sse(completion_id, body.model, _recorded(deltas, record), marker),
             media_type="text/event-stream",
         )
 
     text = ""
     async for delta in deltas:
         text += delta
+    await record(text)
     text += marker
     return {
         "id": completion_id,

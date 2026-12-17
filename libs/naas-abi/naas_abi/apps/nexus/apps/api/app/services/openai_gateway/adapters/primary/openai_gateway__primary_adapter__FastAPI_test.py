@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import AsyncGenerator
 
 import pytest
@@ -83,6 +84,21 @@ async def _no_remote_agents() -> dict:
 PROCESSES: list = []
 MODELS: list = []
 STREAMED: list[frozenset[str] | None] = []
+RECORDED: list[dict] = []
+
+
+@pytest.fixture(autouse=True)
+def _recorded_turns(monkeypatch: pytest.MonkeyPatch):
+    """Each turn kept as a conversation (``conversations.record_turn``) is noted here,
+    never written to a database (``conversations_test`` writes one)."""
+    RECORDED.clear()
+
+    async def record(**turn: object) -> bool:
+        RECORDED.append(turn)
+        return True
+
+    monkeypatch.setattr(shim.conversations, "record_turn", record)
+    return RECORDED
 
 
 def _grant_every_agent(team: NexusIam, user: str = "admin") -> None:
@@ -554,6 +570,208 @@ def test_an_engine_agent_wins_over_a_remote_agent_of_the_same_name(
     assert resp.status_code == 200, resp.text
     assert directory.runs == []
     assert STREAMED == [frozenset({_AIA_KEY})]
+
+
+# -- the turns kept as Nexus conversations (#2047) ---------------------------------------
+
+
+def test_each_turn_is_recorded_as_the_callers_conversation(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The answer, without its marker, in the workspace the turn is decided in, under
+    the chat id the marker carries; the response is the same. (Kept for an External
+    viewer only: ``kept_for`` answers yes here.)"""
+    _grant_every_agent(team)
+    client = _client(monkeypatch)
+    monkeypatch.setattr(shim.conversations, "kept_for", _always_kept)
+    first = client.post(
+        "/v1/chat/completions?workspace_id=ws-1",
+        json={"model": "aia", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert first.status_code == 200, first.text
+    reply = first.json()["choices"][0]["message"]["content"]
+    chat_id = shim._CHAT_MARKER_RE.search(reply).group(1)
+    [turn] = RECORDED
+    assert turn["workspace_id"] == "ws-1" and turn["chat_id"] == chat_id
+    assert (turn["agent"], turn["prompt"], turn["answer"]) == ("aia", "hi", "Hello world")
+    assert turn["user"].id == "admin"
+
+    streamed = client.post(
+        "/v1/chat/completions?workspace_id=ws-1",
+        json={
+            "model": "aia",
+            "stream": True,
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": reply},
+                {"role": "user", "content": "again"},
+            ],
+        },
+    )
+    assert streamed.status_code == 200 and "data: [DONE]" in streamed.text
+    second = RECORDED[1]
+    assert (second["chat_id"], second["prompt"], second["answer"]) == (
+        chat_id,
+        "again",
+        "Hello world",
+    )
+
+
+async def _always_kept(_user: object) -> bool:
+    return True
+
+
+def test_only_an_external_viewers_turns_are_recorded(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gateway's other callers (Continue on a coding station, an app) keep their
+    turns out of Nexus's chats: only a portal's people (External viewers) have theirs
+    recorded (``conversations.RECORDED_LEVELS``)."""
+    _grant_every_agent(team)
+    client = _client(monkeypatch)
+    for stream in (False, True):
+        resp = client.post(
+            "/v1/chat/completions?workspace_id=ws-1",
+            json={
+                "model": "aia",
+                "stream": stream,
+                "messages": [{"role": "user", "content": "def f(): pass"}],
+            },
+        )
+        assert resp.status_code == 200, resp.text
+    assert RECORDED == []
+
+
+def test_a_slow_record_does_not_hold_the_stream(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record is awaited before ``[DONE]`` at most ``RECORD_SECONDS``: a slow write
+    goes on without holding the stream."""
+    import asyncio
+
+    _grant_every_agent(team)
+    client = _client(monkeypatch)
+    monkeypatch.setattr(shim.conversations, "kept_for", _always_kept)
+    monkeypatch.setattr(shim.conversations, "RECORD_SECONDS", 0.05)
+
+    async def slow(**turn: object) -> bool:
+        await asyncio.sleep(5)
+        return True
+
+    monkeypatch.setattr(shim.conversations, "record_turn", slow)
+    started = time.monotonic()
+    resp = client.post(
+        "/v1/chat/completions?workspace_id=ws-1",
+        json={"model": "aia", "stream": True, "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert resp.status_code == 200 and "data: [DONE]" in resp.text
+    assert time.monotonic() - started < 3
+
+
+def test_a_failed_record_leaves_the_answer_as_it_was(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _grant_every_agent(team)
+    client = _client(monkeypatch)
+    monkeypatch.setattr(shim.conversations, "kept_for", _always_kept)
+    from naas_abi.apps.nexus.apps.api.app.services.openai_gateway import conversations
+
+    monkeypatch.setattr(shim.conversations, "record_turn", conversations.record_turn)
+
+    def broken():
+        raise RuntimeError("no database")
+
+    before = conversations.configure(broken)  # type: ignore[arg-type]
+    try:
+        resp = client.post(
+            "/v1/chat/completions?workspace_id=ws-1",
+            json={"model": "aia", "messages": [{"role": "user", "content": "hi"}]},
+        )
+    finally:
+        conversations.configure(before)
+    assert resp.status_code == 200, resp.text
+    content = resp.json()["choices"][0]["message"]["content"]
+    assert shim._CHAT_MARKER_RE.sub("", content).strip() == "Hello world"
+
+
+def test_an_external_viewer_chats_with_their_portal_agent_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A client's External viewer, in a portal of ws-1 whose agent is Aia: Aia answers
+    them in ws-1; Support, which ws-1 offers too, is refused."""
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+    from naas_abi.apps.nexus.apps.api.app.services.iam.portals import PORTALS
+    from naas_abi.apps.nexus.apps.api.app.services.iam.testing import widen_org
+    from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
+    from naas_abi_core.engine.call_context import as_service_account
+
+    offer = Offer.of(
+        agents=[("naas_abi", "Aia"), ("naas_abi", "Support")],
+        features=["chat", "files", "apps"],
+        models=["*"],
+    )
+    nexus = NexusIam(features_with_roles=False)
+    with nexus.installed():
+        org = nexus.grouped_org("org-1", "Acme")
+        with as_service_account("api"):
+            widen_org(nexus.iam, org, offer)
+        record = nexus.grouped_workspace("org-1", "ws-1", "Alpha", offer=offer)
+        for person in ("client", "wadmin"):
+            nexus.user(person)
+
+        class _By:
+            id = "wadmin"
+            name = "Wadmin"
+
+        async def setup() -> None:
+            await MEMBERSHIPS.grant("wadmin", "admin", WS1)
+            portal = await PORTALS.create("ws-1", name="Client", agent="naas_abi/Aia")
+            await PORTALS.add("ws-1", portal.group_id, "client", by=_By())
+
+        asyncio.run(setup())
+        client = _client(monkeypatch, "client")
+        monkeypatch.setattr(
+            shim,
+            "_agent_scope_of",
+            lambda model: {"aia": (_AIA_KEY, _AIA), "support": ("support", _SUPPORT)}.get(model),
+        )
+        ok = client.post(
+            "/v1/chat/completions?workspace_id=ws-1",
+            json={"model": "aia", "messages": [{"role": "user", "content": "hi"}]},
+        )
+        assert ok.status_code == 200, ok.text
+        refused = client.post(
+            "/v1/chat/completions?workspace_id=ws-1",
+            json={"model": "support", "messages": [{"role": "user", "content": "hi"}]},
+        )
+        assert refused.status_code == 403, refused.text
+        # The portal's agent leaves W's offer: its people no longer chat with it.
+        from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import with_offer
+
+        with as_service_account("api"):
+            policy = nexus.iam.get_policy(record.access_policy_id)
+            nexus.iam.update_policy(
+                policy.id,
+                expected_revision=policy.revision,
+                document=with_offer(
+                    policy.document,
+                    Offer.of(
+                        agents=[("naas_abi", "Support")],
+                        features=["chat", "files", "apps"],
+                        models=["*"],
+                    ),
+                ),
+            )
+        nexus.authz.forget_offers()
+        for named in ("?workspace_id=ws-1", ""):
+            gone = client.post(
+                f"/v1/chat/completions{named}",
+                json={"model": "aia", "messages": [{"role": "user", "content": "hi"}]},
+            )
+            assert gone.status_code == 403, gone.text
+    assert [t["workspace_id"] for t in RECORDED] == ["ws-1"]
 
 
 # -- a chat's thread is its caller's (#2046 review) ----------------------------------------

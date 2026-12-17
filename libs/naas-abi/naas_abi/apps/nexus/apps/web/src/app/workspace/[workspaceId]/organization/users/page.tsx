@@ -198,7 +198,11 @@ export default function OrgUsersPage() {
                   {!member.orgAdmin && member.role !== null && (
                     <span className="flex items-center gap-1 rounded-full bg-gray-500/10 px-2 py-0.5 text-xs font-medium text-gray-500">
                       <UserCircle size={12} />
-                      {member.level === 'viewer' || member.role === 'viewer' ? 'Viewer' : 'Member'}
+                      {member.level === 'external_viewer'
+                        ? 'External viewer'
+                        : member.level === 'viewer' || member.role === 'viewer'
+                          ? 'Viewer'
+                          : 'Member'}
                     </span>
                   )}
                   {canManage && member.userId !== authUser?.id && (
