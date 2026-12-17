@@ -1,5 +1,5 @@
-"""A route that serves a file a record names (a graph's or an instance's logo_path)
-reads it as Files would: the key names a file, it does not give it.
+"""A key a record names (a graph's logo_path when it is set, an instance's when it is
+served) is read as the files routes would read it: naming a file does not give it.
 
 The real Files decision over a real IAM (``team``: ``ws-1`` of ``org-1`` with an
 owner, an admin, a member and a viewer, plus a stranger).
@@ -11,18 +11,14 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
-from naas_abi.apps.nexus.apps.api.app.services.files import placement
-from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
+from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__FastAPI import (  # noqa: E501
     authorize_storage_read,
 )
 
 WS1 = "naas_abi/workspace-drive/ws-1"
 WS2 = "naas_abi/workspace-drive/ws-2"
 
-
-@pytest.fixture(autouse=True)
-def _nothing_placed(team) -> None:
-    placement._PLACED.clear()  # each test has its own IAM: nothing is placed in it yet
+pytestmark = pytest.mark.usefixtures("team", "no_drive_placed")
 
 
 def _as(user_id: str) -> SimpleNamespace:

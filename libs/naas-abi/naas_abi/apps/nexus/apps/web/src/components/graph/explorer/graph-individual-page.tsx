@@ -795,6 +795,8 @@ function useLogoSrc(
         const params = new URLSearchParams({ workspace_id: workspaceId, graph_uri: graphUri, individual_uri: holderUri, path });
         const response = await authFetch(`${getApiUrl()}/api/graph/nodes/image?${params}`);
         if (response.ok) return response;
+        // Refused as Files decides: the files routes would refuse it as well.
+        if (response.status === 403) return null;
       }
       for (const scope of ['workspace', 'platform_drive']) {
         const response = await authFetch(`${getApiUrl()}/api/files/raw/${encoded}?${new URLSearchParams({ workspace_id: workspaceId, scope })}`);

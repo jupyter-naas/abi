@@ -483,43 +483,48 @@ async def test_a_workspace_overview_names_the_owner_and_what_the_caller_may_do(s
         assert tile["can_write"] is writes
 
 
+OWN = "naas_abi/workspace-drive/ws-1/logos/own.png"
+OTHER = "naas_abi/workspace-drive/ws-2/logos/other.png"
+
+
+def _logo_storage(app, tmp_path, *keys: str) -> None:
+    """A file storage for the app holding a PNG at each of ``keys``."""
+    storage = ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path / "files")))
+    for key in keys:
+        prefix, _, name = key.rpartition("/")
+        storage.put_object(prefix, name, b"\x89PNG\r\n\x1a\n")
+    app.state.object_storage = storage
+
+
 @pytest.mark.asyncio
 async def test_a_graph_logo_path_is_checked_once_when_set_then_shown_to_its_readers(
-    stack, tmp_path
+    stack, tmp_path, no_drive_placed
 ) -> None:
     """Who sets a graph's logo_path must read the file in Files; once set, every reader
     of the graph sees it, without their own Files rights (an admin's Platform Files logo
     is a viewer's logo too)."""
-    from naas_abi.apps.nexus.apps.api.app.services.files import placement
     from naas_abi.apps.nexus.apps.api.app.services.graph.service import (
         GRAPH_LOGO_PATH,
         NEXUS_GRAPH_URI,
     )
 
-    placement._PLACED.clear()
     app, store, _ = stack
-    storage = ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path / "files")))
-    own = "naas_abi/workspace-drive/ws-1/logos/own.png"
-    other = "naas_abi/workspace-drive/ws-2/logos/other.png"
     platform = "naas_abi/platform-drive/brand/acme.png"
-    for key in (own, other, platform):
-        prefix, _, name = key.rpartition("/")
-        storage.put_object(prefix, name, b"\x89PNG\r\n\x1a\n")
-    app.state.object_storage = storage
+    _logo_storage(app, tmp_path, OWN, OTHER, platform)
     g = await make_graph(app)
     graph = {"workspace_id": WS, "graph_uri": g}
     async with client(app, "member") as member:
-        for key, expected in ((other, 403), (platform, 403), (own, 200)):
+        for key, expected in ((OTHER, 403), (platform, 403), (OWN, 200)):
             body = {**graph, "kind": "path", "value": key}
             assert (await member.post("/api/graph/logo", json=body)).status_code == expected, key
-        assert (await member.get("/api/graph/logo", params=graph)).json()["logo_path"] == own
+        assert (await member.get("/api/graph/logo", params=graph)).json()["logo_path"] == OWN
         not_an_image = {**graph, "kind": "path", "value": "naas_abi/workspace-drive/ws-1/a.txt"}
         assert (await member.post("/api/graph/logo", json=not_an_image)).status_code == 400
     async with client(app, "viewer") as viewer:
         assert (await viewer.get("/api/graph/logo/image", params=graph)).status_code == 200
     # Set by someone who reads Platform Files (an admin): the viewer sees it all the same.
     gone, held = Graph(), Graph()
-    gone.add((URIRef(g), GRAPH_LOGO_PATH, Literal(own)))
+    gone.add((URIRef(g), GRAPH_LOGO_PATH, Literal(OWN)))
     held.add((URIRef(g), GRAPH_LOGO_PATH, Literal(platform)))
     store.remove(gone, graph_name=NEXUS_GRAPH_URI)
     store.insert(held, graph_name=NEXUS_GRAPH_URI)
@@ -530,24 +535,15 @@ async def test_a_graph_logo_path_is_checked_once_when_set_then_shown_to_its_read
 
 @pytest.mark.asyncio
 async def test_an_instance_logo_path_is_served_when_its_reader_may_read_the_file(
-    stack, tmp_path
+    stack, tmp_path, no_drive_placed
 ) -> None:
     """An instance's logo_path comes from any writer of its graph (an import, a pipeline):
     its image is read as Files decides, bar the platform's shared logo folders."""
-    from naas_abi.apps.nexus.apps.api.app.services.files import placement
-
-    placement._PLACED.clear()
     app, store, _ = stack
-    storage = ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path / "files")))
-    own = "naas_abi/workspace-drive/ws-1/logos/own.png"
-    other = "naas_abi/workspace-drive/ws-2/logos/other.png"
     shared = "naas_abi/platform-drive/organizations/acme/logos/acme.png"
     report = "naas_abi/platform-drive/reports/chart.png"
-    keys = ((own, 200), (other, 403), (shared, 200), (report, 403))
-    for key, _ in keys:
-        prefix, _, name = key.rpartition("/")
-        storage.put_object(prefix, name, b"\x89PNG\r\n\x1a\n")
-    app.state.object_storage = storage
+    keys = ((OWN, 200), (OTHER, 403), (shared, 200), (report, 403))
+    _logo_storage(app, tmp_path, *(key for key, _ in keys))
     g = await make_graph(app)
     held = Graph()
     for key, _ in keys:

@@ -18,7 +18,7 @@ from naas_abi.apps.nexus.apps.api.app.core.content_disposition import content_di
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (
     require_superadmin,
 )
-from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
+from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__FastAPI import (  # noqa: E501
     authorize_storage_read,
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import (
@@ -998,21 +998,22 @@ def _object_storage(request: Request) -> Any:
     return storage
 
 
+def _image_key(raw: str) -> str | None:
+    """The storage key of an image path (its leading "/" dropped), or ``None`` when it
+    is none: empty, climbing out (``..``), or not an image type."""
+    key = raw.strip().lstrip("/")
+    if not key or ".." in key.split("/"):
+        return None
+    return key if os.path.splitext(key)[1].lower() in INSTANCE_IMAGE_TYPES else None
+
+
 def _shared_logo(key: str) -> bool:
-    """A logo of the platform's shared logo folders: an image in a ``logos`` folder of
-    Platform Files (``…/organizations/<Org>/logos/<file>``). It is shown to whoever
-    reads the graph or the instance naming it, as a workspace's or an organization's
-    logo is shown to anyone signed in; every other key is read as Files decides."""
+    """An instance's logo in the platform's shared logo folders: an image in a ``logos``
+    folder of Platform Files (``…/organizations/<Org>/logos/<file>``), shown to whoever
+    reads the instance, as an organization's logo is shown to anyone signed in. An
+    instance's logo_path comes from any writer of its graph (its page, an import, a
+    pipeline): any other key is read as Files decides."""
     return key.startswith(f"{PLATFORM_DRIVE_ROOT}/") and "logos" in key.split("/")[:-1]
-
-
-async def _readable_image(user: User, key: str, workspace_id: str) -> str:
-    """``key`` when the caller may see it as an instance's logo: a shared logo, or a file
-    Files lets them read. An instance's logo_path comes from any writer of its graph (its
-    page, an import, a pipeline): naming a key is not reading it."""
-    if _shared_logo(key):
-        return key
-    return await authorize_storage_read(user, key, workspace_id)
 
 
 async def _storage_image(request: Request, key: str) -> Response:
@@ -1069,8 +1070,8 @@ async def set_graph_logo(
         graph_service, current_user.id, payload.workspace_id
     )
     if payload.kind == "path":
-        key = payload.value.strip().lstrip("/")
-        if os.path.splitext(key)[1].lower() not in INSTANCE_IMAGE_TYPES:
+        key = _image_key(payload.value)
+        if key is None:
             raise HTTPException(status_code=400, detail="Not an image path.")
         await authorize_storage_read(current_user, key, payload.workspace_id)
     try:
@@ -1110,9 +1111,8 @@ async def graph_logo_image(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphAccessError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    key = (logo.get("logo_path") or "").strip().lstrip("/")
-    ext = os.path.splitext(key)[1].lower()
-    if not key or ".." in key.split("/") or ext not in INSTANCE_IMAGE_TYPES:
+    key = _image_key(logo.get("logo_path") or "")
+    if key is None:
         raise HTTPException(status_code=404, detail="This graph has no logo file.")
     return await _storage_image(request, key)
 
@@ -1130,9 +1130,8 @@ async def individual_image(
     """The image at ``path`` in the storage, when the individual holds that path (its
     logo_path) in a graph the caller reads, and the caller may read that file in Files:
     what its page shows as its logo."""
-    key = path.strip().lstrip("/")
-    ext = os.path.splitext(key)[1].lower()
-    if not key or ".." in key.split("/") or ext not in INSTANCE_IMAGE_TYPES:
+    key = _image_key(path)
+    if key is None:
         raise HTTPException(status_code=400, detail="Not an image path.")
     graph_service = await graph_section_service(graph_service, current_user.id, workspace_id)
     try:
@@ -1148,7 +1147,8 @@ async def individual_image(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     if not held:
         raise HTTPException(status_code=404, detail="This instance has no such image.")
-    key = await _readable_image(current_user, key, workspace_id)
+    if not _shared_logo(key):
+        await authorize_storage_read(current_user, key, workspace_id)
     return await _storage_image(request, key)
 
 
