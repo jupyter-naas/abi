@@ -786,6 +786,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
 
         {viewFolderList.some((folder) => folder.source === 'workspace-files') ? (
           <FilesRecents
+            key={currentWorkspaceId ?? ''}
             workspaceId={currentWorkspaceId}
             query={explorerQuery}
             refreshKey={recentsRefresh}

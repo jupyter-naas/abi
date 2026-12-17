@@ -12,12 +12,15 @@ import {
   matchesExplorerQuery,
   nextRecentsCount,
   recentFilesQuery,
+  recentsFailure,
 } from './files-explorer';
 
 /**
  * Recents, under Starred: the workspace's most recently changed files (Workspace
  * Files, any folder), three first, five more per "See more". Hidden when the caller
  * may not list Workspace Files. `refreshKey` changes reload it (File → Refresh).
+ * The parent keys it by workspace: another workspace starts afresh (three, nothing
+ * of the previous one shown).
  */
 export function FilesRecents({
   workspaceId,
@@ -38,12 +41,8 @@ export function FilesRecents({
   const [shown, setShown] = useState(RECENTS_FIRST);
   const [files, setFiles] = useState<FileInfo[]>([]);
   const [total, setTotal] = useState(0);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'closed'>('loading');
-
-  // Another workspace starts again at three.
-  useEffect(() => {
-    setShown(RECENTS_FIRST);
-  }, [workspaceId]);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'closed' | 'error'>('loading');
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     if (!workspaceId) {
@@ -51,6 +50,7 @@ export function FilesRecents({
       return;
     }
     let cancelled = false;
+    // A "See more" or a refresh keeps the rows shown until the reply.
     setStatus((previous) => (previous === 'ready' ? previous : 'loading'));
     (async () => {
       try {
@@ -59,7 +59,7 @@ export function FilesRecents({
         );
         if (cancelled) return;
         if (!response.ok) {
-          setStatus('closed');
+          setStatus(recentsFailure(response.status));
           return;
         }
         const data = (await response.json()) as { files?: FileInfo[]; total?: number };
@@ -69,13 +69,13 @@ export function FilesRecents({
         setTotal(typeof data.total === 'number' ? data.total : listed.length);
         setStatus('ready');
       } catch {
-        if (!cancelled) setStatus('closed');
+        if (!cancelled) setStatus(recentsFailure(null));
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [workspaceId, shown, refreshKey]);
+  }, [workspaceId, shown, refreshKey, retry]);
 
   if (status === 'closed') return null;
 
@@ -100,7 +100,21 @@ export function FilesRecents({
       </button>
       {expanded && (
         <div className="ml-3 space-y-0.5">
-          {status === 'loading' && files.length === 0 ? (
+          {status === 'error' ? (
+            <p className="flex items-center gap-1 px-2 py-1 text-[11px] text-muted-foreground" role="alert">
+              <span className="flex-1">Could not load recent files</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setStatus('loading');
+                  setRetry((value) => value + 1);
+                }}
+                className="rounded px-1 hover:bg-workspace-accent-10 hover:text-foreground"
+              >
+                Retry
+              </button>
+            </p>
+          ) : status === 'loading' && files.length === 0 ? (
             <p className="px-2 py-1 text-[11px] text-muted-foreground" role="status">
               Loading…
             </p>

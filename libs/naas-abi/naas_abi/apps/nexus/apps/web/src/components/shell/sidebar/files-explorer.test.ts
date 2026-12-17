@@ -27,6 +27,7 @@ import {
   RECENTS_STEP,
   nextRecentsCount,
   recentFilesQuery,
+  recentsFailure,
 } from './files-explorer';
 
 describe('normalizeExplorerPath', () => {
@@ -320,5 +321,14 @@ describe('Recents', () => {
     expect(nextRecentsCount(8, 20)).toBe(13);
     expect(nextRecentsCount(13, 15)).toBe(15);
     expect(nextRecentsCount(3, 2)).toBe(3);
+  });
+
+  it('hides the group without the right to list, shows an error otherwise', () => {
+    expect(recentsFailure(401)).toBe('closed');
+    expect(recentsFailure(403)).toBe('closed');
+    expect(recentsFailure(404)).toBe('closed');
+    expect(recentsFailure(500)).toBe('error');
+    expect(recentsFailure(503)).toBe('error');
+    expect(recentsFailure(null)).toBe('error');
   });
 });

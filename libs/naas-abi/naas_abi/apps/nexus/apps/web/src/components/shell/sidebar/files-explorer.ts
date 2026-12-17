@@ -342,6 +342,15 @@ export function recentFilesQuery(workspaceId: string, limit: number): string {
   return params.toString();
 }
 
+/**
+ * What a failed Recents request means: no right to list Workspace Files (401, 403,
+ * 404) hides the group; anything else (a server error, the network) is shown, with a
+ * retry, rather than hiding the group until the next refresh.
+ */
+export function recentsFailure(status: number | null): 'closed' | 'error' {
+  return status === 401 || status === 403 || status === 404 ? 'closed' : 'error';
+}
+
 /** How many Recents a "See more" shows: five more, never past what there is. */
 export function nextRecentsCount(shown: number, total: number): number {
   return Math.min(shown + RECENTS_STEP, Math.max(total, shown));
