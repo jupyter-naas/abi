@@ -43,6 +43,9 @@ class TenantResponse(BaseModel):
     show_terms_footer: bool
     show_powered_by: bool
     login_footer_text: str | None = None
+    # The theme a browser with none yet starts in (``tenant.default_theme``); null:
+    # the web app's own default.
+    default_theme: str | None = None
     apps: list[ExternalAppResponse] = Field(default_factory=list)
 
 

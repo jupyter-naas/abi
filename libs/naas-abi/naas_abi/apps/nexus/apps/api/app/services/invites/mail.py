@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
-from html import escape
 from urllib.parse import urlencode, urlparse
 
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
+from naas_abi.apps.nexus.apps.api.app.services.invites.email_layout import branded_email
 from naas_abi.apps.nexus.apps.api.app.services.invites.invitation_email import role_words
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
 from naas_abi_core.services.email.EmailService import EmailService
@@ -96,9 +96,12 @@ def render_added(
     subject = f"You were added to {target} on {app_name}"
     url = login_url(to_email)
     text = f"{who} added you to {app_name} as {where}.\n\nSign in: {url}\n"
-    html = (
-        f"<p>{escape(who)} added you to <b>{escape(app_name)}</b> as {escape(where)}.</p>"
-        f'<p><a href="{escape(url, quote=True)}">Sign in</a></p>'
+    html = branded_email(
+        heading=subject,
+        paragraphs=[f"{who} added you to {app_name} as {where}."],
+        button_label="Sign in",
+        button_url=url,
+        app_name=app_name,
     )
     return subject, text, html
 

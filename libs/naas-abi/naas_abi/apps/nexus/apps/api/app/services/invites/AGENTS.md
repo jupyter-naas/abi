@@ -45,6 +45,7 @@ IdP group bindings are the same idea for a whole group of a provider: the member
 | `service.py` | `InvitationService`: `choose` a provider, `invite`, `resend`, `revoke`, `claim`, group bindings |
 | `names.py` | Scopes of orgs and workspaces: their container names (`services/iam/names.py`; a workspace with no org at the platform, `abi:nexus:workspace/<ws>`) |
 | `invitation_email.py` | The invitation mail's text |
+| `email_layout.py` | The look of Nexus's mails (invitation, "added"): the platform's branding (`tenant:`), laid out as the IdP's sign-in code mail |
 | `views.py` | The answers of the routes (no service behind them, so the org and workspace routers can import them) |
 | `runtime.py` | `RUNTIME`: builds the service from the engine's, `claimer` (the sign-in hook), `get_invitation_service` (the route dependency); tests `configure` another. The move's runner: `migrate_pending_invitations` (lock, record), `migrate_when_ready` (the start's, retried while a provider does not answer), `migrate_from_cli` |
 | `migration.py` | `InvitationMigration`: each pending invitation becomes an invited person (`MigrationGateway`: the engine's identity and IAM as `api`; `MigrationReport`) |
