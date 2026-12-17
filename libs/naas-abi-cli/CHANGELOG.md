@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v6.2.0 (2026-12-17)
+
+### Features
+
+- **nexus**: The platform has a domain; the ontology namespace follows it
+  ([#1715](https://github.com/jupyter-naas/abi/pull/1715),
+  [`0d4bd53`](https://github.com/jupyter-naas/abi/commit/0d4bd537ec39c746037395530fe8def3164339c6))
+
+
 ## v6.1.0 (2026-12-17)
 
 ### Bug Fixes

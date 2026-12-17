@@ -24,6 +24,19 @@
 
 <!-- version list -->
 
+## v7.2.0 (2026-12-17)
+
+### Features
+
+- **core**: Triple store snapshots to object storage, with restore
+  ([#1738](https://github.com/jupyter-naas/abi/pull/1738),
+  [`e7ab827`](https://github.com/jupyter-naas/abi/commit/e7ab827745e6088430155d66b67525648ea63fb8))
+
+- **core**: Wire triple store snapshots into the engine and its jobs
+  ([#1738](https://github.com/jupyter-naas/abi/pull/1738),
+  [`be34c14`](https://github.com/jupyter-naas/abi/commit/be34c1434cc308441e852d2330459aef6a5c9a60))
+
+
 ## v7.1.2 (2026-12-17)
 
 ### Bug Fixes
