@@ -35,6 +35,8 @@ const DEFAULT_OG_IMAGE = '/abi-logo-rounded.png';
 const THEMES = new Set(['light', 'dark', 'system']);
 // The theme of a browser that has none stored yet, when the platform sets none.
 const DEFAULT_THEME = 'dark';
+// Past it, a page renders with the defaults (title, dark) rather than wait.
+const TENANT_FETCH_TIMEOUT_MS = 2000;
 
 async function fetchTenantBranding(): Promise<{
   title: string;
@@ -50,7 +52,11 @@ async function fetchTenantBranding(): Promise<{
     'http://localhost:9879';
 
   try {
-    const res = await fetch(`${apiBase}/api/tenant`, { next: { revalidate: 60 } });
+    // The root layout waits on it: an API that hangs must not hold every page.
+    const res = await fetch(`${apiBase}/api/tenant`, {
+      next: { revalidate: 60 },
+      signal: AbortSignal.timeout(TENANT_FETCH_TIMEOUT_MS),
+    });
     if (!res.ok) {
       return { title: DEFAULT_TITLE, description: null, ogImageUrl: null, faviconUrl: null, defaultTheme: null };
     }
