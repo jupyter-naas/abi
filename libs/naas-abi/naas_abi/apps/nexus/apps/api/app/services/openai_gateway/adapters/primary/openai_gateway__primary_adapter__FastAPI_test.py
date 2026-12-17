@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import AsyncGenerator
 
 import pytest
@@ -578,9 +579,11 @@ def test_each_turn_is_recorded_as_the_callers_conversation(
     team: NexusIam, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The answer, without its marker, in the workspace the turn is decided in, under
-    the chat id the marker carries; the response is the same."""
+    the chat id the marker carries; the response is the same. (Kept for an External
+    viewer only: ``kept_for`` answers yes here.)"""
     _grant_every_agent(team)
     client = _client(monkeypatch)
+    monkeypatch.setattr(shim.conversations, "kept_for", _always_kept)
     first = client.post(
         "/v1/chat/completions?workspace_id=ws-1",
         json={"model": "aia", "messages": [{"role": "user", "content": "hi"}]},
@@ -614,11 +617,63 @@ def test_each_turn_is_recorded_as_the_callers_conversation(
     )
 
 
+async def _always_kept(_user: object) -> bool:
+    return True
+
+
+def test_only_an_external_viewers_turns_are_recorded(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gateway's other callers (Continue on a coding station, an app) keep their
+    turns out of Nexus's chats: only a portal's people (External viewers) have theirs
+    recorded (``conversations.RECORDED_LEVELS``)."""
+    _grant_every_agent(team)
+    client = _client(monkeypatch)
+    for stream in (False, True):
+        resp = client.post(
+            "/v1/chat/completions?workspace_id=ws-1",
+            json={
+                "model": "aia",
+                "stream": stream,
+                "messages": [{"role": "user", "content": "def f(): pass"}],
+            },
+        )
+        assert resp.status_code == 200, resp.text
+    assert RECORDED == []
+
+
+def test_a_slow_record_does_not_hold_the_stream(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record is awaited before ``[DONE]`` at most ``RECORD_SECONDS``: a slow write
+    goes on without holding the stream."""
+    import asyncio
+
+    _grant_every_agent(team)
+    client = _client(monkeypatch)
+    monkeypatch.setattr(shim.conversations, "kept_for", _always_kept)
+    monkeypatch.setattr(shim.conversations, "RECORD_SECONDS", 0.05)
+
+    async def slow(**turn: object) -> bool:
+        await asyncio.sleep(5)
+        return True
+
+    monkeypatch.setattr(shim.conversations, "record_turn", slow)
+    started = time.monotonic()
+    resp = client.post(
+        "/v1/chat/completions?workspace_id=ws-1",
+        json={"model": "aia", "stream": True, "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert resp.status_code == 200 and "data: [DONE]" in resp.text
+    assert time.monotonic() - started < 3
+
+
 def test_a_failed_record_leaves_the_answer_as_it_was(
     team: NexusIam, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _grant_every_agent(team)
     client = _client(monkeypatch)
+    monkeypatch.setattr(shim.conversations, "kept_for", _always_kept)
     from naas_abi.apps.nexus.apps.api.app.services.openai_gateway import conversations
 
     monkeypatch.setattr(shim.conversations, "record_turn", conversations.record_turn)

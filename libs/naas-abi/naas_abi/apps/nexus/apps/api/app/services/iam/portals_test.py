@@ -499,3 +499,183 @@ async def test_an_external_viewer_chats_only_through_their_portal_agent(world, m
     )
     await dependencies.authorize_turn(chat, mine, SimpleUser("member"))
     assert mine.provider is not None
+
+
+# -- branch audit of #2050 -----------------------------------------------------------------
+
+
+def _pid(world, subject: str) -> str:
+    with as_service_account("api"):
+        return str(world.iam.resolve_user(subject).id)
+
+
+def _iam_admin_client(world):
+    """The IAM admin routes (``/api/iam/admin``) over the world's IAM, signed in as the
+    ``x-user`` header's user."""
+    from fastapi import FastAPI, Header
+    from fastapi.testclient import TestClient
+    from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
+        get_current_user_required,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.iam_admin import runtime
+    from naas_abi.apps.nexus.apps.api.app.services.iam_admin.adapters.primary.iam_admin__primary_adapter__FastAPI import (  # noqa: E501
+        router,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.iam_admin.adapters.secondary.engine import (
+        EngineIamGateway,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.iam_admin.service import IamAdminService
+    from naas_abi.apps.nexus.apps.api.app.services.iam_admin.testing import MemoryAudit
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
+        audit_labels,
+    )
+
+    previous = runtime.configure(
+        lambda: IamAdminService(EngineIamGateway(), MemoryAudit(), audit_types=audit_labels())
+    )
+    app = FastAPI()
+    app.include_router(router, prefix="/api/iam/admin")
+
+    def signed_in(x_user: str = Header()) -> SimpleUser:  # noqa: B008
+        return SimpleUser(x_user)
+
+    app.dependency_overrides[get_current_user_required] = signed_in
+    return TestClient(app), lambda: runtime.configure(previous)
+
+
+@pytest.mark.asyncio
+async def test_the_iam_group_routes_do_not_lift_an_external_viewer(world):
+    """IAM lets an admin of any one of a person's workspaces move their level groups. An
+    External viewer's level is moved by the IAM admin routes as by ``set_level``: W2's
+    admin alone may neither add them to Members nor take them out of External viewers
+    (then give them Member), which would open all of W; an organization admin may."""
+    await _portal_with_client(world)
+    await MEMBERSHIPS.grant("wadmin2", "admin", world.W2)
+    await MEMBERSHIPS.grant("client", "viewer", world.W2, by=SimpleUser("wadmin2"))
+    await MEMBERSHIPS.grant("oadmin", "admin", ORG)
+    levels = LEVELS.get(world.iam)
+    client_id = _pid(world, "client")
+    http, restore = _iam_admin_client(world)
+    try:
+        lifted = http.put(
+            f"/api/iam/admin/groups/{levels.members}/members/{client_id}",
+            headers={"x-user": "wadmin2"},
+        )
+        assert lifted.status_code == 403, lifted.text
+        cleared = http.delete(
+            f"/api/iam/admin/groups/{levels.external_viewers}/members/{client_id}",
+            headers={"x-user": "wadmin2"},
+        )
+        assert cleared.status_code == 403, cleared.text
+        assert await MEMBERSHIPS.level_of("client") == EXTERNAL_VIEWER
+        members = _nexus(world, "ListWorkspaceMembers", id=("-",))
+        assert not _can(world, "client", "nexus:ListWorkspaceMembers", members)
+        # The organization's admin may (the answer's view of a platform group aside).
+        allowed = http.delete(
+            f"/api/iam/admin/groups/{levels.external_viewers}/members/{client_id}",
+            headers={"x-user": "oadmin"},
+        )
+        assert allowed.status_code != 403, allowed.text
+        assert await MEMBERSHIPS.level_of("client") is None
+    finally:
+        restore()
+
+
+@pytest.mark.asyncio
+async def test_the_role_editor_does_not_lift_an_external_viewer(world):
+    """Users › Role's "no level" (``change_roles``, level None) leaves the level groups
+    through the IAM admin service: refused to W2's admin for an External viewer."""
+    from fastapi import HTTPException
+    from naas_abi.apps.nexus.apps.api.app.services.iam_admin import roles as iam_roles
+    from naas_abi.apps.nexus.apps.api.app.services.iam_admin import runtime
+
+    await _portal_with_client(world)
+    await MEMBERSHIPS.grant("wadmin2", "admin", world.W2)
+    await MEMBERSHIPS.grant("client", "viewer", world.W2, by=SimpleUser("wadmin2"))
+    _client, restore = _iam_admin_client(world)
+    try:
+        levels = LEVELS.get(world.iam)
+        service = runtime.get_iam_admin_service()
+        with pytest.raises(HTTPException) as refused:
+            await iam_roles.iam_answer(
+                service.remove_member(
+                    SimpleUser("wadmin2"), levels.external_viewers, _pid(world, "client")
+                )
+            )
+        assert refused.value.status_code == 403
+    finally:
+        restore()
+    assert await MEMBERSHIPS.level_of("client") == EXTERNAL_VIEWER
+
+
+@pytest.mark.asyncio
+async def test_a_level_is_read_from_the_persons_own_groups(world, monkeypatch):
+    """``level_of`` (each chat turn asks it) reads the person's groups, never every
+    member of the level groups."""
+    await _portal_with_client(world)
+    await MEMBERSHIPS.grant("member", "member", world.W)
+    listed: list[str] = []
+    real = type(world.iam).list_group_members
+
+    def spy(self, group_id):
+        listed.append(group_id)
+        return real(self, group_id)
+
+    monkeypatch.setattr(type(world.iam), "list_group_members", spy)
+    assert await MEMBERSHIPS.level_of("member") == MEMBER
+    assert await MEMBERSHIPS.level_of("client") == EXTERNAL_VIEWER
+    assert await MEMBERSHIPS.level_of("oadmin") is None
+    levels = LEVELS.get(world.iam)
+    assert not set(levels.level_groups) & set(listed)
+
+
+@pytest.mark.asyncio
+async def test_an_admin_is_not_put_in_a_portal(world):
+    """An organization admin holds no level: made External viewer by a workspace admin,
+    they would be held to a portal that only an org admin could undo. Refused (409)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.portals import PortalLevelConflict
+
+    await MEMBERSHIPS.grant("wadmin", "admin", world.W)
+    await MEMBERSHIPS.grant("oadmin", "admin", ORG)
+    portal = await PORTALS.create("ws-1", name="Client", agent="people/portal-agent")
+    with pytest.raises(PortalLevelConflict) as refused:
+        await PORTALS.add("ws-1", portal.group_id, "oadmin", by=SimpleUser("wadmin"))
+    assert "admin" in str(refused.value)
+    assert await MEMBERSHIPS.level_of("oadmin") is None
+
+
+@pytest.mark.asyncio
+async def test_a_portal_seat_that_fails_leaves_no_level(world, monkeypatch):
+    """``PORTALS.add`` is undone as a whole: a seat refused after the level was set
+    takes the level back."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import memberships as memberships_module
+
+    await MEMBERSHIPS.grant("wadmin", "admin", world.W)
+    portal = await PORTALS.create("ws-1", name="Client", agent="people/portal-agent")
+    real = MEMBERSHIPS.take_seat
+
+    async def refuse_the_portal(user_id, seat, **kwargs):
+        if seat.kind == memberships_module.CAPABILITY:
+            raise MembershipDenied("no")
+        return await real(user_id, seat, **kwargs)
+
+    monkeypatch.setattr(MEMBERSHIPS, "take_seat", refuse_the_portal)
+    with pytest.raises(MembershipDenied):
+        await PORTALS.add("ws-1", portal.group_id, "client", by=SimpleUser("wadmin"))
+    assert await MEMBERSHIPS.level_of("client") is None
+    assert not _can(world, "client", "nexus:GetWorkspace", world.W)
+
+
+@pytest.mark.asyncio
+async def test_a_pending_invitation_does_not_lift_an_external_viewer(world):
+    """An invitation to W2 as Member, made before the person joined W's portal, gives
+    them W2 at their level when taken: they stay an External viewer."""
+    from naas_abi.apps.nexus.apps.api.app.services.invites.adapters.secondary.engine import (
+        EngineMigrationGateway,
+    )
+
+    await _portal_with_client(world)
+    gateway = EngineMigrationGateway(lambda: None, lambda: world.iam)
+    await gateway.give("client", "builtin.member", world.W2)
+    assert await MEMBERSHIPS.level_of("client") == EXTERNAL_VIEWER
+    assert await MEMBERSHIPS.role_at("client", world.W2) == "viewer"

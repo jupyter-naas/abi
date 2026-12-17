@@ -28,6 +28,7 @@ portal's chats are listed with the person's Nexus chats (#2047).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -402,6 +403,10 @@ async def _sse(
     yield "data: [DONE]\n\n"
 
 
+# The records still being written after their answer ended (kept from the collector).
+_RECORDS: set[asyncio.Future[Any]] = set()
+
+
 async def _recorded(
     deltas: AsyncIterator[str], record: Callable[[str], Awaitable[None]]
 ) -> AsyncGenerator[str, None]:
@@ -600,16 +605,30 @@ async def chat_completions(
         )
 
     prompt = next((m.content for m in reversed(body.messages) if m.role == "user"), "")
+    # Kept as a Nexus conversation for a portal's people only (``RECORDED_LEVELS``).
+    keep = await conversations.kept_for(current_user)
 
     async def record(answer: str) -> None:
-        await conversations.record_turn(
-            user=current_user,
-            workspace_id=where,
-            chat_id=chat_id,
-            agent=body.model,
-            prompt=prompt,
-            answer=answer,
+        if not keep:
+            return
+        write = asyncio.ensure_future(
+            conversations.record_turn(
+                user=current_user,
+                workspace_id=where,
+                chat_id=chat_id,
+                agent=body.model,
+                prompt=prompt,
+                answer=answer,
+            )
         )
+        _RECORDS.add(write)
+        write.add_done_callback(_RECORDS.discard)
+        try:
+            # Awaited before the answer ends, at most RECORD_SECONDS: a slow write goes
+            # on without holding the stream.
+            await asyncio.wait_for(asyncio.shield(write), conversations.RECORD_SECONDS)
+        except TimeoutError:
+            logger.warning(f"Gateway chat {chat_id}: still recording, the answer ends")
 
     if body.stream:
         return StreamingResponse(

@@ -1673,16 +1673,70 @@ class Memberships:
             iam.remove_group_member(levels.workspace_admins, principal_id)
 
     async def level_of(self, user_id: str) -> str | None:
-        """The person's level ("member", "viewer", "external_viewer"), or None."""
+        """The person's level ("member", "viewer", "external_viewer"), or None. Read from
+        the person's own groups (IAM keeps them cached), never from every member of the
+        level groups: each chat turn asks it (#2047)."""
         vouched = await self._vouched(user_id)
 
         def work(iam: Any) -> str | None:
             principal_id = self._find_principal(iam, user_id, vouched=vouched)
-            if principal_id is None:
+            levels = LEVELS.peek(iam)
+            if principal_id is None or levels is None:
                 return None
-            return _Reading(iam).levels_of([principal_id]).get(principal_id)
+            mine = {str(g.id) for g in iam.list_principal_groups(principal_id)}
+            # The higher first, as ``levels_of`` decides between two.
+            return next((levels.level_of_group(g) for g in levels.level_groups if g in mine), None)
 
         return await self._run(work)
+
+    async def holds_admin(self, user_id: str) -> bool:
+        """Whether the person administers something: the platform, an organization or a
+        workspace (their admins groups, kept in "Workspace admins"; or a role of before)."""
+        vouched = await self._vouched(user_id)
+
+        def work(iam: Any) -> bool:
+            principal_id = self._find_principal(iam, user_id, vouched=vouched)
+            levels = LEVELS.peek(iam)
+            if principal_id is None:
+                return False
+            mine = {str(g.id) for g in iam.list_principal_groups(principal_id)}
+            if levels is not None and mine & {levels.platform_admins, levels.workspace_admins}:
+                return True
+            admin_policies = {roles.PLATFORM_ADMIN, _POLICY_OF["admin"], _POLICY_OF["owner"]}
+            return any(
+                a.policy_id in admin_policies
+                for a in iam.list_attachments(principal_id=principal_id)
+            )
+
+        return await self._run(work)
+
+    async def check_level_group_change(
+        self, group_id: str, principal_id: str, *, joining: bool, by: Any
+    ) -> None:
+        """``MembershipDenied`` when ``by`` may not make this direct change of a level
+        group (the IAM admin routes, Users › Role's "no level"): joining another level
+        group, or leaving "External viewers", takes an External viewer out of their level,
+        which ``_require_lifting_external`` guards as ``set_level`` does. IAM's own rule
+        (an admin of any one of the person's containers) decides the rest."""
+
+        def work(iam: Any) -> None:
+            levels = LEVELS.peek(iam)
+            if levels is None or group_id not in levels.level_groups:
+                return
+            if joining == (group_id == levels.external_viewers):
+                return  # joining External viewers, or leaving a level they do not hold
+            with as_service_account("api"):
+                try:
+                    mine = {str(g.id) for g in iam.list_principal_groups(principal_id)}
+                    containers = [m.container for m in iam.list_memberships(principal_id)]
+                except (IAMNotFoundError, ResourceNotFoundError):
+                    return  # no such person: IAM answers the change itself
+            try:
+                self._require_lifting_external(iam, principal_id, levels, mine, containers)
+            except PermissionDeniedError as exc:
+                raise MembershipDenied(str(exc)) from exc
+
+        await self._run(work, as_api=by is None, user=by)
 
     # -- the people flows (#1589): seats in groups ---------------------------------------
 

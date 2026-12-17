@@ -73,6 +73,22 @@ class PortalLevelConflict(PortalError):
         )
 
 
+class PortalAdminConflict(PortalLevelConflict):
+    """Someone who administers the platform, an organization or a workspace, with no
+    level: made External viewer by a workspace's admin, they would be held to a portal
+    that only their organization's admin could undo."""
+
+    def __init__(self, user_id: str) -> None:
+        self.user_id = user_id
+        self.level = "admin"
+        PortalError.__init__(
+            self,
+            "This person is an admin (of the platform, an organization or a workspace): "
+            "only an External viewer, or someone with no level and no admin role, joins a "
+            "portal.",
+        )
+
+
 @dataclass(frozen=True)
 class Portal:
     workspace_id: str
@@ -322,19 +338,31 @@ class Portals:
         held = await MEMBERSHIPS.level_of(user_id)
         if held is not None and held != EXTERNAL_VIEWER:
             raise PortalLevelConflict(user_id, held)
+        if held is None and await MEMBERSHIPS.holds_admin(user_id):
+            raise PortalAdminConflict(user_id)
         level = None if held else EXTERNAL_VIEWER
         # W's membership and the level, as an invitation checks them; the portal group
         # as IAM checks its member change (as ``by``, held-checked).
         await MEMBERSHIPS.check_seats(user_id, [membership], level=level, by=by)
-        if level is not None:
-            await MEMBERSHIPS.set_level(user_id, level, by=by, where=[portal.container])
-        await MEMBERSHIPS.take_seat(user_id, membership, by=by, level=None)
+        leveled = joined = False
         try:
-            return await MEMBERSHIPS.take_seat(
-                user_id, Seat(portal.container, CAPABILITY, portal.group_id), by=by, level=None
-            )
-        except (PermissionDeniedError, ResourceNotFoundError, IAMNotFoundError) as exc:
-            raise MembershipDenied(str(exc)) from exc
+            if level is not None:
+                await MEMBERSHIPS.set_level(user_id, level, by=by, where=[portal.container])
+                leveled = True
+            joined = await MEMBERSHIPS.take_seat(user_id, membership, by=by, level=None)
+            try:
+                return await MEMBERSHIPS.take_seat(
+                    user_id, Seat(portal.container, CAPABILITY, portal.group_id), by=by, level=None
+                )
+            except (PermissionDeniedError, ResourceNotFoundError, IAMNotFoundError) as exc:
+                raise MembershipDenied(str(exc)) from exc
+        except BaseException:
+            # One change: what this call made is taken back (as Nexus), the refusal kept.
+            if joined:
+                await MEMBERSHIPS.leave_seat(user_id, membership, by=None)
+            if leveled:
+                await MEMBERSHIPS.clear_level(user_id)
+            raise
 
     async def remove(self, workspace_id: str, group_id: str, user_id: str, *, by: Any) -> bool:
         """Take the person out of the portal (they stay in W: ``RemoveWorkspaceMember``
@@ -356,6 +384,7 @@ PORTALS = Portals()
 __all__ = [
     "PORTALS",
     "Portal",
+    "PortalAdminConflict",
     "PortalError",
     "PortalLevelConflict",
     "Portals",

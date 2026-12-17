@@ -1,12 +1,19 @@
 """A gateway chat kept as the person's Nexus conversation (#2047).
 
-What ``/api/v1/chat/completions`` answers (a portal's agent, Continue's) is a chat of
-its caller: each turn is recorded, after the answer, as their conversation of the
+What ``/api/v1/chat/completions`` answers a portal's people (External viewers) is a chat
+of theirs: each turn is recorded, after the answer, as their conversation of the
 workspace the turn is decided in, as the Nexus chat stores one (``services/chat``): the
-conversation ``openai-<chat id>`` (the id of the reply's marker, the agent's thread id
-too), titled by its first prompt, then the user's message and the assistant's answer
-(without the marker). So it is listed with their Nexus chats, opened, exported and
-deleted there.
+conversation ``openai-<chat id>`` (the id of the reply's marker), titled by its first
+prompt, then the user's message and the assistant's answer (without the marker). So it
+is listed with their Nexus chats, opened, exported and deleted there.
+
+Only the levels of ``RECORDED_LEVELS`` are recorded (``kept_for``): the gateway's other
+callers (Continue on a coding station, whose prompts are code; an app) keep their turns
+out of Nexus's chats. Widen it to record them too.
+
+The record is the conversation, not the agent's memory: the gateway names the agent's
+memory thread itself (bound to the user since #2051), so a conversation continued in
+Nexus may start with an empty agent memory.
 
 Recorded only where the caller may write their own conversations (``SendMessage`` in
 that workspace), and never into someone else's or another workspace's (a marker names
@@ -49,8 +56,26 @@ def _sessions() -> SessionFactory:
     return AsyncSessionLocal
 
 
+# The levels whose gateway turns are kept as Nexus conversations: a portal's people.
+RECORDED_LEVELS: frozenset[str] = frozenset({"external_viewer"})
+# How long the gateway waits for a record before it ends its answer (the write goes on).
+RECORD_SECONDS = 3.0
+
+
+async def kept_for(user: Any) -> bool:
+    """Whether ``user``'s gateway turns are recorded: their level is one of
+    ``RECORDED_LEVELS``. Never raises (no level known: not recorded)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+
+    try:
+        return await MEMBERSHIPS.level_of(str(user.id)) in RECORDED_LEVELS
+    except Exception:  # noqa: BLE001 - a record, never a failed answer
+        logger.exception("The level of a gateway caller could not be read: turn not recorded")
+        return False
+
+
 def conversation_id(chat_id: str) -> str:
-    """The Nexus conversation of a gateway chat: its thread id."""
+    """The Nexus conversation of a gateway chat."""
     return f"{PREFIX}{chat_id}"
 
 
@@ -124,4 +149,12 @@ async def record_turn(
         return False
 
 
-__all__ = ["PREFIX", "configure", "conversation_id", "record_turn"]
+__all__ = [
+    "PREFIX",
+    "RECORDED_LEVELS",
+    "RECORD_SECONDS",
+    "configure",
+    "conversation_id",
+    "kept_for",
+    "record_turn",
+]
