@@ -124,3 +124,72 @@ def test_the_settings_check_the_apps_they_load(monkeypatch):
     with pytest.raises(ValidationError):
         Settings(relying_apps=[app(), app()])
     assert Settings().relying_apps == []
+
+
+class Provider:
+    def __init__(self, name: str, client_id: str) -> None:
+        self.name, self.client_id = name, client_id
+
+
+def test_with_the_engines_providers_an_app_names_one_and_a_client_of_its_own():
+    nexus = [Provider("builtin", "abi")]
+    assert [a.id for a in validate_relying_apps([app()], providers=nexus)] == ["portal"]
+    with pytest.raises(ValueError, match="no identity provider"):
+        validate_relying_apps([app(provider="other")], providers=nexus)
+    with pytest.raises(ValueError, match="Nexus's own"):
+        validate_relying_apps([app(client_id="abi")], providers=nexus)
+    # Another provider's client of the same name is not Nexus's there.
+    validate_relying_apps([app(client_id="abi")], providers=[Provider("builtin", "nexus")])
+
+
+def test_nexus_refuses_to_start_with_an_app_on_its_own_client(monkeypatch):
+    from naas_abi.apps.nexus.apps.api.app.core.config import settings
+    from naas_abi.apps.nexus.apps.api.app.services.oidc.adapters.secondary import engine
+    from naas_abi.apps.nexus.apps.api.app.services.relying_apps import runtime
+
+    class Identity:
+        def __init__(self, client_id):
+            self.client_id = client_id
+
+        def list_providers(self):
+            return [Provider("builtin", self.client_id)]
+
+    monkeypatch.setattr(settings, "relying_apps", validate_relying_apps([app()]), raising=False)
+    monkeypatch.setattr(engine, "default_identity", lambda: Identity("abi"))
+    runtime.check_registered_apps()  # fine
+    monkeypatch.setattr(engine, "default_identity", lambda: Identity("portal"))
+    with pytest.raises(ValueError, match="Nexus's own"):
+        runtime.check_registered_apps()
+    # No identity service yet: each exchange checks it.
+    monkeypatch.setattr(engine, "default_identity", lambda: None)
+    runtime.check_registered_apps()
+
+
+@pytest.mark.parametrize(
+    "audience, azp, issued",
+    [
+        (("portal",), None, True),
+        (("portal",), "portal", True),
+        (("abi",), None, False),  # Nexus's own
+        (("abi",), "portal", False),
+        (("portal", "abi"), "portal", True),
+        (("portal", "abi"), "abi", False),  # both, issued to Nexus
+        (("portal", "abi"), None, False),  # several audiences need an azp
+        (("portal",), "abi", False),
+    ],
+)
+def test_a_token_is_the_apps_when_issued_to_its_client(audience, azp, issued):
+    from naas_abi.apps.nexus.apps.api.app.services.relying_apps.service import issued_to
+    from naas_abi_core.services.identity.IdentityPorts import VerifiedToken
+
+    claims = {"azp": azp} if azp is not None else {}
+    token = VerifiedToken(
+        provider="builtin",
+        issuer="https://idp",
+        subject="s",
+        audience=audience,
+        issued_at=0,
+        expires_at=1,
+        claims=claims,
+    )
+    assert issued_to(token, "portal") is issued

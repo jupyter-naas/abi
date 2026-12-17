@@ -229,12 +229,20 @@ def _credential_of(claims: TokenClaims) -> Credential | None:
 
 def _relying_app_bound(claims: TokenClaims) -> bool:
     """A relying app's token is narrowed (a scope) and bound to an app that is
-    still registered and enabled: removing or disabling the app ends its tokens."""
+    still registered and enabled, with the scope it has now: removing or
+    disabling the app, or changing its scope, ends its tokens at once."""
     from naas_abi.apps.nexus.apps.api.app.services.relying_apps.registry import app_named
+    from naas_abi_core.services.iam.tokens import normalize_scope
 
     if not claims.scope or not claims.resource:
         return False
-    return app_named(claims.resource) is not None
+    app = app_named(claims.resource)
+    if app is None:
+        return False
+    try:
+        return normalize_scope(list(claims.scope)) == normalize_scope(app.scope_claim())
+    except ValueError:
+        return False
 
 
 def _engine_credential(token: str) -> Credential | None:

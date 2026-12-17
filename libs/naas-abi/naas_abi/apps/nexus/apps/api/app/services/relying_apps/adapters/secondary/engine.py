@@ -42,6 +42,7 @@ from naas_abi_core.services.identity.IdentityPorts import (
     IdentityError,
     IIdentityService,
     ProviderUnavailableError,
+    UnknownProviderError,
     VerifiedToken,
 )
 
@@ -96,6 +97,16 @@ class EngineRelyingApps(RelyingAppEngine):
         return ClientAccount(id=issued.principal_id, name=issued.name)
 
     # -- the person ------------------------------------------------------------------
+
+    def provider_client_id(self, provider: str) -> str | None:
+        identity = self._identity()
+        if identity is None:
+            raise RelyingAppsUnavailable("no identity service")
+        try:
+            with as_service_account(NEXUS_IDENTITY):
+                return identity.get_provider(provider).client_id
+        except UnknownProviderError:
+            return None
 
     def verify_id_token(self, token: str, *, client_id: str) -> VerifiedToken:
         identity = self._identity()

@@ -57,6 +57,11 @@ class RelyingAppEngine(ABC):
         for any other (unknown, revoked, expired, a user's, a suspended account)."""
 
     @abstractmethod
+    def provider_client_id(self, provider: str) -> str | None:
+        """The client id the engine signs Nexus in with at ``provider``; None for
+        a provider the engine does not have."""
+
+    @abstractmethod
     def verify_id_token(self, token: str, *, client_id: str) -> VerifiedToken:
         """The ID token, verified against its provider for the app's client
         (issuer, signature, ``aud``/``azp``, lifetime); ``InvalidGrant`` otherwise.

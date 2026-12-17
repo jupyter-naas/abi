@@ -471,6 +471,80 @@ async def test_a_disabled_app_ends_its_tokens(
     assert chat(client, token).status_code == 401
 
 
+@pytest.mark.asyncio
+async def test_a_changed_scope_ends_the_live_tokens(
+    nexus, idp, portal_client, account, people, team, portal, monkeypatch
+):
+    client, _ = nexus
+    gateway_test._grant_every_agent(team, "member")
+    token = await signed_in_token(nexus, idp, portal_client, account, people)
+    narrowed = RelyingAppConfig.model_validate(
+        {**portal.model_dump(), "scope": [{"actions": ["nexus:UseFeature"], "resources": [CHAT]}]}
+    )
+    monkeypatch.setattr(settings, "relying_apps", [narrowed], raising=False)
+    assert chat(client, token).status_code == 401
+
+
+# -- the app's client is its own -----------------------------------------------------------
+
+
+class IgnoresTheClient:
+    """An engine that predates ``VerifyTokenRequest.client_id``: the field is
+    dropped, and tokens verify for Nexus's own client."""
+
+    def __init__(self, identity) -> None:
+        self._identity = identity
+
+    def verify_token(self, token, *, nonce=None, client_id=None):
+        return self._identity.verify_token(token, nonce=nonce)
+
+    def __getattr__(self, name):
+        return getattr(self._identity, name)
+
+
+@pytest.mark.asyncio
+async def test_an_engine_that_ignores_the_client_still_gives_nexus_tokens_nothing(
+    nexus, idp, portal_client, account, people, team, nexus_db
+):
+    client, _ = nexus
+    gateway_test._grant_every_agent(team, "member")
+    old = IgnoresTheClient(identity_service(idp, team.iam))
+    runtime.configure(
+        RelyingAppService(
+            EngineRelyingApps(lambda: team.iam, lambda: old),
+            RelyingAppUsersPostgres(nexus_db),
+        )
+    )
+    user = await people.add("member")
+    portal_id = portal_client[0]
+    for id_token in (
+        # Nexus's own ID token (an id_token_hint at sign-out): the old engine says yes.
+        idp.issue_id_token(user.subject),
+        # Both clients, issued to Nexus's: yes again for the old engine.
+        idp.issue_id_token(user.subject, audience=[idp.client_id, portal_id], azp=idp.client_id),
+        # The portal's own: the old engine refuses it (for Nexus's client).
+        sign_in_at_the_provider(idp, portal_client, user)["id_token"],
+    ):
+        response = exchange(client, id_token, account[1].value)
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == "invalid_grant"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["nexus_client", "unknown_provider"])
+async def test_an_app_on_nexuss_client_or_no_provider_gets_nothing(
+    nexus, idp, portal_client, account, people, team, portal, monkeypatch, change
+):
+    client, _ = nexus
+    gateway_test._grant_every_agent(team, "member")
+    user = await people.add("member")
+    id_token = idp.issue_id_token(user.subject)  # Nexus's client's
+    update = {"client_id": idp.client_id} if change == "nexus_client" else {"provider": "nope"}
+    monkeypatch.setattr(settings, "relying_apps", [portal.model_copy(update=update)], raising=False)
+    response = exchange(client, id_token, account[1].value)
+    assert response.status_code == 401 and response.json()["detail"] == "invalid_client"
+
+
 # -- who gets nothing ----------------------------------------------------------------------
 
 

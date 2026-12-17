@@ -54,6 +54,7 @@ from naas_abi_core.engine.nats_auth import (
     IssuedToken,
 )
 from naas_abi_core.services.iam.IAMPorts import TOKEN_TYPE_ID_TOKEN
+from naas_abi_core.services.identity.IdentityPorts import VerifiedToken
 
 
 @dataclass(frozen=True)
@@ -94,11 +95,18 @@ class RelyingAppService:
         if subject_token_type != TOKEN_TYPE_ID_TOKEN:
             raise ValueError("a relying app exchanges an ID token")
         app = await self._client(client_id, client_secret)
+        await self._check_provider(app)
         verified = await asyncio.to_thread(
             self._engine.verify_id_token, subject_token, client_id=app.idp_client_id
         )
         if verified.provider != app.provider:
             raise InvalidGrant(f"the token is from {verified.provider}, not {app.provider}")
+        # Checked here too, whatever the engine did: an engine that predates the
+        # client override (VerifyTokenRequest.client_id) ignores it and verifies
+        # for Nexus's own client, whose ID tokens (an id_token_hint at sign-out)
+        # must never become the app's.
+        if not issued_to(verified, app.idp_client_id):
+            raise InvalidGrant(f"the ID token was not issued to app {app.id}'s client")
         user = await self._users.user_by_identity(verified.issuer, verified.subject)
         if user is None or not user.principal_id:
             raise InvalidGrant("no account has this identity")
@@ -118,6 +126,16 @@ class RelyingAppService:
         logger.info(f"Relying app {app.id} was given a token of {user.id} ({ttl} s)")
         return Exchanged(token=issued, app=app, user_id=user.id)
 
+    async def _check_provider(self, app: RelyingAppConfig) -> None:
+        """The app's provider is configured and its client there is not Nexus's
+        own (the provider's ``client_id``): otherwise Nexus's sign-in tokens would
+        be the app's. Checked at start too (``registry.validate_relying_apps``)."""
+        own = await asyncio.to_thread(self._engine.provider_client_id, app.provider)
+        if own is None:
+            raise InvalidClient(f"app {app.id}: no identity provider {app.provider!r}")
+        if hmac.compare_digest(own.encode(), app.idp_client_id.encode()):
+            raise InvalidClient(f"app {app.id}: its client is Nexus's own at {app.provider}")
+
     async def _client(self, client_id: str | None, secret: str) -> RelyingAppConfig:
         """The registered app the key authenticates (and that ``client_id`` names,
         when given)."""
@@ -134,3 +152,15 @@ class RelyingAppService:
         ):
             raise InvalidClient(f"the key of {account.name} is no relying app's")
         return app
+
+
+def issued_to(verified: VerifiedToken, client_id: str) -> bool:
+    """Whether the verified token was issued to ``client_id`` (OIDC Core 3.1.3.7):
+    its audience holds it and its ``azp``, present or required by several
+    audiences, is it."""
+    if client_id not in verified.audience:
+        return False
+    azp = (verified.claims or {}).get("azp")
+    if azp is None:
+        return len(verified.audience) == 1
+    return isinstance(azp, str) and hmac.compare_digest(azp.encode(), client_id.encode())

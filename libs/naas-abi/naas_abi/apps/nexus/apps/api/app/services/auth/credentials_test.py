@@ -130,7 +130,7 @@ def test_a_relying_app_reaches_nothing_else(path, method):
 def _relying_app_token(iam, record, **fields):
     defaults = {
         "resource": "portal",
-        "scope": [{"effect": "Allow", "actions": ["nexus:UseFeature"], "resources": ["*"]}],
+        "scope": [{"effect": "Allow", "actions": ["nexus:UseFeature"], "resources": ["abi:x/y"]}],
     }
     return _vouched(iam, record, RELYING_APP_AUDIENCE, **{**defaults, **fields})
 
@@ -158,8 +158,27 @@ def test_a_relying_apps_token_is_the_persons_narrowed_and_bound_to_a_registered_
     found = credential(token)
     assert (found.kind, found.user_id, found.resource) == (RELYING_APP, ada.id, "portal")
     assert found.scope == (
-        {"effect": "Allow", "actions": ["nexus:UseFeature"], "resources": ["*"]},
+        {"effect": "Allow", "actions": ["nexus:UseFeature"], "resources": ["abi:x/y"]},
     )
+    # Its scope changed (narrowed, or widened): the tokens of the old one end at once.
+    for changed in (
+        ({"actions": ["nexus:UseFeature"], "resources": ["abi:x/z"]},),
+        (
+            {"actions": ["nexus:UseFeature"], "resources": ["abi:x/y"]},
+            {"actions": ["module:UseAgent"], "resources": ["abi:x/y"]},
+        ),
+    ):
+        monkeypatch.setattr(
+            settings,
+            "relying_apps",
+            [RelyingAppConfig.model_validate({**portal.model_dump(), "scope": changed})],
+            raising=False,
+        )
+        assert credential(token) is None
+    # A token whose scope is not the app's (narrower) is nobody's either.
+    monkeypatch.setattr(settings, "relying_apps", [portal], raising=False)
+    other_scope = [{"effect": "Allow", "actions": ["nexus:UseFeature"], "resources": ["abi:x/y/1"]}]
+    assert credential(_relying_app_token(iam, ada, scope=other_scope)) is None
     # Disabled: its tokens are nobody's at once.
     monkeypatch.setattr(
         settings, "relying_apps", [portal.model_copy(update={"enabled": False})], raising=False

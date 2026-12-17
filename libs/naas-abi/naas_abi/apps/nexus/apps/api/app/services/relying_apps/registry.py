@@ -184,9 +184,16 @@ def _reaches(statement: ScopeStatement, action: str, resource: str) -> bool:
     )
 
 
-def validate_relying_apps(apps: Iterable[Any]) -> list[RelyingAppConfig]:
+def validate_relying_apps(
+    apps: Iterable[Any], *, providers: Iterable[Any] | None = None
+) -> list[RelyingAppConfig]:
     """The configured apps, each validated, with no two sharing an id, a client
-    at one provider, or a service account (the key names one app)."""
+    at one provider, or a service account (the key names one app).
+
+    With the engine's ``providers`` (``ProviderInfo``: name, client_id), known
+    once the engine is up (Nexus's start), also: each app names one of them, and
+    its client there is not the provider's own (Nexus's), whose ID tokens would
+    otherwise be the app's."""
     parsed = [
         a if isinstance(a, RelyingAppConfig) else RelyingAppConfig.model_validate(a) for a in apps
     ]
@@ -201,6 +208,19 @@ def validate_relying_apps(apps: Iterable[Any]) -> list[RelyingAppConfig]:
             if value in seen:
                 raise ValueError(f"relying_apps: two apps share a {what} ({value})")
             seen.add(value)
+    if providers is not None:
+        own = {p.name: p.client_id for p in providers}
+        for app in parsed:
+            if app.provider not in own:
+                raise ValueError(
+                    f"relying app {app.id}: no identity provider {app.provider!r} "
+                    f"(identity.providers: {', '.join(sorted(own)) or 'none'})"
+                )
+            if app.idp_client_id == own[app.provider]:
+                raise ValueError(
+                    f"relying app {app.id}: its client at {app.provider} is Nexus's own "
+                    "(the provider's client_id); register a client of its own there"
+                )
     return parsed
 
 

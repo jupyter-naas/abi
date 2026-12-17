@@ -28,7 +28,9 @@ has no Nexus session of the person and must not hold one.
    get a token at all; by default every pair of the scope without patterns). The
    configuration is validated when it loads: no Deny, no empty scope, an admission
    inside the scope, https redirect URIs (http on localhost), and no two apps sharing an
-   id, a client or an account. The provider registers the client itself (the built-in
+   id, a client or an account. At Nexus's start (and at each exchange) an app must
+   name one of the engine's providers and a client there that is not Nexus's own. The
+   provider registers the client itself (the built-in
    IdP from its configuration's `clients` or its admin API): authorization code with
    PKCE, exact redirect URIs. Nexus's `/idp` route lets the app's redirect origins sign
    in and, for the app's client, takes only its listed redirect URIs.
@@ -41,7 +43,9 @@ has no Nexus session of the person and must not hold one.
    where an access token may be opaque or meant for another API. The identity service
    verifies it for the **app's** client (`verify_token(..., client_id=)`, new; it has no
    side effect, so nobody is created): a token Nexus or any other app was given is
-   refused.
+   refused. Nexus checks `aud`/`azp` again itself, so an engine that predates the
+   override (and verifies for Nexus's own client) fails closed: Nexus's ID tokens, such
+   as the `id_token_hint` of a sign-out, are never the app's.
 3. **The person is the Nexus account of the token's `(issuer, sub)`**, as the sign-in
    recorded it. Unknown, invited but never signed in, deleted, or suspended in IAM gets
    `invalid_grant`, one answer for every cause; the log says which, never a token or a
@@ -53,7 +57,8 @@ has no Nexus session of the person and must not hold one.
    this audience to any subject but a first-party vouching (`_check_relying_app`), and
    without a resource or a scope. The app renews with a fresh ID token, so revocation
    (suspension, deletion, a revoked key, a disabled app) takes effect at the next
-   exchange; suspension and a disabled app also end the live tokens at once.
+   exchange; suspension, a disabled app and a change of the app's scope also end the live tokens at
+   once (a token must carry the app's current scope).
 5. **Where the token goes.** It is a credential kind of its own, `relying-app`, accepted
    on the OpenAI gateway (`/api/v1/*`) and the file reads (`GET /api/files/`, the list,
    and `GET /api/files/raw/*`, the download) only; refused (403, naming the kind) on
@@ -88,3 +93,7 @@ has no Nexus session of the person and must not hold one.
   route that names no kind refuses a relying app's token by default.
 - A new route the portal needs must be added to `accepted_kinds` deliberately, with
   tests; the default stays closed.
+- The OpenAI gateway's agent thread is bound to its caller (`openai-<chat id>-<hash of
+  the user id>`): a chat id is sent back by the client and proves nothing, so a portal
+  holding several people's replies cannot resume one person's thread as another.
+  Gateway chats started before this change start a fresh agent memory.
