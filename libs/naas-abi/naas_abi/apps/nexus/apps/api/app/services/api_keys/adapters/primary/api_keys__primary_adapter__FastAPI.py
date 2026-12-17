@@ -5,13 +5,24 @@ Key management is session-only: the route prefix ``/api/iam/`` takes no API key
 widen itself. ``POST /api/iam/token`` is the OAuth2 token endpoint of scripts:
 ``grant_type=client_credentials`` with the personal key as ``client_secret``,
 form-encoded or JSON; it takes no credential but the key.
+
+It is also where a registered relying app (a client portal, #2046) buys a token
+of the person signed in to it: ``grant_type=urn:ietf:params:oauth:grant-type:
+token-exchange``, the person's ID token from the app's identity provider as
+``subject_token`` (``subject_token_type=urn:ietf:params:oauth:token-type:id_token``)
+and the app's service key (``abi_sk_``) as ``client_secret`` (or HTTP Basic, with
+the app's id as ``client_id``). See ``services/relying_apps``. Failed exchanges of
+both grants count against the caller's address.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import time
 from datetime import datetime
 from typing import Any, Literal
+from urllib.parse import unquote_plus
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
@@ -43,6 +54,8 @@ from naas_abi_core.services.iam.IAMPorts import (
 from pydantic import BaseModel, Field
 
 router = APIRouter()
+GRANT_TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
+ISSUED_ACCESS_TOKEN = "urn:ietf:params:oauth:token-type:access_token"
 _service = ApiKeyService()
 # The rate limit's name for failed exchanges at the token endpoint.
 TOKEN_ENDPOINT = "iam_token"
@@ -179,6 +192,8 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: Literal["Bearer"] = "Bearer"
     expires_in: int
+    # RFC 8693: what a token exchange issued (a relying app's grant only).
+    issued_token_type: str | None = None
 
 
 async def _token_request(request: Request) -> dict[str, str]:
@@ -195,15 +210,18 @@ async def _token_request(request: Request) -> dict[str, str]:
     return {str(k): str(v) for k, v in data.items() if isinstance(v, str)}
 
 
-@router.post("/token", response_model=TokenResponse)
+@router.post("/token", response_model=TokenResponse, response_model_exclude_none=True)
 async def token(
     request: Request,
     service: ApiKeyService = Depends(get_api_key_service),
 ) -> TokenResponse:
     """The OAuth2 token endpoint for scripts: a personal API key
     (``client_secret``) for a short-lived access token (``grant_type=
-    client_credentials``). Every refusal says the same thing."""
+    client_credentials``). Every refusal says the same thing. A relying app's
+    token exchange is ``_relying_app_token``."""
     fields = await _token_request(request)
+    if fields.get("grant_type") == GRANT_TOKEN_EXCHANGE:
+        return await _relying_app_token(request, fields)
     if fields.get("grant_type") != "client_credentials":
         raise HTTPException(status_code=400, detail="unsupported_grant_type")
     secret = fields.get("client_secret", "")
@@ -228,4 +246,89 @@ async def token(
         raise HTTPException(status_code=500, detail="server_error") from None
     return TokenResponse(
         access_token=issued.token, expires_in=max(1, int(issued.expires_at - time.time()))
+    )
+
+
+def _client_credentials(request: Request, fields: dict[str, str]) -> tuple[str | None, str]:
+    """``(client_id, client_secret)``: HTTP Basic (RFC 6749 §2.3.1, each part
+    form-encoded), else the body's fields. Both at once is a bad request."""
+    header = request.headers.get("authorization", "")
+    scheme, _, value = header.partition(" ")
+    if scheme.lower() != "basic":
+        return fields.get("client_id") or None, fields.get("client_secret", "")
+    if fields.get("client_secret"):
+        raise HTTPException(status_code=400, detail="invalid_request")
+    try:
+        decoded = base64.b64decode(value.strip(), validate=True).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        raise HTTPException(status_code=400, detail="invalid_request") from None
+    client_id, separator, secret = decoded.partition(":")
+    if not separator:
+        raise HTTPException(status_code=400, detail="invalid_request")
+    return unquote_plus(client_id) or None, unquote_plus(secret)
+
+
+async def _relying_app_token(request: Request, fields: dict[str, str]) -> TokenResponse:
+    """A registered relying app's token of the person whose ID token it presents
+    (RFC 8693, ``services/relying_apps``). ``invalid_client`` (401) for the app,
+    ``invalid_grant`` (400) for the person, whatever the cause; both are counted
+    against the caller's address."""
+    from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
+    from naas_abi.apps.nexus.apps.api.app.services.relying_apps import runtime as relying
+    from naas_abi.apps.nexus.apps.api.app.services.relying_apps.port import (
+        InvalidClient,
+        InvalidGrant,
+        RelyingAppsUnavailable,
+    )
+
+    client_id, secret = _client_credentials(request, fields)
+    subject_token = fields.get("subject_token", "")
+    subject_token_type = fields.get("subject_token_type", "")
+    if not secret or not subject_token or not subject_token_type:
+        raise HTTPException(status_code=400, detail="invalid_request")
+    if fields.get("requested_token_type", ISSUED_ACCESS_TOKEN) != ISSUED_ACCESS_TOKEN:
+        raise HTTPException(status_code=400, detail="invalid_request")
+    if credentials.IAM() is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Relying apps need the engine's IAM",
+        )
+    caller = get_rate_limit_identifier(request)
+    await ensure_under_limit(caller, TOKEN_ENDPOINT, settings.rate_limit_ip_attempts)
+    try:
+        exchanged = await relying.service().exchange(
+            client_id=client_id,
+            client_secret=secret,
+            subject_token=subject_token,
+            subject_token_type=subject_token_type,
+        )
+    except ValueError:
+        raise HTTPException(status_code=400, detail="invalid_request") from None
+    except RelyingAppsUnavailable as exc:
+        logger.warning(f"A relying app's token could not be made: {exc}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="temporarily_unavailable",
+            headers={"Retry-After": "30"},
+        ) from None
+    except InvalidClient as exc:
+        await record_attempt(caller, TOKEN_ENDPOINT)
+        logger.info(f"Relying app token refused (client): {exc}")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="invalid_client",
+            headers={"WWW-Authenticate": "Basic"},
+        ) from None
+    except InvalidGrant as exc:
+        await record_attempt(caller, TOKEN_ENDPOINT)
+        logger.info(f"Relying app token refused (grant): {exc}")
+        raise HTTPException(status_code=400, detail="invalid_grant") from None
+    except Exception:  # noqa: BLE001 - never echo what an exchange failed on
+        logger.exception("Relying app token exchange failed")
+        raise HTTPException(status_code=500, detail="server_error") from None
+    issued = exchanged.token
+    return TokenResponse(
+        access_token=issued.token,
+        expires_in=max(1, int(issued.expires_at - time.time())),
+        issued_token_type=ISSUED_ACCESS_TOKEN,
     )

@@ -9,6 +9,10 @@ from pathlib import Path
 from typing import Any, Literal
 
 from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
+from naas_abi.apps.nexus.apps.api.app.services.relying_apps.registry import (
+    RelyingAppConfig,
+    validate_relying_apps,
+)
 from naas_abi.apps.nexus.files_config import FilesConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
@@ -679,6 +683,16 @@ class Settings(BaseSettings):
     # Origins of other relying parties of the built-in IdP (/idp); Nexus's own
     # (the redirect URI's and the web app's) are implied.
     idp_client_origins: list[str] = Field(default_factory=list)
+    # Third-party web apps (a client portal) that sign a person in at one of the
+    # engine's identity providers and call the OpenAI gateway as that person, with
+    # a token their service key buys at /api/iam/token (#2046). Their redirect URIs'
+    # origins may sign in at /idp. ``services/relying_apps/registry.py``.
+    relying_apps: list[RelyingAppConfig] = Field(default_factory=list)
+
+    @field_validator("relying_apps", mode="after")
+    @classmethod
+    def _check_relying_apps(cls, value: list[RelyingAppConfig]) -> list[RelyingAppConfig]:
+        return validate_relying_apps(value)
 
     @field_validator("pages_sso_secrets", mode="before")
     @classmethod
