@@ -676,10 +676,61 @@ class TestOntologies:
         state = await ontologies.save_ontologies("olivia", "alpha", {"core:agent.ttl": False})
         assert not state["ontologies"]["every"]
         assert state["ontologies"]["offered"] == ["acme.sales:sales.ttl", "core:bfo.ttl"]
-        # Every file off: each file named, the workspace keeps what it reads.
+        # Every file off: no file named (naming each may not fit the policy).
         await ontologies.save_ontologies("olivia", "alpha", {"*": True})
         state = await ontologies.save_ontologies("olivia", "alpha", {"*": False})
-        assert state["ontologies"]["offered"] == sorted(f["id"] for f in ONTOLOGY_FILES)
+        assert not state["ontologies"]["every"] and state["ontologies"]["offered"] == []
+
+    @pytest.mark.asyncio
+    async def test_every_ontology_file_keeps_a_created_ontology_beside_it(
+        self, nexus, acme, ontologies
+    ):
+        """Every file is every file of the catalog: an ontology created in a workspace
+        (#1718) stays given by its IRI, every file on, a file taken back, or off."""
+        deals = "http://ontology.naas.ai/Deals"
+        created = {
+            "id": "workspace:deals",
+            "path": deals,
+            "name": "Deals",
+            "module": "Workspace",
+            "source": "workspace",
+        }
+
+        async def catalog(user, workspace_id: str):
+            entries, assignable = await ontology_catalog(user, workspace_id)
+            return [*entries, created], assignable | ({created["id"]} if assignable else set())
+
+        ontologies._ontology_catalog = catalog
+
+        def offered() -> frozenset[str]:
+            return offer_of(_access(nexus, acme).document).ontologies
+
+        await ontologies.set_ontologies("olivia", "alpha", ["Core:BFO.ttl", deals])
+        state = await ontologies.save_ontologies("olivia", "alpha", {"*": True})
+        assert offered() == {"*", deals}
+        assert _ontology_rows(state)["workspace:deals"]["offered"]
+        # A file of the catalog taken back names the others; the created one stays.
+        await ontologies.save_ontologies("olivia", "alpha", {"core:agent.ttl": False})
+        assert offered() == {"core:bfo.ttl", "acme.sales:sales.ttl", deals}
+        # The created one taken back and given again, every file staying: by its IRI.
+        await ontologies.save_ontologies("olivia", "alpha", {"*": True})
+        await ontologies.save_ontologies("olivia", "alpha", {"workspace:deals": False})
+        assert offered() == {"*"}
+        state = await ontologies.save_ontologies("olivia", "alpha", {"workspace:deals": True})
+        assert offered() == {"*", deals}
+        # Every file off: no file of the catalog named, the created one kept.
+        await ontologies.save_ontologies("olivia", "alpha", {"*": False})
+        assert offered() == {deals}
+
+    @pytest.mark.asyncio
+    async def test_files_beyond_the_policy_limit_are_refused_with_the_reason(
+        self, nexus, acme, ontologies
+    ):
+        """Naming each file may not fit IAM's 32 KB policy: said before writing (#2016)."""
+        many = [f"acme.sales:{'x' * 80}{i}.ttl" for i in range(400)]
+        with pytest.raises(ValueError, match="policy limit"):
+            await ontologies.set_ontologies("olivia", "alpha", many)
+        assert offer_of(_access(nexus, acme).document).ontologies == {"Core:BFO.ttl"}
 
     @pytest.mark.asyncio
     async def test_every_ontology_file_is_for_whoever_may_assign_each(

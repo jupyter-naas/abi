@@ -331,6 +331,39 @@ class HttpScopeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refs, ["bfo:bfo-core.ttl"])
         self.assertEqual(allowed.call_args.kwargs["ids"], every)
 
+    async def test_every_ontology_file_keeps_the_created_ontologies_beside_it(self) -> None:
+        """Every file of the catalog, and what the offer names by IRI beside it: its own
+        created ontologies and its organization's shared ones (#1718)."""
+        from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+        from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
+
+        offer = Offer.of(ontologies=["*", "http://o/Deals"], ontologies_org=["http://o/OrgWide"])
+        allowed = AsyncMock(side_effect=lambda _action, **kw: set(kw["ids"]))
+        with (
+            patch.object(AUTHZ, "container_of", AsyncMock(return_value="ws-container")),
+            patch.object(AUTHZ, "offer_of", AsyncMock(return_value=offer)),
+            patch.object(AUTHZ, "allowed_ids", allowed),
+            patch.object(http, "_every_ref", AsyncMock(return_value=["bfo:bfo-core.ttl"])),
+        ):
+            refs = await http._catalog_refs_for_workspace("ws-1", SimpleNamespace(id="bob"))
+        self.assertEqual(refs, ["bfo:bfo-core.ttl", "http://o/Deals", "http://o/OrgWide"])
+
+    async def test_every_ref_is_each_file_of_the_catalog_not_a_created_ontology(self) -> None:
+        from naas_abi.apps.nexus.apps.api.app.services.registry import ServiceRegistry
+        from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.primary import (
+            resource_access,
+        )
+
+        entries = [
+            {"id": "bfo:bfo-core.ttl", "source": "module"},
+            {"id": "workspace:deals", "source": "workspace"},
+        ]
+        with (
+            patch.object(resource_access, "ontology_entries", AsyncMock(return_value=entries)),
+            patch.object(ServiceRegistry, "instance", lambda: SimpleNamespace(ontology=None)),
+        ):
+            self.assertEqual(await http._every_ref(), ["bfo:bfo-core.ttl"])
+
     async def asyncSetUp(self) -> None:
         self.nexus = knowledge_team()
         self.nexus.__enter__()

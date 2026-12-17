@@ -301,7 +301,7 @@ export function ResourceAccessEditor({
                         { every: checked },
                         checked
                           ? 'Every ontology is enabled, including future ontologies.'
-                          : 'Each ontology is now enabled by name.',
+                          : 'Every ontology is off: enable the ones this workspace uses.',
                       )
                     }
                     label="Every ontology, including future ontologies"

@@ -440,7 +440,7 @@ export function WorkspaceOfferEditor({
     void saveNow(async () => {
       setOffer(await offerApi.saveOntologies(workspaceId, { '*': on }));
       return true;
-    }, on ? 'Every ontology is offered, including future ontologies.' : 'Each ontology is now offered by name.');
+    }, on ? 'Every ontology is offered, including future ontologies.' : 'Every ontology is off: switch on the ones this workspace uses.');
 
   const featureRow = (row: FeatureRow, label = row.label) => {
     const on = row.choice === 'everyone';

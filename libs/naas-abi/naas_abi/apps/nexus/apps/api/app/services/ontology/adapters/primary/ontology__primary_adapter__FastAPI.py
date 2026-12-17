@@ -19,6 +19,7 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
 )
 from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import (
     EVERY_ONTOLOGY,
+    is_created_ontology,
     live_settings,
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
@@ -178,8 +179,9 @@ async def _catalog_refs_for_workspace(workspace_id: str, user: Any = None) -> li
     if offer is not None:
         refs = sorted(offer.ontology_refs())
         if EVERY_ONTOLOGY in refs:
-            # Every file (#2016): each one decided by IAM, as a named one would be.
-            refs = await _every_ref()
+            # Every file of the catalog (#2016), each decided by IAM as a named one would be,
+            # beside what the offer names by IRI (created ontologies, #1718).
+            refs = sorted((set(refs) - {EVERY_ONTOLOGY}) | set(await _every_ref()))
         allowed = await AUTHZ.allowed_ids(
             "UseOntology", user=user, workspace=workspace_id, ids=refs
         )
@@ -188,15 +190,16 @@ async def _catalog_refs_for_workspace(workspace_id: str, user: Any = None) -> li
 
 
 async def _every_ref() -> list[str]:
-    """Each ontology file of the deployment by the ref Settings › Ontologies names it
-    (``ontology_entries``): what a workspace offering every file reads."""
+    """Each ontology file of the catalog by the ref Settings › Ontologies names it
+    (``ontology_entries``): what a workspace offering every file reads. Not the ontologies
+    created in workspaces: each is given by its IRI (#1718)."""
     from naas_abi.apps.nexus.apps.api.app.services.registry import ServiceRegistry
     from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.primary.resource_access import (  # noqa: E501
         ontology_entries,
     )
 
     entries = await ontology_entries(ServiceRegistry.instance().ontology)
-    return sorted(entry["id"] for entry in entries)
+    return sorted(entry["id"] for entry in entries if not is_created_ontology(entry))
 
 
 async def _stored_refs(workspace_id: str) -> list[str]:

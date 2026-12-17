@@ -60,7 +60,11 @@ written as the caller, and IAM decides every call.
   ref `*` (`EVERY_ONTOLOGY`, `${scope}/nexus:ontology_file/*`) offers every file, the ones added later
   too, as one resource instead of one per file (a policy stays under IAM's 32 KB). `{"*": true}` is for
   whoever may assign each file, refused (422) while a policy above names some only (`every_closed_by`);
-  `{"*": false}`, or one file taken back, names each file the workspace still reads. `every` says it in
+  `{"*": false}` names no file of the catalog
+  (naming each may not fit the policy: `set_ontologies` refuses a list beyond IAM's 32 KB, 422, with the
+  reason); one file taken back names the others. `*` is every file of the catalog: an ontology created in a
+  workspace (#1718) stays given by its IRI beside it, and a created one is written by its IRI, not by its
+  catalog id (`is_created_ontology`). `every` says it in
   `read_offer`; `ontology_matches_seed` reads `*` as every file, so a seed may name it too, and the
   ontology routes expand it to each file for IAM's `UseOntology`.
 - **Datasets** (`OfferDatasetsDeny`, `iam/given_datasets.py`, ADR `20261125_offer_gives_outside_resources`,

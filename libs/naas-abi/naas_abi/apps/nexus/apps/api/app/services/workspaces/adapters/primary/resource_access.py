@@ -27,6 +27,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import (
     EVERY_ONTOLOGY,
+    is_created_ontology,
     normalize_ontology_ref,
     ontology_matches_seed,
 )
@@ -149,6 +150,8 @@ async def ontology_entries(ontologies: Any) -> list[dict]:
             "name": item.name,
             "description": item.module_name,
             "module": item.module_name,
+            # ``workspace`` for an ontology created in a workspace (``is_created_ontology``).
+            "source": getattr(item, "source", None),
             "available": True,
         }
         for item, identifier in zip(items, identifiers, strict=True)
@@ -347,6 +350,38 @@ async def get_assignments(
     return editor_payload(kind, saved, catalog)
 
 
+def _every_ontology(
+    data: dict, current: list[str], entries: list[dict], known: set[str]
+) -> set[str]:
+    """Settings › Ontologies' ``every`` (#2016) into ``data["enabled"]``; the refs it
+    makes known. On: ``*`` (every file of the catalog, the ones added later too) for whoever
+    may assign each file (403), beside what it does not cover. Off from every file with
+    nothing taken back: no file of the catalog named, since naming each may not fit the
+    policy (IAM's 32 KB); the workspace enables the ones it uses. What ``*`` does not cover
+    stays either way: a created ontology's IRI (#1718), a ref no file answers to."""
+    every = data.pop("every", False)
+    had_every = EVERY_ONTOLOGY in current
+    files = [entry for entry in entries if not is_created_ontology(entry)]
+    beside = [
+        ref
+        for ref in current
+        if ref != EVERY_ONTOLOGY
+        and not any(ontology_matches_seed(e["path"], e["module"], [ref]) for e in files)
+    ]
+    if every:
+        if not had_every and {entry["id"] for entry in files} - known:
+            raise HTTPException(
+                403,
+                "You may not offer every ontology file to this workspace: "
+                "an administrator of its organization may (nexus:AssignOntology).",
+            )
+        data["enabled"] = [EVERY_ONTOLOGY, *beside]
+        return {EVERY_ONTOLOGY, *beside}
+    if had_every and {entry["id"] for entry in files} <= set(data["enabled"]):
+        data["enabled"] = beside
+    return set(beside)
+
+
 @router.put(
     "/{workspace_id}/resource-access/{kind}",
     dependencies=[guard("UpdateResourceAccess", id="kind")],
@@ -380,19 +415,8 @@ async def save_assignments(
             # The organization's grants are its admins', changed when they share a graph.
             data["organization"] = list(current.data.get("organization") or [])
         known = {item["id"] for item in catalog}
-        if kind == "ontologies" and data.pop("every", False):
-            # Every file, as one ref (#2016): for whoever may assign each one.
-            data["enabled"] = [EVERY_ONTOLOGY]
-            if EVERY_ONTOLOGY not in current.data["enabled"]:
-                if {entry["id"] for entry in entries or []} - known:
-                    raise HTTPException(
-                        403,
-                        "You may not offer every ontology file to this workspace: "
-                        "an administrator of its organization may (nexus:AssignOntology).",
-                    )
-                known.add(EVERY_ONTOLOGY)
-        elif kind == "ontologies":
-            data.pop("every", None)
+        if kind == "ontologies":
+            known |= _every_ontology(data, current.data["enabled"], entries or [], known)
         if kind == "ontologies":
             added = set(data["enabled"]) - set(current.data["enabled"])
         else:
@@ -411,6 +435,11 @@ async def save_assignments(
             raise ValueError("Select resources from the available catalog.")
         if kind == "graphs":
             await _require_graph_rights(user, current.data, data)
+        if kind == "ontologies":
+            # A created ontology by its IRI, as its workspace gave it (#1718), not by the
+            # id the editor lists it under.
+            iris = {e["id"]: e["path"] for e in entries or [] if is_created_ontology(e)}
+            data["enabled"] = [iris.get(ref, ref) for ref in data["enabled"]]
         if offered is not None and kind == "graphs":
             # The workspace's offer: written as the caller, IAM's rules applying.
             saved = await _save_graphs(user, workspace_id, data)
