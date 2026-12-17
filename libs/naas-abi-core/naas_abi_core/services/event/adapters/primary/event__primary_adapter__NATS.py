@@ -63,10 +63,12 @@ from naas_abi_core.services.event.adapters.event_stream_codec import (
 from naas_abi_core.services.event.EventFilter import FilterError
 from naas_abi_core.services.event.EventPort import (
     EventNotFoundError,
+    EventQueryTimeoutError,
     EventTypeSummary,
     IEventAdapter,
     IEventService,
     InvalidEventError,
+    NewEvent,
 )
 from naas_abi_core.services.event.EventService import EventService
 from naas_abi_core.services.iam.guard import authorization_error_code
@@ -195,6 +197,11 @@ class EventPrimaryAdapterNATS(ServiceWithTransfers):
             handler=self._handle_append,
         )
         await service.add_endpoint(
+            name="append_many",
+            subject=f"{SUBJECT_PREFIX}.append_many",
+            handler=self._handle_append_many,
+        )
+        await service.add_endpoint(
             name="query",
             subject=f"{SUBJECT_PREFIX}.query",
             handler=self._handle_query,
@@ -291,6 +298,11 @@ class EventPrimaryAdapterNATS(ServiceWithTransfers):
                 request, response_cls, "INVALID_FILTER", str(exc), retryable=False
             )
             return
+        except EventQueryTimeoutError as exc:
+            await self._respond_error(
+                request, response_cls, "QUERY_TIMEOUT", str(exc), retryable=False
+            )
+            return
         except Exception:  # noqa: BLE001 - a handler must never crash the service
             logger.opt(exception=True).error(
                 f"EventPrimaryAdapterNATS: unexpected error handling {request.subject!r}"
@@ -337,6 +349,32 @@ class EventPrimaryAdapterNATS(ServiceWithTransfers):
         )
         return event_pb2.AppendResponse(event=event_to_pb(stored))
 
+    async def _handle_append_many(self, request: Request) -> None:
+        await self._handle(
+            request,
+            event_pb2.AppendManyRequest,
+            event_pb2.AppendManyResponse,
+            self._call_append_many,
+        )
+
+    def _call_append_many(
+        self, req: event_pb2.AppendManyRequest
+    ) -> event_pb2.AppendManyResponse:
+        stored = self._adapter.append_stored_many(
+            [
+                NewEvent(
+                    event_id=event.event_id,
+                    event_type=event.event_type,
+                    timestamp=event.timestamp,
+                    payload=event.payload,
+                )
+                for event in req.events
+            ]
+        )
+        return event_pb2.AppendManyResponse(
+            events=event_pb2.StoredEvents(events=[event_to_pb(row) for row in stored])
+        )
+
     async def _handle_query(self, request: Request) -> None:
         await self._handle(
             request,
@@ -376,6 +414,8 @@ class EventPrimaryAdapterNATS(ServiceWithTransfers):
             return "INVALID_FILTER", str(exc)
         if isinstance(exc, EventNotFoundError):
             return "EVENT_NOT_FOUND", str(exc)
+        if isinstance(exc, EventQueryTimeoutError):
+            return "QUERY_TIMEOUT", str(exc)
         code = authorization_error_code(exc)
         return (code, str(exc)) if code is not None else None
 

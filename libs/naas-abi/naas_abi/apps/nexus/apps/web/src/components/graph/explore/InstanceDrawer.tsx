@@ -171,7 +171,7 @@ export function InstanceDrawer({
               {detail?.label || compactUri(uri)}
             </div>
             <div className="truncate text-[11px] text-muted-foreground" title={detail?.class_uri || ''}>
-              {detail?.class_label || (detail?.class_uri ? compactUri(detail.class_uri) : 'Individual')}
+              {detail?.class_label || (detail?.class_uri ? compactUri(detail.class_uri) : 'Instance')}
             </div>
             <div className="truncate font-mono text-[10px] text-muted-foreground/70" title={uri}>
               {uri}
@@ -215,7 +215,7 @@ export function InstanceDrawer({
             <Loader2 className="animate-spin" size={14} /> Loading…
           </div>
         ) : notFound || !detail ? (
-          <p className="py-6 text-muted-foreground">No detail found for this individual in the selected graph(s).</p>
+          <p className="py-6 text-muted-foreground">No detail found for this instance in the selected graph(s).</p>
         ) : (
           <>
             <Section title="Properties">
@@ -244,7 +244,7 @@ export function InstanceDrawer({
           className="flex w-full items-center justify-center gap-1.5 rounded border px-2 py-1 text-xs hover:bg-muted"
           data-testid="instance-drawer-open-full"
         >
-          <ExternalLink size={12} /> Open in Individuals view
+          <ExternalLink size={12} /> Open in Instances view
         </button>
       </footer>
     </aside>

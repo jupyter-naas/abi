@@ -243,6 +243,35 @@ async def test_a_feature_given_brings_its_naas_abi_agent_and_takes_it_back(nexus
 
 
 @pytest.mark.asyncio
+async def test_a_cap_keeps_the_workspace_within_its_offer(nexus, acme, service, nexus_db):
+    """Issue #1974: a level capped in "<W> access" is written beside the offer; the
+    offer is still read, so what the workspace shows stays within it, the platform admin's
+    view included, and the cap still denies what is above its level."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.user_features import user_feature_flags
+
+    state = await service.save_levels(
+        "olivia", "alpha", "service", {"service:triple_store": "read"}
+    )
+    assert {row["key"]: row["level"] for row in state["rows"]}["service:triple_store"] == "read"
+    document = _access(nexus, acme).document
+    assert offer_of(document).features == {"chat", "files"}
+
+    CONTAINER_DEFAULTS.session_factory = nexus_db
+    AUTHZ.forget_offers()
+    try:
+        offer = await AUTHZ.offer_of(ALPHA)
+        assert offer is not None and offer.features == {"chat", "files"}
+        flags = await user_feature_flags("root", [("acme", "alpha")], FEATURES)
+        assert {key for key, on in flags["alpha"].items() if on} <= {"chat", "files", "settings"}
+    finally:
+        AUTHZ.forget_offers()
+    with use_call_context(NexusIam.context("bob")):
+        assert not nexus.iam.authorize(
+            "triple_store:Insert", f"{ALPHA}/triple_store:graph/g"
+        ).allowed
+
+
+@pytest.mark.asyncio
 async def test_only_is_refused_per_feature(nexus, acme, service):
     state = await service.save(
         "olivia",
@@ -1000,6 +1029,59 @@ async def test_a_policy_of_another_scope_is_not_edited_here(nexus, acme, service
         )
     with pytest.raises(IAMNotFoundError):
         await service.set_files("olivia", "alpha", {"system_files": "off"}, elsewhere.id)
+
+
+# -- a save answers no state to a caller who may not change the policy (#1342) -----------
+
+
+async def _edited(nexus: NexusIam, acme, target: str) -> object:
+    """The policy a save on ``target`` edits: "Alpha access" or "Acme access"."""
+    record = acme if target == "alpha" else await CONTAINER_DEFAULTS.record_of(target)
+    with as_service_account("api"):
+        return nexus.iam.get_policy(record.access_policy_id)
+
+
+def _names_nothing(refused: pytest.ExceptionInfo, policy) -> None:
+    text = str(refused.value)
+    assert policy.name not in text and policy.id not in text, text
+    assert "access" not in text.lower(), text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["alpha", org_container("acme")])
+async def test_a_save_by_a_caller_who_may_not_change_the_policy_is_refused_first(
+    nexus, acme, service, audit, target
+):
+    """Dave, a member of Alpha (not its admin) and of no organization role, may not change
+    "Alpha access" or "Acme access": a save that changes nothing, or that its rows refuse
+    before IAM is asked, is 403 too, and answers nothing of the policy."""
+    policy = await _edited(nexus, acme, target)
+    for change in (
+        FeatureChange("marketplace", "nobody"),
+        FeatureChange("chat", "only", (nexus.principal("bob"),)),
+        FeatureChange("chat", "nobody"),
+    ):
+        with pytest.raises(PermissionDeniedError) as refused:
+            await service.save("dave", target, [change])
+        _names_nothing(refused, policy)
+    assert (await _edited(nexus, acme, target)).revision == policy.revision
+    assert audit.records == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["alpha", org_container("acme")])
+async def test_an_ontologies_save_by_a_caller_who_may_not_change_the_policy_is_refused_first(
+    nexus, acme, ontologies, audit, target
+):
+    """The same for the ontology files: a file the workspace does not offer, taken back (a
+    no-op), or one of no file of the deployment, is 403 before the catalog is read."""
+    policy = await _edited(nexus, acme, target)
+    for changes in ({"nope": False}, {"nope": True}, {"core:bfo.ttl": False}):
+        with pytest.raises(PermissionDeniedError) as refused:
+            await ontologies.save_ontologies("dave", target, changes)
+        _names_nothing(refused, policy)
+    assert (await _edited(nexus, acme, target)).revision == policy.revision
+    assert audit.records == []
 
 
 # -- access levels: a cap in "<W> access", a grant in another policy ---------------------

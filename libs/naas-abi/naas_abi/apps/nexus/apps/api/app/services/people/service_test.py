@@ -59,6 +59,7 @@ class Store(PeopleStorePort):
         self.uncommitted: dict[str, PlatformUser] = {}
         self.provisioned: set[tuple[str, str]] = set()
         self.profiles: dict[tuple[str, str], dict[str, str]] = {}
+        self.profile_roles: dict[tuple[str, str], str | None] = {}
         self.taken_on_add: str | None = None
         self.log: list[str] = []
 
@@ -99,8 +100,11 @@ class Store(PeopleStorePort):
         self.rows[user_id] = replace(row, status=UserStatus.ACTIVE)
         return True
 
-    async def write_profile(self, organization_id, user_id, profile: Mapping[str, str]):
+    async def write_profile(
+        self, organization_id, user_id, profile: Mapping[str, str], *, role=None
+    ):
         self.profiles[(organization_id, user_id)] = dict(profile)
+        self.profile_roles[(organization_id, user_id)] = role
 
     async def record_provisioned(self, provider, subject, email, *, now):
         self.provisioned.add((provider, subject))
@@ -332,6 +336,8 @@ async def test_a_new_email_is_a_bound_invited_user_in_its_groups_before_any_sign
     assert world.access.levels[user.id] == "member"
     assert world.store.provisioned == {("builtin", "sub-bob")}
     assert world.store.profiles == {("org-1", user.id): {"job_title": "Analyst"}}
+    # Workspace access alone: no organization role on their profile row (#1956).
+    assert world.store.profile_roles == {("org-1", user.id): None}
     assert result.created and result.provisioned and result.sign_in_email_sent
     assert world.mailer.invitations == [
         ("bob@example.com", "builtin", Placement("Acme", None, "Research", "member"), True)
@@ -473,6 +479,38 @@ async def test_an_email_with_an_account_is_linked_never_duplicated(world):
 
 
 @pytest.mark.asyncio
+async def test_a_new_email_without_notify_is_made_and_given_access_with_no_mail(world):
+    result = await _create(world, email="bob@example.com", notify=False)
+
+    user = result.user
+    assert result.created and result.provisioned and not result.sign_in_email_sent
+    assert user.status == UserStatus.INVITED
+    assert world.access.seats[user.id] == {Seat(WS_SCOPE, MEMBERSHIP)}
+    assert world.mailer.invitations == [] and world.mailer.notices == []
+    # Nexus's mails only: the account is still made at the provider (which may mail).
+    assert world.idp.calls
+    # The admin sends the invitation when they choose.
+    assert await world.service.resend(user_id=user.id, by=ADMIN) is True
+    assert [m[0] for m in world.mailer.invitations] == ["bob@example.com"]
+
+
+@pytest.mark.asyncio
+async def test_linking_without_notify_mails_nobody(world):
+    _active(world, "carl")
+    first = await _create(world, email="dan@example.com")
+    world.mailer.invitations.clear()
+
+    linked = await _create(world, email="carl@example.com", notify=False)
+    again = await _create(world, email="dan@example.com", grant=ORG, notify=False)
+
+    assert linked.user.id == "carl" and not linked.sign_in_email_sent
+    assert world.access.seats["carl"] == {Seat(WS_SCOPE, MEMBERSHIP)}
+    assert again.user.id == first.user.id and not again.sign_in_email_sent
+    assert Seat(ORG_SCOPE, MEMBERSHIP) in world.access.seats[first.user.id]
+    assert world.mailer.invitations == [] and world.mailer.notices == []
+
+
+@pytest.mark.asyncio
 async def test_linking_an_invited_person_sends_the_invitation_again(world):
     first = await _create(world)
     world.mailer.invitations.clear()
@@ -551,6 +589,19 @@ async def test_an_org_grant_on_a_link_writes_the_profile(world):
         profile={"job_title": "CFO"},
     )
     assert world.store.profiles == {("org-1", "alice"): {"job_title": "CFO"}}
+    # The organization role the grant gives is on their profile row (#1956).
+    assert world.store.profile_roles == {("org-1", "alice"): "admin"}
+
+
+@pytest.mark.asyncio
+async def test_the_organizations_people_carry_the_level_asked_as_their_role(world):
+    await _create(
+        world,
+        grant=Grant("org-1", level="viewer"),
+        organization_id="org-1",
+        profile={"job_title": "Analyst"},
+    )
+    assert list(world.store.profile_roles.values()) == ["viewer"]
 
 
 @pytest.mark.asyncio

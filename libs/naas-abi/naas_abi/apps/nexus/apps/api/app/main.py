@@ -49,7 +49,7 @@ from naas_abi.apps.nexus.apps.api.app.services.ollama import (
     get_ollama_status,
 )
 from naas_abi.apps.nexus.apps.api.app.services.websocket import init_websocket
-from naas_abi_core.apps.api.abi_api_key_auth import routed_path
+from naas_abi_core.apps.api.app_html_auth import routed_path
 from starlette.middleware.base import BaseHTTPMiddleware
 
 
@@ -794,6 +794,36 @@ async def _offer_moves() -> None:
             logging.getLogger(__name__).exception(f"{move.MIGRATION_NAME} could not run")
 
 
+async def _copy_audit_history() -> None:
+    """What ``audit_logs`` holds, copied once into the event log: the administration
+    changes as their change types (``audit_events_v1``, #1866), then the sign-ins,
+    sign-outs and token revocations (``auth_events_v1``, #1941). Each is written there
+    only now. Retried at the next start when it cannot run (no event log, a failure)."""
+    from naas_abi.apps.nexus.apps.api.app.core.database import async_engine
+    from naas_abi.apps.nexus.apps.api.app.services.oidc import auth_logs_migration
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary import (
+        audit_logs_migration,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
+        engine_events,
+    )
+
+    log = logging.getLogger(__name__)
+    for migration, what in (
+        (audit_logs_migration, "audit"),
+        (auth_logs_migration, "sign-in"),
+    ):
+        try:
+            report = await migration.migrate(lambda: async_engine, engine_events())
+        except Exception:  # noqa: BLE001 - retried at the next start
+            log.exception(
+                f"The {what} history was not copied into the event log: the next start retries"
+            )
+            continue
+        if report is not None:
+            log.info(f"The {what} history copied into the event log: {report.to_json()}")
+
+
 async def _place_workspace_resources() -> None:
     from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
     from naas_abi.apps.nexus.apps.api.app.services.iam import placements
@@ -1015,9 +1045,24 @@ async def _after_boot(app: FastAPI) -> None:
         asyncio.create_task(run_claimed("drives.backfill", BOOT_JOB_SECONDS, _backfill_drives))
         # After seeds and the moves: pending invitations become invited people.
         asyncio.create_task(_migrate_pending_invitations())
+        # The audit_logs history, copied once into the event log (#1866, #1941), by
+        # one of the API processes starting together.
+        asyncio.create_task(
+            run_claimed("audit_history.copy", BOOT_JOB_SECONDS, _copy_audit_history)
+        )
         # The access move's report: who gains and loses what, compared from IAM as
         # it was before the move, while the API serves.
         asyncio.create_task(_complete_access_report())
+
+    # The graph read model (#1737): bound to this loop, reconciled once in the background.
+    try:
+        from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.jobs import (
+            start_graph_read_model,
+        )
+
+        start_graph_read_model()
+    except Exception:
+        logging.getLogger(__name__).exception("Unable to start the graph read model")
 
     try:
         start_chat_ingestion_consumer(app)
@@ -1141,6 +1186,11 @@ async def _shutdown(app: FastAPI) -> None:
         task.cancel()
     _BACKGROUND.clear()
     _stop_coordination()
+
+    from naas_abi.apps.nexus.apps.api.app.services.oidc import sign_in_log
+
+    # The sign-ins and sign-outs still queued go to the event log (#1941).
+    sign_in_log.close(timeout=5.0)
 
 
 @asynccontextmanager
@@ -1364,6 +1414,14 @@ def _configure_middleware(app: FastAPI) -> None:
     app.add_middleware(CORSMiddleware, **cors_kwargs)
     app.add_middleware(SecurityHeadersMiddleware)
 
+    # Each request is the boundary of IAM's action log (#1865): the actions it was
+    # allowed are recorded once it succeeded.
+    from naas_abi.apps.nexus.apps.api.app.services.iam.action_scope import (
+        ActionScopeMiddleware,
+    )
+
+    app.add_middleware(ActionScopeMiddleware)
+
     # Per-actor HTTP activity log. Reads ActivityLogService from
     # app.state.activity_log_service (wired by the engine); if absent,
     # the middleware is a no-op.
@@ -1469,7 +1527,7 @@ def _register_routes(app: FastAPI) -> None:
         get_current_user_required,
         require_superadmin,
     )
-    from naas_abi_core.apps.api.abi_api_key_auth import require_abi_api_token
+    from naas_abi_core.apps.api.app_html_auth import require_app_html_token
 
     # Status reveals the internal Ollama URL and models: signed-in users only.
     # Pulling models and starting the server act on the host: superadmins only.
@@ -1506,20 +1564,21 @@ def _register_routes(app: FastAPI) -> None:
         serve_remote_app_socket,
     )
 
-    # Every method: a user's request is redirected with a 307, which keeps it,
-    # and an ABI_API_KEY caller's is answered directly.
+    # Every method: a user's request is redirected with a 307, which keeps it.
+    # A request with no user is refused: a script presents an ``abi_gk_`` link
+    # from POST /api/apps/access-token.
     app.add_api_route(
         "/app-html/remote/{module_id}/{app}/{path:path}",
         open_remote_app,
         methods=REMOTE_APP_METHODS,
-        dependencies=[Depends(require_abi_api_token)],
+        dependencies=[Depends(require_app_html_token)],
         include_in_schema=False,
     )
     app.add_api_route(
         "/app-html/remote/{module_id}/{app}",
         open_remote_app,
         methods=REMOTE_APP_METHODS,
-        dependencies=[Depends(require_abi_api_token)],
+        dependencies=[Depends(require_app_html_token)],
         include_in_schema=False,
     )
     app.add_api_route(
@@ -1558,7 +1617,7 @@ def _register_routes(app: FastAPI) -> None:
         "/app-html/{path:path}",
         serve_app_html,
         methods=["GET"],
-        dependencies=[Depends(require_abi_api_token)],
+        dependencies=[Depends(require_app_html_token)],
     )
     from naas_abi.apps.nexus.apps.api.app.services.apps.projects.adapters.primary.app_projects__primary_adapter__FastAPI import (
         redirect_app_preview_root,

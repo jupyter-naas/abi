@@ -2636,3 +2636,145 @@ a.profile-view-option {
   justify-content: center;
   text-decoration: none;
 }
+
+/* Curation (#1402, #1403): the LinkedIn name under the label, the edit form
+   and the merge dialog. Shown to curators only, except the name. */
+.intro-profile-name {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.intro-curation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0 10px;
+}
+
+.intro-curation .button,
+.label-edit .button,
+.merge-dialog .button {
+  padding: 5px 12px;
+  font-size: 14px;
+}
+
+.label-edit {
+  display: grid;
+  gap: 8px;
+  max-width: 420px;
+  margin: 0 0 12px;
+}
+
+.label-edit[hidden] {
+  display: none;
+}
+
+.label-edit label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.label-edit input,
+.merge-dialog input[type="search"],
+.merge-dialog input[type="text"] {
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  font: inherit;
+  color: var(--ink);
+  background: var(--panel);
+}
+
+.label-edit .actions,
+.merge-dialog .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.merge-dialog-search {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.merge-dialog-candidates {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.merge-dialog-candidate {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.merge-dialog-candidate:hover,
+.merge-dialog-candidate:focus-visible {
+  background: var(--empty-surface);
+}
+
+.merge-dialog .sparql-modal-panel {
+  overflow: auto;
+}
+
+.merge-dialog-preview {
+  display: grid;
+  gap: 14px;
+  min-height: 0;
+}
+
+.merge-dialog-preview[hidden],
+.merge-dialog-pick[hidden] {
+  display: none;
+}
+
+.merge-dialog-table td {
+  font-family: inherit;
+}
+
+/* The SPARQL results table keeps its header row in view; a row header here
+   must stay in its row. */
+.merge-dialog-table tbody th {
+  position: static;
+  background: none;
+}
+
+.merge-dialog-field {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+}
+
+.merge-dialog-field legend {
+  padding: 0 4px;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.merge-dialog-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.merge-dialog-status:empty {
+  display: none;
+}

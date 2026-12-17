@@ -8,8 +8,8 @@ in IAM for the address the provider verifies.
 from __future__ import annotations
 
 from dataclasses import replace
-from html import escape
 
+from naas_abi.apps.nexus.apps.api.app.services.invites.email_layout import branded_email
 from naas_abi.apps.nexus.apps.api.app.services.invites.port import InvitationMail
 
 ROLE_WORDS = {
@@ -79,9 +79,11 @@ def render_invitation(mail: InvitationMail, *, app_name: str) -> tuple[str, str,
             "you will be asked for a sign-in code the first time."
         )
     text = f"{who} invited you to {app_name} as {where}.\n\n{how}\n\nSign in: {mail.sign_in_url}\n"
-    html = (
-        f"<p>{escape(who)} invited you to <b>{escape(app_name)}</b> as {escape(where)}.</p>"
-        f"<p>{escape(how)}</p>"
-        f'<p><a href="{escape(mail.sign_in_url, quote=True)}">Sign in</a></p>'
+    html = branded_email(
+        heading=subject,
+        paragraphs=[f"{who} invited you to {app_name} as {where}.", how],
+        button_label="Sign in",
+        button_url=mail.sign_in_url,
+        app_name=app_name,
     )
     return subject, text, html

@@ -26,10 +26,11 @@ Ontologies section, each file assigned only by whoever may assign it there
 
 Every write is an ordinary IAM call made as the caller and audited first
 (``iam:UpdatePolicy`` on "<W> access"), so IAM's own rules apply: grant only what
-you hold, within the organization's access (its parent). On top of them a row
-changes only for a caller who holds the feature there. Other policies naming the
-feature are listed with it ("also granted / denied by"): a Deny of theirs still
-wins.
+you hold, within the organization's access (its parent). A save asks IAM first, as the
+caller, whether it may change the policy, and answers nothing of it to one who may not
+(#1342). On top of them a row changes only for a caller who holds the feature there.
+Other policies naming the feature are listed with it ("also granted / denied by"): a
+Deny of theirs still wins.
 """
 
 from __future__ import annotations
@@ -59,6 +60,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam import (
     ontologies_offer,
     platform_offer,
 )
+from naas_abi.apps.nexus.apps.api.app.services.iam import runtime as iam_runtime
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import (
     LABELS,
@@ -70,6 +72,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     PLATFORM,
+    is_workspace_container,
     nexus_resource,
     org_container,
     org_of,
@@ -91,7 +94,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     AdminAuditLog,
 )
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources_service import run_audited
-from naas_abi_core.engine.call_context import current_call_context
+from naas_abi_core.engine.call_context import as_service_account, current_call_context
 from naas_abi_core.services.iam import module_scopes
 from naas_abi_core.services.iam.IAMPorts import (
     GrantableCatalog,
@@ -284,6 +287,9 @@ ONLY_REFUSED = (
     "Only… is not a workspace setting any more: {label} is offered to the whole "
     "workspace or to nobody. A group holding a policy for {label} gives it to some people."
 )
+# What a save tells a caller IAM does not let change the policy it writes: nothing of the
+# policy (#1342).
+CHANGE_REFUSED = "IAM does not let you change this policy."
 
 
 def check_changes(changes: Sequence[FeatureChange], features: Sequence[str]) -> None:
@@ -1140,10 +1146,19 @@ class FeatureAccessService:
     ) -> dict[str, Any]:
         """Apply each change, feature by feature, as the caller, to the policy edited
         (``policy_id``, "<W> access" by default); a refused one is named in ``errors``
-        and the others still apply. Answers the state after."""
+        and the others still apply. Answers the state after. A caller IAM does not let
+        change the policy is refused first (``PermissionDeniedError``, 403), before
+        anything of it is read."""
         container, record = await self._where(workspace_id)
         features = self._feature_keys(container)
         check_changes(changes, features)
+        # Who may not change the policy reads nothing of it here, even by a save that
+        # changes nothing.
+        access_id = getattr(record, "access_policy_id", None)
+        edited = await run_in_threadpool(self._target, container, access_id, policy_id)
+        if edited is None:
+            raise IAMNotFoundError("This workspace has no access policy yet")
+        await self._may_change(user, container, edited)
         before = await self.read(user, workspace_id, policy_id)
         target_id = (before.get("policy") or {}).get("id")
         # The policies above the one written: a feature's agents go in where they allow them.
@@ -1190,6 +1205,16 @@ class FeatureAccessService:
             platform_offer.forget()
         after = await self.read(user, workspace_id, policy_id)
         return {**after, "errors": errors}
+
+    async def _may_change(self, user: Any, container: str, policy: Policy) -> None:
+        """Refuse (``PermissionDeniedError``) a caller IAM does not let change ``policy``
+        (``iam:UpdatePolicy``, asked as the caller), before a save reads anything of it:
+        the refusal names nothing of it. IAM checks the write itself again."""
+        session = self._gateway.bind(user)
+        resource = policy_resource(policy.id, _owner(policy, container))
+        decision = await run_in_threadpool(session.authorize, "iam:UpdatePolicy", resource)
+        if not decision.allowed:
+            raise PermissionDeniedError(message=CHANGE_REFUSED)
 
     def _feature_keys(self, container: str) -> list[str]:
         """The features a page lists: at the platform, every known one but the pinned
@@ -1917,17 +1942,20 @@ class FeatureAccessService:
             raise ValueError("Name an ontology to change")
         if is_org_level(workspace_id):
             return await self._save_org_ontologies(user, workspace_id, changes)
-        _container, record = await self._where(workspace_id)
+        container, record = await self._where(workspace_id)
         access_id = getattr(record, "access_policy_id", None)
+        policy = await run_in_threadpool(self._gateway.policy, access_id) if access_id else None
+        if policy is None:
+            raise IAMNotFoundError("This workspace has no access policy yet")
+        # Who may not change "<W> access" reads nothing of it here (a save that changes
+        # nothing still answers the offer).
+        await self._may_change(user, container, policy)
         listing = (
             await self._ontology_catalog(user, workspace_id) if self._ontology_catalog else None
         )
         if listing is None:
             raise ValueError("This deployment lists no ontology file")
         entries, assignable = listing
-        policy = await run_in_threadpool(self._gateway.policy, access_id) if access_id else None
-        if policy is None:
-            raise IAMNotFoundError("This workspace has no access policy yet")
         refs = set(offer_of(policy.document).ontologies)
         by_id = {entry["id"]: entry for entry in entries}
         wanted = set(refs)
@@ -1967,6 +1995,12 @@ class FeatureAccessService:
         the caller does not hold (403)."""
         container, record = await self._where(workspace_id)
         access_id = getattr(record, "access_policy_id", None)
+        policy = await run_in_threadpool(self._gateway.policy, access_id) if access_id else None
+        if policy is None:
+            raise IAMNotFoundError("This organization has no access policy yet")
+        # Who may not change the policy changes nothing, nor reads it here (a save that
+        # changes nothing still answers the offer), nor learns which files it lists.
+        await self._may_change(user, container, policy)
         listing = await self._ontology_listing(user, workspace_id)
         if listing is None:
             raise ValueError("This deployment lists no ontology file")
@@ -1980,16 +2014,6 @@ class FeatureAccessService:
                 f"{', '.join(unknown)} is not an ontology file of this deployment: "
                 "select one from the catalog."
             )
-        policy = await run_in_threadpool(self._gateway.policy, access_id) if access_id else None
-        if policy is None:
-            raise IAMNotFoundError("This organization has no access policy yet")
-        # Who may not change the policy changes nothing, nor reads it here (a save that
-        # changes nothing still answers the offer).
-        session = self._gateway.bind(user)
-        if not session.authorize(
-            "iam:UpdatePolicy", policy_resource(policy.id, _owner(policy, container))
-        ).allowed:
-            raise PermissionDeniedError(message=f"IAM does not let you change {policy.name}.")
         every = ontologies_offer.has_every_file(policy.document)
         refs = set(offer_of(policy.document).ontologies)
         named = {e["id"] for e in entries if every or _refs_naming(e, e["id"], refs)}
@@ -2068,6 +2092,233 @@ class FeatureAccessService:
         _log.info(f"Graphs of {workspace_id}: {detail}")
         policy = await run_in_threadpool(self._gateway.policy, access_id)
         return offer_of(policy.document)
+
+    async def give_graph(
+        self, user: Any, workspace_id: str, name: str, *, write: bool = False
+    ) -> Offer:
+        """Give one graph (``name``: as IAM placed it, ``given_graphs.name_in``) to the
+        workspace to read, and to write with ``write``, in one write of "<W> access" as
+        the caller (``GivenGraphs``, ``GivenGraphsWrite``). IAM refuses a graph the
+        caller does not hold so (``PermissionDeniedError``, 403) and nothing changes.
+        Answers the offer after."""
+        _container, record = await self._where(workspace_id)
+        access_id = getattr(record, "access_policy_id", None)
+
+        def apply(offer: Offer) -> Offer:
+            return replace(
+                offer,
+                graphs_read=offer.graphs_read | {name},
+                graphs_write=offer.graphs_write | {name} if write else offer.graphs_write,
+            )
+
+        mode = "write" if write else "read"
+        await self._set_offer(
+            user,
+            workspace_id,
+            access_id,
+            "workspace-offer.graphs",
+            workspace_id,
+            apply,
+            access_id=access_id,
+            detail=f"give={name},{mode}",
+        )
+        policy = await run_in_threadpool(self._gateway.policy, access_id)
+        return offer_of(policy.document)
+
+    async def take_graph(self, user: Any, workspace_id: str, name: str) -> None:
+        """Take back what ``give_graph`` gave: taking away needs no hold."""
+        _container, record = await self._where(workspace_id)
+        access_id = getattr(record, "access_policy_id", None)
+
+        def apply(offer: Offer) -> Offer:
+            return replace(
+                offer,
+                graphs_read=offer.graphs_read - {name},
+                graphs_write=offer.graphs_write - {name},
+            )
+
+        await self._set_offer(
+            user,
+            workspace_id,
+            access_id,
+            "workspace-offer.graphs",
+            workspace_id,
+            apply,
+            access_id=access_id,
+            detail=f"take={name}",
+        )
+
+    async def share_graph_with_organization(
+        self, user: Any, org_id: str, name: str, *, shared: bool = True
+    ) -> list[str]:
+        """Share one graph (``name``, as IAM placed it) with every workspace of the
+        organization, to read, or stop sharing it (``shared=False``): ``GivenGraphsOrg``
+        of the access policy of each (the sub-policies of "<O> access" a workspace owns),
+        written as the caller (ADR ``20261202_graph_shared_with_organization``). IAM
+        refuses a graph the caller does not hold (``PermissionDeniedError``): an
+        organization admin holds its workspaces' graphs. A workspace made later starts
+        with it (``container_defaults.organization_graphs``). Answers the containers of
+        the workspaces written."""
+        record = await self._defaults_of(org_container(org_id))
+        parent = getattr(record, "access_policy_id", None)
+        if not parent:
+            raise IAMNotFoundError("This organization has no access policy yet")
+
+        def workspaces() -> list[str]:
+            # Which workspaces the organization has is Nexus's to read ("<O> access" is
+            # the platform's); each write is the caller's.
+            with as_service_account("api"):
+                return [
+                    str(p.id)
+                    for p in iam_runtime.iam().list_sub_policies(parent)
+                    if is_workspace_container(str(getattr(p, "owner_scope", "")))
+                ]
+
+        policy_ids = await run_in_threadpool(workspaces)
+
+        def write(session: IIAMService) -> list[str]:
+            written: list[str] = []
+            for policy_id in policy_ids:
+                policy = session.get_policy(policy_id)
+                owner = str(policy.owner_scope)
+                offer = offer_of(policy.document)
+                names = offer.graphs_org | {name} if shared else offer.graphs_org - {name}
+                if names == offer.graphs_org:
+                    continue
+                session.update_policy(
+                    policy.id,
+                    expected_revision=policy.revision,
+                    document=with_offer(policy.document, replace(offer, graphs_org=names)),
+                )
+                written.append(owner)
+            return written
+
+        verb = "share" if shared else "unshare"
+        written = await self._change(
+            user, "organization-offer.graphs", org_id, write, detail=f"{verb}={name}"
+        )
+        AUTHZ.forget_offers()
+        _log.info(f"Graph {name} {verb}d with organization {org_id}: {written}")
+        return list(written or [])
+
+    # -- a created ontology, given at creation ----------------------------------------
+    #
+    # A created ontology's ref (its IRI) is held by nobody until an offer names it, so
+    # IAM's "grant only what you hold" cannot decide it: an admin of a workspace does not
+    # hold its own ontology files either (``AssignOntology`` is the organization's).
+    # Nexus decides each target first (the create route: ``CreateOntologyEntity`` in the
+    # creating workspace, ``workspaces/access_targets`` for the others), then writes the
+    # offers as ``api``, audited as the caller's (ADR
+    # ``20261202_ontology_created_as_named_graph``).
+
+    async def _change_as_nexus(
+        self,
+        user: Any,
+        operation: str,
+        resource_id: str,
+        call: Callable[[Any], Any],
+        *,
+        detail: str = "",
+    ) -> Any:
+        """An offer change Nexus decided, written as ``api``, audited as the caller's."""
+
+        def run() -> Any:
+            with as_service_account("api"):
+                return call(iam_runtime.iam())
+
+        action = AdminAction(_actor_id(user), AUDIT_SERVICE, operation, resource_id, detail)
+        result = await run_audited(self._audit, action, lambda: run_in_threadpool(run))
+        AUTHZ.forget_offers()
+        return result
+
+    async def _access_policy_id(self, workspace_id: str) -> str:
+        _container, record = await self._where(workspace_id)
+        access_id = getattr(record, "access_policy_id", None)
+        if not access_id:
+            raise IAMNotFoundError("This workspace has no access policy yet")
+        return str(access_id)
+
+    async def give_ontology(self, user: Any, workspace_id: str, ref: str) -> None:
+        """Offer the created ontology ``ref`` in the workspace (``OfferOntologies``), to
+        read within each person's level. Nexus decided it already (see above)."""
+        access_id = await self._access_policy_id(workspace_id)
+
+        def write(iam: Any) -> None:
+            policy = iam.get_policy(access_id)
+            offer = offer_of(policy.document)
+            if ref in offer.ontologies:
+                return
+            iam.update_policy(
+                policy.id,
+                expected_revision=policy.revision,
+                document=with_offer(
+                    policy.document, replace(offer, ontologies=offer.ontologies | {ref})
+                ),
+            )
+
+        await self._change_as_nexus(
+            user, "workspace-offer.ontologies", workspace_id, write, detail=f"give={ref}"
+        )
+
+    async def take_ontology(self, user: Any, workspace_id: str, ref: str) -> None:
+        """Take back what ``give_ontology`` gave."""
+        access_id = await self._access_policy_id(workspace_id)
+
+        def write(iam: Any) -> None:
+            policy = iam.get_policy(access_id)
+            offer = offer_of(policy.document)
+            if ref not in offer.ontologies:
+                return
+            iam.update_policy(
+                policy.id,
+                expected_revision=policy.revision,
+                document=with_offer(
+                    policy.document, replace(offer, ontologies=offer.ontologies - {ref})
+                ),
+            )
+
+        await self._change_as_nexus(
+            user, "workspace-offer.ontologies", workspace_id, write, detail=f"take={ref}"
+        )
+
+    async def share_ontology_with_organization(
+        self, user: Any, org_id: str, ref: str, *, shared: bool = True
+    ) -> list[str]:
+        """Share the created ontology ``ref`` with every workspace of the organization, to
+        read, or stop sharing it (``shared=False``): ``OfferOntologiesOrg`` of each of
+        their access policies. A workspace made later starts with it
+        (``container_defaults.organization_ontologies``). Answers the containers of the
+        workspaces written."""
+        record = await self._defaults_of(org_container(org_id))
+        parent = getattr(record, "access_policy_id", None)
+        if not parent:
+            raise IAMNotFoundError("This organization has no access policy yet")
+
+        def write(iam: Any) -> list[str]:
+            written: list[str] = []
+            for sub in iam.list_sub_policies(parent):
+                owner = str(getattr(sub, "owner_scope", ""))
+                if not is_workspace_container(owner):
+                    continue
+                policy = iam.get_policy(str(sub.id))
+                offer = offer_of(policy.document)
+                refs = offer.ontologies_org | {ref} if shared else offer.ontologies_org - {ref}
+                if refs == offer.ontologies_org:
+                    continue
+                iam.update_policy(
+                    policy.id,
+                    expected_revision=policy.revision,
+                    document=with_offer(policy.document, replace(offer, ontologies_org=refs)),
+                )
+                written.append(owner)
+            return written
+
+        verb = "share" if shared else "unshare"
+        written = await self._change_as_nexus(
+            user, "organization-offer.ontologies", org_id, write, detail=f"{verb}={ref}"
+        )
+        _log.info(f"Ontology {ref} {verb}d with organization {org_id}: {written}")
+        return list(written or [])
 
     async def set_maps(
         self,

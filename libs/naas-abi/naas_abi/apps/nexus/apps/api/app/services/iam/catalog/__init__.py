@@ -91,7 +91,11 @@ SERVICE = "nexus"
 # 26: the platform's colors (``platform_branding``, platform-level: ``UpdatePlatformColors``,
 #     Platform Settings > General), no role's. Version 25 on ``main`` before it met
 #     the work platform's 25 above: 26 holds both.
-VERSION = 26
+# 27: the ABI server routes removed (#1458): ``abi_server`` and ``ListAbiServers``,
+#     ``GetAbiServer``, ``CreateAbiServer``, ``UpdateAbiServer``, ``DeleteAbiServer``
+#     deprecated, authorizing nothing. Version 26 on ``main`` before it met the work
+#     platform's 26 above: 27 holds both.
+VERSION = 27
 
 _MODULES = (
     organizations,

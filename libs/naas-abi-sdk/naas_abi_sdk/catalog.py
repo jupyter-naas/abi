@@ -94,6 +94,7 @@ OPERATIONS = {
     "email": ["send", "list_sent", "get_sent", "delete_sent"],
     "event": [
         "append",
+        "append_many",
         "query",
         "max_seq",
         "get_cursor",
@@ -111,6 +112,7 @@ OPERATIONS = {
         "ensure_user",
         "create_service_account",
         "get_principal",
+        "resolve_user",
         "list_principals",
         "suspend_principal",
         "resume_principal",

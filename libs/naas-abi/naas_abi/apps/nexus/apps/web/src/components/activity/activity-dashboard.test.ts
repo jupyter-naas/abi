@@ -151,6 +151,12 @@ async function open(api: ActivityApi) {
   return mounted;
 }
 
+/** The page opens Paused: Live, in its header, starts the stream. */
+async function goLive() {
+  await mounted!.click(document.querySelector('[data-page-actions] [data-live]'));
+  await mounted!.flush();
+}
+
 const tabs = (label: string) => [...document.querySelectorAll(`[role="tablist"][aria-label="${label}"] [role="tab"]`)];
 const tab = (list: string, name: string) =>
   tabs(list).find((t) => t.textContent?.trim() === name) as HTMLButtonElement;
@@ -337,6 +343,42 @@ describe('Activity page', () => {
     expect(tracesApi.trace).toHaveBeenCalledWith('abc');
   });
 
+  it("opens an event's Fields on what authorized it, read from its trace (#1869)", async () => {
+    search = `view=events&event=${encodeURIComponent(event(1)._uri)}`;
+    const authorization = vi.fn(() =>
+      ok({
+        trace_id: 'abc',
+        realizes: [],
+        available: true,
+        records: [
+          {
+            uri: 'http://ontology.naas.ai/abi/event/77',
+            type: 'http://ontology.naas.ai/abi/ActionPerformed',
+            decision: 'allowed' as const,
+            action: 'nexus:PutFile',
+            resource: 'abi:nexus:workspace/w1/nexus:file/a',
+            outcome: 'performed',
+            reason: 'allow',
+            policy_id: 'pol_1',
+            statement_index: 0,
+            statement_sid: null,
+            principal_id: 'usr_a',
+            match: 'trace' as const,
+          },
+        ],
+      }),
+    );
+    await open(fakeApi({ authorization }));
+
+    expect(authorization).toHaveBeenCalledWith(expect.objectContaining({ trace_id: 'abc', event_type: BUS_ERROR }));
+    const block = document.querySelector('[aria-label="Selected event"] [data-authorized-by]');
+    expect(block?.textContent).toContain('nexus:PutFile');
+    expect(block?.querySelector('a[data-link="policy"]')?.getAttribute('href')).toBe('/settings/access/policies/pol_1');
+    // Opening IAM's record opens it in the inspector, by its IRI.
+    await mounted!.click(block!.querySelector('[data-link="record"]'));
+    expect(lastUrl()).toBe(`/settings/activity?view=events&event=${encodeURIComponent('http://ontology.naas.ai/abi/event/77')}`);
+  });
+
   it('lists the types as a database, and a type opens its events', async () => {
     search = 'view=types';
     await open(fakeApi());
@@ -354,6 +396,7 @@ describe('Activity page', () => {
     search = `view=events&actor=usr_a`;
     const live = liveStream();
     await open(fakeApi({ live: live.stream }));
+    await goLive();
 
     expect(live.queries[0]).toMatchObject({ facets: withFacet(noFacets(), 'actor', ['usr_a']), q: '', afterSeq: 2 });
     expect(document.querySelector('[data-live]')?.getAttribute('data-live')).toBe('live');
@@ -362,10 +405,26 @@ describe('Activity page', () => {
     expect(rows).toEqual([event(3)._uri, event(2)._uri, event(1)._uri]);
   });
 
+  it('opens Paused: no stream until Live is clicked', async () => {
+    search = 'view=events';
+    const live = liveStream();
+    await open(fakeApi({ live: live.stream }));
+
+    const toggle = document.querySelector('[data-page-actions] [data-live]') as HTMLButtonElement;
+    expect(toggle.getAttribute('data-live')).toBe('paused');
+    expect(toggle.textContent).toContain('Paused');
+    expect(live.stream).not.toHaveBeenCalled();
+
+    await goLive();
+    expect(live.stream).toHaveBeenCalledTimes(1);
+    expect(toggle.getAttribute('data-live')).toBe('live');
+  });
+
   it('pauses: the stream closes, and Live opens one from the newest event held', async () => {
     search = 'view=events';
     const live = liveStream();
     await open(fakeApi({ live: live.stream }));
+    await goLive();
     await live.send({ type: 'events', events: [event(5)], dropped: 0 });
 
     const toggle = document.querySelector('[data-live]') as HTMLButtonElement;
@@ -383,6 +442,7 @@ describe('Activity page', () => {
     const live = liveStream();
     const api = fakeApi({ live: live.stream });
     await open(api);
+    await goLive();
     const kpis = () => document.querySelector('[aria-label="Figures"]')?.textContent ?? '';
     expect(kpis()).toContain('Events4');
 
@@ -402,6 +462,7 @@ describe('Activity page', () => {
     search = 'view=events';
     const api = fakeApi({ live: vi.fn(() => Promise.reject(new Error('HTTP 502'))) });
     await open(api);
+    await goLive();
 
     const toggle = document.querySelector('[data-live]') as HTMLButtonElement;
     expect(toggle.getAttribute('data-live')).toBe('unavailable');
@@ -417,7 +478,7 @@ describe('Activity page', () => {
     await open(fakeApi());
 
     const actions = [...document.querySelectorAll('[data-page-actions] > *')];
-    expect(actions.at(-1)?.getAttribute('data-live')).toBe('live');
+    expect(actions.at(-1)?.getAttribute('data-live')).toBe('paused');
     expect(actions.at(-2)?.getAttribute('aria-label')).toBe('Refresh');
     // One Live for the page: the tabs carry none of their own.
     expect(document.querySelectorAll('[data-live]')).toHaveLength(1);
@@ -428,6 +489,7 @@ describe('Activity page', () => {
     search = 'view=events';
     const live = liveStream();
     await open(fakeApi({ live: live.stream }));
+    await goLive();
 
     await mounted!.click(document.querySelector('[data-page-actions] [data-live]'));
     expect(live.signals[0].aborted).toBe(true);
@@ -436,6 +498,7 @@ describe('Activity page', () => {
     search = 'view=graph';
     const graphLive = liveStream();
     await open(fakeApi({ live: graphLive.stream }));
+    await goLive();
     await mounted!.click(document.querySelector('[data-page-actions] [data-live]'));
     expect(graphLive.signals[0].aborted).toBe(true);
     expect(document.querySelector('[data-page-actions] [data-live]')?.getAttribute('data-live')).toBe('paused');
@@ -567,6 +630,7 @@ describe('Activity › Events › Graph', () => {
     search = 'view=graph';
     const live = liveStream();
     await open(fakeApi({ live: live.stream }));
+    await goLive();
     expect(nodes()).toHaveLength(2);
 
     await live.send({ type: 'events', events: [event(3)], dropped: 0 });
@@ -609,5 +673,90 @@ describe('Activity › Events › Graph', () => {
       ['Mine', 'table'],
       ['Graph', 'graph'],
     ]);
+  });
+});
+
+describe('its Administration filter (#1862, Access › Audit before)', () => {
+  const ABI = 'http://ontology.naas.ai/abi/';
+  const POLICY = `${ABI}iam/PolicyAttachmentChange`;
+  const REVEAL = `${ABI}sysadmin/ResourceReveal`;
+  const OTHER = `${ABI}AdminChange`;
+  const ADMIN_TYPES: EventTypeRow[] = [
+    { uri: OTHER, label: 'Other change', service: 'platform', count: 1, last_at: null, registered: true },
+    { uri: POLICY, label: 'PolicyAttachmentChange', service: 'iam', count: 1, last_at: null, registered: true },
+    { uri: REVEAL, label: 'ResourceReveal', service: 'sysadmin', count: 1, last_at: null, registered: true },
+  ];
+  const change = (seq: number, type: string, fields: Partial<PlatformEvent> = {}): PlatformEvent => ({
+    _uri: `${ABI}event/${seq}`,
+    _class_uri: type,
+    _seq: seq,
+    created_at: `2026-12-09T10:0${seq}:00+00:00`,
+    actor_id: 'usr_1',
+    operation: 'attach_policy',
+    target_service: 'iam',
+    resource_id: 'builtin.admin/usr_2',
+    phase: 'succeeded',
+    ...fields,
+  });
+  const adminApi = (overrides: Partial<ActivityApi> = {}) =>
+    fakeApi({
+      events: vi.fn(() =>
+        ok([
+          change(3, OTHER, { operation: 'put_set', target_service: 'keyvalue', resource_id: 'set-1' }),
+          change(2, REVEAL, { operation: 'reveal', target_service: 'secret', resource_id: 'API_TOKEN' }),
+          change(1, POLICY, { phase: 'failed', error_type: 'PermissionDeniedError' }),
+        ]),
+      ),
+      types: vi.fn(() => ok(ADMIN_TYPES)),
+      ...overrides,
+    });
+  const filter = () => document.querySelector('[data-page-actions] [data-admin-filter]') as HTMLButtonElement;
+  const headers = () => [...document.querySelectorAll('[data-events] table thead th')].map((th) => th.textContent?.trim() ?? '');
+  const rows = () => [...document.querySelectorAll('[data-events] table tbody tr')].map((tr) => tr.textContent ?? '');
+
+  it('is off on the whole log, in the header beside Refresh and Live', async () => {
+    search = 'view=events';
+    await open(fakeApi());
+    expect(filter().getAttribute('aria-pressed')).toBe('false');
+    expect(filter().textContent).toContain('Administration');
+    expect(document.querySelector('[data-scope]')?.getAttribute('data-scope')).toBe('platform');
+  });
+
+  it('turns on from the header: scope=admin in the URL, the types picked and the event open dropped', async () => {
+    search = `view=events&type=${encodeURIComponent(KV)}&actor=usr_a&event=e1`;
+    await open(fakeApi());
+    await mounted!.click(filter());
+    expect(lastUrl()).toBe('/settings/activity?view=events&scope=admin&actor=usr_a');
+  });
+
+  it("reads the changes in their own table, newest first: changed service, operation, resource, outcome", async () => {
+    search = 'view=events&scope=admin';
+    await open(adminApi());
+
+    expect(filter().getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelector('[data-scope]')?.getAttribute('data-scope')).toBe('admin');
+    expect(headers().filter(Boolean)).toEqual(['Type', 'Time', 'Actor', 'Service', 'Changed service', 'Operation', 'Resource', 'Outcome']);
+    const shown = rows();
+    expect(shown[0]).toContain('Other change');
+    expect(shown[0]).toContain('put_set');
+    expect(shown[1]).toContain('API_TOKEN');
+    expect(shown[2]).toContain('failed (PermissionDeniedError)');
+    expect(document.querySelector('[data-events]')?.textContent).toContain('3 changes');
+    // Its views are saved apart from the whole log's.
+    expect(localStorage.getItem('nexus.activity.events.views.v1.admin')).not.toBeNull();
+    expect(localStorage.getItem('nexus.activity.events.views.v1.platform')).toBeNull();
+  });
+
+  it('turns off back to the whole log, its other filters kept', async () => {
+    search = 'view=events&scope=admin&actor=usr_a';
+    await open(adminApi());
+    await mounted!.click(filter());
+    expect(lastUrl()).toBe('/settings/activity?view=events&actor=usr_a');
+  });
+
+  it('says so, with the kit, when the administration changes are not theirs to read', async () => {
+    search = 'view=events&scope=admin';
+    await open(adminApi({ types: vi.fn(() => Promise.resolve({ ok: false as const, status: 403, reason: 'Forbidden' })) }));
+    expect(text()).toContain('The administration changes are not yours to read');
   });
 });

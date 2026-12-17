@@ -12,7 +12,7 @@ kv:KeyValueEventOntology a owl:Ontology ;
   dc:title "Key-Value Event Ontology"@en ;
   dc:description "Events emitted by the KeyValueService when entries are written, removed, or fail to mutate."@en ;
   dc:license <https://creativecommons.org/licenses/by/4.0/> ;
-  owl:imports <http://ontology.naas.ai/abi/EventService> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
   abi:pythonPackage    "naas_abi_core.services.keyvalue" ;
   abi:ontologyResource "ontologies/modules/KeyValueEventOntology.ttl" ;
   abi:pythonResource   "ontologies/modules/KeyValueEventOntology.py" ;
@@ -23,6 +23,9 @@ kv:KeyValueEventOntology a owl:Ontology ;
 kv:KeyValueSet a owl:Class ;
     rdfs:label "KeyValueSet"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/keyvalue/Set>,
+        <http://ontology.naas.ai/abi/action/keyvalue/SetIfNotExists> ;
     skos:definition "An event recorded when a key-value entry is successfully written."@en .
 
 # KeyValueDeleted: published after a successful delete (including
@@ -30,12 +33,20 @@ kv:KeyValueSet a owl:Class ;
 kv:KeyValueDeleted a owl:Class ;
     rdfs:label "KeyValueDeleted"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/keyvalue/Delete>,
+        <http://ontology.naas.ai/abi/action/keyvalue/DeleteIfValueMatches> ;
     skos:definition "An event recorded when a key-value entry is successfully removed."@en .
 
 # KeyValueError: published when a mutation operation against the adapter raises.
 kv:KeyValueError a owl:Class ;
     rdfs:label "KeyValueError"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/keyvalue/Delete>,
+        <http://ontology.naas.ai/abi/action/keyvalue/DeleteIfValueMatches>,
+        <http://ontology.naas.ai/abi/action/keyvalue/Set>,
+        <http://ontology.naas.ai/abi/action/keyvalue/SetIfNotExists> ;
     skos:definition "An event recorded when a key-value mutation raises an exception."@en .
 
 kv:key a owl:DatatypeProperty ;

@@ -14,8 +14,6 @@
   - Fields: `id`, `conversation_id`, `role`, `content`, `agent: str|None`, `metadata_: str|None`, `created_at`
 - `ChatAgentRecord`
   - Fields: `id`, `workspace_id`, `name`, `class_name: str|None`, `model_id: str|None`, `provider: str|None`
-- `ChatInferenceServerRecord`
-  - Fields: `id`, `workspace_id`, `name`, `type`, `endpoint`, `api_key: str|None`
 - `ChatSecretRecord`
   - Fields: `encrypted_value`
 
@@ -50,13 +48,11 @@
 - `update_message_content(message_id, content) -> bool`
   - Update message content; returns success flag.
 
-#### Agent / server / secret operations
+#### Agent / secret operations
 - `get_agent_by_id(agent_id) -> ChatAgentRecord | None`
   - Fetch agent by id.
 - `list_agent_names_by_ids(agent_ids: set[str]) -> dict[str, str]`
   - Resolve agent id → agent name.
-- `get_enabled_workspace_abi_server(workspace_id) -> ChatInferenceServerRecord | None`
-  - Fetch the enabled inference server for a workspace.
 - `get_workspace_secret(workspace_id, key) -> ChatSecretRecord | None`
   - Fetch a workspace secret by key.
 
@@ -118,7 +114,6 @@ class InMemoryChatPersistence(ChatPersistencePort):
     async def update_message_content(self, message_id, content): ...
     async def get_agent_by_id(self, agent_id): ...
     async def list_agent_names_by_ids(self, agent_ids): ...
-    async def get_enabled_workspace_abi_server(self, workspace_id): ...
     async def get_workspace_secret(self, workspace_id, key): ...
 
 async def main():

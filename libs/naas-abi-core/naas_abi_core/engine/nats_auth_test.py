@@ -324,6 +324,85 @@ def test_renewing_source_keeps_a_valid_token_when_renewal_fails():
         source.token()
 
 
+def test_renewing_source_fetches_again_when_its_held_token_is_revoked():
+    """The hook asks IAM about the held token: a revoked one is fetched again
+    before its renewal time, and the new one is held as usual."""
+    now = [0.0]
+    issued: list[str] = []
+    revoked: set[str] = set()
+    asked: list[str] = []
+
+    def fetch():
+        issued.append(f"t{len(issued) + 1}")
+        return IssuedToken(issued[-1], now[0] + 600)
+
+    def is_revoked(token: IssuedToken) -> bool:
+        asked.append(token.token)
+        return token.token in revoked
+
+    source = RenewingTokenSource(
+        "engine", fetch, revoked=is_revoked, clock=lambda: now[0]
+    )
+    assert source.token() == "t1"
+    now[0] = 100
+    assert source.token() == "t1"
+    assert asked == ["t1"]  # a token just fetched is not asked about
+    revoked.add("t1")
+    assert source.token() == "t2"
+    assert source.token() == "t2"
+    assert issued == ["t1", "t2"]
+
+
+def test_a_revoked_token_is_never_handed_out_when_the_fetch_fails():
+    """A failed renewal keeps a held token that has not expired, but not one
+    IAM refuses: the call fails instead."""
+    now = [0.0]
+    calls = [0]
+    revoked: set[str] = set()
+
+    def fetch():
+        calls[0] += 1
+        if calls[0] > 1:
+            raise ConnectionError("engine away")
+        return IssuedToken("t1", 600)
+
+    source = RenewingTokenSource(
+        "engine",
+        fetch,
+        revoked=lambda token: token.token in revoked,
+        clock=lambda: now[0],
+    )
+    assert source.token() == "t1"
+    now[0] = 100
+    revoked.add("t1")
+    with pytest.raises(ConnectionError):
+        source.token()
+    now[0] = 400  # past the renewal time, and the fetch fails again
+    with pytest.raises(ConnectionError):
+        source.token()
+
+
+def test_a_delegation_the_hook_says_is_revoked_is_made_again():
+    issued: list[str] = []
+    revoked: set[str] = set()
+
+    def delegate(user, recipient, scope=None):
+        issued.append(f"d{len(issued) + 1}")
+        return IssuedToken(issued[-1], time.time() + 600)
+
+    source = RenewingTokenSource(
+        "api",
+        lambda: IssuedToken("own", time.time() + 600),
+        delegate=delegate,
+        revoked=lambda token: token.token in revoked,
+    )
+    assert source.token_for(_user()) == "d1"
+    assert source.token_for(_user()) == "d1"
+    revoked.add("d1")
+    assert source.token_for(_user()) == "d2"
+    assert source.token_for(_user()) == "d2"
+
+
 def test_parse_key():
     assert parse_key("abi_sk_abcdefghijklmnop_c2VjcmV0_-x") == (
         "abi_sk_",

@@ -2,8 +2,8 @@
 
 Graph rights are IAM's (``graph_placements``, and the Graphs part of the workspace's
 offer, ``iam/given_graphs``). This module resolves which graphs a workspace offers its
-members: its own (IAM placed them in it), the ones its offer gives it, and, when it reads
-the whole catalog, every graph of the catalog; each narrowed to what the kernel lets the
+members: its own (IAM placed them in it), the ones its offer gives it (its organization's
+shared ones included), and, when it reads the whole catalog, every graph of the catalog; each narrowed to what the kernel lets the
 signed-in user read and write.
 """
 
@@ -67,6 +67,17 @@ def catalog_graphs(store: Any) -> set[str]:
     return without_system_graphs(graphs)
 
 
+# The scope Platform Settings reads the graphs in: no workspace's, the whole catalog's.
+PLATFORM_SCOPE = "platform"
+
+
+def platform_scope(store: Any) -> GraphAccessScope:
+    """Every graph of the catalog, read only. For platform administrators alone: the
+    caller authorizes them first (``require_superadmin``); the kernel still decides
+    every call as them."""
+    return GraphAccessScope(PLATFORM_SCOPE, frozenset(catalog_graphs(store)), frozenset())
+
+
 def build_scope(
     workspace_id: str,
     config: WorkspaceGraphPolicyConfig,
@@ -80,10 +91,13 @@ def build_scope(
     lets the user read, and to write."""
     owned = owned if config.include_owned else set()
     offered = (catalog if config.read_all else set()) | set(config.read) | set(config.write) | owned
+    # What its organization shares with all its workspaces: read, never written here.
+    offered |= set(config.organization)
     offered = without_system_graphs(offered)
     readable = graph_iam.allowed("Query", offered, user=user)
     # The schema graph is read-only whatever IAM would say; sharing never writes it.
-    writing = without_system_graphs((set(config.write) | owned) - {SCHEMA_GRAPH}) & readable
+    every = catalog if config.read_all and config.write_all else set()
+    writing = without_system_graphs((every | set(config.write) | owned) - {SCHEMA_GRAPH}) & readable
     writable = graph_iam.allowed("Insert", writing, user=user)
     can_create = container is not None and graph_iam.may_create(container, user=user)
     return GraphAccessScope(workspace_id, frozenset(readable), frozenset(writable), can_create)
@@ -148,7 +162,9 @@ def catalog_inventory(
             grants.setdefault(uri, []).append(
                 {
                     "workspace": workspace,
-                    "access": "write" if uri in policy.write else "read",
+                    "access": "write"
+                    if uri in policy.write or (policy.write_all and uri != SCHEMA_GRAPH)
+                    else "read",
                 }
             )
     return [

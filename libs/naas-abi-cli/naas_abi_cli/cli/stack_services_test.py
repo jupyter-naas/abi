@@ -83,3 +83,25 @@ def test_readiness_for_abi_is_true_when_port_9879_is_alive(monkeypatch) -> None:
     readiness = evaluate_service_readiness("abi", state)
     assert readiness.ready is True
     assert readiness.source == "http"
+
+
+def test_the_catalog_lists_jaeger_and_its_volume_init() -> None:
+    jaeger = stack_services.SERVICE_CATALOG["jaeger"]
+    init = stack_services.SERVICE_CATALOG["jaeger-init"]
+
+    assert jaeger.urls == ("http://127.0.0.1:16686",)
+    assert not jaeger.is_one_shot
+    assert init.is_one_shot
+
+
+def test_jaeger_init_is_ready_once_it_gave_the_volume_to_jaeger() -> None:
+    state = ComposeServiceState(
+        service="jaeger-init",
+        container_name="project-jaeger-init-1",
+        state="exited",
+        health=None,
+        exit_code=0,
+        status="Exited (0)",
+    )
+
+    assert evaluate_service_readiness("jaeger-init", state).ready is True

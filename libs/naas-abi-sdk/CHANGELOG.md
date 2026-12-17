@@ -33,6 +33,33 @@
 
 <!-- version list -->
 
+## v0.15.1 (2026-12-15)
+
+### Bug Fixes
+
+- **iam**: Resolve_user over NATS, so the importers run beside a serving engine
+  ([#2011](https://github.com/jupyter-naas/abi/pull/2011),
+  [`5988a5d`](https://github.com/jupyter-naas/abi/commit/5988a5de91a6a3563652eb9990fb5704c59c2afb))
+
+
+## v0.15.0 (2026-12-15)
+
+### Features
+
+- **core**: Event log append_many, and IAM's action event types
+  ([#1865](https://github.com/jupyter-naas/abi/pull/1865),
+  [`133d097`](https://github.com/jupyter-naas/abi/commit/133d0971abb8190ae193ec14cc0a11470d563dfb))
+
+
+## v0.14.1 (2026-12-14)
+
+### Bug Fixes
+
+- **sdk**: The app host keeps Nexus's drive decision from its delegation for the user
+  ([#2000](https://github.com/jupyter-naas/abi/pull/2000),
+  [`65248fb`](https://github.com/jupyter-naas/abi/commit/65248fb4940a3c0eb90761bad63b86a9485e2f51))
+
+
 ## v0.14.0 (2026-12-14)
 
 ### Features

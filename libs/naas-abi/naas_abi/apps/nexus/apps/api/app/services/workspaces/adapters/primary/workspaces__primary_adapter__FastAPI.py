@@ -21,6 +21,10 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     get_current_user_required,
 )
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.secrets import deprecated_encrypt
+from naas_abi.apps.nexus.apps.api.app.core.accent_contrast import (
+    AccentTooLightError,
+    check_new_accent,
+)
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
@@ -34,6 +38,7 @@ from naas_abi.apps.nexus.apps.api.app.core.workspace_seed_catalog import catalog
 from naas_abi.apps.nexus.apps.api.app.services.agents.adapters.primary.agents__primary_adapter__FastAPI import (
     seed_workspace_agents,
 )
+from naas_abi.apps.nexus.apps.api.app.services.audit import audited_change
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__FastAPI import (
     _get_object_storage,
 )
@@ -139,6 +144,9 @@ router.include_router(resource_access_router)
 
 # The workspace invite routes' counters (per inviting user, per address).
 _INVITE_LIMIT = "/api/workspaces/members/invite"
+# A server added, changed or removed is a configuration change of the workspace's
+# settings, recorded first (``audited_change``, #1868).
+SETTINGS_AUDIT = "settings."
 
 
 def _member_denied(role: str) -> HTTPException:
@@ -302,6 +310,9 @@ class WorkspaceMemberInvite(WorkspaceAccessInput):
     # domain routes to, else the default provider.
     provider: str | None = Field(default=None, min_length=1, max_length=32)
     profile: MemberProfileInput | None = None
+    # False: made (or linked) and given access with no mail at all; Resend sends the
+    # invitation later. No mail, so neither the address's limit nor the mail quota.
+    notify: bool = True
 
 
 class WorkspaceMemberAdd(WorkspaceAccessInput):
@@ -351,7 +362,8 @@ class InferenceServer(BaseModel):
 
 class InferenceServerCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
-    type: str = Field(..., pattern=r"^(ollama|abi|vllm|llamacpp|custom)$")
+    # No ``abi``: the ABI server path is removed (#1458). A row saved before still lists.
+    type: str = Field(..., pattern=r"^(ollama|vllm|llamacpp|custom)$")
     endpoint: str = Field(..., min_length=1)
     description: str | None = None
     enabled: bool = True
@@ -527,6 +539,10 @@ async def create_workspace(
                 status_code=400,
                 detail="The workspace admin must be a person of the organization",
             )
+    try:
+        check_new_accent(workspace.accent_color)
+    except AccentTooLightError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     catalog_seed = (
         workspace.catalog_seed.model_dump(exclude_none=True)
         if workspace.catalog_seed is not None
@@ -643,6 +659,14 @@ async def update_workspace(
             f"POST /api/workspaces/{workspace_id}/move",
         )
     role = await service.get_workspace_role(current_user.id, workspace_id)
+
+    if "accent_color" in changes:
+        # A new accent must read on white; the stored one passes unchanged.
+        stored = await service.get_workspace(workspace_id=workspace_id)
+        try:
+            check_new_accent(changes["accent_color"], stored.accent_color if stored else None)
+        except AccentTooLightError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     if "owner_id" in changes:
         existing = await service.get_workspace(workspace_id=workspace_id)
@@ -1175,15 +1199,18 @@ async def invite_workspace_member(
 ) -> dict[str, object]:
     """Create the person's platform account, or link the one their email has, and
     put them in this workspace only (level, admin, capability groups): no org role.
-    The answer is the same either way."""
+    The answer is the same either way. With ``notify`` False nobody is mailed (the
+    inviting user's limit still counts: an account is made)."""
     email = invite.email.lower().strip()
     await check_rate_limit(get_rate_limit_identifier(request, current_user.id), _INVITE_LIMIT)
-    await check_rate_limit(f"email:{email}", _INVITE_LIMIT)
+    if invite.notify:
+        await check_rate_limit(f"email:{email}", _INVITE_LIMIT)
     workspace = await service.get_workspace(workspace_id)
     if workspace is None:
         raise HTTPException(status_code=404, detail="Workspace not found")
     grant = _grant_of(workspace.organization_id, workspace_id, invite)
-    await check_invitation_mail_quota(workspace.organization_id, workspace_id)
+    if invite.notify:
+        await check_invitation_mail_quota(workspace.organization_id, workspace_id)
     with people_errors(_member_denied):
         result = await people.create_or_link(
             email=email,
@@ -1193,6 +1220,7 @@ async def invite_workspace_member(
             by=current_user,
             profile=_profile_of(invite.profile),
             organization_id=workspace.organization_id,
+            notify=invite.notify,
         )
     member = await _added_member(
         service, workspace_id=workspace_id, user=result.user, role=_role_shown(grant)
@@ -1357,16 +1385,24 @@ async def create_inference_server(
     current_user: User = Depends(get_current_user_required),
     service: WorkspaceService = Depends(get_workspace_service),
 ) -> InferenceServer:
-    server = await service.create_inference_server(
-        workspace_id=workspace_id,
-        name=server_data.name,
-        server_type=server_data.type,
-        endpoint=server_data.endpoint,
-        description=server_data.description,
-        enabled=server_data.enabled,
-        api_key=deprecated_encrypt(server_data.api_key) if server_data.api_key else None,
-        health_path=server_data.health_path,
-        models_path=server_data.models_path,
+    server = await audited_change(
+        SETTINGS_AUDIT,
+        "servers",
+        "create_server",
+        server_data.name,
+        lambda: service.create_inference_server(
+            workspace_id=workspace_id,
+            name=server_data.name,
+            server_type=server_data.type,
+            endpoint=server_data.endpoint,
+            description=server_data.description,
+            enabled=server_data.enabled,
+            api_key=deprecated_encrypt(server_data.api_key) if server_data.api_key else None,
+            health_path=server_data.health_path,
+            models_path=server_data.models_path,
+        ),
+        user=current_user,
+        detail=f"in {workspace_id}",
     )
     return InferenceServer(**server.__dict__)
 
@@ -1386,16 +1422,25 @@ async def update_inference_server(
     if updates.api_key is not None:
         api_key = deprecated_encrypt(updates.api_key) if updates.api_key else None
 
-    server = await service.update_inference_server(
-        workspace_id=workspace_id,
-        server_id=server_id,
-        name=updates.name,
-        endpoint=updates.endpoint,
-        description=updates.description,
-        enabled=updates.enabled,
-        api_key=api_key,
-        health_path=updates.health_path,
-        models_path=updates.models_path,
+    server = await audited_change(
+        SETTINGS_AUDIT,
+        "servers",
+        "update_server",
+        server_id,
+        lambda: service.update_inference_server(
+            workspace_id=workspace_id,
+            server_id=server_id,
+            name=updates.name,
+            endpoint=updates.endpoint,
+            description=updates.description,
+            enabled=updates.enabled,
+            api_key=api_key,
+            health_path=updates.health_path,
+            models_path=updates.models_path,
+        ),
+        user=current_user,
+        detail=f"in {workspace_id}: "
+        + (", ".join(sorted(updates.model_dump(exclude_unset=True))) or "nothing"),
     )
     if server is None:
         raise HTTPException(status_code=404, detail="Server not found")
@@ -1412,7 +1457,15 @@ async def delete_inference_server(
     current_user: User = Depends(get_current_user_required),
     service: WorkspaceService = Depends(get_workspace_service),
 ) -> dict:
-    deleted = await service.delete_inference_server(workspace_id=workspace_id, server_id=server_id)
+    deleted = await audited_change(
+        SETTINGS_AUDIT,
+        "servers",
+        "delete_server",
+        server_id,
+        lambda: service.delete_inference_server(workspace_id=workspace_id, server_id=server_id),
+        user=current_user,
+        detail=f"in {workspace_id}",
+    )
     if not deleted:
         raise HTTPException(status_code=404, detail="Server not found")
     return {"status": "deleted"}
@@ -1706,8 +1759,9 @@ async def get_current_background_image(
 
     The URL on the workspace row is the pointer. When that pointer is empty
     but a file is still committed under ``.home/background-img`` (a restart
-    used to clear the column), point the workspace at the file again. No
-    wallpaper at all is ``background_image_url: null``, not a 404.
+    used to clear the column), its URL is answered from the file. A read writes
+    nothing (#1956): the row keeps its pointer until an admin commits or removes
+    a wallpaper. No wallpaper at all is ``background_image_url: null``, not a 404.
     """
     record = await service.get_workspace(workspace_id=workspace_id)
     if record is None:
@@ -1717,12 +1771,7 @@ async def get_current_background_image(
     name = WorkspaceBackgroundImage(files_service, workspace_id).current_name()
     if not name:
         return BackgroundImageCurrent(background_image_url=None)
-    url = background_image_url(workspace_id, name)
-    await service.update_workspace(
-        workspace_id=workspace_id,
-        updates=WorkspaceUpdateInput(background_image_url=url),
-    )
-    return BackgroundImageCurrent(background_image_url=url)
+    return BackgroundImageCurrent(background_image_url=background_image_url(workspace_id, name))
 
 
 @router.get("/{workspace_id}/background-image", dependencies=[guard("GetWorkspace")])

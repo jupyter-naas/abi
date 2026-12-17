@@ -1,0 +1,116 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+
+# What IAM enforcement records: the actions it let run, and the ones it refused.
+# Decision: docs/adr/20261209_activity_permissions_bridge.md, points 6 and 7
+# (#1865). Recorded by naas_abi_core.services.iam.action_log, in batches.
+
+abi:ActionEventOntology a owl:Ontology ;
+  dc:title "Action Event Ontology"@en ;
+  dc:description "Events IAM records where it enforces an action: abi:ActionPerformed (a write or admin action that ran to completion) and abi:ActionDenied (a call IAM refused)."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage    "naas_abi_core.services.iam" ;
+  abi:ontologyResource "ontologies/modules/ActionEventOntology.ttl" ;
+  abi:pythonResource   "ontologies/modules/ActionEventOntology.py" ;
+  dc11:date "2026-12-09"^^xsd:date .
+
+# ActionPerformed: the run of an action, recorded once the call it authorized
+# returned without error. The run is also an instance of the action's own
+# class (abi:actionClass, a subclass of abi:ActionType).
+abi:ActionPerformed a owl:Class ;
+    rdfs:label "ActionPerformed"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    skos:definition "An event recorded when an IAM action of a logged level (write and admin by default) that IAM allowed has run to completion: the run of that action, by the principal, on the resource."@en ;
+    skos:scopeNote "The run is an instance of its action class too (abi:actionClass, <http://ontology.naas.ai/abi/action/<service>/<Action>>): a store that materializes the event asserts that rdf:type."@en .
+
+# ActionDenied: IAM's refusal, a process of its own. The action never ran, so
+# the event is not typed with the action class: it names it as data.
+abi:ActionDenied a owl:Class ;
+    rdfs:label "ActionDenied"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    skos:definition "An event recorded when IAM refuses a call: the principal may not perform the action on the resource (outcome denied), or may not even see the resource (outcome not_found). Permission probes and the items a listing filters out are not refusals."@en .
+
+abi:actionName a owl:DatatypeProperty ;
+    rdfs:label "action name"@en ;
+    rdfs:domain abi:ActionPerformed, abi:ActionDenied ;
+    rdfs:range xsd:string ;
+    skos:definition "The qualified catalog name of the action, <service>:<Action> (e.g. keyvalue:Set): what a policy statement grants."@en .
+
+abi:actionClass a owl:DatatypeProperty ;
+    rdfs:label "action class"@en ;
+    rdfs:domain abi:ActionPerformed, abi:ActionDenied ;
+    rdfs:range xsd:string ;
+    skos:definition "The IRI of the action's class, a subclass of abi:ActionType (<http://ontology.naas.ai/abi/action/<service>/<Action>>). For an ActionPerformed, the run's own type; for an ActionDenied, the action refused."@en .
+
+abi:accessLevel a owl:DatatypeProperty ;
+    rdfs:label "access level"@en ;
+    rdfs:domain abi:ActionPerformed, abi:ActionDenied ;
+    rdfs:range xsd:string ;
+    skos:definition "The access level of the action in its catalog: list, read, write or admin; empty when the catalog is not known where the action was enforced."@en .
+
+abi:resourceName a owl:DatatypeProperty ;
+    rdfs:label "resource name"@en ;
+    rdfs:domain abi:ActionPerformed, abi:ActionDenied ;
+    rdfs:range xsd:string ;
+    skos:definition "The canonical IAM name of the resource the action was asked on (abi:<service>:<type>/<id>, in its container)."@en .
+
+abi:principalId a owl:DatatypeProperty ;
+    rdfs:label "principal id"@en ;
+    rdfs:domain abi:ActionPerformed, abi:ActionDenied ;
+    rdfs:range xsd:string ;
+    skos:definition "The IAM principal that held the credential of the call (a service account acting for a user, or the user). The actor id names whom the call acted for."@en .
+
+abi:outcome a owl:DatatypeProperty ;
+    rdfs:label "outcome"@en ;
+    rdfs:domain abi:ActionPerformed, abi:ActionDenied ;
+    rdfs:range xsd:string ;
+    skos:definition "performed for an ActionPerformed; denied (the caller sees the resource) or not_found (IAM hides it) for an ActionDenied."@en .
+
+abi:decisionReason a owl:DatatypeProperty ;
+    rdfs:label "decision reason"@en ;
+    rdfs:domain abi:ActionPerformed, abi:ActionDenied ;
+    rdfs:range xsd:string ;
+    skos:definition "Why IAM decided so: allow, explicit_deny (a Deny statement), implicit_deny (no Allow), sealed, suspended; Nexus adds feature_disabled; a create refused for its container is container_mismatch or unknown_container."@en .
+
+abi:policyId a owl:DatatypeProperty ;
+    rdfs:label "policy id"@en ;
+    rdfs:domain abi:ActionPerformed, abi:ActionDenied ;
+    rdfs:range xsd:string ;
+    skos:definition "The policy whose statement decided: the Allow that let the action run, or the Deny that refused it. None for a refusal no statement made (no Allow at all)."@en .
+
+abi:statementIndex a owl:DatatypeProperty ;
+    rdfs:label "statement index"@en ;
+    rdfs:domain abi:ActionPerformed, abi:ActionDenied ;
+    rdfs:range xsd:integer ;
+    skos:definition "The index of the deciding statement in its policy's document."@en .
+
+abi:statementSid a owl:DatatypeProperty ;
+    rdfs:label "statement sid"@en ;
+    rdfs:domain abi:ActionPerformed, abi:ActionDenied ;
+    rdfs:range xsd:string ;
+    skos:definition "The deciding statement's sid, when it has one."@en .
+
+abi:decidedBy a owl:DatatypeProperty ;
+    rdfs:label "decided by"@en ;
+    rdfs:domain abi:ActionPerformed, abi:ActionDenied ;
+    rdfs:range xsd:string ;
+    skos:definition "Whose statement decided: actor (the credential's principal), user (the user it acted for) or token (a narrowed token's scope)."@en .
+
+abi:policyScope a owl:DatatypeProperty ;
+    rdfs:label "policy scope"@en ;
+    rdfs:domain abi:ActionPerformed, abi:ActionDenied ;
+    rdfs:range xsd:string ;
+    skos:definition "The container the deciding policy was attached at (its attachment's scope); none for one attached at the platform."@en .
+
+abi:durationMs a owl:DatatypeProperty ;
+    rdfs:label "duration ms"@en ;
+    rdfs:domain abi:ActionPerformed, abi:ActionDenied ;
+    rdfs:range xsd:double ;
+    skos:definition "For an ActionPerformed, milliseconds from IAM's check to the end of the call it authorized; for an ActionDenied, the milliseconds IAM took to decide."@en .

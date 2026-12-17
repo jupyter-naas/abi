@@ -6,11 +6,12 @@ one engine service onto that tree using only the service's public API, and says
 what it can do (``ResourceCapabilities``, ``ResourceEntry.actions``). Changes
 and reveals go through ``ResourceAdminService`` (``resources_service.py``), which
 requires typed confirmation for destructive changes and audits every one in
-``AdminAuditLog`` before it runs.
+``AdminAuditLog`` before it runs (in the event log, ``event_audit_log``, #1866).
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
@@ -244,17 +245,26 @@ class AuditEntry:
     phase: str
     error: str = ""
     detail: str = ""
+    # The event type that records it (``abi:iam/PolicyChange``...), "" when unknown.
+    type: str = ""
 
 
 class AdminAuditLog(Protocol):
     async def record(self, record: AuditRecord) -> None:
-        """Persist ``record``; raises AuditUnavailable when it cannot."""
+        """Persist ``record`` before returning; raises AuditUnavailable when it cannot
+        (the change is then refused)."""
         ...
 
     async def history(
-        self, *, service: str | None = None, resource_id: str | None = None, limit: int = 50
+        self,
+        *,
+        service: str | None = None,
+        resource_id: str | None = None,
+        limit: int = 50,
+        types: Sequence[str] | None = None,
     ) -> list[AuditEntry]:
-        """System app actions, newest first, optionally for one service or resource."""
+        """The recorded changes, newest first, optionally for one service or resource, or
+        of some event types only (``AuditEntry.type``)."""
         ...
 
 

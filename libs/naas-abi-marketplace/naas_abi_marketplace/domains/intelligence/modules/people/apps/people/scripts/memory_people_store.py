@@ -45,12 +45,20 @@ class MemoryPeopleStore:
         # Child rows by slug, built on first use: fetch_children is called with
         # every candidate's slug, which on a full directory is thousands.
         self._by_slug: dict[str, dict[str, list[dict[str, Any]]]] = {}
+        # Its search index (search_index.ready_index), built after the first search.
+        self._search_index: Any = None
+        self._search_index_started = False
 
     @classmethod
     def from_graph(cls, graph: Graph, config: dict[str, Any]) -> MemoryPeopleStore:
         tables = export.build_rows(graph, config)
         export.gate_rows(tables, config)
         return cls(tables, config)
+
+    @property
+    def tables(self) -> dict[str, list[dict[str, Any]]]:
+        """The rows behind this store, by logical table. Not to be modified."""
+        return self._tables
 
     def _people_rows(self) -> list[dict[str, Any]]:
         return list(self._tables.get("people", []))
