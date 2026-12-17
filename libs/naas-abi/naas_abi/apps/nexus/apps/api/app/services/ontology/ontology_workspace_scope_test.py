@@ -47,6 +47,7 @@ def team():
 def ontology_app():
     service = AsyncMock()
     service.list_ontology_files.return_value = []
+    service.workspace_dictionary.return_value = {}
     app = FastAPI()
     app.include_router(http.router, prefix="/api/ontology")
     app.dependency_overrides[get_ontology_service] = lambda: service
@@ -219,6 +220,7 @@ async def test_a_deny_on_one_ontology_takes_it_out_of_every_read(team) -> None:
 
     service = SimpleNamespace(
         list_ontology_files=AsyncMock(side_effect=list_ontology_files),
+        ontology_stats=AsyncMock(return_value={}),
         list_classes=AsyncMock(side_effect=list_classes),
         workspace_dictionary=AsyncMock(return_value={}),
         list_items=AsyncMock(return_value=[]),
@@ -648,13 +650,68 @@ async def test_an_icon_is_set_only_on_what_the_caller_reads(team) -> None:
 @pytest.mark.asyncio
 async def test_the_in_memory_entity_routes_are_gone(team, ontology_app) -> None:
     """``POST /entity``, ``POST /relationship`` and ``DELETE /{id}`` kept one list in
-    the API process, shared by every workspace, and no page used them (#904, Bn9)."""
-    app, _service = ontology_app
+    the API process, shared by every workspace, and no page used them (#904, Bn9).
+    ``DELETE /{id}`` stays gone, and the service keeps no such list. ``/entity`` and
+    ``/relationship`` now add a term to an ontology the workspace made (#1718), and to
+    nothing else: with no ontology named, the service refuses and the route says 409."""
+    from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
+        OntologyReadOnlyError,
+    )
+
+    for gone in ("_ontology_items", "create_entity", "create_relationship", "delete_item"):
+        assert not hasattr(ontology.OntologyService, gone), gone
+    app, service = ontology_app
+    service.editable_ontology.side_effect = OntologyReadOnlyError("Name the ontology")
     async with client(app, "admin") as http_client:
-        for method, route, body in (
-            ("POST", "/entity", {"name": "E"}),
-            ("POST", "/relationship", {"name": "R"}),
-            ("DELETE", "/entity-1", None),
-        ):
-            response = await http_client.request(method, _url(route, "ws-1"), json=body)
-            assert response.status_code in (404, 405), (route, response.status_code)
+        deleted = await http_client.request("DELETE", _url("/entity-1", "ws-1"))
+        assert deleted.status_code in (404, 405), deleted.status_code
+        for route, body in (("/entity", {"name": "E"}), ("/relationship", {"name": "R"})):
+            response = await http_client.post(_url(route, "ws-1"), json=body)
+            assert response.status_code == 409, (route, response.status_code, response.text)
+    assert [call.args for call in service.editable_ontology.await_args_list] == [
+        (None, "ws-1"),
+        (None, "ws-1"),
+    ]
+    service.add_class.assert_not_awaited()
+    service.add_object_property.assert_not_awaited()
+
+
+def test_ontology_writes_are_the_workspaces_activity(workspace_activity):
+    from datetime import datetime
+
+    from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontology__primary_adapter__schemas import (  # noqa: E501
+        EntityCreate,
+    )
+
+    item = SimpleNamespace(
+        id="abi:Invoice",
+        name="Invoice",
+        type="entity",
+        description=None,
+        example=None,
+        parent_id=None,
+        parent_name=None,
+        created_at=datetime(2026, 12, 2),
+        updated_at=datetime(2026, 12, 2),
+    )
+    # A class goes to an ontology the workspace made (#1718): the service resolves it.
+    service = SimpleNamespace(
+        editable_ontology=AsyncMock(return_value=SimpleNamespace(iri="https://example.org/Sales")),
+        add_class=AsyncMock(return_value=item),
+    )
+
+    async def run() -> None:
+        await http.create_entity(
+            EntityCreate(name="Invoice"),
+            workspace_id="ws-1",
+            ontology_service=service,
+            catalog_refs=[],
+        )
+
+    asyncio.run(run())
+    assert [
+        (e.workspace_id, e.action, e.resource_type, e.resource_id, e.summary)
+        for e in workspace_activity.entries
+    ] == [
+        ("ws-1", "created", "ontology", "abi:Invoice", "Invoice"),
+    ]

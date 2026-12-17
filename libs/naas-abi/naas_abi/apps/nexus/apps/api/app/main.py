@@ -951,6 +951,16 @@ async def _after_boot(app: FastAPI) -> None:
 
     app.state.housekeeping = _start_housekeeping()
 
+    # The graph read model (#1737): bound to this loop, reconciled once in the background.
+    try:
+        from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.jobs import (
+            start_graph_read_model,
+        )
+
+        start_graph_read_model()
+    except Exception:
+        logging.getLogger(__name__).exception("Unable to start the graph read model")
+
     try:
         start_chat_ingestion_consumer(app)
     except Exception:

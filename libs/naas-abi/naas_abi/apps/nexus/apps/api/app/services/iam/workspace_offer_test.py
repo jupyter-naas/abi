@@ -532,10 +532,36 @@ def test_a_graph_configuration_becomes_the_graphs_sections_and_back():
     assert given_graphs.summary(fields) == {
         "read": 3,
         "write": 1,
+        "organization": 0,
         "read_all": False,
+        "write_all": False,
         "include_owned": False,
         "allow_create": False,
     }
+
+
+def test_writing_every_graph_is_one_section_of_the_offer_and_needs_reading_every_graph():
+    """``write_all`` writes what ``read_all`` reads, the schema graph excepted: one
+    Allow on the organization's patterns, whatever the number of graphs."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import given_graphs
+    from naas_abi.apps.nexus.graph_policy_config import SCHEMA_GRAPH, WorkspaceGraphPolicyConfig
+
+    with pytest.raises(ValueError, match="read_all"):
+        WorkspaceGraphPolicyConfig(write_all=True)
+    config = WorkspaceGraphPolicyConfig(read_all=True, write_all=True)
+    fields = given_graphs.fields_of(config, container=W)
+    assert fields["graphs_write_all"] == set(given_graphs.write_all_names(W))
+    assert not fields["graphs_write_all"] & set(given_graphs.anywhere_names(SCHEMA_GRAPH))
+    assert given_graphs.config_of(fields) == config
+    assert given_graphs.summary(fields)["write_all"] is True
+    offer = Offer(**fields)
+    document = offer_document(offer)
+    by_sid = {s["sid"]: s for s in document["statements"]}
+    assert by_sid["GivenGraphsWriteAll"]["actions"] == given_graphs.WRITE_ACTIONS
+    assert offer_of(document) == offer
+    # Reading every graph no more: writing them goes too.
+    off = given_graphs.fields_of(WorkspaceGraphPolicyConfig(), container=W, current=fields)
+    assert off["graphs_write_all"] == frozenset()
 
 
 def test_models_are_a_section_and_the_default_one_a_statement_of_its_own():

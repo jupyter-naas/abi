@@ -97,7 +97,10 @@ SERVICE = "nexus"
 #     ``ListSecrets`` is ``admin``; ``CreateOntologyEntity`` and
 #     ``DeleteOntologyEntity`` deprecated, authorizing nothing (their in-memory
 #     routes are removed, Bn9).
-VERSION = 28
+# 29: ``CreateOntologyEntity`` authorizes again: a class or an object property added to
+#     an ontology the workspace made (#1718), in that ontology's named graph.
+#     ``DeleteOntologyEntity`` stays deprecated (no route deletes a term).
+VERSION = 29
 
 _MODULES = (
     organizations,

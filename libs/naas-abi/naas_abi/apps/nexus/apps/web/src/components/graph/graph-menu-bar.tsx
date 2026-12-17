@@ -106,7 +106,7 @@ export function GraphMenuBar() {
     })),
     { id: 'sep-open', kind: 'separator' },
     { id: 'network', label: 'Open Network', onSelect: openNetwork },
-    { id: 'individuals', label: 'Manage Individuals', onSelect: () => router.push(`${root}/individuals${inGraph}`) },
+    { id: 'individuals', label: 'Manage Instances', onSelect: () => router.push(`${root}/individuals${inGraph}`) },
     { id: 'sep-refresh', kind: 'separator' },
     { id: 'refresh', label: busy ? 'Refreshing…' : 'Refresh', disabled: busy, onSelect: () => void refresh() },
   ];

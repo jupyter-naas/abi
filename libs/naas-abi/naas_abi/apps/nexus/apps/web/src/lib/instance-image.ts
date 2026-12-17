@@ -99,6 +99,8 @@ export function browserInstanceImageSrc(value: string | undefined | null): strin
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
     return getLogoUrl(trimmed);
   }
+  // A file the page read itself (a storage path's bytes, fetched with the session).
+  if (trimmed.startsWith('blob:')) return trimmed;
   if (API_ONLY_PREFIXES.some(prefix => trimmed.startsWith(prefix))) {
     return apiOnlyImageUrl(trimmed);
   }

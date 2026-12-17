@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import PurePosixPath
+from typing import Any
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Response, status
 from fastapi import File as FastAPIFile
@@ -64,6 +66,7 @@ from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots im
     SCOPE_WORKSPACE,
     SYSTEM_DRIVE_ROOT,
     WORKSPACE_DRIVE_ROOT,
+    drive_scope_of,
     my_drive_root,
     organization_drive_root,
     workspace_drive_root,
@@ -72,10 +75,16 @@ from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import (
     FileContentData,
     FileInfoData,
     FileListResponseData,
+    InvalidPathError,
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.placement import (
     ensure_organization_drive_placed,
     ensure_workspace_drive_placed,
+)
+from naas_abi.apps.nexus.apps.api.app.services.files.recents import (
+    MAX_RECENTS,
+    RecentFile,
+    recent_files,
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService, FileTree
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
@@ -669,6 +678,29 @@ async def _authorize_target(
     )
 
 
+async def authorize_storage_read(current_user: User, key: str, workspace_id: str) -> None:
+    """Authorize ``current_user`` to read the object at the storage key ``key`` from
+    ``workspace_id``, as the files routes decide a read of it.
+
+    For a key a record names rather than a path a person browses to (a graph's logo_path,
+    checked when it is set; an instance's, when it is served). The drive the key lies in
+    decides (``drive_scope_of``): a key in no drive is System Files, the platform admin's.
+    Raises the files routes' ``HTTPException`` (403), or 404 for a key in a drive the
+    caller has none of (another person's My Files, another organization's Files)."""
+    try:
+        normalized = FilesService.normalize_relative_path(key)
+    except InvalidPathError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Not a storage path."
+        ) from exc
+    scope = drive_scope_of(normalized)
+    # A workspace drive's key names its workspace; the others are reached from this one.
+    named = None if scope == SCOPE_WORKSPACE else workspace_id
+    resolved = await _authorize_path(current_user, normalized, named, scope, "read")
+    if resolved != normalized:  # re-anchored in the caller's own drive: not this key
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+
+
 # The drive every view is of: the object storage, the platform's file system.
 _FILE_SYSTEM = "file_system"
 
@@ -801,6 +833,88 @@ async def list_file_views(
         )
     found = await asyncio.gather(*checks)
     return FileViewsResponse(views=[view for view in found if view is not None])
+
+
+def _folders_above(path: str, root: str) -> list[str]:
+    """The folders between the drive's ``root`` (itself included) and ``path``."""
+    root = root.strip("/")
+    folders: list[str] = []
+    parent = path.rsplit("/", 1)[0] if "/" in path else ""
+    while parent and (parent == root or parent.startswith(f"{root}/") or not root):
+        folders.append(parent)
+        if parent == root:
+            break
+        parent = parent.rsplit("/", 1)[0] if "/" in parent else ""
+    return folders
+
+
+def _events_log() -> Any | None:
+    """The engine's event log, None when this deployment keeps none."""
+    try:
+        from naas_abi import ABIModule
+
+        services = ABIModule.get_instance().engine.services
+        return services.events if services.events_available() else None
+    except Exception:  # noqa: BLE001 - no engine (tests, a bare API): no recents
+        return None
+
+
+@_user_router.get("/recents", response_model=FileListResponse, dependencies=_declares("list"))
+async def list_recent_files(
+    workspace_id: str = Query(max_length=100),
+    limit: int = Query(default=MAX_RECENTS, ge=1, le=MAX_RECENTS),
+    current_user: User = Depends(get_current_user_required),
+    files_service: FilesService = Depends(get_files_service),
+    events: Any = Depends(_events_log),
+) -> FileListResponse:
+    """The workspace's recently changed Workspace Files (the sidebar's Recents), newest
+    first, at most ``MAX_RECENTS``: read from the object storage's log of writes and
+    deletions (``files/recents.py``), never from a listing of the storage.
+
+    Listing the drive's root is checked as a folder listing is; then each file is kept
+    only when the caller would see it browsing the drive (#904, B2, as ``_readable``):
+    they may read it, and list every folder above it, so a closed folder stays closed
+    at any depth and a file a policy hides stays hidden. One IAM filter per action. The
+    log is read as Nexus (``api``), which holds ``event:*``, never as the caller."""
+    target = await _authorize_target(
+        current_user, "", workspace_id, SCOPE_WORKSPACE, "list", files_service
+    )
+    root = target.path.strip("/")
+    if events is None:
+        return FileListResponse(files=[], path=root, total=0)
+
+    def candidates() -> list[RecentFile]:
+        # A few more than asked, for the ones IAM keeps from the caller.
+        with as_service_account("api"):
+            return list(islice(recent_files(events, root), limit * 3))
+
+    found = await run_in_threadpool(candidates)
+    folders = sorted(
+        {folder for item in found for folder in _folders_above(item.path, target.root)}
+    )
+    hidden = set(folders) - set(await _allowed_of(current_user, target, "list", folders))
+    readable = set(await _allowed_of(current_user, target, "read", [item.path for item in found]))
+    kept = [
+        item
+        for item in found
+        if item.path in readable
+        and not any(folder in hidden for folder in _folders_above(item.path, target.root))
+    ][:limit]
+    return FileListResponse(
+        files=[
+            FileInfo(
+                name=item.path.rsplit("/", 1)[-1],
+                path=item.path,
+                type="file",
+                size=item.size,
+                modified=item.modified,
+                content_type=files_service.content_type_of(item.path),
+            )
+            for item in kept
+        ],
+        path=root,
+        total=len(kept),
+    )
 
 
 @_user_router.get("/", response_model=FileListResponse, dependencies=_declares("list"))

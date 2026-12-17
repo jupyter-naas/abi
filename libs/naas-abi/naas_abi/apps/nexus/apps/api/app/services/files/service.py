@@ -234,6 +234,13 @@ class FilesService:
 
         return FileListResponseData(files=files, path=normalized_path, total=total)
 
+    def content_type_of(self, path: str) -> str:
+        """The content type a file's extension gives (``application/octet-stream``
+        for one it does not know)."""
+        return self._content_types.get(
+            PurePosixPath(path).suffix.lower(), "application/octet-stream"
+        )
+
     def _build_file_info(self, entry: str) -> FileInfoData | None:
         """Resolve a single directory entry into a ``FileInfoData``.
 

@@ -9,7 +9,9 @@ declared here.
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.dsl import action, rtype
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.events import POLICY_CHANGE
 
-_DEPRECATED = "Deprecated: authorizes nothing (the in-memory ontology entity routes are removed)."
+_DEPRECATED = (
+    "Deprecated: authorizes nothing (the in-memory ontology entity delete route is removed)."
+)
 
 TYPES = (
     rtype("view"),
@@ -49,12 +51,12 @@ ACTIONS = (
     action("AssignOntology", "admin", "ontology", feature="ontology", events=POLICY_CHANGE),
     action("ExportOntology", "read", "ontology", feature="ontology"),
     action("ImportOntology", "write", "ontology", feature="ontology"),
-    # Deprecated (catalog 28): their routes kept entities in the API's memory, shared
-    # by every workspace, and are removed (#904, Bn9). Kept declared for the policies
-    # that may name them; no route asks for them.
-    action(
-        "CreateOntologyEntity", "write", "ontology", feature="ontology", description=_DEPRECATED
-    ),
+    # A class or an object property added to an ontology the workspace made (#1718),
+    # in its named graph (catalog 29). Deprecated in catalog 28 while its route kept
+    # entities in the API's memory, shared by every workspace (#904, Bn9).
+    action("CreateOntologyEntity", "write", "ontology", feature="ontology"),
+    # Deprecated (catalog 28): its route deleted from that shared memory and is removed
+    # (#904, Bn9). Kept declared for the policies that may name it; no route asks for it.
     action(
         "DeleteOntologyEntity", "write", "ontology", feature="ontology", description=_DEPRECATED
     ),

@@ -121,6 +121,4 @@ class FilterIriTest(PreviewTest):
                 graph_names=[ALPHA, REF], filters=[{"subject_uri": evil}], limit=10
             )
         with self.assertRaises(GraphQuerySpecError):
-            await self.service.list_graph_filter_options(
-                graph_names=[ALPHA, REF], subject_uri=evil
-            )
+            await self.service.list_graph_filter_options(graph_names=[ALPHA, REF], subject_uri=evil)

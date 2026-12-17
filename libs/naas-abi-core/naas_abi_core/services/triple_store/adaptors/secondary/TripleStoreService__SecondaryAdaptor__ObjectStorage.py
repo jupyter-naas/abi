@@ -26,6 +26,8 @@ from rdflib import Graph, Node, URIRef, query
 class TripleStoreService__SecondaryAdaptor__ObjectStorage(
     ITripleStorePort, TripleStoreService__SecondaryAdaptor__FileBase
 ):
+    supports_graph_management = False
+
     __object_storage_service: ObjectStorageService
 
     __triples_prefix: str

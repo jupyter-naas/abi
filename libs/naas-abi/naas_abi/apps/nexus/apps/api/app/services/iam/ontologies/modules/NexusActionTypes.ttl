@@ -86,7 +86,6 @@
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:CreateOntologyEntity"@en ;
     skos:definition "A run of the IAM action nexus:CreateOntologyEntity, a write action on ontology."@en ;
-    rdfs:comment "Deprecated: authorizes nothing (the in-memory ontology entity routes are removed)."@en ;
     abi:iamAction "nexus:CreateOntologyEntity" ;
     abi:actionLevel "write" .
 
@@ -229,7 +228,7 @@
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:DeleteOntologyEntity"@en ;
     skos:definition "A run of the IAM action nexus:DeleteOntologyEntity, a write action on ontology."@en ;
-    rdfs:comment "Deprecated: authorizes nothing (the in-memory ontology entity routes are removed)."@en ;
+    rdfs:comment "Deprecated: authorizes nothing (the in-memory ontology entity delete route is removed)."@en ;
     abi:iamAction "nexus:DeleteOntologyEntity" ;
     abi:actionLevel "write" .
 

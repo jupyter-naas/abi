@@ -129,6 +129,22 @@ class ServicesProxy:
         return self.__engine.services.triple_store
 
     @property
+    def triple_store_snapshot(self) -> Any:
+        """``TripleStoreSnapshotService``: for a module that declares both the
+        triple store and object storage."""
+        self.__ensure_access(TripleStoreService)
+        self.__ensure_access(ObjectStorageService)
+        return self.__engine.services.triple_store_snapshot
+
+    def triple_store_snapshot_available(self) -> bool:
+        if not self.__unlocked and not {
+            TripleStoreService,
+            ObjectStorageService,
+        } <= set(self.__module_dependencies.services):
+            return False
+        return self.__engine.services.triple_store_snapshot_available()
+
+    @property
     def vector_store(self) -> VectorStoreService:
         self.__ensure_access(VectorStoreService)
 

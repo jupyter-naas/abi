@@ -44,6 +44,7 @@ Core services live under `libs/naas-abi-core/naas_abi_core/services/`. Each has 
 | `ontology` | LLM-powered NER against an RDF/OWL ontology | [services/ontology/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/ontology/AGENTS.md) |
 | `secret` | Layered secret store (dotenv / Naas / base64) | [services/secret/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/secret/AGENTS.md) |
 | `triple_store` | RDF/SPARQL named-graph store + view subscriptions | [services/triple_store/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/triple_store/AGENTS.md) |
+| `triple_store_snapshot` | Snapshots of every named graph to object storage (gzip N-Quads + manifest), restore, retention, scheduled job | [services/triple_store_snapshot/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/triple_store_snapshot/AGENTS.md) |
 | `vector_store` | Vector DB facade (Qdrant / SQLite-vec) | [services/vector_store/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/vector_store/AGENTS.md) |
 
 Every service AGENTS.md follows the same structure: **Purpose → Files → Port → Service API → Adapters → Factory → Tests → Adding a new adapter** — so once you've read one, you know how to navigate them all.
