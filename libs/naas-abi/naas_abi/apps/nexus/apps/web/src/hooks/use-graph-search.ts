@@ -67,7 +67,11 @@ type Listing = { items: GraphSearchHit[]; more: boolean; unindexed: boolean; cou
  *  them, so opening one after the other reads nothing again. A refresh forgets them. */
 const listings = new Map<string, Listing>();
 const reading = new Map<string, Promise<ListingPage>>();
-if (typeof window !== 'undefined') window.addEventListener('graph-cache-refresh', () => { listings.clear(); reading.clear(); });
+if (typeof window !== 'undefined') {
+  window.addEventListener('graph-cache-refresh', () => { listings.clear(); reading.clear(); });
+  // An instance saved: the next search reads it again, the one on screen stays.
+  window.addEventListener('graph-cache-revalidate', () => { listings.clear(); reading.clear(); });
+}
 
 function readListingPage(workspaceId: string, graphs: string[], classes: string[], offset: number, signal: AbortSignal): Promise<ListingPage> {
   const params = new URLSearchParams({ workspace_id: workspaceId, q: '', kind: 'individual', limit: String(INDIVIDUALS_PAGE), offset: String(offset) });

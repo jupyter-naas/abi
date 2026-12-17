@@ -25,7 +25,7 @@ import { Card } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
-import { useGraphRequest } from '@/hooks/use-graph-request';
+import { revalidateGraphReads, useGraphRequest } from '@/hooks/use-graph-request';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
 import { getApiUrl } from '@/lib/config';
 import { explorerRequest, type ExplorerCatalog, type ExplorerClass } from '@/lib/graph-explorer';
@@ -908,7 +908,8 @@ export function GraphIndividualPage({
       setFailedLogos([]);
       setRevision((old) => old + 1);
       window.setTimeout(() => setSaved(false), 2000);
-      window.dispatchEvent(new Event('graph-cache-refresh'));
+      // Read again in the background: the page stays as it is until the saved instance lands.
+      revalidateGraphReads();
       detail.refresh();
     } catch (failure) {
       setSaveError(failure instanceof Error ? failure.message : 'The change could not be saved. Please try again.');
@@ -983,6 +984,10 @@ export function GraphIndividualPage({
               actions={
                 canWrite ? (
                   <>
+                    <button type="button" className="org-member-detail-remove-button" data-action="remove-individual" onClick={() => setRemoving(true)}>
+                      <Trash2 size={16} aria-hidden />
+                      Remove instance
+                    </button>
                     <button
                       type="button"
                       onClick={() => void save()}
@@ -992,10 +997,6 @@ export function GraphIndividualPage({
                     >
                       <Save size={16} aria-hidden />
                       {saved ? 'Saved!' : saving ? 'Saving...' : 'Save changes'}
-                    </button>
-                    <button type="button" className="org-member-detail-remove-button" data-action="remove-individual" onClick={() => setRemoving(true)}>
-                      <Trash2 size={16} aria-hidden />
-                      Remove instance
                     </button>
                   </>
                 ) : undefined
