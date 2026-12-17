@@ -221,12 +221,17 @@ class PeopleService:
         by: Actor,
         profile: Mapping[str, str] | None = None,
         organization_id: str | None = None,
+        notify: bool = True,
     ) -> CreateOrLinkResult:
         """Make the person (``invited``) or link the account the email has, and give
         them ``grant`` (their level and groups) on behalf of ``by``. None: an
         account with no access (a platform invitation). ``organization_id``: the
         organization the profile is written in and the mail names (the grant's by
-        default)."""
+        default). ``notify`` False: Nexus mails nothing, neither the invitation nor
+        the notice; the person is made (or linked) and given access the same, and
+        ``resend`` mails them the invitation when the admin chooses. Provisioning
+        still runs: a provider that mails on account creation (Keycloak's
+        ``send_actions``) still sends its verification link."""
         email = _email(email)
         name = " ".join((name or "").split()) or None
         access = await self._plan(grant)
@@ -243,7 +248,12 @@ class PeopleService:
         if existing is not None:
             await self._refuse_another_providers(existing, email)
             return await self._link(
-                existing, access, by, profile=kept_profile, organization_id=organization_id
+                existing,
+                access,
+                by,
+                profile=kept_profile,
+                organization_id=organization_id,
+                notify=notify,
             )
         choice = await self._choose(email, provider)
         # 1. Authorized before anything exists: IAM accepts, as the inviting person,
@@ -283,15 +293,24 @@ class PeopleService:
                 await self.store.commit()
             await self._refuse_another_providers(taken.user, email)
             return await self._link(
-                taken.user, access, by, profile=kept_profile, organization_id=organization_id
+                taken.user,
+                access,
+                by,
+                profile=kept_profile,
+                organization_id=organization_id,
+                notify=notify,
             )
-        sent = await self._invitation_mail(
-            user,
-            choice,
-            by,
-            access,
-            organization_id=organization_id,
-            account_made=not skipped,
+        sent = (
+            await self._invitation_mail(
+                user,
+                choice,
+                by,
+                access,
+                organization_id=organization_id,
+                account_made=not skipped,
+            )
+            if notify
+            else False
         )
         return CreateOrLinkResult(
             user=user,
@@ -452,12 +471,14 @@ class PeopleService:
         *,
         profile: Mapping[str, str],
         organization_id: str | None,
+        notify: bool = True,
     ) -> tuple[PendingInvitation, bool]:
         """Keep ``access`` pending for ``user``'s consent, checked first as ``by``
-        (who may give it there, as for a person not made yet), and tell them. Nothing
-        is given. Returns the invitation and whether the mail went. They are not of the
-        organization: checked as for someone not made yet, so IAM also proves the
-        inviting person holds what each seat gives there (``Memberships._probe_held``)."""
+        (who may give it there, as for a person not made yet), and tell them (with
+        ``notify``; else they see it in Nexus). Nothing is given. Returns the
+        invitation and whether the mail went. They are not of the organization: checked
+        as for someone not made yet, so IAM also proves the inviting person holds what
+        each seat gives there (``Memberships._probe_held``)."""
         await self.access.check(
             None,
             access.seats,
@@ -484,6 +505,10 @@ class PeopleService:
             f"{user.id} is invited to {access.top} by {by.id}: pending their consent "
             f"({invitation.id})"
         )
+        if not notify:
+            # ``notify: false``: no mail, so the routes counted neither the address's
+            # limit nor the mail quota.
+            return invitation, False
         placement = await self._placement(access, organization_id)
         try:
             sent = await self.mailer.asked_to_join(
@@ -502,10 +527,16 @@ class PeopleService:
         *,
         profile: Mapping[str, str],
         organization_id: str | None,
+        notify: bool = True,
     ) -> CreateOrLinkResult:
         if access is not None and await self._needs_consent(user, access):
             invitation, sent = await self._offer(
-                user, access, by, profile=profile, organization_id=organization_id
+                user,
+                access,
+                by,
+                profile=profile,
+                organization_id=organization_id,
+                notify=notify,
             )
             return CreateOrLinkResult(
                 user=user,
@@ -533,7 +564,11 @@ class PeopleService:
                 organization_id, user.id, profile, role=access.org_role if access else None
             )
             await self.store.commit()
-        sent = await self._notify(user, by, access, organization_id=organization_id)
+        sent = (
+            await self._notify(user, by, access, organization_id=organization_id)
+            if notify
+            else False
+        )
         return CreateOrLinkResult(
             user=user,
             created=False,
@@ -560,7 +595,12 @@ class PeopleService:
         access = await self._plan(grant)
         if access is not None and await self._needs_consent(user, access):
             invitation, sent = await self._offer(
-                user, access, by, profile={}, organization_id=access.organization
+                user,
+                access,
+                by,
+                profile={},
+                organization_id=access.organization,
+                notify=notify,
             )
             return AddedUser(
                 id=user.id,

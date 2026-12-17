@@ -311,6 +311,9 @@ class WorkspaceMemberInvite(WorkspaceAccessInput):
     # domain routes to, else the default provider.
     provider: str | None = Field(default=None, min_length=1, max_length=32)
     profile: MemberProfileInput | None = None
+    # False: made (or linked) and given access with no mail at all; Resend sends the
+    # invitation later. No mail, so neither the address's limit nor the mail quota.
+    notify: bool = True
 
 
 class WorkspaceMemberAdd(WorkspaceAccessInput):
@@ -1227,15 +1230,18 @@ async def invite_workspace_member(
 ) -> dict[str, object]:
     """Create the person's platform account, or link the one their email has, and
     put them in this workspace only (level, admin, capability groups): no org role.
-    The answer is the same either way."""
+    The answer is the same either way. With ``notify`` False nobody is mailed (the
+    inviting user's limit still counts: an account is made)."""
     email = invite.email.lower().strip()
     await check_rate_limit(get_rate_limit_identifier(request, current_user.id), _INVITE_LIMIT)
-    await check_rate_limit(f"email:{email}", _INVITE_LIMIT)
+    if invite.notify:
+        await check_rate_limit(f"email:{email}", _INVITE_LIMIT)
     workspace = await service.get_workspace(workspace_id)
     if workspace is None:
         raise HTTPException(status_code=404, detail="Workspace not found")
     grant = _grant_of(workspace.organization_id, workspace_id, invite)
-    await check_invitation_mail_quota(workspace.organization_id, workspace_id)
+    if invite.notify:
+        await check_invitation_mail_quota(workspace.organization_id, workspace_id)
     with people_errors(_member_denied):
         result = await people.create_or_link(
             email=email,
@@ -1245,6 +1251,7 @@ async def invite_workspace_member(
             by=current_user,
             profile=_profile_of(invite.profile),
             organization_id=workspace.organization_id,
+            notify=invite.notify,
         )
     if result.pending is not None:
         # They signed in before and are not of the organization (#905): nothing is

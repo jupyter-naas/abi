@@ -102,6 +102,8 @@ export type CreatedPerson = {
   member: Record<string, unknown> | null;
   provider: InviteProvider | null;
   emailSent: boolean;
+  /** False: the admin asked for no email (`notify: false`); Resend sends it later. */
+  notified?: boolean;
   warning: string | null;
   /**
    * They signed in before and are not of the organization (#905): asked to join, given
@@ -219,6 +221,8 @@ export type WorkspaceCreate = {
   capabilities?: readonly string[];
   provider?: string;
   profile?: PeopleProfile;
+  /** False: created (or linked) with no email at all; Resend sends the invitation later. */
+  notify?: boolean;
 };
 
 /** `POST /api/workspaces/{ws}/members/invite`: create (or link) someone into the workspace. */
@@ -232,6 +236,7 @@ export function workspaceCreateBody(create: WorkspaceCreate): Record<string, unk
     ...accessFields(undefined, create.capabilities),
     ...(create.provider ? { provider: create.provider } : {}),
     ...(create.profile && Object.keys(create.profile).length ? { profile: create.profile } : {}),
+    ...(create.notify === false ? { notify: false } : {}),
   };
 }
 
@@ -245,6 +250,8 @@ export type OrganizationCreate = {
   capabilities?: readonly string[];
   provider?: string;
   profile?: PeopleProfile;
+  /** False: created (or linked) with no email at all; Resend sends the invitation later. */
+  notify?: boolean;
 };
 
 /**
@@ -262,6 +269,7 @@ export function organizationCreateBody(create: OrganizationCreate): Record<strin
     ...accessFields(undefined, create.capabilities),
     ...(create.provider ? { provider: create.provider } : {}),
     ...(create.profile ?? {}),
+    ...(create.notify === false ? { notify: false } : {}),
   };
 }
 
@@ -292,18 +300,28 @@ export function readCreatedPerson(data: unknown): CreatedPerson | null {
  */
 export function createdMessage(created: CreatedPerson, where: string): string {
   const who = created.user.email || created.user.name || 'They';
-  if (created.pending) return askedMessage(who, where, created.emailSent);
+  if (created.pending) return askedMessage(who, where, created.emailSent, created.notified !== false);
   const via = created.provider?.display_name ? ` with ${created.provider.display_name}` : '';
-  const mail = created.emailSent
-    ? ` They were emailed a link to sign in${via}.`
-    : ` No email could be sent: tell them to sign in${via} using this email.`;
+  const mail =
+    created.notified === false
+      ? ` No email was sent, as asked: Resend sends them the invitation when they should sign in${via}.`
+    : created.emailSent
+      ? ` They were emailed a link to sign in${via}.`
+      : ` No email could be sent: tell them to sign in${via} using this email.`;
   const warning = created.warning ? ` Warning: ${created.warning}.` : '';
   return `${who} was added to ${where}.${mail}${warning}`;
 }
 
-/** Someone with an account outside the organization, asked to join it (#905). */
-function askedMessage(who: string, where: string, mailed: boolean): string {
-  const mail = mailed ? ' They were emailed about it.' : ' No email could be sent: tell them to sign in and accept.';
+/**
+ * Someone with an account outside the organization, asked to join it (#905). `notified`
+ * false: no email was asked for (`notify: false`).
+ */
+function askedMessage(who: string, where: string, mailed: boolean, notified = true): string {
+  const mail = mailed
+    ? ' They were emailed about it.'
+    : notified
+      ? ' No email could be sent: tell them to sign in and accept.'
+      : ' No email was sent, as asked: tell them to sign in and accept.';
   return `${who} was asked to join ${where}: they join once they accept.${mail}`;
 }
 
@@ -319,18 +337,24 @@ export function workspaceAddedMessage(who: string, emailSent: boolean, pending: 
  * the URL as is.
  */
 export function membersAddedHref(membersPath: string, created: CreatedPerson): string {
-  const query = new URLSearchParams({ added: created.user.email, mailed: created.emailSent ? '1' : '0' });
+  const mailed = created.notified === false ? 'off' : created.emailSent ? '1' : '0';
+  const query = new URLSearchParams({ added: created.user.email, mailed });
   if (created.pending) query.set('asked', '1');
   return `${membersPath}?${query}`;
 }
 
-/** The notice Members shows for `?added=<email>&mailed=1|0[&asked=1]`; null without one. */
+/** The notice Members shows for `?added=<email>&mailed=1|0|off[&asked=1]`; null without one. */
 export function addedNotice(params: { get(name: string): string | null }): string | null {
   const email = params.get('added')?.trim();
   if (!email || !looksLikeEmail(email)) return null;
-  const mailed = params.get('mailed') === '1';
-  if (params.get('asked') === '1') return askedMessage(email, 'this workspace', mailed);
-  return mailed
+  const mailed = params.get('mailed');
+  if (params.get('asked') === '1') {
+    return askedMessage(email, 'this workspace', mailed === '1', mailed !== 'off');
+  }
+  if (mailed === 'off') {
+    return `${email} was added to this workspace. No email was sent, as asked: Resend sends them the invitation when they should sign in.`;
+  }
+  return mailed === '1'
     ? `${email} was added to this workspace. They were emailed a link to sign in.`
     : `${email} was added to this workspace. No email could be sent: tell them to sign in using this email.`;
 }
@@ -401,6 +425,11 @@ function created(data: unknown, fallback: string): CreatedPerson {
   return person;
 }
 
+/** A create asked with `notify: false` says so: its notices then word the email as skipped. */
+function withNotify(person: CreatedPerson, notify: boolean | undefined): CreatedPerson {
+  return notify === false ? { ...person, notified: false } : person;
+}
+
 export function createPeopleApi(fetcher: Fetcher = defaultFetcher): PeopleApi {
   const ws = (id: string) => `/api/workspaces/${encodeURIComponent(id)}/members`;
   const org = (id: string) => `/api/organizations/${encodeURIComponent(id)}/members`;
@@ -426,14 +455,14 @@ export function createPeopleApi(fetcher: Fetcher = defaultFetcher): PeopleApi {
         await fetcher(`${ws(workspaceId)}/invite`, post(workspaceCreateBody(create))),
         'Failed to create the user'
       );
-      return created(data, 'Failed to create the user');
+      return withNotify(created(data, 'Failed to create the user'), create.notify);
     },
     async createInOrganization(organizationId, create) {
       const data = await json<unknown>(
         await fetcher(`${org(organizationId)}/invite`, post(organizationCreateBody(create))),
         'Failed to create the user'
       );
-      return created(data, 'Failed to create the user');
+      return withNotify(created(data, 'Failed to create the user'), create.notify);
     },
     async resendWorkspace(workspaceId, userId) {
       const data = await json<{ sign_in_email_sent?: boolean }>(

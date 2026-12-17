@@ -121,6 +121,17 @@
 
 <!-- version list -->
 
+## v8.2.1 (2026-12-16)
+
+### Bug Fixes
+
+- **nexus**: Give Turbopack the embedpdf alias, ready for Next 16
+  ([`3c70468`](https://github.com/jupyter-naas/abi/commit/3c7046800054e381efb7bffea9a9cfdb44ff53e1))
+
+- **nexus**: Install pnpm with npm in the Nexus images, not Corepack
+  ([`6a5c366`](https://github.com/jupyter-naas/abi/commit/6a5c3664e848cf579086f050ee7b35d9d226ca5d))
+
+
 ## v8.2.0 (2026-12-16)
 
 ### Features

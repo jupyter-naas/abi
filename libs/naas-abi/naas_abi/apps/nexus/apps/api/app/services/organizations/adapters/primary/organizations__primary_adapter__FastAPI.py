@@ -457,6 +457,9 @@ class OrganizationMemberInvite(BaseModel):
     # The identity provider to invite through; by default the one the email's
     # domain routes to, else the default provider.
     provider: str | None = Field(default=None, min_length=1, max_length=32)
+    # False: made (or linked) and given access with no mail at all; Resend sends the
+    # invitation later. No mail, so neither the address's limit nor the mail quota.
+    notify: bool = True
     # Customer policies are no longer attached to a person (#1589): refused.
     policy_ids: list[str] = Field(default_factory=list, max_length=20)
     # Member profile in this organization (Organization Settings > Users > Create user).
@@ -1491,7 +1494,9 @@ async def invite_org_member(
     same either way, but for someone who signed in before and is not of the
     organization: they are asked first (#905, ``status: pending``), and nothing is
     given or written in their drive until they accept. IAM decided who may invite (the
-    guard) and decides what each group may be given by the caller (``by``)."""
+    guard) and decides what each group may be given by the caller (``by``). With
+    ``notify`` False nobody is mailed (the inviting user's limit still counts: an
+    account is made)."""
     try:
         grant = invite.grant(org_id)
     except ValueError as exc:
@@ -1501,7 +1506,8 @@ async def invite_org_member(
         get_rate_limit_identifier(request, current_user.id),
         "/api/organizations/members/invite",
     )
-    await check_rate_limit(f"email:{email}", "/api/organizations/members/invite")
+    if invite.notify:
+        await check_rate_limit(f"email:{email}", "/api/organizations/members/invite")
 
     workspaces = invite.workspace_grants()
     if workspaces:
@@ -1511,7 +1517,8 @@ async def invite_org_member(
                 status_code=400,
                 detail="workspace_id must belong to this organization",
             )
-    await check_invitation_mail_quota(org_id, workspaces[0].id if workspaces else None)
+    if invite.notify:
+        await check_invitation_mail_quota(org_id, workspaces[0].id if workspaces else None)
     with people_errors(_member_denied):
         result = await people.create_or_link(
             email=email,
@@ -1521,6 +1528,7 @@ async def invite_org_member(
             by=current_user,
             profile=_invite_profile(invite),
             organization_id=org_id,
+            notify=invite.notify,
         )
     if result.pending is not None:
         # They signed in before and are not of the organization (#905): nothing is

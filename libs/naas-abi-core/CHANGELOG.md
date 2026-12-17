@@ -24,6 +24,17 @@
 
 <!-- version list -->
 
+## v7.1.1 (2026-12-16)
+
+### Bug Fixes
+
+- **core**: Annotate the subclass lists that mypy 2 asks for
+  ([`172a840`](https://github.com/jupyter-naas/abi/commit/172a840d87f5722ac8ef4ee9e6a901e2d8836535))
+
+- **core**: The activity log waits a random time after a write conflict
+  ([`149c4c7`](https://github.com/jupyter-naas/abi/commit/149c4c76f12447e5f8f7767c8a4dee5981a171ff))
+
+
 ## v7.1.0 (2026-12-16)
 
 ### Features

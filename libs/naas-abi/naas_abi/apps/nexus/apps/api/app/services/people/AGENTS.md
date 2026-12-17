@@ -70,6 +70,18 @@ workspace routes code against).
   `EmailOfAnotherProviderError` (an `EmailTakenError`: 409) until an administrator links the accounts.
   `add_existing` refuses the same account. The domain is matched in every spelling (`domain_spellings`:
   Unicode and `xn--`).
+- **No mail when asked.** `create_or_link(notify=False)` (the invite routes' `notify: false`, Create user's
+  "Send them an invitation email now" unchecked) makes or links the person and gives them access the same way, and
+  mails nobody: no invitation, no "added" notice, no "asked to join" notice. The routes then check neither the
+  address's limit nor the mail quota (the inviting user's limit still counts: an account is made). `resend` sends
+  the invitation later, as `add_existing(notify=False)` already allowed for someone of the directory. Three limits:
+  - `notify` governs Nexus's own mails only. Provisioning still runs, and a provider that mails on account
+    creation still does: Keycloak's `execute-actions-email` (`send_actions`, on by default) sends its
+    verification link. The built-in IdP sends nothing at creation (its codes go out at sign-in).
+  - A link with `notify=False` gives an existing account of the organization access without telling them
+    (audited as any join, `GroupChange`).
+  - An existing account outside the organization is still asked first (#905): `notify=False` keeps the
+    invitation pending, gives nothing until they accept, and mails nothing (`_offer`); they see it in Nexus.
 - **Levels and admins.** `set_level` changes a person's level in one organization (`container`: any of its
   containers; a workspace in no organization is its own), and nowhere else (#905); IAM allows it to that
   organization's admins, platform admins and the admins of any of the person's workspaces in it, and audits it. `set_workspace_admin` joins or leaves

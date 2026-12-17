@@ -521,6 +521,40 @@ async def test_an_email_with_an_account_is_linked_never_duplicated(world):
 
 
 @pytest.mark.asyncio
+async def test_a_new_email_without_notify_is_made_and_given_access_with_no_mail(world):
+    result = await _create(world, email="bob@example.com", notify=False)
+
+    user = result.user
+    assert result.created and result.provisioned and not result.sign_in_email_sent
+    assert user.status == UserStatus.INVITED
+    assert world.access.seats[user.id] == {Seat(WS_SCOPE, MEMBERSHIP)}
+    assert world.mailer.invitations == [] and world.mailer.notices == []
+    # Nexus's mails only: the account is still made at the provider (which may mail).
+    assert world.idp.calls
+    # The admin sends the invitation when they choose.
+    assert await world.service.resend(user_id=user.id, by=ADMIN) is True
+    assert [m[0] for m in world.mailer.invitations] == ["bob@example.com"]
+
+
+@pytest.mark.asyncio
+async def test_linking_without_notify_mails_nobody(world):
+    _active(world, "carl")
+    # Of the organization already (#905: else they would be asked first).
+    world.access.seats["carl"] = {Seat(WS2_SCOPE, MEMBERSHIP)}
+    first = await _create(world, email="dan@example.com")
+    world.mailer.invitations.clear()
+
+    linked = await _create(world, email="carl@example.com", notify=False)
+    again = await _create(world, email="dan@example.com", grant=ORG, notify=False)
+
+    assert linked.user.id == "carl" and not linked.sign_in_email_sent
+    assert Seat(WS_SCOPE, MEMBERSHIP) in world.access.seats["carl"]
+    assert again.user.id == first.user.id and not again.sign_in_email_sent
+    assert Seat(ORG_SCOPE, MEMBERSHIP) in world.access.seats[first.user.id]
+    assert world.mailer.invitations == [] and world.mailer.notices == []
+
+
+@pytest.mark.asyncio
 async def test_linking_an_invited_person_sends_the_invitation_again(world):
     first = await _create(world)
     world.mailer.invitations.clear()
@@ -1133,3 +1167,34 @@ async def test_an_accept_racing_a_decline_is_claimed_first_and_gives_nothing(wor
         )
     assert "carl" not in world.access.seats and "carl" not in world.access.levels
     assert store.invitations[result.pending.id].status == InvitationStatus.DECLINED
+
+
+@pytest.mark.asyncio
+async def test_without_notify_someone_outside_the_organization_is_still_asked_and_not_mailed(
+    world,
+):
+    """#905 with ``notify: false``: the invitation still waits for their consent and
+    gives nothing, and no mail goes (the routes count no address limit and no mail
+    quota then). They see the invitation in Nexus."""
+    result = await _asked(world, organization_id="org-1", notify=False)
+
+    assert result.pending is not None and result.pending.status == InvitationStatus.PENDING
+    assert not result.sign_in_email_sent
+    assert "carl" not in world.access.seats and "carl" not in world.access.levels
+    assert world.mailer.asked == [] and world.mailer.notices == []
+    assert world.mailer.invitations == []
+    assert [i.id for i in await world.service.invitations(by=SimpleNamespace(id="carl"))] == [
+        result.pending.id
+    ]
+
+
+@pytest.mark.asyncio
+async def test_add_existing_without_notify_asks_someone_not_of_the_organization_by_no_mail(
+    world,
+):
+    _active(world, "carl")
+    user = await world.service.add_existing(user_id="carl", grant=WS, by=ADMIN, notify=False)
+
+    assert user.pending is not None and not user.sign_in_email_sent
+    assert "carl" not in world.access.seats
+    assert world.mailer.asked == [] and world.mailer.notices == []
