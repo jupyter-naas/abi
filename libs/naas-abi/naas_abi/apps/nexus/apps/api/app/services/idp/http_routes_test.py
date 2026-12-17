@@ -578,6 +578,12 @@ def idp_stack(monkeypatch):
                 secret="other-secret-other-secret",
                 redirect_uris=["https://other.example/cb"],
             ),
+            # A relying app's client (#2046), as its configuration seeds it.
+            ClientConfiguration(
+                client_id="portal",
+                secret="portal-secret-portal-secret",
+                redirect_uris=["https://portal.example/cb", "https://portal.example/old"],
+            ),
         ],
     )
     service = IdPService(MemoryDocumentStore(), MemorySecretStore(), mailer, configuration)
@@ -609,6 +615,7 @@ def idp_stack(monkeypatch):
     )
     monkeypatch.setattr(http.nexus_config.settings, "frontend_url", "https://abi-web.example")
     monkeypatch.setattr(http.nexus_config.settings, "idp_client_origins", [], raising=False)
+    monkeypatch.setattr(http.nexus_config.settings, "relying_apps", [], raising=False)
     app = FastAPI()
     app.add_api_route("/idp/{path:path}", http.serve_idp, methods=http.METHODS)
     return TestClient(app, base_url="https://abi.example", follow_redirects=False), mailer, service
@@ -735,6 +742,49 @@ def test_only_the_relying_parties_the_route_serves_start_a_sign_in(idp_stack, mo
     assert done.status_code == 302 and done.headers["location"].startswith(
         "https://other.example/cb?"
     )
+
+
+def test_a_registered_relying_app_signs_in_at_its_own_redirect_uris_only(idp_stack, monkeypatch):
+    from naas_abi.apps.nexus.apps.api.app.services.relying_apps.registry import (
+        RelyingAppConfig,
+    )
+
+    client, mailer, _ = idp_stack
+    portal = {"client_id": "portal", "redirect_uri": "https://portal.example/cb"}
+    # Not registered in Nexus: the route serves no such relying party.
+    assert _authorize(client, **portal).status_code == 400
+    monkeypatch.setattr(
+        http.nexus_config.settings,
+        "relying_apps",
+        [
+            RelyingAppConfig(
+                id="portal",
+                provider="builtin",
+                redirect_uris=("https://portal.example/cb",),
+                service_account="relying-app/portal",
+                scope=({"actions": ["nexus:UseFeature"], "resources": ["abi:x"]},),
+            )
+        ],
+        raising=False,
+    )
+    started = _authorize(client, **portal)
+    assert started.status_code == 200
+    assert "https://portal.example" in started.headers["content-security-policy"]
+    done = _sign_in(client, mailer, started)
+    assert done.status_code == 302
+    assert done.headers["location"].startswith("https://portal.example/cb?")
+    # Another redirect URI on its origin, even one its IdP client still lists: no.
+    for redirect_uri in ("https://portal.example/old", "https://portal.example/cb/x"):
+        refused = _authorize(client, client_id="portal", redirect_uri=redirect_uri)
+        assert refused.status_code == 400 and "may not sign in here" in refused.text
+    # Disabled, the app signs in no more.
+    monkeypatch.setattr(
+        http.nexus_config.settings,
+        "relying_apps",
+        [http.nexus_config.settings.relying_apps[0].model_copy(update={"enabled": False})],
+        raising=False,
+    )
+    assert _authorize(client, **portal).status_code == 400
 
 
 def test_a_cookie_clearing_in_starlettes_own_form_is_accepted():

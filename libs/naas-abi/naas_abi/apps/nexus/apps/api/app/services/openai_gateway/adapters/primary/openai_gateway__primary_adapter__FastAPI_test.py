@@ -554,3 +554,42 @@ def test_an_engine_agent_wins_over_a_remote_agent_of_the_same_name(
     assert resp.status_code == 200, resp.text
     assert directory.runs == []
     assert STREAMED == [frozenset({_AIA_KEY})]
+
+
+# -- a chat's thread is its caller's (#2046 review) ----------------------------------------
+
+
+def test_a_chat_id_sent_back_by_someone_else_resumes_none_of_their_thread(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The marker's chat id comes back from the client: another caller presenting it
+    (a portal holding several people's replies) gets a thread of their own, never the
+    first caller's memory."""
+    _grant_every_agent(team, "admin")
+    _grant_every_agent(team, "owner")
+    threads: list[str] = []
+
+    async def stream(model, messages, thread_id, *args, **kwargs):
+        threads.append(thread_id)
+        yield "Hello"
+
+    def turn(user: str, history: list[dict]) -> str:
+        client = _client(monkeypatch, user)
+        monkeypatch.setattr(shim, "_stream_agent_text", stream)
+        resp = client.post("/v1/chat/completions", json={"model": "aia", "messages": history})
+        assert resp.status_code == 200, resp.text
+        return resp.json()["choices"][0]["message"]["content"]
+
+    reply = turn("admin", [{"role": "user", "content": "hi"}])
+    follow_up = [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": reply},
+        {"role": "user", "content": "more"},
+    ]
+    turn("admin", follow_up)
+    turn("owner", follow_up)
+    first, again, other = threads
+    assert first == again  # the caller's conversation keeps its memory
+    assert other != first  # someone else's thread is not resumed
+    chat_id = shim._CHAT_MARKER_RE.search(reply).group(1)
+    assert all(t.startswith(f"openai-{chat_id}-") for t in threads)
