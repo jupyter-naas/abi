@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v8.7.0 (2026-12-17)
+
+### Features
+
+- **nexus**: An External viewer level and workspace portals for client agents
+  ([#2050](https://github.com/jupyter-naas/abi/pull/2050),
+  [`982d777`](https://github.com/jupyter-naas/abi/commit/982d7777d9f3192558be8760dbdfabbdb85c8ae1))
+
+
 ## v8.6.0 (2026-12-17)
 
 ### Features
