@@ -27,7 +27,10 @@ import '@/app/organizations/[orgId]/settings/users/users.css';
 const NO_OPTIONS: RoleOptions = { groups: [], policies: [] };
 
 /** What the create request carries of the Role: the level and the admins group. */
-export function createdAccess(options: RoleOptions, role: RoleSelection): { level: 'member' | 'viewer' | null; admin: boolean } {
+export function createdAccess(
+  options: RoleOptions,
+  role: RoleSelection,
+): { level: 'member' | 'viewer' | 'external_viewer' | null; admin: boolean } {
   const chosen = options.groups.filter((g) => role.groups.includes(g.id));
   const level = chosen.find((g) => g.kind === 'level')?.level ?? null;
   return { level, admin: chosen.some((g) => g.kind === 'admins') };

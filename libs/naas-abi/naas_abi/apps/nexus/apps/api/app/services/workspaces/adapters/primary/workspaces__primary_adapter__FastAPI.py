@@ -109,6 +109,7 @@ from naas_abi.apps.nexus.apps.api.app.services.workspaces.background_image impor
     fetch_image_url,
 )
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.people_port import (
+    LEVEL_PATTERN,
     PeopleServicePort,
     UserStatus,
     added_result,
@@ -267,7 +268,7 @@ class WorkspaceMember(BaseModel):
     principal_id: str | None = None
     # "invited" until their first sign-in, then "active".
     status: str = "active"
-    # Workspace · Level (#1585): their level ("member", "viewer"), one choice for every
+    # Workspace · Level (#1585): their level ("member", "viewer", "external_viewer"), one choice for every
     # workspace; ``role`` "admin" when they administer this one. None: a role of
     # before, held directly.
     level: str | None = None
@@ -295,7 +296,7 @@ class WorkspaceAccessInput(BaseModel):
     capability groups (ids) they join. ``role`` is the body of before, read when
     ``level`` and ``admin`` are absent (owner is refused)."""
 
-    level: str | None = Field(default=None, pattern=r"^(viewer|member)$")
+    level: str | None = Field(default=None, pattern=LEVEL_PATTERN)
     admin: bool | None = None
     capabilities: list[str] = Field(default_factory=list, max_length=20)
     role: str | None = Field(default=None, pattern=r"^(owner|admin|member|viewer)$")
@@ -327,7 +328,7 @@ class WorkspaceMemberChange(BaseModel):
     """A member's level (it applies in every workspace they work in) and whether
     they administer this workspace; ``role``, the body of before."""
 
-    level: str | None = Field(default=None, pattern=r"^(viewer|member)$")
+    level: str | None = Field(default=None, pattern=LEVEL_PATTERN)
     admin: bool | None = None
     role: str | None = None
 
@@ -1318,7 +1319,7 @@ async def update_workspace_member(
             is None
         ):
             raise HTTPException(status_code=404, detail="Member not found")
-        if body.level == "viewer" and body.admin:
+        if body.level in ("viewer", "external_viewer") and body.admin:
             raise HTTPException(
                 status_code=400,
                 detail="A workspace admin is a Member: a Viewer administers nothing",
@@ -1787,3 +1788,113 @@ async def get_background_image(
     except BackgroundImageError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return _image_response(raw, cache="private, max-age=31536000, immutable")
+
+
+# -- portals (#2047) ---------------------------------------------------------------------
+
+
+class PortalCreate(BaseModel):
+    """A portal of the workspace: its name, its agent (``<module>/<agent>``) and its
+    app (``<module>/<app>``), both of the workspace's offer."""
+
+    name: str = Field(min_length=1, max_length=80)
+    agent: str = Field(min_length=3, max_length=300)
+    app: str | None = Field(default=None, max_length=300)
+
+
+class PortalItem(BaseModel):
+    id: str
+    name: str
+    agent: str | None
+    app: str | None
+
+
+def _portal_item(portal: Any) -> PortalItem:
+    return PortalItem(
+        id=portal.group_id,
+        name=portal.name,
+        agent="/".join(portal.agent) if portal.agent else None,
+        app="/".join(portal.app) if portal.app else None,
+    )
+
+
+@router.get(
+    "/{workspace_id}/portals",
+    dependencies=[
+        guard("InviteWorkspaceMember", literal="-", denied="Only admins can add members")
+    ],
+)
+async def list_workspace_portals(workspace_id: str) -> dict[str, list[PortalItem]]:
+    """The workspace's portals (its External viewers' agent and app)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.portals import PORTALS, PortalError
+
+    try:
+        found = await PORTALS.list(workspace_id)
+    except PortalError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"items": [_portal_item(p) for p in found]}
+
+
+@router.post(
+    "/{workspace_id}/portals",
+    dependencies=[guard("UpdateWorkspace", denied="Only admins can update workspace settings")],
+)
+async def create_workspace_portal(workspace_id: str, body: PortalCreate) -> PortalItem:
+    """Make (or set) a portal of the workspace: a group "<W> portal <name>" whose people
+    chat with its agent and open its app (``services/iam/portals.py``)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.portals import PORTALS, PortalError
+
+    try:
+        portal = await PORTALS.create(workspace_id, name=body.name, agent=body.agent, app=body.app)
+    except PortalError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _portal_item(portal)
+
+
+@router.put(
+    "/{workspace_id}/portals/{portal_id}/members/{user_id}",
+    dependencies=[
+        guard("InviteWorkspaceMember", literal="-", denied="Only admins can add members")
+    ],
+)
+async def add_workspace_portal_member(
+    workspace_id: str,
+    portal_id: str,
+    user_id: str,
+    current_user: User = Depends(get_current_user_required),
+) -> dict[str, bool]:
+    """Put a person in the portal: in the workspace at the External viewer level when
+    they have no level yet. Checked as the caller, audited."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.portals import PORTALS, PortalError
+
+    try:
+        joined = await PORTALS.add(workspace_id, portal_id, user_id, by=current_user)
+    except PortalError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except MembershipDenied as exc:
+        raise _member_denied(str(exc)) from exc
+    return {"joined": joined}
+
+
+@router.delete(
+    "/{workspace_id}/portals/{portal_id}/members/{user_id}",
+    dependencies=[
+        guard("UpdateWorkspaceMember", id="user_id", denied="Only admins can update members")
+    ],
+)
+async def remove_workspace_portal_member(
+    workspace_id: str,
+    portal_id: str,
+    user_id: str,
+    current_user: User = Depends(get_current_user_required),
+) -> dict[str, bool]:
+    """Take a person out of the portal; they stay in the workspace."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.portals import PORTALS, PortalError
+
+    try:
+        left = await PORTALS.remove(workspace_id, portal_id, user_id, by=current_user)
+    except PortalError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except MembershipDenied as exc:
+        raise _member_denied(str(exc)) from exc
+    return {"left": left}

@@ -303,9 +303,10 @@ class FeatureFlagsConfig(BaseModel):
     )
     # The features each level uses, within each workspace's offer
     # (services/iam/levels.py): a level left out keeps its default
-    # (``levels.VIEWER_FEATURES``, ``levels.MEMBER_FEATURES``). A workspace admin
-    # uses every feature. Its level policy is rewritten at the next start.
-    level_features: dict[Literal["viewer", "member"], list[FeatureKey]] = Field(
+    # (``levels.VIEWER_FEATURES``, ``levels.MEMBER_FEATURES``,
+    # ``levels.EXTERNAL_VIEWER_FEATURES``). A workspace admin uses every feature. Its
+    # level policy is rewritten at the next start.
+    level_features: dict[Literal["viewer", "member", "external_viewer"], list[FeatureKey]] = Field(
         default_factory=dict
     )
     # Whether a Viewer reads their My Files (and their platform storage). Off: the

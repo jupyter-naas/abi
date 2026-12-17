@@ -22,6 +22,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_container
 from naas_abi.apps.nexus.apps.api.app.services.people.port import (
+    LEVELS,
     AccessGateway,
     GrantNotHeldError,
     IdentityGateway,
@@ -170,7 +171,7 @@ class EngineAccessGateway(AccessGateway):
 
     async def level_of(self, user_id: str) -> Level | None:
         level = await MEMBERSHIPS.level_of(user_id)
-        return level if level in ("viewer", "member") else None  # type: ignore[return-value]
+        return level if level in LEVELS else None  # type: ignore[return-value]
 
     async def join(self, user_id: str, seat: Seat, *, by: str | None, level: Level | None) -> bool:
         try:
@@ -197,7 +198,7 @@ class EngineAccessGateway(AccessGateway):
             before = await MEMBERSHIPS.set_level(user_id, level, by=by, where=where)
         except _DENIED as exc:
             raise _refused(exc) from exc
-        return before if before in ("viewer", "member") else None  # type: ignore[return-value]
+        return before if before in LEVELS else None  # type: ignore[return-value]
 
     async def clear_level(self, user_id: str) -> None:
         await MEMBERSHIPS.clear_level(user_id)

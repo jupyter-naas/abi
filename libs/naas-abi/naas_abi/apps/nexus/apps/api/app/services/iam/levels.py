@@ -7,6 +7,7 @@
 |---|---|
 | "Viewers" (level) | ``builtin.viewer`` and "Viewer access" at ``${my workspaces}``; the viewer model sets, unscoped |
 | "Members" (level) | ``builtin.member`` and "Member access" at ``${my workspaces}``; the member model sets, unscoped |
+| "External viewers" (level, #2047) | "External viewer access" at ``${my workspaces}`` and no built-in role; "External viewer platform access" and the member model sets, unscoped |
 | "Workspace admins" | the admin model sets (every model), unscoped: whoever is in a "<W> admins" or "<O> admins" |
 | "Platform admins" | ``builtin.platform_admin``, unscoped (``users.is_superadmin``) |
 
@@ -26,6 +27,20 @@ features W offers, a Viewer W's offered apps. "Workspace admin access" (every fe
 agents, apps, workflows and pipelines) is held by "<W> admins" at ``${my workspaces}``
 with ``builtin.admin`` (``container_defaults``), bounded the same way. Neither is
 copied per workspace.
+
+**External viewer** (#2047, ADR ``docs/adr/20261217_external_viewer_level.md``) is below
+Viewer: a client's people on a portal. It holds no built-in role, so nothing of
+``builtin.viewer`` (the workspace's members, datasets, graph, ontology, search, tasks,
+maps, vectors) and no platform companion. "External viewer access" gives its features
+(chat, files and apps; ``feature_flags.level_features``) and the chat models, within W's
+offer like the other levels, and names no instance (``LEVEL_INSTANCES`` empty). What it
+does in W comes from a portal group of W (``portals``): "Portal access", the explicit
+actions written here once (``portal_access_document``, attached at W: a bound narrows
+only what a ``${my workspaces}`` policy gives, and W's offer names no Nexus action), and
+the portal's own allow-list of one agent and one app. "External viewer platform access"
+(unscoped) is what an agent turn and an app need at the platform, the discovery rows of
+a Member's platform companion on agents, apps, models and one's own runs
+(``external_platform_statements``): which agent and app is the portal's, decided first.
 
 Everything here is the platform's and written as ``api`` for no user: made on first
 need (``LEVELS.get``) and at start (``bootstrap``), found again by owner, name and
@@ -48,9 +63,12 @@ from naas_abi_core.services.iam.policy import POLICY_VERSION, PolicyDocument
 
 VIEWER = "viewer"
 MEMBER = "member"
-LEVELS_ORDER = (MEMBER, VIEWER)  # the higher first
+EXTERNAL_VIEWER = "external_viewer"
+LEVELS_ORDER = (MEMBER, VIEWER, EXTERNAL_VIEWER)  # the higher first
 
 VIEWER_FEATURES: tuple[str, ...] = ("apps",)
+# A client's people on a portal (#2047): its agent, the workspace's files, its app.
+EXTERNAL_VIEWER_FEATURES: tuple[str, ...] = ("chat", "files", "apps")
 MEMBER_FEATURES: tuple[str, ...] = (
     "apps",
     "chat",
@@ -69,9 +87,13 @@ VIEWER_ACCESS = "Viewer access"
 MEMBER_ACCESS = "Member access"
 WORKSPACE_ADMIN_ACCESS = "Workspace admin access"
 ORG_VIEW = "Organization view"
+EXTERNAL_VIEWER_ACCESS = "External viewer access"
+EXTERNAL_VIEWER_PLATFORM = "External viewer platform access"
+PORTAL_ACCESS = "Portal access"
 
 VIEWERS = "Viewers"
 MEMBERS = "Members"
+EXTERNAL_VIEWERS = "External viewers"
 PLATFORM_ADMINS = "Platform admins"
 
 # The built-in role each level holds beside its policy.
@@ -105,13 +127,34 @@ _DESCRIBED: dict[str, tuple[str, str]] = {
         'What an organization\'s people do at it ("<O> people", and its bound there): ',
         "see it and list it, nothing it holds.",
     ),
+    EXTERNAL_VIEWER_ACCESS: (
+        "What an External viewer uses where they are a member (no built-in role), within "
+        "what the workspace offers: ",
+        " and its chat models; the agent and app come from a portal group.",
+    ),
+    EXTERNAL_VIEWER_PLATFORM: (
+        "What an External viewer reaches at the platform, unscoped: ",
+        "listing, invoking and following agents, opening apps, chatting with a module's "
+        "model; which agent and app is their portal's.",
+    ),
+    PORTAL_ACCESS: (
+        "What a portal group's people do in its workspace (attached at it): ",
+        "see the workspace, their own conversations, read its files.",
+    ),
 }
+# The policies whose description names no feature.
+_FIXED = (ORG_VIEW, EXTERNAL_VIEWER_PLATFORM, PORTAL_ACCESS)
 # The level each configurable level policy is (``feature_flags.level_features``).
-_CONFIGURED: dict[str, str] = {VIEWER_ACCESS: VIEWER, MEMBER_ACCESS: MEMBER}
+_CONFIGURED: dict[str, str] = {
+    VIEWER_ACCESS: VIEWER,
+    MEMBER_ACCESS: MEMBER,
+    EXTERNAL_VIEWER_ACCESS: EXTERNAL_VIEWER,
+}
 _DEFAULT_FEATURES: dict[str, tuple[str, ...]] = {
     VIEWER_ACCESS: VIEWER_FEATURES,
     MEMBER_ACCESS: MEMBER_FEATURES,
     WORKSPACE_ADMIN_ACCESS: ADMIN_FEATURES,
+    EXTERNAL_VIEWER_ACCESS: EXTERNAL_VIEWER_FEATURES,
 }
 
 
@@ -133,7 +176,7 @@ def level_features(name: str) -> tuple[str, ...]:
 def description(name: str) -> str:
     """The description of the level policy ``name``, its features named."""
     before, after = _DESCRIBED[name]
-    if name == ORG_VIEW:
+    if name in _FIXED:
         return before + after + _KEPT
     features = level_features(name)
     named = (
@@ -147,6 +190,10 @@ def description(name: str) -> str:
 GROUP_DESCRIPTIONS: dict[str, str] = {
     VIEWERS: "The Viewer level: builtin.viewer and Viewer access in each of one's workspaces.",
     MEMBERS: "The Member level: builtin.member and Member access in each of one's workspaces.",
+    EXTERNAL_VIEWERS: (
+        "The External viewer level: External viewer access in each of one's workspaces, no "
+        "built-in role; a portal group gives its agent, its app and the workspace's files."
+    ),
     PLATFORM_ADMINS: "The platform admins (users.is_superadmin): builtin.platform_admin.",
     WORKSPACE_ADMINS: (
         "Everyone in a workspace's or an organization's admins group: every model. Nexus "
@@ -169,6 +216,8 @@ def features_statement(features: Sequence[str]) -> dict[str, Any]:
 LEVEL_INSTANCES: dict[str, tuple[str, ...]] = {
     VIEWER_ACCESS: (module_scopes.APP,),
     MEMBER_ACCESS: (module_scopes.AGENT, module_scopes.APP),
+    # Named by a portal group of the workspace, one agent and one app (``portals``).
+    EXTERNAL_VIEWER_ACCESS: (),
     # A workspace admin runs what the workspace offers and reads every run of it
     # (Orchestrations: a schedule's runs too).
     WORKSPACE_ADMIN_ACCESS: (
@@ -279,6 +328,139 @@ def no_my_files_statement() -> dict[str, Any]:
     }
 
 
+# The chat actions of a portal that need My Files: a file put into a conversation is
+# uploaded to the person's My Files, which an External viewer does not hold.
+NOT_ON_A_PORTAL: tuple[str, ...] = ("IngestConversationFile", "GetIngestionJob")
+# What a portal's people read of the workspace's files: Workspace Files (``file/workspace``),
+# never another view of the ``file`` type.
+WORKSPACE_FILES_ROOT = "workspace"
+_READ_LEVELS = ("list", "read")
+
+
+def portal_conversation_actions() -> tuple[str, ...]:
+    """The ``nexus`` actions on one's own conversations (the personal ``conversation``
+    type, as the built-in roles write it), list to write, but those of
+    ``NOT_ON_A_PORTAL``: what chat needs."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import NEXUS_ACTIONS
+
+    return tuple(
+        f"nexus:{a.spec.name}"
+        for a in NEXUS_ACTIONS
+        if a.spec.resource_types == ("conversation",)
+        and a.spec.level in (*_READ_LEVELS, "write")
+        and a.spec.name not in NOT_ON_A_PORTAL
+    )
+
+
+def portal_file_actions() -> tuple[str, ...]:
+    """The ``nexus`` actions that list and read the ``file`` type, but Organization
+    Files' (``given_files``, decided at the organization): Workspace Files read."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import given_files
+    from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import NEXUS_ACTIONS
+
+    org_files = {a for half in given_files.NEXUS_ACTIONS[given_files.ORG_FILES] for a in half}
+    return tuple(
+        f"nexus:{a.spec.name}"
+        for a in NEXUS_ACTIONS
+        if a.spec.resource_types == ("file",)
+        and a.spec.level in _READ_LEVELS
+        and f"nexus:{a.spec.name}" not in org_files
+    )
+
+
+def portal_access_document() -> PolicyDocument:
+    """ "Portal access": what a portal group's people do in its workspace, attached at
+    it (``portals``), the same for every portal. Seeing the workspace (``GetWorkspace``
+    on ``${scope}``); their own conversations (``portal_conversation_actions``, on their
+    own as the roles write a personal type); Workspace Files read, both halves: the
+    ``nexus`` actions (``portal_file_actions``) and the object storage's reads of the
+    workspace's drive (``given_files.OBJECT_READ_ACTIONS``), which the drive is placed
+    in. Each action still needs its feature, which the level gives within W's offer."""
+    from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import (
+        WORKSPACE_DRIVE_ROOT,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.iam import given_files
+    from naas_abi_core.services.object_storage.iam_catalog import object_parts
+
+    drive = "/".join(object_parts(WORKSPACE_DRIVE_ROOT))
+    return PolicyDocument.from_dict(
+        {
+            "version": POLICY_VERSION,
+            "statements": [
+                {
+                    "sid": "Workspace",
+                    "effect": "Allow",
+                    "actions": ["nexus:GetWorkspace"],
+                    "resources": ["${scope}"],
+                },
+                {
+                    "sid": "OwnConversations",
+                    "effect": "Allow",
+                    "actions": list(portal_conversation_actions()),
+                    "resources": [
+                        "${scope}/nexus:conversation/${principal.id}",
+                        "${scope}/nexus:conversation/${principal.id}/*",
+                    ],
+                },
+                {
+                    "sid": "WorkspaceFiles",
+                    "effect": "Allow",
+                    "actions": list(portal_file_actions()),
+                    "resources": [
+                        f"${{scope}}/nexus:file/{WORKSPACE_FILES_ROOT}",
+                        f"${{scope}}/nexus:file/{WORKSPACE_FILES_ROOT}/*",
+                    ],
+                },
+                {
+                    "sid": "WorkspaceDrive",
+                    "effect": "Allow",
+                    "actions": list(given_files.OBJECT_READ_ACTIONS),
+                    "resources": [f"${{scope}}/object_storage:object/{drive}/*"],
+                },
+            ],
+        }
+    )
+
+
+# What an External viewer reaches at the platform: the discovery types a portal's agent
+# and app run on. Not the modules' list, nor a workflow (a portal runs none).
+EXTERNAL_PLATFORM_TYPES = ("agent", "app", "model", "run")
+
+
+def external_platform_statements() -> list[dict[str, Any]]:
+    """The discovery rows of the roles' platform companions (core
+    ``roles.PLATFORM_TYPES``, a Member's: viewer and member actions) narrowed to
+    ``EXTERNAL_PLATFORM_TYPES``: each action on the row's resources of a type it acts
+    on (``discovery.iam_catalog``). One statement per set of resources."""
+    from naas_abi_core.services.discovery.iam_catalog import CATALOG
+
+    types_of = {a.name: set(a.resource_types) for a in CATALOG.actions}
+    grouped: dict[tuple[str, ...], list[str]] = {}
+    for row in roles.PLATFORM_TYPES:
+        if row.service != CATALOG.service:
+            continue
+        for name in (*row.viewer, *row.member):
+            kept = tuple(
+                f"abi:{CATALOG.service}:{resource}"
+                for resource in row.resources
+                if resource.split("/", 1)[0] in types_of.get(name, set())
+                and resource.split("/", 1)[0] in EXTERNAL_PLATFORM_TYPES
+            )
+            if kept:
+                actions = grouped.setdefault(kept, [])
+                if f"{CATALOG.service}:{name}" not in actions:
+                    actions.append(f"{CATALOG.service}:{name}")
+    return [
+        {
+            "sid": "Discovery" + resources[0].rsplit(":", 1)[1].split("/", 1)[0].title(),
+            "effect": "Allow",
+            "actions": actions,
+            "resources": list(resources),
+        }
+        for resources, actions in grouped.items()
+    ]
+
+
 def level_document(name: str) -> PolicyDocument:
     """The document of a generic level policy (``VIEWER_ACCESS``, ``MEMBER_ACCESS``,
     ``WORKSPACE_ADMIN_ACCESS``): its features, the module scopes it uses and the
@@ -290,10 +472,15 @@ def level_document(name: str) -> PolicyDocument:
         return PolicyDocument.from_dict(
             {"version": POLICY_VERSION, "statements": [org_view_statement()]}
         )
-    statements = [
-        features_statement(level_features(name)),
-        instances_statement(LEVEL_INSTANCES[name]),
-    ]
+    if name == EXTERNAL_VIEWER_PLATFORM:
+        return PolicyDocument.from_dict(
+            {"version": POLICY_VERSION, "statements": external_platform_statements()}
+        )
+    if name == PORTAL_ACCESS:
+        return portal_access_document()
+    statements = [features_statement(level_features(name))]
+    if LEVEL_INSTANCES[name]:
+        statements.append(instances_statement(LEVEL_INSTANCES[name]))
     if "search" in level_features(name):
         statements.append(search_sources_statement())
     if "ontology" in level_features(name):
@@ -317,16 +504,29 @@ class Levels:
     member_access: str
     workspace_admin_access: str
     org_view: str
+    external_viewers: str
+    external_viewer_access: str
+    external_viewer_platform: str
+    portal_access: str
 
     def group_of(self, level: str) -> str:
-        return {VIEWER: self.viewers, MEMBER: self.members}[level]
+        return {
+            VIEWER: self.viewers,
+            MEMBER: self.members,
+            EXTERNAL_VIEWER: self.external_viewers,
+        }[level]
 
     def level_of_group(self, group_id: str) -> str | None:
-        return {self.viewers: VIEWER, self.members: MEMBER}.get(group_id)
+        return {
+            self.viewers: VIEWER,
+            self.members: MEMBER,
+            self.external_viewers: EXTERNAL_VIEWER,
+        }.get(group_id)
 
     @property
-    def level_groups(self) -> tuple[str, str]:
-        return (self.members, self.viewers)
+    def level_groups(self) -> tuple[str, ...]:
+        """The level groups, the higher first (``LEVELS_ORDER``)."""
+        return tuple(self.group_of(level) for level in LEVELS_ORDER)
 
 
 def _pages(listing: Any, **kwargs: Any) -> list[Any]:
@@ -398,6 +598,10 @@ def find_levels(iam: Any) -> Levels | None:
             _policy(iam, MEMBER_ACCESS, make=False),
             _policy(iam, WORKSPACE_ADMIN_ACCESS, make=False),
             _policy(iam, ORG_VIEW, make=False),
+            _group(iam, EXTERNAL_VIEWERS, level=True, make=False),
+            _policy(iam, EXTERNAL_VIEWER_ACCESS, make=False),
+            _policy(iam, EXTERNAL_VIEWER_PLATFORM, make=False),
+            _policy(iam, PORTAL_ACCESS, make=False),
         )
     if any(item is None for item in found):
         return None
@@ -431,6 +635,10 @@ def ensure_levels(iam: Any) -> Levels:
             member_access=str(_policy(iam, MEMBER_ACCESS)),
             workspace_admin_access=str(_policy(iam, WORKSPACE_ADMIN_ACCESS)),
             org_view=str(_policy(iam, ORG_VIEW)),
+            external_viewers=str(_group(iam, EXTERNAL_VIEWERS, level=True)),
+            external_viewer_access=str(_policy(iam, EXTERNAL_VIEWER_ACCESS)),
+            external_viewer_platform=str(_policy(iam, EXTERNAL_VIEWER_PLATFORM)),
+            portal_access=str(_policy(iam, PORTAL_ACCESS)),
         )
         for group, role, policy in (
             (levels.viewers, roles.VIEWER, levels.viewer_access),
@@ -438,9 +646,13 @@ def ensure_levels(iam: Any) -> Levels:
         ):
             _hold(iam, role, group, MY_CONTAINERS_SCOPE)
             _hold(iam, policy, group, MY_CONTAINERS_SCOPE)
+        # No built-in role: what an External viewer does in W is a portal group's.
+        _hold(iam, levels.external_viewer_access, levels.external_viewers, MY_CONTAINERS_SCOPE)
+        _hold(iam, levels.external_viewer_platform, levels.external_viewers, None)
         for group, level in (
             (levels.viewers, "viewer"),
             (levels.members, "member"),
+            (levels.external_viewers, "external_viewer"),
             (levels.workspace_admins, "admin"),
         ):
             for model_policy in level_model_policy_ids(iam, level):  # type: ignore[arg-type]
@@ -487,6 +699,12 @@ LEVELS = LevelRegistry()
 
 __all__ = [
     "ADMIN_FEATURES",
+    "EXTERNAL_VIEWER",
+    "EXTERNAL_VIEWERS",
+    "EXTERNAL_VIEWER_ACCESS",
+    "EXTERNAL_VIEWER_FEATURES",
+    "EXTERNAL_VIEWER_PLATFORM",
+    "PORTAL_ACCESS",
     "LEVELS",
     "LEVEL_ROLE",
     "MEMBER",

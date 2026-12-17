@@ -941,9 +941,9 @@ def _plan_member(
         wanted.append(str(records[container].admins_group_id))
     if level is not None:
         wanted.append(levels.group_of(level))
-        other = levels.group_of(VIEWER if level == MEMBER else MEMBER)
-        if other in mine:
-            plan.leaves.append(other)
+        for other in levels.level_groups:
+            if other != levels.group_of(level) and other in mine:
+                plan.leaves.append(other)
     else:
         for group in levels.level_groups:
             if group in mine:

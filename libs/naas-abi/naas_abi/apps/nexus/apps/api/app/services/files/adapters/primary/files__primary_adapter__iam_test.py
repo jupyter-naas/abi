@@ -322,6 +322,41 @@ async def test_a_role_without_the_files_feature_is_refused(storage) -> None:
             assert (await http.get("/api/files/readme.md", params=ws())).status_code == 200
 
 
+@pytest.mark.asyncio
+async def test_an_external_viewer_on_a_portal_reads_the_workspace_drive_alone(storage) -> None:
+    """#2047: through their portal group, an External viewer lists and reads Workspace
+    Files, writes nothing there, and reads no other drive."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+    from naas_abi.apps.nexus.apps.api.app.services.iam.portals import PORTALS
+    from naas_abi.apps.nexus.apps.api.app.services.iam.testing import widen_org
+    from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
+
+    offer = Offer.of(agents=[("naas_abi", "Aia")], features=["chat", "files", "apps"])
+    nexus = NexusIam(features_with_roles=False)
+    with nexus.installed():
+        org = nexus.grouped_org("org-1", "Acme")
+        with as_service_account("api"):
+            widen_org(nexus.iam, org, offer)
+        alpha = nexus.grouped_workspace("org-1", "ws-1", "Alpha", offer=offer)
+        nexus.grouped_workspace("org-1", "ws-2", "Beta", offer=offer)
+        for person in ("client", "wadmin"):
+            nexus.user(person)
+        await MEMBERSHIPS.grant("wadmin", "admin", alpha.container)
+        portal = await PORTALS.create("ws-1", name="Client", agent="naas_abi/Aia")
+        await PORTALS.add("ws-1", portal.group_id, "client", by=SimpleNamespace(id="wadmin"))
+        client = _client_factory(storage)
+        async with client("client") as http:
+            assert (await http.get("/api/files/", params=ws())).status_code == 200
+            read = await http.get("/api/files/readme.md", params=ws())
+            assert read.status_code == 200, read.text
+            assert read.json()["content"] == "# one"
+            body = {"path": "new.md", "content": "x", "workspace_id": "ws-1"}
+            assert (await http.post("/api/files/", json=body)).status_code == 403
+            other = await http.get("/api/files/secret.md", params={"workspace_id": "ws-2"})
+            assert other.status_code in (403, 404)
+    assert storage.get_object(WS1, "readme.md") == b"# one"
+
+
 # -- Organization Files ----------------------------------------------------------
 
 ORG1 = "naas_abi/organization-drive/org-1"

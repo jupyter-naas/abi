@@ -20,6 +20,10 @@ or by its bare name when no other agent has it. An engine agent of the same name
 wins. The run is placed in the workspace the turn is decided in, and only the
 prompt crosses to the module. A failure before the answer ends as a generic
 message; the reason is logged, never sent.
+
+Each turn is kept as the caller's Nexus conversation in the workspace it is decided in
+(``conversations.record_turn``, after the answer: the response is unchanged), so a
+portal's chats are listed with the person's Nexus chats (#2047).
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -55,6 +59,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.authz import (
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_of
+from naas_abi.apps.nexus.apps.api.app.services.openai_gateway import conversations
 from naas_abi_core.services.agent.context import (
     agent_usable_module_scopes,
     agent_workspace_enabled_class_names,
@@ -397,6 +402,18 @@ async def _sse(
     yield "data: [DONE]\n\n"
 
 
+async def _recorded(
+    deltas: AsyncIterator[str], record: Callable[[str], Awaitable[None]]
+) -> AsyncGenerator[str, None]:
+    """``deltas`` as they come, then the whole answer recorded (``record``) once
+    they end."""
+    parts: list[str] = []
+    async for delta in deltas:
+        parts.append(delta)
+        yield delta
+    await record("".join(parts))
+
+
 # A hidden chat-id marker embedded in each assistant reply. The client (Continue)
 # resends prior assistant messages verbatim, so the id round-trips back to us; the
 # markdown renderer hides the HTML comment from the user.
@@ -582,15 +599,28 @@ async def chat_completions(
             models=models,
         )
 
+    prompt = next((m.content for m in reversed(body.messages) if m.role == "user"), "")
+
+    async def record(answer: str) -> None:
+        await conversations.record_turn(
+            user=current_user,
+            workspace_id=where,
+            chat_id=chat_id,
+            agent=body.model,
+            prompt=prompt,
+            answer=answer,
+        )
+
     if body.stream:
         return StreamingResponse(
-            _sse(completion_id, body.model, deltas, marker),
+            _sse(completion_id, body.model, _recorded(deltas, record), marker),
             media_type="text/event-stream",
         )
 
     text = ""
     async for delta in deltas:
         text += delta
+    await record(text)
     text += marker
     return {
         "id": completion_id,
