@@ -194,7 +194,10 @@ def test_engine_adds_dataset_maintenance_as_a_kernel_job_owner_in_nats_mode():
         e._Engine__nats_dependencies = None  # type: ignore[attr-defined]
         e._Engine__modules = {"acme.jobs": _Jobs()}  # type: ignore[attr-defined]
         e._Engine__services = SimpleNamespace(  # type: ignore[attr-defined]
-            dataset_available=lambda: True, dataset=object(), all=[]
+            dataset_available=lambda: True,
+            dataset=object(),
+            triple_store_snapshot_available=lambda: False,
+            all=[],
         )
         return e
 
@@ -398,7 +401,9 @@ def _bare_engine(Engine, nats):
     credentials, and no IAM of its own."""
     e = Engine.__new__(Engine)
     e._Engine__configuration = SimpleNamespace(nats=nats)  # type: ignore[attr-defined]
-    e._Engine__services = SimpleNamespace(iam_available=lambda: False)  # type: ignore[attr-defined]
+    e._Engine__services = SimpleNamespace(  # type: ignore[attr-defined]
+        iam_available=lambda: False, events_available=lambda: False
+    )
     e._Engine__credentials = TEST_TOKENS.source("engine")  # type: ignore[attr-defined]
     e._Engine__job_loader = None  # type: ignore[attr-defined]
     e._Engine__job_loader_lock = threading.Lock()  # type: ignore[attr-defined]

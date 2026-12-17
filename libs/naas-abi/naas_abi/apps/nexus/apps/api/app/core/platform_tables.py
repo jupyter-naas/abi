@@ -40,11 +40,23 @@ class PlatformTableEntry:
     label: str
     section: str
     description: str
+    # A read model: derived from another store, rebuilt from it, never edited here.
+    derived: bool = False
 
 
 def _section(label: str, *tables: tuple[str, str, str]) -> list[PlatformTableEntry]:
     return [
         PlatformTableEntry(name=name, label=table_label, section=label, description=description)
+        for name, table_label, description in tables
+    ]
+
+
+def _derived(label: str, *tables: tuple[str, str, str]) -> list[PlatformTableEntry]:
+    """Tables of a read model (#1737): the triple store is their source of truth."""
+    return [
+        PlatformTableEntry(
+            name=name, label=table_label, section=label, description=description, derived=True
+        )
         for name, table_label, description in tables
     ]
 
@@ -106,7 +118,12 @@ _ENTRIES: list[PlatformTableEntry] = [
         ),
         ("secrets", "Secrets", "Workspace secrets (values are encrypted)."),
         ("rate_limit_events", "Rate limit events", "Requests counted by the rate limiter."),
-        ("audit_logs", "Audit logs", "Security-relevant actions: who did what, from where."),
+        (
+            "audit_logs",
+            "Audit logs",
+            "Audit records of earlier releases, read only: copied once into the event log, "
+            "where sign-ins, sign-outs and administration changes are recorded now.",
+        ),
         (
             "iam_migrations",
             "IAM migrations",
@@ -214,9 +231,38 @@ _ENTRIES: list[PlatformTableEntry] = [
         ("graph_edges", "Graph edges", "Workspace graph edges."),
         ("graph_views", "Graph views", "Saved graph views."),
     ),
+    *_derived(
+        "Graph",
+        (
+            "knowledge_graphs",
+            "Knowledge graphs",
+            "The knowledge graphs of the triple store's catalog, projected for the Knowledge "
+            "graph page's list. Derived: rebuilt from the triple store.",
+        ),
+        (
+            "graph_stats",
+            "Graph and ontology stats",
+            "Counts of each graph and ontology with when they were computed. Derived: "
+            "recomputed in the background.",
+        ),
+        (
+            "graph_terms",
+            "Graph terms",
+            "Classes and individuals of each graph (label, type), what search reads. Derived: "
+            "reindexed from the triple store.",
+        ),
+    ),
+    *_derived(
+        "Ontology",
+        (
+            "ontology_catalog",
+            "Ontology catalog",
+            "The ontologies of the modules and the workspaces, projected for the Ontology "
+            "page's list. Derived: rebuilt from the modules and the triple store.",
+        ),
+    ),
     *_section(
         "Ontology",
-        ("ontologies", "Ontologies", "Ontologies per workspace."),
         (
             "ontology_icons",
             "Ontology icons",
@@ -283,8 +329,6 @@ EXCLUDED_TABLES: dict[str, str] = {
     "for a person to read or change.",
     "oidc_login_requests": "Sign-ins in flight: each row is a PKCE code verifier, a nonce and "
     "hashed state, kept for minutes. Nothing in it is worth reading and all of it is secret.",
-    "abi_servers": "No migration creates it (a model of the legacy ABI server routes): nexus.db "
-    "has no such table.",
 }
 
 # Credentials are masked wherever they appear: password and token hashes, sign-in and
@@ -325,6 +369,7 @@ class PlatformTableSummary:
     section: str
     rows: int | None
     columns: int | None = None
+    derived: bool = False
 
 
 @dataclass
@@ -457,6 +502,7 @@ async def list_platform_tables(db: AsyncSession) -> list[PlatformTableSummary]:
                 description=entry.description,
                 rows=rows,
                 columns=column_counts.get(name),
+                derived=entry.derived,
             )
         )
     return summaries

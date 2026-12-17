@@ -14,6 +14,9 @@ class TenantResponse(BaseModel):
         icon_emoji: str | None = None
 
     name: str | None = None
+    # The platform's domain and its ontology namespace (read-only, from the configuration).
+    domain: str | None = None
+    ontology_namespace: str
     tab_title: str
     favicon_url: str | None = None
     logo_url: str | None = None
@@ -43,6 +46,9 @@ class TenantResponse(BaseModel):
     show_terms_footer: bool
     show_powered_by: bool
     login_footer_text: str | None = None
+    # The theme a browser with none yet starts in (``tenant.default_theme``); null:
+    # the web app's own default.
+    default_theme: str | None = None
     apps: list[ExternalAppResponse] = Field(default_factory=list)
 
 

@@ -143,6 +143,8 @@ export type GraphsSummary = {
   write: number;
   /** Every graph of its organization, the ones made later included. */
   read_all: boolean;
+  /** Every graph of its organization is written too. */
+  write_all?: boolean;
   /** Its own graphs are offered (false: excluded). */
   include_owned: boolean;
   /** Its members may create graphs. */
@@ -159,6 +161,7 @@ export function graphsSummaryLines(graphs: GraphsSummary): string[] {
       : `${plural(graphs.read, 'graph', 'graphs')} given to read, ${graphs.write} of them to write.`,
   ];
   if (graphs.read_all) lines.push('Every graph of its organization is read, the ones made later too.');
+  if (graphs.read_all && graphs.write_all) lines.push('Every graph of its organization is written too.');
   if (!graphs.include_owned) lines.push('Its own graphs are excluded.');
   if (!graphs.allow_create) lines.push('Creating graphs is closed.');
   return lines;

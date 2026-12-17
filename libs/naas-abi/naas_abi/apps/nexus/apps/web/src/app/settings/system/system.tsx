@@ -98,7 +98,7 @@ function SystemViewBody({ view }: { view: SystemView }) {
         <View state={modules} render={(data) => <SystemModules view={data} onChanged={refresh} />} />
       )}
       {view === 'nats' && <SystemNats server={server} connections={connections} jetstream={jetstream} />}
-      {view === 'events' && <ActivityDashboard scope="platform" nonce={nonce} />}
+      {view === 'events' && <ActivityDashboard nonce={nonce} />}
       {view === 'requests' && <RequestsDashboard scope="platform" nonce={nonce} />}
     </SystemFrame>
   );

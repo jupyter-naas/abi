@@ -248,6 +248,55 @@ An instance that mounts its own `linkedin/owners` and `linkedin/imports` routes
 can switch on `imports.linkedin` for an "Import LinkedIn data" button on the
 home page and the topbar (`web/components/LinkedInImport.js`).
 
+## Search speed
+
+A directory held in memory (`MemoryPeopleStore`, what a workspace reads) is
+searched through a word index (`scripts/search_index.py`): each person's
+searchable words are folded once, when the store is first searched, and a
+query reads only the words its tokens start. Ranking, facets and paging run on
+arrays; only the page shown becomes result rows. A query takes a few
+milliseconds at 13,600 people (it took 200-320 ms scanning everyone).
+
+Building the index takes about half a second at that size, once per store: after
+a worker starts, after a sync, after a curation change. It runs in the
+background, and until it is there search scans as before, so no request waits
+for it. A directory read through SQL (`DatasetService`) is still scanned.
+`scripts/search_index_test.py` holds the index and the scan side by side:
+same results, same order, same facets, page for page.
+
+## Names and duplicates (curation)
+
+A LinkedIn import states the name the export gives each connection as
+`linkedin:profile_name`; the person's `rdfs:label` starts as that name. In a
+workspace directory (`workspace_dataset` or `workspace_graphs`), a viewer who
+may write one of the workspace's people graphs (not merely their own LinkedIn
+graph) sees two more actions on a profile:
+
+- **Edit name**: the label the person is shown under. The LinkedIn name stays
+  shown under it, and both stay searchable. `PUT <prefix>/people/<slug>/label`
+  (`{"label": ""}` goes back to the source's name).
+- **Merge a duplicate…**: pick the other record, compare both side by side
+  (`GET <prefix>/people/<slug>/merge-preview?other=`), choose which one stays and
+  the name it is shown under, then `POST <prefix>/people/<slug>/merge`
+  (`{"other", "label", "profile_name"}`). Search lists one person; the other
+  record's profile link opens the one kept; sections are united without
+  repeats and connections re-pointed without a connection to oneself.
+  Repeating a merge answers `already_merged`.
+
+These decisions are not written into the imported graphs, which the next
+import replaces. They live in the workspace's curation graph
+(`http://ontology.naas.ai/graph/<workspace_id>/<namespace>/curation`, or
+`data.curation_graph`) as `abi:display_label`, `abi:mergedInto` / `owl:sameAs`
+and one `prov:Activity` per change (who, when), and `scripts/curation.py`
+applies them over the tables when a workspace's directory is read. Another
+workspace is not affected.
+
+An import keeps a merge: pass `curation.read_import_redirects(store, config,
+workspace_id)` as the pipeline's `merged_people` and the person kept is
+written instead of the duplicate. Graphs imported before `linkedin:profile_name`
+existed get it from `scripts/backfill_profile_names.py --graph <iri> [--apply]`
+(dry run by default; labels are left alone), then a sync of their datasets.
+
 The People network is the same graph page focused on the search instead of a
 person (`ontologies/modules/SearchOntology.ttl`): the query at the centre, one
 search match per place its words were found, and what matched - an act of

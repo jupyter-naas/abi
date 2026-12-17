@@ -68,6 +68,23 @@ def system_drive_root() -> str:
     return SYSTEM_DRIVE_ROOT
 
 
+# Each drive's root and its scope; a key under none is System Files.
+_DRIVE_SCOPES = (
+    (WORKSPACE_DRIVE_ROOT, SCOPE_WORKSPACE),
+    (ORGANIZATION_DRIVE_ROOT, SCOPE_ORGANIZATION_DRIVE),
+    (PLATFORM_DRIVE_ROOT, SCOPE_PLATFORM_DRIVE),
+    (MY_DRIVE_ROOT, SCOPE_MY_DRIVE),
+)
+
+
+def drive_scope_of(key: str) -> str:
+    """The scope of the drive a storage key lies in: System Files for a key in none."""
+    for root, scope in _DRIVE_SCOPES:
+        if key.startswith(f"{root}/"):
+            return scope
+    return SCOPE_SYSTEM_DRIVE
+
+
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
 

@@ -1,6 +1,7 @@
 """Apps, app projects and the marketplace of modules."""
 
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.dsl import action, rtype
+from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.events import APP_PROJECT_SUBMITTED
 
 TYPES = (rtype("app"), rtype("app_project"), rtype("module"))
 
@@ -29,7 +30,9 @@ ACTIONS = (
     action("DeleteAppProject", "write", "app_project", feature="apps"),
     # The link that serves a project's draft in a sandbox: viewing, not editing.
     action("PreviewAppProject", "read", "app_project", feature="apps"),
-    action("SubmitAppProject", "write", "app_project", feature="apps"),
+    action(
+        "SubmitAppProject", "write", "app_project", feature="apps", events=APP_PROJECT_SUBMITTED
+    ),
     # The marketplace of modules and its pricing.
     action("ListModules", "list", "module", feature="marketplace"),
     action("GetMarketplaceConfig", "read", "module", feature="marketplace"),

@@ -29,6 +29,7 @@ from naas_abi_core.services.iam.names import resource_name
 from naas_abi_core.services.identity.iam_catalog import SERVICE
 from naas_abi_core.services.identity.IdentityPorts import (
     AuthenticatedUser,
+    IdentityError,
     IdentityProvider,
     IIdentityService,
     OIDCHttpPort,
@@ -45,6 +46,9 @@ from naas_abi_core.services.identity.IdentityPorts import (
     UnknownProviderError,
     VerifiedToken,
 )
+from naas_abi_core.services.identity.ontologies.modules.IdentityEventOntology import (
+    SignIn as SignInEvent,
+)
 from naas_abi_core.services.identity.provider_keys import ProviderKeys
 from naas_abi_core.services.identity.token_verifier import (
     CLOCK_SKEW_SECONDS,
@@ -60,6 +64,27 @@ USER_WRITER = "engine"
 # RFC 7636 §4.2: BASE64URL(SHA256(verifier)), 43 characters.
 _CODE_CHALLENGE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 _CODE_VERIFIER = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")
+# What ``identity:SignIn`` records: a person's interactive sign-in (a relying
+# party's authorization code exchanged, the built-in login's email code
+# included) and how it ended, and the refresh of a session refused because its
+# user is suspended or deleted. Never a token verification, a token exchange or
+# a refresh that succeeds: the records follow sign-ins, not requests.
+METHOD_CODE = "code"
+METHOD_REFRESH = "refresh"
+OUTCOME_SIGNED_IN = "signed_in"
+OUTCOME_FAILED = "failed"
+
+
+class EventEmitter(Protocol):
+    """What identity needs of the event service: ``EventService.emit``."""
+
+    def emit(self, event: Any) -> Any: ...
+
+
+def _process_events() -> EventEmitter | None:
+    from naas_abi_core.engine.context import get_default_event_service
+
+    return get_default_event_service()
 
 
 if TYPE_CHECKING:
@@ -148,6 +173,7 @@ class IdentityService(IIdentityService):
         refetch_seconds: float = 30.0,
         clock: Callable[[], float] = time.time,
         provisioning: Mapping[str, ProvisioningPort] | None = None,
+        events: EventEmitter | None = None,
     ) -> None:
         names = [p.name for p in providers]
         if len(set(names)) != len(names):
@@ -186,6 +212,9 @@ class IdentityService(IIdentityService):
             clock_skew_seconds=clock_skew_seconds,
             clock=clock,
         )
+        # Where sign-ins are recorded (``identity:SignIn``): the engine's event
+        # service; None sends them to the process's, if any.
+        self.events: EventEmitter | None = events
 
     # =========================================================================
     # Providers
@@ -303,6 +332,63 @@ class IdentityService(IIdentityService):
             principal_id=record.id, token=verified, group_ids=tuple(groups)
         )
 
+    def _record_sign_in(
+        self,
+        provider: str,
+        *,
+        method: str,
+        outcome: str,
+        subject: str | None = None,
+        user_id: str | None = None,
+        reason: str | None = None,
+    ) -> None:
+        """Record a sign-in (``identity:SignIn``): the provider, the person's id
+        there and in IAM when known, how, with what outcome and, for a failure,
+        its error code; never a token, an email or an error's message. Best
+        effort: the sign-in stands whatever the event log does."""
+        events = self.events if self.events is not None else _process_events()
+        if events is None:
+            return
+        try:
+            events.emit(
+                SignInEvent(
+                    provider=provider,
+                    subject=subject,
+                    user_id=user_id,
+                    method=method,
+                    outcome=outcome,
+                    reason=reason,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - the sign-in is the source of truth
+            logger.warning(f"IdentityService: failed to publish event: {exc}")
+
+    def _record_refused(
+        self,
+        provider: str,
+        method: str,
+        error: IdentityError,
+        verified: VerifiedToken | None,
+    ) -> None:
+        """A sign-in that failed (``failed``, with its code), or whose user was
+        refused (the user's status: ``suspended``, ``deleted``)."""
+        if isinstance(error, PrincipalSuspendedError):
+            self._record_sign_in(
+                provider,
+                method=method,
+                outcome=error.status,
+                subject=verified.subject if verified is not None else None,
+                user_id=error.principal_id,
+            )
+            return
+        self._record_sign_in(
+            provider,
+            method=method,
+            outcome=OUTCOME_FAILED,
+            subject=verified.subject if verified is not None else None,
+            reason=_failure_reason(error),
+        )
+
     # =========================================================================
     # Provisioning (an invitation's first step)
     # =========================================================================
@@ -414,22 +500,48 @@ class IdentityService(IIdentityService):
         configured = self._signing_in(provider)
         if not _CODE_VERIFIER.match(code_verifier):
             raise ValueError("code_verifier is not an RFC 7636 verifier")
-        tokens = self._token_request(
-            configured,
-            {
-                "grant_type": "authorization_code",
-                "code": code,
-                "redirect_uri": redirect_uri,
-                "code_verifier": code_verifier,
-            },
+        verified: VerifiedToken | None = None
+        try:
+            tokens = self._token_request(
+                configured,
+                {
+                    "grant_type": "authorization_code",
+                    "code": code,
+                    "redirect_uri": redirect_uri,
+                    "code_verifier": code_verifier,
+                },
+            )
+            verified = self._verify_issued(configured, tokens, nonce=nonce)
+            user = self._authenticate(verified)
+        except IdentityError as exc:
+            # The relying party was allowed the sign-in (above): what the person
+            # did failed, or they are refused.
+            self._record_refused(provider, METHOD_CODE, exc, verified)
+            raise
+        self._record_sign_in(
+            provider,
+            method=METHOD_CODE,
+            outcome=OUTCOME_SIGNED_IN,
+            subject=verified.subject,
+            user_id=user.principal_id,
         )
-        verified = self._verify_issued(configured, tokens, nonce=nonce)
-        return self._sign_in(self._authenticate(verified), tokens)
+        return self._sign_in(user, tokens)
 
     def refresh(
         self, provider: str, *, refresh_token: str, principal_id: str
     ) -> SignIn:
+        """A session refreshed: not a sign-in, so not recorded, unless its user
+        is refused as suspended or deleted (``identity:SignIn``, ``refresh``)."""
         configured = self._signing_in(provider)
+        try:
+            return self._refresh(configured, refresh_token, principal_id)
+        except PrincipalSuspendedError as exc:
+            self._record_refused(provider, METHOD_REFRESH, exc, None)
+            raise
+
+    def _refresh(
+        self, configured: IdentityProvider, refresh_token: str, principal_id: str
+    ) -> SignIn:
         tokens = self._token_request(
             configured,
             {"grant_type": "refresh_token", "refresh_token": refresh_token},
@@ -591,6 +703,16 @@ class IdentityService(IIdentityService):
         if provider is None:
             raise not_found()
         return provider
+
+
+def _failure_reason(error: IdentityError) -> str:
+    """A failed sign-in's code, never its message (which can echo values): the
+    provider's OAuth error, the token check that refused, else the kind."""
+    if isinstance(error, SignInError):
+        return error.error
+    if isinstance(error, TokenRejectedError):
+        return error.reason
+    return type(error).__name__
 
 
 # The configured name pattern (EngineConfiguration_Identity).

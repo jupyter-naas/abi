@@ -49,26 +49,40 @@ export function usePagedRows<T>(
   };
 }
 
-/**
- * Under a settings table: which rows show ("Rows 21–40 of 141"), how many a page holds (20, 50
- * or 100) and Previous / Next. Shown once the rows are more than the smallest page.
- */
-export function TablePager<T>({ total, paged }: { total: number; paged: PagedRows<T> }) {
-  if (total <= PAGE_SIZES[0]) return null;
-  const { window, size, setSize, setPage } = paged;
+/** The pager's markup, the same for rows paged here and rows the server pages. */
+function PagerNav({
+  rowsShown,
+  size,
+  onSize,
+  pageLabel,
+  canPrevious,
+  canNext,
+  onPrevious,
+  onNext,
+  busy = false,
+}: {
+  rowsShown: string;
+  size: PageSize;
+  onSize: (size: PageSize) => void;
+  pageLabel: string;
+  canPrevious: boolean;
+  canNext: boolean;
+  onPrevious: () => void;
+  onNext: () => void;
+  busy?: boolean;
+}) {
   return (
-    <nav className="settings-table-pager" aria-label="Table pages" data-pager="">
-      <span data-field="rows-shown">
-        Rows {(window.start + 1).toLocaleString()}–{window.end.toLocaleString()} of {total.toLocaleString()}
-      </span>
+    <nav className="settings-table-pager" aria-label="Table pages" aria-busy={busy || undefined} data-pager="">
+      <span data-field="rows-shown">{rowsShown}</span>
       <span className="settings-table-pager-controls">
         <label className="settings-table-pager-size">
           Rows per page
           <select
             value={size}
-            onChange={(event) => setSize(Number(event.target.value) as PageSize)}
+            onChange={(event) => onSize(Number(event.target.value) as PageSize)}
             aria-label="Rows per page"
             data-field="page-size"
+            disabled={busy}
           >
             {PAGE_SIZES.map((option) => (
               <option key={option} value={option}>
@@ -80,22 +94,20 @@ export function TablePager<T>({ total, paged }: { total: number; paged: PagedRow
         <button
           type="button"
           className="settings-table-pager-button"
-          onClick={() => setPage(window.page - 1)}
-          disabled={window.page === 0}
+          onClick={onPrevious}
+          disabled={busy || !canPrevious}
           aria-label="Previous page"
           data-action="previous-page"
         >
           <ChevronLeft size={14} />
           Previous
         </button>
-        <span>
-          Page {window.page + 1} of {window.pageCount}
-        </span>
+        <span>{pageLabel}</span>
         <button
           type="button"
           className="settings-table-pager-button"
-          onClick={() => setPage(window.page + 1)}
-          disabled={window.page >= window.pageCount - 1}
+          onClick={onNext}
+          disabled={busy || !canNext}
           aria-label="Next page"
           data-action="next-page"
         >
@@ -104,5 +116,71 @@ export function TablePager<T>({ total, paged }: { total: number; paged: PagedRow
         </button>
       </span>
     </nav>
+  );
+}
+
+/**
+ * Under a settings table: which rows show ("Rows 21–40 of 141"), how many a page holds (20, 50
+ * or 100) and Previous / Next. Shown once the rows are more than the smallest page.
+ */
+export function TablePager<T>({ total, paged }: { total: number; paged: PagedRows<T> }) {
+  if (total <= PAGE_SIZES[0]) return null;
+  const { window, size, setSize, setPage } = paged;
+  return (
+    <PagerNav
+      rowsShown={`Rows ${(window.start + 1).toLocaleString()}–${window.end.toLocaleString()} of ${total.toLocaleString()}`}
+      size={size}
+      onSize={setSize}
+      pageLabel={`Page ${window.page + 1} of ${window.pageCount}`}
+      canPrevious={window.page > 0}
+      canNext={window.page < window.pageCount - 1}
+      onPrevious={() => setPage(window.page - 1)}
+      onNext={() => setPage(window.page + 1)}
+    />
+  );
+}
+
+/**
+ * The same pager over rows the server pages (an offset and a limit, then `has_more`): `page`
+ * and `size` are what the server is asked for (offset = page × size), `rows` what that page
+ * holds. The total is not known: "Rows 51–100", "Page 2". A new page size keeps the first row
+ * shown in view. The table shows the server's page whole: it pages nothing itself.
+ */
+export function ServerTablePager({
+  page,
+  size,
+  rows,
+  hasMore,
+  busy = false,
+  onChange,
+}: {
+  page: number;
+  size: PageSize;
+  rows: number;
+  hasMore: boolean;
+  /** A page is being read: the controls wait. */
+  busy?: boolean;
+  onChange: (next: { page: number; size: PageSize }) => void;
+}) {
+  if (page === 0 && !hasMore && rows <= PAGE_SIZES[0]) return null;
+  const start = page * size;
+  return (
+    <PagerNav
+      rowsShown={
+        busy
+          ? 'Loading rows…'
+          : rows > 0
+            ? `Rows ${(start + 1).toLocaleString()}–${(start + rows).toLocaleString()}`
+            : 'No rows on this page'
+      }
+      size={size}
+      onSize={(next) => onChange({ page: Math.floor(start / next), size: next })}
+      pageLabel={`Page ${page + 1}`}
+      canPrevious={page > 0}
+      canNext={hasMore}
+      onPrevious={() => onChange({ page: page - 1, size })}
+      onNext={() => onChange({ page: page + 1, size })}
+      busy={busy}
+    />
   );
 }

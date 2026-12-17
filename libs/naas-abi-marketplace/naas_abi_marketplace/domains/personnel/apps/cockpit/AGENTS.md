@@ -13,8 +13,9 @@ reorder, rename, disable, or change the URL of a registered page, but cannot
 create a component. Page access is the `public` permission only; dataset
 routes enforce it. Every `/api/personnel-cockpit` route (config included)
 needs, in Nexus, the signed-in user and their membership of the workspace the
-cockpit is opened in (`?workspace_id=`, `api/access.py`); without Nexus, the
-engine's API key. The browser sends both through `web/lib/nexus.js`
+cockpit is opened in (`?workspace_id=`, `api/access.py`), with a session or a
+personal key (`abi_pk_`); without Nexus, no one (401): there is no shared
+deployment key. The browser sends both through `web/lib/nexus.js`
 (`cockpitFetch`). The local dev server (127.0.0.1) overrides that check.
 Missing-dataset errors name the storage key, never a path on the server.
 

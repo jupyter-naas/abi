@@ -80,20 +80,8 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(created_at);
 
--- ============================================
--- Ontologies
--- ============================================
-CREATE TABLE IF NOT EXISTS ontologies (
-    id VARCHAR(255) PRIMARY KEY,
-    workspace_id VARCHAR(255) NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-    name VARCHAR(255) NOT NULL,
-    description TEXT,
-    schema VARCHAR(255) NOT NULL, -- JSON schema
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX IF NOT EXISTS idx_ontologies_workspace ON ontologies(workspace_id);
+-- (An `ontologies` table, unused, was created here: 0077 dropped it. The ontologies'
+-- catalog is the graph read model's `ontology_catalog`.)
 
 -- ============================================
 -- Graph Nodes

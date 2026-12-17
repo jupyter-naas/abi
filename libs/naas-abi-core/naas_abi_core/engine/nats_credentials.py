@@ -245,13 +245,17 @@ def issuer_source(
     """Tokens of the engine's own service account ``name``, signed in process,
     for ``audience`` (``abi:host:<recipient>`` for the calls it makes to one module
     host). ``api`` and ``engine`` carry the users they serve in a delegation
-    (``token_for``); a host token is the account's own."""
+    (``token_for``); a host token is the account's own.
+
+    The source never hands out a held token IAM refuses (``_revoked``): its
+    own token once ``name`` is revoked, a delegation once its user or its actor
+    (``name``, or the module of its recipient) is. It gets a new one instead."""
     delegates = audience == NATS_AUDIENCE and name in DELEGATING_ACCOUNTS
     return _auth().RenewingTokenSource(
         name,
         lambda: iam.issue_service_token(name, audience=audience),
         delegate=delegation(iam, name) if delegates else None,
-        revoked=_revoked_since(iam) if delegates else None,
+        revoked=_revoked(iam),
     )
 
 
@@ -291,13 +295,13 @@ class JobAccountSource:
         return getattr(self._engine, name)
 
 
-def _revoked_since(iam: Any) -> Callable[[Any, IssuedToken], bool]:
-    """Whether a delegation was made at or before its user's tokens were
-    revoked (IAM's floor): the cache must not hand it out again. Its issue
-    instant is ``abi_iat_us``, else ``iat``; one it cannot read counts as
-    revoked."""
+def _revoked(iam: IAMService) -> Callable[[IssuedToken], bool]:
+    """Whether IAM refuses a token a source holds, by the rule every verifier
+    uses (``IAMService.token_revoked``): it was issued at or before the
+    revocation floor of its subject or of its actor. The issue instant is
+    ``abi_iat_us``, else ``iat``; a token it cannot read counts as revoked."""
 
-    def revoked(user: Any, issued: IssuedToken) -> bool:
+    def revoked(issued: IssuedToken) -> bool:
         import jwt
         from naas_abi_core.engine.nats_auth import (
             InvalidServiceTokenError,
@@ -310,7 +314,7 @@ def _revoked_since(iam: Any) -> Callable[[Any, IssuedToken], bool]:
             )
         except (jwt.InvalidTokenError, InvalidServiceTokenError):
             return True
-        return bool(iam.revoked_since(user.id, claims.issued_instant))
+        return bool(iam.token_revoked(claims))
 
     return revoked
 

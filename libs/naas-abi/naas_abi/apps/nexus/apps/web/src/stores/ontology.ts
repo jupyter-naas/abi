@@ -514,7 +514,6 @@ export const useOntologyStore = create<OntologyState>()(
           console.error('Failed to clear ontology cache:', err);
         }
         set((state) => ({ graphRefreshTrigger: state.graphRefreshTrigger + 1 }));
-        await get().fetchItems();
       },
       
       getWorkspaceItems: () => {
@@ -635,8 +634,8 @@ export const useOntologyStore = create<OntologyState>()(
     {
       name: 'nexus-ontology',
       storage: createDeferredStorage(),
+      // Not the classes and relations (`items`): over a megabyte, read again when needed.
       partialize: (state) => ({
-        items: state.items,
         expandedFolders: state.expandedFolders,
         referenceOntologies: state.referenceOntologies,
         expandedReferences: state.expandedReferences,

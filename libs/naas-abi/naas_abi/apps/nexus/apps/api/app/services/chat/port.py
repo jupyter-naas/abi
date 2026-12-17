@@ -40,16 +40,6 @@ class ChatAgentRecord:
 
 
 @dataclass
-class ChatInferenceServerRecord:
-    id: str
-    workspace_id: str
-    name: str
-    type: str
-    endpoint: str
-    api_key: str | None
-
-
-@dataclass
 class ChatSecretRecord:
     encrypted_value: str
 
@@ -173,12 +163,6 @@ class ChatPersistencePort(ABC):
 
     @abstractmethod
     async def list_agent_names_by_ids(self, agent_ids: set[str]) -> dict[str, str]:
-        pass
-
-    @abstractmethod
-    async def get_enabled_workspace_abi_server(
-        self, workspace_id: str
-    ) -> ChatInferenceServerRecord | None:
         pass
 
     @abstractmethod

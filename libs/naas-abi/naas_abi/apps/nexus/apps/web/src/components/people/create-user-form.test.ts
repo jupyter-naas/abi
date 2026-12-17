@@ -126,9 +126,18 @@ describe('Create user, from a workspace', () => {
       capabilities: ['grp_runners'],
       provider: undefined,
       profile: undefined,
+      notify: true,
     });
     expect(api.createInOrganization).not.toHaveBeenCalled();
     expect(onCreated).toHaveBeenCalledWith(CREATED, expect.objectContaining({ route: 'workspace' }));
+  });
+
+  it('creates them with no email when the invitation is unchecked', async () => {
+    const { api } = await render({ attachedWorkspace: { id: 'ws-research', name: 'Research' } });
+    await mounted!.type(mounted!.host.querySelector('#create-user-email'), 'zoe@other.org');
+    await mounted!.click(mounted!.host.querySelector('[data-field="notify"] input[type="checkbox"]'));
+    await create();
+    expect(api.createInWorkspace).toHaveBeenCalledWith('ws-research', expect.objectContaining({ notify: false }));
   });
 
   it('makes them the workspace admin, as a Member', async () => {

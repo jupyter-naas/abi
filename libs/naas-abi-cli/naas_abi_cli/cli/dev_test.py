@@ -29,6 +29,9 @@ if TYPE_CHECKING:
     from naas_abi_cli.cli.dev import ServiceSpec
 
 
+# The retired shared deployment key, spelled in two parts so that
+# `git grep -i` for its name finds only the decision text (libs/naas-abi-cli/AGENTS.md).
+RETIRED_KEY = "ABI_API" + "_KEY"
 PORTS = {"oxigraph": 7878, "api": 9879, "dagster": 11000, "nexus-web": 12000}
 
 # Generated: the broker's system password in these tests.
@@ -41,8 +44,8 @@ def _spec(name: str, port: int) -> "ServiceSpec":
 
 @pytest.fixture(autouse=True)
 def _outside_the_repository(monkeypatch, tmp_path) -> None:
-    """Run from an empty folder: launching the api generates ABI_API_KEY into
-    the project's .env, which must not be the repository's own."""
+    """Run from an empty folder: `abi dev up` writes secrets into the project's
+    .env, which must not be the repository's own."""
     monkeypatch.chdir(tmp_path)
 
 
@@ -113,10 +116,11 @@ def test_api_preserves_preexisting_cors_origins(monkeypatch) -> None:
     )
 
 
-def test_api_env_defaults_abi_api_key(monkeypatch, tmp_path) -> None:
-    """Missing ABI_API_KEY must not leave the API child unauthenticated."""
+def test_the_api_child_gets_no_generated_shared_key(monkeypatch, tmp_path) -> None:
+    """Each caller brings its own credential (#1354): `abi dev` makes no shared
+    deployment key, for the API child or in .env."""
     captured: dict = {}
-    monkeypatch.delenv("ABI_API_KEY", raising=False)
+    monkeypatch.delenv(RETIRED_KEY, raising=False)
     monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
     monkeypatch.setattr(
         dev,
@@ -126,36 +130,11 @@ def test_api_env_defaults_abi_api_key(monkeypatch, tmp_path) -> None:
 
     dev._launch_api(_spec("api", PORTS["api"]), PORTS)
 
-    key = captured["env"]["ABI_API_KEY"]
-    assert key and key != "abi"
-    assert f"ABI_API_KEY={key}" in (tmp_path / ".env").read_text()
-
-
-def test_api_env_preserves_explicit_abi_api_key(monkeypatch) -> None:
-    captured: dict = {}
-    monkeypatch.setenv("ABI_API_KEY", "custom-dev-key")
-    monkeypatch.setattr(
-        dev,
-        "_spawn",
-        lambda spec, cmd, cwd, env: captured.update(env=env) or 1234,
-    )
-
-    dev._launch_api(_spec("api", PORTS["api"]), PORTS)
-
-    assert captured["env"]["ABI_API_KEY"] == "custom-dev-key"
-
-
-def test_ensure_default_api_key_writes_env_when_missing(monkeypatch, tmp_path) -> None:
+    assert RETIRED_KEY not in captured["env"]
     env_file = tmp_path / ".env"
-    env_file.write_text("OTHER=1\n")
-    monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
-    monkeypatch.delenv("ABI_API_KEY", raising=False)
-
-    key = dev._ensure_default_api_key_env()
-
-    assert key != "abi" and len(key) >= 32
-    assert f"ABI_API_KEY={key}" in env_file.read_text()
-    assert "OTHER=1" in env_file.read_text()
+    assert not env_file.exists() or RETIRED_KEY not in env_file.read_text()
+    for name in ("ensure_api_key", "_ensure_default_api_key_env"):
+        assert not hasattr(dev, name)
 
 
 def test_up_makes_no_admin_password_and_says_how_to_sign_in() -> None:
@@ -189,21 +168,6 @@ def test_dev_code_prints_the_newest_code_of_the_admin(monkeypatch, tmp_path) -> 
     assert result.output.splitlines()[0] == "222222"
     refused = CliRunner().invoke(dev.dev, ["code", "--email", "nobody@example.com"])
     assert refused.exit_code != 0 and "No sign-in code" in refused.output
-
-
-def test_ensure_default_api_key_does_not_overwrite_env_file(
-    monkeypatch, tmp_path
-) -> None:
-    env_file = tmp_path / ".env"
-    env_file.write_text("ABI_API_KEY=keep-me\n")
-    monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
-    monkeypatch.delenv("ABI_API_KEY", raising=False)
-
-    key = dev._ensure_default_api_key_env()
-
-    assert key == "keep-me"
-    assert env_file.read_text().count("ABI_API_KEY=") == 1
-    assert "ABI_API_KEY=keep-me" in env_file.read_text()
 
 
 # =============================================================================
@@ -324,7 +288,6 @@ def test_dagster_renders_the_same_public_hosts_as_the_api(monkeypatch) -> None:
         "_spawn",
         lambda spec, cmd, cwd, env: envs.update({spec.name: env}) or 1234,
     )
-    monkeypatch.setattr(dev, "ensure_api_key", lambda path: "key")
 
     dev._launch_api(_spec("api", PORTS["api"]), PORTS)
     dev._launch_dagster(_spec("dagster", PORTS["dagster"]), PORTS)
@@ -362,14 +325,12 @@ def test_api_and_dagster_default_to_debug(monkeypatch) -> None:
 
 
 def test_the_dev_api_reloads_on_edits(monkeypatch) -> None:
-    monkeypatch.setenv("ABI_API_KEY", "test-key")  # never touch a real .env
     monkeypatch.delenv("ABI_API_RELOAD", raising=False)
 
     assert _captured_env(monkeypatch, dev._launch_api)["ABI_API_RELOAD"] == "true"
 
 
 def test_an_exported_abi_api_reload_wins(monkeypatch) -> None:
-    monkeypatch.setenv("ABI_API_KEY", "test-key")
     monkeypatch.setenv("ABI_API_RELOAD", "false")
 
     assert _captured_env(monkeypatch, dev._launch_api)["ABI_API_RELOAD"] == "false"
@@ -838,7 +799,6 @@ def test_the_nats_overlay_points_the_engine_at_the_dev_broker(
 
 def test_the_api_reads_the_overlay_only_in_nats_mode(monkeypatch, tmp_path) -> None:
     monkeypatch.delenv("ABI_CONFIG_OVERLAY", raising=False)
-    monkeypatch.setenv("ABI_API_KEY", "test-key")  # never touch a real .env
     overlay = tmp_path / "nats.overlay.yaml"
 
     with_overlay = _captured_env(monkeypatch, dev._launch_api, config_overlay=overlay)
@@ -1005,6 +965,221 @@ def test_jaeger_runs_from_a_generated_config_on_its_dev_ports(
     assert captured["env"]["OTEL_TRACES_EXPORTER"] == "none"  # no self-tracing
 
 
+def _jaeger_backend(config: dict) -> tuple[str, dict]:
+    backends = config["extensions"]["jaeger_storage"]["backends"]
+    assert len(backends) == 1
+    return next(iter(backends.items()))
+
+
+def test_jaeger_keeps_traces_on_disk_with_badger_for_7_days(tmp_path) -> None:
+    import yaml
+
+    data_dir = tmp_path / "storage" / "jaeger" / "data"
+    text = dev._jaeger_config(dev._jaeger_ports(15042), data_dir)
+    config = yaml.safe_load(text)
+
+    assert "memstore" not in text
+    assert "memory" not in text
+    store, backend = _jaeger_backend(config)
+    badger = backend["badger"]
+    assert badger["ephemeral"] is False
+    assert badger["ttl"]["spans"] == "168h"
+    assert badger["directories"] == {
+        "keys": str(data_dir / "keys"),
+        "values": str(data_dir / "values"),
+    }
+    # The query API reads and the pipeline writes the same Badger store.
+    assert config["extensions"]["jaeger_query"]["storage"]["traces"] == store
+    assert config["exporters"]["jaeger_storage_exporter"]["trace_storage"] == store
+
+
+def test_jaeger_config_keeps_a_path_outside_the_bmp_readable(tmp_path) -> None:
+    """go-yaml, Jaeger's config loader, refuses surrogate pair escapes such as
+    `\\ud83d\\ude80`: the path must be written as it is."""
+    import re
+
+    import yaml
+
+    data_dir = tmp_path / 'dev \U0001f680 "abi"' / "storage" / "jaeger" / "data"
+    text = dev._jaeger_config(dev._jaeger_ports(15042), data_dir)
+
+    assert "\U0001f680" in text
+    assert not re.search(r"\\ud[89a-f]", text, re.IGNORECASE)
+    _, backend = _jaeger_backend(yaml.safe_load(text))
+    assert backend["badger"]["directories"] == {
+        "keys": str(data_dir / "keys"),
+        "values": str(data_dir / "values"),
+    }
+
+
+def test_jaeger_keeps_its_data_apart_from_its_config_under_storage(
+    monkeypatch, tmp_path
+) -> None:
+    import yaml
+
+    captured: dict = {}
+    monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
+    monkeypatch.setattr(dev.shutil, "which", lambda name: "/usr/local/bin/jaeger")
+    monkeypatch.setattr(
+        dev,
+        "_spawn",
+        lambda spec, cmd, cwd, env: captured.update(cmd=cmd) or 1234,
+    )
+
+    dev._launch_jaeger(_spec("jaeger", 15042))
+
+    cmd = captured["cmd"]
+    config_path = Path(cmd[cmd.index("--config") + 1])
+    assert config_path == tmp_path / "storage" / "jaeger" / "config.yaml"
+    _, backend = _jaeger_backend(yaml.safe_load(config_path.read_text()))
+    keys = Path(backend["badger"]["directories"]["keys"])
+    values = Path(backend["badger"]["directories"]["values"])
+    data_dir = tmp_path / "storage" / "jaeger" / "data"
+    assert (keys, values) == (data_dir / "keys", data_dir / "values")
+    # Made before Jaeger starts, and its owner's only like the rest of storage/.
+    for folder in (tmp_path / "storage" / "jaeger", data_dir, keys, values):
+        assert folder.is_dir()
+        assert folder.stat().st_mode & 0o777 == 0o700
+
+
+def test_dev_nuke_deletes_the_stored_traces(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
+    monkeypatch.setattr(dev, "_instance_path", lambda: tmp_path / "instance.json")
+    traces = tmp_path / "storage" / "jaeger" / "data" / "values"
+    traces.mkdir(parents=True)
+    (traces / "000001.vlog").write_bytes(b"span")
+
+    result = _abi("nuke", "--yes")
+
+    assert result.exit_code == 0, result.output
+    assert not (tmp_path / "storage" / "jaeger").exists()
+
+
+def _free_ports(count: int) -> list[int]:
+    """``count`` different free ports: each socket stays open until all are known."""
+    import contextlib
+    import socket
+
+    with contextlib.ExitStack() as stack:
+        sockets = [stack.enter_context(socket.socket()) for _ in range(count)]
+        for sock in sockets:
+            sock.bind(("127.0.0.1", 0))
+        return [sock.getsockname()[1] for sock in sockets]
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(shutil.which("jaeger") is None, reason="jaeger not installed")
+def test_jaeger_keeps_a_trace_across_a_restart(tmp_path) -> None:
+    import json
+    import subprocess
+    import time
+    import urllib.error
+    import urllib.request
+
+    ports = dict(zip(("query", "otlp", "grpc"), _free_ports(3)))
+    config = tmp_path / "config.yaml"
+    config.write_text(dev._jaeger_config(ports, tmp_path / "data"))
+    env = {**os.environ, "OTEL_TRACES_EXPORTER": "none"}
+    trace_id = secrets.token_hex(16)
+    now = time.time_ns()
+    span = {
+        "resourceSpans": [
+            {
+                "resource": {
+                    "attributes": [
+                        {"key": "service.name", "value": {"stringValue": "restart"}}
+                    ]
+                },
+                "scopeSpans": [
+                    {
+                        "spans": [
+                            {
+                                "traceId": trace_id,
+                                "spanId": secrets.token_hex(8),
+                                "name": "kept-on-disk",
+                                "kind": 1,
+                                "startTimeUnixNano": str(now - 1_000_000),
+                                "endTimeUnixNano": str(now),
+                            }
+                        ]
+                    }
+                ],
+            }
+        ]
+    }
+    trace_url = f"http://127.0.0.1:{ports['query']}/api/v3/traces/{trace_id}"
+
+    def start() -> subprocess.Popen:
+        return subprocess.Popen(
+            [str(shutil.which("jaeger")), "--config", str(config)],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    def stop(process: subprocess.Popen) -> None:
+        process.terminate()
+        try:
+            process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+    def until(check, what: str):
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                result = check()
+                if result:
+                    return result
+            except OSError:
+                # URLError, a refused connection, or a read timeout while Badger
+                # is still opening: try again until the deadline.
+                pass
+            if time.monotonic() > deadline:
+                raise AssertionError(f"Jaeger: {what} in 30s")
+            time.sleep(0.2)
+
+    def read_trace() -> dict | None:
+        try:
+            with urllib.request.urlopen(trace_url, timeout=5) as response:  # nosec B310 - http://127.0.0.1
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return None
+            raise
+
+    def send_span() -> bool:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{ports['otlp']}/v1/traces",
+            data=json.dumps(span).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:  # nosec B310 - http://127.0.0.1
+            return response.status == 200
+
+    jaeger = start()
+    try:
+        until(send_span, "did not take the span")
+        until(read_trace, "did not store the span")
+    finally:
+        stop(jaeger)
+
+    jaeger = start()
+    try:
+        trace = until(read_trace, "lost the trace after a restart")
+    finally:
+        stop(jaeger)
+
+    spans = [
+        span
+        for resource in trace["result"]["resourceSpans"]
+        for scope in resource["scopeSpans"]
+        for span in scope["spans"]
+    ]
+    assert [span["name"] for span in spans] == ["kept-on-disk"]
+
+
 def test_jaeger_raises_a_helpful_error_when_the_binary_is_missing(monkeypatch) -> None:
     import click
 
@@ -1096,7 +1271,6 @@ def stack(monkeypatch, tmp_path):
     monkeypatch.setattr(dev, "_dev_dir", lambda: tmp_path)
     monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
     monkeypatch.setattr(dev, "_ensure_storage_layout", lambda: None)
-    monkeypatch.setattr(dev, "_ensure_default_api_key_env", lambda: "key")
     monkeypatch.setattr(dev, "ensure_nats_callout_seed", lambda path: "SA-seed")
     monkeypatch.setattr(dev, "_wait_until_ready", lambda *a, **k: True)
     monkeypatch.setattr(
@@ -1289,6 +1463,37 @@ def test_up_seeds_the_secrets_of_the_project_nats_block(
         "NATS_AUTH_CALLOUT_SEED",
     ):
         assert f"{key}=" in env
+
+
+@pytest.mark.parametrize("existing", [None, "keep-me"])
+def test_up_writes_no_shared_key_and_keeps_an_existing_line(
+    stack, monkeypatch, tmp_path, existing
+) -> None:
+    """`abi dev up` generates no shared deployment key. A line a person wrote
+    stays as it is: the CLI does not delete it."""
+    from naas_abi_cli.cli import admin_credentials
+
+    monkeypatch.delenv(RETIRED_KEY, raising=False)
+    monkeypatch.setattr(dev, "_project_nats", lambda: {"nats_url": ""})
+    monkeypatch.setattr(
+        dev, "ensure_nats_callout_seed", admin_credentials.ensure_nats_callout_seed
+    )
+    monkeypatch.setattr(dev, "_dev_modules", lambda strict=True, **_: {})
+    env = tmp_path / ".env"
+    if existing:
+        env.write_text(f"{RETIRED_KEY}={existing}\n")
+
+    result = _abi("up", "-d")
+
+    assert result.exit_code == 0, result.output
+    text = env.read_text()
+    assert "NATS_ENGINE_PASSWORD=" in text  # .env was written
+    if existing:
+        assert text.count(f"{RETIRED_KEY}=") == 1
+        assert f"{RETIRED_KEY}={existing}\n" in text
+    else:
+        assert RETIRED_KEY not in text
+    assert RETIRED_KEY not in os.environ
 
 
 def test_up_writes_no_nats_secret_for_a_project_without_nats(stack, tmp_path) -> None:

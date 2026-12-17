@@ -105,7 +105,7 @@ const SCOPES: [AccessLevel, AccessScope, string | undefined][] = [
   ['workspace', wsScope, 'abi:nexus:organization/acme/nexus:workspace/ws-1'],
 ];
 
-const ALL_PLATFORM: AccessSection[] = ['groups', 'policies', 'service-accounts', 'approvals', 'simulator', 'audit'];
+const ALL_PLATFORM: AccessSection[] = ['groups', 'policies', 'service-accounts', 'approvals', 'simulator'];
 const CONTAINER: AccessSection[] = ['groups', 'policies'];
 const EXPECTED: Record<string, Record<AccessLevel, AccessSection[]>> = {
   'platform admin': { platform: ALL_PLATFORM, organization: CONTAINER, workspace: CONTAINER },

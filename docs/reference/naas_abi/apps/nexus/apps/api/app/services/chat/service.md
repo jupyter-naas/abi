@@ -4,7 +4,7 @@
 Chat orchestration for the Nexus API, responsible for:
 - Enforcing IAM scopes and workspace/conversation access.
 - Persisting conversations and messages via a `ChatPersistencePort`.
-- Resolving an inference provider (explicit provider, agent-configured provider, ABI server/in-process ABI agent, or Ollama fallback).
+- Resolving an inference provider (explicit provider, agent-configured provider, in-process ABI agent, or Ollama fallback).
 - Building provider-facing message lists with multi-agent attribution guardrails.
 - Injecting best-effort vector-store document context from chat file embeddings.
 - Supporting message regeneration (“refresh”) without deleting prior content (uses metadata to hide superseded/replay messages from context).
@@ -73,7 +73,7 @@ Provider/agent utilities:
       - `cloudflare` resolves from the workspace secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, `perplexity` from `PERPLEXITY_API_KEY`. `custom` has no workspace source (its endpoint only ever came from the request) and is not configured.
     - Agent row provider configuration:
       - `remote`: routes via remote agent proxy using `agent.class_name`.
-      - `abi`: uses workspace ABI server if configured, else in-process ABI.
+      - `abi`: always the in-process ABI agent (`inprocess://abi`); a saved `abi` inference server row is ignored.
       - API-key providers (`xai`, `openai`, `anthropic`, `mistral`, `google`, `openrouter`) via workspace secrets.
     - Ollama fallback if online and has models (chooses vision-capable model when images are present).
 - `build_provider_messages_with_agents(context, request, current_agent_id, conversation_id=None) -> list[ProviderMessage]`

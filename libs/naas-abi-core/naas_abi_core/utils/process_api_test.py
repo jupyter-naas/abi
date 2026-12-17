@@ -1,4 +1,6 @@
-"""Kernel process mounts: live as_api, default run(), stubs, no fiction."""
+"""Process routes on a caller's router: live as_api, default run(), stubs, no fiction.
+
+The kernel API mounts none of them (apps/api/AGENTS.md)."""
 
 from __future__ import annotations
 
@@ -8,7 +10,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
-from langchain_core.tools import BaseTool, StructuredTool
+from langchain_core.tools import BaseTool
 from pydantic import Field
 from rdflib import Graph
 
@@ -17,7 +19,6 @@ from naas_abi_core.utils.Expose import Expose
 from naas_abi_core.utils.process_api import (
     instantiate_process,
     mount_expose_process,
-    mount_module_processes,
 )
 from naas_abi_core.workflow import Workflow, WorkflowConfiguration
 from naas_abi_core.workflow.workflow import WorkflowParameters
@@ -148,19 +149,6 @@ class FakeAgent:
             return {"ok": True}
 
 
-class FakeModule:
-    def __init__(
-        self,
-        *,
-        workflows: list | None = None,
-        pipelines: list | None = None,
-        tools: list | None = None,
-    ):
-        self.workflows = workflows or []
-        self.pipelines = pipelines or []
-        self.tools = tools or []
-
-
 def _openapi_paths(app: FastAPI) -> set[str]:
     return set(TestClient(app).get("/openapi.json").json().get("paths", {}))
 
@@ -212,82 +200,25 @@ def test_pipeline_default_run_serializes_graph() -> None:
     assert isinstance(body["data"], str)
 
 
-def test_langchain_tool_does_not_get_rest() -> None:
-    tools_router = APIRouter(prefix="/tools")
-    langchain_only = StructuredTool.from_function(
-        func=lambda: "nope",
-        name="only_langchain",
-        description="Agent-internal only",
-    )
-    mount_module_processes(
-        [FakeModule(tools=[langchain_only])],
-        workflows_router=APIRouter(prefix="/workflows"),
-        pipelines_router=APIRouter(prefix="/pipelines"),
-        tools_router=tools_router,
-    )
-    assert tools_router.routes == []
-
-
 def test_expose_tool_with_as_api_is_mounted() -> None:
     tools_router = APIRouter(prefix="/tools")
-    mount_module_processes(
-        [FakeModule(tools=[LiveExposeTool()])],
-        workflows_router=APIRouter(prefix="/workflows"),
-        pipelines_router=APIRouter(prefix="/pipelines"),
-        tools_router=tools_router,
-    )
+    assert mount_expose_process(LiveExposeTool(), tools_router)
     app = FastAPI()
     app.include_router(tools_router)
     assert "/tools/live_expose_tool" in _openapi_paths(app)
 
 
-def test_agent_routes_still_exist_beside_processes() -> None:
+def test_as_api_still_adds_agent_routes_to_a_callers_router() -> None:
+    """``as_api`` stays on agents: it adds routes to the router it is given.
+    The kernel does not call it."""
     agents_router = APIRouter(prefix="/agents")
-    workflows_router = APIRouter(prefix="/workflows")
-    pipelines_router = APIRouter(prefix="/pipelines")
-    tools_router = APIRouter(prefix="/tools")
-
     FakeAgent.New().as_api(agents_router)
-    mount_module_processes(
-        [
-            FakeModule(
-                workflows=[
-                    LiveWorkflow(EchoWorkflowConfiguration()),
-                    DeadWorkflow(EchoWorkflowConfiguration()),
-                ],
-                pipelines=[EchoPipeline(EchoPipelineConfiguration())],
-                tools=[
-                    LiveExposeTool(),
-                    StructuredTool.from_function(
-                        func=lambda: "nope",
-                        name="only_langchain",
-                        description="skip",
-                    ),
-                ],
-            )
-        ],
-        workflows_router=workflows_router,
-        pipelines_router=pipelines_router,
-        tools_router=tools_router,
-    )
-
     app = FastAPI()
     app.include_router(agents_router)
-    if workflows_router.routes:
-        app.include_router(workflows_router)
-    if pipelines_router.routes:
-        app.include_router(pipelines_router)
-    if tools_router.routes:
-        app.include_router(tools_router)
 
     paths = _openapi_paths(app)
     assert "/agents/fixture_agent/completion" in paths
     assert "/agents/fixture_agent/stream-completion" in paths
-    assert "/workflows/custom_live" in paths
-    assert "/pipelines/echo_pipeline" in paths
-    assert "/tools/live_expose_tool" in paths
-    assert not any("dead_workflow" in path for path in paths)
-    assert not any("only_langchain" in path for path in paths)
 
 
 def test_instantiate_skips_required_config() -> None:

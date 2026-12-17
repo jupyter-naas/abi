@@ -89,6 +89,24 @@ const apiHelpers = async () => {
   return { authFetch, API_BASE: getApiUrl() };
 };
 
+/**
+ * Whether the user has Skills in the workspace, as its sidebar says (the workspace's
+ * offer and the user's level); true while the workspace is not loaded: the API decides.
+ */
+const skillsOffered = async (workspaceId: string): Promise<boolean> => {
+  const [{ useWorkspaceStore }, { isFeatureEnabled }] = await Promise.all([
+    import('./workspace'),
+    import('@/lib/feature-access'),
+  ]);
+  const workspace = useWorkspaceStore.getState().workspaces.find((w) => w.id === workspaceId);
+  if (!workspace) return true;
+  return isFeatureEnabled({
+    feature: 'skills',
+    role: workspace.currentUserRole,
+    workspaceFlags: workspace.featureFlags,
+  });
+};
+
 const readDetail = async (response: Response, fallback: string): Promise<string> => {
   try {
     const body = await response.json();
@@ -114,12 +132,28 @@ export const useSkillsStore = create<SkillsState>()(
         if (!workspaceId) return;
         const last = get().lastFetchedAt[workspaceId] ?? 0;
         if (!force && Date.now() - last < SKILLS_CACHE_TTL_MS) return;
+        // No skills, remembered like an answer for the cache's lifetime: a user
+        // without the feature is not asked about (nor refused, and the refusal
+        // recorded by IAM) on every page.
+        const none = () =>
+          set((state) => ({
+            skillsByWorkspace: { ...state.skillsByWorkspace, [workspaceId]: [] },
+            lastFetchedAt: { ...state.lastFetchedAt, [workspaceId]: Date.now() },
+          }));
 
         try {
+          if (!(await skillsOffered(workspaceId))) {
+            none();
+            return;
+          }
           const { authFetch, API_BASE } = await apiHelpers();
           const response = await authFetch(
             `${API_BASE}/api/skills/?workspace_id=${encodeURIComponent(workspaceId)}`
           );
+          if (response.status === 403) {
+            none();
+            return;
+          }
           if (!response.ok) {
             console.error('Failed to fetch skills:', response.status);
             return;

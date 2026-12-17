@@ -134,6 +134,22 @@ describe('Platform › General is laid out as Organization › General', () => {
     ]);
     expect(m.host.querySelector('.org-settings-card-heading-title')).toBeNull();
   });
+
+  it('shows the domain and the ontology namespace, read-only', async () => {
+    site = { ...site, domain: 'example.org', ontology_namespace: 'https://ontology.example.org/' };
+    const m = await open();
+    const rows = [...m.host.querySelectorAll('.platform-general-row')];
+    const value = (label: string) =>
+      rows.find((r) => r.querySelector('dt')?.textContent?.startsWith(label))?.querySelector('dd');
+    expect(value('Domain')?.textContent).toBe('example.org');
+    expect(value('Ontology namespace')?.textContent).toBe('https://ontology.example.org/');
+    const labels = rows.map((r) => r.querySelector('dt')?.firstChild?.textContent);
+    expect(labels.indexOf('Ontology namespace')).toBe(labels.indexOf('API address') + 1);
+    for (const label of ['Domain', 'Ontology namespace']) {
+      const row = rows.find((r) => r.querySelector('dt')?.textContent?.startsWith(label));
+      expect(row?.querySelector('input, textarea, select')).toBeNull();
+    }
+  });
 });
 
 describe('Platform › General › Colors', () => {
@@ -158,20 +174,40 @@ describe('Platform › General › Colors', () => {
   it('saves both colors, then the app reads the platform colors again', async () => {
     const m = await open();
     await m.click(choice(m, 'primary', '#3b82f6'));
-    await m.click(choice(m, 'accent', '#a855f7'));
+    await m.click(choice(m, 'accent', '#9333ea'));
     await saveAndSettle(m);
 
     expect(writes()).toEqual([
       {
         method: 'PUT',
         url: 'https://api.example.test/api/tenant/colors',
-        body: { primary_color: '#3b82f6', accent_color: '#a855f7' },
+        body: { primary_color: '#3b82f6', accent_color: '#9333ea' },
       },
     ]);
     expect(tenant.reload).toHaveBeenCalledTimes(1);
     expect(draftBar(m)).toBeNull();
     expect(save(m)?.disabled).toBe(true);
-    expect(choice(m, 'accent', '#a855f7')?.getAttribute('aria-pressed')).toBe('true');
+    expect(choice(m, 'accent', '#9333ea')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('offers only accents that read on white, and a darker one for a pale accent in force', async () => {
+    site = { ...site, accent_color: '#a855f7', colors_customized: true };
+    const m = await open();
+    expect(choice(m, 'accent', '#a855f7')).toBeNull();
+    expect(choice(m, 'accent', '#9333ea')).not.toBeNull();
+    const alert = m.host.querySelector('[data-platform-colors="accent"] [data-accent-too-light]');
+    expect(alert?.getAttribute('data-accent-too-light')).toBe('#a855f7');
+    const use = m.host.querySelector<HTMLButtonElement>('[data-platform-colors="accent"] button[data-accent-suggestion]')!;
+    const suggestion = use.getAttribute('data-accent-suggestion')!;
+    await m.click(use);
+    await saveAndSettle(m);
+    expect(writes()).toEqual([
+      {
+        method: 'PUT',
+        url: 'https://api.example.test/api/tenant/colors',
+        body: { primary_color: site.primary_color, accent_color: suggestion },
+      },
+    ]);
   });
 
   it("resets to the configuration's colors with the page's Save", async () => {

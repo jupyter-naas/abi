@@ -1,4 +1,10 @@
-import { fetchPerson, fetchPersonGraph, fetchQueryResults } from "../../../lib/api.js";
+import {
+  fetchPerson,
+  fetchPersonGraph,
+  fetchQueryResults,
+  updatePersonLabel,
+} from "../../../lib/api.js";
+import { curationError, profileNameNote } from "../../../lib/curation.js";
 import {
   avatarHtml,
   escapeHtml,
@@ -10,7 +16,8 @@ import {
   safeHref,
 } from "../../../lib/dom.js";
 import { mountGraphView } from "../../../lib/graph-view.js";
-import { profileHref, searchHref } from "../../../lib/routes.js";
+import { go, profileHref, searchHref } from "../../../lib/routes.js";
+import { openMergeDialog } from "../../MergeDialog.js";
 import { sectionHtml } from "../../profile/sections.js";
 import { missingDatasetHtml } from "../results/ResultsPage.js";
 
@@ -235,6 +242,95 @@ function wireSparqlModal(view, competencyQueries, slug) {
   });
 }
 
+/**
+ * Under the name: the name the person's LinkedIn export gave, when they are
+ * shown under another one, and the curator's actions.
+ */
+function curationHtml(person) {
+  const note = profileNameNote(person);
+  const noteHtml = note
+    ? `<p class="intro-profile-name">LinkedIn name: <span>${escapeHtml(note)}</span></p>`
+    : "";
+  if (!person.permissions?.curate) return noteHtml;
+  return `${noteHtml}
+    <div class="intro-curation">
+      <button type="button" class="button secondary" data-edit-label>Edit name</button>
+      <button type="button" class="button secondary" data-merge>Merge a duplicate…</button>
+    </div>
+    <form class="label-edit" hidden>
+      <label><span>Name shown</span>
+        <input type="text" name="label" maxlength="200" required value="${escapeHtml(person.full_name || "")}" />
+      </label>
+      <div class="actions">
+        <button type="submit" class="button">Save</button>
+        ${
+          person.label_edited
+            ? `<button type="button" class="button secondary" data-reset-label>Use the imported name</button>`
+            : ""
+        }
+        <button type="button" class="button secondary" data-cancel-label>Cancel</button>
+      </div>
+      <p class="label-edit-status stats" role="status"></p>
+    </form>`;
+}
+
+/** Re-render the page the hash points at (after a change was saved). */
+function reloadPage() {
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+}
+
+function wireCuration(view, person, config, query) {
+  if (!person.permissions?.curate) return;
+  const form = view.querySelector(".label-edit");
+  const actions = view.querySelector(".intro-curation");
+  const status = form.querySelector(".label-edit-status");
+  const input = form.querySelector('input[name="label"]');
+
+  const save = async (label) => {
+    status.textContent = "Saving…";
+    try {
+      await updatePersonLabel(person.slug, label);
+      reloadPage();
+    } catch (error) {
+      status.textContent = curationError(error);
+    }
+  };
+
+  actions.addEventListener("click", (event) => {
+    if (event.target.closest("[data-edit-label]")) {
+      form.hidden = false;
+      input.focus();
+      input.select();
+    }
+    if (event.target.closest("[data-merge]")) {
+      openMergeDialog(person, {
+        onMerged: (slug) => {
+          const href = profileHref(config, slug, { query });
+          if (window.location.hash === href) reloadPage();
+          else go(href);
+        },
+      });
+    }
+  });
+  form.addEventListener("click", (event) => {
+    if (event.target.closest("[data-cancel-label]")) {
+      form.hidden = true;
+      input.value = person.full_name || "";
+      status.textContent = "";
+    }
+    if (event.target.closest("[data-reset-label]")) save("");
+  });
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const label = input.value.trim();
+    if (!label || label === person.full_name) {
+      form.hidden = true;
+      return;
+    }
+    save(label);
+  });
+}
+
 /** Email, phone and LinkedIn under the place line, each only when the person has it. */
 function contactHtml(contact) {
   if (!contact?.length) return "";
@@ -305,6 +401,17 @@ export async function mountProfile(view, { config, params, slug }) {
     return { showTopbarSearch: true, query, title: config.brand?.name };
   }
 
+  // A link to a person merged into another one opened the person kept: show
+  // their address, without loading the page again.
+  if (person.slug && person.slug !== slug) {
+    slug = person.slug;
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${window.location.pathname}${window.location.search}${profileHref(config, slug, { query })}`,
+    );
+  }
+
   const tokens = query
     ? query
         .normalize("NFKD")
@@ -332,6 +439,7 @@ export async function mountProfile(view, { config, params, slug }) {
             <div class="intro-body">
             ${avatarHtml(person, "md").replace("avatar-md", "avatar-md intro-photo")}
             <h1 class="intro-name">${highlight(person.full_name, tokens)}</h1>
+            ${curationHtml(person)}
             <p class="intro-headline">${highlight(person.headline || "", tokens)}</p>
             <p class="intro-place">${flagHtml(person.country_code)}${ICONS.place}
               ${orgLogoHtml(person.organization, person.organization_logo)}
@@ -364,6 +472,7 @@ export async function mountProfile(view, { config, params, slug }) {
     </div>`;
 
   wireSparqlModal(view, competencyQueries, slug);
+  wireCuration(view, person, config, query);
 
   const profileEl = view.querySelector(".profile");
   const columnsEl = view.querySelector(".profile-columns");

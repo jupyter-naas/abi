@@ -84,15 +84,18 @@
   color: hsl(var(--destructive));
 }
 
-/* Unsaved edits kept across navigation (and a conflict with a newer saved organization) */
+/* Unsaved edits kept across navigation (and a conflict with a newer saved organization).
+   In the context's primary color (--primary: the workspace's or the organization's, as
+   their Save button), never Nexus's own green (--color-primary). */
 .org-settings-general-draft {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border-hex);
+  border: 1px solid hsl(var(--primary) / 0.35);
   border-radius: var(--org-border-radius, 0px);
+  background-color: hsl(var(--primary) / 0.06);
 }
 
 .org-settings-general-draft-text {
@@ -107,8 +110,13 @@
   border: none;
   background: none;
   font-size: var(--font-size-sm);
-  color: var(--color-primary);
+  font-weight: var(--font-weight-medium);
+  color: hsl(var(--primary));
   cursor: pointer;
+}
+
+.org-settings-general-draft-discard:hover {
+  text-decoration: underline;
 }
 
 /* The identity at the top (as Workspace › General): the logo stays square (account avatars are round). */

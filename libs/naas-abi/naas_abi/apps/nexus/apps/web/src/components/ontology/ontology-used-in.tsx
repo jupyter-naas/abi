@@ -5,7 +5,6 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
 import { ontologyConnections, termConnections, isProcessTerm, type TermRef } from '@/lib/ontology-context';
 import { termRoute } from '@/lib/ontology-navigation';
-import { TermDetailNetwork } from '@/components/graph/detail-network';
 import './ontology-context.css';
 
 export function OntologyUsedIn({term, terms, basePath}: {term: DictionaryTerm; terms: DictionaryTerm[]; basePath?: string}) {
@@ -23,10 +22,6 @@ export function OntologyUsedIn({term, terms, basePath}: {term: DictionaryTerm; t
     router.push(`${basePath || ""}?${next}`, {scroll: false});
   }
   return <>
-    <section className="ontology-context-network">
-      <h2>Network</h2>
-      <TermDetailNetwork term={term} terms={terms} basePath={basePath} />
-    </section>
     <section className="ontology-context-used">
     <h2>Used in <span>{references.length}</span></h2>
     <p className="ontology-context-note">References in ontology definitions.</p>

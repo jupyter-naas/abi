@@ -228,6 +228,16 @@ abi:isInterestTargetOf a owl:ObjectProperty ;
     skos:definition "Relates an entity to an interest held in it."@en ;
     rdfs:range abi:Interest .
 
+# WHO ↔ WHO - a record of a person found to duplicate another one, and the
+# person kept in its place. Stated by a directory's curators in its curation
+# graph, beside owl:sameAs between the two IRIs.
+abi:mergedInto a owl:ObjectProperty ;
+    rdfs:label "merged into"@en ;
+    skos:definition "Relates a person record found to describe the same person as another one to the canonical person it was merged into. The merged record's identifiers keep resolving to the canonical person."@en ;
+    skos:example "Two imports minted two IRIs for Jane Doe; the second is merged into the first."@en ;
+    rdfs:domain abi:Person ;
+    rdfs:range  abi:Person .
+
 # WHO ↔ HOW WE KNOW - person carries a portrait
 abi:hasPortrait a owl:ObjectProperty ;
     rdfs:subPropertyOf abi:isCarrierOf ;
@@ -410,6 +420,16 @@ abi:profile_slug a owl:DatatypeProperty ;
     rdfs:label "profile slug"@en ;
     skos:definition "Stable, lowercase, ASCII key identifying a person in profile URLs and dataset rows. Assigned by the system that publishes the profile, not by the person."@en ;
     skos:example "'alice_dupont'."@en ;
+    rdfs:domain abi:Person ;
+    rdfs:range  xsd:string .
+
+# What a directory's curators decide about a person, stated in the directory's
+# curation graph rather than in the graphs its sources write: an import replaces
+# its own graph, and must not take a curator's decision with it.
+abi:display_label a owl:DatatypeProperty ;
+    rdfs:label "display label"@en ;
+    skos:definition "Name under which a people directory shows the person, chosen by the directory's curators. When it is absent the directory shows the person's rdfs:label, which is the name the person's source gave."@en ;
+    skos:example "'Jane Doe-Martin', where the LinkedIn export states 'Jane D.'."@en ;
     rdfs:domain abi:Person ;
     rdfs:range  xsd:string .
 
