@@ -49,7 +49,7 @@ class Clock:
 class Unanswered(InMemoryRuns):
     def __init__(self) -> None:
         super().__init__()
-        for operation in ("start", "resume", "prompt", "stop"):
+        for operation in ("start", "resume", "prompt", "stop", "close"):
             self.fail(operation, "the agent session service did not answer")
 
 

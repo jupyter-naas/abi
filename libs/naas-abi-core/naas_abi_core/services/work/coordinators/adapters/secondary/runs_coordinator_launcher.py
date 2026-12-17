@@ -33,7 +33,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     SessionState,
 )
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
-from naas_abi_core.services.work.runs.ports import Runs, SessionFailures
+from naas_abi_core.services.work.runs.ports import Runs, SessionCloser, SessionFailures
 
 AGENT = "coordinator"
 
@@ -145,6 +145,16 @@ class RunsCoordinatorLauncher:
         except SessionFailed as failed:
             raise StartRefused(f"It couldn't be stopped: {failed}") from None
         self._seen.pop(session_id, None)
+
+    async def close_session(self, session_id: str) -> bool:
+        if not isinstance(self._runs, SessionCloser):
+            raise StartRefused("It couldn't be closed: its sessions don't close.")
+        try:
+            closed = await self._runs.close(session_id)
+        except SessionFailed as failed:
+            raise StartRefused(f"It couldn't be closed: {failed}") from None
+        self._seen.pop(session_id, None)
+        return closed
 
     async def brief(self, session_id: str, text: str) -> bool:
         try:

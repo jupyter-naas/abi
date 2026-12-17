@@ -1718,3 +1718,72 @@ async def test_a_switch_saved_is_heard_even_when_what_follows_it_fails():
     assert heard == [(WEB, False)] and changes
     assert await coordinators.switched_on() == set()
     await coordinators.close()
+
+
+# A session started again from outside (a prompt on the agent sessions page)
+
+
+async def _stopped_by_the_service(parts, coordinators):
+    await woken(coordinators, "first")
+    await idle(parts, coordinators)
+    parts.launcher.idle_stop(FIRST)
+    coordinators.sessions_changed({FIRST})
+    await coordinators.settled()
+    assert FIRST not in coordinators.live_sessions()
+
+
+async def test_a_coordinator_the_service_stopped_is_live_again_once_its_session_runs_again(
+    parts,
+):
+    coordinators = parts.coordinators()
+    await _stopped_by_the_service(parts, coordinators)
+
+    parts.launcher.resume_outside(FIRST)
+    await reported(parts, coordinators, SessionState.RUNNING)
+
+    assert FIRST in coordinators.live_sessions()
+    assert (await coordinators.state(WEB)).live
+    assert len(parts.launcher.launches) == 1  # no start of its own
+
+
+@pytest.mark.parametrize("why", ["halted", "off"])
+async def test_a_coordinator_halted_or_switched_off_never_comes_back_by_a_resume_from_outside(
+    parts, why
+):
+    coordinators = parts.coordinators()
+    await _stopped_by_the_service(parts, coordinators)
+    if why == "halted":
+        await coordinators.halt(WEB, "It stopped: its person left the workspace.")
+    else:
+        await coordinators.configure(replace(ON, enabled=False), by="ann")
+
+    parts.launcher.resume_outside(FIRST)
+    await reported(parts, coordinators, SessionState.RUNNING)
+
+    assert FIRST not in coordinators.live_sessions()
+
+
+async def test_end_closes_every_session_of_a_coordinator_and_forgets_them(parts):
+    """Its person has no role left: its session closes (a session the service stopped is still open: it closes too),
+    and none is kept to resume."""
+    coordinators = parts.coordinators()
+    await _stopped_by_the_service(parts, coordinators)
+
+    assert await coordinators.end(WEB)
+    assert parts.launcher.closes == [FIRST]
+    assert not [s for s in coordinators.saved() if s.session_id]
+    assert not await coordinators.end(WEB)  # nothing left to close
+    assert parts.launcher.closes == [FIRST]
+
+
+async def test_end_that_the_service_does_not_answer_keeps_the_session_for_the_next_check(
+    parts,
+):
+    coordinators = parts.coordinators()
+    await woken(coordinators, "first")
+    parts.launcher.answers = False
+
+    with pytest.raises(StartRefused):
+        await coordinators.end(WEB)
+
+    assert [s.session_id for s in coordinators.saved()] == [FIRST]

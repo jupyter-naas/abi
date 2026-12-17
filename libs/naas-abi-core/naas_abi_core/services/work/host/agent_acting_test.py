@@ -76,3 +76,45 @@ def test_the_work_service_acts_as_the_engine_only_with_no_iam(monkeypatch):
     )  # an IAM with no authorizer here
     binding = work.organisation_binding()
     assert binding.accounts is None and binding.act_as_engine is False
+
+
+class _Sessions:
+    """Closes a session only for the work service: the agent's account, whose person left, may no longer read it, and
+    the service answers that refused read as a session it doesn't know."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def close(self, session_id: str) -> bool:
+        from naas_abi_core.engine.call_context import current_call_context
+        from naas_abi_core.services.iam.roles import WORK_ACCOUNT
+
+        who = current_call_context().principal.name or ""
+        self.calls.append(who)
+        return who == WORK_ACCOUNT
+
+
+@pytest.mark.anyio
+async def test_a_close_its_account_made_nothing_of_is_asked_again_of_the_work_service():
+    from naas_abi_core.engine.call_context import CallContext, service_account
+    from naas_abi_core.services.iam.roles import WORK_ACCOUNT
+    from naas_abi_core.services.work.host.agent_acting import _stop_as
+
+    sessions = _Sessions()
+    account = CallContext(principal=service_account("master-of-mia"))
+
+    assert await _stop_as(sessions, "session-1", account, close=True) is True
+    assert sessions.calls == ["master-of-mia", WORK_ACCOUNT]
+
+
+@pytest.mark.anyio
+async def test_a_close_its_account_made_is_not_asked_again():
+    from naas_abi_core.engine.call_context import CallContext, service_account
+    from naas_abi_core.services.iam.roles import WORK_ACCOUNT
+    from naas_abi_core.services.work.host.agent_acting import _stop_as
+
+    sessions = _Sessions()
+    work = CallContext(principal=service_account(WORK_ACCOUNT))
+
+    assert await _stop_as(sessions, "session-1", work, close=True) is True
+    assert sessions.calls == [WORK_ACCOUNT]

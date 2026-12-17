@@ -86,6 +86,7 @@ from naas_abi_core.services.work.coordinators.ports import (
     OpenItems,
 )
 from naas_abi_core.services.work.coordinators.progress_ports import TaskProgress
+from naas_abi_core.services.work.runs.domain.models import SessionState
 
 log = logging.getLogger(__name__)
 
@@ -138,6 +139,9 @@ class _Runtime:
     # The session a start resumes, as it is saved once the service answers: its agent may start and list its tools
     # before that answer comes back, and it is this coordinator's from the start (`live_sessions`).
     resuming: CoordinatorSession | None = None
+    # Its session ended by the service (an idle stop, a restart), not by a stop of the work service: a report that it
+    # runs again is a resume from outside (`sessions_changed`).
+    service_stopped: bool = False
 
 
 class Coordinators:
@@ -404,6 +408,10 @@ class Coordinators:
             self._runtime(chat).error = why
         self._changed()
         return True
+
+    def saved(self) -> list[CoordinatorSession]:
+        """Every coordinator's and thread's agent session ever started, live or not, as last saved."""
+        return list(self._saved.values())
 
     def halted(self, key: CoordinatorKey) -> str | None:
         """Why the coordinator is halted (`halt`); None when it isn't."""
@@ -1113,6 +1121,7 @@ class Coordinators:
         runtime.resuming = (
             None  # a resume still asked for is no longer its: no work tools for it
         )
+        runtime.service_stopped = False
         if current is None or not current.live:
             return
         await self._save(replace(current, live=False))
@@ -1169,11 +1178,77 @@ class Coordinators:
             self._tell(self._session_listeners)
 
     def sessions_changed(self, session_ids: set[str]) -> None:
-        """The service reported a change of these agent sessions: each coordinator's of them is looked at now."""
+        """The service reported a change of these agent sessions: each coordinator's of them is looked at now. One saved
+        not live whose session runs again was started again from outside: it is looked at to be live again (`_back`)."""
         for session in list(self._saved.values()):
-            if session.live and session.session_id in session_ids:
+            if session.session_id not in session_ids:
+                continue
+            if session.live:
                 self._spawn(self._reconcile(session.chat))
                 self._spawn(self._deliver(session.chat))
+            elif not session.launching:
+                self._spawn(self._back(session.chat))
+
+    async def _back(self, chat: ChatKey) -> None:
+        """A coordinator (or a thread's agent) whose stopped session was started again from outside the work service (a
+        prompt on the agent sessions page): the service resumes it, and its agent lists its tools as it starts. It is
+        live again, as a start makes it, so that its agent gets its work tools; each call is still checked. Only when
+        it may run (`_wanted`: switched on, not halted, a thread still open), and when the service now says its agent
+        starts (or, for a session the service had stopped itself, that it runs): never one the work service stopped
+        or is starting."""
+        runtime = self._runtime(chat)
+        async with runtime.lock:
+            current = await self._sessions.get(chat.coordinator, chat.thread)
+            if (
+                current is None
+                or current.live
+                or current.launching
+                or not current.session_id
+                or runtime.starting
+            ):
+                return
+            if not await self._wanted(chat):
+                return
+            seen = await self._seen(current)
+            if seen is None or seen.state.ended:
+                return
+            starts = seen.state in (SessionState.STARTING, SessionState.RESUMING)
+            if not starts and not runtime.service_stopped:
+                return
+            runtime.service_stopped, runtime.ended = False, False
+            runtime.sent_at, runtime.brief_pending = None, False
+            await self._save(replace(current, live=True))
+            log.info("%s runs again: its session was resumed", current.label)
+        self._changed()
+
+    async def end(self, key: CoordinatorKey) -> bool:
+        """Closes every agent session of a coordinator whose person has no role left (its main session and its threads'),
+        live or not: their agents and sandboxes stop, and they never resume. Each closed is then saved not live and
+        without its session, so a later start is a fresh one, and a later check has nothing to close. Whether it closed
+        one still open. Raises StartRefused when the service doesn't answer or refuses: the session stays named, and the
+        next check asks again; the sessions closed by then stay closed."""
+        closed = False
+        for chat in (ChatKey(key), *self._thread_chats(key)):
+            runtime = self._runtime(chat)
+            async with runtime.lock:
+                current = await self._sessions.get(chat.coordinator, chat.thread)
+                if current is None or not current.session_id:
+                    continue
+                # Its launcher reads whose session it is (to close it as that account): closed before it is forgotten.
+                closed = (
+                    await self._launcher.close_session(current.session_id) or closed
+                )
+                runtime.resuming, runtime.service_stopped = None, False
+                runtime.sent_at, runtime.ended, runtime.brief_pending = (
+                    None,
+                    False,
+                    False,
+                )
+                await self._save(
+                    replace(current, live=False, session_id=None, resume=False)
+                )
+        self._changed()
+        return closed
 
     async def _unstart(self, chat: ChatKey) -> None:
         """A start a restart cut whose coordinator is halted: no longer starting."""
@@ -1253,6 +1328,7 @@ class Coordinators:
                 if not seen.ended:
                     return
             runtime.sent_at, runtime.brief_pending, runtime.ended = None, False, True
+            runtime.service_stopped = True
             await self._save(replace(current, live=False))
             self._spawn(self._revive(chat))  # with reasons waiting, it starts again
         self._changed()

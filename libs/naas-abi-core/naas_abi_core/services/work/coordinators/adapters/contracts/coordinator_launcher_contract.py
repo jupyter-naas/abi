@@ -70,6 +70,18 @@ class CoordinatorLauncherContract:
         seen = await launcher.seen(launched.session_id)
         assert seen is None or seen.ended
 
+    async def test_a_close_ends_a_session_stopped_before_and_then_closes_nothing(
+        self, make
+    ):
+        launcher = make()
+        launched = await launcher.launch(FRESH)
+        await launcher.stop(launched.session_id)
+
+        assert await launcher.close_session(launched.session_id) is True
+        assert await launcher.close_session(launched.session_id) is False
+        seen = await launcher.seen(launched.session_id)
+        assert seen is None or seen.ended
+
     async def test_what_woke_it_is_sent_as_a_prompt(self, make):
         launcher = make()
         launched = await launcher.launch(FRESH)
@@ -85,5 +97,7 @@ class CoordinatorLauncherContract:
             await launcher.launch(FRESH)
         with pytest.raises(StartRefused):
             await launcher.stop("session-1")
+        with pytest.raises(StartRefused):
+            await launcher.close_session("session-1")
         with pytest.raises(NotDelivered):
             await launcher.brief("session-1", "Task 44 is blocked")

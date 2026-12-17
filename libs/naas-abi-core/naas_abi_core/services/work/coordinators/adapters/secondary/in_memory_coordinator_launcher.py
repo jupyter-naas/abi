@@ -28,6 +28,9 @@ class InMemoryCoordinatorLauncher:
         self.briefs: list[tuple[str, str]] = []
         self.states: dict[str, SeenAgent] = {}
         self.closed: set[str] = set()  # closed by hand, on the agent sessions page
+        self.closes: list[str] = []  # closed by the work service (`close_session`)
+        # Reported CLOSED and still open, as the service's stop and idle stop leave a session: a close ends them.
+        self.still_open: set[str] = set()
         self._ids = itertools.count(first)
         self._by_run: dict[str, str] = {}
         self._clock = clock or (lambda: 0.0)
@@ -86,7 +89,31 @@ class InMemoryCoordinatorLauncher:
         self._answer(StartRefused)
         self.stops.append(session_id)
         if session_id in self.states:
+            self.still_open.add(session_id)
             self.report(session_id, SessionState.CLOSED)
+
+    async def close_session(self, session_id: str) -> bool:
+        self._answer(StartRefused)
+        self.closes.append(session_id)
+        if session_id not in self.states or session_id in self.closed:
+            return False
+        was_open = (
+            not self.states[session_id].state.ended or session_id in self.still_open
+        )
+        self.still_open.discard(session_id)
+        self.closed.add(session_id)
+        self.report(session_id, SessionState.CLOSED)
+        return was_open
+
+    def idle_stop(self, session_id: str) -> None:
+        """The service stops the idle agent: reported CLOSED, still open for a resume."""
+        self.still_open.add(session_id)
+        self.report(session_id, SessionState.CLOSED)
+
+    def resume_outside(self, session_id: str) -> None:
+        """Someone prompts the stopped session on the agent sessions page: the service resumes it."""
+        self.still_open.discard(session_id)
+        self.report(session_id, SessionState.STARTING)
 
     async def brief(self, session_id: str, text: str) -> bool:
         self._answer(NotDelivered)

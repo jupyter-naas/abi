@@ -30,6 +30,7 @@ from naas_abi_core.services.work.master.domain.models import (
     IDLE_STOP_MINUTES,
     MAX_OUTCOME,
     MAX_REASON,
+    AgentState,
     CoordinatorMasterState,
     InvalidRequest,
     MasterEnd,
@@ -106,6 +107,9 @@ class _Runtime:
     # The session a start resumes, until the service answers: its agent may start and list its tools before that answer
     # comes back, and it is this Master's from the start (`sessions`).
     resuming: str | None = None
+    # Its session ended by the service (an idle stop, a restart), not by a stop of the work service: a report that it
+    # runs again is a resume from outside (`sessions_changed`).
+    service_stopped: bool = False
 
 
 class MasterAgent:
@@ -158,6 +162,9 @@ class MasterAgent:
         )
         self._listeners: list[Callable[[], None]] = []
         self._session_listeners: list[Callable[[], None]] = []
+        # Whether a person's own Master whose session was started again from outside (a prompt on the agent sessions
+        # page) may be live again: the host says no for one ended because its person left (`sessions_changed`).
+        self.revivable: Callable[[MasterKey, str], bool] = lambda key, session_id: True
 
     def person(self, person: str) -> MasterKey:
         """The person's own Master of this organisation."""
@@ -281,7 +288,9 @@ class MasterAgent:
         return await self.state(by.id)
 
     async def new(self, by: Actor) -> MasterState:
-        """Stops `by`'s own live Master, then starts a fresh conversation. Raises StartRefused."""
+        """Ends `by`'s own Master's conversation, then starts a fresh one. The earlier agent session closes, live or not
+        (a session stopped waits for a resume, and keeps its sandbox): no conversation is left behind. A close that
+        fails is logged, and the fresh one starts all the same. Raises StartRefused."""
         key = self.person(by.id)
         runtime = self._runtime(key)
         async with runtime.lock:
@@ -290,7 +299,18 @@ class MasterAgent:
             await self._where(
                 await self._settings.get()
             )  # refused before the live one stops
-            await self._stop(key)
+            current = await self._sessions.get(key)
+            try:
+                if current is not None and current.live:
+                    await self._stop(key, close=True)
+                elif current is not None and current.session_id:
+                    await self._launcher.close(current.session_id)
+            except Exception:
+                log.warning(
+                    "the earlier session of %s's Master was not closed",
+                    by.id,
+                    exc_info=True,
+                )
             await self._start(key, fresh=True, by=by)
         return await self.state(by.id)
 
@@ -309,8 +329,9 @@ class MasterAgent:
         """Ends a Master that is no longer its person's to run (they left): as a stop, and its agent session closes too,
         so that its agent and its sandbox stop and it never resumes. A Master stopped before whose session is still
         open (it waits idle for a resume, or the service stopped it when idle and keeps its sandbox) is closed too.
-        Whether it closed a session. Raises StartRefused while it
-        starts, or when the service doesn't answer or refuses: asked again at the next check."""
+        Whether it closed a session: False when there was none, or the service had closed it or no longer knows it.
+        Raises StartRefused while it starts, or when the service doesn't answer or refuses: asked again at the next
+        check."""
         runtime = self._runtime(key)
         async with runtime.lock:
             if runtime.starting:
@@ -319,10 +340,9 @@ class MasterAgent:
             if current is None:
                 return False
             if current.live:
-                await self._stop(
+                return await self._stop(
                     key, None if key.personal else MasterEnd.STOPPED, close=True
                 )
-                return bool(current.session_id)
             if not current.session_id:
                 return False
             # Not by `seen`: a session the service stopped when idle is reported CLOSED, and keeps its sandbox.
@@ -556,6 +576,7 @@ class MasterAgent:
         )
         await self._save(session)
         runtime.starting, runtime.launching, runtime.error = True, True, None
+        runtime.service_stopped = False
         runtime.leftover = False  # the earlier Master's session is stopped, or no longer this key's to stop
         # Under its lock: the session it resumes is its Master's from now on, until the service answers or it stops.
         runtime.resuming = launch.resume
@@ -668,17 +689,17 @@ class MasterAgent:
 
     async def _stop(
         self, key: MasterKey, ended: MasterEnd | None = None, close: bool = False
-    ) -> None:
+    ) -> bool:
         """Under its lock. `ended`: how a coordinator's Master ends, told to listeners. `close`: its agent session
-        closes, never to resume (`end`)."""
-        self._runtime(
-            key
-        ).resuming = (
+        closes, never to resume (`end`), and whether it closed one still open."""
+        runtime = self._runtime(key)
+        runtime.resuming = (
             None  # a resume still asked for is no longer its: no work tools for it
         )
+        runtime.service_stopped = False
         current = await self._sessions.get(key)
         if current is None or not current.live:
-            return
+            return False
         # Saved first: from now on its session gets no answer from `master.*`.
         stopped = (
             replace(current, live=False)
@@ -690,12 +711,12 @@ class MasterAgent:
         if ended is not None:
             self._tell_event(stopped, MasterLife(ended.value))
         if not current.session_id:
-            return
+            return False
         try:
             if close:
-                await self._launcher.close(current.session_id)
-            else:
-                await self._launcher.stop(current.session_id)
+                return await self._launcher.close(current.session_id)
+            await self._launcher.stop(current.session_id)
+            return False
         except Exception:
             if not key.personal:
                 self._runtime(key).leftover = True  # the next look stops it again
@@ -771,7 +792,9 @@ class MasterAgent:
     # The agent session service's reports
 
     def sessions_changed(self, session_ids: Iterable[str]) -> None:
-        """The service reported a change of these agent sessions: each Master's is looked at again."""
+        """The service reported a change of these agent sessions: each Master's is looked at again. A person's own
+        Master saved not live, whose session runs again, was started again from outside: it is looked at to be live
+        again (`_back`)."""
         changed = set(session_ids)
         for session in list(self._saved.values()):
             if session.session_id not in changed:
@@ -780,6 +803,40 @@ class MasterAgent:
                 self._spawn(self._reconcile(session.key))
             elif self._runtime(session.key).leftover:
                 self._spawn(self._close_leftover(session.key))
+            elif session.key.personal and not session.launching:
+                self._spawn(self._back(session.key))
+
+    async def _back(self, key: MasterKey) -> None:
+        """A person's own Master whose stopped session was started again from outside the work service (a prompt on
+        the agent sessions page): the service resumes it, and its agent lists its tools as it starts. It is live again,
+        as a Start makes it, so that its agent gets its work tools and its calls answer; each call is still checked.
+        Only when the service now says its agent starts (or, for a session the service had stopped itself, that it
+        runs), never one starting or stopped by the work service, and never one the host refuses (`revivable`: its
+        person left)."""
+        runtime = self._runtime(key)
+        async with runtime.lock:
+            current = await self._sessions.get(key)
+            if (
+                current is None
+                or current.live
+                or current.launching
+                or not current.session_id
+                or runtime.starting
+            ):
+                return
+            if not self.revivable(key, current.session_id):
+                return
+            seen = await self._launcher.seen(current.session_id)
+            if seen is None or seen.ended:
+                return
+            starts = seen.state in (AgentState.STARTING, AgentState.RESUMING)
+            if not starts and not runtime.service_stopped:
+                return
+            runtime.service_stopped = False
+            runtime.unseen_until = asyncio.get_running_loop().time() + self._sight_grace
+            await self._save(replace(current, live=True, resume=True))
+            log.info("the Master of %s runs again: its session was resumed", key)
+        self._changed()
 
     async def _close_leftover(self, key: MasterKey) -> None:
         """A coordinator's Master that ended but may still run: its agent session is stopped again, unless the service
@@ -875,6 +932,7 @@ class MasterAgent:
                     if key.personal
                     else replace(current, live=False, ended=MasterEnd.GONE)
                 )
+                runtime.service_stopped = True
                 await self._save(gone)
         self._changed()
         if failed is not None:

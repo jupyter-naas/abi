@@ -465,27 +465,50 @@ async def test_after_a_restart_a_start_asked_again_that_fails_says_why_and_start
 # New and Stop
 
 
-async def test_new_stops_the_live_master_and_starts_a_fresh_conversation():
+async def test_new_closes_the_live_master_and_starts_a_fresh_conversation():
     parts = Parts(SETTINGS, replace(LIVE, session_id="session-2"))
+    parts.launcher.report("session-2", AgentState.IDLE)
     agent = parts.agent()
 
     await agent.new(by=ADA)
     await agent.settled()
 
-    assert parts.launcher.stops == ["session-2"]
+    assert parts.launcher.closes == ["session-2"] and parts.launcher.stops == []
     assert parts.launcher.launches == [FRESH]
     assert await parts.sessions.get(OWNER) == LIVE
 
 
-async def test_new_without_a_live_master_starts_fresh_even_with_a_conversation_to_resume():
+async def test_new_without_a_live_master_closes_the_conversation_it_could_resume():
     parts = Parts(SETTINGS, replace(LIVE, live=False, session_id="session-3"))
     agent = parts.agent()
 
     await agent.new(by=ADA)
     await agent.settled()
 
-    assert parts.launcher.stops == []
+    assert parts.launcher.stops == [] and parts.launcher.closes == ["session-3"]
     assert parts.launcher.launches[0].resume is None
+
+
+async def test_new_starts_fresh_when_the_earlier_session_does_not_close():
+    """The service does not answer the close of the earlier session: it is logged, and the fresh one starts."""
+    parts = Parts(SETTINGS, replace(LIVE, live=False, session_id="session-3"))
+    agent = parts.agent()
+    closes = parts.launcher.close
+
+    async def no_answer(session_id: str) -> bool:
+        parts.launcher.answers = False
+        try:
+            return await closes(session_id)
+        finally:
+            parts.launcher.answers = True
+
+    parts.launcher.close = no_answer
+
+    await agent.new(by=ADA)
+    await agent.settled()
+
+    assert parts.launcher.launches[0].resume is None
+    assert (await agent.state("usr_ada")).live
 
 
 async def test_new_is_refused_before_the_live_master_stops_when_nothing_can_start():
@@ -584,6 +607,78 @@ async def test_a_session_that_ended_ends_the_master(parts):
     assert (await agent.state("usr_ada")).live is False and (
         await agent.state("usr_ada")
     ).resumes
+
+
+async def test_a_master_the_service_stopped_is_live_again_once_its_session_runs_again(
+    parts,
+):
+    """The service stopped Mia's idle Master: it is no longer live, and no agent of hers. Then someone prompts the
+    session from outside (the agent sessions page): the service reports it running, and it is her Master again."""
+    agent = parts.agent()
+    await started(agent)
+
+    parts.launcher.report("session-5", AgentState.CLOSED)
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+    assert agent.sessions() == {}
+
+    parts.launcher.report("session-5", AgentState.RUNNING)
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+    assert list(agent.sessions()) == ["session-5"]
+    assert (await agent.state("usr_ada")).live
+
+
+async def test_a_master_its_person_stopped_is_live_again_only_once_its_session_starts(
+    parts,
+):
+    """Ada stops her Master: a late report of its old turn does not make it live again; a prompt from outside, which
+    the service reports as starting its agent, does."""
+    agent = parts.agent()
+    await started(agent)
+    await agent.stop("usr_ada")
+
+    parts.launcher.report("session-5", AgentState.IDLE)
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+    assert agent.sessions() == {}
+
+    parts.launcher.report("session-5", AgentState.STARTING)
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+    assert list(agent.sessions()) == ["session-5"]
+
+
+async def test_a_master_the_host_refuses_never_comes_back_by_a_resume_from_outside(
+    parts,
+):
+    """The host refuses one ended because its person left (`revivable`): their session started from outside is no
+    Master of theirs."""
+    agent = parts.agent()
+    agent.revivable = lambda key, session_id: False
+    await started(agent)
+    parts.launcher.report("session-5", AgentState.CLOSED)
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+
+    parts.launcher.report("session-5", AgentState.STARTING)
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+    assert agent.sessions() == {}
+
+
+async def test_new_closes_the_earlier_session_also_when_it_was_stopped(parts):
+    """Ada stops her Master, then asks for a new conversation: the earlier session closes (its sandbox goes), not only
+    stops."""
+    agent = parts.agent()
+    await started(agent)
+    await agent.stop("usr_ada")
+
+    await agent.new(ADA)
+    await agent.settled()
+
+    assert "session-5" in parts.launcher.closes
+    assert (await agent.state("usr_ada")).session_id != "session-5"
 
 
 async def test_a_session_that_failed_says_why_and_start_starts_a_fresh_one(parts):

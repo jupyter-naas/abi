@@ -572,10 +572,26 @@ composed (the host tests that need none).
   the work service reads it as ended, but its sandbox stays for a resume). So the close is asked of the agent session
   service, which reads the session's own state, not of `seen` (`AgentLauncher.close`, `SessionCloser.close` say
   whether they closed one still open). The close is the Master's account's, else the work service's own (`CloseSession` for
-  the owner, on a work project's sessions only): the account of a person who left may no longer act. One that does not
-  close is asked again at the next check. One ended is remembered by its session (`_masters_ended`): later checks
-  neither read its person's role for it nor close it again, and a new start of it is checked again. The log says
-  why.
+  the owner, on a work project's sessions only): the account of a person who left may no longer act. Its account may
+  still be minted, but no longer read the session: the agent session service answers that refused read as a session
+  it does not know, and the close closes nothing, with no error. So a close by the account that closed nothing is asked
+  again as the work service (`_stop_as`), and `MasterAgent.end` returns what the close did. One that does not close
+  is asked again at the next check. One ended is remembered by its session (`_masters_ended`): later checks neither
+  read its person's role for it nor close it again, and a new start of it is checked again. The log says why.
+  The same check closes the agent sessions of every coordinator of a person with no role left (`NOT_A_MEMBER`), its
+  main session's and its threads', live or not (`Coordinators.end`, `CoordinatorLauncher.close_session`, the same
+  fallback to the work service): their agents and sandboxes stop, and no session is kept to resume, so later checks
+  have nothing to close. A halt or a switch-off of a person who keeps a role, and a role not read, only stop them, as
+  before.
+- **New closes the earlier conversation.** A person's New (`MasterAgent.new`) closes the earlier session of their
+  Master, live or stopped, so its sandbox goes; a close that fails is logged, and the fresh one starts all the same.
+- **A session started again from outside.** A prompt to a stopped session on the agent sessions page makes the agent
+  session service resume it; its agent lists its tools as it starts, and keeps that list for the life of its process.
+  So the organisation follows the reports of its saved sessions that are not live too (`OrganisationWork.knows`), and
+  `sessions_changed` takes such a Master or coordinator back as live (`_back`): only when the service says its agent
+  starts (or runs again, for a session the service had stopped itself), never one the work service is starting, and
+  never a coordinator halted, switched off or of a thread closed (`_wanted`), nor a Master ended because its person
+  left (`MasterAgent.revivable`, set by the host). Each of its tool calls is still checked as before.
 
 **Not composed yet**, each with what binds it later:
 

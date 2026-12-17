@@ -324,6 +324,12 @@ class OrganisationWork:
     _loops: list[asyncio.Task[None]] = field(default_factory=list)
     _started: bool = False
 
+    def __post_init__(self) -> None:
+        # A Master ended because its person left never runs again, also when its session is resumed from outside.
+        self.master_agent.revivable = lambda key, session_id: (
+            (key, session_id) not in self._masters_ended
+        )
+
     # Life
 
     @property
@@ -419,10 +425,13 @@ class OrganisationWork:
     # The agent sessions
 
     def knows(self, session_id: str) -> bool:
-        """Whether the session is one of its coordinators', threads' or Masters'."""
+        """Whether the session is one of its coordinators', threads' or Masters', live or saved not live: a stopped one
+        may be started again from outside (a prompt on the agent sessions page), and its report is looked at."""
         return (
             session_id in self.coordinators.live_sessions()
             or session_id in self.master_agent.sessions()
+            or any(s.session_id == session_id for s in self.coordinators.saved())
+            or any(s.session_id == session_id for s in self.master_agent.saved())
         )
 
     def reported(self, session_id: str) -> None:
@@ -580,12 +589,14 @@ class OrganisationWork:
                 if closed:
                     log.info("work host: %s requests of %s went stale", closed, key)
         await self._close_requests_of_people_gone({config.key for config in configs})
-        await self._stop_masters_of_people_gone()
+        roles: dict[str, str | None] = {}
+        await self._stop_masters_of_people_gone(roles)
+        await self._end_coordinators_of_people_gone(roles)
         denied = await self.master.close_gone()
         if denied:
             log.info("work host: %s Master requests of people gone were denied", denied)
 
-    async def _stop_masters_of_people_gone(self) -> None:
+    async def _stop_masters_of_people_gone(self, roles: dict[str, str | None]) -> None:
         """A Master is no longer its person's to run:
         - every Master (a person's own, and each of their coordinators') of a person with no role left in the
           organisation (IAM answered so: `member`) ends: its agent session closes, so that its agent and its sandbox
@@ -596,8 +607,8 @@ class OrganisationWork:
           as a stop it can be started again: a read error ends nothing for good;
         - a live coordinator's Master whose coordinator is halted stops.
         IAM's personal grant alone reaches a person's Masters anywhere; their tool calls are refused already, and this
-        ends their sessions too. The log says why. One that does not stop or end is asked again at the next check."""
-        roles: dict[str, str | None] = {}
+        ends their sessions too. The log says why. One that does not stop or end is asked again at the next check.
+        `roles`: each person's role as read at this check (`_role_gone`), shared with the coordinators'."""
         live = {m.key for m in self.master_agent.sessions().values()}
         for master in self.master_agent.saved():
             key = master.key
@@ -637,6 +648,31 @@ class OrganisationWork:
                 log.warning("work host: the Master %s did not stop", key, exc_info=True)
                 continue
             log.info("work host: the Master %s stops: %s", key, why)
+
+    async def _end_coordinators_of_people_gone(
+        self, roles: dict[str, str | None]
+    ) -> None:
+        """Every coordinator (switched on, halted or off) of a person with no role left in the organisation (IAM
+        answered so: `member`) has its agent sessions closed, its main session's and its threads' (`Coordinators.end`):
+        their agents and sandboxes stop, and they never resume. A halt or a switch-off of a person who keeps a role
+        only stops them, as before. A role not read closes nothing. A coordinator ended keeps no session, so later
+        checks have nothing to close; one that does not close is asked again at the next check. `roles`: shared with
+        the Masters' check."""
+        keys = {s.key for s in self.coordinators.saved() if s.session_id}
+        for key in sorted(keys, key=str):
+            if key.person not in roles:
+                roles[key.person] = await self._role_gone(key.person)
+            if roles[key.person] != NOT_A_MEMBER:
+                continue
+            try:
+                closed = await self.coordinators.end(key)
+            except Exception:
+                log.warning("work host: %s did not end", key, exc_info=True)
+                continue
+            if closed:
+                log.info(
+                    "work host: %s ends, its sessions closed: %s", key, NOT_A_MEMBER
+                )
 
     async def _close_requests_of_people_gone(
         self, checked: set[CoordinatorKey]
