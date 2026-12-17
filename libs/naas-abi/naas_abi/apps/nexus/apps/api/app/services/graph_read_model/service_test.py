@@ -97,6 +97,9 @@ class Graphs(IGraphSource):
 class Ontologies(IOntologySource):
     def __init__(self) -> None:
         self.records: dict[str, OntologyRecord] = {}
+        self.modified: dict[str, datetime] = {}
+        self.classes = 3
+        self.counted: list[str] = []
 
     def ontologies(self) -> list[OntologyRecord]:
         return list(self.records.values())
@@ -105,9 +108,17 @@ class Ontologies(IOntologySource):
         return self.records.get(path)
 
     def stats(self, path: str) -> GraphStats:
+        self.counted.append(path)
         return GraphStats(
-            subject=path, kind="ontology", computed_at=NOW, classes=3, data={"types": 4}
+            subject=path,
+            kind="ontology",
+            computed_at=NOW,
+            classes=self.classes,
+            data={"types": 4},
         )
+
+    def modified_at(self, record: OntologyRecord) -> datetime | None:
+        return self.modified.get(record.path)
 
 
 def _service(graphs: Graphs, ontologies: Ontologies | None = None) -> GraphReadModelService:
@@ -304,6 +315,27 @@ async def test_a_rebuild_counts_only_what_is_missing_unless_full():
 
     await service.rebuild(full=True)
     assert graphs.counted == [G1]
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_counts_an_ontology_again_once_its_file_changed_after_its_count():
+    ontologies = Ontologies()
+    path = "/modules/sales/ontologies/SalesOntology.ttl"
+    ontologies.records[path] = OntologyRecord(path=path, name="Sales", module_name="sales")
+    ontologies.modified[path] = NOW - timedelta(days=1)
+    service = _service(Graphs(), ontologies)
+    await service.rebuild()
+    ontologies.counted.clear()
+
+    await service.rebuild()
+    assert ontologies.counted == []  # unchanged since counted
+
+    ontologies.modified[path] = NOW + timedelta(minutes=5)  # a deploy replaced the file
+    ontologies.classes = 9
+    await service.rebuild()
+
+    assert ontologies.counted == [path]
+    assert (await service.stats_store.read([path]))[path].classes == 9
 
 
 # -- the triple store's writes --------------------------------------------------------------

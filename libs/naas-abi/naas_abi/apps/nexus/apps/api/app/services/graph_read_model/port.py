@@ -301,6 +301,12 @@ class IOntologySource(ABC):
     def stats(self, path: str) -> GraphStats:
         """Declarations and their label, definition and example coverage."""
 
+    @abstractmethod
+    def modified_at(self, record: OntologyRecord) -> datetime | None:
+        """When the ontology last changed, as far as its source can tell (a module
+        file's modification time, a created one's last edit); ``None`` when unknown.
+        A rebuild counts an ontology again when it changed after its stats."""
+
 
 class IReadModelJobs(ABC):
     """Starts the reconciliation as an Orchestrations job."""

@@ -47,6 +47,7 @@ def team():
 def ontology_app():
     service = AsyncMock()
     service.list_ontology_files.return_value = []
+    service.workspace_dictionary.return_value = {}
     app = FastAPI()
     app.include_router(http.router, prefix="/api/ontology")
     app.dependency_overrides[get_ontology_service] = lambda: service

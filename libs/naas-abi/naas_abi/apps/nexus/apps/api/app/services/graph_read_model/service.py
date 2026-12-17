@@ -377,9 +377,22 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
         counted = 0
         indexed = 0
         current = await self.stats_store.read([*graph_iris, *ontology_paths])
+        # An ontology is not a triple store write: one changed since it was counted (a
+        # module file a deploy replaced, a created one edited) is counted again.
+        changed: set[str] = set()
+        if self.ontology_source is not None and not full:
+            source = self.ontology_source
+            modified = await self._off_loop(
+                lambda: {o.path: source.modified_at(o) for o in ontologies}
+            )
+            changed = {
+                path
+                for path, when in modified.items()
+                if when is not None and path in current and when > current[path].computed_at
+            }
 
         def due(subject: str) -> bool:
-            return full or subject not in current
+            return full or subject not in current or subject in changed
 
         for iri in graph_iris:
             if not due(iri):

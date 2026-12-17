@@ -2509,14 +2509,15 @@ class GraphService:
         else:
             selected = []
         # Several graphs: the term index pages their individuals (A-Z, at once over 200
-        # graphs); the store reads only that page's details. Not indexed yet, or a
-        # relationship's subjects: the store pages them itself.
+        # graphs); the store reads only that page's details. Not indexed yet, a
+        # relationship's subjects, or a class filter (the index keeps one class per
+        # individual, the store every one): the store pages them itself.
         page = None
-        if len(selected) > 1 and not predicate:
+        if len(selected) > 1 and not predicate and not class_uris:
             hits = await self.search_terms(
                 workspace_id,
                 selected,
-                class_uris,
+                [],
                 search.strip(),
                 limit + 1,
                 kinds=["individual"],

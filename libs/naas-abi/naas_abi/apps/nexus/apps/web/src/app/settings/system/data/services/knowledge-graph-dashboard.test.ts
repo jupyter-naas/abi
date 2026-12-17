@@ -113,8 +113,8 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     // A graph's page shows the graph, not the store's snapshots.
     expect(mounted.host.querySelector('.kg-snapshots')).toBeNull();
     // Opened as an ontology is: Overview first; triples and individuals beside the name, no KPI cards.
-    expect([...mounted.host.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual(['Overview', 'Individuals', 'Details']);
-    expect([...mounted.host.querySelectorAll('.graph-heading-badge')].map((badge) => badge.textContent)).toEqual(['1,200 triples', '90 individuals']);
+    expect([...mounted.host.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual(['Overview', 'Instances', 'Details']);
+    expect([...mounted.host.querySelectorAll('.graph-heading-badge')].map((badge) => badge.textContent)).toEqual(['1,200 triples', '90 instances']);
     expect(mounted.host.querySelector('[aria-label="Graph KPIs"]')).toBeNull();
     // Then what the graph is made of, from the read model: no instances table, no instances read.
     expect(mounted.host.querySelector('[aria-label="Knowledge composition"]')?.textContent).toContain('BFO 7 buckets');
@@ -122,18 +122,18 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     expect(reads.some((r) => r.endpoint === 'admin/explorer/instances')).toBe(false);
   });
 
-  it('lists the individuals in Individuals\' Table, after the graph views, with Export', async () => {
+  it('lists the individuals in Instances\' Table, after the graph views, with Export', async () => {
     nav.query = `graph=${encodeURIComponent(SALES)}&view=individuals&mode=table`;
     mounted = await mount(PlatformKnowledgeGraph, {});
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(mounted.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Individuals');
+    expect(mounted.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Instances');
     expect(reads.some((r) => r.endpoint === 'admin/explorer/instances' && (r.body.graph_uris as string[])[0] === SALES)).toBe(true);
     // The platform reads only: the table, Export above it, no individual page to open.
     expect(mounted.host.querySelector('tbody tr')?.textContent).toContain('Acme');
-    // One bar: the graph's views lead, then the database's.
-    expect([...mounted.host.querySelectorAll('[data-testid^="view-tab-"]')].map((tab) => tab.getAttribute('data-testid'))).toEqual(
-      expect.arrayContaining(['view-tab-explore', 'view-tab-clusters', 'view-tab-paths', 'view-tab-timeline']),
-    );
+    // One bar: the graph's views lead, then the database's (Paths and Timeline hidden until #2027, #2028).
+    const viewTabs = [...mounted.host.querySelectorAll('[data-testid^="view-tab-"]')].map((tab) => tab.getAttribute('data-testid'));
+    expect(viewTabs).toEqual(expect.arrayContaining(['view-tab-explore', 'view-tab-clusters']));
+    expect(viewTabs).not.toContain('view-tab-paths');
     expect(mounted.host.querySelectorAll('[data-action="export"]')).toHaveLength(1);
     expect(mounted.host.querySelector('.graph-tabs-page .ontology-page-heading [data-action="export"]')).toBeNull();
   });
@@ -151,16 +151,14 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     expect(mounted.host.querySelector('.knowledge-graph-detail')?.firstElementChild?.querySelector('[data-action="export"]')).not.toBeNull();
   });
 
-  it('opens Individuals on Explore, and Details', async () => {
+  it('opens Instances on Explore, and Details', async () => {
     nav.query = `graph=${encodeURIComponent(SALES)}&view=individuals`;
     mounted = await mount(PlatformKnowledgeGraph, {});
-    expect(mounted.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Individuals');
-    // The graph's four views, then the database's: Explore seeded from a page of the graph.
+    expect(mounted.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Instances');
+    // The graph's views shown (Paths and Timeline wait for #2027, #2028), then the database's.
     expect([...mounted.host.querySelectorAll('[aria-label="Network modes"] [role="tab"]')].map((tab) => tab.textContent)).toEqual([
       'Explore',
       'Clusters',
-      'PathsJan 2027',
-      'TimelineJan 2027',
       'Table',
       'Gallery',
     ]);

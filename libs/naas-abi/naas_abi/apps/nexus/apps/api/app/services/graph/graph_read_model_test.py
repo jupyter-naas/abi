@@ -221,8 +221,8 @@ async def test_several_graphs_page_their_individuals_from_the_index(wired):
             side_effect=AssertionError("the store pages nothing"),
         ),
     ):
-        first = await member.explorer_instances("ws-1", [sales.uri, hr.uri], [PERSON], "", 0, 2)
-        rest = await member.explorer_instances("ws-1", [sales.uri, hr.uri], [PERSON], "", 2, 2)
+        first = await member.explorer_instances("ws-1", [sales.uri, hr.uri], [], "", 0, 2)
+        rest = await member.explorer_instances("ws-1", [sales.uri, hr.uri], [], "", 2, 2)
     assert [i["label"] for i in first["items"]] == ["alice Martin", "Bob Durand"]
     assert first["has_more"] is True
     assert [(i["label"], i["graph_uri"]) for i in rest["items"]] == [("Carol Petit", sales.uri)]
@@ -319,6 +319,33 @@ async def test_the_catalog_reads_its_classes_labels_once_until_a_graph_changes(w
         await wired.settle()
         await listed()
         assert reads.call_count == 2  # a write to the graph reads its classes again
+
+
+@pytest.mark.asyncio
+async def test_several_graphs_filtered_by_a_class_list_individuals_of_several_classes(wired):
+    from rdflib import RDF, Graph, URIRef
+
+    sales = await wired.create("member", "ws-1", "Sales")
+    ops = await wired.create("member", "ws-1", "Ops")
+    await wired.person("member", "ws-1", sales.uri, "Alice Martin")
+    await wired.person("member", "ws-1", ops.uri, "Bob Durand")
+    service = await wired.service("member", "ws-1")
+    with wired.world.acting("member"):
+        alice = (await service.explorer_instances("ws-1", [sales.uri], [PERSON], "", 0, 50))[
+            "items"
+        ][0]["uri"]
+        # Alice is an Agent too: the index keeps one class of hers, "Agent" < "Person".
+        extra = Graph()
+        extra.add((URIRef(alice), RDF.type, URIRef("http://example.org/Agent")))
+        wired.world.store.insert(extra, URIRef(sales.uri))
+    await wired.read_model.graph_data_changed(sales.uri)
+    await wired.settle()
+
+    with wired.world.acting("member"):
+        both = await service.explorer_instances("ws-1", [sales.uri, ops.uri], [PERSON], "", 0, 50)
+
+    assert alice in {item["uri"] for item in both["items"]}
+    assert len(both["items"]) == 2
 
 
 @pytest.mark.asyncio
