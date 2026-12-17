@@ -31,8 +31,10 @@
   color: var(--foreground-hex);
 }
 
+/* A long value (a definition, an example, a graph's description): drag the corner to
+   read it whole, beside scrolling it. */
 .ontology-term-field-area {
-  resize: none;
+  resize: vertical;
   min-height: 4.5rem;
 }
 
