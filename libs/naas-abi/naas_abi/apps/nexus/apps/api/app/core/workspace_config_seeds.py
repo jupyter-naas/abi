@@ -55,6 +55,8 @@ def workspace_seed_rows(
     add_list("ontology", ws.ontologies, "ontologies")
     if ws.graphs.read_all:
         add("graph_read_all", "All graphs", "graphs.read_all")
+    if ws.graphs.write_all:
+        add("graph_write_all", "All graphs written", "graphs.write_all")
     add_list("graph_read", ws.graphs.read, "graphs.read")
     add_list("graph_write", ws.graphs.write, "graphs.write")
     if ws.maps is not None:

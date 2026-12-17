@@ -33,6 +33,12 @@ written as the caller, and IAM decides every call.
   whom IAM lets update the policy. No role is checked.
 - **The bound is the organization's offer** ("<O> access", the parent): a feature it does not offer is
   refused ("not offered in this workspace's organization"); an item beyond it is refused by IAM (422).
+- **What the organization denies is dropped first** (issue #2052): every write of "<W> access"
+  (`_set_document` through `_set_offer`, and `save_levels`) first takes out of it what a Deny of its
+  organization's access names (`workspace_offer.without_denied`, read from the organization's record,
+  not the IAM chain of "<W> access"), then applies the change: a workspace written before cannot get
+  stuck. Taking back a feature the organization refuses needs no holding it (Nobody on a row
+  `offered` false is editable); giving one is still refused.
 - **Written on the policy's page** (an Allow outside the sections, a ceiling of an older version): the
   row is read-only and says so.
 - **An access policy in an older form** (no allow-list yet: `is_allow_list` false, a wildcard ceiling
@@ -97,8 +103,49 @@ Consequences:
   `set_datasets`, `set_vectors`, `save_levels`) rely on the route guard for their 422 and 404 texts
   (a parent policy's name, a managed policy's name), and on IAM for the write itself.
 
+## Decision: taking back is never refused for what the organization denies
+
+Seen in production on 2026-12-17 (issue #2052). A workspace made in an organization whose "<O> access"
+denies a feature (an access level capped to none) offered that feature anyway: a new workspace offered every
+enabled feature of the deployment. Every write of its "<W> access" was then refused by IAM's "grant only
+what you hold" (the caller's holdings deny the feature, and the chain did not take it back), even to its
+admins and the platform admin, and Nobody on the feature was refused by this service's own rule ("You do
+not hold Documents here").
+
+Decision:
+
+- A new workspace's offer is met with its organization's access at creation, by its allow-list and its
+  Denies (`container_defaults.within_its_organization`, `workspace_offer.within_organization`): `POST
+  /api/workspaces`, with or without `catalog_seed`, and a configured workspace (after the configuration
+  widened the organization).
+- Every write of "<W> access" here drops first what its organization's access denies (`_healed`,
+  logged), then the change applies, as the caller. IAM's check of what a write adds is unchanged: core
+  IAM is not touched.
+- A wildcard of the offer a Deny reaches only in part (every model, `*`, with one model denied; a whole
+  module with one of its agents denied) is refused by IAM as well: the write names it item by item first,
+  what the deployment has (`container_defaults.deployment_known`: the engine's chat models, the modules'
+  items) within the organization's allow-lists less what is denied, or drops it when that cannot be
+  listed. What a write drops or names first is in its activity's detail (`healed=...`), and logged.
+- Nobody on a feature the organization refuses (`offered` false) is editable without holding it.
+- `iam/organization_refusals.py` takes what each organization denies out of every recorded "<W> access",
+  once, at start (`iam_migrations` `workspace_offers_without_organization_denies_v1`), logged per workspace;
+  a wildcard it cannot name item by item yet leaves the move unrecorded, retried at the next start.
+
+Consequences:
+
+- A feature an organization denies, then allows again, is not given back to its workspaces: their admins
+  offer it again, as in a new workspace.
+- A name beyond the organization's allow-list in a workspace made before stays (the chain bounds it: it
+  grants nothing and blocks no write); a new workspace has none.
+
 ## Tests
 
+`within_organization_test.py` (issue #2052): in an organization denying Documents, a new workspace (plain
+and from a catalog seed) offers no Documents; `PUT /offer` and `PUT /offer/datasets` succeed on it; a
+workspace the old code wrote is refused by IAM, then saved again (self-heal) and cleaned by the migration;
+Nobody on Documents succeeds; adding what the caller does not hold is still refused; every model with one
+denied, and a whole module with one agent denied, are named item by item by a write and by the migration
+(which is not recorded while it cannot name them).
 `service_test.py` (real IAM, SQLite, the real organization and workspace creation): Everyone and
 Nobody as the offer, Only… refused, a caller who does not hold the feature (and IAM refusing her the
 widening itself), the organization's bound, a Deny elsewhere winning and listed, a statement written on

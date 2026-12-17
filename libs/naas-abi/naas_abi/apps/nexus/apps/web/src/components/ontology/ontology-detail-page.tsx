@@ -1,0 +1,292 @@
+'use client';
+
+/**
+ * One ontology opened from the Ontology page (`dashboardFile`): back, its heading (icon,
+ * name, description; Save on Details), then tabs (Overview · Network · Terms · Details).
+ * A term is a separate page.
+ */
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { ArrowLeft, ArrowRight, X } from 'lucide-react';
+import { KpiCard } from '@/components/ui/kpi-card';
+import { Tabs, type TabItem } from '@/components/ui/tabs';
+import {
+  dashboardRoute,
+  isPseudoKind,
+  type DashboardTile,
+  type OntologyDeclaration,
+} from '@/lib/ontology-dashboard';
+import { dictionaryFilters, termRoute } from '@/lib/ontology-navigation';
+import { termKey } from '@/lib/ontology-context';
+import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
+import {
+  ontologyDetailTab,
+  ontologyKindTermsRoute,
+  ontologyKpis,
+  ontologyTabRoute,
+  termPageRoute,
+  termRecords,
+  termsKind,
+  type OntologyFileMeta,
+  type OntologyRecord,
+  type OntologyTab,
+} from '@/lib/ontology-page';
+import { isCreatedOntology } from '@/lib/ontology-create';
+import { CreatedOntologyActions } from './created-ontology-actions';
+import { OntologyDetails } from './ontology-details';
+import { OntologyHierarchyQuality } from './ontology-hierarchy-quality';
+import { OntologyIconPicker } from './ontology-icon-picker';
+import { OntologyMetadataCoverage } from './ontology-metadata-coverage';
+import { OntologyTermsDatabase } from './ontology-terms-database';
+import '@/components/access/policies/policies.css';
+import './ontology-dashboard.css';
+import './ontology-page.css';
+
+const number = (value: number) => value.toLocaleString();
+
+const TABS: TabItem<OntologyTab>[] = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'types', label: 'Network' },
+  { id: 'terms', label: 'Terms' },
+  { id: 'details', label: 'Details' },
+];
+
+function OntologyDetailChrome({
+  tab,
+  query,
+  navigate,
+  back,
+  heading,
+  showTabs = true,
+}: {
+  tab: OntologyTab;
+  query: string;
+  navigate: (next: URLSearchParams) => void;
+  back: () => void;
+  /** The ontology's heading, above the tabs on every tab. */
+  heading?: ReactNode;
+  showTabs?: boolean;
+}) {
+  return (
+    <div className="ontology-detail-chrome">
+      <div className="ontology-detail-toolbar">
+        <button type="button" className="access-policy-back shrink-0" data-action="back" onClick={back}>
+          <ArrowLeft size={14} aria-hidden /> All Ontologies
+        </button>
+        <button type="button" className="ontology-page-close shrink-0" aria-label="Close ontology" onClick={back}>
+          <X size={18} aria-hidden />
+        </button>
+      </div>
+      {heading}
+      {showTabs && (
+        <Tabs
+          label="Ontology views"
+          items={TABS}
+          value={tab}
+          onChange={(next) => navigate(ontologyTabRoute(query, next))}
+          className="ontology-detail-tabs w-full min-w-0"
+        />
+      )}
+    </div>
+  );
+}
+
+export function OntologyDetailPage({
+  workspaceId,
+  tile,
+  record,
+  meta,
+  terms,
+  ontologies,
+  onReload,
+}: {
+  workspaceId: string | null;
+  tile: DashboardTile | undefined;
+  record: OntologyRecord | undefined;
+  meta: OntologyFileMeta | undefined;
+  terms: DictionaryTerm[];
+  ontologies: OntologyDeclaration[];
+  onReload: () => void;
+}) {
+  const router = useRouter();
+  const query = useSearchParams()?.toString() || '';
+  const params = new URLSearchParams(query);
+  const tab = ontologyDetailTab(query);
+  const navigate = (next: URLSearchParams) => router.push(`?${next}`, { scroll: false });
+  const back = () => navigate(dashboardRoute(query));
+  // Fetch the graph's code once the tab in view has painted, so Network opens without waiting for it.
+  useEffect(() => {
+    const preload = () => { void import('./ontology-file-network-flow'); };
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(preload, { timeout: 4000 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = window.setTimeout(preload, 1500);
+    return () => window.clearTimeout(id);
+  }, []);
+  const kpis = useMemo(() => (tile ? ontologyKpis(tile, terms, ontologies) : null), [tile, terms, ontologies]);
+  const kinds = dictionaryFilters(query);
+  const dashboardType = params.get('dashboardType');
+  const typed = termsKind(query);
+  const records = useMemo(
+    () => (tile && kpis ? termRecords(typed, tile.terms, kpis.restrictions) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the kind, not the object
+    [tile, kpis, typed.kind, typed.kinds.join(',')],
+  );
+
+  const openTerm = useCallback((term: DictionaryTerm, network = false) => {
+    const next = network ? termRoute(query, term) : termPageRoute(query, term);
+    if (network) {
+      next.delete('dashboardFile');
+      next.delete('from');
+      next.set('view', 'network');
+    }
+    navigate(next);
+  }, [navigate, query]);
+
+  const [selection, setSelection] = useState<{ path: string; root: string; node: string } | null>(null);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const openKey = params.get('term') && params.get('termType') ? `${params.get('termType')}:${params.get('term')}` : null;
+  const current = selection?.path === tile?.path ? selection
+    : openKey && openKey !== dismissed && tile && terms.some((term) => termKey(term) === openKey)
+      ? { path: tile.path, root: openKey, node: openKey }
+      : null;
+  const selectNode = (id: string | null) => {
+    if (!id) { setSelection(null); setDismissed(openKey); return; }
+    setSelection(terms.some((term) => termKey(term) === id) ? { path: tile?.path || '', root: id, node: id } : null);
+  };
+
+  if (!tile || !kpis) {
+    return (
+      <div className="ontology-page ontology-page--detail">
+        <OntologyDetailChrome tab={tab} query={query} navigate={navigate} back={back} showTabs={false} />
+        <main className="ontology-page-body ontology-page-body--detail">
+          <p className="text-sm text-muted-foreground">This ontology is not in the workspace or in the sidebar&apos;s selection.</p>
+        </main>
+      </div>
+    );
+  }
+
+  const kpisPanel = (
+    <section className="ontology-page-kpis" aria-label="Ontology KPIs">
+      <div className="ontology-overview-kpis">
+        {kpis.figures.map((figure) => {
+          const pressed = isPseudoKind(figure.type)
+            ? dashboardType === figure.type
+            : !(dashboardType && isPseudoKind(dashboardType)) && (kinds as string[]).includes(figure.type);
+          return (
+            <div key={figure.type} className="ontology-kind-kpi" aria-pressed={pressed}>
+              <button
+                type="button"
+                className="ontology-kind-kpi-body"
+                onClick={() => navigate(ontologyKindTermsRoute(query, figure.type))}
+                title={
+                  figure.type === 'restriction'
+                    ? 'Distinct owl:Restriction statements made in this ontology. Open them on Terms.'
+                    : `Filter the sidebar and open Terms for ${figure.label}`
+                }
+              >
+                <KpiCard className="ontology-kpi-card h-full" label={figure.label} value={number(figure.count)} />
+              </button>
+              <button type="button" className="ontology-open-view" aria-label={`Open Network for ${figure.label}`} onClick={() => navigate(ontologyTabRoute(query, 'types'))}>
+                <ArrowRight size={12} aria-hidden />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <OntologyMetadataCoverage figures={kpis.figures} />
+    </section>
+  );
+
+  let panel;
+  const ontologyTitle = (
+    <div className="ontology-page-heading">
+      <div className="ontology-page-heading-top">
+        <OntologyIconPicker subject={tile} className="ontology-page-title-icon" />
+        <h2 className="min-w-0 flex-1 truncate text-lg font-semibold text-foreground">{tile.name}</h2>
+        {isCreatedOntology(meta) ? <CreatedOntologyActions path={tile.path} name={tile.name} /> : null}
+        {tab === 'details' ? (
+          <button
+            type="button"
+            className="org-settings-primary-button shrink-0"
+            data-action="save-ontology"
+            disabled
+            title="Saving this ontology is not available yet"
+          >
+            Save
+          </button>
+        ) : null}
+      </div>
+      <p className="ontology-page-heading-description">{tile.description || tile.moduleName}</p>
+    </div>
+  );
+
+  if (tab === 'overview') {
+    panel = (
+      <div className="ontology-page-panel">
+        {kpisPanel}
+        <OntologyHierarchyQuality terms={tile.terms} allTerms={terms} path={tile.path} onOpen={openTerm} onOpenNetwork={() => navigate(ontologyTabRoute(query, 'types'))} />
+      </div>
+    );
+  } else if (tab === 'types') {
+    panel = tile.failed ? (
+      <p className="ontology-dashboard-empty">
+        This ontology could not be read. <button type="button" onClick={onReload}>Try again</button>
+      </p>
+    ) : (
+      <OntologyTermsDatabase
+        network
+        key="network"
+        workspaceId={workspaceId}
+        kind="all"
+        records={records}
+        graph={workspaceId ? {
+          path: tile.path,
+          fileTerms: tile.terms,
+          restrictions: kpis.restrictions,
+          terms,
+          selectedNodeId: current?.node ?? null,
+          onSelect: selectNode,
+          onOpenTerm: (term) => openTerm(term),
+          onExploreTerm: (term) => openTerm(term, true),
+        } : undefined}
+        emptyLabel="No classes to draw."
+        onOpen={(item) => openTerm(item.term)}
+      />
+    );
+  } else if (tab === 'terms') {
+    panel = tile.failed ? (
+      <p className="ontology-dashboard-empty">
+        This ontology could not be read. <button type="button" onClick={onReload}>Try again</button>
+      </p>
+    ) : (
+      <OntologyTermsDatabase
+        catalog
+        key={`terms:${typed.kind}`}
+        workspaceId={workspaceId}
+        kind={typed.kind}
+        records={records}
+        emptyLabel={
+          typed.kind === 'restriction'
+            ? 'This ontology states no restrictions.'
+            : tile.terms.length
+              ? 'No types of the picked kind in this ontology.'
+              : 'No types are declared in this ontology.'
+        }
+        onOpen={(item) => openTerm(item.term)}
+      />
+    );
+  } else {
+    panel = <OntologyDetails tile={tile} record={record} meta={meta} ontologies={ontologies} />;
+  }
+
+  return (
+    <div className="ontology-page ontology-page--detail">
+      <OntologyDetailChrome tab={tab} query={query} navigate={navigate} back={back} heading={ontologyTitle} />
+      <main className="ontology-page-body ontology-page-body--detail" aria-label={`Ontology ${tile.name}`}>
+        {panel}
+      </main>
+    </div>
+  );
+}

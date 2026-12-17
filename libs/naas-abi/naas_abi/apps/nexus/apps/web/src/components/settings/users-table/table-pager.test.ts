@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement, useState } from 'react';
 import { mount, type Mounted } from '@/lib/testing/mount';
-import { TablePager, usePagedRows } from './table-pager';
+import { ServerTablePager, TablePager, usePagedRows, type PageSize } from './table-pager';
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
@@ -62,5 +62,50 @@ describe('a settings table, a page at a time', () => {
     await mounted.type(q('[data-field="search"]'), '');
     expect(q('[data-field="rows-shown"]')?.textContent).toBe('Rows 1–20 of 141');
     expect(rows()[0]).toBe('row-1');
+  });
+});
+
+describe('the same pager over pages the server reads', () => {
+  const props = (overrides: Partial<Parameters<typeof ServerTablePager>[0]> = {}) => ({
+    page: 0,
+    size: 50 as PageSize,
+    rows: 50,
+    hasMore: true,
+    onChange: vi.fn(),
+    ...overrides,
+  });
+
+  it('asks the server for the next page, while it says there is more', async () => {
+    const onChange = vi.fn();
+    mounted = await mount(ServerTablePager, props({ onChange }));
+    expect(q('[data-field="rows-shown"]')?.textContent).toBe('Rows 1–50');
+    expect(mounted.host.textContent).toContain('Page 1');
+    expect((q('[data-action="previous-page"]') as HTMLButtonElement).disabled).toBe(true);
+    await mounted.click(q('[data-action="next-page"]'));
+    expect(onChange).toHaveBeenCalledWith({ page: 1, size: 50 });
+    await mounted.unmount();
+    mounted = await mount(ServerTablePager, props({ page: 2, rows: 12, hasMore: false, onChange }));
+    expect(q('[data-field="rows-shown"]')?.textContent).toBe('Rows 101–112');
+    expect((q('[data-action="next-page"]') as HTMLButtonElement).disabled).toBe(true);
+    await mounted.click(q('[data-action="previous-page"]'));
+    expect(onChange).toHaveBeenLastCalledWith({ page: 1, size: 50 });
+  });
+
+  it('keeps the first row in view on a new page size', async () => {
+    const onChange = vi.fn();
+    mounted = await mount(ServerTablePager, props({ page: 3, onChange }));
+    await mounted.select(q('[data-field="page-size"]'), '100');
+    // Rows 151–200 were shown: page 2 of 100 (rows 101–200) holds row 151.
+    expect(onChange).toHaveBeenCalledWith({ page: 1, size: 100 });
+  });
+
+  it('waits while a page is read, and hides when one page holds every row', async () => {
+    mounted = await mount(ServerTablePager, props({ page: 1, rows: 0, busy: true }));
+    expect(q('[data-field="rows-shown"]')?.textContent).toBe('Loading rows…');
+    expect((q('[data-action="next-page"]') as HTMLButtonElement).disabled).toBe(true);
+    expect((q('[data-field="page-size"]') as HTMLSelectElement).disabled).toBe(true);
+    await mounted.unmount();
+    mounted = await mount(ServerTablePager, props({ rows: 12, hasMore: false }));
+    expect(q('[data-pager]')).toBeNull();
   });
 });

@@ -66,6 +66,25 @@ READS_BY_POST: tuple[ReadByPost, ...] = (
         "/api/graph/explorer/instances", "reads graphs: the body names the workspace and graphs"
     ),
     _graph("/api/graph/explorer/network", "reads graphs: the body names the workspace and graphs"),
+    _graph(
+        "/api/graph/explorer/neighbors",
+        "reads graphs: the body names the workspace, graphs and the instance whose links it pages",
+    ),
+    ReadByPost(
+        "/api/graph/explorer/recount",
+        "counts one graph's triples again; changes no triple, only its cached figures",
+        "refused",
+        "a recount runs a count over the whole graph and stores its figures for every reader: "
+        "work done for the person, which a view does not start",
+    ),
+    _graph(
+        "/api/graph/nodes/definitions",
+        "reads the schema graph: definitions and examples of the terms an instance uses",
+    ),
+    _graph(
+        "/api/graph/nodes/triples",
+        "reads graphs: every triple of the graph the instance is in, as subject or object",
+    ),
     ReadByPost(
         "/api/graph/analyze",
         "counts the triples of an uploaded file in memory; stores nothing",

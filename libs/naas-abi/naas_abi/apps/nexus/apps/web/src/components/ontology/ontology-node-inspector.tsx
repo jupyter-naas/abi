@@ -9,7 +9,7 @@ import { inspectorTerm, inspectorConnections, inspectorSources } from '@/lib/ont
 import { OntologyIconPicker } from './ontology-icon-picker';
 import './ontology-node-inspector.css';
 
-export function OntologyNodeInspector({ node, nodes, edges, terms, context, onClose, onSelect, onOpenFullPage, onFocus, onExplore, exploreLabel }: {
+export function OntologyNodeInspector({ node, nodes, edges, terms, context, onClose, onSelect, onOpenFullPage, onFocus, onExplore, exploreLabel, placement = 'side' }: {
   node: GraphNode;
   nodes: GraphNode[];
   edges: GraphEdge[];
@@ -21,6 +21,8 @@ export function OntologyNodeInspector({ node, nodes, edges, terms, context, onCl
   onFocus?: () => void;
   onExplore?: () => void;
   exploreLabel?: string;
+  /** `below`: full width under the graph, as on the ontology docs. */
+  placement?: 'side' | 'below';
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -40,7 +42,7 @@ export function OntologyNodeInspector({ node, nodes, edges, terms, context, onCl
 
   useEffect(() => { if (content.current) content.current.scrollTop = 0; }, [node.id]);
 
-  return <aside className="ontology-node-inspector" aria-label={`${node.label} inspector`} onKeyDown={event => {
+  return <aside className={placement === 'below' ? 'ontology-node-inspector is-below' : 'ontology-node-inspector'} aria-label={`${node.label} inspector`} onKeyDown={event => {
     if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); onClose(); }
   }}>
     <header className="ontology-node-inspector-header">

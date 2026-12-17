@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -19,11 +19,22 @@ class GraphPack(BaseModel):
     graphs: list[GraphInfo]
 
 
+class GraphAccessTarget(BaseModel):
+    """One target of the create form's Access section: another workspace (to read or
+    to write) or the creating workspace's organization (to read)."""
+
+    kind: Literal["workspace", "organization"]
+    id: str = Field(..., min_length=1, max_length=100)
+    access: Literal["read", "write"] = "read"
+
+
 class GraphCreate(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     label: str = Field(..., min_length=1, max_length=200)
     description: str | None = Field(None, min_length=1, max_length=200)
     role_label: str = Field(default="unknown", min_length=1, max_length=100)
+    # Who else the graph is given to; the creating workspace always holds it.
+    access: list[GraphAccessTarget] = Field(default_factory=list, max_length=200)
 
 
 class GraphDetail(BaseModel):
@@ -102,6 +113,47 @@ class DiscoveryClassMeta(BaseModel):
 
 
 class IndividualDelete(BaseModel):
+    workspace_id: str = Field(..., min_length=1, max_length=100)
+    graph_uri: str = Field(..., min_length=1)
+    individual_uri: str = Field(..., min_length=1)
+    # Remove instance's typed count: removed only when that many triples are there still.
+    expected_triples: int | None = Field(default=None, ge=0)
+
+
+class IndividualValueItem(BaseModel):
+    predicate_uri: str = Field(..., min_length=1)
+    value: str
+    kind: Literal["literal", "iri"] = "literal"
+    # "in": an incoming relation, (value, predicate, individual).
+    direction: Literal["out", "in"] = "out"
+
+
+class IndividualSave(BaseModel):
+    """An individual's page saved: its triples to remove, then those to insert."""
+
+    workspace_id: str = Field(..., min_length=1, max_length=100)
+    graph_uri: str = Field(..., min_length=1)
+    individual_uri: str = Field(..., min_length=1)
+    remove: list[IndividualValueItem] = Field(default_factory=list, max_length=500)
+    add: list[IndividualValueItem] = Field(default_factory=list, max_length=500)
+
+
+class GraphLogoUpdate(BaseModel):
+    """A graph's logo: a URL (``kind="url"``), a storage path (``"path"``), or none."""
+
+    workspace_id: str = Field(..., min_length=1, max_length=100)
+    graph_uri: str = Field(..., min_length=1)
+    kind: Literal["url", "path"] | None = None
+    value: str = Field(default="", max_length=2048)
+
+
+class TermDefinitionsRequest(BaseModel):
+    workspace_id: str = Field(..., min_length=1, max_length=100)
+    graph_uri: str = Field(..., min_length=1)
+    iris: list[str] = Field(default_factory=list, max_length=500)
+
+
+class IndividualTriplesRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     graph_uri: str = Field(..., min_length=1)
     individual_uri: str = Field(..., min_length=1)

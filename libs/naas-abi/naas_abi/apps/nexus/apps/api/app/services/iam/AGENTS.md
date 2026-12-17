@@ -30,12 +30,13 @@ memberships. Sign-in and credentials are in [`../oidc/AGENTS.md`](../oidc/AGENTS
 | `feature_overrides.py` | Startup, once: the per-workspace feature overrides of earlier versions (`migrate_feature_overrides`, `iam_migrations` `workspace_feature_sets_v1`) |
 | `policy_tree.py` | Startup, once: the sets and the workspace toggles become access policies and their sub-policies (`migrate_sets`, `iam_migrations` `policy_tree_v1`); `pending()` until it is recorded |
 | `container_names.py` | Startup, once, after `policy_tree_v1`: organizations and workspaces registered as IAM containers, and every name IAM stored in the old grammar rewritten to container paths (`LegacyNames`, `migrate_names`, `iam_migrations` `container_names_v1`); `pending()` until it is recorded |
-| `workspace_offer.py` | "<W> access" as an allow-list ("Ceilings as allow-lists"): `Offer`, `offer_document`, `offer_of`, `with_offer`, `in_offer_form`, `offer_from_seed`, `seeded_offer` |
+| `workspace_offer.py` | "<W> access" as an allow-list ("Ceilings as allow-lists"): `Offer`, `offer_document`, `offer_of`, `with_offer`, `in_offer_form`, `offer_from_seed`, `seeded_offer`; what its organization refuses (issue #2052): `within_organization` (allow-list and Denies, at creation), `without_denied` (Denies, on every write and in the migration; a wildcard a Deny reaches in part named item by item from `Known`), `partly_denied`, `refused_part` |
+| `organization_refusals.py` | Startup, once, after `organization_access`: what each organization's access denies taken out of every recorded "<W> access", logged per workspace (`iam_migrations` `workspace_offers_without_organization_denies_v1`, issue #2052) |
 | `model_sets.py` | "Models · member", "Models · all", "Models · embeddings" (platform policies kept in step with `nexus_config.models.member_set` at start, `ensure_configured`); `level_model_policy_ids(iam, level)` for the level groups |
 | `capabilities.py` | Capability groups made on demand (`ensure_capability`): an organization's "Workflow runners", the platform's "Models · all" |
 | `given_files.py` | The files a workspace's offer gives outside it: `GivenOrgFiles`, `GivenPlatformFiles`, `GivenSystemFiles` by mode (`statements`, `mode_of`) |
 | `files_offer.py` | Startup, once: the Platform Files groups of #1590 into `GivenPlatformFiles`, groups and policies deleted (`iam_migrations` `files_offer_v1`); the legacy drive flags (`convert_legacy_drive_flags`, `DriveFlagChange`) |
-| `given_graphs.py` | The graphs a workspace's offer gives outside it and what it closes of its own: `GivenGraphs`, `GivenGraphsWrite`, `GivenGraphsAll`, `OfferGraphsDeny` (`statements`, `fields_of` from a `WorkspaceGraphPolicyConfig`, `config_of` back, `summary`) |
+| `given_graphs.py` | The graphs a workspace's offer gives outside it and what it closes of its own: `GivenGraphs`, `GivenGraphsWrite`, `GivenGraphsAll`, `GivenGraphsWriteAll` (`write_all`: writes what `read_all` reads, schema graph excepted), `GivenGraphsOrg` (the graphs the organization shares with all its workspaces, ADR `20261202_graph_shared_with_organization`), `OfferGraphsDeny` (`statements`, `fields_of` from a `WorkspaceGraphPolicyConfig`, `config_of` back, `summary`) |
 | `workspace_models.py` | The chat models a workspace uses (its offer's `OfferModels`, `*` every one, and `OfferDefaultModel`; ADR `20261126_models_in_the_offer`): `WorkspaceModels` (`model_for` switches to the default, `require` refuses), `models_in_workspace`/`models_in_container` (the offer cache), `for_turn`/`set_for_turn`/`models_for_turn` (the turn's), `turn_llm_model` (by provider: switch, the engine's, or refuse), `install_substitute` (the engine's model registry asks it for a remote module's turn) |
 | `models_offer.py` | Startup, once: every model (`*`) into each recorded access policy that names none (`iam_migrations` `models_offer_v1`) |
 | `graphs_offer.py` | Startup, once: each workspace's graph assignment into its offer, the `workspace.<ws>.graphs.read|write` policies and their per-person attachments deleted (`iam_migrations` `graphs_offer_v1`); `configured_graphs` for a seeded workspace made later |
@@ -294,6 +295,14 @@ move (#1587, "The access move") converts it.
   decision. Its admins edit it with the builder within "<O> access" (core's `grantable` answers the editor of a
   sub-policy), and every change is checked as any: they give only what they hold. A workspace in no organization has
   no organization's to be within: its access has no parent and allows nothing until the platform admin widens it.
+- **"<W> access" names nothing its organization denies** (issue #2052). A new workspace's offer is met with its
+  organization's access when it is made (`container_defaults.within_its_organization`: the allow-list and the
+  Denies of "<O> access" and the policies above it), for `POST /api/workspaces`, a `catalog_seed` and a configured
+  workspace (`plan_and_apply` widens the organization with the configuration first, `widen_configured_orgs`). Every
+  write of "<W> access" from the settings drops first what the organization's access denies (`feature_access`,
+  `_healed`), and `organization_refusals` cleaned the offers made before: a name the organization denies grants
+  nothing, and kept it would get the write refused (the caller's holdings deny it) where the chain does not take it
+  back.
 - **The names follow the container's.** Renaming an organization or a workspace renames its access policy (name and
   description) and its two groups (`ContainerDefaults.renamed`, `align_names`, IAM's `update_group`), and every start
   repairs what an older rename left (`align_all`, in `migrate`). Only what the system made is renamed: a name equal to
@@ -536,7 +545,7 @@ lock; it waits for `container_defaults_v1`. Built from what IAM holds now with S
   (`given_graphs.anywhere_names`). The graphs that stay keep their names (`fields_of(current=)`), so a workspace
   admin removes one without holding the others.
 - **Who changes them:** Settings › Graphs (`resource_access.py`, kind `graphs`) through
-  `FeatureAccessService.set_graphs`, as the caller and audited. `read_all` turned on also needs `ManageSystem`.
+  `FeatureAccessService.set_graphs`, as the caller and audited. `read_all` or `write_all` turned on also needs `ManageSystem`.
   A Deny of W's bound restricts W's own admins (core: only whom it does not restrict lifts it): reopening creation or
   W's own graphs is an organization admin's or the platform admin's. `read_offer` says `graphs`
   (`given_graphs.summary`), which the offer editor shows.

@@ -127,6 +127,7 @@ def test_the_table_list_carries_labels_and_sections(monkeypatch) -> None:
             "description": "Accounts",
             "rows": 2,
             "columns": 14,
+            "derived": False,
         }
     ]
 

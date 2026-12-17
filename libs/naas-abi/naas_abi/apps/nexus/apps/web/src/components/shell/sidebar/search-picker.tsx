@@ -8,6 +8,19 @@ import './search-picker.css';
 
 export type SearchPickerOption = { value: string; label: string; detail?: string; title?: string };
 
+/** The picks a cumulative picker shows on top before "See more". */
+export const SELECTED_PREVIEW = 3;
+
+/** A cumulative picker's rows: those picked on top (the first `SELECTED_PREVIEW` unless
+ *  expanded), then the others. Unticking one moves it back down; none picked, no group.
+ *  A single choice keeps the items' order. */
+export function pickerRows(options: SearchPickerOption[], picks: string[], expanded: boolean) {
+  if (!picks.length) return { selected: [], hidden: 0, rest: options };
+  const picked = options.filter(item => picks.includes(item.value));
+  const selected = expanded ? picked : picked.slice(0, SELECTED_PREVIEW);
+  return { selected, hidden: picked.length - selected.length, rest: options.filter(item => !picks.includes(item.value)) };
+}
+
 /**
  * A keyboard-accessible picker with a search box, shared across the app: cumulative (ontology
  * files, systems and types; tasks; maps) or, ``single``, one choice (the Files Drive and View
@@ -39,6 +52,8 @@ export function SearchPicker({ items, value, onToggle, onClear, loading, error, 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  // Whether all the picks show on top, not only the first ones.
+  const [expanded, setExpanded] = useState(false);
   // Below its trigger by its top; above it by its bottom, so a short list hugs the trigger.
   const [box, setBox] = useState<{ top?: number; bottom?: number; left: number; width: number; maxHeight: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -49,14 +64,16 @@ export function SearchPicker({ items, value, onToggle, onClear, loading, error, 
   const listId = useId();
   const options = useMemo(() => items.filter(item => `${item.label} ${item.detail || ''}`.toLowerCase().includes(query.trim().toLowerCase())), [items, query]);
   const available = !error && items.length > 0;
+  const groups = pickerRows(options, single ? [] : value, expanded);
+  const rows = [...groups.selected, ...groups.rest];
   // The row index of the first item: after the All row, when there is one.
   const base = allLabel === undefined ? 0 : 1;
-  const optionCount = base + (available ? options.length : 0);
+  const optionCount = base + (available ? rows.length : 0);
   const active = Math.min(activeIndex, optionCount - 1);
   const unavailableCount = value.filter(value => !items.some(item => item.value === value)).length;
 
   const close = useCallback((restoreFocus = false) => {
-    setOpen(false); setQuery(''); setActiveIndex(0);
+    setOpen(false); setQuery(''); setActiveIndex(0); setExpanded(false);
     if (restoreFocus) triggerRef.current?.focus();
   }, []);
 
@@ -107,13 +124,26 @@ export function SearchPicker({ items, value, onToggle, onClear, loading, error, 
 
   function pick(index: number) {
     if (base === 1 && index === 0) onClear();
-    else if (available && options[index - base]) onToggle(options[index - base].value);
+    else if (available && rows[index - base]) onToggle(rows[index - base].value);
     else return;
     if (single) close(true);
   }
 
+  const renderRow = (item: SearchPickerOption, index: number) => {
+    const checked = value.includes(item.value);
+    return <button key={item.value} type="button" role="option" aria-selected={checked} id={`${listId}-${index + base}`} data-option-index={index + base} tabIndex={-1}
+      title={nativeTitles ? item.title || item.label : undefined} onMouseEnter={() => setActiveIndex(index + base)} onMouseDown={event => event.preventDefault()} onClick={() => pick(index + base)}
+      className={cn('flex w-full items-center gap-2 px-3 py-1.5 text-left', size === 'sm' ? 'text-sm' : 'text-xs', active === index + base ? 'bg-muted' : 'hover:bg-muted/70')}>
+      <span className="min-w-0 flex-1"><span className="block truncate">{item.label}</span>{item.detail && <span className="block truncate text-[11px] text-muted-foreground">{item.detail}</span>}</span>
+      {single ? checked && <Check size={14} className="text-workspace-accent" />
+        : <span aria-hidden="true" className={cn('flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border', checked ? 'border-workspace-accent text-workspace-accent' : 'border-muted-foreground/50')}>
+          {checked && <Check size={12} />}
+        </span>}
+    </button>;
+  };
+
   return <div ref={wrapRef} className={cn('search-picker', arrowOnly && 'search-picker--arrow')}>
-    <button ref={triggerRef} type="button" onClick={() => { if (open) close(); else { setQuery(''); setActiveIndex(0); setOpen(true); } }}
+    <button ref={triggerRef} type="button" onClick={() => { if (open) close(); else { setQuery(''); setActiveIndex(0); setExpanded(false); setOpen(true); } }}
       className={cn('search-picker-trigger', size === 'sm' && 'search-picker-trigger--sm', value.length > 0 && 'is-filtered')}
       aria-label={`${ariaLabel ?? `Filter ${noun}`}: ${label}`} aria-expanded={open} aria-haspopup="listbox" aria-controls={open ? listId : undefined}
       title={nativeTitles ? label : undefined}>
@@ -143,18 +173,13 @@ export function SearchPicker({ items, value, onToggle, onClear, loading, error, 
             className={cn('flex w-full items-center gap-2 border-b border-border px-3 py-1.5 text-left', size === 'sm' ? 'text-sm' : 'text-xs', active === 0 ? 'bg-muted' : 'hover:bg-muted/70')}>
             <span className="flex-1">{allLabel}</span>{!value.length && <Check size={14} className="text-workspace-accent" />}
           </button>}
-          {available && options.map((item, index) => {
-            const checked = value.includes(item.value);
-            return <button key={item.value} type="button" role="option" aria-selected={checked} id={`${listId}-${index + base}`} data-option-index={index + base} tabIndex={-1}
-              title={nativeTitles ? item.title || item.label : undefined} onMouseEnter={() => setActiveIndex(index + base)} onMouseDown={event => event.preventDefault()} onClick={() => pick(index + base)}
-              className={cn('flex w-full items-center gap-2 px-3 py-1.5 text-left', size === 'sm' ? 'text-sm' : 'text-xs', active === index + base ? 'bg-muted' : 'hover:bg-muted/70')}>
-              <span className="min-w-0 flex-1"><span className="block truncate">{item.label}</span>{item.detail && <span className="block truncate text-[11px] text-muted-foreground">{item.detail}</span>}</span>
-              {single ? checked && <Check size={14} className="text-workspace-accent" />
-                : <span aria-hidden="true" className={cn('flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border', checked ? 'border-workspace-accent text-workspace-accent' : 'border-muted-foreground/50')}>
-                  {checked && <Check size={12} />}
-                </span>}
-            </button>;
-          })}
+          {available && groups.selected.length > 0 && <div role="group" aria-label={`Selected ${noun}`} className="search-picker-selected">
+            <p className="search-picker-group-title" aria-hidden="true">Selected</p>
+            {groups.selected.map((item, index) => renderRow(item, index))}
+            {(groups.hidden > 0 || expanded) && <button type="button" className="search-picker-more" tabIndex={-1} onMouseDown={event => event.preventDefault()}
+              onClick={() => setExpanded(!expanded)}>{expanded ? 'See less' : `See more (${groups.hidden})`}</button>}
+          </div>}
+          {available && groups.rest.map((item, index) => renderRow(item, index + groups.selected.length))}
         </div>
         {error ? <p role="alert" className="px-3 py-4 text-xs text-destructive">{error}</p>
           : loading && !items.length ? <p role="status" className="px-3 py-4 text-xs text-muted-foreground">Loading {noun}…</p>
