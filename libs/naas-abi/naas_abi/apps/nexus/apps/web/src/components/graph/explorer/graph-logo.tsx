@@ -10,9 +10,11 @@ import { GraphStar } from 'lucide-react';
 import { ImageSquare } from '@/components/image-square';
 import { getApiUrl } from '@/lib/config';
 import { uploadObjectImage } from '@/lib/image-square';
+import { browserInstanceImageSrc } from '@/lib/instance-image';
 import { authFetch } from '@/stores/auth';
 
-export type GraphLogoValue = { logo: string | null; logo_path: string | null };
+/** `logo_src`: the URL as the browser loads it (a module asset, an upload: from the API). */
+export type GraphLogoValue = { logo: string | null; logo_path: string | null; logo_src?: string | null };
 
 async function readJson<T>(response: Response): Promise<T> {
   if (!response.ok) {
@@ -34,7 +36,7 @@ export function useGraphLogo(workspaceId: string | null, graphUri: string) {
     authFetch(`${getApiUrl()}/api/graph/logo?${params}`)
       .then((response) => readJson<GraphLogoValue>(response))
       .then((data) => active && setLogo(data))
-      .catch(() => active && setLogo({ logo: null, logo_path: null }));
+      .catch(() => active && setLogo({ logo: null, logo_path: null, logo_src: null }));
     return () => {
       active = false;
     };
@@ -67,8 +69,45 @@ export function useGraphLogo(workspaceId: string | null, graphUri: string) {
     });
     setLogo(await readJson<GraphLogoValue>(response));
   };
-  const src = logo?.logo || (path && pathSrc?.path === path ? pathSrc.url : null);
+  const src =
+    browserInstanceImageSrc(logo?.logo_src ?? logo?.logo) || (path && pathSrc?.path === path ? pathSrc.url : null);
   return { logo, src, save };
+}
+
+/** The image a graph's logo shows: its URL as the browser loads it, or its storage path's
+ *  file as the graph serves it (a workspace's graph); none without a logo. */
+export function graphLogoSrc(
+  workspaceId: string | null,
+  graphUri: string,
+  /** The logo URL as the API gives it to load (`logo_src`), else as stored. */
+  logo: string | null | undefined,
+  logoPath: string | null | undefined,
+): string | undefined {
+  const url = browserInstanceImageSrc(logo);
+  if (url) return url;
+  if (!logoPath || !workspaceId) return undefined;
+  const params = new URLSearchParams({ workspace_id: workspaceId, graph_uri: graphUri });
+  return `${getApiUrl()}/api/graph/logo/image?${params}`;
+}
+
+/** A graph's logo as a small mark (a gallery card, a table row): its icon when it has
+ *  none or the image does not load. */
+export function GraphLogoMark({ src, label, size }: { src: string | undefined; label: string; size: number }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!src || failed === src) return <GraphStar size={size} aria-hidden="true" />;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- a logo of any origin, as ImageSquare shows it
+    <img
+      src={src}
+      alt={`${label} logo`}
+      width={size}
+      height={size}
+      className="graph-logo-mark"
+      data-graph-logo-mark=""
+      loading="lazy"
+      onError={() => setFailed(src)}
+    />
+  );
 }
 
 /** The graph's logo in its heading: its icon until it has one; a writer clicks it to change it. */

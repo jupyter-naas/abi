@@ -13,6 +13,11 @@ export interface ExplorerGraph {
   /** The workspace IAM placed the graph in (its owner), none when placed nowhere. */
   owner_workspace_id?: string | null;
   owner_workspace_name?: string | null;
+  /** The graph's logo: a URL (`nexus:logo`) or a path in the storage (`nexus:logo_path`). */
+  logo?: string | null;
+  logo_path?: string | null;
+  /** The logo URL as the browser loads it (a module asset, an upload: from the API). */
+  logo_src?: string | null;
 }
 export interface ExplorerClass {
   uri: string;

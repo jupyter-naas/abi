@@ -572,3 +572,14 @@
   align-items: center;
   justify-content: center;
 }
+
+/* A graph's logo as a mark: a gallery card's tile, a table row's lead. */
+.graph-logo-mark {
+  display: block;
+  object-fit: contain;
+  border-radius: 4px;
+}
+.graph-logo-leading {
+  display: inline-flex;
+  align-items: center;
+}

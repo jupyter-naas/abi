@@ -7,7 +7,7 @@
  * as Vectors and Datasets).
  */
 import { useMemo, useState, type ReactNode } from 'react';
-import { GraphStar, LayoutGrid, Table2, type LucideIcon } from 'lucide-react';
+import { LayoutGrid, Table2, type LucideIcon } from 'lucide-react';
 import { DataCard } from '@/components/data-card';
 import { Badge } from '@/components/ui/badge';
 import { createSchema, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
@@ -15,6 +15,7 @@ import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/databa
 import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
 import { DatabaseBody } from '@/components/database-view/views';
 import type { ExplorerGraphMetrics, KnowledgeGraphTarget } from '@/lib/graph-explorer';
+import { GraphLogoMark, graphLogoSrc } from './graph-logo';
 import './graph-explorer.css';
 
 export interface GraphRecord {
@@ -37,6 +38,11 @@ export interface GraphRecord {
   pending: boolean;
   /** Metrics the store could not read for this graph. */
   unavailable: string[];
+  /** Its logo: a URL, or a path in the storage (`graph-logo.tsx`). */
+  logo: string | null;
+  logoPath: string | null;
+  /** The logo URL as the browser loads it. */
+  logoSrc: string | null;
 }
 
 export type GraphKey = 'name' | 'description' | 'role' | 'iri' | 'triples' | 'instances' | 'classes' | 'owner' | 'access' | 'updated';
@@ -66,6 +72,9 @@ export function graphRecords(metrics: ExplorerGraphMetrics[], target: KnowledgeG
       description: graph.description?.trim() || null,
       pending: !!graph.pending,
       unavailable: graph.unavailable ?? [],
+      logo: graph.logo ?? null,
+      logoPath: graph.logo_path ?? null,
+      logoSrc: graph.logo_src ?? graph.logo ?? null,
     };
   });
 }
@@ -180,8 +189,11 @@ export function GraphCard({
   record,
   visible,
   onOpen,
+  workspaceId = null,
 }: {
   record: GraphRecord;
+  /** The workspace whose graph serves a storage path's logo. */
+  workspaceId?: string | null;
   /** The properties the view shows, in its order. */
   visible: GraphKey[];
   onOpen: () => void;
@@ -211,13 +223,14 @@ export function GraphCard({
     .map((key) => ({ id: key, label: GRAPHS_SCHEMA.propertyByKey[key].label, value: figure(record, key) }));
   return (
     <DataCard
-      icon={GraphStar}
+      iconNode={<GraphLogoMark src={graphLogoSrc(workspaceId, record.uri, record.logoSrc, record.logoPath)} label={record.label} size={20} />}
       title={record.label}
       titleHint={record.uri}
       badges={badges.length > 0 ? badges : undefined}
       summary={record.description ?? undefined}
       facts={facts}
       data-graph={record.uri}
+      data-graph-logo={record.logo ? 'url' : record.logoPath ? 'path' : 'none'}
       aria-label={`Open ${record.label}`}
       role="button"
       tabIndex={0}
@@ -303,8 +316,14 @@ export function GraphsDatabase({
             getId={(record) => record.uri}
             onOpen={(record) => onOpen(record.uri)}
             fitColumns
-            renderCard={(record, visible) => <GraphCard record={record} visible={visible} onOpen={() => onOpen(record.uri)} />}
-            renderLeading={() => <GraphStar size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />}
+            renderCard={(record, visible) => (
+              <GraphCard record={record} visible={visible} workspaceId={workspaceId} onOpen={() => onOpen(record.uri)} />
+            )}
+            renderLeading={(record) => (
+              <span className="graph-logo-leading shrink-0 text-muted-foreground">
+                <GraphLogoMark src={graphLogoSrc(workspaceId, record.uri, record.logoSrc, record.logoPath)} label={record.label} size={14} />
+              </span>
+            )}
             renderValue={(record, key) => <PropertyText record={record} propertyKey={key} />}
           />
         )

@@ -128,6 +128,26 @@ DCTERMS_MODIFIED = URIRef("http://purl.org/dc/terms/modified")
 GRAPH_LOGO = URIRef("http://ontology.naas.ai/nexus/logo")
 GRAPH_LOGO_PATH = URIRef("http://ontology.naas.ai/nexus/logo_path")
 
+
+def _logo_src(logo: str | None) -> str | None:
+    """A graph's logo URL as a browser loads it: a module asset (``src/external/…``, as a
+    workspace's logo may be) from the API's ``/modules/``, an upload (``/uploads/…``) from
+    the API host, any other as it is."""
+    if not logo:
+        return None
+    from naas_abi.apps.nexus.apps.api.app.utils.public_urls import (
+        public_api_host,
+        resolve_stored_asset_url,
+    )
+
+    if logo.startswith("/uploads/"):
+        host = public_api_host()
+        return f"{host.rstrip('/')}{logo}" if host else logo
+    if logo.startswith("src/"):
+        return resolve_stored_asset_url(logo)
+    return logo
+
+
 _OWL_TYPE_MAP: dict[str, str] = {
     str(OWL.NamedIndividual): "named_individual",
     str(OWL.Class): "class",
@@ -2401,6 +2421,16 @@ class GraphService:
                 snapshot=lambda _, uri: snapshots[uri],
             )
         )
+        # Each graph's logo (its heading's, its card's): one read of the Nexus graph.
+        logos = await asyncio.to_thread(self._graph_logos_sync)
+        for key in ("graphs", "graph_metrics"):
+            result[key] = [
+                {
+                    **entry,
+                    **logos.get(entry["uri"], {"logo": None, "logo_path": None, "logo_src": None}),
+                }
+                for entry in result.get(key, [])
+            ]
         result["permissions"] = {
             "can_create_graph": bool(self.access_scope and self.access_scope.can_create)
         }
@@ -2976,9 +3006,32 @@ class GraphService:
                 if isinstance(row, ResultRow):
                     key = "logo" if str(row.p) == str(GRAPH_LOGO) else "logo_path"
                     found[key] = found[key] or str(row.o)
+            found["logo_src"] = _logo_src(found["logo"])
             return found
 
         return await asyncio.to_thread(read)
+
+    def _graph_logos_sync(self) -> dict[str, dict[str, str | None]]:
+        """Every graph's logo the Nexus graph holds: ``{graph IRI: {logo, logo_path}}``."""
+        found: dict[str, dict[str, str | None]] = {}
+        rows = self._get_nexus_store().query(
+            f"""
+            SELECT ?g ?p ?o WHERE {{
+                GRAPH <{NEXUS_GRAPH_URI}> {{
+                    ?g ?p ?o .
+                    FILTER(?p IN (<{GRAPH_LOGO}>, <{GRAPH_LOGO_PATH}>) && isLiteral(?o))
+                }}
+            }}
+            """
+        )
+        for row in rows:
+            if isinstance(row, ResultRow):
+                entry = found.setdefault(str(row.g), {"logo": None, "logo_path": None})
+                key = "logo" if str(row.p) == str(GRAPH_LOGO) else "logo_path"
+                entry[key] = entry[key] or str(row.o)
+        for entry in found.values():
+            entry["logo_src"] = _logo_src(entry["logo"])
+        return found
 
     @workspace_graph_operation(write=True)
     async def set_graph_logo(
@@ -3026,6 +3079,7 @@ class GraphService:
         return {
             "logo": clean if kind == "url" else None,
             "logo_path": clean if kind == "path" else None,
+            "logo_src": _logo_src(clean) if kind == "url" else None,
         }
 
     @workspace_graph_operation()
