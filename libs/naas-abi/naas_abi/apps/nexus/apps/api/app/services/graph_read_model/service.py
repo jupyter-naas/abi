@@ -56,6 +56,10 @@ _T = TypeVar("_T")
 
 # A burst of writes to one graph is counted once, this long after the last.
 DEBOUNCE_SECONDS = 5.0
+# A graph's next count waits this many times as long as its last count took (at most
+# MAX_COUNT_SPACING_SECONDS): one written all the time is not counted back to back.
+COUNT_SPACING = 4.0
+MAX_COUNT_SPACING_SECONDS = 900.0
 # Stats asked for and missing are counted soon (a new graph, a first visit).
 MISSING_DELAY_SECONDS = 0.5
 # The debouncer's key of a graph's term index alone (a hand-made recount).
@@ -97,7 +101,14 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
         self._rebuild_lock = asyncio.Lock()
         self.rebuilding = False
         self.last_rebuild: RebuildReport | None = None
-        self.debouncer = Debouncer(self._count, debounce_seconds)
+        self.debouncer = Debouncer(
+            self._count,
+            debounce_seconds,
+            spacing=COUNT_SPACING,
+            max_spacing=MAX_COUNT_SPACING_SECONDS,
+        )
+        # Hand-made recounts in flight, by graph: asked again meanwhile, they share it.
+        self._recounts: dict[str, asyncio.Future[GraphStats]] = {}
 
     # ── Wiring ────────────────────────────────────────────────────────────────
 
@@ -171,7 +182,17 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
     async def recount_graph(self, iri: str) -> GraphStats:
         """Count ``iri`` now, as asked (the graph's Recount), and index its terms
         after, in the background: a large graph's terms take far longer than its
-        counts. Raises."""
+        counts. Asked again while it counts (two clicks, two people), the callers
+        share the one count. Raises."""
+        running = self._recounts.get(iri)
+        if running is not None:
+            return await asyncio.shield(running)
+        task = asyncio.ensure_future(self._recount(iri))
+        self._recounts[iri] = task
+        task.add_done_callback(lambda _: self._recounts.pop(iri, None))
+        return await asyncio.shield(task)
+
+    async def _recount(self, iri: str) -> GraphStats:
         key = f"{GRAPH}:{iri}"
         self.debouncer.cancel(key)
         self._changed_at.pop(key, None)
@@ -438,6 +459,8 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
 
 
 __all__ = [
+    "COUNT_SPACING",
     "DEBOUNCE_SECONDS",
+    "MAX_COUNT_SPACING_SECONDS",
     "GraphReadModelService",
 ]

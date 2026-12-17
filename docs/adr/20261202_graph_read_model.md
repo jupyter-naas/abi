@@ -112,6 +112,10 @@ database pool while pages waited.
   for a graph the caller reads; `/admin/explorer/recount` on the platform), and
   Platform Settings' Rebuild remains.
 
+- A graph's next count waits at least four times as long as its last count took (at
+  most 15 minutes): a large graph written all the time is not counted back to back.
+  Hand-made recounts asked at once share one count.
+
 **Consequences.** The API no longer counts in the background without a write. A write
 that bypasses `TripleStoreService` leaves its graph's counts as they were until someone
 recounts it. Several API processes may each count one graph after one write when their

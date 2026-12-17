@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 
 logger = logging.getLogger(__name__)
@@ -13,11 +14,28 @@ logger = logging.getLogger(__name__)
 class Debouncer:
     """``schedule(key)`` runs ``work(key)`` ``delay`` seconds after the last call for
     that key. A key whose work is running is run again once it ends, if it was
-    scheduled meanwhile; two runs of one key never overlap. A failure is logged."""
+    scheduled meanwhile; two runs of one key never overlap. A failure is logged.
 
-    def __init__(self, work: Callable[[str], Awaitable[None]], delay: float) -> None:
+    With ``spacing``, a key's next run also waits ``spacing`` times as long as its last
+    run took, from its end (at most ``max_spacing`` seconds): a graph that takes a
+    minute to count, written all the time, is not counted back to back."""
+
+    def __init__(
+        self,
+        work: Callable[[str], Awaitable[None]],
+        delay: float,
+        *,
+        spacing: float = 0.0,
+        max_spacing: float = 900.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._work = work
         self.delay = delay
+        self.spacing = spacing
+        self.max_spacing = max_spacing
+        self._clock = clock
+        # Per key: when its last run ended and how long it took.
+        self._last: dict[str, tuple[float, float]] = {}
         self._timers: dict[str, asyncio.TimerHandle] = {}
         self._running: set[str] = set()
         self._again: set[str] = set()
@@ -62,6 +80,15 @@ class Debouncer:
         while self._tasks:
             await asyncio.gather(*list(self._tasks), return_exceptions=True)
 
+    def spaced(self, key: str, wait: float) -> float:
+        """``wait``, or longer when the key's last run was long and ended recently."""
+        last = self._last.get(key)
+        if last is None or self.spacing <= 0:
+            return wait
+        ended, took = last
+        rest = ended + min(self.spacing * took, self.max_spacing) - self._clock()
+        return max(wait, rest)
+
     def _arm(self, key: str, wait: float) -> None:
         if key in self._running:
             self._again.add(key)
@@ -70,7 +97,7 @@ class Debouncer:
         if timer is not None:
             timer.cancel()
         assert self._loop is not None
-        self._timers[key] = self._loop.call_later(wait, self._start, key)
+        self._timers[key] = self._loop.call_later(self.spaced(key, wait), self._start, key)
 
     def _start(self, key: str) -> None:
         self._timers.pop(key, None)
@@ -84,11 +111,14 @@ class Debouncer:
         task.add_done_callback(self._tasks.discard)
 
     async def _run(self, key: str) -> None:
+        started = self._clock()
         try:
             await self._work(key)
         except Exception as exc:  # noqa: BLE001 - background work: the write stood
             logger.warning("Read model: counting %s failed (%s)", key, exc)
         finally:
+            ended = self._clock()
+            self._last[key] = (ended, ended - started)
             self._running.discard(key)
             if key in self._again:
                 self._again.discard(key)

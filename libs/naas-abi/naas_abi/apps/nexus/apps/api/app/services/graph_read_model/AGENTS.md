@@ -12,7 +12,7 @@ the only source of truth: every row here is derived, and a rebuild makes them al
 |---|---|
 | `port.py` | Driven ports `IGraphCatalogReadModel`, `IGraphStatsReadModel`, `IGraphTermIndex` (where it is kept), `IGraphSource`, `IOntologySource` (what it is built from), `IReadModelJobs`; driving ports `IGraphProjector` (what a write tells it), `IGraphReadModelReader` (what a page reads). |
 | `service.py` | `GraphReadModelService`: projection, debounced background counts, reads, `rebuild`, `status`. |
-| `debounce.py` | `Debouncer`: one key at a time, a burst counted once, never two runs of a key at once. |
+| `debounce.py` | `Debouncer`: one key at a time, a burst counted once, never two runs of a key at once; a key's next run spaced by its last run's duration (`spacing`). |
 | `factory.py` | `read_model_adapters(kind)`, `build_graph_read_model`, `get_graph_read_model` (`settings.graph_read_model`: `sql` or `memory`). |
 | `jobs.py` | The reconciliation as the `naas_abi` job `graph_read_model_rebuild` (no schedule: Platform Settings' Rebuild; `{"full": true}`), the inline rebuild, the startup reconciliation and the subscription to the store's writes. |
 | `adapters/primary/triple_store_events.py` | `listen_to_triple_store`: every insert, delete, clear, create or drop event of `TripleStoreService` counts its graph again (`store_changed`, debounced). |

@@ -423,6 +423,55 @@ async def test_a_graph_another_process_counted_since_the_write_is_not_counted_ag
 
 
 @pytest.mark.asyncio
+async def test_a_long_count_spaces_the_next_count_of_its_graph():
+    from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.debounce import Debouncer
+
+    runs: list[float] = []
+    loop = asyncio.get_running_loop()
+
+    async def work(_: str) -> None:
+        runs.append(loop.time())
+        await asyncio.sleep(0.05)  # a count that takes "long"
+
+    debouncer = Debouncer(work, 0.01, spacing=4.0)
+    debouncer.schedule("graph:g")
+    await asyncio.sleep(0.1)
+    ended = loop.time()
+    debouncer.schedule("graph:g")  # written again right after
+    await asyncio.sleep(0.1)
+    assert len(runs) == 1  # not before 4 x 0.05 s after the first count ended
+    await asyncio.sleep(0.2)
+    await debouncer.drain()
+
+    assert len(runs) == 2
+    assert runs[1] - ended >= 0.15
+
+
+@pytest.mark.asyncio
+async def test_recounts_asked_at_once_share_one_count():
+    graphs = Graphs()
+    graphs.add(G1, "Sales", "Alice")
+    service = _service(graphs)
+    await service.rebuild()
+    graphs.counted.clear()
+    stats = graphs.stats
+
+    def slow(iri: str) -> GraphStats:
+        import time
+
+        time.sleep(0.1)
+        return stats(iri)
+
+    graphs.stats = slow  # type: ignore[method-assign]
+    first, second = await asyncio.gather(service.recount_graph(G1), service.recount_graph(G1))
+
+    assert graphs.counted == [G1]
+    assert first == second
+    await service.recount_graph(G1)  # once done, a new ask counts again
+    assert graphs.counted == [G1, G1]
+
+
+@pytest.mark.asyncio
 async def test_a_recount_counts_the_graph_now_and_drops_the_pending_count():
     graphs = Graphs()
     graphs.add(G1, "Sales", "Alice", "Bob")
