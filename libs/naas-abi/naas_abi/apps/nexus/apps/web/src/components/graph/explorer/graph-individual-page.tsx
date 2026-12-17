@@ -621,7 +621,20 @@ export function GraphIndividualPage({
             <InstanceHeader
               name={<span title={shortenInstanceTitle(title) === title ? undefined : title}>{shortenInstanceTitle(title)}</span>}
               id={uri}
-              badge={<span className="platform-users-badge access-policy-badge">Instance</span>}
+              badge={
+                <>
+                  <span className="platform-users-badge access-policy-badge">Instance</span>
+                  {canWrite ? null : (
+                    <span
+                      className="platform-users-badge access-policy-badge"
+                      data-read-only=""
+                      title="This workspace reads this graph but does not write it: its graph settings list the graphs it writes."
+                    >
+                      Read only
+                    </span>
+                  )}
+                </>
+              }
               meta={
                 <span className="flex flex-wrap items-center gap-2" data-instance-bucket="">
                   <span className="h-2.5 w-2.5 shrink-0 rounded-full border" style={{ backgroundColor: bucket.color, borderColor: bucket.border }} aria-hidden />
