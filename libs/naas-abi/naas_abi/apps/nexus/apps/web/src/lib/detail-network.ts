@@ -108,7 +108,9 @@ export function bfoBucketResolver(
   const resolvedOf = serverBfoBuckets(terms);
   for (const term of terms) {
     if (term.type !== 'entity' && term.type !== 'individual') continue;
-    parentsOf.set(term.id, [...(parentsOf.get(term.id) || []), ...(term.parents || []).map(parent => parent.id)]);
+    // Up through superclasses and equivalent classes alike: `abi:Quality ≡ bfo:Quality`.
+    const up = [...(term.parents || []), ...(term.equivalents || [])].map(link => link.id);
+    parentsOf.set(term.id, [...(parentsOf.get(term.id) || []), ...up]);
   }
   return (id: string) => {
     const queue = [id];

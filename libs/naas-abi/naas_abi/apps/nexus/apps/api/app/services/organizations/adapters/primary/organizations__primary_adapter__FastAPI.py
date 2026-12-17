@@ -8,6 +8,10 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import User, get_current_user_required
+from naas_abi.apps.nexus.apps.api.app.core.accent_contrast import (
+    AccentTooLightError,
+    check_new_accent,
+)
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
@@ -452,6 +456,9 @@ class OrganizationMemberInvite(BaseModel):
     # The identity provider to invite through; by default the one the email's
     # domain routes to, else the default provider.
     provider: str | None = Field(default=None, min_length=1, max_length=32)
+    # False: made (or linked) and given access with no mail at all; Resend sends the
+    # invitation later. No mail, so neither the address's limit nor the mail quota.
+    notify: bool = True
     # Customer policies are no longer attached to a person (#1589): refused.
     policy_ids: list[str] = Field(default_factory=list, max_length=20)
     # Member profile in this organization (Organization Settings > Users > Create user).
@@ -688,6 +695,10 @@ async def create_organization(
     ):
         raise HTTPException(status_code=404, detail="No organization to copy the offer from")
     try:
+        check_new_accent(org.accent_color)
+    except AccentTooLightError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
         row = await service.create_organization(
             org_id=org_id,
             name=org.name,
@@ -745,6 +756,13 @@ async def update_organization(
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
 ) -> Organization:
+    if updates.accent_color is not None:
+        # A new accent must read on white; the stored one passes unchanged.
+        stored = await service.get_organization(org_id)
+        try:
+            check_new_accent(updates.accent_color, stored.accent_color if stored else None)
+        except AccentTooLightError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
         row = await service.update_organization(
             org_id=org_id,
@@ -1458,7 +1476,8 @@ async def invite_org_member(
     named (with whether they administer it) and capability groups; with no
     workspace and no org admin, among the organization's people. The answer is the
     same either way. IAM decided who may invite (the guard) and decides what each
-    group may be given by the caller (``by``)."""
+    group may be given by the caller (``by``). With ``notify`` False nobody is
+    mailed (the inviting user's limit still counts: an account is made)."""
     try:
         grant = invite.grant(org_id)
     except ValueError as exc:
@@ -1468,7 +1487,8 @@ async def invite_org_member(
         get_rate_limit_identifier(request, current_user.id),
         "/api/organizations/members/invite",
     )
-    await check_rate_limit(f"email:{email}", "/api/organizations/members/invite")
+    if invite.notify:
+        await check_rate_limit(f"email:{email}", "/api/organizations/members/invite")
 
     workspaces = invite.workspace_grants()
     if workspaces:
@@ -1478,7 +1498,8 @@ async def invite_org_member(
                 status_code=400,
                 detail="workspace_id must belong to this organization",
             )
-    await check_invitation_mail_quota(org_id, workspaces[0].id if workspaces else None)
+    if invite.notify:
+        await check_invitation_mail_quota(org_id, workspaces[0].id if workspaces else None)
     with people_errors(_member_denied):
         result = await people.create_or_link(
             email=email,
@@ -1488,6 +1509,7 @@ async def invite_org_member(
             by=current_user,
             profile=_invite_profile(invite),
             organization_id=org_id,
+            notify=invite.notify,
         )
     member = await service.get_organization_member(org_id=org_id, user_id=result.user.id)
     await _sync_member_drive(db, object_storage, result.user.id)

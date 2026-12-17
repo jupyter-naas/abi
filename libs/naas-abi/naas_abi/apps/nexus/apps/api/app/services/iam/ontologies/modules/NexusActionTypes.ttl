@@ -50,6 +50,7 @@
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:CreateAbiServer"@en ;
     skos:definition "A run of the IAM action nexus:CreateAbiServer, a admin action on abi_server."@en ;
+    rdfs:comment "Deprecated: authorizes nothing (the ABI server routes are gone)."@en ;
     abi:iamAction "nexus:CreateAbiServer" ;
     abi:actionLevel "admin" .
 
@@ -148,6 +149,7 @@
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:DeleteAbiServer"@en ;
     skos:definition "A run of the IAM action nexus:DeleteAbiServer, a admin action on abi_server."@en ;
+    rdfs:comment "Deprecated: authorizes nothing (the ABI server routes are gone)."@en ;
     abi:iamAction "nexus:DeleteAbiServer" ;
     abi:actionLevel "admin" .
 
@@ -380,6 +382,7 @@
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:GetAbiServer"@en ;
     skos:definition "A run of the IAM action nexus:GetAbiServer, a read action on abi_server."@en ;
+    rdfs:comment "Deprecated: authorizes nothing (the ABI server routes are gone)."@en ;
     abi:iamAction "nexus:GetAbiServer" ;
     abi:actionLevel "read" .
 
@@ -685,6 +688,7 @@
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:ListAbiServers"@en ;
     skos:definition "A run of the IAM action nexus:ListAbiServers, a list action on abi_server."@en ;
+    rdfs:comment "Deprecated: authorizes nothing (the ABI server routes are gone)."@en ;
     abi:iamAction "nexus:ListAbiServers" ;
     abi:actionLevel "list" .
 
@@ -1294,6 +1298,7 @@
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:UpdateAbiServer"@en ;
     skos:definition "A run of the IAM action nexus:UpdateAbiServer, a admin action on abi_server."@en ;
+    rdfs:comment "Deprecated: authorizes nothing (the ABI server routes are gone)."@en ;
     abi:iamAction "nexus:UpdateAbiServer" ;
     abi:actionLevel "admin" .
 

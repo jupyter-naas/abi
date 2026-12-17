@@ -153,8 +153,9 @@ ORGANIZATION_OPERATIONS: dict[str, ChangeClass] = {
     "update_domain": DomainChange,
     "remove_domain": DomainChange,
 }
-# The settings' configuration changes (secrets, servers, ABI servers, provider
-# models, the default repository), by operation.
+# The settings' configuration changes (secrets, servers, provider models, the
+# default repository), by operation. The ABI server operations are on records made
+# before those routes were removed (#1458): they keep their type.
 SETTINGS_OPERATIONS: dict[str, ChangeClass] = dict.fromkeys(
     (
         "create_secret",

@@ -216,6 +216,10 @@ def graph_export_query(graph_name: URIRef) -> str:
 class ITripleStorePort(ABC):
     # Whether a query's default graph is the union of the named graphs.
     union_default_graph: bool = False
+    # Whether the store keeps named graphs it lists, creates and clears one by
+    # one. The filesystem and object storage adapters do not (their graph
+    # methods raise NotImplementedError): snapshots need it.
+    supports_graph_management: bool = True
 
     @abstractmethod
     def insert(self, triples: Graph, graph_name: URIRef):
@@ -316,6 +320,12 @@ class ITripleStorePort(ABC):
 
 class ITripleStoreService(ABC):
     __ontology_adaptor: ITripleStorePort
+
+    @property
+    def supports_graph_management(self) -> bool:
+        """Whether the store lists, creates and clears one named graph at a time
+        (``ITripleStorePort.supports_graph_management``)."""
+        return True
 
     __event_listeners: dict[
         tuple, dict[OntologyEvent, list[tuple[str, Callable, bool]]]

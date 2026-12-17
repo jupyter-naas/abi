@@ -30,6 +30,9 @@ from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreSe
 
 if TYPE_CHECKING:
     from naas_abi_core.module.Module import BaseModule
+    from naas_abi_core.services.triple_store_snapshot.TripleStoreSnapshotService import (
+        TripleStoreSnapshotService,
+    )
 
 
 @runtime_checkable
@@ -56,6 +59,7 @@ class IEngine:
         __source_control: SourceControlService | None
         __iam: IIAMService | None
         __identity: IIdentityService | None
+        __triple_store_snapshot: TripleStoreSnapshotService | None
 
         def __init__(
             self,
@@ -76,6 +80,7 @@ class IEngine:
             document: DocumentService | None = None,
             iam: IIAMService | None = None,
             identity: IIdentityService | None = None,
+            triple_store_snapshot: TripleStoreSnapshotService | None = None,
         ):
             self.__object_storage = object_storage
             self.__dataset = dataset
@@ -94,6 +99,7 @@ class IEngine:
             self.__source_control = source_control
             self.__iam = iam
             self.__identity = identity
+            self.__triple_store_snapshot = triple_store_snapshot
 
         @property
         def kv(self) -> KeyValueService:
@@ -138,6 +144,24 @@ class IEngine:
 
         def triple_store_available(self) -> bool:
             return self.__triple_store is not None
+
+        @property
+        def triple_store_snapshot(self) -> TripleStoreSnapshotService:
+            """Snapshots of the triple store to object storage, and their restore:
+            built over the two services when both are loaded and
+            ``services.triple_store.snapshots.enabled``."""
+            assert self.__triple_store_snapshot is not None, (
+                "Triple store snapshot service is not initialized"
+            )
+            return self.__triple_store_snapshot
+
+        def triple_store_snapshot_available(self) -> bool:
+            return self.__triple_store_snapshot is not None
+
+        def set_triple_store_snapshot(
+            self, service: TripleStoreSnapshotService | None
+        ) -> None:
+            self.__triple_store_snapshot = service
 
         @property
         def vector_store(self) -> VectorStoreService:

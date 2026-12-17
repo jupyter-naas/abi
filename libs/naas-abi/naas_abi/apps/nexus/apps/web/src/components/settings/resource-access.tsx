@@ -315,9 +315,21 @@ export function ResourceAccessEditor({
                   <Checkbox
                     checked={!!policy.read_all}
                     onCheckedChange={(checked) =>
-                      changeOption({ read_all: checked }, `Read all graphs: ${checked ? 'on' : 'off'}.`)
+                      changeOption(
+                        { read_all: checked, write_all: checked && !!policy.write_all },
+                        `Read all graphs: ${checked ? 'on' : 'off'}.`,
+                      )
                     }
                     label="Read all graphs, including future graphs"
+                  />
+                  <Checkbox
+                    checked={!!policy.read_all && !!policy.write_all}
+                    disabled={!policy.read_all}
+                    onCheckedChange={(checked) =>
+                      changeOption({ write_all: checked }, `Edit all graphs: ${checked ? 'on' : 'off'}.`)
+                    }
+                    label="Edit all graphs, including future graphs (the schema graph excepted)"
+                    data-graphs-write-all=""
                   />
                   <Checkbox
                     checked={!!policy.include_owned}
@@ -388,6 +400,11 @@ export function ResourceAccessEditor({
                         <td>
                           <p className="break-words font-medium">{item.name}</p>
                           <p className="break-words text-xs text-muted-foreground">{item.description}</p>
+                          {item.organizationShared && (
+                            <p className="text-xs text-muted-foreground" data-organization-shared="">
+                              Shared by the organization with all its workspaces
+                            </p>
+                          )}
                           {!item.available && (
                             <p className="text-xs text-amber-600 dark:text-amber-400">
                               Unavailable · remove the assignment if no longer needed
@@ -413,10 +430,12 @@ export function ResourceAccessEditor({
                                     ? 'Included by Read all graphs'
                                     : owned
                                       ? 'Included as a workspace-owned graph'
-                                      : undefined
+                                      : item.organizationShared
+                                        ? 'Shared by the organization: its admins change it'
+                                        : undefined
                                 }
                                 checked={item.readable}
-                                disabled={saving || !!policy.read_all || owned}
+                                disabled={saving || !!policy.read_all || owned || item.organizationShared}
                                 onCheckedChange={(checked) => toggleGraph(item.id, 'read', checked)}
                               />
                             </td>
@@ -428,10 +447,12 @@ export function ResourceAccessEditor({
                                     ? 'The schema graph is read-only'
                                     : owned
                                       ? 'Included as a workspace-owned graph'
-                                      : undefined
+                                      : policy.read_all && policy.write_all
+                                        ? 'Included by Edit all graphs'
+                                        : undefined
                                 }
                                 checked={item.editable}
-                                disabled={saving || item.read_only || owned}
+                                disabled={saving || item.read_only || owned || (!!policy.read_all && !!policy.write_all)}
                                 onCheckedChange={(checked) => toggleGraph(item.id, 'write', checked)}
                               />
                             </td>

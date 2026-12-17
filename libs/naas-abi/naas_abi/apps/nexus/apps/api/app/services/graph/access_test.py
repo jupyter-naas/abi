@@ -18,6 +18,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspac
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
     GraphAccessError,
+    GraphNameTakenError,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.graph_policy_config import (
@@ -321,10 +322,13 @@ class ServiceIsolationTest(unittest.IsolatedAsyncioTestCase):
                 await method(**args)
         self.assertFalse(self.raw.queries)
 
-    async def test_created_graphs_have_unique_ids(self):
+    async def test_a_graph_name_is_taken_in_every_workspace(self):
         other = self.service_class(lambda: self.raw, access_scope=scope(ws="beta"))
         a = await self.service.create_graph("alpha", "Same name", None, "user")
-        b = await other.create_graph("beta", "Same name", None, "user")
+        # Named by its slug alone (no uuid): another workspace's same name is refused.
+        with self.assertRaises(GraphNameTakenError):
+            await other.create_graph("beta", "Same name", None, "user")
+        b = await other.create_graph("beta", "Other name", None, "user")
         self.assertNotEqual(a.uri, b.uri)
         # The graph is registered in Nexus's application graph: it lists once
         # the workspace's view offers it.

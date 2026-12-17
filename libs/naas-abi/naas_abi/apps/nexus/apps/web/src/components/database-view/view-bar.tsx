@@ -57,6 +57,8 @@ export interface PinnedTab {
   onSelect: () => void;
   /** A saved view was picked: the pinned tab gives way. */
   onLeave: () => void;
+  /** After the first view (default) or after the last one. */
+  at?: 'first' | 'last';
 }
 
 function ViewTabs<K extends string, T extends string>({
@@ -64,12 +66,15 @@ function ViewTabs<K extends string, T extends string>({
   viewTypes,
   groupByForType,
   flush = false,
-  pinned,
+  pinned = [],
+  leading,
 }: {
+  /** Drawn before the views (tabs that lead to other views of the page). */
+  leading?: ReactNode;
   /** No space before the first tab (a flush bar). */
   flush?: boolean;
-  /** Shown right after the first view. */
-  pinned?: PinnedTab;
+  /** Shown right after the first view, or the last (`at`). */
+  pinned?: PinnedTab[];
   api: DatabaseViewsApi<K, T>;
   viewTypes: ViewTypeDef<T>[];
   groupByForType: (type: T, current: K | null) => K | null;
@@ -85,29 +90,33 @@ function ViewTabs<K extends string, T extends string>({
 
   return (
     <div className="flex items-center gap-0.5 overflow-x-auto">
+      {leading}
       {api.views.map((view, index) => {
         const Icon = iconFor(view.type);
-        const isActive = !pinned?.active && view.id === api.activeViewId;
-        const PinnedIcon = pinned?.icon;
-        const pinnedTab =
-          pinned && PinnedIcon && index === 0 ? (
-            <button
-              key={`pinned-${pinned.id}`}
-              type="button"
-              data-testid={`view-tab-${pinned.id}`}
-              aria-pressed={pinned.active}
-              onClick={pinned.onSelect}
-              className={cn(
-                'flex h-8 items-center gap-1.5 whitespace-nowrap px-2 text-sm transition-colors',
-                pinned.active
-                  ? 'border-b-2 border-foreground font-medium text-foreground'
-                  : 'border-b-2 border-transparent text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <PinnedIcon size={13} />
-              {pinned.label}
-            </button>
-          ) : null;
+        const isActive = !pinned.some((tab) => tab.active) && view.id === api.activeViewId;
+        const pinnedTab = pinned
+          .filter((tab) => index === (tab.at === 'last' ? api.views.length - 1 : 0))
+          .map((tab) => {
+            const PinnedIcon = tab.icon;
+            return (
+              <button
+                key={`pinned-${tab.id}`}
+                type="button"
+                data-testid={`view-tab-${tab.id}`}
+                aria-pressed={tab.active}
+                onClick={tab.onSelect}
+                className={cn(
+                  'flex h-8 items-center gap-1.5 whitespace-nowrap px-2 text-sm transition-colors',
+                  tab.active
+                    ? 'border-b-2 border-foreground font-medium text-foreground'
+                    : 'border-b-2 border-transparent text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <PinnedIcon size={13} />
+                {tab.label}
+              </button>
+            );
+          });
 
         if (renaming === view.id) {
           return (
@@ -131,7 +140,7 @@ function ViewTabs<K extends string, T extends string>({
           <div className="flex items-center">
             <button
               onClick={() => {
-                pinned?.onLeave();
+                pinned.filter((tab) => tab.active).forEach((tab) => tab.onLeave());
                 api.selectView(view.id);
               }}
               onDoubleClick={() => {
@@ -140,7 +149,7 @@ function ViewTabs<K extends string, T extends string>({
               }}
               className={cn(
                 'flex h-8 items-center gap-1.5 whitespace-nowrap px-2 text-sm transition-colors',
-                flush && index === 0 && 'pl-0',
+                flush && index === 0 && !leading && 'pl-0',
                 isActive
                   ? 'border-b-2 border-foreground font-medium text-foreground'
                   : 'border-b-2 border-transparent text-muted-foreground hover:text-foreground',
@@ -367,6 +376,20 @@ function FilterRow<R, K extends string>({
 }
 
 // ---------------------------------------------------------------------------
+function LockedTool({ name, icon: Icon, iconOnly }: { name: string; icon: LucideIcon; iconOnly: boolean }) {
+  return (
+    <ToolbarButton
+      disabled
+      title={`${name} is not available on this view`}
+      aria-label={name}
+      className="cursor-not-allowed opacity-40 hover:bg-transparent hover:text-muted-foreground"
+    >
+      <Icon size={13} />
+      {!iconOnly && name}
+    </ToolbarButton>
+  );
+}
+
 // View bar
 // ---------------------------------------------------------------------------
 
@@ -382,10 +405,14 @@ export function ViewBar<R, K extends string, T extends string>({
   defaultFilterProperty,
   groupedTypes = [],
   drawnTypes = [],
+  annotatedTypes = [],
   defaultGroupBy,
   actions,
+  afterViews,
   tabs,
   pinnedTab,
+  leadingTabs,
+  toolsHidden = false,
   iconOnly = false,
   singleRow = false,
   flush = false,
@@ -407,14 +434,22 @@ export function ViewBar<R, K extends string, T extends string>({
   groupedTypes?: T[];
   /** Layouts that draw the rows rather than list them (a graph): Sort, Group and Properties disabled. */
   drawnTypes?: T[];
+  /** A drawn layout where Properties still adds detail on the drawing. Filter, Sort and Group stay closed. */
+  annotatedTypes?: T[];
   /** Axis a grouped layout falls back to when the view has none. */
   defaultGroupBy?: K;
   /** Extra controls at the end of the bar (e.g. a "New" button). */
   actions?: ReactNode;
+  /** Sits just to the right of the view tabs (a page's quick filters). */
+  afterViews?: ReactNode;
   /** Replaces the saved-view tabs (the page picks what the tabs mean). */
   tabs?: ReactNode;
   /** A tab that is not a saved view, right after the first one (e.g. "Templates"). */
-  pinnedTab?: PinnedTab;
+  pinnedTab?: PinnedTab | PinnedTab[];
+  /** Only the count and the actions: the page shows something else than the views (a pinned tab). */
+  toolsHidden?: boolean;
+  /** Tabs drawn before the views. */
+  leadingTabs?: ReactNode;
   /** Filter, Sort, Group and Properties as icons only (name in the tooltip). */
   iconOnly?: boolean;
   /** Tabs and tools on one row at any width: the tabs scroll, the tools stay compact. */
@@ -431,6 +466,9 @@ export function ViewBar<R, K extends string, T extends string>({
     view.filters.length + Object.values(view.columnFilters ?? {}).filter((state) => !isBlank(state as ColumnFilterState)).length;
   const alwaysGrouped = groupedTypes.includes(view.type);
   const drawn = drawnTypes.includes(view.type);
+  const annotated = annotatedTypes.includes(view.type);
+  const arrangeLocked = drawn || annotated;
+  const propertiesLocked = drawn && !annotated;
 
   const groupByForType = (type: T, current: K | null): K | null =>
     groupedTypes.includes(type) ? current ?? defaultGroupBy ?? null : current;
@@ -464,11 +502,17 @@ export function ViewBar<R, K extends string, T extends string>({
       )}
     >
       {singleRow ? (
-        <div className="min-w-0 flex-1">
-          {tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} flush={flush} pinned={pinnedTab} />}
+        <div className="flex min-w-0 flex-1 items-center">
+          <div className="min-w-0">
+            {tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} flush={flush} pinned={pinnedTab === undefined ? undefined : ([] as PinnedTab[]).concat(pinnedTab)} leading={leadingTabs} />}
+          </div>
+          {afterViews}
         </div>
       ) : (
-        (tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} flush={flush} pinned={pinnedTab} />)
+        <>
+          {tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} flush={flush} pinned={pinnedTab === undefined ? undefined : ([] as PinnedTab[]).concat(pinnedTab)} leading={leadingTabs} />}
+          {afterViews}
+        </>
       )}
 
       <div className={cn('ml-auto flex items-center gap-1 py-1', singleRow && 'shrink-0')}>
@@ -476,6 +520,8 @@ export function ViewBar<R, K extends string, T extends string>({
           <span className="hidden pr-1 text-xs text-muted-foreground sm:inline">{countLabel(count)}</span>
         )}
 
+        {toolsHidden ? null : (
+        <>
         <div className="relative">
           <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <input
@@ -492,8 +538,8 @@ export function ViewBar<R, K extends string, T extends string>({
           />
         </div>
 
-        {/* Filters */}
-        <Popover
+        {/* Filters. A network view keeps the button and refuses it: only Properties adds detail. */}
+        {annotated ? <LockedTool name="Filter" icon={FilterIcon} iconOnly={iconOnly} /> : <Popover
           align="right"
           width="w-80"
           trigger={({ toggle }) => (
@@ -551,30 +597,13 @@ export function ViewBar<R, K extends string, T extends string>({
               )}
             </div>
           </div>
-        </Popover>
+        </Popover>}
 
-        {/* Sort, Group and Properties order and show rows: a layout that draws them shows them
-            disabled, so the bar keeps its shape from one view to the next. */}
-        {drawn ? (
+        {/* Sort and Group stay in place. A drawn view, and the network, refuse them. */}
+        {arrangeLocked ? (
           <>
-            {(
-              [
-                ['Sort', ArrowUpDown],
-                ['Group', Group],
-                ['Properties', Settings2],
-              ] as const
-            ).map(([name, Icon]) => (
-              <ToolbarButton
-                key={name}
-                disabled
-                title={`${name}: not for a view that draws the rows`}
-                aria-label={name}
-                className="cursor-not-allowed opacity-40 hover:bg-transparent hover:text-muted-foreground"
-              >
-                <Icon size={13} />
-                {!iconOnly && name}
-              </ToolbarButton>
-            ))}
+            <LockedTool name="Sort" icon={ArrowUpDown} iconOnly={iconOnly} />
+            <LockedTool name="Group" icon={Group} iconOnly={iconOnly} />
           </>
         ) : (
           <>
@@ -689,9 +718,10 @@ export function ViewBar<R, K extends string, T extends string>({
                 </div>
               )}
             </Popover>
+          </>
+        )}
 
-            {/* Properties */}
-            <Popover
+        {propertiesLocked ? <LockedTool name="Properties" icon={Settings2} iconOnly={iconOnly} /> : <Popover
               align="right"
               width="w-64"
               trigger={({ toggle }) => (
@@ -758,10 +788,10 @@ export function ViewBar<R, K extends string, T extends string>({
                     </div>
                   ))}
               </div>
-            </Popover>
-          </>
-        )}
+            </Popover>}
 
+        </>
+        )}
         {actions}
       </div>
     </div>

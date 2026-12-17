@@ -53,10 +53,12 @@ export const useOntologyDictionaryStore = create<DictionaryState>((set, get) => 
     // A hot update can retain a dictionary loaded before ledger metadata existed.
     const currentProjection = Array.isArray(previous.ontologies) && previous.terms.every(term => term.metadata && (term.type !== 'entity' || 'processLedger' in term));
     if (!force && currentProjection && previous.workspaceId === workspaceId && previous.revision === revision) return;
+    // After an edit made here (the revision moved on) or a forced reload, the server builds it again.
+    const fresh = force || (previous.workspaceId === workspaceId && previous.revision !== -1 && previous.revision !== revision);
     const request = ++generation;
     set({ workspaceId, revision, terms: [], ontologies: [], loading: true, error: null, errors: [], fileCount: 0, loadedFileCount: 0 });
     try {
-      const query = new URLSearchParams({ workspace_id: workspaceId });
+      const query = new URLSearchParams({ workspace_id: workspaceId, ...(fresh ? { fresh: 'true' } : {}) });
       const response = await authFetch(`${getApiUrl()}/api/ontology/dictionary?${query}`);
       if (!response.ok) throw new Error(`Could not load the workspace dictionary (${response.status}).`);
       const data = await response.json();

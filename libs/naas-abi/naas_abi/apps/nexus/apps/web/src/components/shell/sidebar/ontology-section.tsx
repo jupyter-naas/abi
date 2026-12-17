@@ -11,12 +11,10 @@ import { OntologyDictionary } from './ontology-dictionary';
 import { cn } from '@/lib/utils';
 import { useOntologyStore } from '@/stores/ontology';
 import { useWorkspaceStore } from '@/stores/workspace';
-import { authFetch } from '@/stores/auth';
-import { getApiUrl } from '@/lib/config';
 import { ontologyBrowser } from '@/lib/ontology-navigation';
 import { dashboardRoute } from '@/lib/ontology-dashboard';
+import { fetchOntologyList } from '@/components/ontology/use-ontology-inventory';
 import './search-picker.css';
-import { ontologyApiQuery } from '@/lib/ontology-query';
 import { CollapsibleSection } from './collapsible-section';
 import { getWorkspacePath } from './utils';
 import { useOntologyTreeKeyboard } from '@/hooks/use-ontology-tree-keyboard';
@@ -126,13 +124,8 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
       setLoadingOntologyFiles(true);
       setFilesError(null);
       try {
-        const apiUrl = getApiUrl();
-        const response = await authFetch(`${apiUrl}/api/ontology/ontologies${ontologyApiQuery()}`);
-        if (!response.ok) {
-          throw new Error(`Failed to fetch ontology files: ${response.status}`);
-        }
-        const data = await response.json() as { items?: OntologyFileApiItem[] };
-        const files = Array.isArray(data.items) ? data.items : [];
+        if (!currentWorkspaceId) throw new Error('Select a workspace before loading ontologies.');
+        const files: OntologyFileApiItem[] = await fetchOntologyList(currentWorkspaceId, graphRefreshTrigger);
         const normalizedFiles: OntologyFile[] = files.reduce((acc: OntologyFile[], file: OntologyFileApiItem) => {
           if (typeof file?.name !== 'string' || typeof file?.path !== 'string') {
             return acc;

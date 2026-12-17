@@ -63,6 +63,18 @@ identity:
       scopes: [openid, email, profile, groups, offline_access]
       provisioning: builtin
 {% endif %}{% raw %}
+# Tracing (OpenTelemetry): the engine and the Nexus API send their spans to the
+# `jaeger` service of docker-compose.yml, which keeps them on disk (jaeger_data
+# volume) for 7 days. The Nexus System app (Traces tab) reads them through the
+# API at query_url.
+telemetry:
+  enabled: true
+  otlp_endpoint: "http://jaeger:4318"
+  query_url: "http://jaeger:16686"
+  # The Jaeger UI, a secondary link: published on this machine only.
+  # `abi deploy dokploy` leaves it out: Dokploy does not publish the UI.
+  ui_url: "http://localhost:16686"
+
 opencode:
   auth_file_path: "~/.local/share/opencode/auth.json"
   # The coding agent reuses the same gateway key as the rest of the stack.
@@ -108,6 +120,10 @@ modules:
         # The name the emails Nexus sends (invitations) call the application:
         email_app_name: "ABI Platform"
         tenant:
+          # The platform's domain (a host name), shown in Platform Settings > General.
+          # The ontology namespace is https://ontology.<domain>/ unless
+          # nexus_config.ontology_base_uri names one ("http://ontology.naas.ai/" with neither).
+          # domain: "example.org"
           tab_title: "ABI AI Platform"
           primary_color: "#34D399"
           accent_color: "#34D399"

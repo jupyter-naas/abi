@@ -56,6 +56,16 @@ def nexus_iam():
 
 
 @pytest.fixture
+def no_drive_placed():
+    """Files places a drive in IAM once per process (``files/placement``): a test with
+    an IAM of its own starts with none placed in it."""
+    from naas_abi.apps.nexus.apps.api.app.services.files import placement
+
+    placement._PLACED.clear()
+    placement._PLACED_ORGS.clear()
+
+
+@pytest.fixture
 def team(nexus_iam: NexusIam) -> NexusIam:
     """``ws-1`` of ``org-1`` with an owner, an admin, a member and a viewer (users
     ``owner``, ``admin``, ``member``, ``viewer``) and ``stranger``, who holds nothing."""

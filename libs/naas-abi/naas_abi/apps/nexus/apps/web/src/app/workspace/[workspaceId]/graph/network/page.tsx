@@ -1154,6 +1154,23 @@ function NetworkPane({
         </div>
       )}
       {!schemaError && nodes.length === 0 && <div className="graph-browser-message">No instance classes in this graph yet.</div>}
+      {/* What the graph draws: counts as badges beside the title, then one sentence. */}
+      {nodes.length > 0 && (
+        <div className="shrink-0 px-4 pb-2 pt-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <h2 className="truncate text-lg font-semibold text-foreground">Class network</h2>
+            <span className="inline-flex shrink-0 items-center bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+              {displayNodes.length.toLocaleString()} {displayNodes.length === 1 ? 'class' : 'classes'}
+            </span>
+            <span className="inline-flex shrink-0 items-center bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+              {displayEdges.length.toLocaleString()} {displayEdges.length === 1 ? 'relation' : 'relations'}
+            </span>
+          </div>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            The classes of {activeGraph.label}&apos;s individuals, with how many each has, joined by the object properties their individuals share, with how many links each carries.
+          </p>
+        </div>
+      )}
       {/* Graph area */}
       <div
         className="relative overflow-hidden"
@@ -1171,6 +1188,8 @@ function NetworkPane({
           viewportLayoutKey={selectedClassIds.length > 0 ? `sel:${selectedClassIds[0]}/${displayNodes.length}` : undefined}
           fillContainer={true}
           getNodeTitle={getNodeTitle}
+          orthogonalEdges
+          overview
         />
         {relationPicker && (
           <RelationPickerDialog

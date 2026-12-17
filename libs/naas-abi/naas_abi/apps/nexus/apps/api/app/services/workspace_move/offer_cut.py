@@ -47,7 +47,7 @@ from naas_abi.apps.nexus.apps.api.app.services.workspace_move.port import OfferI
 from naas_abi_core.services.iam.names import within
 
 # The ``Offer`` fields holding absolute names the workspace is given.
-GIVEN_NAME_FIELDS = ("graphs_read", "graphs_write", "graphs_all", "maps")
+GIVEN_NAME_FIELDS = ("graphs_read", "graphs_write", "graphs_all", "graphs_write_all", "maps")
 
 
 def _item(kind: str, item: tuple[str, str]) -> OfferItem:

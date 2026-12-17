@@ -22,7 +22,7 @@ export type DashboardRestriction = {
 };
 export type DashboardFile = DictionaryFile & { description?: string };
 export type DashboardTile = DashboardFile & { symbol: string; index: number; terms: DictionaryTerm[]; failed: boolean };
-export type OntologyDeclaration = Pick<DictionaryTerm, 'id' | 'name' | 'sources' | 'metadata'> & { type: 'ontology' };
+export type OntologyDeclaration = Pick<DictionaryTerm, 'id' | 'name' | 'sources' | 'metadata' | 'description'> & { type: 'ontology' };
 
 export const DASHBOARD_METADATA = [
   { key: 'label', label: 'RDFS:label', predicate: 'rdfs:label' },
