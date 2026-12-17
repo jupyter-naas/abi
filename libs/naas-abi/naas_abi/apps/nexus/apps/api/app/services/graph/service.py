@@ -124,6 +124,9 @@ class GraphReadModel(IGraphProjector, IGraphReadModelReader):
 # When a graph's record was made and last changed: what the graphs' list says "Updated".
 DCTERMS_CREATED = URIRef("http://purl.org/dc/terms/created")
 DCTERMS_MODIFIED = URIRef("http://purl.org/dc/terms/modified")
+# A graph's logo in the Nexus graph: a URL (an upload's too), or a path in the storage.
+GRAPH_LOGO = URIRef("http://ontology.naas.ai/nexus/logo")
+GRAPH_LOGO_PATH = URIRef("http://ontology.naas.ai/nexus/logo_path")
 
 _OWL_TYPE_MAP: dict[str, str] = {
     str(OWL.NamedIndividual): "named_individual",
@@ -2950,6 +2953,87 @@ class GraphService:
         )
         await self._projected(graph_uri, "written")
         return updated
+
+    @workspace_graph_operation()
+    async def graph_logo(self, workspace_id: str, graph_uri: str) -> dict[str, str | None]:
+        """A graph's logo, as the Nexus graph holds it: a URL (``nexus:logo``) or a
+        storage path (``nexus:logo_path``), each ``None`` when unset."""
+        nexus = self._get_nexus_store()
+
+        def read() -> dict[str, str | None]:
+            found: dict[str, str | None] = {"logo": None, "logo_path": None}
+            rows = nexus.query(
+                f"""
+                SELECT ?p ?o WHERE {{
+                    GRAPH <{NEXUS_GRAPH_URI}> {{
+                        <{graph_uri}> ?p ?o .
+                        FILTER(?p IN (<{GRAPH_LOGO}>, <{GRAPH_LOGO_PATH}>) && isLiteral(?o))
+                    }}
+                }}
+                """
+            )
+            for row in rows:
+                if isinstance(row, ResultRow):
+                    key = "logo" if str(row.p) == str(GRAPH_LOGO) else "logo_path"
+                    found[key] = found[key] or str(row.o)
+            return found
+
+        return await asyncio.to_thread(read)
+
+    @workspace_graph_operation(write=True)
+    async def set_graph_logo(
+        self, workspace_id: str, graph_uri: str, kind: str | None, value: str
+    ) -> dict[str, str | None]:
+        """Set a graph's logo in the Nexus graph: ``kind="url"`` holds ``value`` as its
+        ``nexus:logo``, ``"path"`` as its ``nexus:logo_path``, ``None`` removes it. A
+        graph has one logo: setting one removes the other."""
+        uri = URIRef(graph_uri)
+        if uri in _PROTECTED_URIS:
+            raise GraphProtectedError("Schema or Nexus graph cannot be edited.")
+        if kind not in (None, "url", "path"):
+            raise ValueError(f"Unknown logo kind: {kind}")
+        clean = value.strip()
+        if kind and not clean:
+            raise ValueError("A logo needs a URL or a path.")
+        if kind == "path" and (".." in clean.split("/") or clean.startswith("/")):
+            raise ValueError("Not a storage path.")
+        nexus = self._get_nexus_store()
+
+        def write() -> None:
+            current = Graph()
+            for row in nexus.query(
+                f"""
+                SELECT ?p ?o WHERE {{
+                    GRAPH <{NEXUS_GRAPH_URI}> {{
+                        <{graph_uri}> ?p ?o .
+                        FILTER(?p IN (<{GRAPH_LOGO}>, <{GRAPH_LOGO_PATH}>))
+                    }}
+                }}
+                """
+            ):
+                if isinstance(row, ResultRow):
+                    current.add((uri, row.p, row.o))
+            if len(current):
+                nexus.remove(current, graph_name=NEXUS_GRAPH_URI)
+            if kind:
+                added = Graph()
+                added.add((uri, GRAPH_LOGO if kind == "url" else GRAPH_LOGO_PATH, Literal(clean)))
+                nexus.insert(added, graph_name=NEXUS_GRAPH_URI)
+
+        await asyncio.to_thread(write)
+        # The logo is no figure of the graph's: no recount (a write's projection would
+        # count the whole graph again).
+        return {
+            "logo": clean if kind == "url" else None,
+            "logo_path": clean if kind == "path" else None,
+        }
+
+    @workspace_graph_operation()
+    async def graph_holds_logo_path(self, workspace_id: str, graph_uri: str, path: str) -> bool:
+        """Whether ``path`` is the graph's own logo_path: the only file its logo serves."""
+        return (await self.graph_logo(workspace_id=workspace_id, graph_uri=graph_uri)).get(
+            "logo_path"
+        ) == path
 
     def _update_graph_sync(
         self,

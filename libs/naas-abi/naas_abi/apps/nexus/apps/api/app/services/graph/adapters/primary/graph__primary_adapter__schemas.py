@@ -138,6 +138,15 @@ class IndividualSave(BaseModel):
     add: list[IndividualValueItem] = Field(default_factory=list, max_length=500)
 
 
+class GraphLogoUpdate(BaseModel):
+    """A graph's logo: a URL (``kind="url"``), a storage path (``"path"``), or none."""
+
+    workspace_id: str = Field(..., min_length=1, max_length=100)
+    graph_uri: str = Field(..., min_length=1)
+    kind: Literal["url", "path"] | None = None
+    value: str = Field(default="", max_length=2048)
+
+
 class TermDefinitionsRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     graph_uri: str = Field(..., min_length=1)

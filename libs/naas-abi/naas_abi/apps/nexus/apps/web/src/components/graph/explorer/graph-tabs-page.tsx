@@ -36,6 +36,7 @@ import { GraphIndividualsDatabase, useGraphIndividuals } from './graph-individua
 import { GraphKnowledgeComposition } from './graph-knowledge-composition';
 import { BarTabButton, MODE_ICONS, type BarTab } from './graph-network-bar';
 import { GraphNetworkWorkspace } from './graph-network-workspace';
+import { GraphLogo, useGraphLogo, type GraphLogoValue } from './graph-logo';
 import { GraphRecountButton } from './graph-recount-button';
 import { formatCount } from './graphs-database';
 import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
@@ -84,7 +85,20 @@ function readOnlyText(id: string, label: string, value: string, multiline = fals
 }
 
 /** The graph's Details, as an ontology's: its fields, read only (the heading above the tabs names it). */
-function GraphDetails({ target, graphUri, graph, overview }: { target: KnowledgeGraphTarget; graphUri: string; graph?: ExplorerGraph; overview: ExplorerOverview | null }) {
+function GraphDetails({
+  target,
+  graphUri,
+  graph,
+  overview,
+  logo,
+}: {
+  target: KnowledgeGraphTarget;
+  graphUri: string;
+  graph?: ExplorerGraph;
+  overview: ExplorerOverview | null;
+  /** Its logo's data properties (a URL, a storage path), changed from its heading. */
+  logo?: GraphLogoValue | null;
+}) {
   const metrics = overview?.graph_metrics?.find((item) => item.uri === graphUri);
   const k = overview?.kpis;
   const owner = metrics?.owner_workspace_id
@@ -104,6 +118,8 @@ function GraphDetails({ target, graphUri, graph, overview }: { target: Knowledge
           <Card>
             <div className="account-profile-form-grid">
               {readOnlyText('graph-iri', 'IRI', graphUri)}
+              {target.scope === 'workspace' ? readOnlyText('graph-logo', 'logo', logo?.logo ?? '') : null}
+              {target.scope === 'workspace' ? readOnlyText('graph-logo-path', 'logo_path', logo?.logo_path ?? '') : null}
               {readOnlyText('graph-role', 'Role', role === 'unknown' ? '' : role)}
               {readOnlyText('graph-owner', 'Owner workspace', owner)}
               {target.scope === 'workspace' ? readOnlyText('graph-access', 'Access', access) : null}
@@ -204,6 +220,7 @@ export function GraphTabsPage({
   const workspaceId = target.scope === 'workspace' ? target.workspaceId : null;
   const { bucketOf } = useClassBuckets(workspaceId, classes);
   const label = graph?.label || localName(graphUri);
+  const logo = useGraphLogo(workspaceId, graphUri);
   const open = (next: GraphTab) => onNavigate(graphTabQuery(query, next));
   // The individual's page reads the workspace's routes: none on the platform.
   const openIndividual = workspaceId ? (uri: string, from: GraphTab) => onNavigate(individualPageQuery(query, uri, { from, graph: null })) : undefined;
@@ -233,7 +250,11 @@ export function GraphTabsPage({
   const heading = (
     <div className="ontology-page-heading">
       <div className="ontology-page-heading-top">
-        <GraphStar size={28} className="ontology-page-title-icon" aria-hidden />
+        {workspaceId ? (
+          <GraphLogo workspaceId={workspaceId} label={label} canWrite={graph?.can_write === true} logo={logo} />
+        ) : (
+          <GraphStar size={28} className="ontology-page-title-icon" aria-hidden />
+        )}
         <h2 className="min-w-0 truncate text-lg font-semibold text-foreground">{label}</h2>
         {graphHeadingBadges(overview).map((badge) => (
           <span key={badge.key} className="graph-composition-sum graph-heading-badge" title={badge.title}>
@@ -281,7 +302,7 @@ export function GraphTabsPage({
         onViewType={showView}
       />
     );
-  else if (tab === 'details') panel = <GraphDetails target={target} graphUri={graphUri} graph={graph} overview={overview} />;
+  else if (tab === 'details') panel = <GraphDetails target={target} graphUri={graphUri} graph={graph} overview={overview} logo={logo.logo} />;
   else
     panel = (
       <div className="ontology-page-panel graph-overview-panel">

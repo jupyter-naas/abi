@@ -554,3 +554,21 @@
 .graphs-knowledge-name:hover { color: var(--foreground-hex); text-decoration-color: currentColor; }
 .graphs-knowledge-more { margin-left: 8px; font-size: 12px; color: var(--workspace-accent, var(--primary-hex)); }
 .graphs-knowledge-more:hover { text-decoration: underline; }
+
+/* A graph's logo in its heading: its icon until it has one. */
+.graph-heading-logo .image-square {
+  display: flex;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.graph-heading-logo .image-square-face {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+}

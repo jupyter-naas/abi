@@ -56,6 +56,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.primary.graph__pri
     GraphEdge,
     GraphInfo,
     GraphKpis,
+    GraphLogoUpdate,
     GraphNode,
     GraphOverview,
     GraphPack,
@@ -991,6 +992,97 @@ def _object_storage(request: Request) -> Any:
     return storage
 
 
+async def _storage_image(request: Request, key: str) -> Response:
+    """The image at ``key`` in the object storage, served inert (no script, no sniffing)."""
+    ext = os.path.splitext(key)[1].lower()
+    storage = _object_storage(request)
+    prefix, _, name = key.rpartition("/")
+    try:
+        content = await asyncio.to_thread(storage.get_object, prefix, name)
+    except Exception as exc:  # noqa: BLE001 - not there, or the storage refused
+        raise HTTPException(status_code=404, detail="No file at this path.") from exc
+    if len(content) > INSTANCE_IMAGE_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="The image is larger than 5 MB.")
+    return Response(
+        content=content,
+        media_type=INSTANCE_IMAGE_TYPES[ext],
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            "Cache-Control": "private, max-age=300",
+        },
+    )
+
+
+@router.get("/logo", dependencies=READ)
+async def graph_logo(
+    workspace_id: str = Query(..., min_length=1, max_length=100),
+    graph_uri: str = Query(..., min_length=1),
+    current_user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, str | None]:
+    """``{logo, logo_path}``: the graph's logo, a URL or a storage path."""
+    graph_service = await graph_section_service(graph_service, current_user.id, workspace_id)
+    try:
+        return await graph_service.graph_logo(workspace_id=workspace_id, graph_uri=graph_uri)
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@router.post("/logo", dependencies=INSERT)
+async def set_graph_logo(
+    payload: GraphLogoUpdate,
+    current_user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, str | None]:
+    """Set the graph's logo (a URL, an upload's, or a storage path), or remove it."""
+    graph_service = await graph_section_service(
+        graph_service, current_user.id, payload.workspace_id
+    )
+    try:
+        logo = await graph_service.set_graph_logo(
+            workspace_id=payload.workspace_id,
+            graph_uri=payload.graph_uri,
+            kind=payload.kind,
+            value=payload.value,
+        )
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (GraphProtectedError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await record_activity(
+        payload.workspace_id, "updated", "graph", payload.graph_uri, "Changed its logo"
+    )
+    return logo
+
+
+@router.get("/logo/image", dependencies=READ)
+async def graph_logo_image(
+    request: Request,
+    workspace_id: str = Query(..., min_length=1, max_length=100),
+    graph_uri: str = Query(..., min_length=1),
+    current_user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> Response:
+    """The graph's logo_path file from the storage: only the path the graph holds."""
+    graph_service = await graph_section_service(graph_service, current_user.id, workspace_id)
+    try:
+        logo = await graph_service.graph_logo(workspace_id=workspace_id, graph_uri=graph_uri)
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    key = (logo.get("logo_path") or "").strip().lstrip("/")
+    ext = os.path.splitext(key)[1].lower()
+    if not key or ".." in key.split("/") or ext not in INSTANCE_IMAGE_TYPES:
+        raise HTTPException(status_code=404, detail="This graph has no logo file.")
+    return await _storage_image(request, key)
+
+
 @router.get("/nodes/image", dependencies=READ)
 async def individual_image(
     request: Request,
@@ -1021,23 +1113,7 @@ async def individual_image(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     if not held:
         raise HTTPException(status_code=404, detail="This instance has no such image.")
-    storage = _object_storage(request)
-    prefix, _, name = key.rpartition("/")
-    try:
-        content = await asyncio.to_thread(storage.get_object, prefix, name)
-    except Exception as exc:  # noqa: BLE001 - not there, or the storage refused
-        raise HTTPException(status_code=404, detail="No file at this path.") from exc
-    if len(content) > INSTANCE_IMAGE_MAX_BYTES:
-        raise HTTPException(status_code=413, detail="The image is larger than 5 MB.")
-    return Response(
-        content=content,
-        media_type=INSTANCE_IMAGE_TYPES[ext],
-        headers={
-            "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
-            "Cache-Control": "private, max-age=300",
-        },
-    )
+    return await _storage_image(request, key)
 
 
 @router.post("/nodes/definitions", dependencies=READ)

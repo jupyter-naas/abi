@@ -555,3 +555,30 @@ async def test_an_instance_shows_only_the_storage_paths_it_holds(wired):
     outsider = await wired.service("member2", "ws-2")
     with wired.world.acting("member2"), pytest.raises(GraphAccessError):
         await outsider.individual_holds_path("ws-2", sales.uri, ada, "naas_abi/logos/ada.png")
+
+
+@pytest.mark.asyncio
+async def test_a_graph_holds_one_logo_a_url_or_a_path_set_only_by_its_writers(wired):
+    sales = await wired.create("member", "ws-1", "Sales")
+    member = await wired.service("member", "ws-1")
+    with wired.world.acting("member"):
+        assert await member.graph_logo("ws-1", sales.uri) == {"logo": None, "logo_path": None}
+        await member.set_graph_logo("ws-1", sales.uri, "url", "https://example.org/sales.png")
+        assert (await member.graph_logo("ws-1", sales.uri))[
+            "logo"
+        ] == "https://example.org/sales.png"
+        # A path replaces the URL: a graph has one logo.
+        await member.set_graph_logo("ws-1", sales.uri, "path", "naas_abi/logos/sales.png")
+        assert await member.graph_logo("ws-1", sales.uri) == {
+            "logo": None,
+            "logo_path": "naas_abi/logos/sales.png",
+        }
+        assert await member.graph_holds_logo_path("ws-1", sales.uri, "naas_abi/logos/sales.png")
+        assert not await member.graph_holds_logo_path("ws-1", sales.uri, "naas_abi/secret.png")
+        with pytest.raises(ValueError):
+            await member.set_graph_logo("ws-1", sales.uri, "path", "../etc/passwd.png")
+        await member.set_graph_logo("ws-1", sales.uri, None, "")
+        assert await member.graph_logo("ws-1", sales.uri) == {"logo": None, "logo_path": None}
+    viewer = await wired.service("viewer", "ws-1")
+    with wired.world.acting("viewer"), pytest.raises(GraphAccessError):
+        await viewer.set_graph_logo("ws-1", sales.uri, "url", "https://example.org/x.png")

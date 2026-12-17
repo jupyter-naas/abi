@@ -121,6 +121,8 @@ def routes(g: str) -> dict[str, tuple]:
         "explorer-recount": ("POST", "/explorer/recount", None, {**ws, "graph_uri": g}, None),
         "node-triples": ("POST", "/nodes/triples", None, {**body, "individual_uri": THING}, None),
         "node-definitions": ("POST", "/nodes/definitions", None, {**body, "iris": [THING]}, None),
+        "graph-logo": ("GET", "/logo", graph, None, None),
+        "graph-logo-image": ("GET", "/logo/image", graph, None, None),
         "node-image": (
             "GET",
             "/nodes/image",
@@ -183,6 +185,13 @@ def routes(g: str) -> dict[str, tuple]:
     w = {
         "create": ("POST", "/create", None, {**ws, "label": "New"}, None),
         "update": ("POST", "/update", None, {**ws, "uri": g, "label": "Renamed"}, None),
+        "graph-logo-set": (
+            "POST",
+            "/logo",
+            None,
+            {**body, "kind": "url", "value": "https://example.org/logo.png"},
+            None,
+        ),
         "cache": ("POST", "/cache/clear", ws, None, None),
         "node": ("POST", "/nodes", None, {**body, "label": "Ada"}, None),
         "node-delete": ("POST", "/nodes/delete", None, {**body, "individual_uri": THING}, None),
