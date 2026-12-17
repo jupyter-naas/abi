@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v8.5.2 (2026-12-17)
+
+### Bug Fixes
+
+- **nexus**: Never take out whole a wildcard its organization denies in part
+  ([#2056](https://github.com/jupyter-naas/abi/pull/2056),
+  [`be51126`](https://github.com/jupyter-naas/abi/commit/be51126d4f98630f236a612f51c48719fc486cfd))
+
+
 ## v8.5.1 (2026-12-17)
 
 ### Bug Fixes

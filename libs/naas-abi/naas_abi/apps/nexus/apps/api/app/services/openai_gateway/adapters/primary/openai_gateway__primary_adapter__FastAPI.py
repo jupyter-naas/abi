@@ -21,14 +21,17 @@ wins. The run is placed in the workspace the turn is decided in, and only the
 prompt crosses to the module. A failure before the answer ends as a generic
 message; the reason is logged, never sent.
 
-Each turn is kept as the caller's Nexus conversation in the workspace it is decided in
-(``conversations.record_turn``, after the answer: the response is unchanged), so a
-portal's chats are listed with the person's Nexus chats (#2047).
+An External viewer's turn is kept as their Nexus conversation ``openai-<chat id>`` in the
+workspace it is decided in (``conversations.record_turn``, after the answer, waited for
+at most ``conversations.RECORD_SECONDS``: the response is unchanged), so a portal's
+chats are listed with the person's Nexus chats (#2047). The agent's memory thread is
+another id, bound to the caller (``_thread_id``).
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -436,8 +439,9 @@ def _resolve_chat_id(messages: list[ChatMessage]) -> str:
     OpenAI chat-completions requests are stateless and carry no conversation id, so
     we mint one on the first turn and hide it in the reply as an HTML comment. The
     client resends that reply in the history, so on later turns we read it back and
-    reuse it as the agent's checkpointer thread — giving each conversation stable,
-    collision-free memory, while a brand-new chat (no marker) starts fresh.
+    derive the agent's checkpointer thread from it and the caller (``_thread_id``) —
+    giving each conversation stable, collision-free memory, while a brand-new chat
+    (no marker) starts fresh.
     """
     for m in messages:
         if m.role == "assistant" and m.content:
@@ -445,6 +449,17 @@ def _resolve_chat_id(messages: list[ChatMessage]) -> str:
             if match:
                 return match.group(1)
     return uuid.uuid4().hex
+
+
+def _thread_id(user_id: str, chat_id: str) -> str:
+    """The agent's checkpointer thread of a gateway chat, bound to its caller.
+
+    The chat id comes back from the client (the marker of a reply it resends), so
+    it proves nothing: a caller holding someone else's reply (a portal serving
+    several people) must not resume that person's thread and agent memory. The
+    thread is the caller's own, whatever chat id they send."""
+    owner = hashlib.sha256(user_id.encode()).hexdigest()[:16]
+    return f"openai-{chat_id}-{owner}"
 
 
 async def _sidecar_of(user_id: str, sidecar_base: str) -> tuple[str | None, str | None]:
@@ -567,7 +582,7 @@ async def chat_completions(
     # Stable per-conversation thread id (recovered from / embedded in the reply)
     # so follow-up turns keep the agent's checkpointer memory.
     chat_id = _resolve_chat_id(body.messages)
-    thread_id = f"openai-{chat_id}"
+    thread_id = _thread_id(current_user.id, chat_id)
     marker = f"\n\n{_chat_marker(chat_id)}"
     preamble = _user_context_preamble(current_user, body.messages)
     deltas: AsyncIterator[str]

@@ -818,6 +818,18 @@ async def _startup(app: FastAPI) -> None:
         await _boot_section(app)
 
     await _after_boot(app)
+    _check_relying_apps()
+
+
+def _check_relying_apps() -> None:
+    """The registered relying apps against the engine's identity providers
+    (#2046): an app naming no provider, or whose client is Nexus's own there,
+    stops the start (``relying_apps.runtime.check_registered_apps``)."""
+    from naas_abi.apps.nexus.apps.api.app.services.relying_apps.runtime import (
+        check_registered_apps,
+    )
+
+    check_registered_apps()
 
 
 async def _boot_section(app: FastAPI) -> None:

@@ -150,10 +150,18 @@ secrets (`secrets_encryption_key`, `NEXUS_SECRETS_KEY`).
 ### Credentials: which kind goes where
 
 Every credential has a kind (its audience) and Nexus honours it only where it belongs
-(`services/auth/credentials.py`, `accepted_kinds(path)`): a **session** (the cookie, or an `abi:session`
-token the engine issued) everywhere and on the WebSocket; a **personal API key** (`abi_pk_...`) on `/api/*`
-except the session-only prefixes `/api/auth/` and `/api/iam/`; a **coding environment's key** at the OpenAI
-gateway (`/api/v1/*`) alone. App links, previews and remote-app grants are IAM grants (`abi_gk_...`, eight
+(`services/auth/credentials.py`, `accepted_kinds(path, method)`): a **session** (the cookie, or an
+`abi:session` token the engine issued) everywhere and on the WebSocket; a **personal API key** (`abi_pk_...`)
+on `/api/*` except the session-only prefixes `/api/auth/` and `/api/iam/`; a **coding environment's key** at
+the OpenAI gateway (`/api/v1/*`) alone; a **relying app's token** of a person (`relying-app`,
+`abi:delegated:relying-app`, #2046) at the OpenAI gateway (`/api/v1/*`) and on the file reads only
+(`GET|HEAD /api/files/`, the list, and `/api/files/raw/*`, the download), never on another route nor the
+WebSocket. That token is bought at `POST /api/iam/token` by a third-party app registered in `relying_apps`
+(`services/relying_apps/`) with the person's ID token and the app's service key; it is the person's
+narrowed to the app's current scope, bound to the app (`resource`), ten minutes at most, and ends at once
+when the app is disabled or its scope changes. Its refused grants are rate-limited per person, never per
+address (a portal's exchanges all come from its server). ADR
+`docs/adr/20261217_third_party_app_tokens.md`. App links, previews and remote-app grants are IAM grants (`abi_gk_...`, eight
 hours, revocable) that open their own routes and are never sessions. The table, the key rules and the
 delegations Nexus makes over NATS for the signed-in user are in
 `apps/api/app/services/oidc/AGENTS.md` ("Credentials: which kind goes where"). Personal API keys:

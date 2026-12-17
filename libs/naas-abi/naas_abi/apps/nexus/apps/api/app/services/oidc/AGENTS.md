@@ -181,13 +181,14 @@ a session: all it says is who its user is. The web side is `apps/web/src/lib/web
 ## Credentials: which kind goes where
 
 Every credential has a kind, derived from its audience, and Nexus honours it only where it
-belongs (`auth/credentials.py`, `accepted_kinds(path)`):
+belongs (`auth/credentials.py`, `accepted_kinds(path, method)`):
 
 | Kind | Credential | Accepted by |
 |---|---|---|
 | `session` | the cookie of an identity-provider login, or a session token the engine issued (`abi:session`, ES256) | every route, and the WebSocket |
 | `api-key` | a personal API key (`abi_pk_...`), or the `abi:delegated:api-key` token it is exchanged for | `/api/*` except the session-only prefixes `/api/auth/` and `/api/iam/` |
 | `coding` | a coding environment's key (`abi_pk_...`, audience `abi:delegated:coding`) | the OpenAI gateway only, `/api/v1/*`, which also takes a session and an API key |
+| `relying-app` | a person's token for a registered third-party app (`abi:delegated:relying-app`, #2046) | the OpenAI gateway, `/api/v1/*`, and the file reads `GET /api/files/` (list) and `GET /api/files/raw/*` (download); nothing else, not the WebSocket |
 
 - `RequestIdentityMiddleware` resolves the credential and leaves it on
   `request.state.nexus_credential`. A real credential of a kind the route does not take is
@@ -230,6 +231,21 @@ belongs (`auth/credentials.py`, `accepted_kinds(path)`):
   `POST /api/apps/access-token`; a request to a remote app with no user is refused (403). Keys
   are not accepted on the engine's own HTTP routes (`/agents`, `/pipelines`, `/workflows`,
   `/tools`), which the engine removes.
+- **Relying apps** (`relying_apps/`, #2046, ADR `docs/adr/20261217_third_party_app_tokens.md`):
+  a third-party web app registered in the settings (`relying_apps`: id, provider, client_id,
+  redirect_uris, service_account, scope, admits) signs a person in at one of the engine's
+  providers with its own client there (code + PKCE), then exchanges the person's **ID token**
+  at `POST /api/iam/token` (RFC 8693 `token-exchange`, `subject_token_type=...:id_token`),
+  authenticated by its service key (`abi_sk_`, as `client_secret` or HTTP Basic). Nexus
+  verifies the ID token for the app's client (identity service, no side effect), finds the
+  account by `(idp_issuer, idp_subject)` (never creates one: unknown, invited, deleted or
+  suspended gets `invalid_grant`), checks the person may one of the app's admissions within
+  its scope, and has IAM issue the person's token: audience `abi:delegated:relying-app`,
+  `resource` the app's id, `abi_scope` the app's scope, until the ID token expires and ten
+  minutes at most. The app renews with a fresh ID token. Disabling or removing the app ends its
+  tokens at once; failed exchanges count against the caller like the key exchange; the activity
+  log names the app (`relying_app`) beside the person (the actor). The built-in IdP's route
+  (`/idp`) lets the app's redirect URIs sign in, exactly those for its client.
 - **Revocation.** `revoke_all_user_tokens` calls `revoke_user_credentials` (IAM's
   `revoke_tokens`): every token of the user issued so far is refused, their grants and coding
   keys are revoked, their personal API keys stay (`include_keys` removes them too).

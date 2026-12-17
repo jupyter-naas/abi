@@ -403,16 +403,14 @@ def organization_chain(iam: Any, policy_id: str | None) -> list[Any]:
 
 
 def within_its_organization(
-    iam: Any,
-    offer: Offer,
-    organization_access: str | None,
-    container: str,
-    catalog: Known | None = None,
+    iam: Any, offer: Offer, organization_access: str | None, container: str
 ) -> Offer:
     """``offer``, a new workspace's (``container``), met with its organization's access
     (``organization_access``, "<O> access"): nothing the organization refuses, by its
-    allow-list or a Deny (issue #2052); a wildcard a Deny reaches in part named item by
-    item from ``catalog`` (``workspace_offer.without_denied``). What is left out is
+    allow-list or a Deny (issue #2052). A wildcard a Deny reaches only in part (every model
+    with one denied, a whole module with one agent denied) is kept: the workspace's access
+    is made under its organization's, whose chain takes the denied part back, so IAM
+    accepts it, and naming it would only freeze the list (issue #2055). What is left out is
     logged. As ``api``."""
     if not organization_access:
         return offer
@@ -422,11 +420,30 @@ def within_its_organization(
     )
 
     above = organization_chain(iam, organization_access)
-    met = within_organization(offer, above, container, catalog)
+    met = within_organization(offer, above, container, name_wildcards=False)
     refused = refused_part(offer, met)
     if refused:
         logger.info(f"{container}: not offered, its organization refuses it: {refused}")
     return met
+
+
+def is_under(iam: Any, policy: Any, ancestor_id: str | None) -> bool:
+    """Whether ``policy``'s chain in IAM (its parent, the parent's...) reaches the policy
+    ``ancestor_id``: a workspace's "<W> access" under its organization's "<O> access",
+    whose Denies IAM then takes back for whoever writes it. Read as the caller."""
+    if not ancestor_id:
+        return False
+    seen: set[str] = set()
+    parent = getattr(policy, "parent_id", None)
+    while parent and parent not in seen and len(seen) < MAX_CHAIN:
+        if parent == ancestor_id:
+            return True
+        seen.add(parent)
+        try:
+            parent = iam.get_policy(parent).parent_id
+        except (IAMNotFoundError, ResourceNotFoundError):
+            return False
+    return False
 
 
 def known_models() -> frozenset[str] | None:
@@ -457,7 +474,7 @@ async def deployment_known() -> Known:
         modules = await scopes.gather(unavailable)
     except Exception:  # noqa: BLE001 - the modules unknown: their wildcards are not named
         logger.warning("Module items not listed", exc_info=True)
-        return Known(models=known_models())
+        return Known(models=await run_in_threadpool(known_models))
     items: dict[str, frozenset[Item]] = {}
     for kind in ("agents", "apps", "workflows", "pipelines", "jobs"):
         if kind in unavailable:
@@ -468,7 +485,8 @@ async def deployment_known() -> Known:
             for item in entry.get(kind) or ()
             if entry.get("module") and item.get("name")
         )
-    return Known(models=known_models(), items=items)
+    # The model registry may answer over NATS (up to its timeout): off the loop.
+    return Known(models=await run_in_threadpool(known_models), items=items)
 
 
 def platform_maps() -> Offer:
@@ -1136,7 +1154,6 @@ class ContainerDefaults:
             if ontologies:
                 offer = replace(offer, ontologies_org=offer.ontologies_org | ontologies)
         container = workspace_container(org_id, workspace_id)
-        catalog = await deployment_known() if parent else None
         return await self._record(
             store,
             lambda iam: make_workspace(
@@ -1145,7 +1162,7 @@ class ContainerDefaults:
                 workspace_id,
                 label,
                 parent=parent,
-                offer=within_its_organization(iam, offer, parent, container, catalog),
+                offer=within_its_organization(iam, offer, parent, container),
             ),
         )
 
@@ -1419,7 +1436,6 @@ def apply_seeded_offers(
     report: Report,
     *,
     widen_orgs: bool = True,
-    catalog: Known | None = None,
 ) -> None:
     """A configured workspace's seed (``offers``: ``{workspace id: Offer}``, the
     configuration's own entries) is in its organization's allow-list and its own:
@@ -1445,7 +1461,7 @@ def apply_seeded_offers(
             wanted = instances_only(offer)
             if org_record is not None:
                 wanted = within_its_organization(
-                    iam, wanted, org_record.access_policy_id, record.container, catalog
+                    iam, wanted, org_record.access_policy_id, record.container
                 )
             if widen_offer(iam, record.access_policy_id, wanted):
                 report.offered.append(record.container)
@@ -1504,16 +1520,13 @@ def plan_and_apply(
     its own (``apply_seeded_offers``). As ``api``; pure of the database."""
     offers = offers or {}
     report = Report(notes=list(NOTES))
-    # What names "every model" item by item where an organization denies one (a whole
-    # module's items are not listed at start: such a wildcard is dropped, logged).
-    catalog = Known(models=known_models()) if offers else None
     missing_orgs = [o for o in sorted(orgs) if org_container(o) not in known]
     missing_workspaces = [
         w for w in sorted(workspaces) if workspace_container(workspaces[w][0], w) not in known
     ]
     if not missing_orgs and not missing_workspaces:
         reparent_workspace_access(iam, workspaces, known, report)
-        apply_seeded_offers(iam, workspaces, known, offers, report, catalog=catalog)
+        apply_seeded_offers(iam, workspaces, known, offers, report)
         return [], report
     # Every policy, listed once: what the move made, and what an attempt made before.
     policies = _pages(iam.list_policies)
@@ -1564,7 +1577,7 @@ def plan_and_apply(
                     parent=parent,
                     made_before=made_before,
                     offer=(
-                        within_its_organization(iam, offer, parent, container, catalog)
+                        within_its_organization(iam, offer, parent, container)
                         if offer is not None
                         else None
                     ),
@@ -1576,7 +1589,7 @@ def plan_and_apply(
             logger.exception(f"No access policy and groups for {container}")
             report.failed.append(f"{container}: {exc}")
     reparent_workspace_access(iam, workspaces, records, report)
-    apply_seeded_offers(iam, workspaces, records, offers, report, widen_orgs=False, catalog=catalog)
+    apply_seeded_offers(iam, workspaces, records, offers, report, widen_orgs=False)
     # The groups are made empty (#1585): who belongs where is theirs from now on, and
     # the roles held before stay attachments until the access move (#1587).
     return made, report
@@ -1781,6 +1794,7 @@ __all__ = [
     "within_its_organization",
     "known_models",
     "deployment_known",
+    "is_under",
     "configured_offers",
     "migrate",
     "moves_pending",
