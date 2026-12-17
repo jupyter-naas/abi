@@ -1864,11 +1864,18 @@ async def add_workspace_portal_member(
     current_user: User = Depends(get_current_user_required),
 ) -> dict[str, bool]:
     """Put a person in the portal: in the workspace at the External viewer level when
-    they have no level yet. Checked as the caller, audited."""
-    from naas_abi.apps.nexus.apps.api.app.services.iam.portals import PORTALS, PortalError
+    they have no level yet. Checked as the caller, audited. 409 for a Viewer or a
+    Member: a level applies in every workspace, so they would hold theirs here."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.portals import (
+        PORTALS,
+        PortalError,
+        PortalLevelConflict,
+    )
 
     try:
         joined = await PORTALS.add(workspace_id, portal_id, user_id, by=current_user)
+    except PortalLevelConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except PortalError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except MembershipDenied as exc:

@@ -32,8 +32,9 @@ copied per workspace.
 Viewer: a client's people on a portal. It holds no built-in role, so nothing of
 ``builtin.viewer`` (the workspace's members, datasets, graph, ontology, search, tasks,
 maps, vectors) and no platform companion. "External viewer access" gives its features
-(chat, files and apps; ``feature_flags.level_features``) and the chat models, within W's
-offer like the other levels, and names no instance (``LEVEL_INSTANCES`` empty). What it
+(chat, files and apps; ``feature_flags.level_features``), within W's offer like the other
+levels, and names no instance (``LEVEL_INSTANCES`` empty) and no model: an External
+viewer chooses none, a turn runs on its agent's own (``workspace_models``). What it
 does in W comes from a portal group of W (``portals``): "Portal access", the explicit
 actions written here once (``portal_access_document``, attached at W: a bound narrows
 only what a ``${my workspaces}`` policy gives, and W's offer names no Nexus action), and
@@ -130,7 +131,7 @@ _DESCRIBED: dict[str, tuple[str, str]] = {
     EXTERNAL_VIEWER_ACCESS: (
         "What an External viewer uses where they are a member (no built-in role), within "
         "what the workspace offers: ",
-        " and its chat models; the agent and app come from a portal group.",
+        ", no model choice; the agent and app come from a portal group.",
     ),
     EXTERNAL_VIEWER_PLATFORM: (
         "What an External viewer reaches at the platform, unscoped: ",
@@ -485,7 +486,9 @@ def level_document(name: str) -> PolicyDocument:
         statements.append(search_sources_statement())
     if "ontology" in level_features(name):
         statements.append(ontologies_statement())
-    if "chat" in level_features(name):
+    if "chat" in level_features(name) and name != EXTERNAL_VIEWER_ACCESS:
+        # An External viewer chooses no model (#2047): a turn runs on its agent's own,
+        # switched to the workspace's default when not offered (``workspace_models``).
         statements.append(models_statement())
     if name == VIEWER_ACCESS and not viewer_my_files():
         statements.append(no_my_files_statement())

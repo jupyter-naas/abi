@@ -333,7 +333,12 @@ async def test_a_level_changes_to_and_from_external_viewer_audited(people):
         ("iam:AddGroupMember", levels.external_viewers, "wadmin"),
         ("iam:RemoveGroupMember", levels.viewers, "wadmin"),
     }
-    assert await service.set_level(user_id="viewer", level="member", by=_by("wadmin")) == (
+    # Leaving External viewer opens each of their workspaces: wadmin administers ws-1
+    # only, the person is in ws-2 too; their organization's admin may.
+    with pytest.raises(GrantNotHeldError):
+        await service.set_level(user_id="viewer", level="member", by=_by("wadmin"))
+    assert await MEMBERSHIPS.level_of("viewer") == "external_viewer"
+    assert await service.set_level(user_id="viewer", level="member", by=_by("oadmin")) == (
         "external_viewer"
     )
     assert await MEMBERSHIPS.level_of("viewer") == "member"

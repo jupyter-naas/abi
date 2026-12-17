@@ -1576,6 +1576,17 @@ class Memberships:
                     or iam.authorize(action, group_resource(group, scope)).allowed
                 ):
                     raise PermissionDeniedError(action, group_resource(group, scope))
+            levels = LEVELS.get(iam)
+            if plan.level_leave == levels.external_viewers:
+                with as_service_account("api"):
+                    containers = [m.container for m in iam.list_memberships(plan.principal_id)]
+                self._require_lifting_external(
+                    iam,
+                    plan.principal_id,
+                    levels,
+                    {levels.external_viewers},
+                    list(dict.fromkeys([scope, *containers])),
+                )
         except (PermissionDeniedError, ResourceNotFoundError) as exc:
             raise MembershipDenied(str(exc)) from exc
 
@@ -1814,6 +1825,43 @@ class Memberships:
                 or any(iam.authorize(action, group_resource(group, c)).allowed for c in named)
             ):
                 raise PermissionDeniedError(action, group_resource(group))
+        if target != levels.external_viewers:
+            self._require_lifting_external(iam, principal_id, levels, mine, named)
+
+    @staticmethod
+    def _require_lifting_external(
+        iam: Any,
+        principal_id: str | None,
+        levels: Levels,
+        mine: set[str],
+        named: Sequence[str],
+    ) -> None:
+        """In the caller's context: they may take the person out of External viewer
+        (#2047). A level applies in every workspace one belongs to, so a Viewer or a
+        Member opens each of the person's portals' workspaces whole: IAM's level-group
+        rule (an admin of any one of their containers) is not enough. Allowed on the
+        level group's own name (the platform admin), or as named in each workspace of
+        ``named`` (theirs, and those they are being put in): an admin of every one,
+        an organization admin of theirs. ``PermissionDeniedError``."""
+        group = levels.external_viewers
+        if not principal_id or group not in mine:
+            return
+        if iam.authorize(REMOVE_MEMBER, group_resource(group)).allowed:
+            return
+        workspaces = [c for c in named if is_workspace_container(c)] or list(named)
+        if workspaces and all(
+            iam.authorize(REMOVE_MEMBER, group_resource(group, c)).allowed for c in workspaces
+        ):
+            return
+        raise PermissionDeniedError(
+            REMOVE_MEMBER,
+            group_resource(group),
+            message=(
+                "Only an admin of every workspace an External viewer belongs to, or an "
+                "admin of their organization, changes their level: a level applies in "
+                "each of those workspaces"
+            ),
+        )
 
     async def check_seats(
         self,

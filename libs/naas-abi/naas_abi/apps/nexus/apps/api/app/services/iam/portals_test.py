@@ -55,10 +55,12 @@ def world():
         with as_service_account("api"):
             widen_org(nexus.iam, org, OFFER)
         workspace = nexus.grouped_workspace("org-1", "ws-1", "Alpha", offer=OFFER)
-        nexus.grouped_workspace("org-1", "ws-2", "Beta", offer=OFFER)
-        for person in ("client", "member", "viewer", "wadmin"):
+        beta = nexus.grouped_workspace("org-1", "ws-2", "Beta", offer=OFFER)
+        for person in ("client", "member", "viewer", "wadmin", "wadmin2", "oadmin"):
             nexus.user(person)
         nexus.W = workspace.container  # type: ignore[attr-defined]
+        nexus.W2 = beta.container  # type: ignore[attr-defined]
+        nexus.records = {"ws-1": workspace, "ws-2": beta}  # type: ignore[attr-defined]
         yield nexus
 
 
@@ -249,7 +251,6 @@ async def test_leaving_the_portal_takes_its_agent_away(world):
 @pytest.mark.asyncio
 async def test_someone_outside_the_workspace_puts_no_one_in_its_portal(world):
     portal = await PORTALS.create("ws-1", name="Client", agent="people/portal-agent")
-    await MEMBERSHIPS.grant("client", "viewer", world.W)
     with pytest.raises(MembershipDenied):
         await PORTALS.add("ws-1", portal.group_id, "client", by=SimpleUser("member"))
 
@@ -300,3 +301,201 @@ async def test_the_level_changes_to_and_from_external_viewer(world):
 def _members(world, group_id: str) -> set[str]:
     with as_service_account("api"):
         return {world.iam.get_principal(p).subject for p in world.iam.list_group_members(group_id)}
+
+
+# -- review of #2050 -----------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_person_with_a_higher_level_is_not_put_in_a_portal(world):
+    """A level is global: a Viewer or a Member of another workspace put in W's portal
+    would hold their level in W (every agent, the datasets, the graph, the members).
+    Refused (409 at the route) and nothing changes; an External viewer joins."""
+    from fastapi import HTTPException
+    from naas_abi.apps.nexus.apps.api.app.services.iam.portals import PortalLevelConflict
+    from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.primary.workspaces__primary_adapter__FastAPI import (  # noqa: E501
+        add_workspace_portal_member,
+    )
+
+    await MEMBERSHIPS.grant("wadmin", "admin", world.W)
+    portal = await PORTALS.create("ws-1", name="Client", agent="people/portal-agent")
+    await MEMBERSHIPS.grant("viewer", "viewer", world.W2)
+    await MEMBERSHIPS.grant("member", "member", world.W2)
+    for person, level in (("viewer", VIEWER), ("member", MEMBER)):
+        with pytest.raises(PortalLevelConflict):
+            await PORTALS.add("ws-1", portal.group_id, person, by=SimpleUser("wadmin"))
+        assert await MEMBERSHIPS.level_of(person) == level
+        assert not _can(world, person, "nexus:GetWorkspace", world.W)
+        assert not _can(world, person, "module:UseAgent", _agent(world, "portal-agent"))
+    with pytest.raises(HTTPException) as refused:
+        await add_workspace_portal_member(
+            "ws-1", portal.group_id, "viewer", current_user=SimpleUser("wadmin")
+        )
+    assert refused.value.status_code == 409
+    assert "External viewer" in str(refused.value.detail)
+    # An External viewer already (of another workspace's portal) joins this one too.
+    await MEMBERSHIPS.grant("wadmin2", "admin", world.W2)
+    other = await PORTALS.create("ws-2", name="Other", agent="people/other-agent")
+    await PORTALS.add("ws-2", other.group_id, "client", by=SimpleUser("wadmin2"))
+    assert await PORTALS.add("ws-1", portal.group_id, "client", by=SimpleUser("wadmin"))
+    assert _can(world, "client", "module:UseAgent", _agent(world, "portal-agent"))
+
+
+@pytest.mark.asyncio
+async def test_only_an_admin_of_all_their_workspaces_lifts_an_external_viewer(world):
+    """An External viewer of W who also belongs to W2: W2's admin alone makes them no
+    Viewer or Member, which would open all of W. An organization admin, or an admin of
+    every workspace they belong to, does."""
+    await _portal_with_client(world)
+    await MEMBERSHIPS.grant("wadmin2", "admin", world.W2)
+    # Giving them W2's lowest role keeps them External.
+    await MEMBERSHIPS.grant("client", "viewer", world.W2, by=SimpleUser("wadmin2"))
+    assert await MEMBERSHIPS.level_of("client") == EXTERNAL_VIEWER
+    for level in (VIEWER, MEMBER):
+        with pytest.raises(MembershipDenied):
+            await MEMBERSHIPS.set_level("client", level, by=SimpleUser("wadmin2"))
+    with pytest.raises(MembershipDenied):
+        await MEMBERSHIPS.grant("client", "member", world.W2, by=SimpleUser("wadmin2"))
+    assert await MEMBERSHIPS.level_of("client") == EXTERNAL_VIEWER
+    members = _nexus(world, "ListWorkspaceMembers", id=("-",))
+    assert not _can(world, "client", "nexus:ListWorkspaceMembers", members)
+    # An organization admin may.
+    await MEMBERSHIPS.grant("oadmin", "admin", ORG)
+    assert await MEMBERSHIPS.set_level("client", VIEWER, by=SimpleUser("oadmin")) == (
+        EXTERNAL_VIEWER
+    )
+    await MEMBERSHIPS.set_level("client", EXTERNAL_VIEWER, by=None)
+    # So does an admin of every workspace they belong to.
+    await MEMBERSHIPS.grant("wadmin", "admin", world.W2)
+    assert await MEMBERSHIPS.set_level("client", MEMBER, by=SimpleUser("wadmin")) == (
+        EXTERNAL_VIEWER
+    )
+
+
+def _set_offer(world, workspace: str, offer: Offer) -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import with_offer
+
+    record = world.records[workspace]
+    with as_service_account("api"):
+        policy = world.iam.get_policy(record.access_policy_id)
+        world.iam.update_policy(
+            policy.id,
+            expected_revision=policy.revision,
+            document=with_offer(policy.document, offer),
+        )
+    world.authz.forget_offers()
+
+
+@pytest.mark.asyncio
+async def test_an_agent_out_of_the_offer_leaves_its_portal(world):
+    """The portal's policy sits at W, outside W's bound: an agent or an app W no longer
+    offers is refused to its portal's people when they use it (Nexus, the gateway)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.authz import ModuleScope
+
+    await _portal_with_client(world)
+    client = SimpleUser("client")
+    authz = world.authz
+    agent = ModuleScope("agent", "people", "portal-agent")
+    app = ModuleScope("app", "people", "portal-app")
+    assert (await authz.decide_scope(agent, user=client, workspace="ws-1", feature="chat")).allowed
+    assert await authz.allowed_scope(app, user=client, workspace="ws-1")
+    _set_offer(
+        world,
+        "ws-1",
+        Offer.of(
+            agents=[("people", "other-agent")],
+            apps=[("people", "other-app")],
+            features=["chat", "apps", "files"],
+            models=["*"],
+        ),
+    )
+    assert not (
+        await authz.decide_scope(agent, user=client, workspace="ws-1", feature="chat")
+    ).allowed
+    assert not await authz.allowed_scope(app, user=client, workspace="ws-1")
+    assert (
+        await authz.scope_allowed_in_any(
+            agent, user=client, workspaces=[("org-1", "ws-1")], feature="chat"
+        )
+        is None
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AuthzDenied
+
+    with pytest.raises(AuthzDenied) as refused:
+        await authz.require_scope(agent, user=client, workspace="ws-1", feature="chat")
+    assert refused.value.status_code == 403
+
+
+def test_the_external_viewer_level_chooses_no_model():
+    """No model choice: the level holds no ``nexus:UseModel``; a turn runs on its agent's
+    model (switched to W's default when W does not offer it)."""
+    document = level_document(EXTERNAL_VIEWER_ACCESS).to_dict()
+    assert not any("nexus:UseModel" in s["actions"] for s in document["statements"])
+
+
+class _Agent:
+    def __init__(self, agent_id: str, workspace_id: str) -> None:
+        self.id = agent_id
+        self.workspace_id = workspace_id
+
+
+class _Chat:
+    """The chat service as ``authorize_turn`` reads it: one agent row, no conversation."""
+
+    def __init__(self, *agents: _Agent) -> None:
+        self.agents = {a.id: a for a in agents}
+
+    async def get_agent(self, agent_id: str):
+        return self.agents.get(agent_id)
+
+    async def get_conversation_for_user(self, **_kwargs):
+        return None
+
+
+@pytest.mark.asyncio
+async def test_an_external_viewer_chats_only_through_their_portal_agent(world, monkeypatch):
+    """In Nexus's chat, a turn of an External viewer runs an agent they may use, never the
+    raw model: an id that is no agent row (``aia`` by default) is refused, and a provider,
+    a model or a system prompt named by the request is dropped (the agent's own run)."""
+    from fastapi import HTTPException
+    from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.primary import (
+        chat__primary_adapter__dependencies as dependencies,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.primary.chat__primary_adapter__schemas import (  # noqa: E501
+        ChatRequest,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.iam.authz import ModuleScope
+
+    await _portal_with_client(world)
+    scopes = {"row-portal": ModuleScope("agent", "people", "portal-agent")}
+    monkeypatch.setattr(dependencies, "scope_resolver", lambda: lambda a: scopes.get(a.id))
+    chat = _Chat(_Agent("row-portal", "ws-1"))
+    client = SimpleUser("client")
+    raw = ChatRequest(
+        workspace_id="ws-1",
+        message="hi",
+        provider={"type": "ollama", "enabled": True, "model": "llama3"},
+    )
+    with pytest.raises(HTTPException) as refused:
+        await dependencies.authorize_turn(chat, raw, client)
+    assert refused.value.status_code == 403
+    turn = ChatRequest(
+        workspace_id="ws-1",
+        message="hi",
+        agent="row-portal",
+        provider={"type": "ollama", "enabled": True, "model": "llama3", "llm_model": "x"},
+        llm_model="x",
+        system_prompt="You are a plain model.",
+    )
+    await dependencies.authorize_turn(chat, turn, client)
+    assert (turn.provider, turn.llm_model, turn.system_prompt) == (None, None, None)
+    # A Member's request is left as it is.
+    await MEMBERSHIPS.grant("member", "member", world.W)
+    world.allow_scope("member", ModuleScope("agent", "people", "portal-agent"), world.W)
+    mine = ChatRequest(
+        workspace_id="ws-1",
+        message="hi",
+        provider={"type": "ollama", "enabled": True, "model": "llama3"},
+    )
+    await dependencies.authorize_turn(chat, mine, SimpleUser("member"))
+    assert mine.provider is not None

@@ -662,7 +662,7 @@ def test_an_external_viewer_chats_with_their_portal_agent_only(
         org = nexus.grouped_org("org-1", "Acme")
         with as_service_account("api"):
             widen_org(nexus.iam, org, offer)
-        nexus.grouped_workspace("org-1", "ws-1", "Alpha", offer=offer)
+        record = nexus.grouped_workspace("org-1", "ws-1", "Alpha", offer=offer)
         for person in ("client", "wadmin"):
             nexus.user(person)
 
@@ -692,4 +692,28 @@ def test_an_external_viewer_chats_with_their_portal_agent_only(
             json={"model": "support", "messages": [{"role": "user", "content": "hi"}]},
         )
         assert refused.status_code == 403, refused.text
+        # The portal's agent leaves W's offer: its people no longer chat with it.
+        from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import with_offer
+
+        with as_service_account("api"):
+            policy = nexus.iam.get_policy(record.access_policy_id)
+            nexus.iam.update_policy(
+                policy.id,
+                expected_revision=policy.revision,
+                document=with_offer(
+                    policy.document,
+                    Offer.of(
+                        agents=[("naas_abi", "Support")],
+                        features=["chat", "files", "apps"],
+                        models=["*"],
+                    ),
+                ),
+            )
+        nexus.authz.forget_offers()
+        for named in ("?workspace_id=ws-1", ""):
+            gone = client.post(
+                f"/v1/chat/completions{named}",
+                json={"model": "aia", "messages": [{"role": "user", "content": "hi"}]},
+            )
+            assert gone.status_code == 403, gone.text
     assert [t["workspace_id"] for t in RECORDED] == ["ws-1"]

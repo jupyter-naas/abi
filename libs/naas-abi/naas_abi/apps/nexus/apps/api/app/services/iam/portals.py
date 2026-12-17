@@ -11,9 +11,12 @@ attached at W (not at ``${my workspaces}``):
 
 The level (External viewer) gives the features, within W's offer; the portal the
 actions. Its agent and app must be in W's offer ("<W> access"): a portal adds no module
-to a workspace. A person is put in a portal as a capability seat of W
-(``Memberships.take_seat``, audited with who asked), and in W's membership group at
-the External viewer level when they have no level yet.
+to a workspace. Checked when the portal is made, and when used (``Authz.decide_scope``,
+``scope_allowed_in_any``): the portal's policy is outside W's bound. A person is put in
+a portal as a capability seat of W (``Memberships.take_seat``, audited with who asked),
+and in W's membership group at the External viewer level when they have no level yet;
+a Viewer or a Member is refused (``PortalLevelConflict``): a level applies in every
+workspace, so theirs would apply in W.
 
 Written as ``api`` once the route authorized its caller; idempotent: found by owner
 and name.
@@ -43,6 +46,9 @@ from naas_abi_core.services.iam.policy import POLICY_VERSION
 from starlette.concurrency import run_in_threadpool
 
 MARK = " portal "
+# The sids of a portal's own statements (its agent, its app).
+AGENT_SID = "PortalAgent"
+APP_SID = "PortalApp"
 POLICY_DESCRIPTION = (
     "What the people of one of the workspace's portals use there: its agent and its app."
 )
@@ -50,6 +56,21 @@ POLICY_DESCRIPTION = (
 
 class PortalError(ValueError):
     """A portal that cannot be: a name, an agent or an app the workspace does not offer."""
+
+
+class PortalLevelConflict(PortalError):
+    """A person whose level is above External viewer: a level applies in every workspace
+    one belongs to, so putting a Viewer or a Member in W's portal would give them that
+    level in W (every agent, the datasets, the graph, the members), not the portal."""
+
+    def __init__(self, user_id: str, level: str) -> None:
+        self.user_id = user_id
+        self.level = level
+        super().__init__(
+            f"This person is a {level.replace('_', ' ').capitalize()}: only an External "
+            "viewer, or someone with no level yet (who becomes one), joins a portal. A "
+            "level applies in every workspace, so they would hold theirs in this one."
+        )
 
 
 @dataclass(frozen=True)
@@ -82,7 +103,7 @@ def portal_document(agent: tuple[str, str], app: tuple[str, str] | None) -> dict
     """The portal's own allow-list: its agent, its app (each a module scope's item)."""
     statements = [
         {
-            "sid": "PortalAgent",
+            "sid": AGENT_SID,
             "effect": "Allow",
             "actions": [f"{module_scopes.SERVICE}:{module_scopes.USE_ACTION[module_scopes.AGENT]}"],
             "resources": [item_pattern("agents", *agent)],
@@ -91,7 +112,7 @@ def portal_document(agent: tuple[str, str], app: tuple[str, str] | None) -> dict
     if app is not None:
         statements.append(
             {
-                "sid": "PortalApp",
+                "sid": APP_SID,
                 "effect": "Allow",
                 "actions": [
                     f"{module_scopes.SERVICE}:{module_scopes.USE_ACTION[module_scopes.APP]}"
@@ -116,7 +137,7 @@ def _items_of(document: Any) -> tuple[tuple[str, str] | None, tuple[str, str] | 
             parts = str(resource).split(":", 1)[-1].split("/")
             if len(parts) >= 3:
                 found[str(sid)] = (parts[1], parts[2])
-    return found.get("PortalAgent"), found.get("PortalApp")
+    return found.get(AGENT_SID), found.get(APP_SID)
 
 
 def _pages(listing: Any, **kwargs: Any) -> list[Any]:
@@ -286,7 +307,8 @@ class Portals:
     async def add(self, workspace_id: str, group_id: str, user_id: str, *, by: Any) -> bool:
         """Put the person in the portal: in W at the External viewer level when they
         have no level yet, in W's membership group, then in the portal group. Each
-        checked as ``by``, audited. True when they joined the portal."""
+        checked as ``by``, audited. True when they joined the portal.
+        ``PortalLevelConflict`` for a Viewer or a Member: their level would apply in W."""
         from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
             CAPABILITY,
             MEMBERSHIP,
@@ -297,7 +319,10 @@ class Portals:
 
         portal = await self._portal(workspace_id, group_id)
         membership = Seat(portal.container, MEMBERSHIP)
-        level = None if await MEMBERSHIPS.level_of(user_id) else EXTERNAL_VIEWER
+        held = await MEMBERSHIPS.level_of(user_id)
+        if held is not None and held != EXTERNAL_VIEWER:
+            raise PortalLevelConflict(user_id, held)
+        level = None if held else EXTERNAL_VIEWER
         # W's membership and the level, as an invitation checks them; the portal group
         # as IAM checks its member change (as ``by``, held-checked).
         await MEMBERSHIPS.check_seats(user_id, [membership], level=level, by=by)
@@ -332,6 +357,7 @@ __all__ = [
     "PORTALS",
     "Portal",
     "PortalError",
+    "PortalLevelConflict",
     "Portals",
     "ensure_portal",
     "portal_document",
