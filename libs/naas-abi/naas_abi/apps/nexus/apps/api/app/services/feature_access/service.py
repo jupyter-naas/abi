@@ -196,6 +196,38 @@ class NotAnAllowListError(IAMConflictError):
     is changed (409)."""
 
 
+class WildcardNotNamedError(IAMConflictError):
+    """A write of a workspace's "<W> access" that is not under its organization's would keep
+    a wildcard it already offered and its organization denies in part (every model with one
+    denied, a whole module with one agent denied), which IAM refuses there, and the
+    deployment's list could not name the rest item by item (not readable, or naming none
+    of them): nothing is changed (409, issue #2055), rather than taking the wildcard out
+    whole."""
+
+    def __init__(
+        self, policy_name: str, left: Mapping[str, Sequence[str]], *, listed: bool
+    ) -> None:
+        self.left = {section: list(names) for section, names in left.items()}
+        what = "; ".join(
+            "every model (*)"
+            if section == "models"
+            else f"{section} of " + ", ".join(n.removesuffix("/*") for n in names)
+            for section, names in sorted(self.left.items())
+        )
+        why = (
+            "the deployment's list of models and module items names none of the rest (a "
+            "module whose worker is not seen yet, a registry listing no model)"
+            if listed
+            else "the deployment's list of models and module items could not be read"
+        )
+        super().__init__(
+            f"No change made to {policy_name}: its organization denies part of {what}, and "
+            f"{why}, so the rest cannot be offered one by one. Try again once it is listed "
+            "(the module's worker running, the model registry reachable), or take that "
+            "wildcard out of the offer."
+        )
+
+
 def _allow_list(target: Policy | None, access_id: str | None) -> bool:
     """Whether the policy a page reads (``target``) narrows by its sections: always for
     another policy of the container (what it grants its holders), for the container's own
@@ -804,28 +836,35 @@ def _default_org_offer_id() -> str | None:
         return default_org_offer.policy_id(runtime.iam())
 
 
-def _document_as_api(policy_id: str) -> Any:
-    """The document of ``policy_id`` as ``api`` reads it (Nexus reading what it is about
-    to write as the caller, who IAM checks then); None when gone."""
+def _read_as_api(policy_id: str, organization_access: str) -> tuple[Policy | None, bool]:
+    """``policy_id`` as ``api`` reads it (Nexus reading what it is about to write as the
+    caller, who IAM checks then), None when gone, and whether it is under the organization's
+    access ``organization_access`` in IAM (``container_defaults.is_under``)."""
     from naas_abi.apps.nexus.apps.api.app.services.iam import runtime
+    from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import is_under
 
     try:
         with as_service_account("api"):
-            return runtime.iam().get_policy(policy_id).document
+            iam = runtime.iam()
+            policy = iam.get_policy(policy_id)
+            return policy, is_under(iam, policy, organization_access)
     except (IAMNotFoundError, ResourceNotFoundError):
-        return None
+        return None, False
 
 
 @dataclass(frozen=True)
 class _Heal:
     """What a write of a workspace's "<W> access" drops first (``_healed``): the
     workspace's container, the documents of its organization's "<O> access" and the
-    policies above it (nearest first), what the deployment has (``known``, read only when
-    a wildcard needs naming) and what it removes from the document as read before the
-    write (``removed``, ``refused_part``), for the activity's detail."""
+    policies above it (nearest first), whether "<W> access" is under it in IAM (``under``:
+    then IAM takes a Deny's part of a wildcard back, and no wildcard is named), what the
+    deployment has (``known``, read only when a wildcard needs naming) and what it removes
+    from the document as read before the write (``removed``, ``refused_part``), for the
+    activity's detail."""
 
     container: str
     documents: list[Any]
+    under: bool = False
     known: Known | None = None
     removed: dict[str, list[str]] = field(default_factory=dict)
 
@@ -844,10 +883,14 @@ def _healed(policy: Policy, heal: _Heal) -> Any:
     """``policy`` ("<W> access") without what its organization's access denies (``heal``:
     the workspace's container and its organization's chain, ``workspace_offer.without_denied``):
     a workspace written before its organization denied something (or by an older version,
-    issue #2052) is saved again, narrowed; a wildcard a Deny reaches in part is named item
-    by item (or dropped when it cannot be). Its document as it is when nothing is denied."""
+    issue #2052) is saved again, narrowed. Where "<W> access" is not under its organization's,
+    a wildcard a Deny reaches in part is named item by item, or kept when it cannot be (the
+    write is then refused: ``_require_named``, issue #2055); under it, IAM accepts the
+    wildcard: kept. Its document as it is when nothing is denied."""
     offer = offer_of(policy.document)
-    met = without_denied(offer, heal.documents, heal.container, heal.known)
+    met = without_denied(
+        offer, heal.documents, heal.container, heal.known, name_wildcards=not heal.under
+    )
     if met == offer:
         return policy.document
     _log.info(
@@ -855,6 +898,30 @@ def _healed(policy: Policy, heal: _Heal) -> Any:
         f"{refused_part(offer, met)}"
     )
     return with_offer(policy.document, met)
+
+
+def _require_named(before: Any, final: Any, heal: _Heal, policy_name: str) -> None:
+    """Refuse (``WildcardNotNamedError``, 409) to write ``final`` while it keeps a wildcard
+    the document already held (``before``, as healed) that its organization denies in part
+    and that could not be named item by item, where "<W> access" is not under its
+    organization's: IAM refuses it there (the caller's holdings deny part of it and the
+    chain does not take it back), and taking it out whole would take every model or a whole
+    module from the workspace (issue #2055). Under its organization's, IAM accepts it: nothing
+    is refused here. A wildcard the change adds is IAM's to decide, as any addition; a change
+    that takes the wildcard out goes."""
+    if heal.under:
+        return
+    already = partly_denied(offer_of(before), heal.documents, heal.container)
+    if not already:
+        return
+    still = partly_denied(offer_of(final), heal.documents, heal.container)
+    left = {
+        section: kept
+        for section, names in still.items()
+        if (kept := [n for n in names if n in already.get(section, ())])
+    }
+    if left:
+        raise WildcardNotNamedError(policy_name, left, listed=heal.known is not None)
 
 
 @dataclass(frozen=True)
@@ -1373,8 +1440,9 @@ class FeatureAccessService:
         workspace's container and the documents of its organization's "<O> access" and the
         policies above that, nearest first: what the write drops first (``_healed``). Read
         from the organization's record, not the IAM chain of "<W> access", which may not
-        reach it. What the deployment has is read when a wildcard of the offer needs naming
-        item by item. None for any other write, or a workspace in no organization."""
+        reach it, and whether "<W> access" is under it in IAM. What the deployment has is read
+        when a wildcard of the offer needs naming item by item (not under it). None for any
+        other write, or a workspace in no organization."""
         if (
             not workspace_id
             or not policy_id
@@ -1390,13 +1458,19 @@ class FeatureAccessService:
         if not chain:
             return None
         documents = [policy.document for policy in chain]
-        current = await run_in_threadpool(_document_as_api, policy_id)
+        current, under = await run_in_threadpool(_read_as_api, policy_id, chain[0].id)
         if current is None:
             return _Heal(container, documents)
-        offer = offer_of(current)
-        known = await self._known_items() if partly_denied(offer, documents, container) else None
-        met = without_denied(offer, documents, container, known)
-        return _Heal(container, documents, known, refused_part(offer, met))
+        offer = offer_of(current.document)
+        # A wildcard is named only where IAM refuses it as it is (not under the
+        # organization's access), and what the deployment has read only then (#2055).
+        known = (
+            await self._known_items()
+            if not under and partly_denied(offer, documents, container)
+            else None
+        )
+        met = without_denied(offer, documents, container, known, name_wildcards=not under)
+        return _Heal(container, documents, under, known, refused_part(offer, met))
 
     async def _known_items(self) -> Known | None:
         """What the deployment has (``container_defaults.deployment_known``, or the one
@@ -1409,7 +1483,7 @@ class FeatureAccessService:
             )
 
             return await deployment_known()
-        except Exception:  # noqa: BLE001 - a wildcard not named is dropped, logged
+        except Exception:  # noqa: BLE001 - a wildcard not named is kept, the write refused
             _log.warning("What the deployment has is not known", exc_info=True)
             return None
 
@@ -1442,10 +1516,13 @@ class FeatureAccessService:
             if policy.id == access_id and not is_allow_list(policy.document):
                 raise NotAnAllowListError(older_form(policy.name))
             document = _healed(policy, above) if above is not None else policy.document
+            final = change(document)
+            if above is not None:
+                _require_named(document, final, above, policy.name)
             session.update_policy(
                 policy.id,
                 expected_revision=policy.revision,
-                document=change(document),
+                document=final,
             )
 
         if above is not None:
@@ -2702,10 +2779,13 @@ class FeatureAccessService:
                 raise NotAnAllowListError(older_form(policy.name))
             document = _healed(policy, above) if above is not None else policy.document
             levels = {**access_levels.levels_of(document, mode), **changes}
+            final = access_levels.with_levels(document, mode, levels)
+            if above is not None:
+                _require_named(document, final, above, policy.name)
             session.update_policy(
                 policy.id,
                 expected_revision=policy.revision,
-                document=access_levels.with_levels(document, mode, levels),
+                document=final,
             )
 
         detail = ",".join(f"{key}={level}" for key, level in sorted(changes.items()))

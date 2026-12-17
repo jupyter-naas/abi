@@ -2332,7 +2332,7 @@ wheels = [
 
 [[package]]
 name = "naas-abi-core"
-version = "7.2.0"
+version = "7.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "click" },
@@ -2514,7 +2514,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-proto"
-version = "0.13.1"
+version = "0.14.0"
 source = { editable = "../naas-abi-proto" }
 dependencies = [
     { name = "protobuf" },

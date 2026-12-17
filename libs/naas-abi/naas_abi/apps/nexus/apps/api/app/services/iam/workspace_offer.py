@@ -915,7 +915,12 @@ def _use_action(kind: str) -> str:
 
 
 def within_organization(
-    offer: Offer, above: Sequence[Any], scope: str, known: Known | None = None
+    offer: Offer,
+    above: Sequence[Any],
+    scope: str,
+    known: Known | None = None,
+    *,
+    name_wildcards: bool = True,
 ) -> Offer:
     """``offer``, a new workspace's, less everything its organization refuses (issue #2052):
     what no allow-list among ``above`` allows and what a Deny of theirs names
@@ -961,22 +966,29 @@ def within_organization(
             ),
             default_model=default,
         )
-    return without_denied(met, above, scope, known)
+    return without_denied(met, above, scope, known, name_wildcards=name_wildcards)
 
 
 @dataclass(frozen=True)
 class Known:
     """What the deployment has, to name a wildcard of an offer item by item: its chat
     models and, by section (``SECTIONS``), its module items. None where it is not known
-    (no engine, a source that did not answer in full)."""
+    (no engine, a source that did not answer in full). An empty list is not known either
+    (issue #2055): a registry that answered nothing, a module whose worker is not seen yet;
+    named from it, the wildcard would be taken out whole."""
 
     models: frozenset[str] | None = None
     items: Mapping[str, frozenset[Item]] | None = None
 
+    def models_of(self) -> frozenset[str] | None:
+        """Its chat models; None when not known or none listed."""
+        return self.models or None
+
     def items_of(self, kind: str, module: str) -> frozenset[Item] | None:
+        """The items of ``module`` in ``kind``; None when not known or none listed."""
         if self.items is None or kind not in self.items:
             return None
-        return frozenset(item for item in self.items[kind] if item[0] == module)
+        return frozenset(item for item in self.items[kind] if item[0] == module) or None
 
 
 def without_denied(
@@ -985,7 +997,7 @@ def without_denied(
     scope: str,
     known: Known | None = None,
     *,
-    unknown: str = "drop",
+    name_wildcards: bool = True,
 ) -> Offer:
     """``offer``, a workspace's, less what a Deny of its organization's access (or of a
     policy above it, ``above`` as for ``within_organization``) names for the section's
@@ -997,9 +1009,14 @@ def without_denied(
     A wildcard a Deny reaches only in part (every model, ``*``, with one model denied; a
     whole module with one of its agents denied) is named item by item instead: what the
     deployment has of it (``known``, else the names the organization's allow-lists give),
-    within those allow-lists, less what is denied. One that cannot be named so is dropped
-    (``unknown="drop"``) or left (``"keep"``, for a caller that retries later:
-    ``partly_denied`` still finds it).
+    within those allow-lists, less what is denied. One that cannot be named so (the list
+    not known, or empty) is left as it is, never taken out whole (issue #2055):
+    ``partly_denied`` still finds it, and the caller refuses its write or retries later.
+    A wildcard named so is a list as of now: what the deployment adds later does not
+    reach it (``feature_access/AGENTS.md``). ``name_wildcards`` False keeps such a wildcard as
+    it is: where "<W> access" is under its organization's, IAM takes the denied part back
+    through the chain and accepts the wildcard, so naming it would only freeze the list
+    (issue #2055).
 
     Why (issue #2052): such a name grants nothing, yet a write of "<W> access" that keeps
     it is refused by IAM's "grant only what you hold" when the caller's holdings deny it
@@ -1035,7 +1052,7 @@ def without_denied(
             pattern = item_pattern(kind, module, name)
             if refused(action, pattern):
                 continue
-            if name != WHOLE_MODULE or not touched(action, pattern):
+            if name != WHOLE_MODULE or not name_wildcards or not touched(action, pattern):
                 kept.add((module, name))
                 continue
             named = (known or Known()).items_of(kind, module)
@@ -1050,8 +1067,7 @@ def without_denied(
                     or None
                 )
             if named is None:
-                if unknown == "keep":
-                    kept.add((module, name))
+                kept.add((module, name))
                 continue
             kept.update(
                 item
@@ -1066,20 +1082,20 @@ def without_denied(
         _sid, action, type_name = ID_SECTIONS[field_name]
         kept = {i for i in offer.ids(field_name) if not refused(action, id_resource(type_name, i))}
         if (
-            field_name == "models"
+            name_wildcards
+            and field_name == "models"
             and EVERY_MODEL in kept
             and touched(action, id_resource(type_name, EVERY_MODEL))
         ):
             kept.discard(EVERY_MODEL)
-            named = (known or Known()).models
+            named = (known or Known()).models_of()
             if named is None:
                 named = (
                     frozenset(m for bound in bounds for m in bound.models if m != EVERY_MODEL)
                     or None
                 )
             if named is None:
-                if unknown == "keep":
-                    kept.add(EVERY_MODEL)
+                kept.add(EVERY_MODEL)
             else:
                 kept.update(
                     m
@@ -1089,19 +1105,20 @@ def without_denied(
                     and not refused(action, id_resource(type_name, m))
                 )
         if (
-            field_name == "ontologies"
+            name_wildcards
+            and field_name == "ontologies"
             and EVERY_ONTOLOGY in kept
             and touched(action, id_resource(type_name, EVERY_ONTOLOGY))
         ):
             # Every ontology file (#2016) a Deny reaches in part: the files the allow-lists
             # above name, less the denied ones. The deployment's files are not known here:
-            # under organizations offering every file, it cannot be named.
+            # under organizations offering every file, it cannot be named, and stays as it
+            # is (never taken out whole, issue #2055).
             kept.discard(EVERY_ONTOLOGY)
             naming = [b for b in file_bounds if b is not None]
             files = frozenset.intersection(*naming) - {EVERY_ONTOLOGY} if naming else None
             if not files:
-                if unknown == "keep":
-                    kept.add(EVERY_ONTOLOGY)
+                kept.add(EVERY_ONTOLOGY)
             else:
                 kept.update(f for f in files if not refused(action, id_resource(type_name, f)))
         return frozenset(kept)

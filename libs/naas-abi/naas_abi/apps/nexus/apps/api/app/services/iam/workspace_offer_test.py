@@ -864,11 +864,13 @@ def test_every_model_a_deny_reaches_in_part_is_named_model_by_model():
     assert refused_part(offer, met) == {"models": ["*"], "models+": ["gpt-a", "gpt-b"]}
     assert partly_denied(met, [organization], W) == {}
     assert within_organization(offer, [organization], W, known).models == {"gpt-a", "gpt-b"}
-    # Not known: dropped (a write goes through), or kept and found (the migration retries).
-    assert without_denied(offer, [organization], W).models == frozenset()
-    kept = without_denied(offer, [organization], W, unknown="keep")
-    assert kept.models == {"*"}
-    assert partly_denied(kept, [organization], W) == {"models": ["*"]}
+    # Not known, or listed empty (a registry that answered nothing): kept as it is, never
+    # taken out whole, and found (a write is refused, the migration retries; #2055).
+    for unknown in (None, Known(), Known(models=frozenset())):
+        kept = without_denied(offer, [organization], W, unknown)
+        assert kept.models == {"*"}
+        assert partly_denied(kept, [organization], W) == {"models": ["*"]}
+        assert refused_part(offer, kept) == {}
     # An organization naming its models: those, less the denied one, whatever is known.
     naming = _with_deny(
         offer_document(Offer.of(models=["gpt-a", "gpt-x"], default_model="gpt-a")),
@@ -903,10 +905,13 @@ def test_a_whole_module_a_deny_reaches_in_part_is_named_item_by_item():
         "agents+": ["acme.sales/SalesAgent"],
     }
     assert partly_denied(met, [organization], W) == {}
-    # Not known: dropped, or kept and found.
-    assert without_denied(offer, [organization], W).agents == frozenset()
-    kept = without_denied(offer, [organization], W, unknown="keep")
-    assert partly_denied(kept, [organization], W) == {"agents": ["acme.sales/*"]}
+    # Not known, or the module listed with no item (its worker not seen yet): kept as it
+    # is, never taken out whole, and found (#2055).
+    not_seen = Known(items={"agents": frozenset({("other", "x")})})
+    for unknown in (None, Known(), Known(items={"agents": frozenset()}), not_seen):
+        kept = without_denied(offer, [organization], W, unknown)
+        assert kept.agents == {("acme.sales", WHOLE_MODULE)}
+        assert partly_denied(kept, [organization], W) == {"agents": ["acme.sales/*"]}
 
 
 def test_every_model_and_every_ontology_file_are_kept_within_an_organization_offering_them():
@@ -996,15 +1001,17 @@ def test_every_ontology_file_a_deny_reaches_in_part_is_named_file_by_file():
     met = without_denied(offer, [naming], W)
     assert met.ontologies == {"x:a.ttl"}
     assert partly_denied(met, [naming], W) == {}
-    # Below an organization offering every file, nothing here names them: dropped, or kept
-    # and found (the migration retries).
+    # Below an organization offering every file, nothing here names them: kept as it is
+    # (never taken out whole, issue #2055), and found.
     every = _with_deny(
         with_every_file(offer_document(Offer.of(features=["chat"])), True),
         "nexus:UseOntology",
         scoped_resource("ontology_file", "y:b.ttl"),
     )
-    assert without_denied(offer, [every], W).ontologies == frozenset()
-    kept = without_denied(offer, [every], W, unknown="keep")
+    kept = without_denied(offer, [every], W)
+    assert kept.ontologies == {"*"}
     assert partly_denied(kept, [every], W) == {"ontologies": ["*"]}
+    # Not named where the chain takes the denied part back (``name_wildcards`` False).
+    assert without_denied(offer, [naming], W, name_wildcards=False).ontologies == {"*"}
     # No Deny reaching it: every file stays.
     assert without_denied(offer, [offer_document(Offer.of(ontologies=["x:a.ttl"]))], W) == offer

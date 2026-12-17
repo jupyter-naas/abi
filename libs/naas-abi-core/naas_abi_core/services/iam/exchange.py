@@ -6,7 +6,7 @@ its own audience, a short life and, optionally, a narrower ``abi_scope``:
 | Subject (``subject_token_type``)           | May become                                   |
 |--------------------------------------------|----------------------------------------------|
 | an IdP ID or access token                  | ``abi:session``                              |
-| a signed-in user a first-party vouches for | ``abi:session`` and every delegated audience |
+| a signed-in user a first-party vouches for | ``abi:session``, every delegated audience and ``abi:delegated:relying-app`` |
 | an ``abi:session`` token                   | every delegated audience, never back         |
 | an ``abi:delegated:agent`` token           | itself, renewed by its actor, 8 hours at most|
 | a personal key (``abi_pk_``)               | its own audience (``api-key``, ``coding``)   |
@@ -15,6 +15,12 @@ its own audience, a short life and, optionally, a narrower ``abi_scope``:
 Anything else is refused: a delegated token never becomes another delegated
 audience, no token becomes a session but an IdP's, and a service account's key
 has its own exchange (``IAMService.exchange_key``).
+
+A relying app's token (``abi:delegated:relying-app``, #2046) is made only for a
+vouched user, and only bound to its app (``resource``) and narrowed to the app's
+scope: the first-party service (Nexus) checked the app's key and the identity
+provider's token for that app before it asks. No token is exchanged into it but
+that one, and it is exchanged into nothing (it is not a delegated audience).
 
 An exchange never adds a permission: the token carries the user, and the user's
 policy still decides; the actor of an agent token is a second policy that must
@@ -42,6 +48,7 @@ from naas_abi_core.engine.nats_auth import (
     DELEGATED_AUDIENCES,
     EXCHANGE_AUDIENCES,
     MAX_DELEGATION_SECONDS,
+    RELYING_APP_AUDIENCE,
     SESSION_AUDIENCE,
     InvalidServiceTokenError,
     IssuedToken,
@@ -129,6 +136,8 @@ class TokenExchanger:
                 f"one of {', '.join(SUBJECT_TOKEN_TYPES)}"
             )
         requested = normalize_scope(request.scope)
+        if audience == RELYING_APP_AUDIENCE:
+            self._check_relying_app(request, requested)
         ctx = current_call_context()
         if request.subject_token_type != TOKEN_TYPE_JWT:
             # Before the subject is looked at: a requester that may not exchange
@@ -196,6 +205,32 @@ class TokenExchanger:
         resource = audience_resource(audience)
         if not self._iam.authorizer.check(requester, ACTION, resource).allowed:
             raise PermissionDeniedError(ACTION, resource)
+
+    @staticmethod
+    def _check_relying_app(
+        request: TokenExchange, requested: tuple[dict[str, Any], ...] | None
+    ) -> None:
+        """A relying app's token names a person a first-party service vouches
+        for, is bound to the app and narrowed to the app's scope: never without
+        any of these, and with no identity provider groups (as a key, it lends
+        only what the person holds as stored memberships)."""
+        if request.subject_token_type != TOKEN_TYPE_SESSION:
+            raise PermissionDeniedError(
+                ACTION,
+                audience_resource(RELYING_APP_AUDIENCE),
+                message="only a first-party service makes a relying app's token",
+            )
+        resource = request.resource or ""
+        if not resource or resource != resource.strip():
+            raise ValueError("resource: a relying app's token names its app")
+        if not requested:
+            raise ValueError(
+                "scope: a relying app's token is narrowed to the app's scope"
+            )
+        if request.groups:
+            raise ValueError(
+                "groups: a relying app's token carries no identity provider groups"
+            )
 
     @staticmethod
     def _refusal(subject: _Subject, audience: str) -> str:

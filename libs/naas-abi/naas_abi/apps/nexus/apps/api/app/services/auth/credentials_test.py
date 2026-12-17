@@ -9,6 +9,7 @@ from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
 from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import (
     API_KEY,
     CODING,
+    RELYING_APP,
     SESSION,
     accepted_kinds,
     bearer_credential,
@@ -26,6 +27,7 @@ from naas_abi_core.engine.nats_auth import (
     APP_AUDIENCE,
     CODING_AUDIENCE,
     PREVIEW_AUDIENCE,
+    RELYING_APP_AUDIENCE,
     SESSION_AUDIENCE,
 )
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
@@ -82,8 +84,9 @@ def credential(token):
 def test_the_routes_take_the_kinds_they_were_made_for():
     assert accepted_kinds("/api/workspaces") == {SESSION, API_KEY}
     assert accepted_kinds("/api/chat/stream") == {SESSION, API_KEY}
-    # A coding agent's credential reaches the OpenAI gateway and nothing else.
-    assert accepted_kinds("/api/v1/chat/completions") == {SESSION, API_KEY, CODING}
+    # A coding agent's credential reaches the OpenAI gateway and nothing else; a
+    # relying app's, the gateway and the file reads (#2046).
+    assert accepted_kinds("/api/v1/chat/completions") == {SESSION, API_KEY, CODING, RELYING_APP}
     # The account and the credentials' own administration take no key.
     assert accepted_kinds("/api/auth/me") == {SESSION}
     assert accepted_kinds("/api/auth/oidc/logout") == {SESSION}
@@ -92,6 +95,98 @@ def test_the_routes_take_the_kinds_they_were_made_for():
     assert accepted_kinds("/socket.io/") == {SESSION}
     assert accepted_kinds("/app-html/x") == {SESSION}
     assert accepted_kinds("/health") == {SESSION}
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD", "get"])
+@pytest.mark.parametrize("path", ["/api/files", "/api/files/", "/api/files/raw/ws-1/a.pdf"])
+def test_a_relying_app_reads_files_by_listing_and_downloading(path, method):
+    assert accepted_kinds(path, method) == {SESSION, API_KEY, RELYING_APP}
+
+
+@pytest.mark.parametrize(
+    "path, method",
+    [
+        ("/api/files/raw/ws-1/a.pdf", None),  # a WebSocket, or a caller that does not say
+        ("/api/files/raw/ws-1/a.pdf", "POST"),
+        ("/api/files/raw/ws-1/a.pdf", "PUT"),
+        ("/api/files/raw/ws-1/a.pdf", "DELETE"),
+        ("/api/files/raw/", "GET"),
+        ("/api/files/ws-1/a.pdf", "GET"),  # the content, not a download
+        ("/api/files/archive/ws-1", "GET"),
+        ("/api/files/stats", "POST"),
+        ("/api/filesx", "GET"),
+        ("/api/workspaces", "GET"),
+        ("/api/iam/token", "POST"),
+        ("/api/iam/api-keys", "GET"),
+        ("/api/auth/me", "GET"),
+        ("/socket.io/", "GET"),
+        ("/socket.io/", None),
+    ],
+)
+def test_a_relying_app_reaches_nothing_else(path, method):
+    assert RELYING_APP not in accepted_kinds(path, method)
+
+
+def _relying_app_token(iam, record, **fields):
+    defaults = {
+        "resource": "portal",
+        "scope": [{"effect": "Allow", "actions": ["nexus:UseFeature"], "resources": ["abi:x/y"]}],
+    }
+    return _vouched(iam, record, RELYING_APP_AUDIENCE, **{**defaults, **fields})
+
+
+def test_a_relying_apps_token_is_the_persons_narrowed_and_bound_to_a_registered_app(
+    iam, ada, monkeypatch
+):
+    from naas_abi.apps.nexus.apps.api.app.core.config import settings
+    from naas_abi.apps.nexus.apps.api.app.services.relying_apps.registry import (
+        RelyingAppConfig,
+    )
+
+    portal = RelyingAppConfig(
+        id="portal",
+        provider="builtin",
+        redirect_uris=("https://portal.example/cb",),
+        service_account="relying-app/portal",
+        scope=({"actions": ["nexus:UseFeature"], "resources": ["abi:x/y"]},),
+    )
+    token = _relying_app_token(iam, ada)
+    # No app of that id registered: nobody.
+    monkeypatch.setattr(settings, "relying_apps", [], raising=False)
+    assert credential(token) is None
+    monkeypatch.setattr(settings, "relying_apps", [portal], raising=False)
+    found = credential(token)
+    assert (found.kind, found.user_id, found.resource) == (RELYING_APP, ada.id, "portal")
+    assert found.scope == (
+        {"effect": "Allow", "actions": ["nexus:UseFeature"], "resources": ["abi:x/y"]},
+    )
+    # Its scope changed (narrowed, or widened): the tokens of the old one end at once.
+    for changed in (
+        ({"actions": ["nexus:UseFeature"], "resources": ["abi:x/z"]},),
+        (
+            {"actions": ["nexus:UseFeature"], "resources": ["abi:x/y"]},
+            {"actions": ["module:UseAgent"], "resources": ["abi:x/y"]},
+        ),
+    ):
+        monkeypatch.setattr(
+            settings,
+            "relying_apps",
+            [RelyingAppConfig.model_validate({**portal.model_dump(), "scope": changed})],
+            raising=False,
+        )
+        assert credential(token) is None
+    # A token whose scope is not the app's (narrower) is nobody's either.
+    monkeypatch.setattr(settings, "relying_apps", [portal], raising=False)
+    other_scope = [{"effect": "Allow", "actions": ["nexus:UseFeature"], "resources": ["abi:x/y/1"]}]
+    assert credential(_relying_app_token(iam, ada, scope=other_scope)) is None
+    # Disabled: its tokens are nobody's at once.
+    monkeypatch.setattr(
+        settings, "relying_apps", [portal.model_copy(update={"enabled": False})], raising=False
+    )
+    assert credential(token) is None
+    # Bound to another app (one no longer registered): nobody.
+    monkeypatch.setattr(settings, "relying_apps", [portal], raising=False)
+    assert credential(_relying_app_token(iam, ada, resource="gone")) is None
 
 
 # -- Nexus signs nothing ------------------------------------------------------------------------

@@ -159,6 +159,27 @@ def test_several_audiences_pass_with_the_client_as_azp(http, clock):
     )
 
 
+def test_a_token_of_another_client_of_the_provider_is_verified_when_named(http, clock):
+    """A third-party app signs people in at the same provider (#2046): its
+    tokens are for its own client, and verify only when that client is named."""
+    v, _ = verifier(http, clock)
+    portal = token(http, aud="portal", azp="portal")
+    assert rejected(lambda: v.verify(portal)) == "wrong_audience"
+    assert v.verify(portal, client_id="portal").audience == ("portal",)
+    # Naming a client never widens: the provider's own token is not the app's.
+    assert rejected(lambda: v.verify(token(http), client_id="portal")) == (
+        "wrong_audience"
+    )
+    assert (
+        rejected(
+            lambda: v.verify(
+                token(http, aud=["portal", "abi"], azp="abi"), client_id="portal"
+            )
+        )
+        == "wrong_audience"
+    )
+
+
 def test_clock_skew_is_tolerated(http, clock):
     v, _ = verifier(http, clock)
     assert v.verify(token(http, exp=int(NOW) - 29, iat=int(NOW) + 29)).subject
