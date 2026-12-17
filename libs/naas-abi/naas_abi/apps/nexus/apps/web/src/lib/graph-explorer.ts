@@ -21,6 +21,8 @@ export interface ExplorerClass {
   parents: string[];
   /** Its `owl:equivalentClass`es in the schema graph, stated either way round. */
   equivalents?: string[];
+  /** Its description in the schema graph (skos:definition, IAO definition, rdfs:comment). */
+  description?: string;
 }
 /** `null` = the metric could not be computed (e.g. a store read error), never 0. */
 export interface ExplorerKpis {

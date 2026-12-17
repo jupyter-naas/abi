@@ -15,7 +15,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { ArrowLeft, ArrowUpRight, ImageOff, Pencil, Save, Trash2, X } from 'lucide-react';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, ImageOff, Pencil, Save, Trash2, X } from 'lucide-react';
 import { InstanceHeader } from '@/components/access/instance-header';
 import { ImageSquare } from '@/components/image-square';
 import { OntologyTopicIcon } from '@/components/ontology/ontology-topic-icon';
@@ -31,6 +32,8 @@ import { explorerRequest, type ExplorerCatalog } from '@/lib/graph-explorer';
 import { classDefinitionHref } from '@/lib/graph-instance-browser';
 import { uploadObjectImage } from '@/lib/image-square';
 import { browserInstanceImageSrc } from '@/lib/instance-image';
+import { curie } from '@/lib/iri-curie';
+import { menuClasses } from '@/components/ui/menu';
 import { resolveInstanceDisplayTitle, shortenInstanceTitle } from '@/lib/instance-display-title';
 import {
   draftLogos,
@@ -45,6 +48,7 @@ import {
   type LogoSource,
   type PropertyGroup,
   orderFields,
+  RDF_TYPE,
   saveChanges,
   type ValuesDraft,
 } from '@/lib/instance-page-draft';
@@ -210,11 +214,12 @@ function IndividualNetworkBlock({
   );
 }
 
-function field(id: string, label: string, children: ReactNode, fullWidth = false) {
+function field(id: string, label: string, children: ReactNode, fullWidth = false, iri?: string) {
   return (
     <div className={cn('account-profile-field', fullWidth && 'access-policy-description-field')} key={id}>
-      <span className="account-profile-field-label" id={`${id}-label`}>
+      <span className="account-profile-field-label" id={`${id}-label`} title={iri}>
         {label}
+        {iri ? <> <FieldCurie iri={iri} /></> : null}
       </span>
       <div className="ontology-term-field-value text-sm leading-6" id={id} aria-labelledby={`${id}-label`}>
         {children}
@@ -248,6 +253,134 @@ function ValueBox({ id, value, label, title, onChange }: { id: string; value: st
   );
 }
 
+type TypeOption = { uri: string; label: string; description?: string };
+
+/**
+ * An instance's Type: its graph's classes, each with its description (from the schema
+ * graph, when it has one) and its IRI; the list filters as one types.
+ */
+function TypePicker({ id, value, options, onChange }: { id: string; value: string; options: TypeOption[]; onChange: (uri: string) => void }) {
+  const [query, setQuery] = useState('');
+  const current = options.find((item) => item.uri === value);
+  const needle = query.trim().toLowerCase();
+  const shown = needle
+    ? options.filter((item) => [item.label, item.uri, item.description ?? ''].some((text) => text.toLowerCase().includes(needle)))
+    : options;
+  return (
+    <DropdownMenu.Root onOpenChange={(open) => !open && setQuery('')}>
+      <DropdownMenu.Trigger asChild>
+        <button type="button" id={id} className={cn(INPUT, 'graph-individual-type-trigger')} data-field="type" title={value || undefined}>
+          <span className="min-w-0 flex-1 truncate text-left">{current ? current.label : value ? localName(value) : 'Not typed'}</span>
+          {value ? <span className="graph-individual-type-trigger-uri">{curie(value)}</span> : null}
+          <ChevronDown size={16} aria-hidden className="shrink-0 text-muted-foreground" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content align="start" sideOffset={4} className={cn(menuClasses.surface, 'graph-individual-type-menu')} data-type-menu>
+          {options.length > 6 ? (
+            <input
+              type="search"
+              className={cn(INPUT, 'mb-1')}
+              placeholder="Filter classes"
+              aria-label="Filter classes"
+              value={query}
+              autoFocus
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'ArrowDown' && event.key !== 'Escape') event.stopPropagation();
+              }}
+            />
+          ) : null}
+          <DropdownMenu.RadioGroup value={value} onValueChange={onChange}>
+            {shown.map((item) => (
+              <DropdownMenu.RadioItem
+                key={item.uri}
+                value={item.uri}
+                textValue={item.label}
+                className={cn(menuClasses.row, 'graph-individual-type-option')}
+                data-type-option={item.uri}
+              >
+                <span className="graph-individual-type-option-tick">{item.uri === value ? <Check size={14} aria-hidden /> : null}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium text-foreground">{item.label}</span>
+                  {item.description ? <span className="graph-individual-type-option-description">{item.description}</span> : null}
+                  <span className="block truncate font-mono text-micro text-muted-foreground" title={item.uri}>
+                    {item.uri}
+                  </span>
+                </span>
+              </DropdownMenu.RadioItem>
+            ))}
+            {!shown.length ? <p className={menuClasses.note}>No class matches “{query}”.</p> : null}
+          </DropdownMenu.RadioGroup>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
+/**
+ * A field's name, then its property as namespace:id (and its count of values). With a
+ * definition, clicking the name opens it below, collapsed at first.
+ */
+function FieldName({
+  id,
+  htmlFor,
+  label,
+  iri,
+  count,
+  definition,
+  open,
+  onToggle,
+}: {
+  id?: string;
+  htmlFor?: string;
+  label: string;
+  iri: string;
+  count?: number;
+  definition?: string;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const after = (
+    <>
+      {' '}
+      <FieldCurie iri={iri} />
+      {count && count > 1 ? <span className="text-xs font-normal text-muted-foreground"> · {count} values</span> : null}
+    </>
+  );
+  if (!definition) {
+    return htmlFor ? (
+      <label className="account-profile-field-label" htmlFor={htmlFor} title={iri}>
+        {label}
+        {after}
+      </label>
+    ) : (
+      <span className="account-profile-field-label" id={id} title={iri}>
+        {label}
+        {after}
+      </span>
+    );
+  }
+  return (
+    <span className="account-profile-field-label" id={id}>
+      <button type="button" className="graph-individual-field-name" aria-expanded={open} title={open ? 'Hide its definition' : 'Show its definition'} data-action="toggle-definition" onClick={onToggle}>
+        <ChevronRight size={14} aria-hidden className={cn('transition-transform', open && 'rotate-90')} />
+        {label}
+      </button>
+      {after}
+    </span>
+  );
+}
+
+/** A field's property as namespace:id, after its name. */
+function FieldCurie({ iri }: { iri: string }) {
+  return (
+    <span className="ml-1 font-mono text-xs font-normal text-muted-foreground" data-field-curie>
+      {curie(iri)}
+    </span>
+  );
+}
+
 /**
  * A data property's field: one value, as a box; several, listed under its name, each with
  * Edit and Remove at its end.
@@ -260,6 +393,7 @@ function PropertyField({
   preview,
   workspaceId,
   holder,
+  definition,
   onChange,
 }: {
   index: number;
@@ -270,9 +404,16 @@ function PropertyField({
   preview?: 'url' | 'path';
   workspaceId: string;
   holder?: { graphUri: string; uri: string; revision?: number };
+  /** Its definition in the schema graph: shown under its name once that is clicked. */
+  definition?: string;
   onChange: (values: string[]) => void;
 }) {
   const [editing, setEditing] = useState<number | null>(null);
+  const [defined, setDefined] = useState(false);
+  const name = (labelId?: string, count?: number) => (
+    <FieldName id={labelId} htmlFor={labelId ? undefined : id} count={count} label={group.label} iri={group.uri} definition={definition} open={defined} onToggle={() => setDefined((old) => !old)} />
+  );
+  const definitionText = definition && defined ? <p className="graph-individual-field-definition" data-field-definition={group.uri}>{definition}</p> : null;
   const id = `individual-property-${index}`;
   const thumb = (value: string) =>
     preview && value.trim() ? <LogoThumb key={holder?.revision ?? 0} workspaceId={workspaceId} source={{ kind: preview, value: value.trim() }} holder={holder} /> : null;
@@ -281,9 +422,8 @@ function PropertyField({
     const box = <ValueBox id={id} value={value} label={group.label} title={group.uri} onChange={editable ? (next) => onChange([next]) : undefined} />;
     return (
       <div className={cn('account-profile-field', (isLong(value) || preview) && 'access-policy-description-field')} key={id}>
-        <label className="account-profile-field-label" htmlFor={id} title={group.uri}>
-          {group.label}
-        </label>
+        {name()}
+        {definitionText}
         {preview ? (
           <div className="graph-individual-value-with-thumb">
             {thumb(value)}
@@ -297,9 +437,8 @@ function PropertyField({
   }
   return (
     <div className="account-profile-field access-policy-description-field" key={id} data-property-values={group.uri}>
-      <span className="account-profile-field-label" id={`${id}-label`} title={group.uri}>
-        {group.label} <span className="text-xs font-normal text-muted-foreground">· {values.length} values</span>
-      </span>
+      {name(`${id}-label`, values.length)}
+      {definitionText}
       <ul className="graph-individual-values" aria-labelledby={`${id}-label`}>
         {values.map((value, at) => (
           <li key={at} className="graph-individual-value">
@@ -585,6 +724,13 @@ export function GraphIndividualPage({
   const classLabel = data?.class_label || (classUri ? localName(classUri) : '');
   const groups = useMemo(() => groupProperties(data?.data_properties ?? []), [data]);
   const fields = useMemo(() => orderFields(groups), [groups]);
+  // The schema graph's definitions of its properties, shown under a field's name on demand.
+  const definitionsRead = useGraphRequest<{ definitions: Record<string, string> }>(
+    'nodes/definitions',
+    { workspace_id: workspaceId, graph_uri: graphUri, iris: groups.map((group) => group.uri) },
+    groups.length > 0,
+  );
+  const definitions = definitionsRead.data?.definitions ?? {};
   const setField = (predicate: string) => (next: string[]) => setValues((old) => ({ ...old, [predicate]: next }));
   const relations = data?.relations ?? [];
 
@@ -607,7 +753,7 @@ export function GraphIndividualPage({
   const classes = useMemo(() => {
     const listed = (catalog.data?.classes ?? [])
       .filter((item) => item.count > 0 || item.uri === classUri)
-      .map((item) => ({ uri: item.uri, label: item.label || localName(item.uri) }));
+      .map((item): TypeOption => ({ uri: item.uri, label: item.label || localName(item.uri), description: item.description }));
     if (classUri && !listed.some((item) => item.uri === classUri)) listed.push({ uri: classUri, label: classLabel });
     const seen = new Map<string, number>();
     for (const item of listed) seen.set(item.label.toLowerCase(), (seen.get(item.label.toLowerCase()) ?? 0) + 1);
@@ -772,6 +918,12 @@ export function GraphIndividualPage({
             ) : null}
             <Card>
               <div className="account-profile-form-grid graph-individual-fields">
+                <div className="account-profile-field">
+                  <label className="account-profile-field-label" htmlFor="individual-graph" title={graphUri}>
+                    Graph
+                  </label>
+                  <ValueBox id="individual-graph" value={graphLabel || localName(graphUri)} label="Graph" title={graphUri} />
+                </div>
                 {fields.label ? (
                   <PropertyField
                     key={fields.label.uri}
@@ -781,22 +933,16 @@ export function GraphIndividualPage({
                     editable={canWrite}
                     workspaceId={workspaceId}
                     holder={{ graphUri, uri, revision }}
+                    definition={definitions[fields.label.uri]}
                     onChange={setField(fields.label.uri)}
                   />
                 ) : null}
                 {canWrite ? (
                   <div className="account-profile-field">
-                    <label className="account-profile-field-label" htmlFor="individual-type">
-                      Type
+                    <label className="account-profile-field-label" htmlFor="individual-type" title={RDF_TYPE}>
+                      Type <FieldCurie iri={RDF_TYPE} />
                     </label>
-                    <select id="individual-type" className={INPUT} value={typeChange.to} data-field="type" onChange={(event) => setType(event.target.value)}>
-                      {!typeChange.to ? <option value="">Not typed</option> : null}
-                      {classes.map((item) => (
-                        <option key={item.uri} value={item.uri} title={item.uri}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </select>
+                    <TypePicker id="individual-type" value={typeChange.to} options={classes} onChange={setType} />
                   </div>
                 ) : (
                   field(
@@ -809,14 +955,10 @@ export function GraphIndividualPage({
                     ) : (
                       <span className="text-muted-foreground">Not typed</span>
                     ),
+                    false,
+                    RDF_TYPE,
                   )
                 )}
-                <div className="account-profile-field">
-                  <label className="account-profile-field-label" htmlFor="individual-graph" title={graphUri}>
-                    Graph
-                  </label>
-                  <ValueBox id="individual-graph" value={graphLabel || localName(graphUri)} label="Graph" title={graphUri} />
-                </div>
                 {fields.rest.map((group, index) => (
                   <PropertyField
                     key={group.uri}
@@ -826,6 +968,7 @@ export function GraphIndividualPage({
                     editable={canWrite}
                     workspaceId={workspaceId}
                     holder={{ graphUri, uri, revision }}
+                    definition={definitions[group.uri]}
                     preview={isLogoUrlProperty(group.uri, group.label) ? 'url' : isLogoPathProperty(group.uri, group.label) ? 'path' : undefined}
                     onChange={setField(group.uri)}
                   />

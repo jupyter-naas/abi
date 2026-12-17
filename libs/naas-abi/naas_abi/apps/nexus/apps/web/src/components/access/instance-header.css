@@ -110,6 +110,79 @@
   min-height: 0;
 }
 
+/* A field's name, opening its definition below it. */
+.graph-individual-field-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.graph-individual-field-name:hover {
+  color: hsl(var(--primary));
+}
+
+.graph-individual-field-definition {
+  margin: 0 0 var(--space-1, 4px);
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  border-left: 2px solid hsl(var(--primary) / 0.5);
+  background: hsl(var(--primary) / 0.04);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  color: var(--muted-foreground-hex);
+  white-space: pre-wrap;
+}
+
+/* An instance's Type: a menu of its graph's classes, each with its description and IRI. */
+.graph-individual-type-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  width: 100%;
+  cursor: pointer;
+}
+
+.graph-individual-type-trigger-uri {
+  flex-shrink: 0;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--font-size-xs, 12px);
+  color: var(--muted-foreground-hex);
+}
+
+.graph-individual-type-menu {
+  width: var(--radix-dropdown-menu-trigger-width);
+  max-height: min(60vh, 480px);
+}
+
+.graph-individual-type-option {
+  align-items: flex-start;
+  padding-top: var(--space-2, 8px);
+  padding-bottom: var(--space-2, 8px);
+}
+
+.graph-individual-type-option-tick {
+  display: inline-flex;
+  width: 14px;
+  flex-shrink: 0;
+  padding-top: 3px;
+}
+
+.graph-individual-type-option-description {
+  display: -webkit-box;
+  margin: 2px 0;
+  overflow: hidden;
+  font-size: var(--font-size-xs, 12px);
+  line-height: 1.4;
+  color: var(--muted-foreground-hex);
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
 /* A logo value's image beside it. */
 .graph-individual-value-thumb {
   display: inline-flex;

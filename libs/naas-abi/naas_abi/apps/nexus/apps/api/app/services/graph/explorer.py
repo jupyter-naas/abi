@@ -207,6 +207,46 @@ def _enrich_catalog_classes(
         """,
         ):
             classes[str(row["cls"])]["label"] = str(row["label"])
+    # Their description, where the schema graph gives one: what a class picker shows.
+    for uri, description in term_definitions(store, uris, schema_uri).items():
+        classes[uri]["description"] = description
+
+
+_DEFINITION_PREDICATES = (
+    "http://www.w3.org/2004/02/skos/core#definition",
+    "http://purl.obolibrary.org/obo/IAO_0000115",
+    "http://www.w3.org/2000/01/rdf-schema#comment",
+)
+
+
+def term_definitions(store: QueryStore, iris: list[str], schema_uri: str) -> dict[str, str]:
+    """``{IRI: definition}`` for the terms the schema graph defines: their
+    ``skos:definition``, else IAO's definition, else their ``rdfs:comment``. A term it
+    does not define is left out; a failed read defines none."""
+    found: dict[str, tuple[int, str]] = {}
+    schema = values([schema_uri])
+    predicates = " ".join(map(sparql_iri, _DEFINITION_PREDICATES))
+    unique = sorted(set(iris))
+    for offset in range(0, len(unique), _CATALOG_LABEL_BATCH):
+        batch = " ".join(map(sparql_iri, unique[offset : offset + _CATALOG_LABEL_BATCH]))
+        for row in _try_rows(
+            store,
+            f"""
+          SELECT ?term ?p (MIN(STR(?raw)) AS ?definition) WHERE {{
+            VALUES ?term {{ {batch} }} VALUES ?p {{ {predicates} }} {schema}
+            GRAPH ?g {{
+              ?term ?p ?raw .
+              FILTER(isLiteral(?raw) && STRLEN(STR(?raw)) > 0)
+            }}
+          }} GROUP BY ?term ?p
+        """,
+        ):
+            if row.get("definition") is None:
+                continue
+            term, rank = str(row["term"]), _DEFINITION_PREDICATES.index(str(row["p"]))
+            if term not in found or rank < found[term][0]:
+                found[term] = (rank, str(row["definition"]))
+    return {term: definition for term, (_, definition) in found.items()}
 
 
 def catalog(

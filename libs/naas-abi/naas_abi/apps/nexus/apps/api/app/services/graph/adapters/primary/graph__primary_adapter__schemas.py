@@ -136,6 +136,12 @@ class IndividualSave(BaseModel):
     add: list[IndividualValueItem] = Field(default_factory=list, max_length=500)
 
 
+class TermDefinitionsRequest(BaseModel):
+    workspace_id: str = Field(..., min_length=1, max_length=100)
+    graph_uri: str = Field(..., min_length=1)
+    iris: list[str] = Field(default_factory=list, max_length=500)
+
+
 class IndividualTriplesRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     graph_uri: str = Field(..., min_length=1)

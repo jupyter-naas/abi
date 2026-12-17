@@ -2339,7 +2339,7 @@ class GraphService:
         digest = hashlib.sha1(
             repr((sorted(graphs_for_catalog), sorted(class_counts.items()))).encode()
         ).hexdigest()
-        key = f"{_scope_cache_prefix(self._get_triple_store())}explorer_catalog_v1_{digest}"
+        key = f"{_scope_cache_prefix(self._get_triple_store())}explorer_catalog_v2_{digest}"
 
         def read() -> dict[str, Any]:
             # Only the classes are kept: the graphs (labels, can_write) are the caller's.
@@ -3190,6 +3190,22 @@ class GraphService:
             )
             for s, p, o in found
         ]
+
+    @workspace_graph_operation()
+    async def term_definitions(
+        self, workspace_id: str, graph_uri: str, iris: list[str]
+    ) -> dict[str, str]:
+        """The definitions the schema graph gives the terms an instance of ``graph_uri``
+        uses (its properties, its class): what its page shows under a field's name."""
+        from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
+            term_definitions,
+        )
+
+        _require_iri(graph_uri)
+        for iri in iris:
+            _require_iri(iri)
+        store = self._get_catalog_store()
+        return await asyncio.to_thread(term_definitions, store, list(iris), str(SCHEMA_GRAPH_URI))
 
     @workspace_graph_operation()
     async def individual_holds_path(

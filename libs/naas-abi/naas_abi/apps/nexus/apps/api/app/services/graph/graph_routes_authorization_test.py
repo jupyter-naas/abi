@@ -120,6 +120,7 @@ def routes(g: str) -> dict[str, tuple]:
         "explorer-overview": ("POST", "/explorer/overview", None, {**ws, "graph_uris": [g]}, None),
         "explorer-recount": ("POST", "/explorer/recount", None, {**ws, "graph_uri": g}, None),
         "node-triples": ("POST", "/nodes/triples", None, {**body, "individual_uri": THING}, None),
+        "node-definitions": ("POST", "/nodes/definitions", None, {**body, "iris": [THING]}, None),
         "node-image": (
             "GET",
             "/nodes/image",

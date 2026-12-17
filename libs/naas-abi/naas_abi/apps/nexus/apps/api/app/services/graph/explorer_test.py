@@ -17,6 +17,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
     network,
     overview,
     resolve_graphs,
+    term_definitions,
     with_owners,
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
@@ -98,6 +99,29 @@ class ExplorerProjectionTest(unittest.TestCase):
             sorted(c["uri"] for c in self.summary()["classes"]),
         )
         self.assertEqual(len(data["graphs"]), 3)
+
+    def test_catalog_gives_a_class_its_schema_description(self) -> None:
+        schema = self.store.graph(URIRef(SCHEMA))
+        schema.add(
+            (PERSON, URIRef("http://www.w3.org/2004/02/skos/core#definition"), Literal("A human."))
+        )
+        # A description in a data graph is no schema's: not shown.
+        self.g1.add((EMPLOYEE, RDFS.comment, Literal("Said by the data.")))
+        found = {c["uri"]: c for c in catalog(self.store, self.packs, [G1, G2], SCHEMA)["classes"]}
+        self.assertEqual(found[str(PERSON)]["description"], "A human.")
+        self.assertNotIn("description", found[str(EMPLOYEE)])
+
+    def test_term_definitions_prefer_skos_definition_from_the_schema(self) -> None:
+        schema = self.store.graph(URIRef(SCHEMA))
+        knows, age = URIRef("urn:knows"), URIRef("urn:age")
+        schema.add((knows, RDFS.comment, Literal("A comment.")))
+        schema.add(
+            (knows, URIRef("http://www.w3.org/2004/02/skos/core#definition"), Literal("Knows."))
+        )
+        schema.add((age, RDFS.comment, Literal("Years lived.")))
+        self.g1.add((PERSON, RDFS.comment, Literal("Not the schema's.")))
+        found = term_definitions(self.store, [str(knows), str(age), str(PERSON)], SCHEMA)
+        self.assertEqual(found, {str(knows): "Knows.", str(age): "Years lived."})
 
     def test_independent_counts_handle_multiple_types_labels_and_graphs(self) -> None:
         self.g1.add((ALICE, RDFS.label, Literal("Another label")))

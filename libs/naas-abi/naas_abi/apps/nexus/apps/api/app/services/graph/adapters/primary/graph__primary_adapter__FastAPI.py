@@ -69,6 +69,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.primary.graph__pri
     NetworkSchema,
     NetworkSchemaEdge,
     NetworkSchemaNode,
+    TermDefinitionsRequest,
     UpdateDataPropertyRequest,
     UpdateObjectPropertyRequest,
 )
@@ -1037,6 +1038,28 @@ async def individual_image(
             "Cache-Control": "private, max-age=300",
         },
     )
+
+
+@router.post("/nodes/definitions", dependencies=READ)
+async def term_definitions(
+    payload: TermDefinitionsRequest,
+    current_user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, dict[str, str]]:
+    """``{definitions: {IRI: definition}}``: the schema graph's definitions of the terms
+    an instance of ``graph_uri`` uses."""
+    graph_service = await graph_section_service(
+        graph_service, current_user.id, payload.workspace_id
+    )
+    try:
+        found = await graph_service.term_definitions(
+            workspace_id=payload.workspace_id, graph_uri=payload.graph_uri, iris=payload.iris
+        )
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return {"definitions": found}
 
 
 @router.post("/nodes/save", dependencies=REPLACE)
