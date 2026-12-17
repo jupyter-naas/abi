@@ -15,9 +15,15 @@ The record is the conversation, not the agent's memory: the gateway names the ag
 memory thread itself (bound to the user since #2051), so a conversation continued in
 Nexus may start with an empty agent memory.
 
+Two turns of a chat may both start its conversation (the first record still writing past
+``RECORD_SECONDS`` when the next turn comes): the one that loses the create appends to
+the other's conversation.
+
 Recorded only where the caller may write their own conversations (``SendMessage`` in
 that workspace), and never into someone else's or another workspace's (a marker names
-a conversation, it does not prove it is one's own). Best effort: a failure is logged,
+a conversation, it does not prove it is one's own). For a relying app's token (#2051)
+that is decided within the app's scope: an app without ``nexus:SendMessage`` has its
+people's turns answered, not recorded. Best effort: a failure is logged,
 the gateway's answer never changes.
 """
 
@@ -31,6 +37,7 @@ from typing import Any
 from uuid import uuid4
 
 from naas_abi.agents.conversation_title import conversation_title_from_prompt
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -111,15 +118,26 @@ async def record_turn(
             store = ChatSecondaryAdapterPostgres(db=session)
             found = await store.get_conversation_by_id(conversation)
             if found is None:
-                await store.create_conversation(
-                    conversation_id=conversation,
-                    workspace_id=workspace_id,
-                    user_id=str(user.id),
-                    title=conversation_title_from_prompt(prompt) or agent,
-                    agent=agent,
-                    now=now,
-                )
-            elif found.user_id != str(user.id) or found.workspace_id != workspace_id:
+                try:
+                    await store.create_conversation(
+                        conversation_id=conversation,
+                        workspace_id=workspace_id,
+                        user_id=str(user.id),
+                        title=conversation_title_from_prompt(prompt) or agent,
+                        agent=agent,
+                        now=now,
+                    )
+                    # The conversation alone first: another turn of the chat may be
+                    # creating it too (a record still writing past RECORD_SECONDS).
+                    await session.commit()
+                except IntegrityError:
+                    await session.rollback()
+                    found = await store.get_conversation_by_id(conversation)
+                    if found is None:
+                        raise
+            if found is not None and (
+                found.user_id != str(user.id) or found.workspace_id != workspace_id
+            ):
                 logger.warning(
                     f"Gateway chat {chat_id} names conversation {conversation} of another "
                     "user or workspace: not recorded"

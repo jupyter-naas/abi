@@ -485,6 +485,66 @@ async def test_a_changed_scope_ends_the_live_tokens(
     assert chat(client, token).status_code == 401
 
 
+# -- an External viewer's turns kept in Nexus (#2050) --------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("may_send", [False, True])
+async def test_a_turn_is_recorded_only_where_the_apps_scope_lets_the_person_send(
+    may_send, nexus, idp, portal_client, account, people, team, portal, nexus_db, monkeypatch
+):
+    """The gateway records an External viewer's turn as their Nexus conversation (#2050),
+    decided as the token is: the person's rights within the app's scope. An app whose
+    scope has no ``nexus:SendMessage`` has its people's turns answered, not recorded."""
+    from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.secondary.postgres import (
+        ChatSecondaryAdapterPostgres,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.openai_gateway import conversations
+
+    client, _ = nexus
+    gateway_test._grant_every_agent(team, "member")
+    if may_send:
+        scope = [
+            *portal.scope,
+            {"actions": ["nexus:SendMessage"], "resources": [f"{WS1}/nexus:conversation/*"]},
+        ]
+        widened = RelyingAppConfig.model_validate({**portal.model_dump(), "scope": scope})
+        monkeypatch.setattr(settings, "relying_apps", [widened], raising=False)
+    token = await signed_in_token(nexus, idp, portal_client, account, people)
+
+    async def external_viewer(_user: object) -> bool:
+        return True  # the person's level (portals_test): here, what the token decides
+
+    recorded: list[bool] = []
+    real_record_turn = conversations.record_turn
+
+    async def record_turn(**turn: object) -> bool:
+        recorded.append(await real_record_turn(**turn))
+        return recorded[-1]
+
+    monkeypatch.setattr(gateway.conversations, "kept_for", external_viewer)
+    monkeypatch.setattr(gateway.conversations, "record_turn", record_turn)
+    before = conversations.configure(nexus_db)
+    try:
+        streamed = chat(client, token, params={"workspace_id": "ws-1"})
+        answered = client.post(
+            "/api/v1/chat/completions?workspace_id=ws-1",
+            json={"model": "aia", "messages": [{"role": "user", "content": "hi"}]},
+            headers=bearer(token),
+        )
+    finally:
+        conversations.configure(before)
+
+    assert streamed.status_code == 200 and answered.status_code == 200, answered.text
+    assert gateway_test._streamed_text(streamed.text) == "Hello world"
+    assert recorded == [may_send, may_send]
+    async with nexus_db() as db:
+        kept = await ChatSecondaryAdapterPostgres(db=db).list_conversations_by_workspace(
+            "ws-1", "member", 10, 0
+        )
+    assert len(kept) == (2 if may_send else 0)
+
+
 # -- the app's client is its own -----------------------------------------------------------
 
 
