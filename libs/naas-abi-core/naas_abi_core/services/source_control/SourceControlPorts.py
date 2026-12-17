@@ -309,6 +309,18 @@ class ISourceControlAdapter(ABC):
         raise NotImplementedError()
 
     @abstractmethod
+    def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        """Idempotently take ``username``'s access to ``repo_id`` away (a user
+        who is no collaborator is no error)."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def list_user_repos(self, *, username: str) -> list[str]:
+        """The ids of the repositories the forge user ``username`` reaches as a
+        collaborator (not the ones it owns): what IAM must still allow."""
+        raise NotImplementedError()
+
+    @abstractmethod
     def list_contents(
         self, *, repo_id: str, path: str = "", ref: str | None = None
     ) -> list[ContentEntry]:
@@ -374,6 +386,12 @@ class ISourceControlAdapter(ABC):
         raise NotImplementedError()
 
     @abstractmethod
+    def get_branch(self, *, repo_id: str, name: str) -> Branch:
+        """The branch of that exact name (``refs/heads/<name>``, never a tag or
+        another ref); raise BranchNotFoundError if it does not exist."""
+        raise NotImplementedError()
+
+    @abstractmethod
     def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
         raise NotImplementedError()
 
@@ -397,8 +415,15 @@ class ISourceControlAdapter(ABC):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        actor: str | None = None,
     ) -> Proposal:
-        """Open a change proposal (pull/merge request)."""
+        """Open a change proposal (pull/merge request).
+
+        ``actor`` (here and in ``add_comment``, ``submit_review`` and
+        ``merge``) is the forge username the operation is made as, so the
+        forge records and checks the real author, reviewer or merger; None is
+        the backend's own account.
+        """
         raise NotImplementedError()
 
     @abstractmethod
@@ -436,12 +461,19 @@ class ISourceControlAdapter(ABC):
         body: str,
         path: str | None = None,
         line: int | None = None,
+        actor: str | None = None,
     ) -> Comment:
         raise NotImplementedError()
 
     @abstractmethod
     def submit_review(
-        self, *, repo_id: str, number: int, event: str, body: str = ""
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        event: str,
+        body: str = "",
+        actor: str | None = None,
     ) -> Review:
         """Submit a review with ``event`` mapped to a normalized REVIEW_* state."""
         raise NotImplementedError()
@@ -462,7 +494,20 @@ class ISourceControlAdapter(ABC):
         raise NotImplementedError()
 
     @abstractmethod
-    def merge(self, *, repo_id: str, number: int, method: str = "merge") -> MergeResult:
+    def required_approvals(self, *, repo_id: str, branch: str) -> int:
+        """How many approvals a proposal into ``branch`` needs before it is
+        merged (its branch protection; 0 without one)."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def merge(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        method: str = "merge",
+        actor: str | None = None,
+    ) -> MergeResult:
         """Merge a proposal; raise MergeBlockedError if protection forbids it."""
         raise NotImplementedError()
 
@@ -472,7 +517,26 @@ class ISourceControlAdapter(ABC):
         raise NotImplementedError()
 
     @abstractmethod
-    def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
-        """Mint a scoped git access token for the forge user ``user_id`` (a
-        username), bound to the principal ``external_id``."""
+    def mint_git_token(
+        self, *, user_id: str, external_id: str | None = None, label: str = ""
+    ) -> str:
+        """Mint a short-lived git access token for the forge user ``user_id``
+        (a username), bound to the principal ``external_id``. ``label`` names
+        what it is for (an environment, a laptop), so ``revoke_git_tokens``
+        can end that one alone. A backend whose tokens do not expire on their
+        own removes the expired ones of the user here."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def revoke_git_tokens(self, *, user_id: str, label: str | None = None) -> int:
+        """Revoke the git tokens ``mint_git_token`` made for the forge user
+        ``user_id``: those of ``label``, or every one; return how many."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def sweep_git_tokens(self) -> int:
+        """Revoke every expired token ``mint_git_token`` made, of every forge
+        user bound to a principal (never an administrator's): a backend whose
+        tokens do not expire on their own ends them here, whether or not their
+        user mints again. Return how many. 0 where tokens expire on their own."""
         raise NotImplementedError()

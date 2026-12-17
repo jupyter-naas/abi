@@ -2,7 +2,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from naas_abi_core.engine import nats_overflow
+from naas_abi_core.engine import nats_auth, nats_overflow
 from naas_abi_core.engine.nats_auth import InvalidServiceTokenError
 from naas_abi_core.engine.nats_overflow import OverflowHost
 from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
@@ -176,3 +176,54 @@ def test_the_process_host_is_installed_and_removed():
     finally:
         nats_overflow.uninstall(host)
     assert nats_overflow.current() is None
+
+
+# -- host tokens: the engine's own only (finding E7) ----------------------------------
+
+
+ENGINE_HOST = "01m875gf2vhtg1jnf8dm0tpfsg"
+MODULE_HOST = "01m875gf2nqng2st5wk436v7z9"
+
+
+def _host_token(caller: str, host: str) -> dict:
+    """``caller``'s identity addressed to ``host`` (``abi:host:<host>``)."""
+    return {
+        "Nats-Auth-Token": TEST_TOKENS.token(
+            caller, audience=nats_auth.host_audience(host)
+        )
+    }
+
+
+def test_a_host_token_is_taken_only_when_the_engine_is_the_host_it_names():
+    """Only the engine forwards host tokens here: those its own hosts received.
+    A token another host received (one a module host B read from a request
+    of A) is refused, wherever it is presented."""
+
+    async def scenario():
+        host = OverflowHost(SECRET, own_host=lambda: ENGINE_HOST)
+        assert await host.park(_host_token("caller", ENGINE_HOST), b"reply")
+        with pytest.raises(InvalidServiceTokenError, match="host"):
+            await host.park(_host_token("caller", MODULE_HOST), b"reply")
+        # Over NATS: the same check, as a refusal.
+        msg = SimpleNamespace(
+            headers=_host_token("caller", MODULE_HOST),
+            data=pb.OpenRequest(operation="request").SerializeToString(),
+            reply="",
+        )
+        await host._handle("open", msg)
+        assert len(host.sessions) == 1  # the engine's parked reply only
+        # Its own token, the caller's abi:nats one, as ever.
+        assert await host.park(headers("caller"), b"reply")
+        await host.stop()
+
+    asyncio.run(scenario())
+
+
+def test_a_host_without_an_engine_account_takes_no_host_token():
+    async def scenario():
+        host = OverflowHost(SECRET, own_host=lambda: None)
+        with pytest.raises(InvalidServiceTokenError):
+            await host.park(_host_token("caller", ENGINE_HOST), b"reply")
+        await host.stop()
+
+    asyncio.run(scenario())

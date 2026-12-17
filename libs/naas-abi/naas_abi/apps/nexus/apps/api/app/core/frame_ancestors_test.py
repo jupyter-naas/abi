@@ -62,6 +62,10 @@ def client(monkeypatch) -> TestClient:
     def remote(path: str) -> HTMLResponse:
         return HTMLResponse("<p>remote</p>")
 
+    @app.get("/app-module/{path:path}")
+    def bundled(path: str) -> HTMLResponse:
+        return HTMLResponse("<p>bundled</p>", headers={"Content-Security-Policy": SANDBOX})
+
     @app.get("/api/data")
     def data() -> dict[str, str]:
         return {}
@@ -77,16 +81,18 @@ def client(monkeypatch) -> TestClient:
         "/app-preview/token/",
         "/app-preview/not-a-real-token/",
         "/app-remote/grant/acme.research/console/index.html",
+        "/app-module/grant/acme/ops/board/index.html",
     ],
 )
 def test_only_configured_origins_may_frame_an_embeddable_path(client, path):
     asked = client.get(path, headers=FOREIGN)
     quiet = client.get(path)
 
+    # The frontend is https (a deployed Nexus): a plain-HTTP origin is not
+    # trusted to frame, configured or not (A2, core/transport_security.py).
     assert _ancestors(asked) == [
         "'self'",
         FRONTEND,
-        "http://localhost:3042",
         "https://admin.example",
     ]
     assert "evil.example" not in asked.headers["content-security-policy"]
@@ -122,8 +128,9 @@ def test_a_sandboxed_page_naming_no_origin_adds_no_ancestor(client):
     assert " ;" not in response.headers["content-security-policy"]
 
 
-def test_the_preview_sandbox_stays_first(client):
-    response = client.get("/app-preview/token/", headers=FOREIGN)
+@pytest.mark.parametrize("path", ["/app-preview/token/", "/app-module/grant/acme/ops/b/"])
+def test_the_route_sandbox_stays_first(client, path):
+    response = client.get(path, headers=FOREIGN)
     assert response.headers["content-security-policy"].startswith(f"{SANDBOX}; frame-ancestors ")
 
 
@@ -153,9 +160,9 @@ def test_dropped_entries_are_named_once_at_startup_and_cors_keeps_its_list(monke
         main._configure_middleware(app)
 
     warnings = [r.getMessage() for r in caplog.records if "[frame-ancestors]" in r.getMessage()]
-    assert warnings == [
-        "[frame-ancestors] ignored origins: ['*', 'https://x.example; script-src *', 'http://']"
-    ]
-    # CORS is out of scope here: its origins are passed on as configured.
+    # A deployed Nexus (an https web app) trusts https origins only (#904, #914):
+    # ``*``, ``http://`` and the plain-HTTP localhost are dropped before CORS and
+    # frame-ancestors see them.
+    assert warnings == ["[frame-ancestors] ignored origins: ['https://x.example; script-src *']"]
     cors = next(m for m in app.user_middleware if m.cls is CORSMiddleware)
-    assert cors.kwargs["allow_origins"] == CORS
+    assert cors.kwargs["allow_origins"] == [o for o in CORS if o.startswith("https://")]

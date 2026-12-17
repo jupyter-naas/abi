@@ -174,9 +174,7 @@ def test_a_link_keeps_to_the_routed_path_whatever_the_host(iam, monkeypatch) -> 
         }
     )
     assert app_html_access.validate_app_html_jwt(token, other_host) is False
-    monkeypatch.setattr(
-        Request, "url", property(lambda self: URL("http://x/app-html/appa/x"))
-    )
+    monkeypatch.setattr(Request, "url", property(lambda self: URL("http://x/app-html/appa/x")))
     assert app_html_access.validate_app_html_jwt(token, other_host) is False
     assert app_html_access.validate_app_html_jwt(token, _request("/app-html/appa/index.html"))
 
@@ -223,9 +221,7 @@ def test_an_app_link_keeps_off_module_routes(
             "/api/reports/secret",
             headers={"Authorization": f"Bearer {token}", "Host": host},
         ),
-        client.get(
-            "/api/reports/secret", params={"token": token}, headers={"Host": host}
-        ),
+        client.get("/api/reports/secret", params={"token": token}, headers={"Host": host}),
     ):
         assert response.status_code == 401, response.text
         assert "secret" not in response.text

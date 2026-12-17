@@ -397,6 +397,18 @@ class DocumentCheckpointSaver(BaseCheckpointSaver):
 
     # --- migration support ------------------------------------------------------------
 
+    def newest_checkpoint_id(self, thread_id: str) -> str | None:
+        """The greatest checkpoint id stored for the thread, any namespace,
+        schema 2 or 1 (agents read schema 1 too), whatever ``legacy_reads``:
+        one document per schema. None for a thread with no checkpoint."""
+        scope = self.schema.thread_scope(thread_id)
+        newest = [
+            str(document.data["checkpoint_id"])
+            for collection in (CHECKPOINTS, LEGACY_CHECKPOINTS)
+            for document in itertools.islice(self._scan(collection, scope, page=1), 1)
+        ]
+        return max(newest, default=None)
+
     def contains(self, config: RunnableConfig) -> bool:
         """Whether the checkpoint ``config`` names is stored in schema 2."""
         key = self.schema.checkpoint_key(config)

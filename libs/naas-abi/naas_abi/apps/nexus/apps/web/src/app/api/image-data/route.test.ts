@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import type { PublicFetchResult } from '@/lib/public-fetch';
 import { signedIn, stubPassCheck } from '@/lib/testing/web-pass';
+import { IMAGE_FETCHES } from '@/lib/user-rate-limit';
 
 // A remote answer to serve instead of the network, when a test sets one.
 const remote = vi.hoisted(() => ({ next: null as PublicFetchResult | null }));
@@ -39,6 +40,7 @@ beforeAll(async () => {
 afterAll(() => new Promise<void>((resolve) => internal.close(() => resolve())));
 
 afterEach(() => {
+  IMAGE_FETCHES.reset(120);
   remote.next = null;
   reached.length = 0;
   vi.unstubAllGlobals();
@@ -103,5 +105,21 @@ describe('image-data', () => {
     remote.next = { status: 200, contentType: 'image/webp', body: Buffer.from('webp'), url: 'https://example.com/x.webp' };
     const json = await GET(signedIn(imageData('https://example.com/x.webp')));
     expect(await json.json()).toEqual({ dataUri: `data:image/webp;base64,${Buffer.from('webp').toString('base64')}` });
+  });
+
+  it('fetches a bounded number of remote images a minute for one user (#904, Gn8)', async () => {
+    stubPassCheck();
+    IMAGE_FETCHES.reset(2);
+    remote.next = { status: 200, contentType: 'image/png', body: Buffer.from('png'), url: 'https://example.com/x.png' };
+
+    const statuses = [];
+    for (let i = 0; i < 3; i += 1) {
+      statuses.push((await GET(signedIn(imageData('https://example.com/x.png', true)))).status);
+    }
+    const refused = await GET(signedIn(imageData('https://example.com/x.png', true)));
+
+    expect(statuses).toEqual([200, 200, 429]);
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0);
   });
 });

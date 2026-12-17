@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
+from naas_abi.apps.nexus.apps.api.app.services.apps.assets import is_browser_asset
 from naas_abi.apps.nexus.apps.api.app.services.apps.projects.port import (
     AppOrigin,
     ModuleAppSource,
@@ -121,7 +122,9 @@ class ModuleAppSourceDisk(ModuleAppSourcePort):
                     continue
                 if not entry.is_file():
                     continue
-                if skipped_on_import(rel):
+                # Browser files only, as /app-html/ serves them: never the app's
+                # server code or configuration (#904 C7).
+                if skipped_on_import(rel) or not is_browser_asset(rel):
                     skipped.append(rel)
                     continue
                 files[rel] = entry.read_bytes()

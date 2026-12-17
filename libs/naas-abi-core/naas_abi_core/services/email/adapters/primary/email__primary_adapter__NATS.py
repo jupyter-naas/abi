@@ -44,6 +44,7 @@ from naas_abi_core.services.email.EmailPorts import (
     EmailAttachment,
     EmailDeliveryError,
     IEmailAdapter,
+    InvalidRecipient,
     SentEmail,
     SentEmailNotFound,
     SentEmailsNotKept,
@@ -231,6 +232,12 @@ class EmailPrimaryAdapterNATS(ServicePrimary):
         except SentEmailsNotKept as exc:
             await self._respond_error(
                 request, response_cls, "SENT_EMAILS_NOT_KEPT", str(exc), retryable=False
+            )
+            return
+        except InvalidRecipient as exc:
+            # Its own code (the client maps it back); its message names no value.
+            await self._respond_error(
+                request, response_cls, "INVALID_RECIPIENT", str(exc), retryable=False
             )
             return
         except SentEmailNotFound as exc:

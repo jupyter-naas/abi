@@ -7,7 +7,9 @@
  * (`lib/web-pass.ts`) and hands it to `POST /api/web-pass`, which keeps it in
  * the httpOnly cookie `WEB_PASS_COOKIE` of this host. Each route asks the API
  * whose pass it is (`GET /api/auth/oidc/web-pass`), and keeps the answer for at
- * most a minute. A request without a live pass names nobody.
+ * most 15 seconds: a pass revoked at the API (sign-out elsewhere, a deactivated
+ * account) stops working on these routes within them (#904, Gn7). A request without
+ * a live pass names nobody.
  */
 
 import { NextResponse } from 'next/server';
@@ -19,7 +21,7 @@ export const WEB_PASS_HEADER = 'X-Web-Pass';
 
 /** A pass is an IAM grant (`abi_gk_<id>_<secret>`): anything else names nobody. */
 const PASS_PATTERN = /^abi_gk_[A-Za-z0-9_-]{1,500}$/;
-const KEEP_LIVE_MS = 60_000;
+const KEEP_LIVE_MS = 15_000;
 const KEEP_REFUSED_MS = 10_000;
 const MAX_KEPT = 2_000;
 

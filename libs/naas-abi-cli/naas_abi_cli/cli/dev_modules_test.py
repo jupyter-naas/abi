@@ -180,6 +180,15 @@ def test_the_identity_block_and_the_idp_environment_agree():
     assert env["ABI_IDP_CLIENT_ID"] == provider["client_id"]
     assert env["ABI_IDP_CLIENT_SECRET"] == provider["client_secret"]
     assert env["ABI_IDP_REDIRECT_URIS"] == f"{origin}/api/auth/oidc/callback"
+    assert env["ABI_IDP_SIGNUP"] == "1"
+    web = idp_environment(
+        origin, "s3cret-s3cret-s3cret-s3cret", web_origin="http://localhost:12042"
+    )
+    assert (
+        web["ABI_IDP_POST_LOGOUT_REDIRECT_URIS"] == "http://localhost:12042/auth/login"
+    )
+    closed = idp_environment(origin, "s3cret-s3cret-s3cret-s3cret", signup=False)
+    assert "ABI_IDP_SIGNUP" not in closed
     # The block validates as the engine's configuration.
     from naas_abi_core.engine.engine_configuration.EngineConfiguration_Identity import (
         IdentityConfiguration,
@@ -202,3 +211,24 @@ def test_the_idp_module_gets_its_configuration_and_other_modules_do_not(tmp_path
     assert env["ABI_SERVICE_KEY"] == KEY
     plain = module_environment(MODULE, OVERLAY, tmp_path, {}, service_key=KEY)
     assert not any(key.startswith("ABI_IDP_") for key in plain)
+
+
+@pytest.mark.parametrize(
+    "bind,env,allowed",
+    [
+        ("127.0.0.1", {}, True),
+        ("localhost", {}, True),
+        ("::1", {}, True),
+        ("0.0.0.0", {}, False),  # nosec B104 - a bind value under test, not a bind
+        ("::", {}, False),
+        ("192.168.1.20", {}, False),
+        ("0.0.0.0", {"ABI_DEV_IDP_SIGNUP": "1"}, True),  # nosec B104 - a bind value under test, not a bind
+        ("127.0.0.1", {"ABI_DEV_IDP_SIGNUP": "0"}, False),
+    ],
+)
+def test_self_registration_needs_a_loopback_bind_unless_asked(bind, env, allowed):
+    """A wider bind (the documented ABI_DEV_BIND_HOST=0.0.0.0) puts the sign-in
+    page on the network: nobody there registers unless asked for (#904, Dn6)."""
+    from naas_abi_cli.cli.dev_modules import idp_signup_allowed
+
+    assert idp_signup_allowed(bind, env) is allowed

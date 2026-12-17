@@ -300,12 +300,6 @@ class ModulesService:
             catalog_entry = catalog_by_path.get(module_path)
             app_url: str | None = catalog_entry.app_url if catalog_entry else None
 
-            # Read demo credentials from the module's runtime configuration.
-            # This keeps credentials out of source code — they live in config.yaml.
-            cfg = getattr(module_instance, "configuration", None)
-            demo_login: str | None = getattr(cfg, "demo_login", None) or None
-            demo_password: str | None = getattr(cfg, "demo_password", None) or None
-
             installed.append(
                 ModuleInfo(
                     module_path=module_path,
@@ -315,8 +309,6 @@ class ModulesService:
                     category=_get_category(module_path),
                     installed=True,
                     app_url=app_url,
-                    demo_login=demo_login,
-                    demo_password=demo_password,
                 )
             )
 

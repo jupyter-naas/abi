@@ -1,5 +1,9 @@
+# The release image. Every input is pinned: the images by version and digest
+# (Dependabot updates them), the Python packages by uv.lock.
+FROM ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d AS uv
+
 # Build stage
-FROM ubuntu:24.04 AS builder
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS builder
 
 # Create a non-root user. Set home at /app
 RUN useradd -m -s /bin/bash -G sudo -u 1001 abi -d /app
@@ -29,24 +33,26 @@ RUN if git describe --tags > /app/VERSION 2>/dev/null; then \
     fi && \
     rm -rf /app/.git
 
-# Install uv and build the application
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+# uv, from its pinned image (not an install script fetched at build time)
+COPY --from=uv /uv /uvx /usr/local/bin/
 
 RUN mkdir -p /app/.cache/ && chown -R abi:abi /app/.cache/
 
 USER root
 
-RUN --mount=type=cache,target=/app/.cache/ chmod -R 777 /app/.cache/ && su abi /bin/bash -c "/app/.local/bin/uv sync --no-dev"
+RUN --mount=type=cache,target=/app/.cache/ chmod -R 777 /app/.cache/ && su abi /bin/bash -c "uv sync --no-dev"
 
 
 # Final stage
-FROM ubuntu:24.04
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
 
 RUN apt-get update && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
         libgl1 \
         libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
+
+COPY --from=uv /uv /uvx /usr/local/bin/
 
 # Create the same user in the final image
 RUN useradd -m -s /bin/bash -G sudo -u 1001 abi -d /app

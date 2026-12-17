@@ -79,7 +79,7 @@ def spans(monkeypatch):
 
 
 def test_a_request_its_span_its_events_and_its_row_share_one_trace_id(tmp_path, spans, monkeypatch):
-    async def signed_in(headers, path):
+    async def signed_in(headers, path, method="GET"):
         return Credential(kind="session", user_id="user-123"), None
 
     monkeypatch.setattr(identity_middleware, "verified_credential", signed_in)

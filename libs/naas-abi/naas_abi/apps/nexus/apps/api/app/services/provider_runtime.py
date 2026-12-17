@@ -1467,12 +1467,14 @@ def _turn_copy(template_agent: Any, thread_id: str | None) -> Any | None:
     out before the copy is built (``Agent.duplicate(keep=)``): no handoff tool,
     graph node or intent leads to them. Pruning after the copy stays as a
     backstop for a sub-agent whose ``duplicate`` takes no ``keep``. Unset (a
-    caller outside Nexus's routes), nothing is narrowed."""
+    caller that skipped its route's binding), no agent runs: fails closed."""
+    from naas_abi_core import logger
     from naas_abi_core.services.agent.context import agent_workspace_enabled_class_names
 
     allowed = agent_workspace_enabled_class_names.get()
     if allowed is None:
-        return _duplicate_inprocess_agent(template_agent, thread_id)
+        logger.warning("A turn with no agent roster bound runs no agent")
+        return None
     if _inprocess_agent_class_name(template_agent) not in allowed:
         return None
     agent = _duplicate_inprocess_agent(
@@ -1540,7 +1542,8 @@ def _duplicate_inprocess_agent(
     # current_active_agent = getattr(template_state, "current_active_agent", None)
 
     fresh_state = AgentSharedState(
-        thread_id=str(thread_id) if thread_id else "1",
+        # No thread: a fresh one, never a default shared by every such turn.
+        thread_id=str(thread_id) if thread_id else None,
         supervisor_agent=supervisor,
         # current_active_agent=current_active_agent,
     )
@@ -1570,6 +1573,12 @@ def _extract_opencode_ui_event(event: dict[str, Any]) -> dict[str, Any] | None:
             "question": question_text,
             "options": cleaned_options,
         }
+
+    if event_type.startswith("permission."):
+        # OpenCode asks to run a command or edit a file: the turn put it to the
+        # user, and this frame lets the stream deliver that prompt while
+        # OpenCode waits (agent/confirmation.py).
+        return {"event": "agent.permission", "status": event_type.removeprefix("permission.")}
 
     if event_type != "message.part.updated":
         return None
@@ -1632,6 +1641,18 @@ def agent_event_chunk(
     if event_name == "tool_response" and chat_source is False:
         chunk["chat_source"] = False
     return chunk
+
+
+def _confirmations_decided(thread_id: str | None) -> str:
+    """The user's answers, since the last turn of ``thread_id``, to the tool calls
+    it asked them to confirm (core ``agent/confirmation.py``), as a note; '' for none."""
+    from naas_abi_core.services.agent.confirmation import PENDING, resolutions_note
+    from naas_abi_core.services.agent.context import agent_user_id
+
+    user_id = agent_user_id.get()
+    if not thread_id or not user_id:
+        return ""
+    return resolutions_note(PENDING.take_resolutions(str(thread_id), user_id=str(user_id)))
 
 
 async def stream_with_abi_inprocess(
@@ -1716,6 +1737,11 @@ async def stream_with_abi_inprocess(
     except ModelNotOfferedError as exc:
         yield f"\n\n**Error:** {exc}"
         return
+    # What the user answered to the confirmations the last turns asked for:
+    # taken once this turn runs, so a refused turn leaves them for the next.
+    decided = _confirmations_decided(thread_id)
+    if decided:
+        latest_user_message = f"{decided}\n\n{latest_user_message}"
     # The agent's own models are its users', whatever their model set (those the
     # workspace uses).
     with agents_own_models(agent, models):

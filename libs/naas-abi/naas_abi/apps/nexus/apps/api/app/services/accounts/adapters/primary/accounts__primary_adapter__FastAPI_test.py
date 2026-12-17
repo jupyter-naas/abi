@@ -421,9 +421,15 @@ async def test_a_persons_access_is_read_from_their_groups(api, team):
     assert access.status_code == 200, access.text
     body = access.json()
     assert body["user_id"] == "member" and body["platform_admin"] is False
-    assert {"id": "ws-1", "name": "Research", "organization_id": "org-1", "admin": False} in (
-        body["workspaces"]
-    )
+    # Each workspace names the level of its organization (#905): none in a container
+    # recorded before #1585, whose role is an attachment.
+    assert {
+        "id": "ws-1",
+        "name": "Research",
+        "organization_id": "org-1",
+        "admin": False,
+        "level": None,
+    } in body["workspaces"]
     assert root.json()["platform_admin"] is True
     assert unknown.status_code == 404
     assert refused.status_code == 403
@@ -889,3 +895,22 @@ async def test_a_superadmin_change_made_before_a_failed_rename_is_answered(api, 
         body = answer.json()
         assert body["is_superadmin"] is True
         assert "the name is not changed" in body["warning"]
+
+
+@pytest.mark.asyncio
+async def test_deactivating_and_deleting_end_what_follows_the_persons_access(
+    api, team, monkeypatch
+):
+    """The forge's collaborations and git tokens (coding_environment
+    ``forge_access``) end with the account: no mint of theirs comes again."""
+    from naas_abi.apps.nexus.apps.api.app.services.accounts import service as accounts
+
+    ended: list[str] = []
+    monkeypatch.setattr(accounts, "ACCESS_ENDED_FOLLOWERS", [ended.append])
+    async with api.as_("root") as http:
+        off = await http.post("/api/admin/users/member/deactivate")
+        assert off.status_code == 200, off.text
+        assert ended == [team.principal("member")]
+        gone = await http.delete("/api/admin/users/admin?confirm=admin@example.com")
+        assert gone.status_code == 200, gone.text
+    assert ended == [team.principal("member"), team.principal("admin")]

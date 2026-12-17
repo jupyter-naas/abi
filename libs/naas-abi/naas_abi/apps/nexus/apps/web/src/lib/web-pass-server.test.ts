@@ -26,6 +26,27 @@ describe('web pass check', () => {
     expect(refused).toHaveBeenCalledTimes(1);
   });
 
+  it('asks the API again after 15 seconds: a revoked pass stops working within them (#904, Gn7)', async () => {
+    vi.useFakeTimers();
+    try {
+      const answers = [
+        Response.json({ user_id: 'usr_ada', expires_in: 600 }),
+        Response.json({ detail: 'Revoked' }, { status: 401 }),
+      ];
+      const fetchMock = vi.fn(async () => answers.shift()!);
+      vi.stubGlobal('fetch', fetchMock);
+      expect(await checkWebPass('abi_gk_pass_three')).toEqual({ userId: 'usr_ada', expiresIn: 600 });
+      vi.advanceTimersByTime(14_000);
+      expect(await checkWebPass('abi_gk_pass_three')).not.toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1_500);
+      expect(await checkWebPass('abi_gk_pass_three')).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps anything not shaped like a pass from reaching the API', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);

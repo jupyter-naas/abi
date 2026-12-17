@@ -7,7 +7,13 @@ leases are not execution locks. Clients remain independent of ABI core.
 ## Files and port
 `discovery_service.py` owns validation and readiness. `discovery_ports.py` defines
 an async revisioned snapshot port. Transport DTOs live in the standalone proto
-package. The JetStream adapter stores an opaque protobuf snapshot using CAS.
+package. The JetStream adapter stores an opaque protobuf snapshot using CAS,
+sealed (`engine/nats_seal.py`, keyed by the `engine` login's configured
+`nats_url`: `start_discovery(seal_key=)`, which the engine passes). A module can make JetStream write a revision of
+the registry's key (a pub ack aimed at `$KV.ABI_DISCOVERY_<project>.registry`); an
+unsealed revision is read as the last sealed snapshot this replica read or wrote
+(empty in a process that knew none: modules register again at their next
+renewal), at its revision, so the next write replaces it (finding E1 of #904).
 
 ## Adapters and factory
 NATS primary authenticates issued service tokens; mutations bind to verified
@@ -27,7 +33,9 @@ platform-level: `module/<project>/<module_id>`, `agent|model|app|job/<project>/<
   provider's context. A module id is held by one principal at a time: another
   principal cannot register it while live instances of it exist (so nobody can
   join a running module and take its requests). A module account
-  (`module/<project>/<module_id>`) registers only its own module.
+  (`module/<project>/<module_id>`) registers only its own module, whatever its
+  policy allows: the account is the caller's name in its verified token (the
+  caller's id, `sa_...`, is what records hold).
 - **Listing**: `list_modules` shows the modules the caller may list
   (`ListModules`); `get_module` needs `GetModule` on the module it names (not
   found otherwise) and shows its instances, so a module looking itself up (its

@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from 'react';
 import { isApiBackgroundUrl } from '@/lib/home-background';
+import { imageUrlFor, releaseImageUrl } from '@/lib/image-object-url';
 import { authFetch } from '@/stores/auth';
 
 /**
  * The URL to paint the Home desk with. External URLs pass straight through;
  * a wallpaper kept in Workspace Files is served by the API behind auth,
- * which CSS `url()` cannot send, so it is fetched once and shown as a blob URL.
+ * which CSS `url()` cannot send, so it is fetched once and shown from a blob URL
+ * (raster) or a `data:` URI (SVG and anything else: `lib/image-object-url.ts`).
  * The previous blob is revoked whenever the wallpaper changes.
  */
 export function useDeskImageUrl(url: string | undefined): string | undefined {
@@ -27,7 +29,12 @@ export function useDeskImageUrl(url: string | undefined): string | undefined {
         if (!response.ok || cancelled) return;
         const blob = await response.blob();
         if (cancelled) return;
-        created = URL.createObjectURL(blob);
+        const shown = await imageUrlFor(blob);
+        if (cancelled) {
+          releaseImageUrl(shown);
+          return;
+        }
+        created = shown;
         setBlobUrl(created);
       } catch {
         // Wallpaper is decoration: fall back to the desk colour.
@@ -35,7 +42,7 @@ export function useDeskImageUrl(url: string | undefined): string | undefined {
     })();
     return () => {
       cancelled = true;
-      if (created) URL.revokeObjectURL(created);
+      releaseImageUrl(created);
     };
   }, [needsFetch, url]);
 

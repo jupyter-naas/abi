@@ -152,6 +152,25 @@ def test_abi_skips_a_supervisor_that_delegates_to_it(monkeypatch) -> None:
     assert built == ["Apps"]
 
 
+def test_abi_built_for_no_conversation_has_a_fresh_thread(monkeypatch) -> None:
+    """Not a fixed "0" thread whose memory every caller without one would share."""
+    import uuid
+
+    import naas_abi
+
+    fake_module = SimpleNamespace(agents=[AbiAgent], engine=SimpleNamespace(modules={}))
+    monkeypatch.setattr(
+        naas_abi.ABIModule, "get_instance", classmethod(lambda cls: fake_module)
+    )
+
+    _, first = AbiAgent.get_agents()
+    _, second = AbiAgent.get_agents()
+
+    assert uuid.UUID(first.thread_id).version == 4
+    assert first.thread_id != second.thread_id
+    assert first.supervisor_agent == AbiAgent.name
+
+
 def test_sandbox_tools_are_hidden_without_a_coding_workspace() -> None:
     """Abi listed "Workspace Files" with list_coding_dir (an error outside
     Code) and Files then invented the listing."""

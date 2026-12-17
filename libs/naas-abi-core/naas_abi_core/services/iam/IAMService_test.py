@@ -1201,11 +1201,41 @@ def test_at_most_five_active_keys(h):
     assert h.admin("create_key", account.id)
 
 
-def test_ci_keys_expire_in_90_days_module_keys_never(h):
+def test_ci_keys_expire_in_90_days_module_keys_in_a_year(h):
     ci = h.admin("create_key", h.service_account("ci/nightly").id).record
     assert ci.expires_at is not None
     assert ci.expires_at - datetime.now(UTC) > timedelta(days=89)
-    assert h.admin("create_key", _module(h).id).record.expires_at is None
+    # A module's key expires too (finding E10): it is rotated with overlap
+    # (five active keys), and abi dev up makes a fresh one at every start.
+    module = h.admin("create_key", _module(h).id).record
+    assert module.expires_at is not None
+    life = module.expires_at - datetime.now(UTC)
+    assert timedelta(days=364) < life <= timedelta(days=365)
+
+
+def test_a_module_key_lasts_a_year_at_most(h):
+    account = _module(h)
+    with pytest.raises(ValueError, match="one year at most"):
+        h.admin(
+            "create_key", account.id, expires_at=datetime.now(UTC) + timedelta(days=400)
+        )
+    shorter = datetime.now(UTC) + timedelta(days=30)
+    assert h.admin("create_key", account.id, expires_at=shorter).record.expires_at == (
+        shorter
+    )
+
+
+def test_a_module_key_is_replaced_with_overlap_each_with_a_fresh_year(h, iam):
+    """A second key, deployed while the first still works, then the first
+    revoked; or ``rotate_key``, which revokes it at once."""
+    account = _module(h)
+    old = h.admin("create_key", account.id)
+    new = h.admin("create_key", account.id)
+    assert iam.exchange_key(old.value) and iam.exchange_key(new.value)
+    rotated = h.admin("rotate_key", account.id, old.record.key_id)
+    assert rotated.record.expires_at - datetime.now(UTC) > timedelta(days=364)
+    with pytest.raises(KeyRefusedError):
+        iam.exchange_key(old.value)
 
 
 def test_keys_need_iam_actions_and_belong_to_their_account(h):

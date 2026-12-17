@@ -191,6 +191,28 @@ def test_a_domain_in_another_case_is_the_same_domain(world, nexus_db) -> None:
     )
 
 
+# -- #906 review: a domain is one name in its Unicode and its ASCII (xn--) spelling ---------
+
+
+@pytest.mark.parametrize(
+    ("given", "also"),
+    [
+        ("exämple.com", "xn--exmple-cua.com"),
+        ("xn--exmple-cua.com", "exämple.com"),
+        ("EXÄMPLE.com.", "xn--exmple-cua.com"),
+        ("xn--strae-oqa.de", "straße.de"),  # IDNA 2008 keeps the ß
+    ],
+)
+def test_a_domain_is_looked_up_in_every_spelling(given: str, also: str) -> None:
+    spellings = domain_proof.domain_spellings(given)
+    assert also in spellings
+    assert all(s == s.lower() and not s.endswith(".") for s in spellings)
+
+
+def test_an_ascii_domain_has_one_spelling() -> None:
+    assert domain_proof.domain_spellings(" Orga.COM. ") == ("orga.com",)
+
+
 # -- each domain change is an administration change of the organization (#1868) ------
 
 

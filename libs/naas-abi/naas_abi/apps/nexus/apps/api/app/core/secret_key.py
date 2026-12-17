@@ -45,6 +45,37 @@ class SecretStore(Protocol):
     def set(self, key: str, value: str) -> None: ...
 
 
+# A key a person chose is hashed into the encryption key as it is (no slow KDF): it
+# must not be guessable offline from a ciphertext (#904, Bn7). Generated keys are
+# 86 characters.
+MIN_SECRETS_KEY_LENGTH = 32
+MIN_SECRETS_KEY_DISTINCT_CHARACTERS = 12
+
+
+def weak_secrets_key_reason(key: str) -> str | None:
+    """Why ``key`` is too weak to encrypt secrets with, or None."""
+    if len(key) < MIN_SECRETS_KEY_LENGTH:
+        return f"it is shorter than {MIN_SECRETS_KEY_LENGTH} characters"
+    if len(set(key)) < MIN_SECRETS_KEY_DISTINCT_CHARACTERS:
+        return f"it has fewer than {MIN_SECRETS_KEY_DISTINCT_CHARACTERS} distinct characters"
+    return None
+
+
+def _refuse_weak(key: str, where: str) -> str:
+    """``key``, unless it is weak: then the start stops, saying how to move to a
+    strong key (never replacing it: what it encrypted would be lost)."""
+    reason = weak_secrets_key_reason(key)
+    if reason is None:
+        return key
+    raise RuntimeError(
+        f"The secrets key ({where}) is too weak: {reason}. Generate one "
+        '(python -c "import secrets; print(secrets.token_urlsafe(64))"), set it as '
+        f"{SECRETS_KEY_NAME} (or secrets_encryption_key), and set the current one as "
+        "SECRET_KEY (secret_key) for the next start: Nexus re-encrypts what it holds "
+        "under the new key, then SECRET_KEY can be removed."
+    )
+
+
 def is_insecure_secret_key(key: str | None) -> bool:
     """True for known default keys only.
 
@@ -60,10 +91,11 @@ class SecretsKeyMissing(RuntimeError):
 
 def _known_secrets_key(configured: str, store: SecretStore) -> str | None:
     if not is_insecure_secret_key(configured):
-        return configured
+        return _refuse_weak(configured, "secrets_encryption_key")
+
     stored = store.get(SECRETS_KEY_NAME)
     if stored and not is_insecure_secret_key(str(stored)):
-        return str(stored)
+        return _refuse_weak(str(stored), f"{SECRETS_KEY_NAME} in the secret store")
     return None
 
 

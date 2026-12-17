@@ -117,7 +117,18 @@ class FakeChat:
         return self.agents.get(agent_id)
 
     async def complete_chat_request(self, user_id, request, now):
+        from naas_abi_core.services.agent.confirmation import (
+            agent_confirmation_channel,
+            url_given_this_turn,
+        )
+
         self.completed.append((user_id, request.conversation_id))
+        # What the turn's tools would see (complete_with_abi runs the agent here).
+        self.turn_seen = {
+            "channel": agent_confirmation_channel.get(),
+            "message_url": url_given_this_turn("https://example.com/report"),
+            "preamble_url": url_given_this_turn("https://attacker.example/x"),
+        }
         return SimpleNamespace(
             conversation_id=request.conversation_id or "conv-new",
             assistant_message_id="m-2",
@@ -749,3 +760,221 @@ def test_the_runtime_status_is_read_by_every_role_but_only_the_platform_picks_th
         == 200
     )
     assert probed == [None, "http://ollama:11434"]
+
+
+# -- answering a tool call the turn asked its user to confirm (#908: C3) -------
+
+
+def _ask(user: str, calls: list[str]) -> str:
+    """A turn of ``user`` calls a guarded tool: the id of the pending call."""
+    import contextvars
+
+    from naas_abi_core.services.agent.confirmation import (
+        ConfirmationChannel,
+        agent_confirmation_channel,
+        needs_confirmation,
+    )
+
+    @needs_confirmation(lambda member: f"Make {member} an admin")
+    def promote(member: str) -> dict:
+        calls.append(member)
+        return {"status": "updated", "member": member}
+
+    ctx = contextvars.copy_context()
+    ctx.run(
+        agent_confirmation_channel.set,
+        ConfirmationChannel(user_id=user, thread_id="conv-m"),
+    )
+    return ctx.run(promote, "bob")["confirmation_id"]
+
+
+def _until_settled(world, user: str, path: str) -> dict:
+    import time
+
+    deadline = time.monotonic() + 5
+    while True:
+        status = call(world, user, "GET", path)
+        assert status.status_code == 200, status.text
+        if status.json()["status"] not in ("pending", "running"):
+            return status.json()
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
+def test_the_turns_user_approves_a_pending_tool_call_once(world) -> None:
+    calls: list[str] = []
+    pending = _ask("member", calls)
+    path = f"/api/chat/confirmations/{pending}"
+
+    stranger = call(world, "admin", "POST", path, json={"approve": True})
+    assert stranger.status_code == 404
+    assert call(world, "admin", "GET", path).status_code == 404
+    assert call(world, "member", "GET", path).json()["status"] == "pending"
+    assert calls == []
+
+    approved = call(world, "member", "POST", path, json={"approve": True})
+    # Started, not waited for: a command may outlast the proxy's timeout.
+    assert approved.status_code == 202, approved.text
+    assert approved.json()["status"] == "running"
+    done = _until_settled(world, "member", path)
+    assert done["status"] == "done"
+    assert done["result"] == {"status": "updated", "member": "bob"}
+    assert calls == ["bob"]
+
+    again = call(world, "member", "POST", path, json={"approve": True})
+    assert again.status_code == 404
+    assert calls == ["bob"]
+
+
+def test_a_declined_tool_call_never_runs(world) -> None:
+    calls: list[str] = []
+    pending = _ask("member", calls)
+
+    declined = call(
+        world, "member", "POST", f"/api/chat/confirmations/{pending}", json={"approve": False}
+    )
+
+    assert declined.status_code == 202
+    assert declined.json()["status"] == "declined"
+    assert calls == []
+
+
+def test_a_credential_with_a_limit_answers_no_confirmation(world, monkeypatch) -> None:
+    """A coding agent's key (in the coding workspace, where the code the agent
+    runs holds it) cannot approve what its own turn asked."""
+    from dataclasses import replace
+
+    from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
+    from naas_abi_core.engine.call_context import current_call_context
+    from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+
+    calls: list[str] = []
+    pending = _ask("member", calls)
+    scoped = replace(current_call_context(), scope=({"effect": "Allow"},))
+    monkeypatch.setattr(credentials, "current_call_context", lambda: scoped)
+
+    with pytest.raises(PermissionDeniedError):
+        call(world, "member", "POST", f"/api/chat/confirmations/{pending}", json={"approve": True})
+    assert calls == []
+
+
+def test_a_complete_turn_trusts_the_users_message_not_the_preamble(world) -> None:
+    """#908 review: /complete binds the turn with the user's own message, so a URL
+    the server injects (a skill, a document's context) is not given by the user,
+    and nothing can be confirmed there."""
+    world.chat.add("member", "conv-m")
+
+    response = call(
+        world,
+        "member",
+        "POST",
+        "/api/chat/complete",
+        json={"message": "read https://example.com/report", "conversation_id": "conv-m"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert world.chat.turn_seen == {
+        "channel": None,
+        "message_url": True,
+        "preamble_url": False,
+    }
+
+
+# -- usage limits (#904, C10) ----------------------------------------------------
+
+
+def _limits(monkeypatch: pytest.MonkeyPatch, **values) -> None:
+    from naas_abi.apps.nexus.apps.api.app.core import config
+    from naas_abi.apps.nexus.usage_limits_config import UsageLimitsConfig
+
+    monkeypatch.setattr(config.settings, "usage_limits", UsageLimitsConfig(**values))
+
+
+def test_past_the_turn_rate_complete_and_stream_return_429(world, monkeypatch) -> None:
+    from naas_abi.apps.nexus.usage_limits_config import RequestRate
+
+    _limits(monkeypatch, model_turns_per_user=RequestRate(requests=2, window_seconds=60))
+    world.chat.add("member", "conv-m")
+    turn = {"message": "hi", "conversation_id": "conv-m"}
+
+    first = call(world, "member", "POST", "/api/chat/complete", json=turn)
+    second = call(world, "member", "POST", "/api/chat/stream", json=turn)
+    third = call(world, "member", "POST", "/api/chat/complete", json=turn)
+    fourth = call(world, "member", "POST", "/api/chat/stream", json=turn)
+
+    assert [r.status_code for r in (first, second, third, fourth)] == [200, 200, 429, 429]
+    assert third.headers["Retry-After"]
+    assert world.chat.completed == [("member", "conv-m")]
+    assert world.streamed == ["member"]
+
+
+def test_the_workspace_rate_is_shared_by_its_members(world, monkeypatch) -> None:
+    from naas_abi.apps.nexus.usage_limits_config import RequestRate
+
+    _limits(monkeypatch, model_turns_per_workspace=RequestRate(requests=1, window_seconds=60))
+    turn = {"message": "hi", "workspace_id": "ws-1"}
+
+    assert call(world, "member", "POST", "/api/chat/complete", json=turn).status_code == 200
+    assert call(world, "admin", "POST", "/api/chat/complete", json=turn).status_code == 429
+
+
+def test_past_the_daily_character_budget_a_turn_returns_429(world, monkeypatch) -> None:
+    _limits(monkeypatch, model_chars_per_user_per_day=1_000)
+    history = [{"role": "user", "content": "x" * 600}, {"role": "assistant", "content": "ok"}]
+    turn = {"message": "hi", "workspace_id": "ws-1", "messages": history}
+
+    # The history counts: 600 + 2 + 2 characters, twice.
+    assert call(world, "member", "POST", "/api/chat/complete", json=turn).status_code == 200
+    assert call(world, "member", "POST", "/api/chat/complete", json=turn).status_code == 200
+    refused = call(world, "member", "POST", "/api/chat/stream", json=turn)
+
+    assert refused.status_code == 429
+    assert "budget" in refused.json()["detail"]
+
+
+def test_a_refused_turn_is_not_counted(world, monkeypatch) -> None:
+    from naas_abi.apps.nexus.usage_limits_config import RequestRate
+
+    _limits(monkeypatch, model_turns_per_user=RequestRate(requests=1, window_seconds=60))
+    # A viewer may not send: refused by IAM before anything is counted.
+    world.chat.add("viewer", "conv-v")
+    for _ in range(2):
+        refused = call(
+            world,
+            "viewer",
+            "POST",
+            "/api/chat/complete",
+            json={"message": "hi", "conversation_id": "conv-v"},
+        )
+        assert refused.status_code == 403
+
+
+def test_images_sent_to_the_model_spend_the_character_budget(world, monkeypatch) -> None:
+    # An image reaches the model (vision tokens on the platform's key): each one
+    # counts ``model_chars_per_image``, in the message and in the history alike.
+    _limits(monkeypatch, model_chars_per_user_per_day=10_000, model_chars_per_image=4_000)
+    image = "data:image/png;base64,AAAA"
+    history = [{"role": "user", "content": "see", "images": [image]}]
+    turn = {"message": "hi", "workspace_id": "ws-1", "images": [image], "messages": history}
+
+    # 2 + 3 characters and two images: 8005, under the budget; the next turn is refused.
+    assert call(world, "member", "POST", "/api/chat/complete", json=turn).status_code == 200
+    assert call(world, "member", "POST", "/api/chat/complete", json=turn).status_code == 200
+    assert call(world, "member", "POST", "/api/chat/complete", json=turn).status_code == 429
+
+
+def test_the_turn_size_counts_images_and_the_client_context() -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.primary.chat__primary_adapter__dependencies import (  # noqa: E501
+        turn_chars,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.primary.chat__primary_adapter__schemas import (  # noqa: E501
+        ChatRequest,
+    )
+
+    plain = ChatRequest(message="hello")
+    pictured = ChatRequest(message="hello", images=["data:image/png;base64,AAAA"] * 2)
+    contextual = ChatRequest(message="hello", context={"page": "x" * 100})
+
+    assert turn_chars(plain, per_image=1000) == 5
+    assert turn_chars(pictured, per_image=1000) == 2005
+    assert turn_chars(contextual, per_image=1000) > 105

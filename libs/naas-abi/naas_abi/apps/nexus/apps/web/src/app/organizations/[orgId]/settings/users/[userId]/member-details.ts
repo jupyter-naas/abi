@@ -56,7 +56,7 @@ export interface MemberDetails {
     role: 'admin' | 'member' | 'viewer' | null;
     /** An admin of the organization. */
     org_admin?: boolean;
-    /** Their level, in all their workspaces. */
+    /** Their level in this organization, in all their workspaces of it. */
     level?: Level | null;
     /** Where they are linked to the organization from (an older answer has none: an org role). */
     source?: 'organization' | 'workspace';

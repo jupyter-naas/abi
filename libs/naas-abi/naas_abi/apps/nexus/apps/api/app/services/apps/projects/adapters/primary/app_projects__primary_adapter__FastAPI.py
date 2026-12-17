@@ -30,6 +30,9 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.projects.factory import (
     AppProjectsUnavailableError,
     build_app_projects_service,
 )
+from naas_abi.apps.nexus.apps.api.app.services.apps.projects.import_access import (
+    authorize_module_app_import,
+)
 from naas_abi.apps.nexus.apps.api.app.services.apps.projects.placement import (
     draft_placement,
 )
@@ -397,19 +400,28 @@ async def create_project(
     return _project(info)
 
 
-@router.post("/import", response_model=ProjectResponse, dependencies=[declares("CreateAppProject")])
+@router.post(
+    "/import",
+    response_model=ProjectResponse,
+    dependencies=[declares("CreateAppProject"), declares("module:OpenApp")],
+)
 async def import_module_app(
     body: ProjectImportRequest,
     current_user: User = Depends(get_current_user_required),
     service: AppProjectsService = Depends(get_app_projects_service),
 ) -> ProjectResponse:
-    """Duplicate a module app into a new project ("Edit" works like create)."""
-    await authz.require("CreateAppProject", user=current_user, workspace=body.workspace_id, id="-")
+    """Duplicate a module app into a new project ("Edit" works like create): a
+    catalog app the user may open in the workspace, its browser files alone
+    (``import_access``, the check the App Builder agent makes too)."""
+    try:
+        app_id = await authorize_module_app_import(current_user, body.workspace_id, body.app_id)
+    except AppProjectNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     await placements.place(draft_placement(body.workspace_id))
     info = await _run(
         service.import_module_app,
         body.workspace_id,
-        app_id=body.app_id,
+        app_id=app_id,
         author=_author(current_user),
         title=body.title,
     )

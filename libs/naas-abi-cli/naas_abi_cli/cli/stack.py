@@ -47,7 +47,8 @@ def _secret_service():
     """Load the secret service from the project's engine configuration.
 
     Returns None if the config can't be loaded (e.g. running outside a project).
-    The dotenv adapter falls back to os.environ, so docker-compose-set vars work.
+    It serves the configured stores only, not the process environment:
+    ``_get_secret`` reads that first.
     """
     try:
         from naas_abi_core.engine.engine_configuration.EngineConfiguration import (
@@ -60,26 +61,48 @@ def _secret_service():
 
 
 def _get_secret(key: str, default: str | None = None) -> str | None:
+    """``key`` from the environment (a shell export, a compose variable), then
+    the project's secret store, as ``{{ secret.X }}`` is rendered."""
+    import os
+
+    if key in os.environ:
+        return os.environ[key]
     service = _secret_service()
     if service is None:
-        import os
-
-        return os.environ.get(key, default)
+        return default
     value = service.get(key)
     return str(value) if value is not None else default
+
+
+def _is_production_stack(project: Path) -> bool:
+    """A stack of `abi deploy local`: its engine runs with ENVIRONMENT=production,
+    so Nexus trusts its https hosts only, through Caddy."""
+    compose = project / "docker-compose.yml"
+    try:
+        return "ENVIRONMENT=production" in compose.read_text(encoding="utf-8")
+    except OSError:
+        return False
 
 
 def _nexus_web_url() -> str:
     """Return the Nexus login URL with admin email pre-filled.
 
-    Reads NEXUS_WEB_PORT and NEXUS_USER_ADMIN_EMAIL through the engine's
-    secret service so any configured adapter (dotenv, Naas, …) resolves them.
+    Reads PUBLIC_WEB_HOST, NEXUS_WEB_PORT and NEXUS_USER_ADMIN_EMAIL through
+    the engine's secret service so any configured adapter (dotenv, Naas, …)
+    resolves them. A production stack opens its web host over https (the
+    plain-HTTP port is no origin its API trusts); the repository's own stack,
+    a development one, its port.
     """
-    port = _get_secret("NEXUS_WEB_PORT", "3042") or "3042"
+    host = _get_secret("PUBLIC_WEB_HOST")
+    if host and _is_production_stack(Path.cwd()):
+        base = f"https://{host}"
+    else:
+        port = _get_secret("NEXUS_WEB_PORT", "3042") or "3042"
+        base = f"http://127.0.0.1:{port}"
     email = _get_secret("NEXUS_USER_ADMIN_EMAIL")
     if email:
-        return f"http://127.0.0.1:{port}/auth/login?{urlencode({'email': email})}"
-    return f"http://127.0.0.1:{port}/auth/login"
+        return f"{base}/auth/login?{urlencode({'email': email})}"
+    return f"{base}/auth/login"
 
 
 def _is_container_in_error(

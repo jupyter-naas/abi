@@ -37,7 +37,13 @@ function fakeApi(items: MemberCandidate[] = [FLO, FLO2]) {
   const candidates = vi.fn(async (_ws: string, q: string) =>
     items.filter((c) => `${c.name} ${c.email}`.toLowerCase().includes(q.toLowerCase()))
   );
-  const addMember = vi.fn(async () => ({ member: { id: 'm' }, emailSent: true }));
+  const addMember = vi.fn(
+    async (): Promise<{ member: Record<string, unknown> | null; emailSent: boolean; pending: boolean }> => ({
+      member: { id: 'm' },
+      emailSent: true,
+      pending: false,
+    })
+  );
   return { candidates, addMember } satisfies Pick<PeopleApi, 'candidates' | 'addMember'>;
 }
 
@@ -159,10 +165,21 @@ describe('Add people', () => {
       capabilities: [],
       notify: false,
     });
-    expect(onAdded).toHaveBeenCalledWith(FLO, true);
+    expect(onAdded).toHaveBeenCalledWith(FLO, true, false);
     expect(input().value).toBe('');
     expect(mounted!.host.querySelector('[data-add-people-pick]')).toBeNull();
     expect(document.activeElement).toBe(input());
+  });
+
+  it('says when the person picked is asked to join, not added (#905)', async () => {
+    const api = fakeApi();
+    api.addMember.mockImplementation(async () => ({ member: null, emailSent: true, pending: true }));
+    const { onAdded } = await render({ api });
+    await typeAndSettle('Flo');
+    await mounted!.click(options()[0]);
+    await mounted!.click(mounted!.host.querySelector('[data-action="add"]'));
+    await mounted!.flush();
+    expect(onAdded).toHaveBeenCalledWith(FLO, true, true);
   });
 
   it('adds and sends an invitation with Invite', async () => {

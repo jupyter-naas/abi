@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
 from datetime import datetime
 from uuid import uuid4
@@ -9,6 +10,9 @@ from naas_abi.apps.nexus.apps.api.app.services.secrets.port import (
     SecretsPersistencePort,
 )
 from naas_abi.apps.nexus.apps.api.app.services.secrets.secrets__schema import (
+    SECRET_KEY_MAX_LENGTH,
+    SECRET_KEY_PATTERN,
+    SECRET_VALUE_MAX_LENGTH,
     SecretAlreadyExistsError,
     SecretBulkImportInput,
     SecretBulkImportResult,
@@ -16,19 +20,43 @@ from naas_abi.apps.nexus.apps.api.app.services.secrets.secrets__schema import (
     SecretNotFoundError,
     SecretOutput,
     SecretUpdateInput,
+    SecretValidationError,
 )
 from naas_abi.apps.nexus.apps.api.app.services.secrets_crypto import (
     decrypt_secret_value,
     encrypt_secret_value,
     reencrypt_secret_value,
+    secret_binding,
     try_decrypt_secret_value,
 )
 
+# A value this long shows its last 4 characters, to tell secrets apart; a shorter
+# one shows nothing, and no value ever shows its first characters (#904, B8).
+_MASK_SHOWS_TAIL_FROM = 20
+
 
 def mask_secret_value(value: str) -> str:
-    if len(value) <= 8:
+    if len(value) < _MASK_SHOWS_TAIL_FROM:
         return "****"
-    return value[:4] + "****" + value[-4:]
+    return "****" + value[-4:]
+
+
+def secret_problems(key: str, value: str, *, empty_value_allowed: bool = False) -> list[str]:
+    """Why ``key`` and ``value`` cannot be a secret: nothing when they can. An import
+    allows an empty value (the line is skipped, not refused)."""
+    problems: list[str] = []
+    shown = key if len(key) <= 40 else f"{key[:40]}..."
+    if not key or len(key) > SECRET_KEY_MAX_LENGTH or not re.fullmatch(SECRET_KEY_PATTERN, key):
+        problems.append(
+            f"Invalid key {shown!r}: letters, digits, '_', '-', '.' and spaces, "
+            f"{SECRET_KEY_MAX_LENGTH} characters at most"
+        )
+    if not value:
+        if not empty_value_allowed:
+            problems.append(f"{shown}: the value is empty")
+    elif len(value) > SECRET_VALUE_MAX_LENGTH:
+        problems.append(f"{shown}: the value is over {SECRET_VALUE_MAX_LENGTH} characters")
+    return problems
 
 
 def infer_secret_category(key: str) -> str:
@@ -52,20 +80,26 @@ class SecretsService:
     def __init__(self, adapter: SecretsPersistencePort):
         self.adapter = adapter
 
+    # A secret's value is sealed to its workspace and row (#904, Bn7): ``bound_to``
+    # is ``secret_binding(workspace_id, id)``. Unbound values of before still open.
     @staticmethod
-    def encrypt(value: str) -> str:
-        return encrypt_secret_value(value)
+    def encrypt(value: str, *, bound_to: str | None = None) -> str:
+        return encrypt_secret_value(value, bound_to=bound_to)
 
     @staticmethod
-    def decrypt(encrypted_value: str) -> str:
-        return decrypt_secret_value(encrypted_value)
+    def decrypt(encrypted_value: str, *, bound_to: str | None = None) -> str:
+        return decrypt_secret_value(encrypted_value, bound_to=bound_to)
 
     @staticmethod
-    def try_decrypt(encrypted_value: str) -> str | None:
-        return try_decrypt_secret_value(encrypted_value)
+    def try_decrypt(encrypted_value: str, *, bound_to: str | None = None) -> str | None:
+        return try_decrypt_secret_value(encrypted_value, bound_to=bound_to)
+
+    @staticmethod
+    def _binding(record: SecretRecord) -> str:
+        return secret_binding(record.workspace_id, record.id)
 
     def to_output(self, record: SecretRecord) -> SecretOutput:
-        decrypted = self.try_decrypt(record.encrypted_value)
+        decrypted = self.try_decrypt(record.encrypted_value, bound_to=self._binding(record))
         masked = mask_secret_value(decrypted) if decrypted else "****"
         return SecretOutput(
             id=record.id,
@@ -94,12 +128,15 @@ class SecretsService:
         if existing:
             raise SecretAlreadyExistsError(key=secret.key)
 
+        secret_id = str(uuid4())
         row = await self.adapter.create(
             SecretRecord(
-                id=str(uuid4()),
+                id=secret_id,
                 workspace_id=secret.workspace_id,
                 key=secret.key,
-                encrypted_value=self.encrypt(secret.value),
+                encrypted_value=self.encrypt(
+                    secret.value, bound_to=secret_binding(secret.workspace_id, secret_id)
+                ),
                 description=secret.description,
                 category=secret.category or infer_secret_category(secret.key),
                 created_at=now,
@@ -130,7 +167,7 @@ class SecretsService:
 
         row.updated_at = now
         if update.value is not None:
-            row.encrypted_value = self.encrypt(update.value)
+            row.encrypted_value = self.encrypt(update.value, bound_to=self._binding(row))
         if update.description is not None:
             row.description = update.description
 
@@ -156,6 +193,11 @@ class SecretsService:
         imported = 0
         updated = 0
 
+        # Checked as a secret created alone is, every line before any is written
+        # (#904, Bn3).
+        entries: list[tuple[str, str]] = []
+        problems: list[str] = []
+        skipped: list[str] = []
         for line in data.env_content.split("\n"):
             trimmed = line.strip()
             if not trimmed or trimmed.startswith("#"):
@@ -175,23 +217,32 @@ class SecretsService:
 
             if not key:
                 continue
+            problems += secret_problems(key, value, empty_value_allowed=True)
+            if value:
+                entries.append((key, value))
+            else:
+                skipped.append(key)
+        if problems:
+            raise SecretValidationError(problems)
 
+        for key, value in entries:
             existing = await self.adapter.get_by_workspace_key(data.workspace_id, key)
-            encrypted = self.encrypt(value)
-
             if existing:
-                existing.encrypted_value = encrypted
+                existing.encrypted_value = self.encrypt(value, bound_to=self._binding(existing))
                 existing.updated_at = now
                 await self.adapter.save(existing)
                 updated += 1
                 continue
 
+            secret_id = str(uuid4())
             await self.adapter.create(
                 SecretRecord(
-                    id=str(uuid4()),
+                    id=secret_id,
                     workspace_id=data.workspace_id,
                     key=key,
-                    encrypted_value=encrypted,
+                    encrypted_value=self.encrypt(
+                        value, bound_to=secret_binding(data.workspace_id, secret_id)
+                    ),
                     description="",
                     category=infer_secret_category(key),
                     created_at=now,
@@ -201,7 +252,7 @@ class SecretsService:
             imported += 1
 
         await self.adapter.commit()
-        return SecretBulkImportResult(imported=imported, updated=updated)
+        return SecretBulkImportResult(imported=imported, updated=updated, skipped=skipped)
 
     async def resolve_runtime_secret(self, workspace_id: str, key: str) -> str | None:
         """The plaintext of a workspace secret, for Nexus's own runtime.
@@ -212,12 +263,12 @@ class SecretsService:
         row = await self.adapter.get_by_workspace_key(workspace_id=workspace_id, key=key)
         if not row:
             return None
-        return self.try_decrypt(row.encrypted_value)
+        return self.try_decrypt(row.encrypted_value, bound_to=self._binding(row))
 
     async def reencrypt_from_keys(
         self,
         old_secret_keys: Iterable[str],
-        reencrypt: Callable[[str, list[str]], str | None] = reencrypt_secret_value,
+        reencrypt: Callable[..., str | None] = reencrypt_secret_value,
     ) -> int:
         """Move every secret still encrypted under an old key to the current key.
 
@@ -227,7 +278,7 @@ class SecretsService:
         old_keys = list(old_secret_keys)
         rewritten = 0
         for record in await self.adapter.list_all():
-            rotated = reencrypt(record.encrypted_value, old_keys)
+            rotated = reencrypt(record.encrypted_value, old_keys, bound_to=self._binding(record))
             if rotated is None:
                 continue
             record.encrypted_value = rotated

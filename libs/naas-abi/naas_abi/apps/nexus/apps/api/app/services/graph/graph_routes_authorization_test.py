@@ -189,14 +189,6 @@ def routes(g: str) -> dict[str, tuple]:
     }
     w = {
         "create": ("POST", "/create", None, {**ws, "label": "New"}, None),
-        "update": ("POST", "/update", None, {**ws, "uri": g, "label": "Renamed"}, None),
-        "graph-logo-set": (
-            "POST",
-            "/logo",
-            None,
-            {**body, "kind": "url", "value": "https://example.org/logo.png"},
-            None,
-        ),
         "cache": ("POST", "/cache/clear", ws, None, None),
         "node": ("POST", "/nodes", None, {**body, "label": "Ada"}, None),
         "node-delete": ("POST", "/nodes/delete", None, {**body, "individual_uri": THING}, None),
@@ -235,6 +227,15 @@ def routes(g: str) -> dict[str, tuple]:
         "import": ("POST", "/import", None, None, {"file": RDF_FILE}),
     }
     admin = {
+        # A graph's label, description, role and logo are its owner's (#904, B7).
+        "update": ("POST", "/update", None, {**ws, "uri": g, "label": "Renamed"}, None),
+        "graph-logo-set": (
+            "POST",
+            "/logo",
+            None,
+            {**body, "kind": "url", "value": "https://example.org/logo.png"},
+            None,
+        ),
         "clear": ("POST", "/clear", None, {**ws, "uri": g}, None),
         "delete": ("POST", "/delete", None, {**ws, "uri": g}, None),
     }
@@ -503,7 +504,8 @@ async def test_a_graph_logo_path_is_checked_once_when_set_then_shown_to_its_read
 ) -> None:
     """Who sets a graph's logo_path must read the file in Files; once set, every reader
     of the graph sees it, without their own Files rights (an admin's Platform Files logo
-    is a viewer's logo too)."""
+    is a viewer's logo too). The logo is set by whoever may delete the graph, as its
+    label is (#904, B7): a member, who writes its data, may not."""
     from naas_abi.apps.nexus.apps.api.app.services.graph.service import (
         GRAPH_LOGO_PATH,
         NEXUS_GRAPH_URI,
@@ -515,12 +517,15 @@ async def test_a_graph_logo_path_is_checked_once_when_set_then_shown_to_its_read
     g = await make_graph(app)
     graph = {"workspace_id": WS, "graph_uri": g}
     async with client(app, "member") as member:
+        body = {**graph, "kind": "path", "value": OWN}
+        assert (await member.post("/api/graph/logo", json=body)).status_code == 403
+    async with client(app, "admin") as owner:
         for key, expected in ((OTHER, 403), (platform, 403), (OWN, 200)):
             body = {**graph, "kind": "path", "value": key}
-            assert (await member.post("/api/graph/logo", json=body)).status_code == expected, key
-        assert (await member.get("/api/graph/logo", params=graph)).json()["logo_path"] == OWN
+            assert (await owner.post("/api/graph/logo", json=body)).status_code == expected, key
+        assert (await owner.get("/api/graph/logo", params=graph)).json()["logo_path"] == OWN
         not_an_image = {**graph, "kind": "path", "value": "naas_abi/workspace-drive/ws-1/a.txt"}
-        assert (await member.post("/api/graph/logo", json=not_an_image)).status_code == 400
+        assert (await owner.post("/api/graph/logo", json=not_an_image)).status_code == 400
     async with client(app, "viewer") as viewer:
         assert (await viewer.get("/api/graph/logo/image", params=graph)).status_code == 200
     # Set by someone who reads Platform Files (an admin): the viewer sees it all the same.

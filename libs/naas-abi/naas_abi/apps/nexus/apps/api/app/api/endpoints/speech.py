@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -9,8 +10,10 @@ import httpx
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse, Response
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
+    User,
     get_current_user_required,
 )
+from naas_abi.apps.nexus.apps.api.app.services import usage_limits
 from naas_abi.apps.nexus.apps.api.app.services.iam.any_workspace import (
     allowed_in_any_workspace,
 )
@@ -33,6 +36,10 @@ OPENAI_TTS_MODEL = "tts-1"
 OPENAI_TTS_VOICE = "alloy"
 
 MAX_INPUT_CHARS = 3500
+# What of a request's text is prepared at most: preparing is regex work on the
+# request's thread, and only MAX_INPUT_CHARS of the result is spoken. A longer
+# reply is still accepted and read from its start.
+MAX_PREPARED_CHARS = 4 * MAX_INPUT_CHARS
 # Upgrade off Kokoro when the reply is long enough to feel like narration.
 NARRATION_MIN_CHARS = 220
 # Languages where Kokoro training data is thin (French has one voice, <11h).
@@ -109,6 +116,8 @@ _EN_WORDS = frozenset(
     {"the", "and", "you", "are", "is", "hello", "thanks", "with", "that", "this", "have", "what"}
 )
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(
     dependencies=[
         Depends(get_current_user_required),
@@ -119,23 +128,20 @@ router = APIRouter(
 
 
 class SpeechRequest(BaseModel):
-    text: str = Field(..., min_length=1)
-    voice: str | None = None
-    model: str | None = None
-    language: str | None = None
+    # Spoken: at most MAX_INPUT_CHARS of it once prepared.
+    text: str = Field(..., min_length=1, max_length=100_000)
+    voice: str | None = Field(default=None, max_length=100)
+    # One of ``allowed_speech_models()``: the platform's key pays for it.
+    model: str | None = Field(default=None, max_length=200)
+    language: str | None = Field(default=None, max_length=16)
 
 
 def _secret(name: str) -> str | None:
-    from naas_abi import ABIModule
-    from naas_abi_core.engine.call_context import as_service_account
+    # The platform's key, after the route authorized its caller: the secret
+    # store as ourselves, then the deployment's environment.
+    from naas_abi.apps.nexus.apps.api.app.services.platform_secret import platform_secret
 
-    # The platform's key, after the route authorized its caller: read as ourselves.
-    with as_service_account("api"):
-        value = ABIModule.get_instance().engine.services.secret.get(name)
-    if value is None:
-        return None
-    text = str(value).strip()
-    return text or None
+    return platform_secret(name)
 
 
 def resolve_speech_backend() -> tuple[str, str, str, str] | None:
@@ -177,6 +183,31 @@ def resolve_speech_backend() -> tuple[str, str, str, str] | None:
         )
 
     return None
+
+
+_SPEECH_MODEL_SECRETS = (
+    "OPENROUTER_TTS_MODEL",
+    "OPENROUTER_NARRATION_MODEL",
+    "OPENROUTER_NARRATION_MODEL_FAST",
+    "OPENAI_TTS_MODEL",
+)
+
+
+def allowed_speech_models() -> frozenset[str]:
+    """The models a caller may name (#904, C10): the platform's defaults, those its
+    secrets configure, and ``usage_limits.speech_models``."""
+    models = {
+        OPENROUTER_TTS_MODEL,
+        OPENROUTER_NARRATION_MODEL,
+        OPENROUTER_NARRATION_MODEL_FAST,
+        OPENAI_TTS_MODEL,
+    }
+    for name in _SPEECH_MODEL_SECRETS:
+        configured = (_secret(name) or "").strip()
+        if configured:
+            models.add(configured)
+    models.update(m.strip() for m in usage_limits.limits().speech_models if m.strip())
+    return frozenset(models)
 
 
 def prepare_speech_text(raw: str) -> str:
@@ -337,10 +368,18 @@ def resolve_model_and_voice_for_text(
 
 @router.post("", include_in_schema=True)
 @router.post("/", include_in_schema=False)
-async def synthesize_speech(body: SpeechRequest) -> Response:
-    prepared = prepare_speech_text(body.text)
+async def synthesize_speech(
+    body: SpeechRequest,
+    current_user: User = Depends(get_current_user_required),
+) -> Response:
+    # Counted before any work: a caller past its rate costs nothing more (#904, C10).
+    await usage_limits.speech_request(current_user.id)
+    prepared = prepare_speech_text(body.text[:MAX_PREPARED_CHARS])
     if not prepared:
         return JSONResponse({"error": "No speakable text provided"}, status_code=400)
+    explicit_model = (body.model or "").strip() or None
+    if explicit_model is not None and explicit_model not in allowed_speech_models():
+        return JSONResponse({"error": "Unknown speech model"}, status_code=400)
 
     backend = resolve_speech_backend()
     if backend is None:
@@ -354,12 +393,15 @@ async def synthesize_speech(body: SpeechRequest) -> Response:
             status_code=500,
         )
 
+    # The platform's key pays for what is spoken: the daily budget (#904, C10).
+    await usage_limits.speech_chars(current_user.id, chars=len(prepared))
+
     url, api_key, default_model, default_voice = backend
     model, voice, lang = resolve_model_and_voice_for_text(
         prepared,
         default_model=default_model,
         default_voice=default_voice,
-        explicit_model=(body.model or "").strip() or None,
+        explicit_model=explicit_model,
         explicit_voice=(body.voice or "").strip() or None,
         explicit_language=(body.language or "").strip() or None,
     )
@@ -394,21 +436,21 @@ async def synthesize_speech(body: SpeechRequest) -> Response:
             response = await client.post(url, headers=headers, json=payload)
     except httpx.TimeoutException:
         return JSONResponse({"error": "Speech request timed out"}, status_code=504)
+    # The provider's answer and the exception's text (addresses, keys it echoes)
+    # stay in the server log; the client gets a fixed message (#904, Cn7).
     except httpx.HTTPError as exc:
-        message = str(exc) if str(exc) else "Network error while calling speech API"
-        return JSONResponse({"error": message}, status_code=502)
-    except Exception as exc:
-        message = str(exc) if str(exc) else "Unknown error"
-        return JSONResponse({"error": message}, status_code=500)
+        logger.warning("Speech request failed: %s: %s", type(exc).__name__, exc)
+        return JSONResponse({"error": "The speech provider could not be reached"}, status_code=502)
+    except Exception:
+        logger.exception("Speech request failed")
+        return JSONResponse({"error": "Speech synthesis failed"}, status_code=500)
 
     if response.status_code >= 400:
-        detail = response.text if response.text else ""
+        logger.warning("Speech provider answered %s: %s", response.status_code, response.text[:500])
+        # A 502, never the provider's own status: its 401 is not the caller's session.
         return JSONResponse(
-            {
-                "error": f"Speech synthesis failed ({response.status_code})",
-                "detail": detail,
-            },
-            status_code=response.status_code,
+            {"error": f"Speech synthesis failed (the provider answered {response.status_code})"},
+            status_code=502,
         )
 
     content_type = response.headers.get("content-type") or "audio/mpeg"

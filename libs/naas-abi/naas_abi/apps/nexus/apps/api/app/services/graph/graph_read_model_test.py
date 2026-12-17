@@ -84,8 +84,9 @@ async def test_create_update_and_delete_are_projected_with_the_owner_workspace(w
     assert row is not None and (row.label, row.owner_workspace_id) == ("Sales", "ws-1")
     assert row.created_at is not None
 
-    service = await wired.service("member", "ws-1")
-    with wired.world.acting("member"):
+    # Renamed by whoever may delete it: the workspace's admin (#904, B7).
+    service = await wired.service("admin", "ws-1")
+    with wired.world.acting("admin"):
         await service.update_graph("ws-1", created.uri, "Sales EMEA", "Pipeline")
     row = await wired.read_model.catalog.get_graph(created.uri)
     assert row is not None and (row.label, row.description) == ("Sales EMEA", "Pipeline")
@@ -129,8 +130,8 @@ async def test_the_list_reads_the_read_model_once_built_and_stays_scoped(wired):
 @pytest.mark.asyncio
 async def test_the_list_carries_each_graphs_description_from_the_catalog_and_the_read_model(wired):
     created = await wired.create("member", "ws-1", "Sales")
-    service = await wired.service("member", "ws-1")
-    with wired.world.acting("member"):
+    service = await wired.service("admin", "ws-1")
+    with wired.world.acting("admin"):
         await service.update_graph("ws-1", created.uri, "Sales", "Orders and invoices")
     scope = await wired.world.view("member", "ws-1")
     from_catalog = GraphService(lambda: wired.world.store, access_scope=scope)
@@ -576,10 +577,12 @@ def test_a_logo_url_is_given_as_a_browser_loads_it(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_graph_holds_one_logo_a_url_or_a_path_set_only_by_its_writers(wired):
+async def test_a_graph_holds_one_logo_a_url_or_a_path_set_only_by_its_owner(wired):
+    """Like its label, a graph's logo is set by whoever may delete it: here the
+    workspace's admin. A member writes the graph's data, not its logo (#904, B7)."""
     sales = await wired.create("member", "ws-1", "Sales")
-    member = await wired.service("member", "ws-1")
-    with wired.world.acting("member"):
+    member = await wired.service("admin", "ws-1")
+    with wired.world.acting("admin"):
         assert await member.graph_logo("ws-1", sales.uri) == {
             "logo": None,
             "logo_path": None,
@@ -611,6 +614,7 @@ async def test_a_graph_holds_one_logo_a_url_or_a_path_set_only_by_its_writers(wi
             "logo_path": None,
             "logo_src": None,
         }
-    viewer = await wired.service("viewer", "ws-1")
-    with wired.world.acting("viewer"), pytest.raises(GraphAccessError):
-        await viewer.set_graph_logo("ws-1", sales.uri, "url", "https://example.org/x.png")
+    for person in ("member", "viewer"):
+        refused = await wired.service(person, "ws-1")
+        with wired.world.acting(person), pytest.raises(GraphAccessError):
+            await refused.set_graph_logo("ws-1", sales.uri, "url", "https://example.org/x.png")

@@ -60,13 +60,16 @@ if [[ -z "${FUSEKI_ADMIN_PASSWORD:-}" ]]; then
   exit 1
 fi
 
-AUTH=(-u "${FUSEKI_ADMIN_USER}:${FUSEKI_ADMIN_PASSWORD}")
+# The password reaches curl on its stdin (-K -), never on its command line,
+# which every user of the machine reads in the process list.
+AUTH_HEADER="Authorization: Basic $(printf '%s:%s' "$FUSEKI_ADMIN_USER" "$FUSEKI_ADMIN_PASSWORD" | base64 | tr -d '\n')"
+_curl() { printf 'header = "%s"\n' "$AUTH_HEADER" | curl -K - "$@"; }
 BASE="${FUSEKI_URL%/}"
 
 # Trigger an async admin task and echo the task id it returns.
 _trigger() {
   local path="$1"
-  curl -fsS -X POST "${AUTH[@]}" "${BASE}${path}" \
+  _curl -fsS -X POST "${BASE}${path}" \
     | grep -o '"taskId"[^,}]*' | grep -o '[0-9]\+' | head -n1
 }
 
@@ -77,7 +80,7 @@ _wait_for_task() {
   echo "  ${label}: task ${task_id} running…"
   for _ in $(seq 1 120); do
     local body
-    body="$(curl -fsS "${AUTH[@]}" "${BASE}/\$/tasks/${task_id}")" || true
+    body="$(_curl -fsS "${BASE}/\$/tasks/${task_id}")" || true
     if echo "$body" | grep -q '"finished"'; then
       if echo "$body" | grep -qi '"success"[[:space:]]*:[[:space:]]*false'; then
         echo "  ${label}: FAILED — ${body}" >&2

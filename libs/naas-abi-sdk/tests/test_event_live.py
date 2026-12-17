@@ -51,6 +51,25 @@ def test_live_events_keep_to_the_subscribed_type():
     asyncio.run(scenario())
 
 
+def test_live_events_drop_what_jetstream_delivered_there():
+    """A module fetching from its own queue picks where JetStream delivers:
+    an event of the right type, delivered so, carries JetStream's
+    acknowledgement as its reply, and is no live event."""
+
+    async def scenario():
+        delivered = _msg(OWN)
+        delivered.reply = "$JS.ACK.naas-abi-x.c.1.5.5.1.0"
+        status = SimpleNamespace(data=b"", reply="", headers={"Status": "408"})
+        published = _msg(OWN)
+        published.reply = ""
+        live = LiveEvents(Subscription(delivered, status, published), OWN)
+        assert await live.next_msg(timeout=1) is published
+        iterated = LiveEvents(Subscription(delivered, status, published), OWN)
+        assert [m async for m in iterated.messages] == [published]
+
+    asyncio.run(scenario())
+
+
 class Bus:
     def __init__(self):
         self.published, self.subscribed = [], []

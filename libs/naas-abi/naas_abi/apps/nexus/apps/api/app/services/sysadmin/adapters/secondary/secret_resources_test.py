@@ -40,7 +40,7 @@ class DictSecrets(ISecretAdapter):
 
 @pytest.fixture(autouse=True)
 def isolated_environment(monkeypatch):
-    # The dotenv adapter mirrors writes into os.environ.
+    # Whatever a test sets in os.environ stays in it.
     monkeypatch.setattr(os, "environ", os.environ.copy())
 
 
@@ -96,6 +96,18 @@ def test_invalid_names_are_rejected(dotenv, bad):
         asyncio.run(SecretResources(Secret([dotenv])).write(bad, b"v"))
 
 
+@pytest.mark.parametrize("name", ["PYTHONPATH", "LD_PRELOAD", "HTTPS_PROXY", "ABI_API_KEY"])
+def test_process_and_platform_names_are_refused(dotenv, tmp_path, name):
+    before = os.environ.get(name)
+    resources = SecretResources(Secret([dotenv]))
+
+    with pytest.raises(InvalidResource):
+        asyncio.run(resources.write(name, b"/uploads/x"))
+
+    assert os.environ.get(name) == before
+    assert name not in (tmp_path / ".env").read_text()
+
+
 def test_values_must_be_text_and_cannot_be_downloaded(dotenv):
     resources = SecretResources(Secret([dotenv]))
 
@@ -103,3 +115,13 @@ def test_values_must_be_text_and_cannot_be_downloaded(dotenv):
         asyncio.run(resources.write("BINARY", b"\xff\xfe"))
     with pytest.raises(UnsupportedOperation):
         asyncio.run(resources.download("alpha", max_bytes=100))
+
+
+def test_a_platform_name_an_older_file_holds_can_be_deleted(tmp_path):
+    path = tmp_path / ".env"
+    path.write_text("PYTHONPATH=/uploads/x\n")
+    resources = SecretResources(Secret([DotenvSecretSecondaryAdaptor(str(path))]))
+
+    asyncio.run(resources.delete("PYTHONPATH"))
+
+    assert "PYTHONPATH" not in path.read_text()

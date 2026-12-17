@@ -1,37 +1,27 @@
-/** Workspace context when the app runs inside Nexus (iframe). */
+/**
+ * The page inside Nexus. Nexus opens a bundled app sandboxed, on its API's
+ * origin, at /app-module/<grant>/<module>/<app>/..., with ?workspace=<id>:
+ * the page reads both from its own URL and never from the window that frames
+ * it (a sandboxed page cannot). The grant is its credential for the API paths
+ * its manifest declares (api_paths), and nowhere else.
+ */
 
-function parentWindow() {
-  try {
-    return window.parent !== window && window.parent.location.pathname
-      ? window.parent
-      : null;
-  } catch {
-    return null;
-  }
+const GRANT_IN_PATH = /^\/app-module\/([^/]+)\//;
+
+function nexusGrant() {
+  const match = GRANT_IN_PATH.exec(window.location.pathname);
+  return match ? decodeURIComponent(match[1]) : null;
 }
 
 export function nexusWorkspaceId() {
-  const parent = parentWindow();
-  const path = parent ? parent.location.pathname : "";
-  const match = String(path).match(/\/workspace\/([^/?#]+)/);
-  if (match) return match[1];
-  const param = new URLSearchParams(window.location.search).get("workspace");
-  if (param) return param;
-  const referrer = String(document.referrer || "").match(/\/workspace\/([^/?#]+)/);
-  return referrer ? referrer[1] : null;
+  return new URLSearchParams(window.location.search).get("workspace") || null;
 }
 
 export function nexusAuthHeaders() {
-  const parent = parentWindow() || window;
-  try {
-    const raw = parent.localStorage.getItem("nexus-auth");
-    const token = raw ? JSON.parse(raw)?.state?.token || null : null;
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
+  const grant = nexusGrant();
+  return grant ? { Authorization: `Bearer ${grant}` } : {};
 }
 
 export function isBundledInNexus() {
-  return window.location.pathname.startsWith("/app-html/");
+  return nexusGrant() !== null || window.location.pathname.startsWith("/app-html/");
 }

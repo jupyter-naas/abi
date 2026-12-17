@@ -373,7 +373,9 @@ def test_standalone_creates_a_repository_of_its_own(tmp_path: Path) -> None:
         "src/research"
     ]
     dockerfile = (repo / "Dockerfile").read_text()
-    assert "FROM python:3.12-slim" in dockerfile
+    assert re.search(
+        r"^FROM python:3\.12\.\d+-slim@sha256:[0-9a-f]{64}", dockerfile, re.MULTILINE
+    )
     assert "find_spec('naas_abi_core')" in dockerfile
     assert 'ENTRYPOINT ["python", "-m", "research"]' in dockerfile
     for path in _python_files(repo):

@@ -74,7 +74,7 @@ describe('Add people dialog', () => {
     await mounted!.click(dialog()!.querySelector('[data-action="invite"]'));
     await mounted!.flush();
     expect(api.addMember).toHaveBeenCalledWith('ws-1', expect.objectContaining({ userId: 'usr_flo' }));
-    expect(onAdded).toHaveBeenCalledWith(FLO, true);
+    expect(onAdded).toHaveBeenCalledWith(FLO, true, false);
     expect(onClose).toHaveBeenCalled();
   });
 

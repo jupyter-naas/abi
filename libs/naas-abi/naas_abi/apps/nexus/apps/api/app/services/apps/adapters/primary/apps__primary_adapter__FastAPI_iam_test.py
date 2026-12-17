@@ -53,6 +53,7 @@ def _world(flags: FeatureFlagsConfig | None, monkeypatch):
     monkeypatch.setattr(access, "remote_app_workspace", the_named_workspace)
     app = FastAPI()
     app.include_router(adapter.router, prefix="/api/apps")
+    app.include_router(adapter.public_router, prefix="/api/apps")
     user = {"id": "member"}
     app.dependency_overrides[get_current_user_required] = lambda: SimpleNamespace(
         id=user["id"], email=f"{user['id']}@example.com"
@@ -287,9 +288,55 @@ async def test_an_admin_or_owner_with_no_policy_lists_and_opens_no_app(world) ->
             assert (await http.post("/api/apps/remote-grant", json=remote)).status_code == 403
 
 
+@pytest.mark.asyncio
+async def test_a_link_names_the_grant_url_the_app_opens_at(world) -> None:
+    """#904 G2: the web app frames ``/app-module/<grant>/…`` on the API origin,
+    sandboxed, never ``/app-html/`` on its own origin."""
+    world.iam.allow_scope("member", ModuleScope("app", "acme.ops", "map"), world.scope)
+    async with world.as_("member") as http:
+        answer = await http.post(
+            "/api/apps/access-token", json={"workspace_id": "ws-1", "app_id": APP}
+        )
+    body = answer.json()
+    assert answer.status_code == 200
+    assert body["path"] == f"/app-module/{body['access_token']}/acme/ops/map/"
+    assert body["path_prefix"] == "/app-html/acme/ops/map/"
+
+
+@pytest.mark.asyncio
+async def test_the_listing_hands_out_no_demo_credentials(world, monkeypatch) -> None:
+    """#904 Cn2: a manifest's or a module configuration's demo login and
+    password reached every user who may open the app."""
+    app = adapter._build_app_info(
+        "acme.ops",
+        Path("/modules/map"),
+        {"name": "Map", "demo_login": "demo@acme", "demo_password": "demo1234"},
+    ).model_copy(update={"installed": True})
+    monkeypatch.setattr(adapter, "_scan_apps_catalog", lambda: (app,))
+    world.iam.allow_scope("member", ModuleScope("app", "acme.ops", "map"), world.scope)
+    async with world.as_("member") as http:
+        listed = await http.get("/api/apps/?workspace_id=ws-1")
+    assert listed.status_code == 200
+    assert "demo1234" not in listed.text and "demo@acme" not in listed.text
+    assert all("demo_password" not in a and "demo_login" not in a for a in listed.json()["apps"])
+
+
+def _pem() -> str:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    return key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    ).decode()
+
+
 def _sso_catalog(monkeypatch, **settings):
-    """Two apps of one module, each a portal on its own host with its own
-    secret, and the live settings the SSO route reads (overridable per test)."""
+    """Apps of one module, each a portal on its own host, the hostnames each
+    organization registers (ws-1 and ws-2 are org-1's), and the live settings the
+    SSO route reads (overridable per test)."""
+    from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import PagesSsoPortal
+
     portal = adapter._build_app_info(
         "acme.portal", Path("/modules/site"), {"name": "Site", "url": "https://portal.example.com"}
     )
@@ -298,10 +345,14 @@ def _sso_catalog(monkeypatch, **settings):
     )
     monkeypatch.setattr(adapter, "_scan_apps_catalog", lambda: (portal, other))
     live = SimpleNamespace(
-        pages_sso_secrets={
-            "acme.portal:site": "sso-test-secret",
-            "acme.portal:other": "other-test-secret",
-        },
+        pages_sso_signing_key=_pem(),
+        pages_sso_portals=[
+            PagesSsoPortal(
+                organization="org-1",
+                hostnames=["portal.example.com", "other.example.com", "localhost"],
+            ),
+            PagesSsoPortal(organization="beta", hostnames=["portal.two.example"]),
+        ],
         pages_sso_expire_seconds=60,
         nexus_env="local",
         frontend_url="http://localhost:3042",
@@ -310,7 +361,24 @@ def _sso_catalog(monkeypatch, **settings):
     for name, value in settings.items():
         setattr(live, name, value)
     monkeypatch.setattr(adapter, "_live_settings", lambda: live)
+
+    async def organization_of(workspace_id):
+        return {"ws-1": ("org-1", "one"), "ws-2": ("org-1", "one")}.get(workspace_id)
+
+    monkeypatch.setattr(adapter, "workspace_organization", organization_of)
     return portal, other, live
+
+
+def _verify(live, token: str, audience: str, organization_id: str = "org-1", **kwargs):
+    from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import public_jwks
+
+    return verify_pages_sso_token(
+        token,
+        jwks=public_jwks(live.pages_sso_signing_key),
+        audience=audience,
+        organization_id=organization_id,
+        **kwargs,
+    )
 
 
 def _deny(world, role: str, action: str, resource: str) -> None:
@@ -389,33 +457,58 @@ async def test_sso_names_an_app_of_the_catalog_the_caller_may_open(world, monkey
 
 
 @pytest.mark.asyncio
-async def test_an_app_without_a_secret_has_no_portal_sign_in(world, monkeypatch) -> None:
-    """An app ``pages_sso_secrets`` does not list gets no token: 404 for someone
-    who may open it, 403 for someone who may not (the secret is looked up after
-    OpenApp, so the 404 tells nothing to the latter). An empty secret is none."""
+async def test_a_pages_sso_token_is_for_a_portal_of_the_workspaces_organization(
+    world, monkeypatch
+) -> None:
+    """#904 C13: a token went to anyone for any hostname, and every portal held the
+    secret that signed it. Now the app's host must be registered to the
+    workspace's organization, the token names that organization, and portals
+    verify with the public key set, which holds no private part."""
+    from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import PagesSsoPortal
+
     portal, other, live = _sso_catalog(monkeypatch)
-    live.pages_sso_secrets = {other.app_id: "other-test-secret"}
+    foreign = adapter._build_app_info(
+        "acme.portal", Path("/modules/foreign"), {"name": "B", "url": "https://portal.two.example"}
+    )
+    monkeypatch.setattr(adapter, "_scan_apps_catalog", lambda: (portal, other, foreign))
+    for name in ("site", "other", "foreign"):
+        world.iam.allow_scope("member", ModuleScope("app", "acme.portal", name), world.scope)
+    async with world.as_("member") as http:
+        own = await _sso(http, audience="Portal.Example.com", app_id=portal.app_id)
+        other_orgs = await _sso(http, audience="portal.two.example", app_id=foreign.app_id)
+        jwks = await http.get("/api/apps/pages-sso/jwks.json")
+        live.pages_sso_portals = [PagesSsoPortal(organization="org-1", hostnames=[])]
+        unregistered = await _sso(http, audience="other.example.com", app_id=other.app_id)
+
+    assert own.status_code == 200, own.text
+    assert own.json()["organization_id"] == "org-1"
+    assert other_orgs.status_code == 403 and unregistered.status_code == 403
+    assert all("d" not in key for key in jwks.json()["keys"])
+    token = own.json()["token"]
+    assert _verify(live, token, "portal.example.com") == "member@example.com"
+    assert _verify(live, token, "portal.example.com", organization_id="org-2") is None
+
+
+@pytest.mark.asyncio
+async def test_pages_sso_is_off_without_a_signing_key(world, monkeypatch) -> None:
+    """No key: 503 for someone who may open the app, 403 for someone who may not
+    (the key is looked up after OpenApp), and no key set to publish."""
+    portal, _, live = _sso_catalog(monkeypatch, pages_sso_signing_key="")
     world.iam.allow_scope("member", ModuleScope("app", "acme.portal", "site"), world.scope)
     async with world.as_("member") as http:
-        missing = await _sso(http, audience="portal.example.com", app_id=portal.app_id)
-        assert missing.status_code == 404
-        assert missing.json()["detail"] == "This app has no portal sign-in"
+        minted = await _sso(http, audience="portal.example.com", app_id=portal.app_id)
+        jwks = await http.get("/api/apps/pages-sso/jwks.json")
     async with world.as_("viewer") as http:
-        assert (
-            await _sso(http, audience="portal.example.com", app_id=portal.app_id)
-        ).status_code == 403
-    live.pages_sso_secrets = {portal.app_id: "", other.app_id: "other-test-secret"}
-    async with world.as_("member") as http:
-        assert (
-            await _sso(http, audience="portal.example.com", app_id=portal.app_id)
-        ).status_code == 404
+        refused = await _sso(http, audience="portal.example.com", app_id=portal.app_id)
+    assert minted.status_code == 503
+    assert jwks.status_code == 404
+    assert refused.status_code == 403
 
 
 @pytest.mark.asyncio
 async def test_two_apps_on_one_host_do_not_accept_each_other_s_tokens(world, monkeypatch) -> None:
-    """Both apps on ``localhost``, one through the dev map, each with its own
-    secret. A's token does not verify with B's secret; with A's it does, and a
-    portal naming B refuses it."""
+    """Both apps on ``localhost``, one through the dev map: a portal naming B
+    refuses A's token, and the other way round."""
     site, _, live = _sso_catalog(
         monkeypatch, nexus_dev_app_urls="acme.portal:site=http://localhost:9"
     )
@@ -423,7 +516,6 @@ async def test_two_apps_on_one_host_do_not_accept_each_other_s_tokens(world, mon
         "acme.portal", Path("/modules/local"), {"name": "Local", "url": "http://localhost:8080/"}
     )
     monkeypatch.setattr(adapter, "_scan_apps_catalog", lambda: (site, local))
-    live.pages_sso_secrets = {site.app_id: "secret-a", local.app_id: "secret-b"}
     for name in ("site", "local"):
         world.iam.allow_scope("member", ModuleScope("app", "acme.portal", name), world.scope)
     async with world.as_("member") as http:
@@ -431,18 +523,9 @@ async def test_two_apps_on_one_host_do_not_accept_each_other_s_tokens(world, mon
         b = await _sso(http, audience="localhost", app_id=local.app_id)
     assert a.status_code == 200 and b.status_code == 200, (a.text, b.text)
     token_a, token_b = a.json()["token"], b.json()["token"]
-    assert verify_pages_sso_token(token_a, secret="secret-b", audience="localhost") is None
-    assert verify_pages_sso_token(token_b, secret="secret-a", audience="localhost") is None
-    assert (
-        verify_pages_sso_token(token_a, secret="secret-a", audience="localhost", app_id=site.app_id)
-        == "member@example.com"
-    )
-    assert (
-        verify_pages_sso_token(
-            token_a, secret="secret-a", audience="localhost", app_id=local.app_id
-        )
-        is None
-    )
+    assert _verify(live, token_a, "localhost", app_id=site.app_id) == "member@example.com"
+    assert _verify(live, token_a, "localhost", app_id=local.app_id) is None
+    assert _verify(live, token_b, "localhost", app_id=site.app_id) is None
 
 
 @pytest.mark.asyncio
@@ -453,7 +536,7 @@ async def test_open_app_mints_sso_for_that_person_and_that_app_only(world, monke
     proof for a different app. The audience is compared and minted as a
     hostname, whatever its case or spaces.
     """
-    portal, other, _ = _sso_catalog(monkeypatch)
+    portal, other, live = _sso_catalog(monkeypatch)
     world.iam.allow_scope("member", ModuleScope("app", "acme.portal", "site"), world.scope)
     async with world.as_("viewer") as http:
         assert (
@@ -475,16 +558,12 @@ async def test_open_app_mints_sso_for_that_person_and_that_app_only(world, monke
         assert minted.status_code == 200, minted.text
         assert minted.json()["audience"] == "portal.example.com"
         token = minted.json()["token"]
-        check = {"secret": "sso-test-secret", "audience": "portal.example.com"}
         # A portal that ignores the ``app`` claim still accepts it.
-        assert verify_pages_sso_token(token, **check) == "member@example.com"
-        assert verify_pages_sso_token(token, app_id=portal.app_id, **check) == "member@example.com"
-        assert verify_pages_sso_token(token, app_id=other.app_id, **check) is None
-        # Signed with this app's secret, not the other app's.
-        assert (
-            verify_pages_sso_token(token, secret="other-test-secret", audience="portal.example.com")
-            is None
+        assert _verify(live, token, "portal.example.com") == "member@example.com"
+        assert _verify(live, token, "portal.example.com", app_id=portal.app_id) == (
+            "member@example.com"
         )
+        assert _verify(live, token, "portal.example.com", app_id=other.app_id) is None
         assert "someone-else@" not in token
 
 

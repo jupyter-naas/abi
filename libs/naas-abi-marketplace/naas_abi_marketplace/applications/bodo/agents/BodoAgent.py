@@ -67,7 +67,7 @@ Your responses should be short, factual, and focused on analytical insights rath
         if agent_configuration is None:
             agent_configuration = AgentConfiguration(system_prompt=cls.system_prompt)
         if agent_shared_state is None:
-            agent_shared_state = AgentSharedState(thread_id="0")
+            agent_shared_state = AgentSharedState()
 
         return cls(
             name=cls.name,

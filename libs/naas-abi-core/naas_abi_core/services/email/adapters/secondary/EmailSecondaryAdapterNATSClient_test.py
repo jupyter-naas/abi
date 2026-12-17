@@ -99,6 +99,22 @@ def test_raise_for_error_maps_internal_to_runtime_error():
         _raise_for_error(common_pb2.CallError(code="INTERNAL", message="boom"))
 
 
+def test_raise_for_error_maps_invalid_recipient_only():
+    from naas_abi_core.services.email.EmailPorts import InvalidRecipient
+
+    with pytest.raises(InvalidRecipient):
+        _raise_for_error(
+            common_pb2.CallError(code="INVALID_RECIPIENT", message="not an address")
+        )
+    # The primary's "invalid protobuf request" is no recipient error.
+    with pytest.raises(RuntimeError, match="INVALID_ARGUMENT"):
+        _raise_for_error(
+            common_pb2.CallError(
+                code="INVALID_ARGUMENT", message="invalid protobuf request"
+            )
+        )
+
+
 def test_raise_for_error_maps_email_delivery_failed_to_its_error():
     from naas_abi_core.services.email.EmailPorts import EmailDeliveryError
 

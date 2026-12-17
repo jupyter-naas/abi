@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import { useOrganizationStore, OrganizationBranding } from '@/stores/organization';
+import { safeFontStylesheetUrl } from '@/lib/branding-values';
 
 /**
  * Returns true if a hex color is "light" (should use dark text).
@@ -190,8 +191,8 @@ export default function OrgLoginPage() {
         fontFamily: branding?.fontFamily || undefined,
       }}
     >
-      {branding?.fontUrl && (
-        <link rel="stylesheet" href={branding.fontUrl} />
+      {safeFontStylesheetUrl(branding?.fontUrl) && (
+        <link rel="stylesheet" href={safeFontStylesheetUrl(branding?.fontUrl)} />
       )}
       {/* Custom placeholder color when input bg is set */}
       {inputPlaceholderColor && (

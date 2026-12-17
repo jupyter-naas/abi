@@ -31,8 +31,28 @@ class Pkce:
         self.nonce = secrets.token_urlsafe(12)
 
 
-def browser(service, **headers) -> TestClient:
+class AsCaller:
+    """The scope the app host builds: the caller discovery verified. Nexus's
+    trusted route calls as its own account ``api``, acting for nobody."""
+
+    def __init__(self, app, name="api", kind="service_account", user_id=""):
+        self.app, self.name, self.kind, self.user_id = app, name, kind, user_id
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            scope["abi"] = {
+                "user_id": self.user_id,
+                "principal": {"id": self.name, "kind": self.kind, "name": self.name},
+            }
+        await self.app(scope, receive, send)
+
+
+def browser(service, *, caller: str | None = "api", user_id: str = "", **headers):
+    """A browser reaching the provider through Nexus's route (``caller`` "api"),
+    or another caller of the app over NATS; None: no app host at all."""
     app = IdPWeb(service).app()
+    if caller is not None:
+        app = AsCaller(app, name=caller, user_id=user_id)
     client = TestClient(
         app,
         base_url=HOST,

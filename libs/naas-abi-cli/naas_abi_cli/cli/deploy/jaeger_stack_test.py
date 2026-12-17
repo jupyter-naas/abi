@@ -48,7 +48,10 @@ def test_jaeger_runs_by_default_and_keeps_its_traces_on_a_volume(stack: str) -> 
     jaeger = services["jaeger"]
     init = services["jaeger-init"]
 
-    assert re.fullmatch(r"jaegertracing/jaeger:2\.\d+\.\d+", jaeger["image"])
+    # By version and digest, as every stack image (#904, supply_chain_test).
+    assert re.fullmatch(
+        r"jaegertracing/jaeger:2\.\d+\.\d+@sha256:[0-9a-f]{64}", jaeger["image"]
+    )
     assert init["image"] == jaeger["image"]
     for service in (jaeger, init):
         assert "profiles" not in service

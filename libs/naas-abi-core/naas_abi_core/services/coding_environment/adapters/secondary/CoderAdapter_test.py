@@ -645,3 +645,150 @@ def test_status_carries_owner_and_template_when_known() -> None:
     status = _adapter(session).get_status(workspace_id="ws-7")
 
     assert (status.owner, status.template) == ("user-7", "docker")
+
+
+# -- C14: the access token is never unscoped ------------------------------------------
+
+
+def test_get_access_never_falls_back_to_an_unscoped_token() -> None:
+    """A Coder that refuses the ``application_connect`` scope gets no token at
+    all: a token in a URL must not open the Coder API as the user."""
+    session = FakeSession(
+        [
+            (
+                "POST",
+                "/users/user-1/keys/tokens",
+                FakeResponse(400, {"message": "bad scope"}, "bad scope"),
+            ),
+            ("GET", "/workspaces/ws-1", FakeResponse(200, _RUNNING_WORKSPACE)),
+        ]
+    )
+    with pytest.raises(Exception):
+        _adapter(session).get_access(
+            workspace_id="ws-1", user_id="user-1", app_slug="code-server"
+        )
+    mints = [c for c in session.calls if c["method"] == "POST"]
+    assert len(mints) == 1
+    assert mints[0]["json"]["scope"] == "application_connect"
+
+
+# -- Cn5: a principal's older account follows it to its new username -------------------
+
+
+def test_a_principal_takes_its_older_account_under_its_new_username() -> None:
+    """Usernames come from stable ids now: the account a principal made under a
+    display name is renamed, not duplicated (Coder keys users by email)."""
+    old = {"id": "user-1", "username": "alice", "email": "a@b.c", "roles": []}
+    session = FakeSession(
+        [
+            ("GET", "/users/u-0123456789abcdef", FakeResponse(404, {}, "nf")),
+            ("GET", "/organizations/default", FakeResponse(200, {"id": "org-1"})),
+            (
+                "POST",
+                "/users",
+                FakeResponse(400, {"message": "email already in use"}, "email already in use"),
+            ),
+            ("GET", "/users?q=", FakeResponse(200, {"users": [old]})),
+            ("PUT", "/users/user-1/profile", FakeResponse(200, {**old, "username": "u-0123456789abcdef"})),
+        ]
+    )
+    adapter = _adapter(session)
+    assert (
+        adapter.ensure_user(
+            external_id="usr-a",
+            email="a@b.c",
+            username="u-0123456789abcdef",
+            vouched_email=True,
+        )
+        == "user-1"
+    )
+    rename = session.find("PUT", "/users/user-1/profile")
+    assert rename is not None and rename["json"]["username"] == "u-0123456789abcdef"
+    assert adapter.find_user(external_id="usr-a") == "user-1"
+
+
+@pytest.mark.parametrize(
+    "found, vouched",
+    [
+        ({"id": "user-1", "email": "a@b.c", "roles": []}, False),
+        ({"id": "user-1", "email": "a@b.c", "roles": [{"name": "owner"}]}, True),
+    ],
+)
+def test_an_older_account_is_never_renamed_for_an_unvouched_caller_or_an_admin(
+    found, vouched
+) -> None:
+    session = FakeSession(
+        [
+            ("GET", "/users/u-0123456789abcdef", FakeResponse(404, {}, "nf")),
+            ("GET", "/organizations/default", FakeResponse(200, {"id": "org-1"})),
+            ("POST", "/users", FakeResponse(409, {"message": "exists"}, "exists")),
+            ("GET", "/users?q=", FakeResponse(200, {"users": [found]})),
+        ]
+    )
+    with pytest.raises(AccessDeniedError):
+        _adapter(session).ensure_user(
+            external_id="usr-a",
+            email="a@b.c",
+            username="u-0123456789abcdef",
+            vouched_email=vouched,
+        )
+    assert session.find("PUT", "/profile") is None
+
+
+# -- Hn10: the admin token is renewed before it ends ----------------------------------
+
+
+def test_the_admin_token_is_renewed_before_it_ends(monkeypatch) -> None:
+    import datetime as dt
+
+    now = dt.datetime(2026, 12, 1, tzinfo=dt.UTC)
+    soon = (now + dt.timedelta(days=3)).isoformat()
+    session = FakeSession(
+        [
+            ("GET", "/users/me/keys/abcdef1234", FakeResponse(200, {"expires_at": soon})),
+            ("POST", "/users/me/keys/tokens", FakeResponse(201, {"key": "fresh-token"})),
+            ("GET", "/workspaces/ws-1", FakeResponse(200, _RUNNING_WORKSPACE)),
+        ]
+    )
+    adapter = CoderAdapter(
+        access_url="https://coder.example.com",
+        wildcard_access_url="*.coder.example.com",
+        admin_token="abcdef1234-secret",
+        session=session,
+        admin_token_lifetime_seconds=30 * 86400,
+        admin_token_renew_before_seconds=10 * 86400,
+    )
+    monkeypatch.setattr(adapter, "_utcnow", lambda: now)
+    adapter.get_status(workspace_id="ws-1")
+    mint = session.find("POST", "/users/me/keys/tokens")
+    assert mint is not None
+    assert mint["headers"]["Coder-Session-Token"] == "abcdef1234-secret"
+    assert mint["json"]["lifetime"] == 30 * 86400 * 1_000_000_000
+    assert "scope" not in mint["json"] or mint["json"]["scope"] == "all"
+    # From then on, the new token.
+    assert session.calls[-1]["headers"]["Coder-Session-Token"] == "fresh-token"
+
+
+def test_an_admin_token_far_from_its_end_is_kept(monkeypatch) -> None:
+    import datetime as dt
+
+    now = dt.datetime(2026, 12, 1, tzinfo=dt.UTC)
+    later = (now + dt.timedelta(days=25)).isoformat()
+    session = FakeSession(
+        [
+            ("GET", "/users/me/keys/abcdef1234", FakeResponse(200, {"expires_at": later})),
+            ("GET", "/workspaces/ws-1", FakeResponse(200, _RUNNING_WORKSPACE)),
+        ]
+    )
+    adapter = CoderAdapter(
+        access_url="https://coder.example.com",
+        wildcard_access_url="*.coder.example.com",
+        admin_token="abcdef1234-secret",
+        session=session,
+    )
+    monkeypatch.setattr(adapter, "_utcnow", lambda: now)
+    adapter.get_status(workspace_id="ws-1")
+    adapter.get_status(workspace_id="ws-1")
+    assert session.find("POST", "/keys/tokens") is None
+    # Checked once, not on every request.
+    assert len([c for c in session.calls if "/keys/abcdef1234" in c["url"]]) == 1

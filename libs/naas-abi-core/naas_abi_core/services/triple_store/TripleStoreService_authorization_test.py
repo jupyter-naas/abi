@@ -318,7 +318,9 @@ class TestTripleStoreAuthorization(DataServiceContract):
                 denied=ok(["in default"]),
             ),
             Case(
-                "SERVICE needs every graph",
+                # Refused for every caller, broad ones included
+                # (TripleStoreService_federation_test.py): the answer names no graph.
+                "SERVICE is refused",
                 lambda t: t.query(
                     "SELECT * WHERE { SERVICE <http://elsewhere/sparql> { ?s ?p ?o } }"
                 ),
@@ -363,14 +365,14 @@ class TestTripleStoreAuthorization(DataServiceContract):
                     "WHERE { SERVICE <http://127.0.0.1:1/query> "
                     f"{{ GRAPH <{PRIVATE}> {{ ?s ?p ?o }} }} }}"
                 ),
-                nobody=HIDDEN,
+                nobody=DENY,
                 granted=DENY,
                 denied=DENY,
             ),
             Case(
                 "LOAD a forbidden graph of the store into a readable one",
                 lambda t: t.query(f"LOAD <{PRIVATE}> INTO GRAPH <{SHARED}>"),
-                nobody=HIDDEN,
+                nobody=DENY,
                 granted=DENY,
                 denied=DENY,
             ),

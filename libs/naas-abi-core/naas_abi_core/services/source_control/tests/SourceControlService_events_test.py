@@ -116,6 +116,9 @@ class _BlockedMergeAdapter(ISourceControlAdapter):
     def create_branch(self, **kwargs) -> Branch:
         return Branch(name="feature", commit_sha="sha")
 
+    def get_branch(self, **kwargs) -> Branch:
+        return Branch(name="main", commit_sha="0" * 40)
+
     def delete_branch(self, **kwargs) -> None:
         return None
 
@@ -175,6 +178,21 @@ class _BlockedMergeAdapter(ISourceControlAdapter):
 
     def mint_git_token(self, **kwargs) -> str:
         return "git-token"
+
+    def revoke_git_tokens(self, **kwargs) -> int:
+        return 0
+
+    def sweep_git_tokens(self, **kwargs) -> int:
+        return 0
+
+    def remove_collaborator(self, **kwargs) -> None:
+        return None
+
+    def list_user_repos(self, **kwargs) -> list[str]:
+        return []
+
+    def required_approvals(self, **kwargs) -> int:
+        return 0
 
 
 def _wired_service(adapter, events=None) -> SourceControlService:

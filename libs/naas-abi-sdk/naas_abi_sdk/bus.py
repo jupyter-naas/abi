@@ -19,11 +19,16 @@ from nats.js.errors import BadRequestError, NotFoundError
 
 from naas_abi_sdk import claim_check
 from naas_abi_sdk.broker_flush import flush_to_broker
+from naas_abi_sdk.messages import jetstream_answer
 from naas_abi_sdk.transport import Transport
 
 
 class ClaimCheckedSubscription:
-    """A nats-py subscription whose messages carry their stored payload."""
+    """A nats-py subscription whose messages carry their stored payload.
+
+    What JetStream delivered on the topic (a fetch another module aimed here,
+    ``messages.jetstream_answer``) is dropped: nothing published on a topic
+    looks like it."""
 
     def __init__(
         self,
@@ -33,14 +38,27 @@ class ClaimCheckedSubscription:
     ) -> None:
         self._nc, self._subscription, self._store = nc, subscription, store
 
-    async def next_msg(self, timeout: float = 1.0) -> Any:
-        msg = await self._subscription.next_msg(timeout=timeout)
-        return await claim_check.resolve_in_place(self._nc, msg, store=self._store)
+    async def next_msg(self, timeout: float | None = 1.0) -> Any:
+        """As nats-py's: None or 0 waits for as long as it takes."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout if timeout else None
+        while True:
+            remaining = (
+                max(deadline - loop.time(), 0.001) if deadline is not None else timeout
+            )
+            msg = await self._subscription.next_msg(timeout=remaining)
+            if not jetstream_answer(msg):
+                return await claim_check.resolve_in_place(
+                    self._nc, msg, store=self._store
+                )
 
     @property
     async def messages(self) -> Any:
         async for msg in self._subscription.messages:
-            yield await claim_check.resolve_in_place(self._nc, msg, store=self._store)
+            if not jetstream_answer(msg):
+                yield await claim_check.resolve_in_place(
+                    self._nc, msg, store=self._store
+                )
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._subscription, name)

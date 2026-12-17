@@ -26,6 +26,10 @@ const URL_SEARCH = vi.hoisted(() => ({ current: '' }));
 // Where the router was told to go.
 const PUSHED = vi.hoisted(() => [] as string[]);
 
+// The workspace's admin: only they change an agent (#904, the API refuses anyone else).
+vi.mock('@/hooks/use-workspace-administration', () => ({
+  useWorkspaceAdministration: () => ({ workspaceAdmin: true, organizationAdmin: false }),
+}));
 vi.mock('next/navigation', () => ({
   // `usePolicyHref` and the Enabled column read the policy picked from the URL.
   useSearchParams: () => new URLSearchParams(URL_SEARCH.current),

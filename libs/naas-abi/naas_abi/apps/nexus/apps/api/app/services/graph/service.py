@@ -24,6 +24,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.access import (
     GraphAccessScope,
     workspace_graph_operation,
 )
+from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary import graph_iam
 from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.nexus_catalog import (
     NexusCatalogStore,
 )
@@ -2977,7 +2978,17 @@ class GraphService:
         only the descriptive metadata held in the Nexus graph is rewritten. Acts as an
         upsert: a graph that exists in the store but was never registered as a
         ``KnowledgeGraph`` in the Nexus graph is registered as part of the edit.
+
+        The metadata is written as Nexus, and every workspace reading the graph
+        sees it: it is the graph's owner's, whoever may drop it, not every
+        workspace it is shared with for writing (#904, B7).
         """
+        if graph_uri not in await asyncio.to_thread(
+            graph_iam.allowed, "DropGraph", [graph_uri], user=None
+        ):
+            raise GraphAccessError(
+                "A graph's label, description and role are changed by whoever may delete it"
+            )
         updated = await asyncio.to_thread(
             self._update_graph_sync, graph_uri, label, description, role_label
         )
@@ -3039,10 +3050,18 @@ class GraphService:
     ) -> dict[str, str | None]:
         """Set a graph's logo in the Nexus graph: ``kind="url"`` holds ``value`` as its
         ``nexus:logo``, ``"path"`` as its ``nexus:logo_path``, ``None`` removes it. A
-        graph has one logo: setting one removes the other."""
+        graph has one logo: setting one removes the other.
+
+        Like its label (``update_graph``), the logo is written as Nexus and every
+        workspace reading the graph sees it: it is set by whoever may drop the graph,
+        not by every workspace it is shared with for writing (#904, B7)."""
         uri = URIRef(graph_uri)
         if uri in _PROTECTED_URIS:
             raise GraphProtectedError("Schema or Nexus graph cannot be edited.")
+        if graph_uri not in await asyncio.to_thread(
+            graph_iam.allowed, "DropGraph", [graph_uri], user=None
+        ):
+            raise GraphAccessError("A graph's logo is changed by whoever may delete it")
         if kind not in (None, "url", "path"):
             raise ValueError(f"Unknown logo kind: {kind}")
         clean = value.strip()

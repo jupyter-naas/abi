@@ -445,7 +445,7 @@ def create_agent(
 
     # Set shared state
     if agent_shared_state is None:
-        agent_shared_state = AgentSharedState(thread_id="0")
+        agent_shared_state = AgentSharedState()
 
     template_graph = Graph()
     template_graph.parse(TEMPLATE_ONTOLOGY, format="turtle")

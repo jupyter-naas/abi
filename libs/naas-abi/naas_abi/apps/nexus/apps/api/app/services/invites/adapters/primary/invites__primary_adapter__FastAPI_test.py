@@ -29,7 +29,9 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIP
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
 from naas_abi.apps.nexus.apps.api.app.services.invites import runtime as invites_runtime
 from naas_abi.apps.nexus.apps.api.app.services.invites.adapters.primary.invites__primary_adapter__FastAPI import (  # noqa: E501
+    _get_object_storage,
     idp_groups_router,
+    invitations_router,
 )
 from naas_abi.apps.nexus.apps.api.app.services.invites.adapters.secondary.engine import (
     EngineGrantsGateway,
@@ -140,6 +142,9 @@ async def api(team, nexus_db, monkeypatch):
     register_service_exception_handlers(app)  # as main.py does
     app.include_router(workspaces_module.router, prefix="/api/workspaces")
     app.include_router(idp_groups_router, prefix="/api/idp-groups")
+    app.include_router(invitations_router, prefix="/api/invitations")
+    # The drive profile sync of an accepted invitation (best effort) has no storage here.
+    app.dependency_overrides[_get_object_storage] = lambda: object()
     current: dict[str, Any] = {"id": "inviter"}
 
     async def session():
@@ -247,7 +252,8 @@ def _held(team, user: str) -> set[tuple[str, str | None]]:
 
 @pytest.mark.asyncio
 async def test_policies_are_no_longer_given_to_an_account(api, team):
-    """Someone who has an account is linked. Customer policies are no longer
+    """Someone who has an account is linked, and asked first when they signed in
+    and are not of the organization (#905). Customer policies are no longer
     attached to a person (#1589): an invite naming some is a 400 that leaves
     nothing behind; capability groups take their place."""
     body = {"email": "carl@example.com", "role": "viewer"}
@@ -267,4 +273,11 @@ async def test_policies_are_no_longer_given_to_an_account(api, team):
         "status": "active",
     }
     assert api.idp.asked == []
+    # Carl signed in before and is not of the organization: nothing until he accepts.
+    assert added.json()["status"] == "pending"
+    assert _held(team, "carl") == set()
+    async with api.as_("carl") as client:
+        invitation = added.json()["invitation"]["id"]
+        accepted = await client.post(f"/api/invitations/received/{invitation}/accept")
+    assert accepted.status_code == 200, accepted.text
     assert ("builtin.viewer", WS1) in _held(team, "carl")

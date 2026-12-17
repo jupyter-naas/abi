@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from naas_abi_core.apps.api import api as api_module
 from naas_abi_core.apps.api import workers as workers_module
+from naas_abi_core.apps.api.proxy_headers import ProxyHeadersMiddleware
 from naas_abi_core.engine.api_workers import API_WORKERS_ENV
 from naas_abi_core.engine.engine_configuration.EngineConfiguration import (
     ApiConfiguration,
@@ -82,7 +83,9 @@ def test_one_worker_serves_the_app_as_before(monkeypatch, uvicorn_run):
     _start(monkeypatch, nats=False)
 
     (run,) = uvicorn_run
-    assert run["app"] == "app"
+    # Behind the configured proxy's headers, as each worker is (#904).
+    assert isinstance(run["app"], ProxyHeadersMiddleware)
+    assert run["app"].app == "app"
     assert "workers" not in run
     assert API_WORKERS_ENV not in run["environ"]
 
@@ -208,10 +211,26 @@ class TestWorkerApp:
         self, monkeypatch, lifeline_calls
     ):
         monkeypatch.setattr(api_module, "_nats_mode", True)
-        monkeypatch.setattr(api_module, "get_app", lambda: "app")
+        monkeypatch.setattr(api_module, "get_served_app", lambda: "app")
 
         assert api_module.get_worker_app() == "app"
         assert lifeline_calls == [True]
+
+    def test_a_worker_reads_forwarded_headers_from_the_configured_proxy(
+        self, monkeypatch
+    ):
+        """#904: uvicorn's own forwarded-headers handling is off, so each
+        worker's app is behind the middleware, as one process's is."""
+
+        monkeypatch.setattr(api_module, "_nats_mode", False)
+        monkeypatch.setenv("FORWARDED_ALLOW_IPS", "127.0.0.1")
+        inner = FastAPI()
+        monkeypatch.setattr(api_module, "get_app", lambda: inner)
+
+        served = api_module.get_worker_app()
+
+        assert isinstance(served, ProxyHeadersMiddleware)
+        assert served.app is inner
 
     def test_a_worker_that_cannot_start_stops_the_others(self, monkeypatch):
         reasons: list[str] = []

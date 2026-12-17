@@ -71,7 +71,9 @@ export function AddPeople({
   workspaceId: string;
   /** Members already here: never suggested, even when the API still lists them. */
   memberIds?: ReadonlySet<string>;
-  onAdded: (candidate: MemberCandidate, emailSent: boolean) => void | Promise<void>;
+  /** `pending`: they were asked to join (#905: someone who signed in and is not of the
+   *  organization joins once they accept), not added. */
+  onAdded: (candidate: MemberCandidate, emailSent: boolean, pending: boolean) => void | Promise<void>;
   /** Opens the create page (the router's push). */
   navigate: (href: string) => void;
   /** Tests pass fakes. */
@@ -156,14 +158,14 @@ export function AddPeople({
     setAdding(candidate);
     setAddError('');
     try {
-      const { emailSent } = await client.addMember(workspaceId, {
+      const { emailSent, pending } = await client.addMember(workspaceId, {
         userId: candidate.user_id,
         level: null,
         admin: false,
         capabilities: [],
         notify,
       });
-      await onAdded(candidate, emailSent);
+      await onAdded(candidate, emailSent, pending === true);
       setPicked(null);
       setText('');
       setFound({ text: '', items: [] });

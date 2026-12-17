@@ -58,11 +58,12 @@ def _canonical(key: object) -> str | None:
 
 def is_idp(name: str) -> bool:
     """The built-in IdP: the account named ``idp``, or the module account of
-    the module ``idp`` (``module/<project>/idp``, how it runs by default)."""
-    from naas_abi_core.services.iam.modules import parse_account
+    the module ``idp`` in the platform's project (``module/<project>/idp``,
+    how it runs by default; ``modules.platform_project``). The same module of
+    another project is any other module."""
+    from naas_abi_core.services.iam.modules import platform_module
 
-    account = parse_account(name)
-    return name == IDP or (account is not None and account[1] == IDP)
+    return name == IDP or platform_module(name, IDP)
 
 
 def owned_prefix(name: str) -> str | None:

@@ -174,14 +174,17 @@ class ABIModule(BaseModule):
 Their own files stay relative (`assets/logo.svg`), so they resolve against
 their page in both the dev server and Nexus.
 
-Inside Nexus the page is a bundled app at `/app-html/<module>/<app>/web/index.html`,
-and from that iframe only `/app-html/` reaches the backend: a request to `/api/…`
-goes to the Nexus web host and 404s. An instance shown in Nexus therefore also
-mounts itself beside its page, at `/app-html/<module>/<app>/api`, and its page
-sets `data-people-api-base` on `<html>` to that mount before loading the shell.
-`web/lib/config.js` reads it, and `apiUrl()` moves URLs the data states under the
-declared prefix (portraits) onto it. A deployment's own instance does this from its
-`web/boot.js`.
+Inside Nexus the page is a bundled app. Nexus opens it sandboxed on the API's
+origin, at `/app-module/<grant>/<module>/<app>/web/index.html?workspace=<id>`:
+the page has no session and reads nothing of the window that frames it. It
+takes its workspace from `?workspace=` and sends its grant (the path segment
+after `/app-module/`) as `Authorization: Bearer` to its API (`web/lib/nexus.js`).
+Nexus accepts that grant, as the user, only on the `/api/` paths the app's
+`manifest.json` declares in `api_paths` (`["/api/people"]` here). An instance
+mounted under another prefix (`/api/their-people`) declares that prefix in its
+own manifest, and its page names it in `<meta name="people-api-base">` or in
+`data-people-api-base` on `<html>`; `web/lib/config.js` reads it, and `apiUrl()`
+moves URLs the data states under the declared prefix (portraits) onto it.
 
 Everything per-instance is resolved against the folder holding the config: brand
 files, `data.graph.file`, and `data.portrait_prefix`. Run one locally with

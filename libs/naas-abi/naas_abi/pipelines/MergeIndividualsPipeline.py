@@ -6,7 +6,10 @@ from langchain_core.tools import BaseTool, StructuredTool
 from naas_abi import ABIModule
 from naas_abi_core import logger
 from naas_abi_core.pipeline import Pipeline, PipelineConfiguration, PipelineParameters
-from naas_abi_core.services.triple_store.TripleStorePorts import ITripleStoreService
+from naas_abi_core.services.triple_store.TripleStorePorts import (
+    ITripleStoreService,
+    iri_n3,
+)
 from naas_abi_core.utils.Expose import APIRouter
 from naas_abi_core.utils.Graph import URI_REGEX
 from naas_abi_core.utils.SPARQL import SPARQLUtils
@@ -76,6 +79,7 @@ class MergeIndividualsPipeline(Pipeline):
         Returns:
             rdflib.query.Result: Query results containing all triples where the URI appears
         """
+        iri = iri_n3(uri)
         sparql_query = f"""
         PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
         PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
@@ -85,14 +89,14 @@ class MergeIndividualsPipeline(Pipeline):
         WHERE {{
             {{
                 # Find triples where the URI is the subject
-                <{uri}> ?p ?o .
-                BIND(<{uri}> AS ?s)
+                {iri} ?p ?o .
+                BIND({iri} AS ?s)
             }}
             UNION
             {{
                 # Find triples where the URI is the object
-                ?s ?p <{uri}> .
-                BIND(<{uri}> AS ?o)
+                ?s ?p {iri} .
+                BIND({iri} AS ?o)
             }}
         }}
         """

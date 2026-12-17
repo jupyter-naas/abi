@@ -16,7 +16,7 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.secondary.postgres 
 )
 from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import (
     Credential,
-    accepted_kinds,
+    accepts,
     bearer_credential,
 )
 from naas_abi.apps.nexus.apps.api.app.services.auth.port import AuthUserRecord
@@ -77,7 +77,7 @@ async def request_credential(request: Request, token: str | None) -> Credential 
         return None
     if token:
         found = await bearer_credential(token)
-        if found is not None and found.kind in accepted_kinds(routed_path(request)):
+        if found is not None and accepts(found, routed_path(request), request.method):
             return found
         if found is not None:
             state.nexus_credential_refused = found.kind
@@ -132,7 +132,7 @@ def _refuse(request: Request) -> HTTPException:
         # the account, a coding agent's key anywhere but the gateway.
         return HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"A {refused} credential cannot be used here",
+            detail=f"{'An' if refused[:1] in 'aeiou' else 'A'} {refused} credential cannot be used here",
         )
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,

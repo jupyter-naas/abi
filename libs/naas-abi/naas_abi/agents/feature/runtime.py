@@ -2,10 +2,10 @@
 
 Every feature tool follows the same rules as the HTTP adapter it mirrors:
 the signed-in user and Nexus workspace come from the chat boundary
-(``agent_user_id`` / ``agent_container``), membership is checked with the
-workspace service, and DB work runs on a fresh session (see
-``nexus_admin_tools._with_db``: tools run on worker threads, so they must not
-reuse the API process's asyncpg pool).
+(``agent_user_id`` / ``agent_container``), IAM is asked what the route asks
+(``require_action``: the same action on the same resource id), and DB work
+runs on a fresh session (see ``nexus_admin_tools._with_db``: tools run on
+worker threads, so they must not reuse the API process's asyncpg pool).
 
 Read request ContextVars *before* ``run`` / ``run_db``: those may hop to a
 fresh thread, which starts with an empty context.
@@ -14,7 +14,7 @@ fresh thread, which starts with an empty context.
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, is_dataclass
 from datetime import date, datetime
@@ -123,17 +123,64 @@ def request_context(user_id: str) -> Any:
 
 
 async def require_action(
-    user_id: str, workspace_id: str, action: str, *, id: str | tuple[str, ...] = "-"
+    user_id: str,
+    workspace_id: str | None,
+    action: str,
+    *,
+    id: str | Sequence[str] = "-",
+    feature: str | None = None,
 ) -> dict[str, str] | None:
     """None when IAM lets the user perform ``action`` in the workspace (the check
-    its route makes), else an error dict for the model."""
+    its route makes: same action, resource id and feature), else an error dict
+    for the model. ``workspace_id`` None decides where a route that names no
+    workspace does (My Files: at the platform)."""
     from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ, AuthzDenied
 
     try:
-        await AUTHZ.require(action, user=user_id, workspace=workspace_id, id=id)
+        await AUTHZ.require(
+            action, user=user_id, workspace=workspace_id, id=id, feature=feature
+        )
     except AuthzDenied:
         return {"error": "You do not have access to this in this workspace."}
     return None
+
+
+def check_project_action(
+    kind: str, action: str, slug: str = "-"
+) -> dict[str, str] | None:
+    """What the office routers (``slides``, ``documents``, ``sheets``) check for
+    ``action`` on ``project/<kind>/<slug>`` (``project_guard``, or the route's own
+    ``authz.require``), for this turn's user in this turn's workspace. ``slug``
+    ``-`` is the form of a list or a create. None when it passes."""
+    ctx = tool_context()
+    if isinstance(ctx, dict):
+        return ctx
+    user_id, workspace_id = ctx
+    return run(
+        require_action(
+            user_id, workspace_id, action, id=(kind, slug or "-"), feature=kind
+        )
+    )
+
+
+def readable_project_slugs(kind: str, slugs: Sequence[str]) -> set[str]:
+    """The ``kind`` projects of a list this turn's user may read, as the office
+    list routes filter theirs (``readable_projects``: ``GetProject`` on each)."""
+    from types import SimpleNamespace
+
+    from naas_abi.apps.nexus.apps.api.app.services.iam.office_guards import (
+        readable_projects,
+    )
+
+    ctx = tool_context()
+    if isinstance(ctx, dict) or not slugs:
+        return set()
+    user_id, workspace_id = ctx
+    rows = [SimpleNamespace(slug=slug) for slug in slugs]
+    kept = run(
+        readable_projects(rows, kind=kind, workspace_id=workspace_id, user=user_id)
+    )
+    return {row.slug for row in kept}
 
 
 def feature_tool_error(feature: str, exc: BaseException) -> dict[str, str]:

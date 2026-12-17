@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -43,9 +43,31 @@ function underRoot(resolved: string, repoRoot: string): boolean {
   return resolved === root || resolved.startsWith(prefix);
 }
 
+/** The folders a module ships its images in: `<module>/assets/...` and `<app>/public/...`. */
+const ASSET_DIRS = new Set(['assets', 'public']);
+
+/** Top-level folders of a project that hold its data, never served whatever their sub-folders are called. */
+const DATA_ROOTS = new Set(['storage', 'node_modules']);
+
 /**
- * Resolve a file:// URI or repo-relative image path to a file under the repo.
- * Rejects absolute paths outside the repo and non-image suffixes.
+ * Whether a file under the repository is a shipped asset: one of its folders is an
+ * asset folder, and it is not under the project's data (`storage/`: the object store
+ * of `abi dev`, every workspace's files) or a hidden folder. Anything else would let
+ * any signed-in user read other workspaces' images past IAM (#904, G7).
+ */
+function isAssetPath(resolved: string, repoRoot: string): boolean {
+  // Lower-cased: a case-insensitive file system (macOS) opens `Storage/` as `storage/`.
+  const parts = path.relative(path.resolve(repoRoot), resolved).toLowerCase().split(path.sep);
+  const dirs = parts.slice(0, -1);
+  if (!dirs.length || DATA_ROOTS.has(dirs[0])) return false;
+  if (dirs.some(dir => dir.startsWith('.'))) return false;
+  return dirs.some(dir => ASSET_DIRS.has(dir));
+}
+
+/**
+ * Resolve a file:// URI or repo-relative image path to a shipped image under the repo.
+ * Rejects absolute paths outside the repo, files outside the asset folders and
+ * non-image suffixes.
  */
 export function resolveLocalImageFile(url: string, repoRoot = findRepoRoot()): string | null {
   const trimmed = url.trim();
@@ -68,8 +90,14 @@ export function resolveLocalImageFile(url: string, repoRoot = findRepoRoot()): s
 
   const resolved = path.resolve(candidate);
   if (!underRoot(resolved, repoRoot)) return null;
+  if (!isAssetPath(resolved, repoRoot)) return null;
   if (!IMAGE_EXT.has(path.extname(resolved).toLowerCase())) return null;
   if (!existsSync(resolved)) return null;
+  // A link inside an asset folder must not lead out of one.
+  // `.native` gives the case the file system stores, not the case asked for.
+  const real = realpathSync.native(resolved);
+  const realRoot = realpathSync.native(repoRoot);
+  if (!underRoot(real, realRoot) || !isAssetPath(real, realRoot)) return null;
   return resolved;
 }
 

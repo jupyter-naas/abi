@@ -20,6 +20,19 @@ agent run's updates are pushed or a body is pulled. A stream inbox ends with a
 secret of its own, so only the two parties the stream was set up between can
 name it. A connection's own inboxes, which anyone who saw one of its reply
 subjects could predict, are never another module's to publish to.
+
+The reply subject of a request is a secret too: anyone who may publish to
+``_INBOX.*.*`` answers first if they name it. nats-py names inboxes and reply
+tokens with a NUID (a fixed prefix and a stepped sequence, plus 16 random bits
+per request), which a module that answered one request of a shared connection
+predicts. ``secure_inboxes`` gives a connection 131 bits from a CSPRNG for each
+instead.
+
+JetStream delivers a fetch where the fetcher asked, under the message's own
+subject, with its acknowledgement subject (``$JS.ACK.``) as the reply, and
+sends its status messages there too: a module fetching from its own queue
+picks the subject. A subscriber that acts on what it receives drops such a
+message (``jetstream_answer``): nothing published there looks like it.
 """
 
 from __future__ import annotations
@@ -41,6 +54,38 @@ _STREAM_INBOX = re.compile(
     rf"_INBOX\.(?:{_TOKEN}\.{MODULE_INBOX_TOKEN}\.)?{_TOKEN}"
     rf"\.{STREAM_TOKEN}\.[A-Za-z0-9_-]{{32,64}}"
 )
+
+
+_NUID_DIGITS = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+# nats-py parses its reply tokens assuming a 22-character NUID.
+_NUID_LENGTH = 22
+JETSTREAM_PREFIX = "$JS."
+
+
+class SecureNUID:
+    """nats-py's ``NUID`` interface, every identifier drawn from ``secrets``:
+    22 base-62 characters, about 131 bits."""
+
+    def next(self) -> bytearray:
+        return bytearray(secrets.choice(_NUID_DIGITS) for _ in range(_NUID_LENGTH))
+
+
+def secure_inboxes(nc: Any) -> Any:
+    """``nc`` (a ``nats.aio.client.Client``, before its first request) naming
+    its inboxes and reply tokens from a CSPRNG; returns it."""
+    if hasattr(nc, "_nuid"):  # a stand-in of a test has none
+        nc._nuid = SecureNUID()
+    return nc
+
+
+def jetstream_answer(msg: Any) -> bool:
+    """Whether JetStream sent ``msg`` rather than a client publishing it: a
+    fetched message (its reply is a ``$JS.`` acknowledgement) or a status of a
+    fetch (a ``Status`` header and no body)."""
+    if str(getattr(msg, "reply", "") or "").startswith(JETSTREAM_PREFIX):
+        return True
+    headers = getattr(msg, "headers", None) or {}
+    return "Status" in headers and not getattr(msg, "data", b"")
 
 
 def module_inbox_prefix(key_id: str) -> str:

@@ -62,6 +62,14 @@ class _FakeResult:
         return SimpleNamespace(first=lambda: self._obj)
 
 
+def _matches(row: object, clause: object) -> bool:
+    """Whether ``row`` meets a WHERE of ``column == value`` terms (and nothing else)."""
+    if clause is None:
+        return True
+    terms = getattr(clause, "clauses", None) or [clause]
+    return all(getattr(row, term.left.key) == term.right.value for term in terms)
+
+
 class _FakeSession:
     """Minimal AsyncSession stand-in: one in-memory workspace row plus an
     in-memory ``coding_environments`` table (the per-repo workspace bindings)."""
@@ -94,7 +102,8 @@ class _FakeSession:
         if entity is CodingEnvironmentModel and len(descs) > 1:
             return _FakeResult(rows=[(e.id, e.repo_id) for e in self._envs])
         if entity is CodingEnvironmentModel:
-            return _FakeResult()
+            found = [e for e in self._envs if _matches(e, statement.whereclause)]
+            return _FakeResult(obj=found[0] if found else None)
         # Everything else is a WorkspaceModel lookup.
         return _FakeResult(obj=self._workspace)
 
@@ -135,6 +144,7 @@ class Client:
             yield session
 
         app.dependency_overrides[get_db] = _fake_db
+        self.session = session
         self.http = TestClient(app)
 
     def as_user(self, user_id: str) -> Client:
@@ -741,7 +751,13 @@ def test_the_section_is_refused_to_a_role_whose_feature_is_off() -> None:
 
 # --- names stay inside the repository -----------------------------------------------
 
-_OUTSIDE_PATHS = ["../../other-team/contents/secret.txt", "a/../../x", ".git/config", "a//b", "x?y#z"]
+_OUTSIDE_PATHS = [
+    "../../other-team/contents/secret.txt",
+    "a/../../x",
+    ".git/config",
+    "a//b",
+    "x?y#z",
+]
 _OUTSIDE_REFS = ["../../other-team", "-x", "--output=/tmp/x", "a..b", "x#y", "a/./b", "a b"]
 
 
@@ -809,3 +825,631 @@ def test_provisioning_keeps_the_repository_to_one_chosen_by_id(
     )
     assert resp.status_code == 422, resp.text
     assert client.environments.adapter.list_all_environments() == []
+
+
+# --- C4: forge access follows IAM; no token in a clone URL ---------------------------
+
+from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import (  # noqa: E402
+    Credential,
+)
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment import (  # noqa: E402
+    forge_access,
+)
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.accounts import (  # noqa: E402
+    account_username,
+)
+
+
+def _git_credential(client: Client, resource: str | None, user: str = "member"):
+    """The git credential helper of an environment, with the environment's key."""
+    credential = Credential(kind="coding", user_id=user, resource=resource) if resource else None
+    client.http.app.dependency_overrides[ce_api.coding_credential] = lambda: credential
+    return client.post("/git-credential", content="protocol=http\nhost=forge\n\n")
+
+
+def _sidecar_of(client: Client, environment_id: str) -> str:
+    session = client.session
+    row = next(e for e in session._envs if e.id == environment_id)
+    return str(row.sidecar_base)
+
+
+def _leave_workspace(client: Client, user: str = "member") -> None:
+    principal = principal_of(client.nexus, user)
+    with as_service_account("api"):
+        client.iam.detach_policy("builtin.member", principal, WS_CONTAINER)
+
+
+def test_no_git_token_reaches_a_provisioned_environment(client: Client) -> None:
+    """The workspace clones through the credential helper: no token in its
+    clone URL (nor anywhere in its parameters), so none in its .git/config."""
+    seen = _recorded_params(client)
+    tokens: list[str] = []
+    real_mint = client.source_control.adapter.mint_git_token
+
+    def mint(**kwargs):
+        tokens.append(real_mint(**kwargs))
+        return tokens[-1]
+
+    client.source_control.adapter.mint_git_token = mint  # type: ignore[method-assign]
+    client.provision()
+    (params,) = seen
+    assert "@" not in params["repo_url"]
+    assert "git_token" not in params
+    assert not any(token in value for token in tokens for value in params.values())
+
+
+def test_a_runtime_that_clones_itself_gets_a_token_apart_from_the_url(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client.environments.adapter, "clones_with_token", True, raising=False)
+    seen = _recorded_params(client)
+    client.provision()
+    (params,) = seen
+    assert "@" not in params["repo_url"]
+    assert params["git_username"] == account_username("member")
+    assert client.source_control.adapter.token_reaches(params["git_token"], MONOREPO)
+
+
+def test_the_git_credential_helper_follows_iam(client: Client) -> None:
+    env = client.provision()
+    sidecar = _sidecar_of(client, env["id"])
+    resp = _git_credential(client, sidecar)
+    assert resp.status_code == 200, resp.text
+    fields = dict(line.split("=", 1) for line in resp.text.splitlines() if line)
+    assert fields["username"] == account_username("member")
+    token = fields["password"]
+    assert client.source_control.adapter.token_reaches(token, MONOREPO)
+
+    _leave_workspace(client)
+    assert _git_credential(client, sidecar).status_code in (403, 404)
+    # The refusal ends what the person held: the token no longer reaches it.
+    assert not client.source_control.adapter.token_reaches(token, MONOREPO)
+
+
+@pytest.mark.parametrize("resource", [None, "http://coder-someone-else:8378"])
+def test_the_git_credential_helper_needs_an_environments_own_key(
+    client: Client, resource: str | None
+) -> None:
+    client.provision()
+    assert _git_credential(client, resource).status_code in (401, 403, 404)
+
+
+def test_after_membership_removal_the_users_forge_token_no_longer_reaches_the_repository(
+    client: Client,
+) -> None:
+    resp = client.post("/git-token", json={"workspace_id": WS, "repo_id": MONOREPO})
+    assert resp.status_code == 200, resp.text
+    token = resp.json()["token"]
+    adapter = client.source_control.adapter
+    assert adapter.token_reaches(token, MONOREPO)
+
+    _leave_workspace(client)
+    # What Nexus runs after each membership change (``Memberships``).
+    forge_access.follow(principal_of(client.nexus, "member"), source_control=client.source_control)
+
+    assert not adapter.token_reaches(token, MONOREPO)
+    assert account_username("member") not in client.collaborators(MONOREPO)
+
+
+def test_a_membership_change_runs_the_forge_follower() -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+
+    assert forge_access.follow_after_change in MEMBERSHIPS.principal_followers
+
+
+def test_deleting_an_environment_ends_its_git_tokens(client: Client) -> None:
+    env = client.provision()
+    resp = _git_credential(client, _sidecar_of(client, env["id"]))
+    token = dict(line.split("=", 1) for line in resp.text.splitlines() if line)["password"]
+    laptop = client.post("/git-token", json={"workspace_id": WS, "repo_id": MONOREPO}).json()
+    assert client.delete(f"/{env['id']}", params=_query()).status_code == 200
+    adapter = client.source_control.adapter
+    assert not adapter.token_reaches(token, MONOREPO)
+    assert adapter.token_reaches(laptop["token"], MONOREPO)
+
+
+# --- C14: values that reach a workspace's shell -------------------------------------
+
+
+@pytest.mark.parametrize("branch", ["main; touch /tmp/x", "-x", "a b", "a..b"])
+def test_the_sandbox_runtime_refuses_a_branch_that_is_not_a_ref(
+    client: Client, branch: str
+) -> None:
+    seen = _recorded_params(client)
+    resp = client.post("/sandbox/runtime", params=_query(repo_id=MONOREPO, branch=branch))
+    assert resp.status_code == 422, resp.text
+    assert seen == []
+
+
+# --- Cn5: accounts named after stable ids --------------------------------------------
+
+
+def test_forge_and_coder_accounts_are_named_after_the_users_id(client: Client) -> None:
+    """A display name is the user's to choose: an account named after one could
+    be taken first by someone else (a denial of service)."""
+    usernames = []
+    seen = _recorded_params(client)
+    for user in ("member", "both"):
+        client.as_user(user)
+        resp = client.post("/git-token", json={"workspace_id": WS, "repo_id": MONOREPO})
+        assert resp.status_code == 200, resp.text
+        usernames.append(resp.json()["username"])
+    assert usernames == [account_username("member"), account_username("both")]
+    assert all(name.startswith("u-") and "member" not in name for name in usernames)
+    client.as_user("member").provision()
+    sidecar = next(iter(client.session._envs)).sidecar_base
+    assert sidecar.startswith(f"http://coder-{account_username('member')}-dev:")
+    assert seen
+
+
+# --- B9: the office branches of another workspace in the shared repository ----------
+
+
+@pytest.fixture
+def office_branches(client: Client) -> Client:
+    with as_service_account("engine"):
+        for branch in ("documents/ws-2/secret", "documents/ws-1/ours", "sheets/ws-2/plan"):
+            client.source_control.create_branch(repo_id=MONOREPO, name=branch, from_ref="main")
+    return client
+
+
+@pytest.mark.parametrize("branch", ["documents/ws-2/secret", "sheets/ws-2/plan"])
+def test_the_code_routes_keep_to_the_office_branches_of_their_workspace(
+    office_branches: Client, branch: str
+) -> None:
+    client = office_branches
+    assert client.get("/repo-file", params=_query(path="README.md", ref=branch)).status_code == 404
+    assert client.get("/repo-contents", params=_query(ref=branch)).status_code == 404
+    assert client.get("/repo-commits", params=_query(ref=branch)).status_code == 404
+    assert client.delete("/branches", params=_query(name=branch)).status_code == 404
+    names = [b["name"] for b in client.get("/branches", params=_query()).json()]
+    assert branch not in names
+    with as_service_account("engine"):
+        kept = [b.name for b in client.source_control.list_branches(repo_id=MONOREPO)]
+    assert branch in kept
+
+
+def test_the_code_routes_serve_the_office_branches_of_their_own_workspace(
+    office_branches: Client,
+) -> None:
+    client = office_branches
+    resp = client.get("/repo-file", params=_query(path="README.md", ref="documents/ws-1/ours"))
+    assert resp.status_code == 200, resp.text
+    names = [b["name"] for b in client.get("/branches", params=_query()).json()]
+    assert "documents/ws-1/ours" in names
+
+
+# --- review round 1 ------------------------------------------------------------------
+
+
+def test_a_deactivated_or_deleted_account_loses_its_forge_access(client: Client) -> None:
+    """No mint follows a deactivation: what the person holds ends at once."""
+    resp = client.post("/git-token", json={"workspace_id": WS, "repo_id": MONOREPO})
+    token = resp.json()["token"]
+    forge_access.end_access(
+        principal_of(client.nexus, "member"), source_control=client.source_control
+    )
+    assert not client.source_control.adapter.token_reaches(token, MONOREPO)
+    assert account_username("member") not in client.collaborators(MONOREPO)
+
+
+def test_an_account_that_ends_runs_the_forge_follower() -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.accounts.service import (
+        ACCESS_ENDED_FOLLOWERS,
+    )
+
+    assert forge_access.end_after_access_ends in ACCESS_ENDED_FOLLOWERS
+
+
+def test_the_token_sweep_runs_as_the_platform(client: Client) -> None:
+    from naas_abi_core.engine.call_context import current_call_context
+
+    seen = []
+
+    class _Recording:
+        def sweep_git_tokens(self) -> int:
+            seen.append(current_call_context().principal.id)
+            return 3
+
+    assert forge_access.sweep(source_control=_Recording()) == 3
+    assert seen == ["api"]
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "refs/heads/documents/ws-2/secret",
+        "heads/documents/ws-2/secret",
+        "refs/remotes/origin/documents/ws-2/secret",
+    ],
+)
+def test_a_full_ref_name_does_not_reach_another_workspaces_office_branch(
+    office_branches: Client, ref: str
+) -> None:
+    client = office_branches
+    assert client.get("/repo-file", params=_query(path="README.md", ref=ref)).status_code == 404
+    assert client.get("/repo-commits", params=_query(ref=ref)).status_code == 404
+
+
+def _office_environment(client: Client, *, user: str = "member") -> str:
+    """An office runtime of ``user`` (documents), as the documents service records it."""
+    base = f"http://coder-{account_username(user)}-s-abc123-deck:8378"
+    client.session._envs.append(
+        CodingEnvironmentModel(
+            id="env-office",
+            workspace_id=WS,
+            user_id=user,
+            repo_id=MONOREPO,
+            label=f"documents/{WS}/deck",
+            sidecar_base=base,
+            sidecar_secret="s",
+        )
+    )
+    return base
+
+
+def test_an_office_runtime_gets_its_token_without_the_code_feature() -> None:
+    """A documents runtime asks for the office project's right, not WriteCode."""
+    with code_iam(without_code=("member",)) as nexus:
+        client = Client(nexus)
+        from naas_abi_core.engine.call_context import use_call_context
+
+        # The office runtime route makes the person's forge account first.
+        with use_call_context(forge_access.acting_for(principal_of(nexus, "member"))):
+            client.source_control.ensure_user(
+                email="member@example.com", username=account_username("member")
+            )
+        base = _office_environment(client)
+        resp = _git_credential(client, base)
+        assert resp.status_code == 200, resp.text
+
+
+def test_an_office_runtime_refused_keeps_the_persons_other_tokens(client: Client) -> None:
+    laptop = client.post("/git-token", json={"workspace_id": WS, "repo_id": MONOREPO}).json()
+    base = _office_environment(client)
+    h = IAMHarness(client.iam)
+    record = h.admin("ensure_user", LEGACY_NEXUS_ISSUER, "member")
+    h.grant(
+        record.id,
+        statement(
+            "Deny",
+            ["nexus:EnsureProjectRuntime"],
+            [f"{WS_CONTAINER}/nexus:project/documents/*"],
+        ),
+    )
+    assert _git_credential(client, base).status_code in (403, 404)
+    assert client.source_control.adapter.token_reaches(laptop["token"], MONOREPO)
+
+
+def test_a_restart_after_the_account_rename_moves_the_agent_to_the_new_sidecar(
+    client: Client,
+) -> None:
+    """Cn5 renames the Coder account: its next build names the container
+    ``coder-<account>-<name>``. The start that makes it gives the agent a key
+    bound to the new sidecar and records it."""
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
+
+    env = client.provision()
+    row = next(e for e in client.session._envs if e.id == env["id"])
+    expected = row.sidecar_base
+    old = "http://coder-member-dev:8378"
+    row.sidecar_base = old
+    started: list[dict] = []
+    real_start = client.environments.start
+
+    def start(**kwargs):
+        started.append(dict(kwargs.get("params") or {}))
+        return real_start(**kwargs)
+
+    client.environments.start = start  # type: ignore[method-assign]
+    client.post(f"/{env['id']}/stop", params=_query())
+    resp = client.post(f"/{env['id']}/start", params=_query())
+    assert resp.status_code == 200, resp.text
+    assert row.sidecar_base == expected
+    (params,) = started
+    found = asyncio.run(credentials.bearer_credential(params["abi_token"]))
+    assert found is not None and found.resource == expected
+    # A start with the right name changes nothing.
+    started.clear()
+    client.post(f"/{env['id']}/start", params=_query())
+    assert "abi_token" not in started[0]
+
+
+# --- review round 2 ------------------------------------------------------------------
+
+
+def _renamed(client: Client) -> tuple[dict, object, str, str]:
+    """An environment recorded under its sidecar URL of before the rename,
+    stopped, with the agent key it held then."""
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.coding_environment import agent_credentials
+
+    env = client.provision()
+    row = next(e for e in client.session._envs if e.id == env["id"])
+    old = "http://coder-member-dev:8378"
+    row.sidecar_base = old
+    old_key = agent_credentials.mint_agent_key(
+        user_id="member", workspace_id=WS, sidecar_base=old, label="dev"
+    )
+    del asyncio
+    client.post(f"/{env['id']}/stop", params=_query())
+    return env, row, old, old_key
+
+
+def test_a_start_that_fails_moves_nothing(client: Client) -> None:
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
+    from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+        ProvisionFailedError,
+    )
+
+    env, row, old, old_key = _renamed(client)
+    given: list[dict] = []
+
+    def failing_start(**kwargs):
+        given.append(dict(kwargs.get("params") or {}))
+        raise ProvisionFailedError("the build failed")
+
+    client.environments.start = failing_start  # type: ignore[method-assign]
+    resp = client.post(f"/{env['id']}/start", params=_query())
+    assert resp.status_code == 502, resp.text
+    assert row.sidecar_base == old
+    assert asyncio.run(credentials.bearer_credential(old_key)) is not None
+    (params,) = given
+    assert asyncio.run(credentials.bearer_credential(params["abi_token"])) is None
+
+
+def test_a_start_of_a_running_workspace_moves_nothing(client: Client) -> None:
+    env, row, old, _ = _renamed(client)
+    client.post(f"/{env['id']}/start", params=_query())  # running again, renamed
+    row.sidecar_base = old
+    started: list[dict] = []
+    real_start = client.environments.start
+
+    def start(**kwargs):
+        started.append(dict(kwargs.get("params") or {}))
+        return real_start(**kwargs)
+
+    client.environments.start = start  # type: ignore[method-assign]
+    assert client.post(f"/{env['id']}/start", params=_query()).status_code == 200
+    assert row.sidecar_base == old and "abi_token" not in started[0]
+
+
+def test_a_rename_not_recorded_keeps_the_old_key(client: Client) -> None:
+    """The commit after the start fails: the URL stays the old one, and so does
+    its key; the next start moves them."""
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
+
+    env, row, old, old_key = _renamed(client)
+
+    async def failing_commit() -> None:
+        raise RuntimeError("database down")
+
+    client.session.commit = failing_commit  # type: ignore[method-assign]
+    assert client.post(f"/{env['id']}/start", params=_query()).status_code == 200
+    assert row.sidecar_base == old
+    assert asyncio.run(credentials.bearer_credential(old_key)) is not None
+
+
+def test_ending_access_over_nats_is_the_owners(client: Client) -> None:
+    class _Facade:
+        def end_forge_access(self, *, principal_id: str) -> list[str]:
+            raise NotImplementedError("end_forge_access is the owner's")
+
+    assert forge_access.end_access("p-1", source_control=_Facade()) == []
+
+
+# --- review round 3 ------------------------------------------------------------------
+
+
+def test_a_start_from_the_error_phase_moves_the_agent_too(client: Client) -> None:
+    """A start from ``error`` builds as one from ``stopped`` does."""
+    env, row, old, _ = _renamed(client)
+    client.environments.adapter._workspaces[env["id"]]["phase"] = "error"  # type: ignore[attr-defined]
+    started: list[dict] = []
+    real_start = client.environments.start
+
+    def start(**kwargs):
+        started.append(dict(kwargs.get("params") or {}))
+        return real_start(**kwargs)
+
+    client.environments.start = start  # type: ignore[method-assign]
+    assert client.post(f"/{env['id']}/start", params=_query()).status_code == 200
+    assert row.sidecar_base != old and "abi_token" in started[0]
+
+
+# --- review round 5 ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", ["revoke", "drop_scope", "drop_org"])
+def test_every_membership_path_that_ends_access_ends_forge_access(
+    client: Client, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """A role detached in a workspace whose people are not groups, and a
+    workspace deleted, end the person's forge access at once, as a grouped
+    change does."""
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+
+    monkeypatch.setattr(forge_access, "_engine_source_control", lambda: client.source_control)
+    token = client.post("/git-token", json={"workspace_id": WS, "repo_id": MONOREPO}).json()[
+        "token"
+    ]
+    adapter = client.source_control.adapter
+    assert adapter.token_reaches(token, MONOREPO)
+    if path == "revoke":
+        assert asyncio.run(MEMBERSHIPS.revoke("member", WS_CONTAINER))
+    elif path == "drop_scope":
+        asyncio.run(MEMBERSHIPS.drop_scope("org-1", WS))
+    else:
+        # The organization goes with its workspaces: their people are followed.
+        asyncio.run(MEMBERSHIPS.drop_scope("org-1", None))
+    assert not adapter.token_reaches(token, MONOREPO)
+
+
+def test_a_restart_that_builds_sends_the_clone_url_with_no_credential(client: Client) -> None:
+    """Coder keeps a parameter's last value: a workspace provisioned before kept
+    a clone URL with a token in it, which the next build would use again."""
+    env = client.provision()
+    client.post(f"/{env['id']}/stop", params=_query())
+    started: list[dict] = []
+    real_start = client.environments.start
+
+    def start(**kwargs):
+        started.append(dict(kwargs.get("params") or {}))
+        return real_start(**kwargs)
+
+    client.environments.start = start  # type: ignore[method-assign]
+    assert client.post(f"/{env['id']}/start", params=_query()).status_code == 200
+    (params,) = started
+    assert params["repo_url"].endswith(f"/{MONOREPO}.git")
+    assert "@" not in params["repo_url"]
+
+
+# --- review round 6 ------------------------------------------------------------------
+
+
+def test_a_restart_goes_on_when_the_forge_does_not_answer(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start does not need the forge: no clone URL is sent (never a guessed
+    one), and Coder starts the workspace."""
+    from naas_abi_core.services.source_control.SourceControlPorts import SourceControlError
+
+    env = client.provision()
+    client.post(f"/{env['id']}/stop", params=_query())
+
+    def forge_down():
+        raise SourceControlError("Forgejo did not answer", status=503)
+
+    monkeypatch.setattr(client.source_control, "list_repos", forge_down)
+    started: list[dict] = []
+    real_start = client.environments.start
+
+    def start(**kwargs):
+        started.append(dict(kwargs.get("params") or {}))
+        return real_start(**kwargs)
+
+    client.environments.start = start  # type: ignore[method-assign]
+    resp = client.post(f"/{env['id']}/start", params=_query())
+    assert resp.status_code == 200, resp.text
+    assert "repo_url" not in started[0]
+
+
+# --- security review: pull refs on the shared repository --------------------------
+
+_PULL_REFS = ["refs/pull/1/head", "pull/1/head", "pull/1", "refs/pull/1/merge"]
+
+
+@pytest.mark.parametrize("ref", _PULL_REFS)
+def test_no_code_route_reads_or_copies_a_pull_request_ref_of_the_shared_repository(
+    client: Client, monkeypatch, ref: str
+) -> None:
+    """A viewer of one workspace must not read another workspace's office
+    proposal by its pull number, nor copy it into a branch."""
+    calls = _spy(client, monkeypatch)
+    client.as_user("viewer")
+    responses = [
+        client.get("/repo-file", params=_query(path="README.md", ref=ref)),
+        client.get("/repo-contents", params=_query(ref=ref)),
+        client.get("/repo-commits", params=_query(ref=ref)),
+    ]
+    client.as_user("member")
+    responses.append(
+        client.post("/branches", json={"workspace_id": WS, "name": "copy", "source_branch": ref})
+    )
+    responses.append(
+        client.post(
+            "",
+            json={
+                "workspace_id": WS,
+                "name": "dev",
+                "template_id": "tmpl-default",
+                "source_branch": ref,
+            },
+        )
+    )
+    responses.append(client.post("/sandbox/runtime", params=_query(repo_id=MONOREPO, branch=ref)))
+    assert [r.status_code for r in responses] == [404] * len(responses), [
+        (r.status_code, r.text) for r in responses
+    ]
+    assert calls == []
+
+
+# --- review round 8: branches outside the office namespaces stay -----------------
+
+
+def test_a_branch_named_under_a_git_namespace_is_listed_and_read(client: Client) -> None:
+    with as_service_account("engine"):
+        client.source_control.create_branch(
+            repo_id=MONOREPO, name="changes/new-api", from_ref="main"
+        )
+    names = [b["name"] for b in client.get("/branches", params=_query()).json()]
+    assert "changes/new-api" in names
+    for ref in ("changes/new-api", "refs/heads/changes/new-api"):
+        resp = client.get("/repo-file", params=_query(path="README.md", ref=ref))
+        assert resp.status_code == 200, (ref, resp.text)
+
+
+@pytest.mark.parametrize(
+    "ref", ["ORIG_HEAD", "refs/remotes/origin/pull/1/head", "Pull/1/head", "0123456"]
+)
+def test_a_ref_that_is_no_branch_is_not_read_on_the_shared_repository(
+    client: Client, monkeypatch, ref: str
+) -> None:
+    calls = _spy(client, monkeypatch)
+    assert client.get("/repo-file", params=_query(path="README.md", ref=ref)).status_code == 404
+    assert client.get("/repo-commits", params=_query(ref=ref)).status_code == 404
+    assert calls == []
+
+
+# --- review round 9: names passed on ------------------------------------------------
+
+
+def test_a_branch_of_the_shared_repository_is_read_at_its_commit(
+    client: Client, monkeypatch
+) -> None:
+    """The forge gets the branch's commit id, never a short name it could read
+    as another ref (``refs/<name>`` before ``refs/heads/<name>``)."""
+    with as_service_account("engine"):
+        branch = client.source_control.create_branch(
+            repo_id=MONOREPO, name="feature/read", from_ref="main"
+        )
+    refs: list[str | None] = []
+    adapter = client.source_control.adapter
+    real = adapter.get_file
+
+    def get_file(**kwargs):
+        refs.append(kwargs.get("ref"))
+        return real(**kwargs)
+
+    monkeypatch.setattr(adapter, "get_file", get_file)
+    resp = client.get("/repo-file", params=_query(path="README.md", ref="feature/read"))
+    assert resp.status_code == 200, resp.text
+    assert refs == [branch.commit_sha]
+
+
+@pytest.mark.parametrize("name", ["pull/1/head", "notes/x", "ORIG_HEAD", "heads/x"])
+def test_no_new_branch_takes_a_name_git_reads_elsewhere(client: Client, name: str) -> None:
+    resp = client.post(
+        "/branches", json={"workspace_id": WS, "name": name, "source_branch": "main"}
+    )
+    assert 400 <= resp.status_code < 500, resp.text
+    names = [b["name"] for b in client.get("/branches", params=_query()).json()]
+    assert name not in names
+
+
+def test_a_branch_is_deleted_by_its_full_name(client: Client) -> None:
+    with as_service_account("engine"):
+        client.source_control.create_branch(repo_id=MONOREPO, name="feature/gone", from_ref="main")
+    resp = client.delete("/branches", params=_query(name="refs/heads/feature/gone"))
+    assert resp.status_code in (200, 204), resp.text
+    names = [b["name"] for b in client.get("/branches", params=_query()).json()]
+    assert "feature/gone" not in names

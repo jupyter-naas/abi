@@ -90,7 +90,17 @@ SERVICE = "nexus"
 # 26: the ABI server routes removed (#1458): ``abi_server`` and ``ListAbiServers``,
 #     ``GetAbiServer``, ``CreateAbiServer``, ``UpdateAbiServer``, ``DeleteAbiServer``
 #     deprecated, authorizing nothing.
-VERSION = 26
+# 27: a person's text is no instruction for others (audit #904, C1): ``CreateAgent``,
+#     ``UpdateAgent`` and ``DeleteAgent`` are ``admin``; ``ManageWorkspaceSkills``
+#     (admin) for workspace skills.
+# 28: workspace secrets are listed by their admins alone (audit #904, B8):
+#     ``ListSecrets`` is ``admin``; ``CreateOntologyEntity`` and
+#     ``DeleteOntologyEntity`` deprecated, authorizing nothing (their in-memory
+#     routes are removed, Bn9).
+# 29: ``CreateOntologyEntity`` authorizes again: a class or an object property added to
+#     an ontology the workspace made (#1718), in that ontology's named graph.
+#     ``DeleteOntologyEntity`` stays deprecated (no route deletes a term).
+VERSION = 29
 
 _MODULES = (
     organizations,

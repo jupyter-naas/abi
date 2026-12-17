@@ -438,6 +438,22 @@ message CreateBranchResponse {
 }
 
 // ---------------------------------------------------------------------------
+// get_branch
+// ---------------------------------------------------------------------------
+
+message GetBranchRequest {
+  abi.common.v1.CallContext context = 1;
+  string repo_id = 2;
+  string name = 3;
+}
+message GetBranchResponse {
+  oneof result {
+    Branch branch = 1;
+    abi.common.v1.CallError error = 2;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // delete_branch
 // ---------------------------------------------------------------------------
 

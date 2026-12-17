@@ -63,7 +63,6 @@ def _detail(module: Any) -> dict[str, Any]:
             "model": module.model,
             "app_url": module.app_url,
             "stripe_url": module.stripe_url,
-            "has_demo_login": bool(module.demo_login),
             "system_prompt_preview": clip(module.system_prompt_preview, 600),
             "install": (
                 "Already loaded by the engine."

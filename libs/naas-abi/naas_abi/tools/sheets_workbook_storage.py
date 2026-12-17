@@ -51,19 +51,20 @@ _ACTIVE_SLUG_MEMO: OrderedDict[str, str] = OrderedDict()
 _ACTIVE_SLUG_MEMO_MAX = 256
 
 
-def require_agent_access(*, write: bool = False) -> dict[str, str] | None:
-    from naas_abi.agents.feature.runtime import check_member
+def require_agent_access(
+    action: str = "GetProject", slug: str = "-"
+) -> dict[str, str] | None:
+    """What the sheets router checks for ``action`` on ``project/sheets/<slug>``
+    (``project_guard`` or the route's ``authz.require``), for this turn's user in
+    this turn's workspace: ``GetProject`` to read a workbook, ``SaveProject`` to
+    write it (PUT), ``CreateProject`` (``slug`` ``-``). None when it passes."""
+    from naas_abi.agents.feature.runtime import check_project_action
 
     user = agent_user_id.get()
     workspace = turn_workspace_id()
     if not user or not workspace:
         return {"error": "An authenticated workspace session is required."}
-    role = check_member(user, workspace)
-    if isinstance(role, dict):
-        return role
-    if write and role not in {"owner", "admin", "member"}:
-        return {"error": "Sheets editing requires a workspace writer role."}
-    return None
+    return check_project_action("sheets", action, slug)
 
 
 def get_source_control():
@@ -526,7 +527,7 @@ def _commit_workbook_forgejo(
 
 
 def load_workbook_text(slug: str) -> tuple[str | dict[str, Any], str]:
-    denied = require_agent_access()
+    denied = require_agent_access("GetProject", slug)
     if denied:
         return denied, "forgejo"
     return _load_workbook_via_forgejo(slug), "forgejo"
@@ -539,7 +540,7 @@ def persist_workbook(
     *,
     default_type: str = "chore",
 ) -> dict[str, Any]:
-    denied = require_agent_access(write=True)
+    denied = require_agent_access("SaveProject", slug)
     if denied:
         return denied
     try:

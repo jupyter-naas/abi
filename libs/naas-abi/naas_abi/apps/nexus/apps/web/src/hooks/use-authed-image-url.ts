@@ -1,11 +1,12 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { authFetch } from '@/stores/auth';
+import { loadImagePreviewUrl } from '@/lib/image-object-url';
 
 /**
- * Object URL for an image served by the API behind auth (`<img src>` cannot
- * send the Bearer token). Blobs are shared between components per URL, so a
+ * `<img src>` for an image served by the API behind auth (`<img src>` cannot
+ * send the session): an object URL for a raster image, a `data:` URI for an SVG
+ * or anything else (`lib/image-object-url.ts`, #904 G3). Shared between components per URL, so a
  * picker and a settings table showing the same preview fetch it once; include
  * a version in the URL to refresh after an upload.
  */
@@ -15,9 +16,7 @@ const cache = new Map<string, Promise<string | undefined>>();
 export function loadAuthedImageUrl(url: string): Promise<string | undefined> {
   let pending = cache.get(url);
   if (!pending) {
-    pending = authFetch(url)
-      .then(async (response) => (response.ok ? URL.createObjectURL(await response.blob()) : undefined))
-      .catch(() => undefined);
+    pending = loadImagePreviewUrl(url).catch(() => undefined);
     pending.then((value) => {
       if (value === undefined) cache.delete(url);
     });

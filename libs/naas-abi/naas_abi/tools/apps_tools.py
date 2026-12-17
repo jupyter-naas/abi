@@ -110,7 +110,6 @@ def _detail(app: Any, workspace_id: str) -> dict[str, Any]:
             "keywords": list(app.keywords or []),
             "agent": getattr(app, "agent", None),
             "pricing": app.pricing.model_dump() if app.pricing else None,
-            "has_demo_login": bool(app.demo_login),
             "open_in_nexus": (
                 f"/workspace/{workspace_id}/apps?open={quote(app.app_id, safe='')}"
             ),

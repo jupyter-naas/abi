@@ -95,7 +95,7 @@ class IntentAgent(Agent):
         agents: list["Agent"] | None = None,
         intents: list[Intent] | None = None,
         memory: BaseCheckpointSaver | None = None,
-        state: AgentSharedState = AgentSharedState(),
+        state: AgentSharedState | None = None,
         configuration: AgentConfiguration = AgentConfiguration(),
         event_queue: Queue | None = None,
         threshold: float = 0.85,
@@ -124,7 +124,7 @@ class IntentAgent(Agent):
                 If None, will use PostgreSQL if POSTGRES_URL env var is set, otherwise in-memory.
                 Defaults to None.
             state (AgentSharedState, optional): Shared state configuration.
-                Defaults to AgentSharedState().
+                Defaults to a new one, on a fresh thread.
             configuration (AgentConfiguration, optional): Agent configuration settings.
                 Defaults to AgentConfiguration().
             event_queue (Queue | None, optional): Queue for handling events.

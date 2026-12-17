@@ -98,10 +98,18 @@ export type UserAccess = {
   name?: string | null;
   email?: string | null;
   avatar?: string | null;
+  /** The highest of their levels; each organization's is on it and its workspaces (#905). */
   level: 'member' | 'viewer' | null;
   platform_admin: boolean;
-  organizations: { id: string; name: string; org_admin: boolean }[];
-  workspaces: { id: string; name: string; organization_id: string | null; admin: boolean }[];
+  organizations: { id: string; name: string; org_admin: boolean; level?: 'member' | 'viewer' | null }[];
+  workspaces: {
+    id: string;
+    name: string;
+    organization_id: string | null;
+    admin: boolean;
+    /** Their level in the workspace's organization (in the workspace, for one in none). */
+    level?: 'member' | 'viewer' | null;
+  }[];
   capabilities: { id: string; name: string; owner_scope: string }[];
 };
 

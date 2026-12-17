@@ -11,8 +11,11 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.adapters.primary import (
 def test_module_app_dir_follows_the_catalog_asset_map(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Bob swaps the scanner for its nested layout; the lookup must follow."""
+    """Bob swaps the scanner for its nested layout; the lookup must follow (for
+    an app of the catalog, as the Apps page lists it)."""
     nested = tmp_path / "src/bob/apps/sheets/budget"
+    budget = adapter._build_app_info("bob", nested, {"name": "Budget"})
+    monkeypatch.setattr(adapter, "_scan_apps_catalog", lambda: (budget,))
     monkeypatch.setattr(
         adapter,
         "_scan_apps_html_paths",
@@ -176,7 +179,7 @@ def test_a_user_can_end_their_remote_app_grants(monkeypatch: pytest.MonkeyPatch)
         ended.append(user_id)
         return 1
 
-    monkeypatch.setattr(adapter.links, "arevoke_remote_app_links", revoke)
+    monkeypatch.setattr(adapter.links, "arevoke_app_links", revoke)
 
     answer = asyncio.run(adapter.revoke_remote_app_grants(SimpleNamespace(id="u-1")))
 
@@ -251,3 +254,20 @@ def test_a_remote_app_tile_shows_its_published_image(monkeypatch: pytest.MonkeyP
     assert adapter._remote_app_info(hosted).avatar_url == "https://cdn.example.com/deck.png"
     assert adapter._remote_app_info(plain).avatar_url is None
     assert adapter._remote_app_info(plain).icon_emoji == "🛰"
+
+
+def test_an_apps_folder_is_found_by_its_catalog_id_only(monkeypatch, tmp_path) -> None:
+    """Security review of #911: "a:b/c", "a/b:c" and "a.b:c" all built the key of
+    one folder. Only the id the catalog gives the app finds it."""
+    app = adapter._build_app_info("acme.ops", tmp_path / "map", {"name": "Map"})
+    manifest = tmp_path / "map" / "manifest.json"
+    manifest.parent.mkdir()
+    manifest.write_text("{}")
+    monkeypatch.setattr(adapter, "_scan_apps_catalog", lambda: (app,))
+    monkeypatch.setattr(
+        adapter, "_scan_apps_html_paths", lambda: {"acme/ops/map/manifest.json": str(manifest)}
+    )
+
+    assert adapter.module_app_dir("acme.ops:map") == manifest.parent
+    for other in ("acme:ops/map", "acme/ops:map", "acme.ops:map/", "x:map"):
+        assert adapter.module_app_dir(other) is None, other

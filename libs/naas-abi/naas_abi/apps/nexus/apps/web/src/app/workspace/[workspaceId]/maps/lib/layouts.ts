@@ -131,6 +131,8 @@ export interface LayoutEntry extends MapsDataset {
   sharedFrom?: string;
   /** Layers drawn from a feed record: the feed they come from. */
   feedId?: string;
+  /** API feeds: the Nexus API path their pins are read from. */
+  feedUrl?: string;
   feedTitle?: string;
   feedLogoUrl?: string;
   feedColor?: string;
@@ -219,6 +221,7 @@ export function buildLayoutEntries(
       system: layer.system,
       sharedFrom: layer.shared_from || feed.shared_from || undefined,
       feedId: feed.id,
+      feedUrl: apiFeed ? feed.feed_url : undefined,
       feedTitle: feed.title,
       feedLogoUrl: feedLogo,
       feedColor: feed.color,

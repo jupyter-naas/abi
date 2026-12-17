@@ -13,7 +13,15 @@ import { Notice } from '@/components/ui/notice';
 import { Card } from '@/components/ui/card';
 import { useSkillsStore, type SkillScope } from '@/stores/skills';
 import { useAuthStore } from '@/stores/auth';
+import { useWorkspaceAdministration } from '@/hooks/use-workspace-administration';
+import { canModifySkill, skillScopesFor } from '@/lib/skill-permissions';
 import { SCOPE_LABELS } from '../skills-model';
+
+const SCOPE_OPTIONS: Record<SkillScope, string> = {
+  user: 'Private (only me)',
+  workspace: 'Workspace',
+  organization: 'Organization',
+};
 
 const FIELD_LABELS: Record<string, string> = {
   name: 'Name',
@@ -36,6 +44,7 @@ export default function SkillEditorPage() {
 
   const { skillsByWorkspace, fetchSkills, updateSkill } = useSkillsStore();
   const currentUserId = useAuthStore((s) => s.user?.id);
+  const editor = { userId: currentUserId, ...useWorkspaceAdministration(workspaceId) };
 
   const skill = useMemo(
     () => (skillsByWorkspace[workspaceId] ?? []).find((s) => s.id === skillId),
@@ -76,7 +85,9 @@ export default function SkillEditorPage() {
     draft.set(changes);
   };
 
-  const canModify = skill ? skill.scope !== 'user' || skill.userId === currentUserId : false;
+  const canModify = skill ? canModifySkill(skill, editor) : false;
+  // The scopes this person may give, and the one the skill has.
+  const scopeOptions = skillScopesFor(editor, skill?.scope);
 
   const handleSave = async () => {
     if (!skill || !values) return;
@@ -119,7 +130,15 @@ export default function SkillEditorPage() {
         }
       />
 
-      {!canModify && <Notice>Only the creator can modify this private skill.</Notice>}
+      {!canModify && (
+        <Notice>
+          {skill.scope === 'user'
+            ? 'Only the creator can modify this private skill.'
+            : skill.scope === 'organization'
+              ? "Only the organization's admins can modify an organization skill. Run it in the chat with its command."
+              : "Only the workspace's admins can modify a shared skill. Run it in the chat with its command."}
+        </Notice>
+      )}
       {error && <Notice tone="error">{error}</Notice>}
       <UnsavedBar
         show={dirty}
@@ -178,9 +197,11 @@ export default function SkillEditorPage() {
                 disabled={!canModify}
                 className="w-auto"
               >
-                <option value="user">Private (only me)</option>
-                <option value="workspace">Workspace</option>
-                <option value="organization">Organization</option>
+                {scopeOptions.map((option) => (
+                  <option key={option} value={option}>
+                    {SCOPE_OPTIONS[option]}
+                  </option>
+                ))}
               </Select>
             </Field>
             <Checkbox

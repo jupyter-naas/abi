@@ -550,7 +550,7 @@ def test_clone_url_uses_the_local_checkout_when_git_is_on_disk() -> None:
     and the deck view shows "Coder runtime unavailable".
     """
     sc = _FakeRepoSC("file:///tmp/git/abi/monorepo")
-    url = slides_api._git_clone_url(sc, "abi/monorepo", username="git", token="local")
+    url = slides_api._git_clone_url(sc, "abi/monorepo")
     assert url == "file:///tmp/git/abi/monorepo"
     assert "forgejo" not in url
     # Three slashes and no fourth component: the username and token must not be
@@ -559,10 +559,11 @@ def test_clone_url_uses_the_local_checkout_when_git_is_on_disk() -> None:
     assert url.startswith("file:///")
 
 
-def test_clone_url_keeps_authenticated_http_for_a_real_forge() -> None:
+def test_clone_url_carries_no_credential_for_a_real_forge() -> None:
+    """A URL is written to the checkout\'s .git/config: no token in it (C4)."""
     sc = _FakeRepoSC("http://forgejo:3000/abi/monorepo.git")
-    url = slides_api._git_clone_url(sc, "abi/monorepo", username="git", token="tok en")
-    assert url.startswith("http://git:tok%20en@")
+    url = slides_api._git_clone_url(sc, "abi/monorepo")
+    assert "@" not in url
     assert url.endswith("/abi/monorepo.git")
 
 
@@ -571,8 +572,8 @@ def test_clone_url_falls_back_when_the_adapter_cannot_describe_the_repo() -> Non
         def ensure_repo(self, **_kwargs):
             raise RuntimeError("nope")
 
-    url = slides_api._git_clone_url(_Broken(), "abi/monorepo", username="git", token="t")
-    assert url.startswith("http://git:t@")
+    url = slides_api._git_clone_url(_Broken(), "abi/monorepo")
+    assert url.startswith("http://") and "@" not in url
 
 
 _LOCAL_SIDECAR_BASE = "http://127.0.0.1:18999"

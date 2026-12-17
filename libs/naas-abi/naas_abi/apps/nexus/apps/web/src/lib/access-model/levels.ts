@@ -2,19 +2,21 @@
  * The names of the access model (ADR `20261120_access_levels_and_groups`, epic #1583) as the
  * web reads them. Two axes: **where** someone works is a workspace group ("<W> workspace", a
  * membership group of W holding "<W> access", the workspace's offer); **what** they may do there
- * is a level, written once as a generic policy held by a level group.
+ * is a level, written once as a generic policy held by a level group. A level is chosen in each
+ * organization (#905): each organization owns its "Members" and "Viewers".
  *
  * The group and policy names are S2's (#1585, `services/iam/levels.py`, `container_defaults.py`)
  * and S3's (#1586): kept here alone, so a change of name there is a change of this file. Pure:
  * no React, no fetch.
  */
 
-/** A level a person holds everywhere they work (Workspace Admin is a Member with "<W> admins"). */
+/** A level a person holds in an organization, in each of their workspaces of it (#905; Workspace
+ *  Admin is a Member with "<W> admins"). */
 export type Level = 'viewer' | 'member' | 'admin';
 
 /** The generic level policies: one each, written once and owned by the platform (S2). Viewer and
- *  Member access are held by "Viewers" and "Members" at `${my workspaces}`; Workspace admin access
- *  by each "<W> admins" there. */
+ *  Member access are held by each organization's "Viewers" and "Members" at `${my workspaces}`
+ *  (#905); Workspace admin access by each "<W> admins" there. */
 export const LEVEL_POLICIES: { level: Level; name: string; group: string; summary: string }[] = [
   {
     level: 'viewer',
@@ -49,8 +51,12 @@ export function levelSummary(level: Level): string {
   return LEVEL_POLICIES.find((p) => p.level === level)?.summary ?? '';
 }
 
-/** The level groups, platform-owned and marked `level_group` (S2). */
+/** The level groups, marked `level_group`: each organization's own since #905 (the platform's
+ *  before it, S2). */
 export const LEVEL_GROUP_NAMES: readonly string[] = ['Viewers', 'Members'];
+/** The platform's groups of each level's models (#905): whoever is a Member somewhere, or a
+ *  Viewer somewhere and a Member nowhere; Nexus keeps them in step with the levels. */
+export const LEVEL_MODEL_GROUP_NAMES: readonly string[] = ['Viewer models', 'Member models'];
 /** The platform's "Workspace admins": whoever is in a "<W> admins" or "<O> admins", holding
  *  every model (its members follow those groups). */
 export const ALL_WORKSPACE_ADMINS = 'Workspace admins';
@@ -89,6 +95,7 @@ export const CAPABILITY_GROUPS: { capability: Capability; name: string; summary:
 export type GroupKind =
   | 'platform-admins'
   | 'level'
+  | 'models'
   | 'org-admins'
   | 'workspace-admins'
   | 'workspace'
@@ -99,6 +106,7 @@ export type GroupKind =
 export const GROUP_KIND_LABELS: Record<GroupKind, string> = {
   'platform-admins': 'Platform admins',
   level: 'Level',
+  models: 'Level models',
   'org-admins': 'Org admins',
   'workspace-admins': 'Workspace admins',
   workspace: 'Workspace',
@@ -107,7 +115,17 @@ export const GROUP_KIND_LABELS: Record<GroupKind, string> = {
   custom: 'Custom',
 };
 
-const ORDER: GroupKind[] = ['platform-admins', 'level', 'org-admins', 'workspace-admins', 'workspace', 'people', 'capability', 'custom'];
+const ORDER: GroupKind[] = [
+  'platform-admins',
+  'level',
+  'models',
+  'org-admins',
+  'workspace-admins',
+  'workspace',
+  'people',
+  'capability',
+  'custom',
+];
 
 export function groupRank(kind: GroupKind): number {
   return ORDER.indexOf(kind);
@@ -131,6 +149,8 @@ export function groupKind(group: GroupLike): GroupKind {
   if (group.membership_of) return WORKSPACE_STEP.test(group.membership_of) ? 'workspace' : 'people';
   if (CAPABILITY_GROUPS.some((c) => c.name === name)) return 'capability';
   if (owner === 'abi:' && LEVEL_GROUP_NAMES.includes(name)) return 'level';
+  if (owner === 'abi:' && LEVEL_MODEL_GROUP_NAMES.includes(name)) return 'models';
+  if (ORG_ONLY.test(owner) && LEVEL_GROUP_NAMES.includes(name)) return 'level';
   if (owner === 'abi:' && name === PLATFORM_ADMINS) return 'platform-admins';
   if (owner === 'abi:' && name === ALL_WORKSPACE_ADMINS) return 'workspace-admins';
   if (WORKSPACE_STEP.test(owner)) {

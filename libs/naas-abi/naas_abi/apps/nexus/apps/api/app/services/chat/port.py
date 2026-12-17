@@ -42,6 +42,9 @@ class ChatAgentRecord:
 @dataclass
 class ChatSecretRecord:
     encrypted_value: str
+    # The row it is sealed to (``secrets_crypto.secret_binding``, #904 Bn7).
+    workspace_id: str = ""
+    id: str = ""
 
 
 class ChatPersistencePort(ABC):

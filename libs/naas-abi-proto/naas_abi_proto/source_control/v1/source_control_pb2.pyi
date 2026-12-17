@@ -537,6 +537,24 @@ class CreateBranchResponse(_message.Message):
     error: _common_pb2.CallError
     def __init__(self, branch: _Optional[_Union[Branch, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
+class GetBranchRequest(_message.Message):
+    __slots__ = ("context", "repo_id", "name")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    REPO_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    repo_id: str
+    name: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., repo_id: _Optional[str] = ..., name: _Optional[str] = ...) -> None: ...
+
+class GetBranchResponse(_message.Message):
+    __slots__ = ("branch", "error")
+    BRANCH_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    branch: Branch
+    error: _common_pb2.CallError
+    def __init__(self, branch: _Optional[_Union[Branch, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
 class DeleteBranchRequest(_message.Message):
     __slots__ = ("context", "repo_id", "name")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]

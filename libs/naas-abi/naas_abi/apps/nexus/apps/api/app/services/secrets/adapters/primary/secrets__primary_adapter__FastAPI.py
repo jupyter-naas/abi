@@ -19,12 +19,16 @@ from naas_abi.apps.nexus.apps.api.app.services.secrets.adapters.secondary.postgr
     SecretsSecondaryAdapterPostgres,
 )
 from naas_abi.apps.nexus.apps.api.app.services.secrets.secrets__schema import (
+    SECRET_KEY_MAX_LENGTH,
+    SECRET_KEY_PATTERN,
+    SECRET_VALUE_MAX_LENGTH,
     SecretAlreadyExistsError,
     SecretBulkImportInput,
     SecretCreateInput,
     SecretNotFoundError,
     SecretOutput,
     SecretUpdateInput,
+    SecretValidationError,
 )
 from naas_abi.apps.nexus.apps.api.app.services.secrets.service import SecretsService
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
@@ -50,14 +54,16 @@ def get_secrets_service(db: AsyncSession = Depends(get_db)) -> SecretsService:
 
 class SecretCreate(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
-    key: str = Field(..., min_length=1, max_length=200, pattern=r"^[\w\-. ]+$")
-    value: str = Field(..., min_length=1, max_length=50_000)
+    key: str = Field(
+        ..., min_length=1, max_length=SECRET_KEY_MAX_LENGTH, pattern=SECRET_KEY_PATTERN
+    )
+    value: str = Field(..., min_length=1, max_length=SECRET_VALUE_MAX_LENGTH)
     description: str = Field(default="", max_length=1000)
     category: Literal["api_keys", "credentials", "tokens", "other"] = "other"
 
 
 class SecretUpdate(BaseModel):
-    value: str | None = Field(None, min_length=1, max_length=50_000)
+    value: str | None = Field(None, min_length=1, max_length=SECRET_VALUE_MAX_LENGTH)
     description: str | None = Field(None, max_length=1000)
 
 
@@ -229,19 +235,22 @@ async def bulk_import_secrets(
         denied="Only admins and owners can manage secrets",
     )
 
-    result = await audited_change(
-        AUDIT_PREFIX,
-        AUDIT_SERVICE,
-        "import_secrets",
-        data.workspace_id,
-        lambda: service.bulk_import(
-            data=SecretBulkImportInput(
-                workspace_id=data.workspace_id,
-                env_content=data.env_content,
+    try:
+        result = await audited_change(
+            AUDIT_PREFIX,
+            AUDIT_SERVICE,
+            "import_secrets",
+            data.workspace_id,
+            lambda: service.bulk_import(
+                data=SecretBulkImportInput(
+                    workspace_id=data.workspace_id,
+                    env_content=data.env_content,
+                ),
+                now=datetime.now(UTC).replace(tzinfo=None),
             ),
-            now=datetime.now(UTC).replace(tzinfo=None),
-        ),
-        user=current_user,
-        detail=f"in {data.workspace_id}",
-    )
-    return {"imported": result.imported, "updated": result.updated}
+            user=current_user,
+            detail=f"in {data.workspace_id}",
+        )
+    except SecretValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"imported": result.imported, "updated": result.updated, "skipped": result.skipped}

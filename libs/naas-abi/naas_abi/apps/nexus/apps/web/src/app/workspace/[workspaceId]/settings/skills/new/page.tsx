@@ -16,6 +16,15 @@ import { Field } from '@/components/ui/field';
 import { Notice } from '@/components/ui/notice';
 import { Card } from '@/components/ui/card';
 import { usePolicyHref } from '@/components/settings/use-policy-href';
+import { useAuthStore } from '@/stores/auth';
+import { useWorkspaceAdministration } from '@/hooks/use-workspace-administration';
+import { skillScopesFor } from '@/lib/skill-permissions';
+
+const SCOPE_OPTIONS: Record<SkillScope, string> = {
+  user: 'Private (only me)',
+  workspace: 'Workspace',
+  organization: 'Organization',
+};
 
 const NEW_SKILL: { name: string; slug: string; description: string; prompt: string; scope: string } = {
   name: '',
@@ -31,6 +40,9 @@ export default function NewSkillPage() {
   const workspaceId = useParams().workspaceId as string;
   const router = useRouter();
   const { createSkill } = useSkillsStore();
+  const currentUserId = useAuthStore((s) => s.user?.id);
+  // The scopes this person may give: a shared skill is the admins' (lib/skill-permissions).
+  const scopeOptions = skillScopesFor({ userId: currentUserId, ...useWorkspaceAdministration(workspaceId) });
   const server = useMemo(() => ({ ...NEW_SKILL }), []);
   const draft = usePageDraft(workspaceId ? { scope: `workspace:${workspaceId}`, page: 'skills', detail: 'new' } : null, server);
   const values = draft.values ?? server;
@@ -124,9 +136,11 @@ export default function NewSkillPage() {
               onChange={(e) => draft.set({ scope: e.target.value })}
               className="w-auto"
             >
-              <option value="user">Private (only me)</option>
-              <option value="workspace">Workspace</option>
-              <option value="organization">Organization</option>
+              {scopeOptions.map((option) => (
+                <option key={option} value={option}>
+                  {SCOPE_OPTIONS[option]}
+                </option>
+              ))}
             </Select>
           </Field>
         </div>

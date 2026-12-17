@@ -13,6 +13,11 @@ from typing import Any
 
 import pytest
 from naas_abi_core.engine.call_context import use_call_context
+from naas_abi_core.services.agent.confirmation import (
+    AWAITING_CONFIRMATION,
+    confirmations_granted,
+    run_confirmation,
+)
 
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
@@ -31,7 +36,9 @@ def world(monkeypatch) -> Iterator[World]:
         found = World(nexus)
         monkeypatch.setattr(tools, "_service", lambda db: found.service)
         monkeypatch.setattr(tools, "run_db", lambda fn: asyncio.run(fn(object())))
-        yield found
+        # The user confirmed each start, cancel and pause (asking first: below).
+        with confirmations_granted():
+            yield found
 
 
 @contextmanager
@@ -188,3 +195,67 @@ def test_names_resolve_among_what_the_caller_sees(world) -> None:
         "not a run key"
         in _run("member", "get_orchestration_run", run="nightly:3")["error"]
     )
+
+
+def _turn(user: str) -> tuple[Any, Any]:
+    """A chat turn of ``user``: no grant (the fixture's is not the turn's), a channel
+    the chat would show its confirmations on. Its context and the store."""
+    import contextvars
+
+    from naas_abi_core.services.agent import confirmation
+
+    store = confirmation.PendingConfirmations()
+    ctx = contextvars.copy_context()
+
+    def bind() -> None:
+        confirmation._granted.set(False)
+        confirmation.agent_confirmation_channel.set(
+            confirmation.ConfirmationChannel(user_id=user, thread_id="t1", store=store)
+        )
+
+    ctx.run(bind)
+    return ctx, store
+
+
+def test_a_start_a_cancel_and_a_pause_from_a_turn_wait_for_the_user(world) -> None:
+    """C3 (#908): a turn that read a page or a document cannot start a workflow with an
+    input the model chose, cancel a run or pause a schedule by itself. A declined call
+    changes nothing; an approved one runs as the turn that asked."""
+    world.iam.allow_scope("member", NIGHTLY, world.scope)
+    ctx, store = _turn("member")
+    found = {t.name: t for t in tools.orchestrations_tools()}
+
+    def call(name: str, **args: Any) -> Any:
+        def run() -> Any:
+            with _as("member"):
+                return found[name].invoke(args)
+
+        return ctx.run(run)
+
+    asked = {
+        "run_orchestration": {"orchestration": "nightly", "payload": {"x": 1}},
+        "cancel_orchestration_run": {"run": "acme.jobs/nightly:1"},
+        "pause_orchestration": {"orchestration": "nightly"},
+    }
+    outs = {name: call(name, **args) for name, args in asked.items()}
+    for name, out in outs.items():
+        assert out["status"] == AWAITING_CONFIRMATION, (name, out)
+    assert "nightly" in outs["run_orchestration"]["action"]
+    assert '{"x": 1}' in outs["run_orchestration"]["action"]
+    assert world.control.triggered == [] and world.control.cancelled == []
+
+    for name in ("cancel_orchestration_run", "pause_orchestration"):
+        declined = run_confirmation(
+            outs[name]["confirmation_id"], user_id="member", approve=False, store=store
+        )
+        assert declined["status"] == "declined"
+    assert world.control.cancelled == []
+
+    done = run_confirmation(
+        outs["run_orchestration"]["confirmation_id"],
+        user_id="member",
+        approve=True,
+        store=store,
+    )
+    assert done["status"] == "done", done
+    assert world.control.triggered == [("acme.jobs", "nightly", {"x": 1})]

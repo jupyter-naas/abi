@@ -1260,7 +1260,7 @@
     abi:iamAction "secret:Set" ;
     abi:actionLevel "write" .
 
-# source_control: 28 actions.
+# source_control: 29 actions.
 
 <http://ontology.naas.ai/abi/action/source_control/AddCollaborator> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -1317,6 +1317,13 @@
     skos:definition "A run of the IAM action source_control:EnsureUser, a admin action on forge_user."@en ;
     abi:iamAction "source_control:EnsureUser" ;
     abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/source_control/GetBranch> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:GetBranch"@en ;
+    skos:definition "A run of the IAM action source_control:GetBranch, a read action on branch."@en ;
+    abi:iamAction "source_control:GetBranch" ;
+    abi:actionLevel "read" .
 
 <http://ontology.naas.ai/abi/action/source_control/GetDiff> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;

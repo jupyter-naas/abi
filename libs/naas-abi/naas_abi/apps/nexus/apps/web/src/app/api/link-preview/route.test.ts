@@ -4,6 +4,7 @@ import { NextRequest } from 'next/server';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { LIVE_PASS, stubPassCheck } from '@/lib/testing/web-pass';
+import { LINK_PREVIEWS } from '@/lib/user-rate-limit';
 
 import { GET } from './route';
 
@@ -29,6 +30,7 @@ beforeAll(async () => {
 afterAll(() => new Promise<void>((resolve) => internal.close(() => resolve())));
 
 afterEach(() => {
+  LINK_PREVIEWS.reset(60);
   reached.length = 0;
   vi.unstubAllGlobals();
 });
@@ -49,5 +51,18 @@ describe('link-preview', () => {
     const https = await GET(preview(`https://127.0.0.1:${new URL(base).port}/internal`, `nexus-web-pass=${LIVE_PASS}`));
     expect((await https.json()).title).toBeUndefined();
     expect(reached).toEqual([]);
+  });
+
+  it('previews a bounded number of links a minute for one user (#904, Gn8)', async () => {
+    stubPassCheck();
+    LINK_PREVIEWS.reset(1);
+    const target = `https://127.0.0.1:${new URL(base).port}/internal`;
+
+    const first = await GET(preview(target, `nexus-web-pass=${LIVE_PASS}`));
+    const second = await GET(preview(target, `nexus-web-pass=${LIVE_PASS}`));
+
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(429);
+    expect(Number(second.headers.get('retry-after'))).toBeGreaterThan(0);
   });
 });

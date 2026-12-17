@@ -4,7 +4,7 @@
 - FastAPI application entrypoint for the Naas ABI Core API.
 - Lazily loads the runtime `Engine`, then dynamically mounts module-defined routes and module public assets.
 - Serves no invocation routes: no `/agents`, `/pipelines`, `/workflows` or `/tools` (404). Agents, workflows and pipelines are called through Nexus, where IAM decides each call.
-- Serves a simple HTML landing page, and the OpenAPI schema with custom Swagger/ReDoc pages when `api.docs_enabled` allows them (unset: local development only, i.e. `ENV` unset, `local` or `dev`). Otherwise none of `/openapi.json`, `/docs` and `/redoc` is mounted.
+- Serves a simple HTML landing page, and the OpenAPI schema with custom Swagger/ReDoc pages when `api.docs_enabled` allows them (unset: local development only, i.e. `ENV` unset, `local` or `dev`, and `ENVIRONMENT` not `production`). Otherwise none of `/openapi.json`, `/docs` and `/redoc` is mounted.
 - Has no shared key. Module routes and `/app-html/` take only what a registered validator accepts (Nexus: an `abi_gk_` link, on the `/app-html/` path it opens), see `naas_abi_core.apps.api.app_html_auth`.
 
 ## Public API
@@ -15,12 +15,15 @@
 
 - `get_app() -> fastapi.FastAPI`
   - Logs one warning if the variable of the retired shared key is set (`warn_if_retired_key_is_set`; the API ignores it), loads runtime routes once (engine and module mounting) and returns the configured `app`.
+
+- `get_served_app()`
+  - `get_app()` behind `proxy_headers.ProxyHeadersMiddleware`: what `api()` serves.
   - In case of startup failure, attempts to shut down and forget the engine.
 
 ### Server runner
 - `api() -> None`
   - Runs Uvicorn using runtime configuration.
-  - Reload mode only with `api.reload: true` or `ABI_API_RELOAD=true`, which `abi dev up` sets (off by default; uses factory string target `naas_abi_core.apps.api.api:get_app`, watches `src/`, logs a warning at startup). In NATS mode without reload, the process exits when NATS is gone for good (`naas_abi_sdk.lifeline`), so its supervisor restarts it.
+  - Reload mode only with `api.reload: true` or `ABI_API_RELOAD=true`, which `abi dev up` sets (off by default; uses factory string target `naas_abi_core.apps.api.api:get_served_app`, watches `src/`, logs a warning at startup). In NATS mode without reload, the process exits when NATS is gone for good (`naas_abi_sdk.lifeline`), so its supervisor restarts it.
   - Uvicorn's log level is `api.log_level`, `info` when unset; neither reload nor `LOG_LEVEL` changes it.
 
 ### Retired shared key
@@ -51,7 +54,9 @@
 - `resolve_branding_asset(configured: str) -> tuple[str, str | None]`
   - Resolves configured branding paths/URLs into a browser URL and optional local file path.
 - `trusted_proxy_ips() -> str`
-  - Returns `FORWARDED_ALLOW_IPS` or a default allowlist used by Uvicorn.
+  - Returns `FORWARDED_ALLOW_IPS` or the default allowlist (loopback + private networks).
+- `trusted_cors_origins(origins, environment) -> list[str]`
+  - The CORS origins; `https://` ones only when `ENVIRONMENT=production`.
 - `get_git_tag() -> str`
   - Determines OpenAPI version from `git describe --tags`, else `VERSION`, else `v0.0.1`.
 - `custom_openapi()`
@@ -76,7 +81,8 @@ Loaded via `EngineConfiguration.load_configuration()`:
 - `ABI_HOST`, `ABI_PORT`: override configured host/port.
 - `ABI_API_RELOAD`: overrides `api.reload` (`true`/`false`, also `1`/`0`, `yes`/`no`, `on`/`off`); `abi dev up` sets it to `true` unless it is already exported.
 - `ABI_CORS_EXTRA_ORIGINS`: comma-separated extra CORS origins appended at runtime.
-- `FORWARDED_ALLOW_IPS`: forwarded proxy allowlist for Uvicorn; defaults to loopback + private networks.
+- `FORWARDED_ALLOW_IPS`: the proxies whose forwarded headers count: addresses, networks, `*` or host names (resolved every 30 s); defaults to loopback + private networks. The deploy templates name their proxy (`caddy`, `dokploy-traefik`).
+- `ENVIRONMENT=production`: docs off unless `api.docs_enabled`, `https://` CORS origins only.
 - `TEST_INIT=true` or `--test-init`: run `test_init()` instead of starting the server.
 
 ### Static assets
@@ -106,7 +112,7 @@ api()
 
 ### Run with Uvicorn (recommended for reload)
 ```bash
-uvicorn naas_abi_core.apps.api.api:get_app --factory
+uvicorn naas_abi_core.apps.api.api:get_served_app --factory
 ```
 
 ### Run an agent (through Nexus, not the engine)

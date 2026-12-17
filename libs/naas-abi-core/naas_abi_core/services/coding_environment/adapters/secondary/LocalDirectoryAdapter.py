@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 import json
+import os
 import re
 import shutil
 import socket
@@ -55,6 +57,31 @@ SINGLE_USER_ONLY = (
 )
 
 
+def _clone_environment(
+    repo_url: str, credentials: tuple[str, str]
+) -> dict[str, str] | None:
+    """git's environment for a clone with ``credentials``: the engine's, plus
+    an ``Authorization`` header for this command only (``GIT_CONFIG_*``, read
+    by git and never written to the repository). None without credentials: git
+    then inherits the engine's environment, as before."""
+    username, token = credentials
+    if not token or not repo_url.startswith(("http://", "https://")):
+        return None
+    basic = base64.b64encode(f"{username}:{token}".encode()).decode()
+    # One more entry after the engine's own (a CA bundle, a proxy), kept.
+    try:
+        count = max(0, int(os.environ.get("GIT_CONFIG_COUNT", "0")))
+    except ValueError:
+        count = 0
+    return {
+        **os.environ,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CONFIG_COUNT": str(count + 1),
+        f"GIT_CONFIG_KEY_{count}": "http.extraHeader",
+        f"GIT_CONFIG_VALUE_{count}": f"Authorization: Basic {basic}",
+    }
+
+
 class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
     """Local git checkout + abi_sidecar process (Slides-parity, no Coder).
 
@@ -73,6 +100,10 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
 
     TEMPLATE_ID = "local-directory"
     TEMPLATE_NAME = "local-directory"
+
+    # It clones on the engine host: Nexus hands it a short-lived token for
+    # the clone (``git_username``, ``git_token``), never in the URL.
+    clones_with_token = True
 
     def __init__(
         self,
@@ -125,8 +156,12 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         checkout = Path(record["checkout"])
         meta = checkout / ".abi" / "workspace.json"
         meta.parent.mkdir(parents=True, exist_ok=True)
-        serializable = {key: value for key, value in record.items() if not key.startswith("_")}
-        meta.write_text(json.dumps(serializable, indent=2, sort_keys=True), encoding="utf-8")
+        serializable = {
+            key: value for key, value in record.items() if not key.startswith("_")
+        }
+        meta.write_text(
+            json.dumps(serializable, indent=2, sort_keys=True), encoding="utf-8"
+        )
 
     def _allocate_port(
         self,
@@ -192,7 +227,9 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         home.mkdir(parents=True, exist_ok=True)
         return home
 
-    def _start_sidecar(self, checkout: Path, port: int, secret: str) -> subprocess.Popen[str]:
+    def _start_sidecar(
+        self, checkout: Path, port: int, secret: str
+    ) -> subprocess.Popen[str]:
         env = allowed_environment(
             home=str(self._home(checkout)),
             extra={
@@ -234,11 +271,16 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
     def _start_opencode(self, checkout: Path, port: int) -> subprocess.Popen[str]:
         from naas_abi_core.services.agent.OpencodeAgent import (
             OpencodeAgent,
+            opencode_permission_environment,
             warn_no_opencode_credentials,
         )
 
         home = self._home(checkout)
-        env = allowed_environment(home=str(home))
+        # It asks before a command, an edit or a fetch: a chat turn puts each
+        # request to the user, an approved harness task answers its own.
+        env = allowed_environment(
+            home=str(home), extra=opencode_permission_environment()
+        )
         # Its own credentials: the configured OpenCode providers, in its own
         # data directory, never the engine's files or environment.
         if not OpencodeAgent.write_opencode_auth_file(
@@ -353,6 +395,8 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         repo_url = params.get("repo_url", "").strip()
         if repo_url:
             self._require_forge_url(repo_url)
+        # For the clone alone: never written to the checkout or the record.
+        credentials = (params.get("git_username", ""), params.get("git_token", ""))
         sidecar_secret = params.get("sidecar_secret") or uuid.uuid4().hex
 
         checkout = self._checkout(user_id, name)
@@ -370,7 +414,9 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         # so the name stays free and no credentials stay on disk.
         record: dict = {}
         try:
-            self._fill_checkout(checkout, branch=branch, repo_url=repo_url)
+            self._fill_checkout(
+                checkout, branch=branch, repo_url=repo_url, credentials=credentials
+            )
             port = self._allocate_sidecar_port()
             record["_proc"] = self._start_sidecar(checkout, port, sidecar_secret)
             sidecar_base = f"http://127.0.0.1:{port}"
@@ -410,14 +456,34 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
             raise
         return self._status(workspace_id)
 
-    def _fill_checkout(self, checkout: Path, *, branch: str, repo_url: str) -> None:
-        """Clone the repository into the new checkout, or start an empty one."""
+    def _fill_checkout(
+        self,
+        checkout: Path,
+        *,
+        branch: str,
+        repo_url: str,
+        credentials: tuple[str, str] = ("", ""),
+    ) -> None:
+        """Clone the repository into the new checkout, or start an empty one.
+
+        ``credentials`` (a forge username and a short-lived token) reach git in
+        its environment, as a header of this clone: not in its arguments, which
+        any process listing shows, nor in the checkout's ``.git/config``."""
         if repo_url:
             clone = subprocess.run(
-                [*_SAFE_GIT, "clone", "--branch", branch, "--", repo_url, str(checkout)],
+                [
+                    *_SAFE_GIT,
+                    "clone",
+                    "--branch",
+                    branch,
+                    "--",
+                    repo_url,
+                    str(checkout),
+                ],
                 capture_output=True,
                 text=True,
                 check=False,
+                env=_clone_environment(repo_url, credentials),
             )
             if clone.returncode != 0:
                 # Not git's own words: they may carry the clone URL's credentials.
@@ -454,8 +520,7 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         """One user's workspaces only: the runtime is the engine's own OS user,
         so a second user would share it with the first (and with the engine)."""
         others = {
-            str(record.get("user_id") or "")
-            for record in self._workspaces.values()
+            str(record.get("user_id") or "") for record in self._workspaces.values()
         } - {user_id}
         if others:
             raise AccessDeniedError(
@@ -480,8 +545,15 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         the local git root, or of ``forge_url``. Never another path on this
         host, another host, or another scheme."""
         if repo_url.startswith("-") or any(ord(c) < 32 for c in repo_url):
-            raise InvalidRequestError("Repositories are cloned from the platform's forge")
+            raise InvalidRequestError(
+                "Repositories are cloned from the platform's forge"
+            )
         parts = urllib.parse.urlsplit(repo_url)
+        if parts.username is not None or parts.password is not None:
+            # A credential in the URL would stay in the checkout's .git/config.
+            raise InvalidRequestError(
+                "A clone URL carries no credentials: pass git_username and git_token"
+            )
         if parts.scheme == "file" and self._repos_root is not None:
             path = Path(urllib.parse.unquote(parts.path))
             if (

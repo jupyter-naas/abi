@@ -333,6 +333,31 @@ def test_a_module_id_is_held_by_one_principal_at_a_time():
     asyncio.run(scenario())
 
 
+def test_a_module_account_registers_only_its_own_module_whatever_its_policy():
+    """Discovery is given the caller's id (``sa_...``): the account it names is
+    checked by its name, ``module/<project>/<module_id>`` (finding E4)."""
+
+    async def scenario():
+        iam = contract_iam()
+        h = IAMHarness(iam)
+        account = h.service_account("module/default/a")
+        h.grant(
+            account.id,
+            statement(
+                "Allow",
+                ["discovery:Register"],
+                [f"{MODULE}module/default/*"],
+            ),
+        )
+        service = DiscoveryService(MemoryRegistry(), iam=iam)
+        with h.as_(account):
+            with pytest.raises(DiscoveryError, match="PERMISSION_DENIED"):
+                await service.register(registration("b", "x"), account.id)
+            await service.register(registration("a", "y"), account.id)
+
+    asyncio.run(scenario())
+
+
 def test_registering_needs_the_callers_policy():
     async def scenario():
         iam = contract_iam()

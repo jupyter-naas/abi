@@ -3,6 +3,7 @@
   "description": "Configurable people directory: search by name, skill, place or school, then open a profile. Built from the people graph through the dataset service; retargeted with config.yaml.",
   "category": "alpha",
   "url": "html:web/index.html",
+  "api_paths": ["/api/people"],
   "icon_emoji": "🔎",
   "version": "0.1.0",
   "author": "naas.ai",

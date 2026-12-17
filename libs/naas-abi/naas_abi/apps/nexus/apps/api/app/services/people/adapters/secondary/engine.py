@@ -16,6 +16,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, Literal, TypeVar
 
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+from naas_abi.apps.nexus.apps.api.app.services.iam.levels import top_of
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
     MEMBERSHIPS,
     MembershipDenied,
@@ -168,9 +169,12 @@ class EngineAccessGateway(AccessGateway):
     async def held(self, user_id: str, seats: Sequence[Seat]) -> set[Seat]:
         return await MEMBERSHIPS.held_seats(user_id, seats)
 
-    async def level_of(self, user_id: str) -> Level | None:
-        level = await MEMBERSHIPS.level_of(user_id)
+    async def level_of(self, user_id: str, container: str) -> Level | None:
+        level = await MEMBERSHIPS.level_of(user_id, container)
         return level if level in ("viewer", "member") else None  # type: ignore[return-value]
+
+    async def belongs(self, user_id: str, container: str) -> bool:
+        return await MEMBERSHIPS.belongs_to(user_id, container)
 
     async def join(self, user_id: str, seat: Seat, *, by: str | None, level: Level | None) -> bool:
         try:
@@ -191,16 +195,27 @@ class EngineAccessGateway(AccessGateway):
             raise _refused(exc) from exc
 
     async def set_level(
-        self, user_id: str, level: Level, *, by: str | None, where: Sequence[str] = ()
+        self,
+        user_id: str,
+        level: Level,
+        *,
+        container: str,
+        by: str | None,
+        where: Sequence[str] = (),
     ) -> Level | None:
+        top = top_of(container)
+        if top is None:
+            raise ValueError(f"{container} is in no organization or workspace")
         try:
-            before = await MEMBERSHIPS.set_level(user_id, level, by=by, where=where)
+            before = await MEMBERSHIPS.set_level(user_id, level, top=top, by=by, where=where)
         except _DENIED as exc:
             raise _refused(exc) from exc
         return before if before in ("viewer", "member") else None  # type: ignore[return-value]
 
-    async def clear_level(self, user_id: str) -> None:
-        await MEMBERSHIPS.clear_level(user_id)
+    async def clear_level(self, user_id: str, container: str) -> None:
+        top = top_of(container)
+        if top is not None:
+            await MEMBERSHIPS.clear_level(user_id, top)
 
     async def capability_groups(self, organization_id: str | None) -> list[tuple[str, str]]:
         return [

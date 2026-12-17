@@ -64,6 +64,30 @@ def test_the_notice_says_who_added_you_where_and_where_to_sign_in(monkeypatch) -
     assert "<script>" not in html and "&lt;script&gt;" in html
 
 
+def test_the_asked_to_join_mail_says_nothing_changes_until_they_accept(monkeypatch) -> None:
+    """#905: someone from outside the organization is asked; the mail never says they
+    were added, escapes what it names, and uses the platform's branded layout."""
+    monkeypatch.setattr(settings, "frontend_url", "https://app.example.com")
+    monkeypatch.setattr(settings, "email_app_name", "ABI")
+
+    subject, text, html = mail.render_asked_to_join(
+        inviter_name="Ada <script>",
+        workspace_name="Research",
+        workspace_role="viewer",
+        organization_name="Acme",
+        organization_role="member",
+        to_email="bob+x@example.com",
+    )
+
+    assert subject == "You are invited to join Acme on ABI"
+    assert "Nothing changes until you accept" in text and "Nothing changes until you accept" in html
+    assert "added" not in subject.lower() and " added " not in text
+    url = "https://app.example.com/auth/login?email=bob%2Bx%40example.com"
+    assert url in text and url.replace("&", "&amp;") in html
+    assert "<script>" not in html and "&lt;script&gt;" in html
+    assert html.startswith("<!DOCTYPE html>")
+
+
 @pytest.mark.asyncio
 async def test_the_notice_is_sent_as_nexus_for_no_workspace(monkeypatch) -> None:
     """The kept copy of a mail belongs to no workspace, whatever the request names."""

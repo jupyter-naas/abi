@@ -8,6 +8,8 @@ admin, a member and a viewer, plus a stranger) and a filesystem object storage.
 
 from __future__ import annotations
 
+import io
+import zipfile
 from types import SimpleNamespace
 
 import pytest
@@ -33,6 +35,7 @@ from naas_abi_core.services.iam.IAMService import LEGACY_NEXUS_ISSUER
 from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecondaryAdapterFS import (  # noqa: E501
     ObjectStorageSecondaryAdapterFS,
 )
+from naas_abi_core.services.object_storage.ObjectStoragePort import Exceptions
 from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
 
 WS1 = "naas_abi/workspace-drive/ws-1"
@@ -448,8 +451,163 @@ async def test_a_deny_at_the_organization_hides_a_folder(client, team, org_stora
         assert (await http.get("/api/files/finance/budget.md", params=org())).status_code == 403
         assert (await http.get("/api/files/", params=org(path="finance"))).status_code == 403
         assert (await http.get("/api/files/policy.md", params=org())).status_code == 200
+        # The drive's archive leaves the folder out (#904, B2).
+        names = await archived(http, "", org())
+        assert {"policy.md", "operations/plan.md"} <= names
+        assert not [name for name in names if name.startswith("finance")]
     async with client("viewer") as http:
         assert (await http.get("/api/files/finance/budget.md", params=org())).status_code == 200
+        assert "finance/budget.md" in await archived(http, "", org())
+
+
+async def archived(http: AsyncClient, path: str, params: dict[str, str]) -> set[str]:
+    """The names in the archive of ``path``."""
+    response = await http.get(f"/api/files/archive/{path}", params=params)
+    assert response.status_code == 200, response.text
+    return set(zipfile.ZipFile(io.BytesIO(response.content)).namelist())
+
+
+def org_rename(old_path: str, new_path: str) -> dict[str, str]:
+    return {
+        "old_path": old_path,
+        "new_path": new_path,
+        "workspace_id": "ws-1",
+        "scope": "organization_drive",
+    }
+
+
+@pytest.mark.asyncio
+async def test_an_operation_on_a_folder_never_reaches_what_is_denied_below_it(
+    client, team, org_storage
+) -> None:
+    """Members write every Organization File but ``teams/finance``, hidden from them:
+    renaming, deleting or archiving a folder above it reaches it no more than a
+    request naming it (#904, B2)."""
+    org_storage.put_object(f"{ORG1}/teams/finance", "budget.md", b"# budget")
+    org_storage.put_object(f"{ORG1}/teams/ops", "plan.md", b"# plan")
+    scope = team.org("org-1")
+    team.allow(
+        "member",
+        ["nexus:PutOrgFile", "nexus:DeleteOrgFile"],
+        ["${scope}/nexus:file/organization/*"],
+        scope,
+    )
+    team.deny(
+        "member",
+        ["nexus:ListOrgFiles", "nexus:GetOrgFile"],
+        [
+            "${scope}/nexus:file/organization/teams/finance",
+            "${scope}/nexus:file/organization/teams/finance/*",
+        ],
+        scope,
+    )
+    async with client("member") as http:
+        for old, new in (("teams", "groups"), ("teams/finance", "teams/open")):
+            moved = await http.post("/api/files/rename", json=org_rename(old, new))
+            assert moved.status_code == 403, (old, moved.text)
+        assert (await http.delete("/api/files/teams", params=org())).status_code == 403
+        assert await archived(http, "teams", org()) == {"ops/plan.md"}
+        # What is not hidden still moves.
+        moved = await http.post("/api/files/rename", json=org_rename("teams/ops", "teams/run"))
+        assert moved.status_code == 200, moved.text
+    assert org_storage.get_object(f"{ORG1}/teams/finance", "budget.md") == b"# budget"
+    assert org_storage.get_object(f"{ORG1}/teams/run", "plan.md") == b"# plan"
+
+
+@pytest.mark.asyncio
+async def test_an_archive_leaves_out_a_folder_the_caller_may_not_list(
+    client, team, org_storage
+) -> None:
+    """A Deny of ``ListOrgFiles`` alone on a folder hides it in the browser: its
+    files stay out of the archive of its parent too (review of #920)."""
+    org_storage.put_object(f"{ORG1}/teams/private", "notes.md", b"# private")
+    org_storage.put_object(f"{ORG1}/teams/ops", "plan.md", b"# plan")
+    team.deny(
+        "member",
+        ["nexus:ListOrgFiles"],
+        ["${scope}/nexus:file/organization/teams/private"],
+        team.org("org-1"),
+    )
+    async with client("member") as http:
+        assert await archived(http, "teams", org()) == {"ops/plan.md"}
+    async with client("viewer") as http:
+        assert await archived(http, "teams", org()) == {"ops/plan.md", "private/notes.md"}
+
+
+@pytest.mark.asyncio
+async def test_an_upload_is_decided_on_the_file_it_writes(client, team, org_storage) -> None:
+    """A Deny written as ``locked/*`` covers what is uploaded into ``locked``, not only
+    a request naming a file there (#904, B2)."""
+    scope = team.org("org-1")
+    team.allow("member", ["nexus:PutOrgFile"], ["${scope}/nexus:file/organization/*"], scope)
+    team.deny("member", ["nexus:PutOrgFile"], ["${scope}/nexus:file/organization/locked/*"], scope)
+
+    async def upload(http: AsyncClient, path: str) -> int:
+        response = await http.post(
+            "/api/files/upload",
+            data={"path": path, "workspace_id": "ws-1", "scope": "organization_drive"},
+            files={"file": ("up.txt", b"x", "text/plain")},
+        )
+        return response.status_code
+
+    async with client("member") as http:
+        assert await upload(http, "locked") == 403
+        assert await upload(http, "open") == 200
+    assert org_storage.get_object(f"{ORG1}/open", "up.txt") == b"x"
+    with pytest.raises(Exceptions.ObjectNotFound):
+        org_storage.get_object(f"{ORG1}/locked", "up.txt")
+
+
+@pytest.mark.asyncio
+async def test_an_uploads_file_name_never_names_the_workspace(client, storage) -> None:
+    """The folder is resolved first, then the file name added: a name is never read
+    as the legacy ``<workspace>/`` segment of a path (review of #920)."""
+
+    async def upload(http: AsyncClient, data: dict[str, str]):
+        return await http.post(
+            "/api/files/upload", data=data, files={"file": ("ws-1", b"x", "text/plain")}
+        )
+
+    async with client("member") as http:
+        # No workspace and no folder: as before, the workspace must be named.
+        unnamed = await upload(http, {"path": ""})
+        assert unnamed.status_code == 400, unnamed.text
+        # Named after its workspace, it is a file in the drive, not the drive itself.
+        named = await upload(http, {"path": "", "workspace_id": "ws-1"})
+        assert named.status_code == 200, named.text
+        assert named.json()["path"] == f"{WS1}/ws-1"
+        nested = await upload(http, {"path": "docs", "workspace_id": "ws-1"})
+        assert nested.json()["path"] == f"{WS1}/docs/ws-1"
+    assert storage.get_object(WS1, "ws-1") == b"x"
+    assert storage.get_object(f"{WS1}/docs", "ws-1") == b"x"
+    assert storage.get_object(WS1, "readme.md") == b"# one"
+
+
+@pytest.mark.asyncio
+async def test_no_drive_is_deleted_or_renamed_whole(client, team, storage, org_storage) -> None:
+    """The root of a drive holds its system files (``.settings``, ``.home``, the
+    manifest): nobody deletes or renames it, its owners and the platform admin
+    included (#904, B4)."""
+    storage.put_object(f"{WS1}/.settings/logos", "logo.png", b"png")
+    storage.put_object(f"{ORG1}/.settings", "org.json", b"{}")
+    team.platform_admin("root")
+    for user in ("member", "admin", "owner"):
+        async with client(user) as http:
+            for path in ("", WS1, "naas_abi/workspace-drive"):
+                deleted = await http.delete(f"/api/files/{path}", params=ws())
+                assert deleted.status_code == 400, (user, path, deleted.text)
+                rename = {"old_path": path or WS1, "new_path": "moved", "workspace_id": "ws-1"}
+                renamed = await http.post("/api/files/rename", json=rename)
+                assert renamed.status_code == 400, (user, path, renamed.text)
+    async with client("owner") as http:
+        assert (await http.delete("/api/files/", params=org())).status_code == 400
+    async with client("root") as http:
+        system = {"scope": "system_drive"}
+        assert (await http.delete("/api/files/", params=system)).status_code == 400
+        assert (await http.delete("/api/files/", params=PLATFORM_FILES)).status_code == 400
+    assert storage.get_object(f"{WS1}/.settings/logos", "logo.png") == b"png"
+    assert storage.get_object(WS1, "readme.md") == b"# one"
+    assert storage.get_object(f"{ORG1}/.settings", "org.json") == b"{}"
 
 
 @pytest.mark.asyncio
@@ -512,24 +670,50 @@ async def test_without_an_event_log_there_are_no_recents(client) -> None:
 async def test_recents_keep_out_the_folders_the_caller_may_not_list(
     team, storage, event_log, monkeypatch
 ) -> None:
-    """Each file is kept only when its folder may be listed: a policy that closes
-    ``docs`` keeps ``docs/a.txt`` out."""
+    """Each file is kept only when every folder above it may be listed: a policy that
+    closes ``docs`` keeps ``docs/a.txt`` out. As in the tree (#904, B2), IAM is asked
+    once per action: the folders for ``ListFiles``, the files for ``GetFile``."""
     event_log.put(WS1, "readme.md")
     event_log.put(f"{WS1}/docs", "a.txt")
     real_filter = files_api.authz.AUTHZ.filter
-    asked: list[str] = []
+    asked: dict[str, list[str]] = {}
 
     async def closed_docs(action, items, *, user=None, resource_of):
-        folders = list(items)
-        asked.extend(folders)
-        allowed = await real_filter(action, folders, user=user, resource_of=resource_of)
-        return [folder for folder in allowed if not folder.endswith("/docs")]
+        paths = list(items)
+        asked.setdefault(action, []).extend(paths)
+        allowed = await real_filter(action, paths, user=user, resource_of=resource_of)
+        return [path for path in allowed if not path.endswith("/docs")]
 
     monkeypatch.setattr(files_api.authz.AUTHZ, "filter", closed_docs)
     async with _client_factory(storage, events=event_log)("member") as http:
         response = await http.get("/api/files/recents", params=ws())
     assert [f["path"] for f in response.json()["files"]] == [f"{WS1}/readme.md"]
-    assert sorted(asked) == [WS1, f"{WS1}/docs"]
+    assert {action: sorted(paths) for action, paths in asked.items()} == {
+        "ListFiles": [WS1, f"{WS1}/docs"],
+        "GetFile": [f"{WS1}/docs/a.txt", f"{WS1}/readme.md"],
+    }
+
+
+@pytest.mark.asyncio
+async def test_recents_keep_out_a_file_the_caller_may_no_longer_read(
+    team, storage, event_log, monkeypatch
+) -> None:
+    """A file a policy closes is out of the recents, though its folder may be listed:
+    the list says what the caller may read now, not what they once opened (#904, B2)."""
+    event_log.put(WS1, "readme.md")
+    event_log.put(WS1, "salaries.csv")
+    real_filter = files_api.authz.AUTHZ.filter
+
+    async def closed_salaries(action, items, *, user=None, resource_of):
+        allowed = await real_filter(action, list(items), user=user, resource_of=resource_of)
+        if action == "GetFile":
+            return [path for path in allowed if not path.endswith("/salaries.csv")]
+        return allowed
+
+    monkeypatch.setattr(files_api.authz.AUTHZ, "filter", closed_salaries)
+    async with _client_factory(storage, events=event_log)("member") as http:
+        response = await http.get("/api/files/recents", params=ws())
+    assert [f["path"] for f in response.json()["files"]] == [f"{WS1}/readme.md"]
 
 
 @pytest.mark.asyncio

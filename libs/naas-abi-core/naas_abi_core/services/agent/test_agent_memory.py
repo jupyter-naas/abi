@@ -16,6 +16,7 @@ from naas_abi_core.services.agent.Agent import (
     _reset_shared_checkpointer_for_tests,
     create_checkpointer,
 )
+from naas_abi_core.services.agent.OwnerBoundSaver import OwnerBoundSaver
 
 
 class Replying(BaseChatModel):
@@ -42,6 +43,13 @@ def reset_shared_checkpointer_cache():
     _reset_shared_checkpointer_for_tests()
 
 
+def in_memory(checkpointer) -> bool:
+    """The process's own memory, each thread bound to its owner."""
+    return isinstance(checkpointer, OwnerBoundSaver) and isinstance(
+        checkpointer.inner, MemorySaver
+    )
+
+
 class TestCreateCheckpointer:
     """Test the create_checkpointer function that detects PostgreSQL configuration."""
 
@@ -49,7 +57,7 @@ class TestCreateCheckpointer:
         """Test that MemorySaver is returned when POSTGRES_URL is not set."""
         with patch.dict(os.environ, {}, clear=True):
             checkpointer = create_checkpointer()
-            assert isinstance(checkpointer, MemorySaver)
+            assert in_memory(checkpointer)
 
     def test_create_checkpointer_with_postgres_url(self):
         """Test that PostgresSaver is returned when POSTGRES_URL is set."""
@@ -64,7 +72,9 @@ class TestCreateCheckpointer:
 
         with patch.dict(os.environ, {"POSTGRES_URL": test_url}), patch(
             "langgraph.checkpoint.postgres.PostgresSaver", mock_postgres_class
-        ), patch("psycopg.Connection.connect", mock_connection_connect):
+        ), patch("psycopg.Connection.connect", mock_connection_connect), patch(
+            "naas_abi_core.services.agent.Agent.PostgresThreadOwners", MagicMock()
+        ):
             checkpointer = create_checkpointer()
 
             # Verify Connection.connect was called with proper parameters
@@ -78,7 +88,9 @@ class TestCreateCheckpointer:
             mock_postgres_class.assert_called_once_with(mock_connection)
             # Verify setup() was called
             mock_postgres_saver.setup.assert_called_once()
-            assert checkpointer == mock_postgres_saver
+            # Bound to owners, over the shared PostgresSaver.
+            assert isinstance(checkpointer, OwnerBoundSaver)
+            assert checkpointer.inner == mock_postgres_saver
 
     def test_create_checkpointer_reuses_shared_postgres_instance(self):
         """Test that repeated calls reuse the same PostgreSQL checkpointer."""
@@ -92,7 +104,9 @@ class TestCreateCheckpointer:
 
         with patch.dict(os.environ, {"POSTGRES_URL": test_url}), patch(
             "langgraph.checkpoint.postgres.PostgresSaver", mock_postgres_class
-        ), patch("psycopg.Connection.connect", mock_connection_connect):
+        ), patch("psycopg.Connection.connect", mock_connection_connect), patch(
+            "naas_abi_core.services.agent.Agent.PostgresThreadOwners", MagicMock()
+        ):
             checkpointer1 = create_checkpointer()
             checkpointer2 = create_checkpointer()
 
@@ -130,7 +144,7 @@ class TestCreateCheckpointer:
             ),
         ):
             checkpointer = create_checkpointer()
-            assert isinstance(checkpointer, MemorySaver)
+            assert in_memory(checkpointer)
 
     def test_create_checkpointer_postgres_connection_error(self):
         """Test fallback to MemorySaver when PostgreSQL connection fails."""
@@ -144,7 +158,7 @@ class TestCreateCheckpointer:
             patch("psycopg.Connection.connect", mock_connection_connect),
         ):
             checkpointer = create_checkpointer()
-            assert isinstance(checkpointer, MemorySaver)
+            assert in_memory(checkpointer)
 
     def test_create_checkpointer_postgres_setup_error(self):
         """Test fallback to MemorySaver when PostgreSQL setup fails."""
@@ -159,9 +173,11 @@ class TestCreateCheckpointer:
 
         with patch.dict(os.environ, {"POSTGRES_URL": test_url}), patch(
             "langgraph.checkpoint.postgres.PostgresSaver", mock_postgres_class
-        ), patch("psycopg.Connection.connect", mock_connection_connect):
+        ), patch("psycopg.Connection.connect", mock_connection_connect), patch(
+            "naas_abi_core.services.agent.Agent.PostgresThreadOwners", MagicMock()
+        ):
             checkpointer = create_checkpointer()
-            assert isinstance(checkpointer, MemorySaver)
+            assert in_memory(checkpointer)
 
 
 class TestAgentMemoryConfiguration:
@@ -308,7 +324,7 @@ class TestAgentPostgresIntegration:
             state=state,
         )
 
-        # Default thread_id should be "1"
+        # The thread given is kept
         assert agent._state.thread_id == "1"
 
         # Test increment

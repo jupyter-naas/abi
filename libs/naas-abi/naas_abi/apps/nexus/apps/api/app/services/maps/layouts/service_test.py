@@ -213,6 +213,38 @@ def test_feed_layers_need_a_same_host_api_path(service) -> None:
         assert any("feed_url" in e for e in exc_info.value.errors)
 
 
+def test_an_encoded_path_is_checked_as_the_api_reads_it(service) -> None:
+    """``%2e%2e`` is ``..`` once the API decodes it: the check read it encoded
+    (#904, Bn6)."""
+    from naas_abi.apps.nexus.apps.api.app.services.maps.layouts.service import (
+        is_nexus_api_path,
+    )
+
+    for bad in (
+        "/api/%2e%2e/admin",
+        "/api/%2E%2E/admin",
+        "/api/maps/%2e%2e%2f%2e%2e/secrets",
+        "/api/%252e%252e/admin",
+        "/api/%2f%2fevil.example",
+        "/api/x%5c..%5cadmin",
+        "/api/x%20y",
+        "/api/%zz/x",
+        "/api/%E0%A4%A",
+        "/api/x%25zz",
+    ):
+        assert not is_nexus_api_path(bad), bad
+        with pytest.raises(MapsLayoutValidationError):
+            asyncio.run(service.save("ws-1", _feed(feed_url=bad), user_id="u"))
+    # Only the path is checked: a query keeps its own encoding (review of #920).
+    for good in (
+        "/api/maps/feeds/energy.geojson?name=a%2Db",
+        "/api/x?city=New%20York",
+        "/api/x?next=//a/../b",
+        "/api/caf%C3%A9",
+    ):
+        assert is_nexus_api_path(good), good
+
+
 def test_feed_layer_logo_and_group_are_checked(service) -> None:
     with pytest.raises(MapsLayoutValidationError) as exc_info:
         asyncio.run(

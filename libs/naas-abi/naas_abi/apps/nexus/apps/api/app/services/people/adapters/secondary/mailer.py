@@ -80,3 +80,20 @@ class EnginePeopleMailer(PeopleMailer):
             workspace_name=placement.workspace_name,
             workspace_role=placement.workspace_role,
         )
+
+    async def asked_to_join(
+        self, *, to_email: str, inviter_name: str | None, placement: Placement
+    ) -> bool:
+        service = self._email()
+        if service is None:
+            return False
+        return await send_added_notice(
+            to_email,
+            email_service=service,
+            inviter_name=inviter_name,
+            organization_name=placement.organization_name,
+            organization_role=placement.organization_role,
+            workspace_name=placement.workspace_name,
+            workspace_role=placement.workspace_role,
+            asked=True,
+        )

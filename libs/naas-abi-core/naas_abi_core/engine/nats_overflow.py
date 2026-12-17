@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import io
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
@@ -18,7 +18,11 @@ from uuid import uuid4
 from naas_abi_core.engine.nats_auth import (
     HOST_AUDIENCE_PREFIX,
     NATS_AUDIENCE,
+    InvalidServiceTokenError,
+    TokenClaims,
     TokenVerifier,
+    host_audience,
+    is_host_audience,
 )
 from naas_abi_core.engine.nats_identity import caller_context
 from naas_abi_core.engine.nats_transfer import (
@@ -41,6 +45,39 @@ _FETCH_TIMEOUT_SECONDS = 10.0
 @dataclass
 class _ParkedSession(TransferSession):
     parked: int = 0
+
+
+class _OwnHostOnly(TokenVerifier):
+    """``inner``, taking a host token (``abi:host:<sa>``) only when this
+    engine is the host it names (``own_host``: its account's subject token).
+
+    Only the engine presents host tokens here: those its own hosts received,
+    for the callers they serve (parked replies, uploads it reads). A host token
+    is its caller's identity, readable by the host it was sent to: presented
+    by anyone else (a module host that read one), it is refused, as discovery
+    refuses a token from any host but the one it names."""
+
+    def __init__(
+        self, inner: TokenVerifier, own_host: Callable[[], str | None]
+    ) -> None:
+        self._inner, self._own_host = inner, own_host
+
+    def verify(self, token: str, *, at: float | None = None) -> TokenClaims:
+        claims = self._inner.verify(token, at=at)
+        if is_host_audience(claims.audience):
+            own = self._own_host()
+            if own is None or claims.audience != host_audience(own):
+                raise InvalidServiceTokenError(
+                    "a host token is taken from the engine's own host only"
+                )
+        return claims
+
+    def for_audiences(
+        self, audiences: Iterable[str], prefixes: Iterable[str] = ()
+    ) -> TokenVerifier:
+        return _OwnHostOnly(
+            self._inner.for_audiences(audiences, prefixes), self._own_host
+        )
 
 
 async def _echo(operation: str, metadata: bytes, source: Any):
@@ -66,13 +103,17 @@ class OverflowHost(TransferHost):
         idle_seconds: float = 60.0,
         max_sessions: int = 64,
         max_caller_sessions: int | None = None,
+        own_host: Callable[[], str | None] = lambda: None,
     ) -> None:
+        """``own_host``: the subject token of the engine's account (the host
+        of the engine's own module endpoints), None while unknown."""
         # An upload or a parked reply belongs to the caller (its identity binds
-        # the session); a module host reading or parking one for its caller
-        # presents the caller's host token (``abi:host:<host>``), the caller
-        # itself its own ``abi:nats`` one.
-        verifier = verifier.for_audiences(
-            (NATS_AUDIENCE,), prefixes=(HOST_AUDIENCE_PREFIX,)
+        # the session); the engine reading or parking one for a caller of its
+        # own hosts presents the caller's host token (``abi:host:<engine>``),
+        # the caller itself its own ``abi:nats`` one.
+        verifier = _OwnHostOnly(
+            verifier.for_audiences((NATS_AUDIENCE,), prefixes=(HOST_AUDIENCE_PREFIX,)),
+            own_host,
         )
         super().__init__(
             overflow.PREFIX,

@@ -89,6 +89,21 @@ class OIDCHttpHttpx(OIDCHttpPort):
                 raise
             return response.status_code, {}
 
+    def get_userinfo(
+        self, url: str, *, access_token: str
+    ) -> tuple[int, Mapping[str, Any]]:
+        try:
+            response = self._client.get(
+                url, headers={"Authorization": f"Bearer {access_token}"}
+            )
+        except httpx.HTTPError as exc:
+            raise ProviderUnavailableError(f"GET {url}: {exc}") from exc
+        if response.status_code >= 500:
+            raise ProviderUnavailableError(f"GET {url}: HTTP {response.status_code}")
+        if response.status_code != 200 or not response.content:
+            return response.status_code, {}
+        return response.status_code, self._json(response, url)
+
     def _json(self, response: httpx.Response, url: str) -> Mapping[str, Any]:
         if len(response.content) > self._max_bytes:
             raise ProviderUnavailableError(f"{url}: the answer is too large")

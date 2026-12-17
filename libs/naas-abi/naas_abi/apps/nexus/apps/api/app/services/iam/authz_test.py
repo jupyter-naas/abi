@@ -154,7 +154,7 @@ async def test_a_disabled_feature_denies_its_actions_even_to_the_owner() -> None
     nexus.grant("owner", "owner", scope)
     nexus.grant("member", "member", scope)
     skills, skill = of_feature("skills")
-    agents, agent = of_feature("agents", "write")
+    agents, agent = of_feature("agents", "admin")
     with nexus.installed():
         assert await AUTHZ.allowed(
             "PutFile", user="member", workspace="ws-1", id=("workspace", "a")
@@ -174,7 +174,7 @@ async def test_role_features_follow_the_deployment_baseline() -> None:
     scope = nexus.workspace("org-1", "ws-1")
     nexus.grant("member", "member", scope)
     nexus.grant("admin", "admin", scope)
-    agents, agent = of_feature("agents", "write")
+    agents, agent = of_feature("agents", "admin")
     with nexus.installed():
         # The default baseline: members have no "agents", admins have.
         assert not await AUTHZ.allowed(agents, user="member", workspace="ws-1", id=agent)
@@ -192,7 +192,7 @@ async def test_any_of_the_callers_workspaces_may_allow_with_two_filters_in_all()
     nexus.grant("bob", "member", workspace_container("org-1", "ws-2"))
     nexus.grant("cleo", "viewer", workspace_container("org-1", "ws-1"))
     nexus.grant("cleo", "admin", workspace_container("org-2", "ws-3"))
-    agents, agent = of_feature("agents", "write")
+    agents, agent = of_feature("agents", "admin")
     calls: list[str] = []
     with nexus.installed():
         real = nexus.iam.filter

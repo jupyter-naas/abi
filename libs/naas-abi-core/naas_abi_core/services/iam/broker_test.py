@@ -400,6 +400,11 @@ def test_a_topic_queue_is_consumed_never_created_or_changed():
         "$SYS.x",
         "evt.x",
         "triple_store",
+        # Nexus's own broadcasts (Socket.IO rooms, cache invalidations): no module may
+        # send to a user's room (#904 security review).
+        "nexus",
+        "nexus.coordination",
+        "nexus.coordination.rooms",
     ],
 )
 def test_a_topic_under_a_platform_root_grants_nothing(topic):

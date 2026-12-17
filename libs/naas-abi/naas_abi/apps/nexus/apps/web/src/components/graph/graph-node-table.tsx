@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { quoteCsvField } from '@/lib/csv-field';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
@@ -214,10 +215,8 @@ function exportTableToCsv(
   const { encoding, separator, decimal } = options;
   const applyDecimal = (v: string) =>
     decimal === '.' ? v : v.replace(/(?<=\d)\.(?=\d)/g, decimal);
-  const escape = (v: string) => {
-    const val = applyDecimal((v ?? '').replace(/"/g, '""'));
-    return `"${val}"`;
-  };
+  // Quoted, and never read as a formula by a spreadsheet (#904, G6).
+  const escape = (v: string) => quoteCsvField(applyDecimal(v ?? ''));
   const header = columns.map((c) => escape(c.label)).join(separator);
   const lines  = rows.map((row) => columns.map((c) => escape(row.cells[c.key] ?? '')).join(separator));
   const content = [header, ...lines].join('\n');

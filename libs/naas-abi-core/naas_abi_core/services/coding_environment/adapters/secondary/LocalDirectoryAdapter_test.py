@@ -263,6 +263,19 @@ def test_local_directory_harness_keeps_its_own_environment_and_credentials(
         _provision(adapter)
     seen = json.loads(record.read_text())
     assert "ENGINE_ONLY_SECRET" not in seen["env"]
+    # The sandbox's OpenCode asks before a command, an edit or a fetch (#908).
+    config = json.loads(seen["env"]["OPENCODE_CONFIG_CONTENT"])
+    assert config["permission"] == {"bash": "ask", "edit": "ask", "webfetch": "ask"}
+    # A cloned repository's opencode.json / .opencode/agent cannot turn the
+    # prompts off: project configuration is not loaded at all, and the inline
+    # configuration (above the project's) pins each built-in agent (#908).
+    assert seen["env"]["OPENCODE_DISABLE_PROJECT_CONFIG"] == "1"
+    assert seen["env"]["OPENCODE_CONFIG_PROJECT_DISABLE"] == "1"
+    for agent in ("build", "general"):
+        assert config["agent"][agent]["permission"] == config["permission"], agent
+    for agent in ("plan", "explore"):
+        assert config["agent"][agent]["permission"]["bash"] == "ask", agent
+        assert config["agent"][agent]["permission"]["edit"] == "deny", agent
     home = Path(seen["env"]["HOME"])
     assert home != Path.home()
     assert home.is_relative_to(tmp_path / "workspaces")
@@ -318,3 +331,100 @@ def test_local_directory_harness_keeps_its_missing_credentials_visible(
     with pytest.raises(ProvisionFailedError):
         _provision(adapter)
     assert warned == ["x"]
+
+
+def test_local_directory_refuses_a_clone_url_with_credentials(tmp_path) -> None:
+    """A token in the URL would stay in the checkout's .git/config (C4)."""
+    adapter = LocalDirectoryAdapter(
+        workspaces_root=str(tmp_path / "workspaces"),
+        single_user_development=True,
+        forge_url="http://forge.internal:3000",
+    )
+    with pytest.raises(InvalidRequestError):
+        _provision(
+            adapter,
+            params={"repo_url": "http://alice:tok@forge.internal:3000/abi/demo.git"},
+        )
+
+
+def test_local_directory_clones_with_a_token_it_never_writes_down(
+    tmp_path, git_repo, monkeypatch
+) -> None:
+    """The token reaches git for the clone alone, in its environment: not in
+    its arguments (a process listing), nor in the checkout's .git/config."""
+    import base64
+
+    from naas_abi_core.services.coding_environment.adapters.secondary import (
+        LocalDirectoryAdapter as module,
+    )
+
+    _, repo = git_repo
+    source = Path(repo.clone_url.removeprefix("file://"))
+    seen: dict = {}
+    real_run = subprocess.run
+
+    def run(args, *a, **kw):
+        if "clone" in args:
+            seen["args"], seen["env"] = list(args), dict(kw.get("env") or {})
+            # Clone the local repository in its place: no forge in a test.
+            return real_run(
+                ["git", "clone", "-q", "--branch", "main", str(source), args[-1]],
+                capture_output=True,
+                text=True,
+            )
+        return real_run(args, *a, **kw)
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    adapter = LocalDirectoryAdapter(
+        workspaces_root=str(tmp_path / "workspaces"),
+        single_user_development=True,
+        forge_url="http://forge.internal:3000",
+    )
+    try:
+        status = _provision(
+            adapter,
+            params={
+                "repo_url": "http://forge.internal:3000/abi/demo.git",
+                "branch": "main",
+                "git_username": "u-alice",
+                "git_token": "tok-secret",
+            },
+        )
+        assert status.phase == "running"
+    finally:
+        for environment in adapter.list_all_environments():
+            adapter.stop(workspace_id=environment.id)
+    assert not any("tok-secret" in arg for arg in seen["args"])
+    header = base64.b64encode(b"u-alice:tok-secret").decode()
+    env = seen["env"]
+    pairs = {
+        env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"]
+        for i in range(int(env["GIT_CONFIG_COUNT"]))
+    }
+    assert pairs["http.extraHeader"] == f"Authorization: Basic {header}"
+    checkout = tmp_path / "workspaces" / "user-1" / "dev"
+    config = (checkout / ".git" / "config").read_text()
+    assert "tok-secret" not in config and header not in config
+    record = (checkout / ".abi" / "workspace.json").read_text()
+    assert "tok-secret" not in record
+
+
+def test_the_clone_header_keeps_the_engines_own_git_config_entries(monkeypatch) -> None:
+    """An engine run with ``GIT_CONFIG_*`` entries (a CA bundle) keeps them:
+    the header is one more entry."""
+    from naas_abi_core.services.coding_environment.adapters.secondary import (
+        LocalDirectoryAdapter as module,
+    )
+
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "http.sslCAInfo")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "/etc/ssl/corp.pem")
+    env = module._clone_environment("http://forge:3000/abi/demo.git", ("u", "tok"))
+    assert env is not None
+    assert env["GIT_CONFIG_COUNT"] == "2"
+    assert (env["GIT_CONFIG_KEY_0"], env["GIT_CONFIG_VALUE_0"]) == (
+        "http.sslCAInfo",
+        "/etc/ssl/corp.pem",
+    )
+    assert env["GIT_CONFIG_KEY_1"] == "http.extraHeader"
+    assert env["GIT_CONFIG_VALUE_1"].startswith("Authorization: Basic ")

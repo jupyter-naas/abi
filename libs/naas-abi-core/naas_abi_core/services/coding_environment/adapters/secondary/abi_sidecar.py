@@ -155,6 +155,25 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return hmac.compare_digest(token, SECRET)
 
+    def _body_length(self) -> int:
+        """The size the request announces for its body, or -1 once it is
+        refused: not a size (400), or over ``MAX_BODY`` (413). A refused body
+        is never read, and the connection closes after the answer."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = -1
+        if 0 <= length <= MAX_BODY:
+            return length
+        self.close_connection = True
+        if length < 0:
+            self._send(400, {"ok": False, "error": "invalid Content-Length"})
+        else:
+            self._send(
+                413, {"ok": False, "error": f"request body over {MAX_BODY} bytes"}
+            )
+        return -1
+
     def do_GET(self) -> None:
         if self.path != "/health":
             self._send(404, {"ok": False, "error": "not found"})
@@ -176,8 +195,10 @@ class Handler(BaseHTTPRequestHandler):
         if fn is None:
             self._send(404, {"ok": False, "error": f"unknown tool: {tool}"})
             return
+        length = self._body_length()
+        if length < 0:
+            return
         try:
-            length = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(length) or b"{}") if length else {}
             self._send(200, fn(body))
         except (ValueError, KeyError) as exc:

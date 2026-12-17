@@ -10,10 +10,10 @@ api:
   # keeps a NATS engine running after NATS is gone.
   # `abi deploy dokploy` copies this file into config.dokploy.yaml.
   reload: false
+  # The stack is served over TLS: https origins only (a credentialed http://
+  # origin lets a network attacker read the API as the user).
   cors_origins:
-    - "http://{{ secret.PUBLIC_WEB_HOST }}"
     - "https://{{ secret.PUBLIC_WEB_HOST }}"
-    - "http://{{ secret.PUBLIC_API_HOST }}"
     - "https://{{ secret.PUBLIC_API_HOST }}"
 
 global_config:

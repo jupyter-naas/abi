@@ -60,14 +60,17 @@ async def _as_uploader(payload: dict[str, Any]) -> None:
             await process_chat_ingestion_job(payload)
 
 
-async def _emit_ingestion_event(workspace_id: str, payload: dict[str, Any]) -> None:
+# What the uploader is told when a job fails for a reason that is not the file's
+# (#904, C8): the exception's text (an address, a path) stays in the server log.
+UNEXPECTED_INGESTION_ERROR = "The file could not be indexed. Try again later."
+
+
+async def _emit_ingestion_event(user_id: str, payload: dict[str, Any]) -> None:
+    """A job's status, to its uploader's sockets alone: the other members of the
+    workspace (viewers included) never see someone's conversations or jobs."""
     try:
         websocket = WebSocketService()
-        await websocket.broadcast_to_workspace(
-            workspace_id=workspace_id,
-            event="chat.ingestion.status",
-            data=payload,
-        )
+        await websocket.emit_to_user(user_id, "chat.ingestion.status", payload)
     except Exception:
         logger.exception("Unable to emit chat ingestion websocket event")
 
@@ -108,7 +111,7 @@ async def process_chat_ingestion_job(payload: dict[str, Any]) -> None:
         return
 
     await _emit_ingestion_event(
-        record.workspace_id,
+        record.user_id,
         {
             "job_id": job_id,
             "conversation_id": record.conversation_id,
@@ -125,7 +128,7 @@ async def process_chat_ingestion_job(payload: dict[str, Any]) -> None:
             cache_service=module.engine.services.cache,
         )
 
-        workspace_id_for_progress: str | None = None
+        user_id_for_progress: str | None = None
         conversation_id_for_progress: str | None = None
 
         async with AsyncSessionLocal() as db:
@@ -133,10 +136,10 @@ async def process_chat_ingestion_job(payload: dict[str, Any]) -> None:
             mid = await jobs.update_status(job_id, "cache_lookup", progress=25)
             await db.commit()
             if mid:
-                workspace_id_for_progress = mid.workspace_id
+                user_id_for_progress = mid.user_id
                 conversation_id_for_progress = mid.conversation_id
                 await _emit_ingestion_event(
-                    mid.workspace_id,
+                    mid.user_id,
                     {
                         "job_id": job_id,
                         "conversation_id": mid.conversation_id,
@@ -151,10 +154,10 @@ async def process_chat_ingestion_job(payload: dict[str, Any]) -> None:
         loop = asyncio.get_running_loop()
 
         def _on_progress(status: str, progress: int) -> None:
-            if workspace_id_for_progress and conversation_id_for_progress:
+            if user_id_for_progress and conversation_id_for_progress:
                 asyncio.run_coroutine_threadsafe(
                     _emit_ingestion_event(
-                        workspace_id_for_progress,
+                        user_id_for_progress,
                         {
                             "job_id": job_id,
                             "conversation_id": conversation_id_for_progress,
@@ -198,7 +201,7 @@ async def process_chat_ingestion_job(payload: dict[str, Any]) -> None:
 
             if done:
                 await _emit_ingestion_event(
-                    done.workspace_id,
+                    done.user_id,
                     {
                         "job_id": job_id,
                         "conversation_id": done.conversation_id,
@@ -223,7 +226,7 @@ async def process_chat_ingestion_job(payload: dict[str, Any]) -> None:
             await db.commit()
             if failed:
                 await _emit_ingestion_event(
-                    failed.workspace_id,
+                    failed.user_id,
                     {
                         "job_id": job_id,
                         "conversation_id": failed.conversation_id,
@@ -232,7 +235,7 @@ async def process_chat_ingestion_job(payload: dict[str, Any]) -> None:
                         "error": str(exc),
                     },
                 )
-    except Exception as exc:
+    except Exception:
         logger.exception("chat ingestion worker failed for job %s", job_id)
         async with AsyncSessionLocal() as db:
             jobs = ChatIngestionJobService(db)
@@ -241,19 +244,19 @@ async def process_chat_ingestion_job(payload: dict[str, Any]) -> None:
                 "failed",
                 progress=100,
                 error_code="UNEXPECTED_ERROR",
-                error_message=str(exc),
+                error_message=UNEXPECTED_INGESTION_ERROR,
                 finished=True,
             )
             await db.commit()
             if failed:
                 await _emit_ingestion_event(
-                    failed.workspace_id,
+                    failed.user_id,
                     {
                         "job_id": job_id,
                         "conversation_id": failed.conversation_id,
                         "status": "failed",
                         "progress": 100,
-                        "error": str(exc),
+                        "error": UNEXPECTED_INGESTION_ERROR,
                     },
                 )
 

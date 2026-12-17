@@ -28,6 +28,22 @@ class CodingEnvironmentAdapterCoderConfiguration(BaseModel):
     default_token_lifetime_seconds: int = 3600  # converted to ns at the wire (§5)
     workspace_autostop_ms: int = 3_600_000  # idle autostop / cost control (§4a)
     timeout: int = 30
+    # The admin token is renewed in the process once it ends within
+    # ``admin_token_renew_before_seconds``, by one of this lifetime.
+    admin_token_lifetime_seconds: int = Field(default=30 * 86400, ge=86400)
+    admin_token_renew_before_seconds: int = Field(default=10 * 86400, ge=3600)
+
+    @model_validator(mode="after")
+    def _outlives_its_renewal_window(
+        self,
+    ) -> "CodingEnvironmentAdapterCoderConfiguration":
+        # A token no longer-lived than the window would be renewed at each check.
+        if self.admin_token_lifetime_seconds <= self.admin_token_renew_before_seconds:
+            raise ValueError(
+                "admin_token_lifetime_seconds must be more than "
+                "admin_token_renew_before_seconds"
+            )
+        return self
 
 
 class CodingEnvironmentAdapterCodeServerConfiguration(BaseModel):

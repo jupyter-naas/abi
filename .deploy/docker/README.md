@@ -10,7 +10,7 @@ This directory contains all Docker-related files organized for maintainability a
 docker/
 ├── compose/
 │   └── docker-compose.yml          # Main orchestration configuration
-├── coder_prototype/                # Coder embed harness + workspace templates
+├── coder_prototype/                # Coder workspace templates (pushed by the coding stack)
 │   ├── template/                   # abi-code-server Coder template
 │   └── slides_template/            # abi-slides Coder template
 ├── images/

@@ -22,6 +22,12 @@ import urllib.request
 from typing import Any
 
 from langchain_core.tools import BaseTool, Tool, tool
+from naas_abi_core.services.agent.confirmation import (
+    clear_unconfirmed_writes,
+    needs_confirmation,
+    note_unconfirmed_write,
+    with_unconfirmed_writes,
+)
 from naas_abi_core.services.agent.context import (
     coder_workspace_base,
     coder_workspace_secret,
@@ -121,8 +127,50 @@ def _call(tool_name: str, payload: dict[str, Any]) -> dict[str, Any]:
         return {"error": f"workspace tool '{tool_name}' failed: {exc}"}
 
 
+def outside_project_root(path: str) -> bool:
+    """Whether ``path`` names a place outside ~/project (absolute, home-relative
+    or climbing out with ``..``). The sidecar refuses those too; asking first
+    keeps a runtime with another sidecar from writing there unasked."""
+    text = (path or "").strip().replace("\\", "/")
+    if text.startswith(("/", "~")) or re.match(r"^[A-Za-z]:", text):
+        return True
+    depth = 0
+    for part in text.split("/"):
+        if part in ("", "."):
+            continue
+        depth += -1 if part == ".." else 1
+        if depth < 0:
+            return True
+    return False
+
+
+def write_needs_asking(path: str) -> bool:
+    """A write the user approves first: outside the project, or under ``.git/``
+    (a hook runs at the next git command)."""
+    if outside_project_root(path):
+        return True
+    parts = [
+        p
+        for p in (path or "").strip().replace("\\", "/").split("/")
+        if p not in ("", ".")
+    ]
+    # Case-insensitive: ``.GIT`` is ``.git`` on macOS and Windows hosts.
+    return ".git" in (part.lower() for part in parts)
+
+
+def written_unasked(path: str, result: dict[str, Any]) -> dict[str, Any]:
+    """Record a write that needed no confirmation, for the next command prompt."""
+    if isinstance(result, dict) and not result.get("error"):
+        note_unconfirmed_write(path)
+    return result
+
+
 def workspace_tools() -> list[Tool | BaseTool]:
     @tool(return_direct=False)
+    @needs_confirmation(
+        lambda path, content: f"Write {len(content or '')} characters to {path}",
+        when=lambda path, content: write_needs_asking(path),
+    )
     def write_file(path: str, content: str) -> dict:
         """Create or overwrite a file in the user's coding workspace at ~/project.
 
@@ -130,7 +178,9 @@ def workspace_tools() -> list[Tool | BaseTool]:
         show them). ``path`` is relative to the project root (e.g. 'src/main.py').
         ``content`` is the full file content.
         """
-        return _call("write_file", {"path": path, "content": content})
+        return written_unasked(
+            path, _call("write_file", {"path": path, "content": content})
+        )
 
     @tool(return_direct=False)
     def read_file(path: str) -> dict:
@@ -149,15 +199,24 @@ def workspace_tools() -> list[Tool | BaseTool]:
         return _call("list_dir", {"path": path})
 
     @tool(return_direct=False)
+    @needs_confirmation(
+        lambda command, timeout_s, cwd: with_unconfirmed_writes(
+            f"Run in the coding workspace ({cwd}): {command}"
+        )
+    )
     def run_terminal(command: str, timeout_s: int = 120, cwd: str = ".") -> dict:
         """Run a shell command in the user's coding workspace and return its
         exit_code, stdout and stderr.
+
+        The user is asked to approve each command in the chat before it runs;
+        where nobody can approve it (the API), it is refused.
 
         Use this to run anything in the workspace: tests, build/lint, git,
         package installs, scripts, etc. ``cwd`` is relative to the project root
         (~/project). Commands run in the workspace's own runtime, as its user:
         ``cwd`` sets where a command starts, not what it may reach.
         """
+        clear_unconfirmed_writes()
         return _call(
             "run_terminal", {"command": command, "timeout_s": timeout_s, "cwd": cwd}
         )

@@ -109,7 +109,59 @@ CoderAdapter, CodeServerComposeAdapter, LocalDirectoryAdapter, InMemoryAdapter, 
   `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`).
   Proxy URLs pass without their `user:password@`: a proxy that needs
   credentials is configured for the runtime itself, never with the engine's.
+- **Clone credentials.** A clone URL carries no credential (it would be written to
+  the checkout's `.git/config`): `local_directory` refuses one with `user:password@`.
+  An adapter whose runtime clones on the engine host sets `clones_with_token = True`
+  (the port's attribute; `CodingEnvironmentService.clones_with_token`): Nexus then
+  gives `git_username` and a short-lived `git_token`, which `local_directory` hands to
+  that one `git clone` as an `http.extraHeader` in git's environment
+  (`GIT_CONFIG_*`), never in its arguments. A Coder workspace gets none: its git asks
+  Nexus's credential helper (Nexus `coding_environment/AGENTS.md`). Known limit: the
+  NATS client adapter has no `clones_with_token` (the wire does not carry it), so a
+  `local_directory` owner reached over NATS gets no token and clones only what it
+  reaches without one (a `file:` repository of its git root).
 Unsupported methods must explicitly raise `NotImplementedError`.
+
+## Decision: the Coder adapter's tokens
+
+Audit #904, C14, Cn5 and Hn10.
+
+Decision:
+
+- **The app URL token is scoped.** `get_access` mints a token of scope
+  `application_connect` only; a Coder that refuses the scope gets no token (there is no
+  fallback to an unscoped one, which would open the Coder API as the user).
+- **It stays in the app URL.** Nexus opens a Coder app in an iframe for a user with no
+  Coder login (`login_type: none`): Coder's app proxy takes a first request's
+  credential only from its `coder_session_token` query parameter (a header cannot be
+  set on an iframe's navigation, and Coder's own cookie exchange,
+  `/api/v2/applications/auth-redirect`, needs a Coder session on its dashboard). The
+  token opens the workspace's apps only and lives `default_token_lifetime_seconds`
+  (an hour).
+- **The admin token is renewed.** Once the admin token ends within
+  `admin_token_renew_before_seconds` (ten days; read at most once an hour), the adapter
+  mints one of `admin_token_lifetime_seconds` (30 days) with it and uses it in this
+  process. The deployment's copy is `coding-init`'s, which mints a new one at each
+  start when it ends within ten days (CLI `AGENTS.md`).
+- **Accounts named after stable ids.** Nexus names Coder users after the person's id
+  (`u-<16 hex>`), never a display name. An account made before under a display name is
+  found by its email when the create is refused, and renamed (`PUT
+  /users/{id}/profile`), on the claim rule of `ensure_user` (bound here, or vouched
+  email and no administrator).
+
+Consequences:
+
+- The app URL token is in the iframe's URL, in its history and in Coder's access log,
+  for its lifetime. A shorter lifetime ends the editor's session with it.
+- The deployment's copy, which the engine reads at its start, is kept current by the
+  `coding-token-renew` service (CLI `AGENTS.md`), so a restart after 30 days reads a
+  token Coder takes.
+- A workspace container is named `coder-<owner>-<name>`: after the rename, a workspace
+  made before gets a new container name at its next build. Nexus moves the recorded
+  sidecar URL and the agent's key at the start that builds it
+  (`sidecar_binding.rebind_before_build`, Nexus `coding_environment/AGENTS.md`).
+- Tests: `adapters/secondary/CoderAdapter_test.py`,
+  `adapters/secondary/LocalDirectoryAdapter_test.py`.
 
 ## Factory
 

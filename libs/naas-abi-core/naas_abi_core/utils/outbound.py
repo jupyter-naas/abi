@@ -9,8 +9,8 @@ the clients here, which keep it on the public internet:
 - each host name is resolved once, when its connection opens, and every
   address it resolves to must be public: loopback, private, link-local,
   shared (CGNAT), unspecified, multicast and reserved addresses are refused.
-  An IPv6 address that carries an IPv4 one (mapped, 6to4, NAT64) is judged by
-  the IPv4 address it carries;
+  An IPv6 address that carries an IPv4 one (mapped, 6to4, NAT64, local-use
+  NAT64) is judged by the IPv4 address it carries;
 - the connection goes to the address that was checked, never to a second
   lookup of the name, while the ``Host`` header and TLS server name stay the
   URL's own, so certificates are verified against the name;
@@ -69,6 +69,9 @@ _LOCAL_NAMES = frozenset(
 )
 _LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa", ".lan")
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+# RFC 8215's local-use NAT64 prefix. Python releases before the CVE-2024-4032
+# fix count it as global, so it is judged by what it carries here.
+_LOCAL_NAT64 = ipaddress.ip_network("64:ff9b:1::/48")
 # Not every Python release lists 100.64.0.0/10 as non-global; name it here.
 _SHARED = ipaddress.ip_network("100.64.0.0/10")
 
@@ -157,6 +160,23 @@ def _embedded_ipv4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
     return None
 
 
+def _local_nat64_ipv4s(ip: ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
+    """Every IPv4 address an address of 64:ff9b:1::/48 may carry.
+
+    The operator picks the translator's prefix length inside the /48 (RFC 6052:
+    /48, /56, /64 or /96), so the address is judged at each position; bits
+    64-71 (the ``u`` octet) carry nothing.
+    """
+    packed = ip.packed
+    without_u = packed[:8] + packed[9:]
+    return [
+        ipaddress.IPv4Address(without_u[6:10]),  # /48
+        ipaddress.IPv4Address(without_u[7:11]),  # /56
+        ipaddress.IPv4Address(without_u[8:12]),  # /64
+        ipaddress.IPv4Address(packed[12:16]),  # /96
+    ]
+
+
 def _public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     return not (
         ip.is_loopback
@@ -174,7 +194,9 @@ def address_refusal(address: str) -> str | None:
     """Why ``address`` is not a public address, or None when it is.
 
     An IPv6 address carrying an IPv4 one (mapped, 6to4, NAT64) is judged by
-    the IPv4 address; a Teredo address by both of the IPv4 addresses it holds.
+    the IPv4 address; a Teredo address by both of the IPv4 addresses it holds,
+    and a local-use NAT64 address (64:ff9b:1::/48) by every IPv4 address it may
+    carry.
     """
     try:
         ip = ipaddress.ip_address(address.split("%", 1)[0])
@@ -183,7 +205,9 @@ def address_refusal(address: str) -> str | None:
     candidates: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = [ip]
     if isinstance(ip, ipaddress.IPv6Address):
         embedded = _embedded_ipv4(ip)
-        if embedded is not None:
+        if ip in _LOCAL_NAT64:
+            candidates = [*_local_nat64_ipv4s(ip)]
+        elif embedded is not None:
             candidates = [embedded]
         elif ip.teredo is not None:
             candidates = list(ip.teredo)

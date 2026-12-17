@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Sequence
+from dataclasses import dataclass
 from itertools import islice
+from pathlib import PurePosixPath
 from typing import Any
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Response, status
@@ -18,9 +20,11 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
 from naas_abi.apps.nexus.apps.api.app.core.bounded_work import BoundedWork
 from naas_abi.apps.nexus.apps.api.app.core.request_body import read_upload
 from naas_abi.apps.nexus.apps.api.app.core.user_content import user_content_headers
+from naas_abi.apps.nexus.apps.api.app.services import usage_limits
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
     get_current_user_released,
 )
+from naas_abi.apps.nexus.apps.api.app.services.files import storage_quota
 from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__archive import (  # noqa: E501
     ArchiveResponse,
     archive_busy,
@@ -82,7 +86,7 @@ from naas_abi.apps.nexus.apps.api.app.services.files.recents import (
     RecentFile,
     recent_files,
 )
-from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService
+from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService, FileTree
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import TYPE_OF
 from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import (
@@ -91,7 +95,12 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import (
     PLATFORM_FILES,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
-from naas_abi.apps.nexus.apps.api.app.services.iam.names import nexus_resource, org_of
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
+    PLATFORM,
+    nexus_resource,
+    org_container,
+    org_of,
+)
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
     record_activity,
@@ -169,6 +178,116 @@ def _below(storage_path: str, root: str) -> list[str]:
     """The segments of ``storage_path`` under ``root`` (all of them for no root)."""
     rest = storage_path[len(root) :] if root else storage_path
     return [segment for segment in rest.split("/") if segment]
+
+
+@dataclass(frozen=True)
+class _Target:
+    """A path the caller was authorized on, in its view (``scope``), and how
+    anything below it is named: ``(head, *segments below root)`` in ``container``."""
+
+    path: str
+    scope: str
+    root: str
+    head: str
+    container: str
+
+    def id_of(self, storage_path: str) -> tuple[str, ...]:
+        return (self.head, *_below(storage_path, self.root))
+
+    @property
+    def is_root(self) -> bool:
+        """The view's root itself: the whole drive."""
+        return not _below(self.path, self.root)
+
+
+async def _allowed_of(
+    current_user: User, target: _Target, op: str, paths: Sequence[str]
+) -> list[str]:
+    """The ``paths`` the caller may ``op``, in one IAM ``filter``."""
+    if not paths:
+        return []
+    action = _ACTIONS[op][target.scope]
+    type_name = TYPE_OF[action]
+    return await authz.AUTHZ.filter(
+        action,
+        paths,
+        user=current_user,
+        resource_of=lambda path: nexus_resource(
+            type_name, container=target.container, id=target.id_of(path)
+        ),
+    )
+
+
+async def _all_allowed(current_user: User, target: _Target, op: str, paths: Sequence[str]) -> bool:
+    """Whether the caller may ``op`` every one of ``paths``."""
+    return len(await _allowed_of(current_user, target, op, paths)) == len(paths)
+
+
+async def _readable(current_user: User, target: _Target, tree: FileTree) -> list[str]:
+    """The files of ``tree`` the caller would see browsing it: each one they may
+    read, in folders they may all list (the browser hides a folder ``list`` is
+    denied on, and what is in it)."""
+    hidden = set(tree.dirs) - set(await _allowed_of(current_user, target, "list", tree.dirs))
+    readable = await _allowed_of(current_user, target, "read", tree.files)
+    return [
+        path for path in readable if not any(path == d or path.startswith(f"{d}/") for d in hidden)
+    ]
+
+
+async def _require_visible_and(
+    current_user: User, target: _Target, tree: FileTree, op: str
+) -> None:
+    """Refuse (403) unless the caller sees every folder (``list``) and file
+    (``read``) of ``tree`` and may ``op`` each entry: an operation on a folder
+    never reaches what a policy hides below it (#904, B2)."""
+    allowed = (
+        await _all_allowed(current_user, target, "list", tree.dirs)
+        and await _all_allowed(current_user, target, "read", tree.files)
+        and await _all_allowed(current_user, target, op, tree.entries)
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Part of this folder is not yours to change",
+        )
+
+
+def _ensure_room(files_service: FilesService, target: _Target, adding: int) -> None:
+    """A workspace's files stay within ``usage_limits.workspace_storage_bytes``
+    (413 past it, #904 Bn12). Other views are decided at their organization or the
+    platform, and a person's own files are bounded by their upload cap."""
+    if target.scope != SCOPE_WORKSPACE:
+        return
+    storage_quota.ensure_room(
+        files_service, target.root, adding, usage_limits.limits().workspace_storage_bytes
+    )
+
+
+async def _make_room(
+    files_service: FilesService, target: _Target, size: int, *, replacing: bool = False
+) -> None:
+    """``_ensure_room`` for a write of ``size`` bytes, off the event loop (the drive
+    may be walked: a listing and a stat a file). Writing over a file is charged only
+    what it adds to it."""
+    if target.scope != SCOPE_WORKSPACE or usage_limits.limits().workspace_storage_bytes <= 0:
+        return
+
+    def charge() -> None:
+        adding = size - files_service.file_size(target.path) if replacing else size
+        _ensure_room(files_service, target, max(0, adding))
+
+    await asyncio.to_thread(charge)
+
+
+def _reject_drive_root(target: _Target) -> None:
+    """The root of a view is the whole drive, with the system files at its top
+    (``.settings``, ``.home``, ``.manifest.json``): never deleted or renamed
+    (#904, B4)."""
+    if target.is_root:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The root of a drive cannot be deleted or renamed",
+        )
 
 
 def _reject_system_path(*paths: str) -> None:
@@ -356,19 +475,22 @@ async def _authorize_workspace_path(
     workspace_id: str | None,
     op: str,
     files_service: FilesService | None = None,
-) -> str:
+) -> _Target:
     resolved_workspace_id, resolved_path = _resolve_workspace_scoped_path(path, workspace_id)
+    root = workspace_drive_root(resolved_workspace_id)
     await authz.require(
         _ACTIONS[op][SCOPE_WORKSPACE],
         user=current_user,
         workspace=resolved_workspace_id,
-        id=("workspace", *_below(resolved_path, workspace_drive_root(resolved_workspace_id))),
+        id=("workspace", *_below(resolved_path, root)),
     )
     if not viewing():  # placing a drive is a write
         await ensure_workspace_drive_placed(resolved_workspace_id)
     if files_service is not None:
         _migrate_legacy_layout(files_service, workspace_id=resolved_workspace_id)
-    return resolved_path
+    container = await authz.AUTHZ.container_of(resolved_workspace_id)
+    assert container is not None  # IAM decided in it
+    return _Target(resolved_path, SCOPE_WORKSPACE, root, "workspace", container)
 
 
 async def _authorize_my_drive_path(
@@ -376,19 +498,20 @@ async def _authorize_my_drive_path(
     path: str,
     op: str,
     files_service: FilesService | None = None,
-) -> str:
+) -> _Target:
     if viewing():
         # My Files is the person's alone: it is not shown, and nothing in it is found.
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     resolved = _resolve_my_drive_scoped_path(path=path, user_id=current_user.id)
+    root = my_drive_root(current_user.id)
     await authz.require(
         _ACTIONS[op][SCOPE_MY_DRIVE],
         user=current_user,
-        id=(current_user.id, *_below(resolved, my_drive_root(current_user.id))),
+        id=(current_user.id, *_below(resolved, root)),
     )
     if files_service is not None:
         _migrate_legacy_layout(files_service, user_id=current_user.id)
-    return resolved
+    return _Target(resolved, SCOPE_MY_DRIVE, root, current_user.id, PLATFORM)
 
 
 async def _authorize_organization_drive_path(
@@ -396,7 +519,7 @@ async def _authorize_organization_drive_path(
     path: str,
     workspace_id: str | None,
     op: str,
-) -> str:
+) -> _Target:
     """Organization Files of the workspace the request comes from.
 
     The organization is the one IAM registered the workspace in, never a request
@@ -428,21 +551,24 @@ async def _authorize_organization_drive_path(
             detail="This workspace belongs to no organization: it has no Organization Files",
         )
     scoped = _resolve_organization_drive_scoped_path(path, organization_id)
+    root = organization_drive_root(organization_id)
     await authz.require(
         _ACTIONS[op][SCOPE_ORGANIZATION_DRIVE],
         user=current_user,
         org=organization_id,
-        id=("organization", *_below(scoped, organization_drive_root(organization_id))),
+        id=("organization", *_below(scoped, root)),
     )
     await require_offered(normalized_workspace, ORG_FILES, op)
     if not viewing():  # placing a drive is a write
         await ensure_organization_drive_placed(organization_id)
-    return scoped
+    return _Target(
+        scoped, SCOPE_ORGANIZATION_DRIVE, root, "organization", org_container(organization_id)
+    )
 
 
 async def _authorize_platform_drive_path(
     current_user: User, path: str, op: str, workspace_id: str | None = None
-) -> str:
+) -> _Target:
     """Platform Files, decided at the platform (``platform_file/platform/<path>``):
     no role holds it, a policy at the platform grants it (a workspace's offer gives it
     to its people). From a workspace, its offer must give them too (``GivenPlatformFiles``;
@@ -456,10 +582,12 @@ async def _authorize_platform_drive_path(
     )
     if workspace_id:
         await require_offered(_normalize_workspace_id(workspace_id), PLATFORM_FILES, op)
-    return scoped
+    return _Target(
+        scoped, SCOPE_PLATFORM_DRIVE, PLATFORM_DRIVE_ROOT, _PLATFORM_FILES_ROOT_ID, PLATFORM
+    )
 
 
-async def _authorize_system_drive_path(current_user: User, path: str, op: str) -> str:
+async def _authorize_system_drive_path(current_user: User, path: str, op: str) -> _Target:
     """System Files, the whole object storage, decided at the platform
     (``system_file/system/<path>``): the platform admin's."""
     if viewing():
@@ -474,7 +602,7 @@ async def _authorize_system_drive_path(current_user: User, path: str, op: str) -
         id=(_SYSTEM_FILES_ROOT_ID, *_below(scoped, SYSTEM_DRIVE_ROOT)),
         denied="Platform admin role required",
     )
-    return scoped
+    return _Target(scoped, SCOPE_SYSTEM_DRIVE, SYSTEM_DRIVE_ROOT, _SYSTEM_FILES_ROOT_ID, PLATFORM)
 
 
 async def _authorize_path(
@@ -485,6 +613,42 @@ async def _authorize_path(
     op: str,
     files_service: FilesService | None = None,
 ) -> str:
+    """The storage path of ``path`` once the caller may ``op`` it."""
+    target = await _authorize_target(current_user, path, workspace_id, scope, op, files_service)
+    return target.path
+
+
+async def _authorize_whole_folder(
+    current_user: User,
+    path: str,
+    workspace_id: str | None,
+    scope: str,
+    op: str,
+    files_service: FilesService,
+) -> str:
+    """``_authorize_path`` for a prepared archive: built later, in the background,
+    it holds every file below the folder, so the caller must be able to read all
+    of them (#904, B2). A folder with files a policy hides is refused (403): its
+    zip is still a direct download, which leaves them out."""
+    target = await _authorize_target(current_user, path, workspace_id, scope, op, files_service)
+    if target.path:
+        tree = await run_in_threadpool(files_service.tree, target.path)
+        if len(await _readable(current_user, target, tree)) != len(tree.files):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Part of this folder is hidden from you: download it directly instead",
+            )
+    return target.path
+
+
+async def _authorize_target(
+    current_user: User,
+    path: str,
+    workspace_id: str | None,
+    scope: str,
+    op: str,
+    files_service: FilesService | None = None,
+) -> _Target:
     if scope == SCOPE_MY_DRIVE:
         return await _authorize_my_drive_path(
             current_user=current_user,
@@ -671,8 +835,17 @@ async def list_file_views(
     return FileViewsResponse(views=[view for view in found if view is not None])
 
 
-def _parent_folder(path: str) -> str:
-    return path.rsplit("/", 1)[0] if "/" in path else ""
+def _folders_above(path: str, root: str) -> list[str]:
+    """The folders between the drive's ``root`` (itself included) and ``path``."""
+    root = root.strip("/")
+    folders: list[str] = []
+    parent = path.rsplit("/", 1)[0] if "/" in path else ""
+    while parent and (parent == root or parent.startswith(f"{root}/") or not root):
+        folders.append(parent)
+        if parent == root:
+            break
+        parent = parent.rsplit("/", 1)[0] if "/" in parent else ""
+    return folders
 
 
 def _events_log() -> Any | None:
@@ -699,27 +872,16 @@ async def list_recent_files(
     deletions (``files/recents.py``), never from a listing of the storage.
 
     Listing the drive's root is checked as a folder listing is; then each file is kept
-    only when the caller may list the folder it is in (``ListFiles`` there, one IAM
-    filter over the folders), so a closed folder stays closed at any depth. The log is
-    read as Nexus (``api``), which holds ``event:*``, never as the caller."""
-    root = await _authorize_path(
-        current_user, "", workspace_id, SCOPE_WORKSPACE, "list", files_service=files_service
+    only when the caller would see it browsing the drive (#904, B2, as ``_readable``):
+    they may read it, and list every folder above it, so a closed folder stays closed
+    at any depth and a file a policy hides stays hidden. One IAM filter per action. The
+    log is read as Nexus (``api``), which holds ``event:*``, never as the caller."""
+    target = await _authorize_target(
+        current_user, "", workspace_id, SCOPE_WORKSPACE, "list", files_service
     )
-    root = root.strip("/")
+    root = target.path.strip("/")
     if events is None:
         return FileListResponse(files=[], path=root, total=0)
-    workspace = _normalize_workspace_id(workspace_id)
-    container = await authz.AUTHZ.where(workspace=workspace)
-    if container is None:
-        return FileListResponse(files=[], path=root, total=0)
-    drive_root = workspace_drive_root(workspace)
-    action = _ACTIONS["list"][SCOPE_WORKSPACE]
-    type_name = TYPE_OF[action]
-
-    def resource(folder: str) -> str:
-        return nexus_resource(
-            type_name, container=container, id=("workspace", *_below(folder, drive_root))
-        )
 
     def candidates() -> list[RecentFile]:
         # A few more than asked, for the ones IAM keeps from the caller.
@@ -727,13 +889,17 @@ async def list_recent_files(
             return list(islice(recent_files(events, root), limit * 3))
 
     found = await run_in_threadpool(candidates)
-    folders = sorted({_parent_folder(item.path) for item in found})
-    open_folders = (
-        set(await authz.AUTHZ.filter(action, folders, user=current_user, resource_of=resource))
-        if folders
-        else set()
+    folders = sorted(
+        {folder for item in found for folder in _folders_above(item.path, target.root)}
     )
-    kept = [item for item in found if _parent_folder(item.path) in open_folders][:limit]
+    hidden = set(folders) - set(await _allowed_of(current_user, target, "list", folders))
+    readable = set(await _allowed_of(current_user, target, "read", [item.path for item in found]))
+    kept = [
+        item
+        for item in found
+        if item.path in readable
+        and not any(folder in hidden for folder in _folders_above(item.path, target.root))
+    ][:limit]
     return FileListResponse(
         files=[
             FileInfo(
@@ -812,7 +978,7 @@ async def create_file(
     files_service: FilesService = Depends(get_files_service),
 ):
     _reject_system_path(payload.path)
-    scoped_path = await _authorize_path(
+    target = await _authorize_target(
         current_user,
         payload.path,
         payload.workspace_id,
@@ -820,8 +986,9 @@ async def create_file(
         "write",
         files_service=files_service,
     )
+    await _make_room(files_service, target, len(payload.content.encode("utf-8")))
     info = files_service.create_file(
-        path=scoped_path,
+        path=target.path,
         content=payload.content,
         content_type=payload.content_type,
     )
@@ -856,7 +1023,7 @@ async def rename_file(
     files_service: FilesService = Depends(get_files_service),
 ):
     _reject_system_path(payload.old_path, payload.new_path)
-    scoped_old_path = await _authorize_path(
+    old = await _authorize_target(
         current_user,
         payload.old_path,
         payload.workspace_id,
@@ -864,7 +1031,7 @@ async def rename_file(
         "delete",
         files_service=files_service,
     )
-    scoped_new_path = await _authorize_path(
+    new = await _authorize_target(
         current_user,
         payload.new_path,
         payload.workspace_id,
@@ -872,25 +1039,24 @@ async def rename_file(
         "write",
         files_service=files_service,
     )
-
-    if payload.scope != "workspace":
-        return _to_file_info_schema(
-            files_service.rename(old_path=scoped_old_path, new_path=scoped_new_path)
-        )
-
-    def _workspace_segment(scoped: str) -> str:
-        # scoped paths are "naas_abi/workspace-drive/<ws>/...", extract the <ws>
-        parts = scoped.split("/", 3)
-        return parts[2] if len(parts) >= 3 else ""
-
-    if _workspace_segment(scoped_old_path) != _workspace_segment(scoped_new_path):
+    _reject_drive_root(old)
+    _reject_drive_root(new)
+    if old.root != new.root:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot move files across workspaces",
         )
-
-    info = files_service.rename(old_path=scoped_old_path, new_path=scoped_new_path)
-    moved_from = scoped_old_path.split("/", 3)[-1]
+    # What moves is everything below the old path: the caller must see it all
+    # and may delete it there, and may write each entry where it lands.
+    tree = files_service.tree(old.path)
+    await _require_visible_and(current_user, old, tree, "delete")
+    if not await _all_allowed(current_user, new, "write", tree.moved_to(new.path)):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Part of this folder may not be written where it would land",
+        )
+    info = files_service.rename(old_path=old.path, new_path=new.path)
+    moved_from = old.path.split("/", 3)[-1]
     await _record_file(payload.scope, info.path, "updated", f"Renamed from {moved_from}")
     return _to_file_info_schema(info)
 
@@ -904,14 +1070,29 @@ async def upload_file(
     current_user: User = Depends(get_current_user_required),
     files_service: FilesService = Depends(get_files_service),
 ):
-    _reject_system_path(path, file.filename or "")
-    scoped_path = await _authorize_path(
-        current_user, path, workspace_id, scope, "write", files_service=files_service
+    filename = PurePosixPath(file.filename or "untitled").name or "untitled"
+    _reject_system_path(path, filename)
+    # Decided on the file it writes, not on the folder: a Deny written as
+    # ``folder/*`` covers an upload into ``folder`` (#904, B2). The folder is
+    # resolved first, so the file name is never read as a path's workspace segment.
+    folder = FilesService.normalize_relative_path(path, allow_empty=True)
+    if scope == SCOPE_WORKSPACE:
+        workspace_id, folder = _resolve_workspace_scoped_path(folder, workspace_id)
+    target = await _authorize_target(
+        current_user,
+        f"{folder}/{filename}" if folder else filename,
+        workspace_id,
+        scope,
+        "write",
+        files_service=files_service,
     )
+    if target.is_root or PurePosixPath(target.path).name != filename:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file name")
     content = await read_upload(file, files_service.max_upload_size)
+    await _make_room(files_service, target, len(content), replacing=True)
     info = files_service.upload_file(
-        filename=file.filename or "untitled",
-        path=scoped_path,
+        filename=filename,
+        path=target.path.rpartition("/")[0],
         content=content,
         content_type=file.content_type,
     )
@@ -951,14 +1132,24 @@ async def download_folder_archive(
 ):
     """The folder as a zip, streamed as it is built.
 
-    Authorized first; then one recursive listing, in a worker thread, checks
-    the limits: past them, 413 (``archive_too_large``) before any byte. The
-    zip is read from storage and written in worker threads as the client
-    downloads it. A person builds one archive at a time and the deployment a few
-    (429 ``archive_busy``). No database session is held while it streams.
+    Authorized first; then the files the caller may read below it, and one
+    recursive listing, in worker threads, checks the limits: past them, 413
+    (``archive_too_large``) before any byte. The zip is read from storage and
+    written in worker threads as the client downloads it. A person builds one
+    archive at a time and the deployment a few (429 ``archive_busy``). No
+    database session is held while it streams.
     """
-    scoped_path = await _authorize_path(
+    target = await _authorize_target(
         current_user, path, workspace_id, scope, "read", files_service=files_service
+    )
+    # The folder's files the caller may read, each decided as a request naming it
+    # would be: what a policy hides below the folder stays out (#904, B2).
+    readable = (
+        await _readable(
+            current_user, target, await run_in_threadpool(files_service.tree, target.path)
+        )
+        if target.path
+        else None  # the whole store (System Files): the platform admin's
     )
     slots = archive_slots()
     # The slots may be the shared key-value store's: off the event loop.
@@ -966,7 +1157,12 @@ async def download_folder_archive(
     if slot is None:
         return await run_in_threadpool(archive_busy, slots, current_user.id)
     try:
-        plan = await run_in_threadpool(files_service.plan_folder_archive, scoped_path)
+        plan = await run_in_threadpool(
+            files_service.plan_folder_archive,
+            target.path,
+            files=readable,
+            max_bytes=usage_limits.limits().archive_max_bytes,
+        )
     except BaseException:
         slot.release()
         raise
@@ -986,11 +1182,16 @@ async def extract_archive(
     files_service: FilesService = Depends(get_files_service),
 ):
     _reject_system_path(path)
-    scoped_path = await _authorize_path(
+    target = await _authorize_target(
         current_user, path, workspace_id, scope, "write", files_service=files_service
     )
+    # Charged what it will write (its members' sizes), once planned and before
+    # anything is written; in the extraction's worker thread.
     extracted = await _ARCHIVE_EXTRACT.run(
-        current_user.id, files_service.extract_archive, path=scoped_path
+        current_user.id,
+        files_service.extract_archive,
+        path=target.path,
+        before_write=lambda size: _ensure_room(files_service, target, size),
     )
     await _record_file(scope, extracted.path, "created", f"Extracted from {path}")
     return _to_file_info_schema(extracted)
@@ -1041,11 +1242,12 @@ async def update_file(
 ):
     _reject_system_path(path)
     effective_workspace_id = workspace_id or payload.workspace_id
-    scoped_path = await _authorize_path(
+    target = await _authorize_target(
         current_user, path, effective_workspace_id, scope, "write", files_service=files_service
     )
+    await _make_room(files_service, target, len(payload.content.encode("utf-8")), replacing=True)
     info = files_service.update_file(
-        path=scoped_path,
+        path=target.path,
         content=payload.content,
         content_type=payload.content_type,
     )
@@ -1062,18 +1264,24 @@ async def delete_file(
     files_service: FilesService = Depends(get_files_service),
 ):
     _reject_system_path(path)
-    scoped_path = await _authorize_path(
+    target = await _authorize_target(
         current_user, path, workspace_id, scope, "delete", files_service=files_service
     )
-    deleted = files_service.delete_path(path=scoped_path)
-    await _record_file(scope, scoped_path, "deleted")
+    _reject_drive_root(target)
+    # A folder goes with everything below it: the caller must see it all and may
+    # delete each entry (#904, B2).
+    tree = files_service.tree(target.path)
+    await _require_visible_and(current_user, target, tree.below, "delete")
+    deleted = files_service.delete_path(path=target.path)
+    await _record_file(scope, target.path, "deleted")
     return deleted
 
 
 router = APIRouter()
 router.include_router(_archive_router)
-# Before ``_user_router``, whose ``/{path:path}`` would take ``/archives``.
-router.include_router(archive_jobs_router(_authorize_path, _declares("read")))
+# Before ``_user_router``, whose ``/{path:path}`` would take ``/archives``. A
+# prepared archive holds the whole folder: ``_authorize_whole_folder`` (#904, B2).
+router.include_router(archive_jobs_router(_authorize_whole_folder, _declares("read")))
 # Before ``_user_router`` too: its ``/{path:path}`` would take ``/stats/...``.
 router.include_router(folder_stats_router(_authorize_path, _declares("read")))
 router.include_router(_user_router)

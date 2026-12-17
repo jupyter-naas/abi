@@ -238,11 +238,21 @@ class TokenExchanger:
         token = request.subject_token
         try:
             # As of its own issue time: an agent token that expired while its
-            # run was quiet is renewed all the same, until the cap.
+            # run was quiet is renewed all the same, until the cap, as long as
+            # the key that signed it has not retired since (current_key below):
+            # a run quiet across a key's retirement, 20 minutes after the next
+            # key signs (a job trigger queued, an agent waiting on a person),
+            # renews no more.
             at = float(jwt.decode(token, options={"verify_signature": False})["iat"])
         except (jwt.InvalidTokenError, KeyError, TypeError, ValueError) as exc:
             raise InvalidServiceTokenError("not an engine token") from exc
-        claims = self._iam.exchange_verifier.verify(token, at=at)
+        # A retired key buys nothing now, even for a token it signed before
+        # retiring: a leaked copy would sign back-dated tokens.
+        claims = self._iam.exchange_verifier.verify(token, at=at, current_key=True)
+        if claims.since is not None and claims.since > claims.issued_at:
+            # A delegation starts when it is first issued: a later start would
+            # move the cap on its renewals (MAX_DELEGATION_SECONDS) out of reach.
+            raise InvalidServiceTokenError("delegation starts after it was issued")
         if claims.audience != AGENT_AUDIENCE and (
             time.time() > claims.expires_at + CLOCK_SKEW_SECONDS
         ):

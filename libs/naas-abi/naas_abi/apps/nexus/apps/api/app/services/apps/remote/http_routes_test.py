@@ -235,6 +235,36 @@ def test_the_catalog_url_redirects_to_a_fresh_grant(monkeypatch, forwarded, work
     assert claims["exp"] <= (datetime.now(UTC) + timedelta(hours=8)).timestamp() + 1
 
 
+def test_a_link_in_a_url_from_another_site_opens_no_app(monkeypatch, forwarded, workspaces):
+    """#904 Gn4: a crafted link carrying someone else's ``?token=``, followed
+    from another site, would open their app in the victim's browser."""
+    _presenting(monkeypatch, "u-7")
+    url = "/app-html/remote/acme.research/console/index.html?token=jwt"
+
+    crossed = _client().get(url, headers={"Sec-Fetch-Site": "cross-site"}, follow_redirects=False)
+    typed = _client().get(url, headers={"Sec-Fetch-Site": "none"}, follow_redirects=False)
+
+    assert crossed.status_code == 403 and "location" not in crossed.headers
+    assert workspaces == [("u-7", "remote/acme.research:console", None)]  # typed only
+    assert typed.status_code == 307
+
+
+def test_a_link_from_another_site_opens_no_app_through_the_web_host(
+    monkeypatch, forwarded, workspaces
+):
+    """Review of #911: the web host's proxy forwards ?token= both in the query
+    and as the bearer, with Sec-Fetch-Site."""
+    _presenting(monkeypatch, "u-7")
+    response = _client().get(
+        "/app-html/remote/acme.research/console/index.html?token=jwt",
+        headers={"Authorization": "Bearer jwt", "Sec-Fetch-Site": "cross-site"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 403 and "location" not in response.headers
+    assert workspaces == []
+
+
 def test_a_grant_never_outlives_the_credential_it_was_exchanged_for(monkeypatch, forwarded):
     _presenting(monkeypatch, "u-7", minutes_left=1)  # a share link opened at its last minute
 
@@ -799,7 +829,7 @@ def test_a_logout_ends_the_users_grants_on_every_device(monkeypatch, forwarded):
     other = f"/app-remote/{_grant(user_id='u-out')}/acme.research/console"
     assert client.get(f"{mine}/").status_code == 200
 
-    assert links.revoke_remote_app_links("u-out") == 2
+    assert links.revoke_app_links("u-out") == 2
 
     for response in (
         client.get(f"{mine}/"),
@@ -1257,7 +1287,7 @@ def test_an_expired_or_unlisted_nexus_credential_still_leaves_the_query(forwarde
     stale_grant = _grant(app="board", user_id="u-stale")
     from naas_abi.apps.nexus.apps.api.app.services.apps import links
 
-    links.revoke_remote_app_links("u-stale")  # it opens nothing now
+    links.revoke_app_links("u-stale")  # it opens nothing now
 
     response = _client().get(
         f"{ROOT}/x?token={expired}&token=abi_pk_aaaaaaaaaaaaaaaa_x"

@@ -246,7 +246,14 @@ async def test_creating_a_graph_lists_it_at_once(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_renaming_or_moving_a_graph_to_another_role_lists_it_at_once(store) -> None:
+async def test_renaming_or_moving_a_graph_to_another_role_lists_it_at_once(
+    store, monkeypatch
+) -> None:
+    # Its owner edits it (#904, B7: whoever may drop it): decided in
+    # graph_offer_test, here IAM says yes.
+    monkeypatch.setattr(
+        graph_service.graph_iam, "allowed", lambda action, graphs, user=None: list(graphs)
+    )
     service = _service(store)
     await service.list_graphs("alpha")
     await service.update_graph("alpha", ALPHA, "Alpha renamed", None, "application")

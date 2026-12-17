@@ -31,6 +31,28 @@ def test_docs_enabled_setting_wins_over_env(env, docs_enabled):
     assert api_docs_enabled(configuration, env) is docs_enabled
 
 
+@pytest.mark.parametrize("env", [None, "local", "dev"])
+@pytest.mark.parametrize("environment", ["production", "PRODUCTION", " production "])
+def test_docs_default_off_in_production_whatever_the_config_file(env, environment):
+    """A2: a deployed stack selects its config file with ENV (``local`` in the
+    `abi deploy local` stack) and says it is production with ENVIRONMENT, as
+    Nexus reads it: the pages are off."""
+    from naas_abi_core.apps.api.api import api_docs_enabled
+
+    assert api_docs_enabled(ApiConfiguration(), env, environment) is False
+    # An explicit setting still decides.
+    assert (
+        api_docs_enabled(ApiConfiguration(docs_enabled=True), env, environment) is True
+    )
+
+
+@pytest.mark.parametrize("environment", [None, "", "development"])
+def test_docs_default_on_for_development(environment):
+    from naas_abi_core.apps.api.api import api_docs_enabled
+
+    assert api_docs_enabled(ApiConfiguration(), "local", environment) is True
+
+
 def test_docs_enabled_reads_from_api_config():
     assert ApiConfiguration().docs_enabled is None
     assert (
@@ -106,3 +128,32 @@ def test_schema_and_pages_when_the_docs_are_on():
 
     for path in DOC_PATHS:
         assert client.get(path).status_code == 200, path
+
+
+def test_the_reference_puts_no_credential_in_a_url():
+    """F7: no example puts a caller's own credential in a URL (an app link
+    opens from one, by design)."""
+    from naas_abi_core.apps.api.openapi_doc import API_LANDING_HTML, TAGS_METADATA
+
+    text = API_LANDING_HTML + "".join(tag["description"] for tag in TAGS_METADATA)
+    assert "?token=<token>" not in text
+
+
+def test_the_landing_page_carries_a_policy_that_allows_its_own_style():
+    """Review of #914: a deployed stack sends a strict CSP. The landing page's
+    own policy allows its inline style by hash, and no script."""
+    import base64
+    import hashlib
+    import re
+
+    from naas_abi_core.apps.api import api as api_module
+
+    response = TestClient(api_module.app).get("/")
+    assert response.status_code == 200
+    policy = response.headers["content-security-policy"]
+    style = re.search(r"<style>(.*?)</style>", response.text, re.DOTALL).group(1)
+    digest = base64.b64encode(hashlib.sha256(style.encode()).digest()).decode()
+    assert f"style-src 'sha256-{digest}'" in policy
+    assert "default-src 'none'" in policy
+    assert "script-src" not in policy or "script-src 'none'" in policy
+    assert "frame-ancestors 'none'" in policy

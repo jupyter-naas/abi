@@ -148,21 +148,57 @@ async def test_update_user_scoped_skill_rejected_for_non_creator() -> None:
         )
 
 
+async def _shares(user_id: str, workspace_id: str, skill_id: str) -> bool:
+    """Only ``admin`` manages the workspace's shared skills."""
+    return user_id == "admin"
+
+
 @pytest.mark.asyncio
-async def test_update_workspace_scoped_skill_allowed_for_member() -> None:
+async def test_update_workspace_scoped_skill_refused_for_member() -> None:
     adapter = AsyncMock()
     adapter.get_by_id = AsyncMock(return_value=_record(scope="workspace", user_id="creator"))
     adapter.update = AsyncMock(return_value=_record(scope="workspace", name="New"))
-    service = _service(adapter)
+    service = SkillService(adapter, may_share=_shares)
+
+    for user in ("someone-else", "creator"):
+        with pytest.raises(SkillPermissionError):
+            await service.update_skill(
+                _context(user_id=user), "skill-1", SkillUpdateInput(name="New")
+            )
+    adapter.update.assert_not_awaited()
 
     updated = await service.update_skill(
-        _context(user_id="someone-else"),
+        _context(user_id="admin"),
         "skill-1",
         SkillUpdateInput(name="New"),
     )
 
     assert updated is not None
     assert updated.name == "New"
+
+
+@pytest.mark.asyncio
+async def test_widening_a_personal_skill_to_the_workspace_is_refused_for_member() -> None:
+    adapter = AsyncMock()
+    adapter.get_by_id = AsyncMock(return_value=_record(scope="user", user_id="user-1"))
+    service = SkillService(adapter, may_share=_shares)
+
+    with pytest.raises(SkillPermissionError):
+        await service.update_skill(_context(), "skill-1", SkillUpdateInput(scope="workspace"))
+    adapter.update.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_skill_is_deleted_by_its_author_or_an_admin() -> None:
+    adapter = AsyncMock()
+    adapter.get_by_id = AsyncMock(return_value=_record(scope="workspace", user_id="creator"))
+    adapter.delete = AsyncMock(return_value=True)
+    service = SkillService(adapter, may_share=_shares)
+
+    with pytest.raises(SkillPermissionError):
+        await service.delete_skill(_context(user_id="someone-else"), "skill-1")
+    assert await service.delete_skill(_context(user_id="creator"), "skill-1") is True
+    assert await service.delete_skill(_context(user_id="admin"), "skill-1") is True
 
 
 @pytest.mark.asyncio

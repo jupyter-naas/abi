@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth';
 import { useTenant } from '@/contexts/tenant-context';
 import { getApiUrl } from '@/lib/config';
+import { safeFontStylesheetUrl } from '@/lib/branding-values';
 
 function isLightColor(hex: string): boolean {
   const c = hex.replace('#', '');
@@ -140,8 +141,8 @@ export default function LoginForm() {
         fontFamily: tenant.font_family || undefined,
       }}
     >
-      {tenant.font_url && (
-        <link rel="stylesheet" href={tenant.font_url} />
+      {safeFontStylesheetUrl(tenant.font_url) && (
+        <link rel="stylesheet" href={safeFontStylesheetUrl(tenant.font_url)} />
       )}
       <div
         className="w-full"
@@ -358,6 +359,8 @@ export function ssoErrorMessage(code: string | null): string | null {
       return 'The sign-in failed. Please try again.';
     case 'access_denied':
       return 'The sign-in was cancelled.';
+    case 'too_many_attempts':
+      return 'Too many sign-in attempts from this network. Please wait a few minutes and try again.';
     default:
       return 'The sign-in failed. Please try again.';
   }

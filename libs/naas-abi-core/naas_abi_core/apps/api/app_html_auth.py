@@ -3,7 +3,8 @@
 The engine has no shared key. A request passes only when a registered validator
 accepts the credential it presents: Nexus registers one for app and preview
 links (``abi_gk_``, IAM grants), each for the ``/app-html/`` path it opens. With
-no validator registered, nothing passes.
+no validator registered, nothing passes. No cookie is a credential: a cookie
+comes with requests the user did not make.
 """
 
 from __future__ import annotations
@@ -15,17 +16,16 @@ from typing import NamedTuple
 
 from fastapi import HTTPException, status
 from fastapi.security.utils import get_authorization_scheme_param
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.requests import HTTPConnection, Request
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 logger = logging.getLogger(__name__)
 
-# Cookie stamped when a ``?token=`` link opens ``/app-html/`` so SPA asset and
-# soft-nav requests keep working without re-attaching the query param.
+# The cookie ``/app-html/`` once stamped from a ``?token=`` link. It is no
+# credential any more (a crafted link planted someone else's grant with it): the
+# name stays reserved, so no app sets a cookie of that name.
 APP_HTML_TOKEN_COOKIE = "abi_app_html_token"
-# A link is an IAM grant, eight hours at most; the cookie matches that ceiling.
-APP_HTML_TOKEN_COOKIE_MAX_AGE = 8 * 60 * 60
 
 # Validators (e.g. Nexus links) registered at startup. Signature:
 # ``(token, request) -> bool``.
@@ -52,8 +52,11 @@ def routed_path(request: Request) -> str:
     return str(request.scope.get("path") or "")
 
 
-def extract_app_html_token(request: Request) -> str | None:
-    """Return the bearer, ``?token=`` or scoped cookie credential."""
+def extract_app_html_token(request: HTTPConnection) -> str | None:
+    """The bearer or ``?token=`` credential of the request: a grant a
+    registered validator checks (an ``/app-html/`` link opens from a URL). No
+    cookie: a credential in a cookie would come with requests the user did not
+    make."""
     authorization = request.headers.get("Authorization")
     if authorization:
         scheme, header_token = get_authorization_scheme_param(authorization)
@@ -63,10 +66,6 @@ def extract_app_html_token(request: Request) -> str | None:
     query_token = request.query_params.get("token")
     if query_token:
         return query_token
-
-    cookie_token = request.cookies.get(APP_HTML_TOKEN_COOKIE)
-    if cookie_token:
-        return cookie_token
     return None
 
 
@@ -75,28 +74,22 @@ class AppHtmlCheck(NamedTuple):
 
     token: str | None
     authorized: bool
-    # A credential that arrived as ``?token=``: it is kept in a cookie so the
-    # page's own requests carry it.
-    stamp: bool
 
 
 def check_app_html_request(request: Request) -> AppHtmlCheck:
-    """Whether a registered validator accepts the credential, and whether the
-    credential is to be stamped into the cookie. The validators may ask IAM:
-    this runs once per request, and off the event loop when called from the
-    middleware."""
+    """Whether a registered validator accepts the request's credential (a
+    bearer or a ``?token=`` link). The validators may ask IAM: this runs once
+    per request, and off the event loop when called from the middleware."""
     token = extract_app_html_token(request)
     if not token:
-        return AppHtmlCheck(token, False, False)
+        return AppHtmlCheck(token, False)
     for validator in tuple(_EXTRA_APP_HTML_TOKEN_VALIDATORS):
         try:
             if validator(token, request):
-                return AppHtmlCheck(
-                    token, True, request.query_params.get("token") == token
-                )
+                return AppHtmlCheck(token, True)
         except Exception as exc:  # noqa: BLE001 — never fail open on validator bugs
             logger.debug("app-html token validator error: %s", exc)
-    return AppHtmlCheck(token, False, False)
+    return AppHtmlCheck(token, False)
 
 
 def is_app_html_request_authorized(request: Request) -> bool:
@@ -114,47 +107,41 @@ def require_app_html_token(request: Request) -> None:
         )
 
 
-def _stamp_app_html_token_cookie(
-    response: Response,
-    *,
-    token: str,
-    request: Request,
-) -> None:
-    response.set_cookie(
-        key=APP_HTML_TOKEN_COOKIE,
-        value=token,
-        max_age=APP_HTML_TOKEN_COOKIE_MAX_AGE,
-        path="/app-html/",
-        httponly=True,
-        samesite="lax",
-        secure=request.scope.get("scheme") == "https",
-    )
+class AppHtmlAuthMiddleware:
+    """Require a credential for everything under ``/app-html/``: HTTP requests
+    and WebSockets alike (an ASGI middleware, so no scope slips past it).
 
-
-class AppHtmlAuthMiddleware(BaseHTTPMiddleware):
-    """Require a credential for every ``/app-html/`` request.
-
-    Accepted credentials, each one checked by a registered validator:
-    * ``Authorization: Bearer <link>`` or ``?token=<link>`` (an ``abi_gk_`` link)
-    * HttpOnly cookie ``abi_app_html_token`` stamped from a prior ``?token=``
-
-    CORS preflight (``OPTIONS``) is allowed through.
+    Accepted credentials: one a registered validator accepts, as a bearer or
+    ``?token=`` (an ``abi_gk_`` link to the app). No cookie is one. CORS
+    preflight (``OPTIONS``) passes; a refused WebSocket is closed with 1008.
     """
 
-    async def dispatch(self, request: Request, call_next) -> Response:
-        path = routed_path(request)
-        if path.startswith("/app-html/") and request.method != "OPTIONS":
-            check = await asyncio.to_thread(check_app_html_request, request)
-            if not check.authorized:
-                return JSONResponse(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    content={"detail": "Invalid authentication credentials"},
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
-            response = await call_next(request)
-            if check.stamp and check.token is not None:
-                _stamp_app_html_token_cookie(
-                    response, token=check.token, request=request
-                )
-            return response
-        return await call_next(request)
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        kind = scope["type"]
+        if kind not in ("http", "websocket") or not str(
+            scope.get("path") or ""
+        ).startswith("/app-html/"):
+            await self.app(scope, receive, send)
+            return
+        if kind == "http" and scope.get("method") == "OPTIONS":
+            await self.app(scope, receive, send)
+            return
+        # The validators read the request's headers, query and routed path only.
+        check = await asyncio.to_thread(
+            check_app_html_request, Request({**scope, "type": "http"})
+        )
+        if check.authorized:
+            await self.app(scope, receive, send)
+            return
+        if kind == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        response = JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={"detail": "Invalid authentication credentials"},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+        await response(scope, receive, send)

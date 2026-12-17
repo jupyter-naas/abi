@@ -24,6 +24,10 @@ const ROSTER = vi.hoisted(() => [
   },
 ]);
 
+// The workspace's admin: only they change an agent (#904, the API refuses anyone else).
+vi.mock('@/hooks/use-workspace-administration', () => ({
+  useWorkspaceAdministration: () => ({ workspaceAdmin: true, organizationAdmin: false }),
+}));
 vi.mock('next/navigation', () => ({
   // No policy picked: "<W> access" (`usePolicyHref` reads the URL).
   useSearchParams: () => new URLSearchParams(),

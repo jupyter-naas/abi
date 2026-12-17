@@ -124,23 +124,47 @@ def migrate_memory(
     to copy what is missing. Stop the engines (API, Dagster) first, then start
     them on the new version.
     """
-    from naas_abi_core.services.agent.CheckpointMigration import migrate_checkpoints
+    from naas_abi_core.services.agent.CheckpointMigration import (
+        migrate_checkpoints,
+        postgres_owners,
+    )
     from naas_abi_core.services.agent.DocumentCheckpointSaver import (
         ENGINE_MEMORY_ID,
         ENGINE_MEMORY_NAMESPACE,
         DocumentCheckpointSaver,
     )
+    from naas_abi_core.services.agent.thread_owner_stores import DocumentThreadOwners
 
     namespace = namespace or ENGINE_MEMORY_NAMESPACE
     agent_id = agent_id or ENGINE_MEMORY_ID
     with _source(origin, source_url, namespace, agent_id) as (source, thread_ids):
         target = None
-        if apply:
-            target = DocumentCheckpointSaver(
-                _documents(namespace), agent_id=agent_id, legacy_reads=False
-            )
-            target.setup()
-        summary = migrate_checkpoints(source, target, threads=threads or thread_ids)
+        target_owners = None
+        # Who owns each thread goes with it (core services/agent/AGENTS.md). A
+        # dry run reads the documents' owners to report what it would carry only
+        # when PostgreSQL bound owners; otherwise it opens no document service.
+        source_owners = postgres_owners(source)
+        if not apply and (
+            source_owners is None or source_owners.recorded_since() is None
+        ):
+            source_owners = None
+        if apply or source_owners is not None:
+            documents = _documents(namespace)
+            target_owners = DocumentThreadOwners(documents, agent_id=agent_id)
+            if apply:
+                target = DocumentCheckpointSaver(
+                    documents, agent_id=agent_id, legacy_reads=False
+                )
+                target.setup()
+                target_owners.setup()
+        summary = migrate_checkpoints(
+            source,
+            target,
+            threads=threads or thread_ids,
+            apply=apply,
+            source_owners=source_owners,
+            target_owners=target_owners,
+        )
     report = {
         "mode": "applied" if apply else "dry-run",
         "source": origin,

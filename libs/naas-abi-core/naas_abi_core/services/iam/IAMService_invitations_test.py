@@ -180,6 +180,37 @@ def test_an_unverified_email_claims_nothing(h):
     assert held(h, mallory) == set()
 
 
+def test_a_look_alike_address_claims_nothing(h):
+    """#904 En1: ``str.lower`` folds U+212A KELVIN SIGN into ``k``, so an address a
+    provider verified as ``\u212aate@...`` claimed the grant of ``kate@...``. The
+    local part is ASCII or nothing (the built-in IdP's rule), so it never matches."""
+    grant = h.admin(
+        "create_pending_grant", "builtin", "kate@example.com", roles.MEMBER, W1
+    )
+    kelvin = sign_in(h, "kelvin", email="\u212aate@example.com")
+    assert h.admin("claim_pending_grants", kelvin.id) == []
+    assert h.admin("list_pending_grants") == [grant]
+    assert held(h, kelvin) == set()
+    # Nor can a grant be made for one.
+    with pytest.raises(ValueError):
+        h.admin(
+            "create_pending_grant", "builtin", "\u212aate@example.com", roles.MEMBER, W1
+        )
+    assert h.admin("list_pending_grants", email="\u212aate@example.com") == []
+
+
+def test_a_unicode_domain_is_one_address_with_its_ascii_form(h):
+    """The domain in its IDNA ASCII form (``xn--``), as the built-in IdP stores it."""
+    grant = h.admin(
+        "create_pending_grant", "builtin", "ana@b\u00fccher.example", roles.MEMBER, W1
+    )
+    assert grant.email == "ana@xn--bcher-kva.example"
+    ana = sign_in(h, "ana", email="ana@xn--bcher-kva.example")
+    assert {
+        (a.policy_id, a.scope) for a in h.admin("claim_pending_grants", ana.id)
+    } == {(roles.MEMBER, W1)}
+
+
 def test_another_provider_claims_nothing(h):
     grant = h.admin("create_pending_grant", "builtin", BOB, roles.MEMBER, W1)
     other = sign_in(h, "bob", provider="acme")

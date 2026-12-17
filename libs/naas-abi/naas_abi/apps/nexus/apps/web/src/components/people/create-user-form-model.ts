@@ -31,7 +31,7 @@ export const PROFILE_FIELDS: { field: keyof PeopleProfile; label: string }[] = [
 export type CreateUserDraft = {
   email: string;
   name: string;
-  /** Their level, in all their workspaces. */
+  /** Their level in the organization, in all their workspaces of it. */
   level: Level;
   /** An admin of the organization (the organization page). */
   orgAdmin: boolean;

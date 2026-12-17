@@ -98,7 +98,7 @@ def create_agent(
             system_prompt=system_prompt,
         )
     if agent_shared_state is None:
-        agent_shared_state = AgentSharedState(thread_id="0")
+        agent_shared_state = AgentSharedState()
 
     return ClaudeAgent(
         name=NAME,

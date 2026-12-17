@@ -49,6 +49,7 @@ def configuration() -> IdPConfiguration:
                 client_id="abi",
                 secret="abi-secret-abi-secret",
                 redirect_uris=[REDIRECT],
+                post_logout_redirect_uris=["http://localhost:9879/after"],
             ),
             ClientConfiguration(
                 client_id="public-app",

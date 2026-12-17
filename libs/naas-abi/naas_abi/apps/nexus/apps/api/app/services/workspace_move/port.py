@@ -164,10 +164,13 @@ class AccessSnapshot:
     detached: list[Any] = field(default_factory=list)
     grants: list[Any] = field(default_factory=list)
     moved_to: str | None = None
-    # The people kept: (membership group, principal) joined, users given a level, and
-    # (user, container) given the member role where the workspace has no groups.
+    # The people kept: (membership group, principal) joined, (user, organization)
+    # given a level there (#905: a level is per organization), and (user, container)
+    # given the member role where the workspace has no groups.
     joined: list[tuple[str, str]] = field(default_factory=list)
-    levels: list[str] = field(default_factory=list)
+    levels: list[tuple[str, str]] = field(default_factory=list)
+    # The organizations whose level groups the move made: gone again on an undo.
+    made_levels: list[str] = field(default_factory=list)
     roles: list[tuple[str, str]] = field(default_factory=list)
 
 

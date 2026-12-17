@@ -29,6 +29,7 @@ from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import (
     NotTextError,
     PreviewConversionError,
     PreviewUnavailableError,
+    StorageQuotaExceededError,
     UnsupportedArchiveError,
     UnsupportedPreviewError,
     UploadTooLargeError,
@@ -80,6 +81,7 @@ EXCEPTION_TO_HTTP: dict[type[Exception], tuple[int, DetailResolver]] = {
     NotTextError: (400, _default_detail),
     UploadTooLargeError: (413, _default_detail),
     ArchiveTooLargeError: (413, _default_detail),
+    StorageQuotaExceededError: (413, _default_detail),
     # Prepared archives (#1786 S2): another person's is not found either.
     ArchiveJobNotFoundError: (404, _default_detail),
     ArchiveExpiredError: (410, _default_detail),
@@ -105,7 +107,8 @@ EXCEPTION_TO_HTTP: dict[type[Exception], tuple[int, DetailResolver]] = {
     GraphProtectedError: (400, _default_detail),
     GraphServiceUnavailableError: (500, _default_detail),
     OntologyPathNotFoundError: (404, _default_detail),
-    OntologyServiceUnavailableError: (500, _default_detail),
+    # What failed is in the server log, never in the answer (#904, A5).
+    OntologyServiceUnavailableError: (500, lambda _exc: "The ontology service is unavailable"),
     OntologyParseError: (500, lambda _: "Failed to parse ontology file"),
     OntologyFileNotFoundError: (404, lambda _: "Ontology file does not exist"),
     # Grant only what you hold: the refusal names what the caller does not hold.

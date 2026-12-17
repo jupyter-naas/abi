@@ -9,6 +9,10 @@ on:
       - 'examples/standalone_module/**'
       - '.github/workflows/standalone_sdk.yml'
   workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   packages:
     runs-on: ubuntu-latest

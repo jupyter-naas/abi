@@ -31,10 +31,22 @@ class RateLimiter:
     def _id(key: str) -> str:
         return hashlib.sha256(key.encode()).hexdigest()
 
-    def consume(self, key: str, limit: int, window: int | None = None) -> int:
+    def consume(
+        self,
+        key: str,
+        limit: int,
+        window: int | None = None,
+        *,
+        busy_allows: bool = False,
+    ) -> int:
         """Count one attempt of ``key``; ``RateLimited`` when ``limit`` attempts
         already happened in the window (``window`` seconds, else the limiter's).
-        Returns the attempts left."""
+        Returns the attempts left.
+
+        A counter changed by others on every try (contended past the retries)
+        refuses, unless ``busy_allows``: a counter that everyone shares (one per
+        address) must not let a flood of requests refuse the next caller, who
+        did nothing; it lets the attempt through uncounted."""
         id = self._id(key)
         window = window or self._window
         for _ in range(_ATTEMPTS):
@@ -57,7 +69,19 @@ class RateLimiter:
             )
             if written is not None:
                 return limit - len(events)
+        if busy_allows:
+            return limit
         raise RateLimited(window)  # contended past the retries: refuse
+
+    def check(self, key: str, limit: int, window: int | None = None) -> None:
+        """``RateLimited`` when ``limit`` attempts of ``key`` already happened in
+        the window; counts nothing (``consume`` counts a failure afterwards)."""
+        window = window or self._window
+        doc = self._store.get(RATE_LIMITS, self._id(key))
+        now = self._clock()
+        events = [t for t in (doc.data["events"] if doc else []) if now - t < window]
+        if len(events) >= limit:
+            raise RateLimited(max(1, int(events[0] + window - now) + 1))
 
     def refund(self, key: str) -> None:
         """Give back the newest attempt of ``key`` (a sign-in that succeeded)."""

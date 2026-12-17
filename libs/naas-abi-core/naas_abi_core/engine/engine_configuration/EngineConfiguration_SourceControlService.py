@@ -24,6 +24,9 @@ class SourceControlAdapterForgejoConfiguration(BaseModel):
     admin_token: str  # "{{ secret.FORGEJO_ADMIN_TOKEN }}"
     organization: str = ""
     timeout: int = 30
+    # How long a minted git token lives (Forgejo's never expire on their own:
+    # the adapter deletes them once past it). A working day by default.
+    git_token_ttl_seconds: int = Field(default=8 * 3600, ge=60, le=7 * 24 * 3600)
 
 
 class SourceControlAdapterInMemoryConfiguration(BaseModel):

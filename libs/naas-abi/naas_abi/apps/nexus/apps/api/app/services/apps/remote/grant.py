@@ -32,7 +32,8 @@ GRANT_ROUTE_PREFIX = "/app-remote"
 # URL segments: a module id (dots allowed, never "." or "..") and an app name.
 MODULE_ID_PATTERN = r"^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$"
 APP_NAME_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
-_GRANT_IN_PATH = re.compile(rf"^{GRANT_ROUTE_PREFIX}/[^/]+")
+# The grant routes: a remote module's app, and an engine module's (``/app-module/``).
+_GRANT_IN_PATH = re.compile(r"^(/app-remote|/app-module)/[^/]+")
 # Query parameters that carry a credential, matched case-insensitively: the
 # app-html routes take ``?token=<JWT>``, OAuth callbacks a ``code``, presigned
 # URLs a signature.
@@ -135,7 +136,7 @@ def grant_root(grant: str, module_id: str, app: str) -> str:
 def redact_grant_path(path: str) -> str:
     """The path with its grant hidden, for logs and traces: the grant is a
     bearer credential."""
-    return _GRANT_IN_PATH.sub(f"{GRANT_ROUTE_PREFIX}/[grant]", path)
+    return _GRANT_IN_PATH.sub(r"\1/[grant]", path)
 
 
 def redact_request_target(target: str) -> str:

@@ -80,9 +80,6 @@ READS = [
 ]
 # (method, route, body): state changes of the workspace's ontology.
 WRITES = [
-    ("POST", "/entity", {"name": "E"}),
-    ("POST", "/relationship", {"name": "R"}),
-    ("DELETE", "/entity-1", None),
     ("POST", "/import", {"content": "x", "filename": "x.ttl"}),
     (
         "PUT",
@@ -650,6 +647,35 @@ async def test_an_icon_is_set_only_on_what_the_caller_reads(team) -> None:
     assert all(("file", bfo) in allowed for allowed in allowed_sets)
 
 
+@pytest.mark.asyncio
+async def test_the_in_memory_entity_routes_are_gone(team, ontology_app) -> None:
+    """``POST /entity``, ``POST /relationship`` and ``DELETE /{id}`` kept one list in
+    the API process, shared by every workspace, and no page used them (#904, Bn9).
+    ``DELETE /{id}`` stays gone, and the service keeps no such list. ``/entity`` and
+    ``/relationship`` now add a term to an ontology the workspace made (#1718), and to
+    nothing else: with no ontology named, the service refuses and the route says 409."""
+    from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
+        OntologyReadOnlyError,
+    )
+
+    for gone in ("_ontology_items", "create_entity", "create_relationship", "delete_item"):
+        assert not hasattr(ontology.OntologyService, gone), gone
+    app, service = ontology_app
+    service.editable_ontology.side_effect = OntologyReadOnlyError("Name the ontology")
+    async with client(app, "admin") as http_client:
+        deleted = await http_client.request("DELETE", _url("/entity-1", "ws-1"))
+        assert deleted.status_code in (404, 405), deleted.status_code
+        for route, body in (("/entity", {"name": "E"}), ("/relationship", {"name": "R"})):
+            response = await http_client.post(_url(route, "ws-1"), json=body)
+            assert response.status_code == 409, (route, response.status_code, response.text)
+    assert [call.args for call in service.editable_ontology.await_args_list] == [
+        (None, "ws-1"),
+        (None, "ws-1"),
+    ]
+    service.add_class.assert_not_awaited()
+    service.add_object_property.assert_not_awaited()
+
+
 def test_ontology_writes_are_the_workspaces_activity(workspace_activity):
     from datetime import datetime
 
@@ -672,7 +698,6 @@ def test_ontology_writes_are_the_workspaces_activity(workspace_activity):
     service = SimpleNamespace(
         editable_ontology=AsyncMock(return_value=SimpleNamespace(iri="https://example.org/Sales")),
         add_class=AsyncMock(return_value=item),
-        delete_item=AsyncMock(return_value=None),
     )
 
     async def run() -> None:
@@ -682,7 +707,6 @@ def test_ontology_writes_are_the_workspaces_activity(workspace_activity):
             ontology_service=service,
             catalog_refs=[],
         )
-        await http.delete_item("abi:Invoice", workspace_id="ws-1", ontology_service=service)
 
     asyncio.run(run())
     assert [
@@ -690,5 +714,4 @@ def test_ontology_writes_are_the_workspaces_activity(workspace_activity):
         for e in workspace_activity.entries
     ] == [
         ("ws-1", "created", "ontology", "abi:Invoice", "Invoice"),
-        ("ws-1", "deleted", "ontology", "abi:Invoice", ""),
     ]

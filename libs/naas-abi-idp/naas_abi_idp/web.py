@@ -12,13 +12,23 @@ dedicated route that carries no other credential than this module's own cookies:
 * ``/token``, ``/revoke``, ``/userinfo``, ``/logout``.
 
 Every response says ``no-store``, sets a strict Content-Security-Policy, and no
-page loads a script. Two cookies, both ``HttpOnly``, ``SameSite=Lax`` and
+page loads a script. Three cookies, all ``HttpOnly``, ``SameSite=Lax`` and
 limited to the issuer's path: ``abi_idp_login`` names the authorization request
-being signed in, ``abi_idp_session`` the provider's own session.
+being signed in, ``abi_idp_session`` the provider's own session, and
+``abi_idp_device`` a browser that signed in before (``device_days``), which the
+budgets every browser of an address shares never refuse.
+
+**Who the client is.** The app is served over NATS; the app host hands it the
+caller discovery verified (``scope["abi"]``). Only Nexus's trusted route, the
+service account ``api`` acting for nobody, says where a browser is
+(``x-abi-client-ip``, from the connection as uvicorn resolved it). Any other
+caller is its own client, ``principal:<id>``, whatever header it sends; outside
+an app host (a test server), the connection's peer.
 """
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import logging
 from collections.abc import Mapping
@@ -40,6 +50,7 @@ from naas_abi_idp.oidc import (
     HttpRequest,
     HttpResult,
     IdPAuthorizationServer,
+    _KeySet,
     allow_local_issuer,
 )
 from naas_abi_idp.ports import IdPError, InvalidCode, RateLimited
@@ -49,6 +60,9 @@ log = logging.getLogger(__name__)
 
 LOGIN_COOKIE = "abi_idp_login"
 SESSION_COOKIE = "abi_idp_session"
+DEVICE_COOKIE = "abi_idp_device"
+# The one caller whose word on the client's address counts: Nexus's route.
+TRUSTED_ROUTE_ACCOUNT = "api"
 MAX_FORM_BYTES = 64 * 1024
 # What a sign-in page may load: nothing but its own styles inline and the logo.
 BASE_CSP = (
@@ -81,7 +95,7 @@ class IdPWeb:
             Route("/token", self.token, methods=["POST"]),
             Route("/revoke", self.revoke, methods=["POST"]),
             Route("/userinfo", self.userinfo, methods=["GET", "POST"]),
-            Route("/logout", self.logout, methods=["GET"]),
+            Route("/logout", self.logout, methods=["GET", "POST"]),
             Route("/healthz", self.health, methods=["GET"]),
         ]
         return Starlette(routes=routes)
@@ -113,6 +127,7 @@ class IdPWeb:
             "revocation_endpoint_auth_methods_supported": TOKEN_AUTH_METHODS,
             "code_challenge_methods_supported": ["S256"],
             "prompt_values_supported": ["none", "login"],
+            "authorization_response_iss_parameter_supported": True,
         }
         return self._json(document, cache="public, max-age=300")
 
@@ -141,6 +156,13 @@ class IdPWeb:
         session = self.service.get_session(ctx.cookies.get(SESSION_COOKIE))
         prompt = params.get("prompt", "").split()
         hint = _login_hint(params)
+        device: str | None = None
+        if session is not None:
+            # A live session proves the browser signed in as its user: it is
+            # known to that address, even if it is not used for this request
+            # (a browser signed in before abi_idp_device existed, for one).
+            device = self._remember(ctx.device, session[1].email)
+            ctx.device = device or ctx.device
         if session is not None:
             max_age = params.get("max_age", "")
             now = self.service.clock()
@@ -160,11 +182,21 @@ class IdPWeb:
         except OAuth2Error as error:
             return self._oauth_error(oauth, error)
         if session is None:
+            try:
+                self.service.start_authorization(ctx.client_ip)
+            except RateLimited as busy:
+                return self._limited(
+                    busy, self.config.branding_for(hint), self._form_origins(params)
+                )
             rid, csrf = self.service.save_auth_request(params)
-            if hint is not None and "none" not in prompt:
+            # Another site's link mails nothing: its GET shows the filled form.
+            cross_site = ctx.sec_fetch_site == "cross-site"
+            if hint is not None and "none" not in prompt and not cross_site:
                 # The address is known: mail the code now, then show the code
                 # page by a redirect, so a reload of it sends nothing.
-                limited = self._send_code(hint, ctx.client_ip, params, requester=rid)
+                limited = self._send_code(
+                    hint, ctx.client_ip, params, requester=rid, device=ctx.device
+                )
                 response = (
                     limited
                     if limited is not None
@@ -177,17 +209,36 @@ class IdPWeb:
                     )
                 )
             else:
-                response = self._email_page(params, csrf)
+                filled = hint if hint is not None and cross_site else ""
+                response = self._email_page(params, csrf, email=filled)
             self._set_cookie(
                 response, LOGIN_COOKIE, rid, self.config.authorization_request_seconds
             )
+            self._keep_device(response, device)
             return response
         assert user is not None
         oauth.auth_time, oauth.amr = session[0].auth_time, list(session[0].amr)
         result = self.server.create_authorization_response(
             request=oauth, grant_user=user, grant=grant
         )
-        return self._result(result)
+        response = self._result(result)
+        self._keep_device(response, device)
+        return response
+
+    def _remember(self, device: str | None, email: str) -> str | None:
+        """``remember_device``, or None when it fails: a known browser is a
+        convenience, never a reason to fail a sign-in."""
+        try:
+            return self.service.remember_device(device, email)
+        except Exception:
+            log.debug("Could not remember the browser", exc_info=True)
+            return None
+
+    def _keep_device(self, response: Response, device: str | None) -> None:
+        if device:
+            self._set_cookie(
+                response, DEVICE_COOKIE, device, self.config.device_days * 86400
+            )
 
     # -- the login pages ---------------------------------------------------------------
 
@@ -223,13 +274,16 @@ class IdPWeb:
         params: Mapping[str, str],
         *,
         requester: str | None,
+        device: str | None = None,
     ) -> Response | None:
         """Mail a sign-in code to ``email``, for the pending sign-in
         ``requester``: the "Too many attempts" page when a limit is reached, else
         None, whether or not anything was sent (the page that follows says the
         same for every address). The address is never logged."""
         try:
-            self.service.request_code(email, client_ip, requester=requester)
+            self.service.request_code(
+                email, client_ip, requester=requester, device=device
+            )
         except RateLimited as limited:
             return self._limited(
                 limited, self.config.branding_for(email), self._form_origins(params)
@@ -253,7 +307,11 @@ class IdPWeb:
         params, csrf = pending
         email = ctx.form.get("email", "")
         limited = self._send_code(
-            email, ctx.client_ip, params, requester=ctx.cookies.get(LOGIN_COOKIE)
+            email,
+            ctx.client_ip,
+            params,
+            requester=ctx.cookies.get(LOGIN_COOKIE),
+            device=ctx.device,
         )
         if limited is not None:
             return limited
@@ -301,6 +359,7 @@ class IdPWeb:
                 ctx.form.get("code", ""),
                 ctx.client_ip,
                 requester=ctx.cookies.get(LOGIN_COOKIE),
+                device=ctx.device,
             )
         except RateLimited as limited:
             return self._limited(
@@ -369,7 +428,7 @@ class IdPWeb:
             return form()
         try:
             user = self.service.verify_password(
-                email, ctx.form.get("password", ""), ctx.client_ip
+                email, ctx.form.get("password", ""), ctx.client_ip, device=ctx.device
             )
         except RateLimited as limited:
             return self._limited(limited, branding, origins)
@@ -400,6 +459,7 @@ class IdPWeb:
             response, SESSION_COOKIE, cookie, self.config.session_hours * 3600
         )
         self._clear_cookie(response, LOGIN_COOKIE)
+        self._keep_device(response, self._remember(ctx.device, user.email))
         return response
 
     def _pending(
@@ -433,8 +493,11 @@ class IdPWeb:
         http = HttpRequest(
             "POST", f"{self.config.issuer}/token", headers=ctx.headers, form=ctx.form
         )
-        result = await run_in_threadpool(self.server.create_token_response, http)
-        return self._result(result)
+        return await run_in_threadpool(
+            self._client_authenticated,
+            ctx,
+            lambda: self.server.create_token_response(http),
+        )
 
     async def revoke(self, request: Request) -> Response:
         ctx = await _Context.read(request, self, strict_form=True)
@@ -446,9 +509,31 @@ class IdPWeb:
         http = HttpRequest(
             "POST", f"{self.config.issuer}/revoke", headers=ctx.headers, form=ctx.form
         )
-        result = await run_in_threadpool(
-            lambda: self.server.create_endpoint_response("revocation", http)
+        return await run_in_threadpool(
+            self._client_authenticated,
+            ctx,
+            lambda: self.server.create_endpoint_response("revocation", http),
         )
+
+    def _client_authenticated(self, ctx: _Context, work: Any) -> Response:
+        """Run a request that authenticates a client, within the client's budget
+        of failed authentications (``rate_limit_client_auth_failures``): past
+        it, 429 before any secret is checked."""
+        try:
+            self.service.check_client_authentication(ctx.client_ip)
+        except RateLimited as limited:
+            response = self._json(
+                {
+                    "error": "invalid_client",
+                    "error_description": "Too many failed client authentications.",
+                },
+                status=429,
+            )
+            response.headers["Retry-After"] = str(limited.retry_after)
+            return response
+        result: HttpResult = work()
+        if result.status in (400, 401) and _error_of(result) == "invalid_client":
+            self.service.client_authentication_failed(ctx.client_ip)
         return self._result(result)
 
     async def userinfo(self, request: Request) -> Response:
@@ -482,39 +567,78 @@ class IdPWeb:
     # -- sign out -------------------------------------------------------------------------
 
     async def logout(self, request: Request) -> Response:
-        return await run_in_threadpool(self._logout, _Context.of(request, self))
+        ctx = await _Context.read(request, self)
+        return await run_in_threadpool(self._logout, ctx)
 
     def _logout(self, ctx: _Context) -> Response:
-        self.service.end_session(ctx.cookies.get(SESSION_COOKIE))
-        target = self._post_logout_target(ctx.query)
-        if target is not None:
-            response: Response = Response(
-                status_code=302, headers={**self._headers(), "Location": target}
-            )
-        else:
-            response = self._page(
+        """RP-initiated logout. A GET with an ``id_token_hint`` this provider
+        signed for the session's user (or with no session left) ends the session
+        and goes back to the client's ``post_logout_redirect_uri`` when it is one
+        the client registered, exactly. A GET without one ends nothing: it asks,
+        and the answer is a POST carrying a token bound to the session cookie,
+        which another site cannot read."""
+        cookie = ctx.cookies.get(SESSION_COOKIE)
+        session = self.service.get_session(cookie)
+        if ctx.method == "POST":
+            if session is not None:
+                assert cookie is not None
+                if ctx.form_error or not hmac.compare_digest(
+                    ctx.form.get("csrf", "").encode(), _logout_csrf(cookie).encode()
+                ):
+                    return self._page(
+                        400,
+                        pages.message_page(
+                            self.config.branding,
+                            "Sign-out expired",
+                            "This page is out of date. Sign out from the application again.",
+                        ),
+                    )
+                self.service.end_session(cookie)
+            return self._signed_out()
+        hint = self._verified_hint(ctx.query.get("id_token_hint"))
+        if session is not None and (hint is None or hint["sub"] != session[1].id):
+            assert cookie is not None
+            return self._page(
                 200,
-                pages.message_page(
+                pages.logout_page(
                     self.config.branding,
-                    "Signed out",
-                    "You are signed out. You can close this tab.",
+                    action=f"{self.config.issuer}/logout",
+                    csrf=_logout_csrf(cookie),
                 ),
             )
+        if session is not None:
+            self.service.end_session(cookie)
+        target = self._post_logout_target(ctx.query, hint)
+        if target is None:
+            return self._signed_out()
+        response = Response(
+            status_code=302, headers={**self._headers(), "Location": target}
+        )
         self._clear_cookie(response, SESSION_COOKIE)
         return response
 
-    def _post_logout_target(self, query: Mapping[str, str]) -> str | None:
-        """``post_logout_redirect_uri`` when the client named by ``id_token_hint``
-        has a redirect URI on the same origin; an unverified hint redirects nowhere."""
-        uri, hint = query.get("post_logout_redirect_uri"), query.get("id_token_hint")
-        if not uri or not hint:
+    def _signed_out(self) -> Response:
+        response = self._page(
+            200,
+            pages.message_page(
+                self.config.branding,
+                "Signed out",
+                "You are signed out. You can close this tab.",
+            ),
+        )
+        self._clear_cookie(response, SESSION_COOKIE)
+        return response
+
+    def _post_logout_target(
+        self, query: Mapping[str, str], hint: dict[str, str] | None
+    ) -> str | None:
+        """``post_logout_redirect_uri`` when the client the verified hint names
+        registered it, exactly (no prefix, no origin match)."""
+        uri = query.get("post_logout_redirect_uri")
+        if not uri or hint is None:
             return None
-        claims = self._unverified_id_token(hint)
-        client = self.service.get_client((claims or {}).get("aud", ""))
-        if client is None:
-            return None
-        origin = _origin(uri)
-        if origin is None or origin not in {_origin(u) for u in client.redirect_uris}:
+        client = self.service.get_client(hint["aud"])
+        if client is None or uri not in client.post_logout_redirect_uris:
             return None
         if state := query.get("state"):
             from authlib.common.urls import add_params_to_uri
@@ -522,11 +646,12 @@ class IdPWeb:
             uri = add_params_to_uri(uri, [("state", state)])
         return uri
 
-    def _unverified_id_token(self, token: str) -> dict[str, Any] | None:
-        """An ID token this provider signed, even an expired one (a hint)."""
+    def _verified_hint(self, token: str | None) -> dict[str, str] | None:
+        """An ID token this provider signed, even an expired one (a hint):
+        its ``sub`` and its client (``aud``)."""
+        if not token:
+            return None
         from authlib.jose import JsonWebToken
-
-        from naas_abi_idp.oidc import _KeySet
 
         try:
             claims = JsonWebToken(["ES256"]).decode(token, _KeySet(self.service))
@@ -535,7 +660,11 @@ class IdPWeb:
         if claims.get("iss") != self.config.issuer:
             return None
         aud = claims.get("aud")
-        return {"aud": aud[0] if isinstance(aud, list) and aud else aud}
+        aud = aud[0] if isinstance(aud, list) and aud else aud
+        sub = claims.get("sub")
+        if not isinstance(aud, str) or not isinstance(sub, str):
+            return None
+        return {"aud": aud, "sub": sub}
 
     # -- responses ---------------------------------------------------------------------------
 
@@ -663,8 +792,11 @@ class _Context:
         self.query = dict(self.query_items)
         self.form: dict[str, str] = {}
         self.form_error: str | None = None
-        header = web.config.client_ip_header
-        self.client_ip = (self.headers.get(header) or "").strip()[:64] or None
+        self.client_ip = _client_of(request, web.config.client_ip_header)
+        self.device = self.cookies.get(DEVICE_COOKIE) or None
+        self.sec_fetch_site = (
+            self.headers.get("sec-fetch-site") or ""
+        ).strip().lower() or None
 
     @classmethod
     def of(cls, request: Request, web: IdPWeb) -> _Context:
@@ -701,6 +833,48 @@ class _Context:
         if len(ctx.form) != len(items):
             ctx.form_error = "A parameter was repeated."
         return ctx
+
+
+def _client_of(request: Request, header: str) -> str:
+    """Who the per-client budgets count (see the module docstring): the address
+    Nexus's route gives, else the caller itself. Never what a caller claims."""
+    caller = request.scope.get("abi")
+    if isinstance(caller, Mapping):
+        principal = caller.get("principal")
+        principal = principal if isinstance(principal, Mapping) else {}
+        trusted = (
+            principal.get("kind") == "service_account"
+            and principal.get("name") == TRUSTED_ROUTE_ACCOUNT
+            and not caller.get("user_id")
+        )
+        if trusted:
+            address = (request.headers.get(header) or "").strip()[:64]
+            if address:
+                return address
+        who = principal.get("id") or principal.get("name") or "anonymous"
+        acting = caller.get("user_id")
+        return f"principal:{who}" + (f":{acting}" if acting else "")
+    peer = request.client.host if request.client is not None else ""
+    return peer or "anonymous"
+
+
+def _logout_csrf(session_cookie: str) -> str:
+    """The sign-out form's token: bound to the session cookie, which only this
+    browser holds (``HttpOnly``), so another site cannot make it."""
+    return hmac.new(
+        b"abi-idp-logout", session_cookie.encode(), hashlib.sha256
+    ).hexdigest()
+
+
+def _error_of(result: HttpResult) -> str | None:
+    try:
+        import json
+
+        body = json.loads(result.body or b"{}")
+    except ValueError:
+        return None
+    error = body.get("error") if isinstance(body, dict) else None
+    return error if isinstance(error, str) else None
 
 
 def _login_hint(params: Mapping[str, str]) -> str | None:

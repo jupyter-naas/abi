@@ -31,6 +31,24 @@ def test_contexts_follow_where_the_placeholder_stands():
     }
 
 
+def test_an_iri_is_neither_a_comment_nor_a_quote():
+    # "#" and "'" inside <...> belong to the IRI (#921 review).
+    template = """
+        SELECT ?s WHERE {
+          ?s <http://www.w3.org/2000/01/rdf-schema#label> ?l .
+          FILTER(CONTAINS(?l, "{{ name }}"))
+          ?s <http://x/it's> ?o .
+          FILTER(?o = {{ bare }})
+          FILTER(?l < {{ limit }} || ?l > 2)
+        }
+    """
+    assert placeholder_contexts(template) == {
+        "name": {STRING},
+        "bare": {BARE},
+        "limit": {BARE},
+    }
+
+
 def test_a_literal_value_is_escaped():
     contexts = {"name": {STRING}}
 

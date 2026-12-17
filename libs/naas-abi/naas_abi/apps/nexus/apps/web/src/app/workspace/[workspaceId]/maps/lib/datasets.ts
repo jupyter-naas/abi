@@ -211,10 +211,60 @@ export const MAPS_PUBLIC_FEEDS = {
   iss: '/api/maps/iss',
 } as const;
 
-/** Authed proxy for a feed layer record (`feed_type: geojson_url`, see app/api/maps/custom). */
-export function mapsCustomFeedUrl(datasetId: string, workspaceId: string): string {
+const ESCAPE = /%([0-9A-Fa-f]{2})/g;
+const BAD_ESCAPE = /%(?![0-9A-Fa-f]{2})/;
+
+/** Every `%XX` decoded, one byte to one character, as the API's `_unescaped`; null for a stray `%`. */
+function unescapedPath(value: string): string | null {
+  let current = value;
+  for (let round = 0; round < 4; round += 1) {
+    if (BAD_ESCAPE.test(current)) return null;
+    const next = current.replace(ESCAPE, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    if (next === current) return current;
+    current = next;
+  }
+  return null;
+}
+
+function hasControl(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function cleanPath(form: string): boolean {
+  return !form.includes('//') && !form.includes('..') && !form.includes('\\') && !hasControl(form);
+}
+
+/**
+ * Same check as the API's `is_nexus_api_path`: a path on the Nexus API, read as written
+ * and as the API decodes it (`%2e%2e` is `..`). Only the path is checked; the query is
+ * the target's to read.
+ */
+export function isNexusApiPath(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.startsWith('/api/') || value.length > 500 || hasControl(value)) {
+    return false;
+  }
+  const path = value.split('?', 1)[0].split('#', 1)[0];
+  const decoded = unescapedPath(path);
+  return decoded !== null && decoded.startsWith('/api/') && cleanPath(path) && cleanPath(decoded);
+}
+
+/**
+ * Where an API feed (`feed_type: geojson_url`) is read: its `feed_url` on the Nexus API,
+ * fetched with the member's own session (the API authorizes it), for the workspace.
+ * Null for a `feed_url` that is no Nexus API path.
+ */
+export function mapsApiFeedUrl(
+  feedUrl: string | undefined,
+  workspaceId: string,
+  apiBase = '',
+): string | null {
+  if (!isNexusApiPath(feedUrl)) return null;
   const query = new URLSearchParams({ workspace_id: workspaceId });
-  return `/api/maps/custom/${encodeURIComponent(datasetId)}?${query.toString()}`;
+  return `${apiBase}${feedUrl}${feedUrl.includes('?') ? '&' : '?'}${query.toString()}`;
 }
 
 export function getMapsDatasetsByGroup(group: string): MapsDataset[] {

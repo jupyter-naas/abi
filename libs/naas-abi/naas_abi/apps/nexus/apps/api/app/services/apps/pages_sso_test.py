@@ -1,21 +1,24 @@
-"""Pages SSO HMAC token mint / verify."""
+"""Pages SSO tokens: ES256, for one app, bound to an organization and its own portals (#904 C13)."""
 
 from __future__ import annotations
 
 import base64
 import json
-import logging
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import (
+    PagesSsoPortal,
     dev_app_url,
     is_loopback_host,
     mint_pages_sso_token,
+    normalize_hostname,
     pages_sso_audiences,
     parse_dev_app_urls,
-    portal_secrets,
-    read_portal_secrets,
-    shared_secret_warning,
+    portal_hostnames,
+    public_jwks,
+    retired_secret_warning,
     verify_pages_sso_token,
 )
 
@@ -23,62 +26,131 @@ APP = "acme.portal:site"
 OTHER = "acme.portal:other"
 
 
-def _claims(token: str) -> dict:
-    body = token.split(".")[0]
-    return json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+def _pem(curve: ec.EllipticCurve | None = None) -> str:
+    key = ec.generate_private_key(curve or ec.SECP256R1())
+    return key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
 
 
-def test_mint_roundtrip() -> None:
-    token, lifetime = mint_pages_sso_token(
-        email="Alex.Rivera@example.com",
-        audience="portal.example.com",
-        app_id=APP,
-        secret="test-secret",
-        expires_seconds=120,
-    )
+KEY = _pem()
+JWKS = public_jwks(KEY)
+
+
+def _mint(**fields):
+    values = {
+        "email": "Alex.Rivera@example.com",
+        "user_id": "u-1",
+        "organization_id": "org-a",
+        "app_id": APP,
+        "audience": "portal.a.example",
+        "signing_key": KEY,
+        "expires_seconds": 120,
+    }
+    return mint_pages_sso_token(**{**values, **fields})
+
+
+def test_a_portal_of_the_organization_verifies_the_token() -> None:
+    token, lifetime = _mint()
     assert lifetime == 120
     assert (
         verify_pages_sso_token(
-            token,
-            secret="test-secret",
-            audience="portal.example.com",
+            token, jwks=JWKS, audience="portal.a.example", organization_id="org-a"
         )
         == "alex.rivera@example.com"
     )
 
 
-def test_wrong_audience_rejected() -> None:
-    token, _ = mint_pages_sso_token(
-        email="alex.rivera@example.com",
-        audience="portal.example.com",
-        app_id=APP,
-        secret="test-secret",
+def test_a_token_minted_for_org_a_fails_at_org_bs_portal() -> None:
+    token, _ = _mint()
+    assert (
+        verify_pages_sso_token(
+            token, jwks=JWKS, audience="portal.a.example", organization_id="org-b"
+        )
+        is None
     )
     assert (
         verify_pages_sso_token(
-            token,
-            secret="test-secret",
-            audience="other.example.com",
+            token, jwks=JWKS, audience="portal.b.example", organization_id="org-a"
         )
         is None
     )
 
 
-def test_wrong_secret_rejected() -> None:
-    token, _ = mint_pages_sso_token(
-        email="alex.rivera@example.com",
-        audience="portal.example.com",
-        app_id=APP,
-        secret="test-secret",
-    )
+def test_portals_hold_a_public_key_and_cannot_sign() -> None:
+    """One shared HMAC secret let any portal forge tokens for all the others."""
+    assert all(set(key) >= {"kty", "crv", "x", "y", "kid"} for key in JWKS["keys"])
+    assert all("d" not in key for key in JWKS["keys"])
+    assert all(key["alg"] == "ES256" and key["use"] == "sig" for key in JWKS["keys"])
+    token, _ = _mint()
+    header = json.loads(base64.urlsafe_b64decode(token.split(".")[0] + "=="))
+    assert header["alg"] == "ES256" and header["kid"] == JWKS["keys"][0]["kid"]
+
+
+def test_a_token_signed_by_another_key_or_tampered_with_is_refused() -> None:
+    forged, _ = _mint(signing_key=_pem())
     assert (
         verify_pages_sso_token(
-            token,
-            secret="other",
-            audience="portal.example.com",
+            forged, jwks=JWKS, audience="portal.a.example", organization_id="org-a"
         )
         is None
     )
+    token, _ = _mint()
+    head, body, sig = token.split(".")
+    claims = json.loads(base64.urlsafe_b64decode(body + "=="))
+    claims["org"] = "org-b"
+    swapped = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    assert (
+        verify_pages_sso_token(
+            f"{head}.{swapped}.{sig}",
+            jwks=JWKS,
+            audience="portal.a.example",
+            organization_id="org-b",
+        )
+        is None
+    )
+    for not_a_token in ("", "a.b", "a.b.c", "HMAC.sig"):
+        assert (
+            verify_pages_sso_token(
+                not_a_token, jwks=JWKS, audience="portal.a.example", organization_id="org-a"
+            )
+            is None
+        )
+
+
+def test_only_a_p256_key_signs() -> None:
+    with pytest.raises(ValueError):
+        _mint(signing_key=_pem(ec.SECP384R1()))
+    with pytest.raises(ValueError):
+        _mint(signing_key="")
+    with pytest.raises(ValueError):
+        _mint(signing_key="not a key")
+
+
+def test_the_audience_is_a_hostname() -> None:
+    for audience in ("https://portal.a.example", "portal.a.example/x", "portal:443", "", "a b"):
+        with pytest.raises(ValueError, match="hostname"):
+            _mint(audience=audience)
+    assert normalize_hostname(" Portal.A.Example. ") == "portal.a.example"
+
+
+def test_the_token_lasts_fifteen_minutes_at_most() -> None:
+    _, lifetime = _mint(expires_seconds=24 * 3600)
+    assert lifetime == 15 * 60
+
+
+def test_each_organization_registers_its_own_portals() -> None:
+    portals = [
+        PagesSsoPortal(organization="org-a", hostnames=["Portal.A.Example"]),
+        PagesSsoPortal(organization="acme", hostnames=["docs.acme.example"]),
+        PagesSsoPortal(organization="org-b", hostnames=["portal.b.example"]),
+    ]
+    # An organization is named by its id or its slug.
+    assert portal_hostnames(portals, "org-a", "acme") == {"portal.a.example", "docs.acme.example"}
+    assert portal_hostnames(portals, "org-b", "beta") == {"portal.b.example"}
+    assert portal_hostnames(portals, "org-c", "gamma") == frozenset()
 
 
 def test_audiences_are_the_portal_hosts() -> None:
@@ -157,106 +229,54 @@ def test_a_dev_origin_counts_only_on_a_local_nexus_on_loopback() -> None:
     )
 
 
-def test_mint_rejects_url_audience() -> None:
-    try:
-        mint_pages_sso_token(
-            email="a@b.com",
-            audience="https://portal.example.com",
-            app_id=APP,
-            secret="test-secret",
-        )
-    except ValueError as exc:
-        assert "hostname" in str(exc)
-    else:
-        raise AssertionError("expected ValueError")
+def _claims(token: str) -> dict:
+    body = token.split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
 
 
 def test_a_token_names_its_app_and_a_portal_may_check_it_or_not() -> None:
-    """``app`` is the app id. A portal that checks only ``aud``, ``scope``,
-    ``exp`` and ``email`` (no ``app_id``) still accepts the token; one that
-    names the app accepts it for that app alone."""
-    token, _ = mint_pages_sso_token(
-        email="alex@example.com", audience="portal.example.com", app_id=APP, secret="s"
-    )
-    claims = _claims(token)
-    assert claims["app"] == APP
-    assert set(claims) == {"app", "aud", "email", "exp", "scope"}
-    check = {"secret": "s", "audience": "portal.example.com"}
-    assert verify_pages_sso_token(token, **check) == "alex@example.com"
-    assert verify_pages_sso_token(token, app_id=APP, **check) == "alex@example.com"
+    """``app`` is the app id. A portal that does not name the app still accepts
+    the token; one that names it accepts it for that app alone."""
+    token, _ = _mint()
+    assert _claims(token)["app"] == APP
+    check = {"jwks": JWKS, "audience": "portal.a.example", "organization_id": "org-a"}
+    assert verify_pages_sso_token(token, **check) == "alex.rivera@example.com"
+    assert verify_pages_sso_token(token, app_id=APP, **check) == "alex.rivera@example.com"
     assert verify_pages_sso_token(token, app_id=OTHER, **check) is None
     assert verify_pages_sso_token(token, app_id="", **check) is None
 
 
 def test_a_token_is_for_one_app_even_on_a_shared_host() -> None:
-    """Two apps on ``localhost`` (one through the dev map), each with its own
-    secret: A's token does not verify with B's secret, and with A's secret it
-    is refused for B."""
-    secrets = {APP: "secret-a", OTHER: "secret-b"}
-    token, _ = mint_pages_sso_token(
-        email="alex@example.com", audience="localhost", app_id=APP, secret=secrets[APP]
-    )
-    assert verify_pages_sso_token(token, secret=secrets[OTHER], audience="localhost") is None
-    assert (
-        verify_pages_sso_token(token, secret=secrets[APP], audience="localhost", app_id=APP)
-        == "alex@example.com"
-    )
-    assert (
-        verify_pages_sso_token(token, secret=secrets[APP], audience="localhost", app_id=OTHER)
-        is None
-    )
+    """Two apps on ``localhost`` (one through the dev map): A's token is refused
+    by a portal that checks it is B's."""
+    token, _ = _mint(audience="localhost")
+    check = {"jwks": JWKS, "audience": "localhost", "organization_id": "org-a"}
+    assert verify_pages_sso_token(token, app_id=APP, **check) == "alex.rivera@example.com"
+    assert verify_pages_sso_token(token, app_id=OTHER, **check) is None
 
 
 @pytest.mark.parametrize("app_id", ["", "  "])
 def test_a_token_without_an_app_is_not_minted(app_id: str) -> None:
     with pytest.raises(ValueError, match="names its app"):
-        mint_pages_sso_token(
-            email="a@b.com", audience="portal.example.com", app_id=app_id, secret="s"
-        )
+        _mint(app_id=app_id)
 
 
-def test_a_token_without_a_secret_is_not_minted() -> None:
-    with pytest.raises(ValueError):
-        mint_pages_sso_token(email="a@b.com", audience="portal.example.com", app_id=APP, secret="")
-
-
-def test_portal_secrets_drop_empty_entries() -> None:
-    assert portal_secrets(None) == {}
-    assert portal_secrets({APP: " s ", OTHER: "", " ": "x", "acme.x:y": "  "}) == {APP: "s"}
-
-
-def test_the_shared_secret_left_in_the_environment_is_said_at_start() -> None:
-    assert shared_secret_warning({}) is None
-    assert shared_secret_warning({"PAGES_SSO_SECRET": " "}) is None
-    message = shared_secret_warning({"PAGES_SSO_SECRET": "zq-old-shared-value"})
+def test_the_retired_hmac_secrets_left_in_the_environment_are_said_at_start() -> None:
+    assert retired_secret_warning({}) is None
+    assert retired_secret_warning({"PAGES_SSO_SECRET": " ", "PAGES_SSO_SECRETS": ""}) is None
+    message = retired_secret_warning({"PAGES_SSO_SECRET": "zq-old-shared-value"})
     assert message is not None
-    assert "signs nothing" in message
-    assert "pages_sso_secrets" in message and "PAGES_SSO_SECRETS" in message
+    assert "PAGES_SSO_SECRET is set and sign nothing" not in message
+    assert message.startswith("PAGES_SSO_SECRET is set")
+    assert "pages_sso_signing_key" in message and "jwks.json" in message
     assert "zq-old-shared-value" not in message
+    both = retired_secret_warning(
+        {"PAGES_SSO_SECRET": "zq-a", "PAGES_SSO_SECRETS": '{"acme.portal:site": "zq-b"}'}
+    )
+    assert both is not None and both.startswith("PAGES_SSO_SECRET and PAGES_SSO_SECRETS are set")
+    assert "zq-a" not in both and "zq-b" not in both
 
 
-def test_the_shared_secret_is_found_whatever_the_case_of_its_name() -> None:
+def test_a_retired_secret_is_found_whatever_the_case_of_its_name() -> None:
     """``Settings`` read names without case, so a lowercase ``.env`` entry counted."""
-    assert shared_secret_warning({"pages_sso_secret": "old"}) is not None
-
-
-def test_portal_secrets_are_read_from_a_map_or_its_json() -> None:
-    assert read_portal_secrets(None) == {}
-    assert read_portal_secrets("") == {}
-    assert read_portal_secrets("  ") == {}
-    assert read_portal_secrets({APP: "s", OTHER: ""}) == {APP: "s"}
-    assert read_portal_secrets(f'{{"{APP}": " s "}}') == {APP: "s"}
-    assert read_portal_secrets(f'{{"{APP}": "s"}}'.encode()) == {APP: "s"}
-
-
-@pytest.mark.parametrize(
-    "raw", ["zq-secret", "[1]", '"zq-secret"', '{"a:b": 1}', {"a:b": 1}, 42, "{not json"]
-)
-def test_a_malformed_portal_secrets_value_is_none_and_logged_without_it(
-    raw: object, caplog: pytest.LogCaptureFixture
-) -> None:
-    with caplog.at_level(logging.ERROR):
-        assert read_portal_secrets(raw) == {}
-    said = " ".join(r.getMessage() for r in caplog.records)
-    assert '{"<module_path>:<app_dir>": "<secret>"}' in said
-    assert "zq-secret" not in said
+    assert retired_secret_warning({"pages_sso_secrets": "{}"}) is not None

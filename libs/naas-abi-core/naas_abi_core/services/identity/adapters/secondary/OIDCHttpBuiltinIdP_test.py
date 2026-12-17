@@ -28,6 +28,10 @@ class Fallback(OIDCHttpPort):
         self.calls.append(("POST", url))
         return 200, {"from": "http"}
 
+    def get_userinfo(self, url, *, access_token):
+        self.calls.append(("USERINFO", url))
+        return 200, {"from": "http"}
+
 
 class App:
     def __init__(self, answer=None):

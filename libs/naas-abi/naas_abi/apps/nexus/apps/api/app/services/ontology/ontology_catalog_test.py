@@ -184,11 +184,45 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
             )
 
             # Refresh forgets the cached value and resolves it again.
-            key = "bfo_bucket:urn:Desk"
+            key = ontology_service_module._bfo_bucket_cache_key("urn:Desk", [str(path)])
             self.cache.set_json(key, {"bucket": "http://purl.obolibrary.org/obo/BFO_0000015"})
             refreshed = await service.refresh_bfo_bucket("urn:Desk", ["example:Work.ttl"])
             self.assertEqual(refreshed, "http://purl.obolibrary.org/obo/BFO_0000040")
             self.assertEqual(self.cache.data[key]["bucket"], refreshed)
+
+    async def test_a_bucket_is_remembered_for_the_catalog_that_resolved_it(self):
+        """Buckets were cached by class IRI alone, across workspaces: what one catalog
+        says of ``urn:Desk`` became what every other's showed (#904, Bn9)."""
+        with TemporaryDirectory() as directory:
+            prefixes = """@prefix owl: <http://www.w3.org/2002/07/owl#> .
+                @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+                @prefix obo: <http://purl.obolibrary.org/obo/> .
+            """
+            paths = {}
+            for name, parent in (("Things", "BFO_0000040"), ("Events", "BFO_0000015")):
+                path = Path(directory) / "example" / "ontologies" / "modules" / f"{name}.ttl"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(
+                    prefixes
+                    + f"<urn:{name}> a owl:Ontology .\n"
+                    + f"<urn:Desk> a owl:Class ; rdfs:subClassOf obo:{parent} .\n"
+                )
+                paths[name] = path
+            service = service_for(list(paths.values()))
+
+            async def desk(ref: str) -> str:
+                data = await service.workspace_dictionary([ref])
+                return next(i for i in data["items"] if i["id"] == "urn:Desk")["bfoBucket"]
+
+            self.assertEqual(
+                await desk("example:Things.ttl"), "http://purl.obolibrary.org/obo/BFO_0000040"
+            )
+            self.assertEqual(
+                await desk("example:Events.ttl"), "http://purl.obolibrary.org/obo/BFO_0000015"
+            )
+            self.assertEqual(
+                await desk("example:Things.ttl"), "http://purl.obolibrary.org/obo/BFO_0000040"
+            )
 
     async def test_unresolved_and_entity_only_buckets_are_not_cached(self):
         with TemporaryDirectory() as directory:

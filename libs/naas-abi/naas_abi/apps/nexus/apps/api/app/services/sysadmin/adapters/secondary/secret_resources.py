@@ -1,8 +1,9 @@
 """The engine secret service as a flat list of keys with masked values.
 
 Wraps ``Secret`` (sync; calls run in a worker thread). Existence is checked
-against ``list()``: ``get()`` falls back to process environment variables in
-the dotenv adapter, which are not secrets. Values never leave this adapter
+against ``list()``, the keys the store holds. A name of the process or the
+platform (``PYTHONPATH``, ``LD_PRELOAD``, a proxy, ``ABI_API_KEY``, ``NATS_*``)
+is refused: the store does not set it. Values never leave this adapter
 unless ``read(..., reveal=True)``; neither their size. Writes and removals go
 to every configured secret adapter, as ``Secret.set`` / ``Secret.remove`` do.
 """
@@ -26,6 +27,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     paginate,
     text_preview,
 )
+from naas_abi_core.services.secret.SecretPorts import InvalidSecretKey
 
 SERVICE = "secret"
 ACTIONS: tuple[Action, ...] = ("read", "reveal", "write", "delete")
@@ -77,12 +79,18 @@ class SecretResources:
             value = content.decode("utf-8")
         except UnicodeDecodeError:
             raise InvalidResource(SERVICE, "a secret value must be UTF-8 text") from None
-        self._secret.set(key, value)
+        try:
+            self._secret.set(key, value)
+        except InvalidSecretKey as exc:
+            raise InvalidResource(SERVICE, str(exc)) from None
         return self._entry(key)
 
     def _delete(self, key: str) -> None:
         self._value(key)
-        self._secret.remove(key)
+        try:
+            self._secret.remove(key)
+        except InvalidSecretKey as exc:
+            raise InvalidResource(SERVICE, str(exc)) from None
 
     async def list(
         self, parent: str = "", *, cursor: str | None = None, limit: int = 100

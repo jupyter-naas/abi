@@ -137,7 +137,20 @@ class LocalGitAdapter(ISourceControlAdapter):
         if not self._repo_exists(repo_id):
             raise RepoNotFoundError(repo_id)
         if ref:
-            return self._ref(ref)
+            ref = self._ref(ref)
+            # A branch, then a tag, by its exact name, before any other place
+            # git looks a short name up (``.git/<name>``, ``refs/<name>``): a
+            # branch named ``pull/1/head`` is that branch, as Forgejo reads it.
+            if not ref.startswith("refs/"):
+                for namespace in ("refs/heads/", "refs/tags/"):
+                    try:
+                        self._run(
+                            "show-ref", "--verify", "--quiet", f"{namespace}{ref}", cwd=path
+                        )
+                    except SourceControlError:
+                        continue
+                    return f"{namespace}{ref}"
+            return ref
         return self._run("rev-parse", "--abbrev-ref", "HEAD", cwd=path)
 
     def _to_repo(self, repo_id: str) -> Repo:
@@ -249,6 +262,15 @@ class LocalGitAdapter(ISourceControlAdapter):
         self, *, repo_id: str, username: str, permission: str = "write"
     ) -> None:
         del repo_id, username, permission
+
+    # Local repositories have no collaborators: whoever reaches the directory
+    # reaches the repository, so there is nothing to take away here.
+    def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        del repo_id, username
+
+    def list_user_repos(self, *, username: str) -> list[str]:
+        del username
+        return []
 
     def list_contents(
         self, *, repo_id: str, path: str = "", ref: str | None = None
@@ -427,7 +449,9 @@ class LocalGitAdapter(ISourceControlAdapter):
             raise RepoNotFoundError(repo_id)
         output = self._run(
             "for-each-ref",
-            "--format=%(refname:short)\t%(objectname)",
+            # lstrip=2, not short: ``short`` gives ``heads/<x>`` when a tag
+            # or another ref is also ``<x>``.
+            "--format=%(refname:lstrip=2)\t%(objectname)",
             "refs/heads/",
             cwd=repo_path,
         )
@@ -439,11 +463,25 @@ class LocalGitAdapter(ISourceControlAdapter):
             branches.append(Branch(name=name, commit_sha=sha))
         return branches
 
+    def get_branch(self, *, repo_id: str, name: str) -> Branch:
+        repo_path = self._repo_path(repo_id)
+        if not self._repo_exists(repo_id):
+            raise RepoNotFoundError(repo_id)
+        # ``show-ref --verify`` reads that exact ref; ``rev-parse`` would fall
+        # back to ``refs/tags/refs/heads/<name>`` and other short-name places.
+        ref = f"refs/heads/{self._ref(name)}"
+        try:
+            sha = self._run("show-ref", "--verify", "--hash", ref, cwd=repo_path)
+        except SourceControlError as exc:
+            raise BranchNotFoundError(name) from exc
+        return Branch(name=name, commit_sha=sha)
+
     def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
         repo_path = self._repo_path(repo_id)
         if not self._repo_exists(repo_id):
             raise RepoNotFoundError(repo_id)
-        name, from_ref = self._ref(name), self._ref(from_ref)
+        # The source by its exact branch or tag name first (``_resolve_ref``).
+        name, from_ref = self._ref(name), self._resolve_ref(repo_id, from_ref)
         existing = {branch.name for branch in self.list_branches(repo_id=repo_id)}
         if name in existing:
             raise BranchNameConflictError(name)
@@ -473,8 +511,9 @@ class LocalGitAdapter(ISourceControlAdapter):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        actor: str | None = None,
     ) -> Proposal:
-        del repo_id, title, body, source_branch, target_branch, reviewers
+        del repo_id, title, body, source_branch, target_branch, reviewers, actor
         self._unsupported("create_proposal")
 
     def list_proposals(self, *, repo_id: str, state: str = "open") -> list[Proposal]:
@@ -509,14 +548,21 @@ class LocalGitAdapter(ISourceControlAdapter):
         body: str,
         path: str | None = None,
         line: int | None = None,
+        actor: str | None = None,
     ) -> Comment:
-        del repo_id, number, body, path, line
+        del repo_id, number, body, path, line, actor
         self._unsupported("add_comment")
 
     def submit_review(
-        self, *, repo_id: str, number: int, event: str, body: str = ""
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        event: str,
+        body: str = "",
+        actor: str | None = None,
     ) -> Review:
-        del repo_id, number, event, body
+        del repo_id, number, event, body, actor
         self._unsupported("submit_review")
 
     def list_checks(self, *, repo_id: str, number: int) -> list[Check]:
@@ -534,14 +580,34 @@ class LocalGitAdapter(ISourceControlAdapter):
         del repo_id, branch, required_approvals, required_checks
         self._unsupported("set_branch_protection")
 
-    def merge(self, *, repo_id: str, number: int, method: str = "merge") -> MergeResult:
-        del repo_id, number, method
+    def required_approvals(self, *, repo_id: str, branch: str) -> int:
+        del repo_id, branch
+        self._unsupported("required_approvals")
+
+    def merge(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        method: str = "merge",
+        actor: str | None = None,
+    ) -> MergeResult:
+        del repo_id, number, method, actor
         self._unsupported("merge")
 
     def list_workflow_runs(self, *, repo_id: str, limit: int = 20) -> list[WorkflowRun]:
         del repo_id, limit
         self._unsupported("list_workflow_runs")
 
-    def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
-        del user_id, external_id
+    def mint_git_token(
+        self, *, user_id: str, external_id: str | None = None, label: str = ""
+    ) -> str:
+        del user_id, external_id, label
         return "local"
+
+    def revoke_git_tokens(self, *, user_id: str, label: str | None = None) -> int:
+        del user_id, label
+        return 0
+
+    def sweep_git_tokens(self) -> int:
+        return 0  # no tokens: whoever reaches the directory reaches the repository

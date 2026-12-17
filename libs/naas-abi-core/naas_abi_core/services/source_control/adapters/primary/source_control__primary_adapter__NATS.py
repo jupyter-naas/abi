@@ -372,6 +372,11 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
             handler=self._handle_create_branch,
         )
         await service.add_endpoint(
+            name="get_branch",
+            subject=f"{SUBJECT_PREFIX}.get_branch",
+            handler=self._handle_get_branch,
+        )
+        await service.add_endpoint(
             name="delete_branch",
             subject=f"{SUBJECT_PREFIX}.delete_branch",
             handler=self._handle_delete_branch,
@@ -864,6 +869,20 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
                 branches=[_branch_to_pb(b) for b in branches]
             )
         )
+
+    async def _handle_get_branch(self, request: Request) -> None:
+        await self._handle(
+            request,
+            source_control_pb2.GetBranchRequest,
+            source_control_pb2.GetBranchResponse,
+            self._call_get_branch,
+        )
+
+    def _call_get_branch(
+        self, req: source_control_pb2.GetBranchRequest
+    ) -> source_control_pb2.GetBranchResponse:
+        branch = self._adapter.get_branch(repo_id=req.repo_id, name=req.name)
+        return source_control_pb2.GetBranchResponse(branch=_branch_to_pb(branch))
 
     async def _handle_create_branch(self, request: Request) -> None:
         await self._handle(

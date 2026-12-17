@@ -491,7 +491,7 @@ def test_password_sign_in_is_not_offered_by_default(client, service):
     assert client.get(f"{ROOT}/login/password").status_code == 404
 
 
-def test_logout_ends_the_session_and_redirects_only_to_the_clients_origin(
+def test_logout_ends_the_session_and_redirects_only_to_a_registered_uri(
     client, service, mailer, alice
 ):
     pkce, query = signed_in(client, mailer)
@@ -657,11 +657,15 @@ def test_registered_unregistered_and_disabled_hints_look_the_same(
     assert [m.to for m in mailer.sent] == ["alice@example.com"]
 
 
-def test_a_hint_registers_the_address_when_sign_up_is_on(client, service, mailer):
+def test_a_hint_mails_an_unregistered_address_when_sign_up_is_on(
+    client, service, mailer
+):
+    """The user is made once the code is verified, never by the GET alone
+    (test_abuse_resistance.py: sign-up creates the user only then)."""
     service.configuration.signup_enabled = True
     started = start(client, hinted("new@example.com")[1])
     assert started.status_code == 303
-    assert service.find_user("new@example.com") is not None
+    assert service.find_user("new@example.com") is None
     assert len(sent_to(mailer, "new@example.com")) == 1
 
 

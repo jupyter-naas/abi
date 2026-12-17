@@ -172,6 +172,41 @@ def test_module_app_source_reads_the_catalog_folder(tmp_path: Path) -> None:
     assert head_commit(project) == "abc123"
 
 
+def test_an_import_copies_the_browser_files_alone(tmp_path: Path) -> None:
+    """#904 C7: server code and configuration of a module app (never served
+    by /app-html/) would be readable in the project it is imported into."""
+    app_dir = tmp_path / "people"
+    _tree(
+        app_dir,
+        {
+            "manifest.json": json.dumps({"name": "People", "url": "html:web/index.html"}),
+            "web/index.html": "<p>p</p>",
+            "web/js/shell.js": "x",
+            "web/css/app.css": "h1{}",
+            "__init__.py": "SECRET = 1",
+            "api/routes.py": "def r(): ...",
+            "config.yaml": "token: s3cret",
+            "pyproject.toml": "[project]",
+            "README.md": "# People",
+            "scripts/export.sh": "echo",
+        },
+    )
+    source = ModuleAppSourceDisk(
+        app_dir=lambda app_id: app_dir, modules=list, project_root=tmp_path
+    )
+
+    got = source.get("acme:people")
+
+    assert got is not None
+    assert set(got.files) == {
+        "manifest.json",
+        "web/index.html",
+        "web/js/shell.js",
+        "web/css/app.css",
+    }
+    assert {"__init__.py", "api/routes.py", "config.yaml", "pyproject.toml"} <= set(got.skipped)
+
+
 def test_module_targets_stay_in_the_host_repo(tmp_path: Path) -> None:
     project = tmp_path / "bob"
     (project / "src/bob").mkdir(parents=True)

@@ -279,7 +279,7 @@ def workspace_members_search(
     "--level",
     default=None,
     type=click.Choice(["viewer", "member"], case_sensitive=False),
-    help="Their level, in all their workspaces (default: theirs; Member if new).",
+    help="Their level in the organization (default: theirs there; Member if new).",
 )
 @click.option(
     "--admin", is_flag=True, default=False, help="They administer the workspace."

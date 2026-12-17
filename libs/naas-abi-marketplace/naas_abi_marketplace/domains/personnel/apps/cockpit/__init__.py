@@ -33,13 +33,12 @@ class ABIModule(BaseModule):
         """
         module: naas_abi_marketplace.domains.personnel.apps.cockpit
         enabled: true
-        config:
-            demo_login: "demo@personnel-cockpit.local"
-            demo_password: "demo"
         """
 
-        demo_login: str = "demo@personnel-cockpit.local"
-        demo_password: str = "demo"
+        # Kept so an older config that sets them still loads; nothing reads them,
+        # and no API returns them (#904 Cn2).
+        demo_login: str = ""
+        demo_password: str = ""
 
     def api(self, app: FastAPI) -> None:
         from naas_abi_marketplace.domains.personnel.apps.cockpit.api.routes import (

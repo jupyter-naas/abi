@@ -8,6 +8,11 @@ on the observer's own clock, so clocks are never compared across hosts.
 A serving engine renews every quarter period and fences itself (stops serving)
 after half a period without a renewal, so it has stopped before any observer
 can conclude it is gone.
+
+Only sealed records count (``LeaseRecord.sealed``): a revision no engine wrote
+(a JetStream answer a module aimed at the key) is no renewal, so it proves no
+engine alive, and no takeover, so it takes the lease from nobody. The next
+engine write replaces it.
 """
 
 from __future__ import annotations
@@ -24,10 +29,12 @@ from naas_abi_core.engine.ownership.ownership_ports import (
     Holder,
     LeaseConflict,
     LeaseRecord,
-    LeaseTaken,
 )
 
 Callback = Callable[[], Awaitable[None]]
+# Writes over revisions no engine wrote are retried this many times: each
+# compare-and-swap can lose to the next forged revision.
+FORGED_RETRIES = 8
 
 
 class Claim(Enum):
@@ -131,23 +138,59 @@ class EngineOwnership:
         """Only a deploy (a rollout id) other than the holder's waits for it."""
         return bool(self.me.rollout_id) and holder.rollout_id != self.me.rollout_id
 
-    async def _take(self, record: LeaseRecord | None) -> bool:
-        """Take the lease from ``record`` (None: free); False when someone wrote first."""
-        try:
-            if record is None:
-                revision = await self.lease.create(self.me)
-            else:
-                revision = await self.lease.update(self.me, record.revision)
-        except LeaseConflict:
-            return False
-        self._revision = revision
-        self.state = OwnershipState.SERVING
-        if record is not None:
-            logger.warning(
-                f"Took over the engine lease from {record.holder.describe()}: "
-                f"no renewal for {self.timing.lease_seconds:g}s"
+    async def _take(
+        self, record: LeaseRecord | None, holder: LeaseRecord | None = None
+    ) -> bool:
+        """Take the lease at ``record`` (None: free); False when an engine wrote
+        first. A revision no engine wrote in between is written over.
+        ``holder``: the last sealed record, for the log."""
+        holder = holder if holder is not None else record
+        for _ in range(FORGED_RETRIES):
+            try:
+                if record is None:
+                    revision = await self.lease.create(self.me)
+                else:
+                    revision = await self.lease.update(self.me, record.revision)
+            except LeaseConflict:
+                record = await self.lease.read()
+                if record is not None and record.sealed:
+                    return False
+                continue
+            self._revision = revision
+            self.state = OwnershipState.SERVING
+            if holder is not None:
+                name = (
+                    holder.holder.describe()
+                    if holder.sealed
+                    else "a record no engine wrote"
+                )
+                logger.warning(
+                    f"Took over the engine lease from {name}: "
+                    f"no renewal for {self.timing.lease_seconds:g}s"
+                )
+            return True
+        return False
+
+    async def _wait_for_engine(
+        self, revision: int, timeout: float
+    ) -> tuple[LeaseRecord | None, bool]:
+        """Wait up to ``timeout`` for an engine to write the lease past
+        ``revision``, or to free it: ``(record, True)``. After the timeout,
+        ``(current record, False)``: revisions no engine wrote may have moved
+        it meanwhile, which is still silence."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while True:
+            changed = await self.lease.wait_for_change(
+                revision, max(deadline - loop.time(), 0.0)
             )
-        return True
+            if changed is None:
+                return None, True
+            if changed.revision != revision and changed.sealed:
+                return changed, True
+            if loop.time() >= deadline:
+                return changed, False
+            revision = changed.revision  # no engine wrote it: keep waiting
 
     async def claim(self) -> Claim:
         """Serve now, stand by for a handover, or raise ``EngineAlreadyServing``.
@@ -163,20 +206,20 @@ class EngineOwnership:
                     return Claim.SERVING
                 record = await self.lease.read()
                 continue
-            if self._may_stand_by(record.holder):
+            if record.sealed and self._may_stand_by(record.holder):
                 self._seen = record
                 self.state = OwnershipState.STANDBY
                 return Claim.STANDBY
-            changed = await self.lease.wait_for_change(
+            current, moved = await self._wait_for_engine(
                 record.revision, self.timing.lease_seconds
             )
-            if changed is None:
+            if moved and current is None:
                 record = None  # released meanwhile
-            elif changed.revision != record.revision:
-                if changed.holder == record.holder:
+            elif moved and current is not None:
+                if record.sealed and current.holder == record.holder:
                     raise EngineAlreadyServing(record.holder)  # it renewed: alive
-                record = changed  # another engine took it: decide again
-            elif await self._take(record):  # silent for a full period: gone
+                record = current  # another engine took it: decide again
+            elif await self._take(current, record):  # silent for a full period
                 return Claim.SERVING
             else:
                 record = await self.lease.read()
@@ -191,28 +234,38 @@ class EngineOwnership:
             raise OwnershipError("wait_for_lease() needs a standby claim")
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.timing.standby_timeout_seconds
+        # ``record``: the lease as last seen, to write at; ``holder``: its last
+        # sealed record. Only an engine's write ends the silence.
         record, silent_since = self._seen, loop.time()
+        holder = record
         while True:
             if record is None:
                 if await self._take(None):
                     return
                 record, silent_since = await self.lease.read(), loop.time()
+                holder = record
                 continue
-            if record.holder.rollout_id == self.me.rollout_id:
+            if record.sealed and record.holder.rollout_id == self.me.rollout_id:
                 self.state = OwnershipState.IDLE
                 raise EngineAlreadyServing(record.holder)
             now = loop.time()
             if now - silent_since >= self.timing.lease_seconds:
-                if await self._take(record):
+                if await self._take(record, holder):
                     return
                 record, silent_since = await self.lease.read(), loop.time()
+                holder = record
                 continue
             if now >= deadline:
                 self.state = OwnershipState.IDLE
+                held_by = (
+                    holder.holder.describe()
+                    if holder is not None and holder.sealed
+                    else "a record no engine wrote"
+                )
                 raise StandbyTimedOut(
                     "No handover within "
                     f"{self.timing.standby_timeout_seconds:g}s: the engine lease is "
-                    f"still held by {record.holder.describe()}"
+                    f"still held by {held_by}"
                 )
             changed = await self.lease.wait_for_change(
                 record.revision,
@@ -220,30 +273,38 @@ class EngineOwnership:
             )
             if changed is None:
                 record = None
+            elif changed.revision != record.revision and changed.sealed:
+                record, silent_since, holder = changed, loop.time(), changed
             elif changed.revision != record.revision:
-                record, silent_since = changed, loop.time()
+                record = changed  # no engine wrote it: the silence goes on
 
     # --- serving ---------------------------------------------------------------------------
 
     async def _renew(self) -> bool:
-        """True while the lease is ours; False once another engine holds it."""
+        """True while the lease is ours; False once another engine holds it.
+
+        Raises ``LeaseConflict`` when revisions no engine wrote kept winning
+        every write: no renewal, but no loss either."""
         try:
             self._revision = await self.lease.update(self.me, self._revision)
             return True
         except LeaseConflict:
             pass
-        current = await self.lease.read()
-        if current is None:  # deleted under us
+        for _ in range(FORGED_RETRIES):
+            current = await self.lease.read()
             try:
-                self._revision = await self.lease.create(self.me)
+                if current is None:  # deleted under us
+                    self._revision = await self.lease.create(self.me)
+                    return True
+                if current.sealed and current.holder != self.me:
+                    return False
+                # Ours (an earlier renewal committed but its reply was lost),
+                # or a revision no engine wrote: write over it.
+                self._revision = await self.lease.update(self.me, current.revision)
                 return True
-            except LeaseTaken:
-                return False
-        if current.holder == self.me:
-            # An earlier renewal committed but its reply was lost.
-            self._revision = await self.lease.update(self.me, current.revision)
-            return True
-        return False
+            except LeaseConflict:  # LeaseTaken included: read again
+                continue
+        raise LeaseConflict("the engine lease kept moving under forged revisions")
 
     async def keep(
         self,
@@ -308,6 +369,20 @@ class EngineOwnership:
                 )
                 await _notify(on_fenced)
 
+    async def _free(self) -> None:
+        """Delete the lease if it is still ours, also when revisions no engine
+        wrote moved it; never another engine's."""
+        revision = self._revision
+        for _ in range(FORGED_RETRIES):
+            try:
+                await self.lease.delete(revision)
+                return
+            except LeaseConflict:
+                current = await self.lease.read()
+            if current is None or (current.sealed and current.holder != self.me):
+                return  # freed, or another engine holds it: not ours to free
+            revision = current.revision
+
     async def _read_quietly(self) -> LeaseRecord | None:
         try:
             return await self.lease.read()
@@ -323,11 +398,7 @@ class EngineOwnership:
             if not held:
                 return
             try:
-                await asyncio.wait_for(
-                    self.lease.delete(self._revision), self.timing.renew_seconds
-                )
-            except LeaseConflict:
-                pass  # another engine holds it now: not ours to free
+                await asyncio.wait_for(self._free(), self.timing.renew_seconds)
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     f"Could not release the engine lease ({exc!r}); "

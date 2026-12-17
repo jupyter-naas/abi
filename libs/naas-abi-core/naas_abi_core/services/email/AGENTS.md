@@ -53,6 +53,18 @@ endpoints, error codes `SENT_EMAILS_NOT_KEPT` and `SENT_EMAIL_NOT_FOUND`;
 `SendResponse.message_id` carries the kept id. Deleting a kept copy never
 recalls the message.
 
+Recipients (`to_email`, `to_emails`, `cc_emails`) go through
+`resolve_recipients`, which the service calls before sending and every adapter
+calls again: a string or a list, split on commas, trimmed, de-duplicated. Each
+part must be one bare address (`a@example.com`: dot-atom local part, DNS host
+name), else `InvalidRecipient` (a `ValueError`; `INVALID_RECIPIENT` over NATS,
+never retried). Spaces and line breaks at the edges of a part are trimmed; a
+display name, a quoted local part, an address literal, a line break inside a
+part or a second `@` is refused there, so no caller has to check addresses
+itself (#921). Addresses are ASCII, by decision: a Unicode address
+(`user@bücher.de`) is refused, since no adapter negotiates SMTPUTF8; its
+punycode form (`user@xn--bcher-kva.de`) is a plain address.
+
 ### Sender and delivery errors
 
 A send with `from_email=""` leaves from the adapter's default sender

@@ -5,8 +5,8 @@ creating, editing, deleting, hiding, recoloring and previewing layouts is for
 its admins (the IAM actions of the ``layout`` type say so). Every SPARQL query
 runs through the workspace-scoped graph store, narrowed to the layout's graphs,
 so a layout only ever reads what the caller may read. Feed layers
-(``feed_type=geojson_url``) are fetched by the web proxy at
-``/api/maps/custom/{id}``, which reads the record from here. Stored feeds
+(``feed_type=geojson_url``) are read by the member's browser from their
+``feed_url`` on this API, with the member's session. Stored feeds
 (``object_storage``) are served by ``/api/maps/feed-layers/{id}/data``; their
 logo by ``/{id}/logo`` here.
 """
@@ -276,7 +276,18 @@ async def set_feeds_visibility(
     current_user=Depends(get_current_user_required),
     service: MapsLayoutService = Depends(get_maps_layout_service),
 ) -> dict[str, Any]:
-    """Switch several feeds off or on at once (Settings → Maps bulk action)."""
+    """Switch several feeds off or on at once (Settings → Maps bulk action).
+
+    Each feed is decided as the single route decides it: one the caller may not
+    switch refuses the whole request (#904, B6)."""
+    ids = list(dict.fromkeys(body.ids))
+    allowed = await authz.AUTHZ.allowed_ids(
+        "SetLayoutVisibility", user=current_user, workspace=workspace_id, ids=ids
+    )
+    if len(allowed) != len(ids):
+        raise HTTPException(
+            status_code=403, detail="You may not switch some of these feeds off or on"
+        )
     try:
         hidden = await service.set_feeds_hidden(
             workspace_id, body.ids, body.hidden, user_id=current_user.id

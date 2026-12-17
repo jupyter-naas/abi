@@ -62,12 +62,15 @@ def _pb() -> Any:
 
 async def _ask(nats_url: str, subject: str, payload: bytes, timeout: float) -> bytes:
     import nats
+    from naas_abi_sdk.messages import secure_inboxes
 
-    nc = await nats.connect(
-        nats_url,
-        name=connection_name("abi-credentials"),
-        allow_reconnect=False,
-        connect_timeout=timeout,
+    nc = secure_inboxes(
+        await nats.connect(
+            nats_url,
+            name=connection_name("abi-credentials"),
+            allow_reconnect=False,
+            connect_timeout=timeout,
+        )
     )
     try:
         # Bounded by construction: a key, or nothing.

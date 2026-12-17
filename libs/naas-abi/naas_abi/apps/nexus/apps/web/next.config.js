@@ -3,6 +3,8 @@ const path = require('path');
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // No `X-Powered-By: Next.js` (#904, Gn6).
+  poweredByHeader: false,
   // Keep make check / production builds from overwriting a running dev server.
   // distDir must stay relative to this app (Next does not accept absolute paths).
   distDir: process.env.NODE_ENV === 'development' ? '.next-dev' : '.next',
@@ -32,6 +34,22 @@ const nextConfig = {
     );
     return config;
   },
+  // Headers of every response (#904, G4). Pages also get a nonce Content-Security-Policy
+  // (frame-ancestors 'none') and, over https, HSTS from the middleware
+  // (src/lib/security-headers.ts). SAMEORIGIN, not DENY: the bundled module apps under
+  // /app-html/ are framed by Nexus itself.
+  async headers() {
+    return [
+      {
+        source: '/(.*)',
+        headers: [
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+        ],
+      },
+    ];
+  },
   async redirects() {
     return [
       // Workspace Settings → Theme was renamed Settings → General.
@@ -52,9 +70,9 @@ const nextConfig = {
         source: '/register',
         destination: '/auth/register',
       },
-      // /app-html/* is handled by the route handler (or Caddy → ABI). Do not
-      // rewrite here and never add a credential for anonymous browsers: only
-      // the caller's own (a session's app link, an ``abi_gk_`` link) opens it.
+      // /app-html/* is handled by its route handler, which sends an app link to
+      // the app's grant URL on the API origin (a module's app never runs on this
+      // one). Do not rewrite here and never add a credential for anonymous browsers.
     ];
   },
   images: {

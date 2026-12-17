@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from rich.console import Console
 from rich.markdown import Markdown
 
+from .build_context import ensure_build_context_excludes
 from .dokploy import DokployDeployError, setup_dokploy_deploy
 from .local import (
     ensure_legacy_extras,
@@ -139,21 +140,30 @@ class NaasDeployer:
 
         uid = str(uuid4())
 
+        # The image is pushed to a registry: no .env, backup, overlay or key
+        # of the project goes into it, at any depth.
+        if ensure_build_context_excludes(os.getcwd()):
+            click.echo(
+                "Updated .dockerignore: secrets and local state (every .env, "
+                ".abi-backups/, .abi/dev/, .abi/stack/, keys) stay out of the image."
+            )
         image_name = f"{registry['registry']['uri']}:{uid}"
         self.docker_build(image_name)
         credentials = self.naas_api_client.get_registry_credentials(
             self.configuration.deploy.space_name
         )
+        # The password on stdin: on the command line, any user of the machine
+        # reads it in the process list.
         subprocess.run(
             [
                 "docker",
                 "login",
                 "-u",
                 credentials["credentials"]["username"],
-                "-p",
-                credentials["credentials"]["password"],
+                "--password-stdin",
                 registry["registry"]["uri"],
             ],
+            input=credentials["credentials"]["password"].encode("utf-8"),
             check=False,
         )
         subprocess.run(["docker", "push", image_name], check=False)

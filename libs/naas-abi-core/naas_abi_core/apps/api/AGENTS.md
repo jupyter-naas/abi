@@ -13,6 +13,7 @@ The kernel HTTP app: health and readiness probes, the landing page, module publi
 | `api.py` | FastAPI app, `_load_runtime_routes`, the start-up warning about the retired shared key (see the Decision below) |
 | `app_html_auth.py` | Credential check of `/app-html/` and of the guarded module routes: registered validators only (`AppHtmlAuthMiddleware`, `require_app_html_token`, `check_app_html_request`) |
 | `module_routes.py` | `mount_module_apis`: each module's `api(app)`, behind `ModuleRouteGuardMiddleware` |
+| `proxy_headers.py` | `X-Forwarded-For` / `X-Forwarded-Proto` from the proxies `FORWARDED_ALLOW_IPS` names (addresses, networks or host names) |
 | `readiness.py` | `/readyz`: start-up done; in `api` mode, the serving engine answers |
 | `workers.py` | Several uvicorn workers: the worker factory's import string, and a worker that cannot start stopping them all |
 | `../engine/engine_process.py` | The engine alone (`python -m naas_abi_core.apps.engine`): health endpoints only |
@@ -24,7 +25,7 @@ The kernel HTTP app: health and readiness probes, the landing page, module publi
 0. **Boot agents, no route**: `build_boot_agents` builds each module's agents once (`agent.New()`) and keeps them on `app.state.boot_agents`. An agent that cannot be built stops the start (the engine shuts down), and the intent-index warmup finds their mappers alive.
 1. **Module public assets**: `assets/public` of each module, under `/modules/<module path>/assets/public`.
 2. **Module routes**: each module's `api(app)` hook, through `module_routes.mount_module_apis`. Every route and mount a module adds there answers only a request with a credential a registered validator vouches for (the `/app-html/` check), else 401. With no validator registered, nothing passes. Nexus's validator vouches for a link only on the `/app-html/` path the link opens, so with Nexus a guarded module route takes no credential: a module that serves callers checks them itself. A module opts out explicitly (`BaseModule`): `api_checks_its_callers = True` when every route it mounts checks its caller itself (`naas_abi`, which mounts the Nexus API), or `unguarded_api_paths` for public files (logos, portraits) and routers with their own caller check (People, Personnel Cockpit). The guard finds the route a request reaches as the router does (same routes, same order, same scope; never the URL rebuilt from `Host`), and runs innermost, inside CORS. `/app-html/` keeps its own middleware.
-3. **`/app-html/`**: `AppHtmlAuthMiddleware`, added last so it runs outermost. Links (`abi_gk_`) and their cookie only.
+3. **`/app-html/`**: `AppHtmlAuthMiddleware`, added last so it runs outermost, over HTTP and WebSocket scopes. Links (`abi_gk_`) only, as a bearer or `?token=`; no cookie.
 
 No agent, workflow, pipeline or tool is mounted: the kernel does not call `as_api`.
 
@@ -88,7 +89,7 @@ with no engine that must stop instead of restarting its workers. `api_serve_work
 
 ## API reference pages
 
-`/openapi.json`, `/docs` and `/redoc` are public only when `api_docs_enabled` is true: `api.docs_enabled` when the config sets it, otherwise on for local development (`ENV` unset, `local` or `dev`) and off for any other `ENV`. When they are off, none of the three is mounted (404, `mount_api_docs_if_enabled`).
+`/openapi.json`, `/docs` and `/redoc` are public only when `api_docs_enabled` is true: `api.docs_enabled` when the config sets it, otherwise on for local development (`ENV` unset, `local` or `dev`, and `ENVIRONMENT` not `production`) and off for any other `ENV`. When they are off, none of the three is mounted (404, `mount_api_docs_if_enabled`).
 
 ## Local curl
 
@@ -150,5 +151,41 @@ Consequences:
   Cockpit do.
 - Tests: `api_test.py`, `api_docs_test.py`, `app_html_auth_test.py`, `module_routes_test.py`, Nexus
   `main_public_routes_test.py`.
+
+## Decision: production and forwarded addresses (#914)
+
+Decision:
+
+- `ENVIRONMENT=production` (set by the `abi deploy local` and `abi deploy dokploy`
+  templates; Nexus reads the same variable) turns the docs off and keeps only the
+  `https://` CORS origins (`trusted_cors_origins`). `ENV` keeps choosing the config
+  file only (`local` in the deploy-local stack).
+- The app reads the forwarded headers itself (`get_served_app`, uvicorn's
+  `proxy_headers` off). `FORWARDED_ALLOW_IPS` takes addresses, networks, `*` and host
+  names: a name is resolved off the event loop, again every 30 s. A name is one
+  proxy: more than one address of a family (another container under the same
+  alias) trusts none. A lookup that fails keeps the last good addresses for 60 s
+  from when they were confirmed and retries after 5 s; a name never resolved
+  trusts nobody. Unset, it is loopback plus the private networks. The
+  templates name their proxy only: `caddy`, `dokploy-traefik`.
+- The landing page `/` sends its own CSP (its inline style by hash, no script),
+  which the Nexus default policy leaves in place.
+- `/app-html/` (`AppHtmlAuthMiddleware`) is an ASGI middleware over HTTP and
+  WebSocket scopes alike. It takes a validator's link as a bearer or a `?token=`,
+  and never a cookie: the `abi_app_html_token` cookie it once stamped from a
+  `?token=` let a crafted link plant someone else's grant (#904, Gn4, Fn2).
+
+Consequences:
+
+- Behind another proxy (a CDN, a load balancer), set `FORWARDED_ALLOW_IPS` to it.
+  A container that joins a network of the API under the alias `caddy` or
+  `dokploy-traefik` makes the name answer twice: the proxy is then trusted no more
+  (a warning in the log), and every client shares its address until the alias is
+  gone. It is fail-closed: no container can name the client. The coding stack's
+  Docker guard reserves these names for workspaces.
+- An app's page carries its link on each request it makes (a bearer or
+  `?token=`): no cookie does it for the page.
+- Tests: `app_html_auth_test.py`, `api_docs_test.py`, `api_cors_test.py`,
+  `proxy_headers_test.py`, `api_run_test.py`.
 
 Issue: [jupyter-naas/abi#1202](https://github.com/jupyter-naas/abi/issues/1202). Related: #1195 (CLI / Nexus list), #1011 (engine catalog).

@@ -34,8 +34,8 @@ export function AddPeopleDialog({
       <AddPeople
         {...props}
         autoFocus
-        onAdded={async (candidate, emailSent) => {
-          await onAdded(candidate, emailSent);
+        onAdded={async (candidate, emailSent, pending) => {
+          await onAdded(candidate, emailSent, pending);
           onClose();
         }}
       />

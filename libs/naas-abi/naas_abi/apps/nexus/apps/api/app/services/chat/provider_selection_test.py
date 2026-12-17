@@ -297,14 +297,16 @@ def _agent_row(provider: str, model_id: str = "m-1") -> SimpleNamespace:
 async def test_chat_providers_keep_to_workspace_secrets(
     monkeypatch: pytest.MonkeyPatch, kind: str, secrets: dict, expected: tuple
 ) -> None:
-    monkeypatch.setattr(chat_service, "decrypt_secret_value", lambda value: value)
+    monkeypatch.setattr(chat_service, "decrypt_secret_value", lambda value, **_: value)
     service = ChatService(adapter=SimpleNamespace())
     service.get_agent = AsyncMock(return_value=_agent_row(kind))  # type: ignore[method-assign]
 
     async def secret(workspace_id: str, key: str):
         assert workspace_id == "ws-1"
         value = secrets.get(key)
-        return SimpleNamespace(encrypted_value=value) if value else None
+        if not value:
+            return None
+        return SimpleNamespace(id=f"id-{key}", workspace_id=workspace_id, encrypted_value=value)
 
     service.get_workspace_secret = secret  # type: ignore[method-assign]
     request = _request({"id": "x", "name": "x", "type": kind, "enabled": True, "model": "m"})
@@ -327,6 +329,43 @@ async def test_chat_providers_keep_to_workspace_secrets(
             agent_id="agent-1",
             workspace_id="ws-1",
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["openai", "cloudflare"])
+async def test_a_secret_bound_to_its_row_is_still_the_providers_key(kind: str) -> None:
+    """Every start seals workspace secrets to their row (#904, Bn7): chat reads them
+    with that binding, or an agent's provider key fails after the first restart."""
+    from naas_abi.apps.nexus.apps.api.app.services.chat.port import ChatSecretRecord
+    from naas_abi.apps.nexus.apps.api.app.services.secrets_crypto import (
+        encrypt_secret_value,
+        secret_binding,
+    )
+
+    values = {
+        "OPENAI_API_KEY": "sk-openai",
+        "CLOUDFLARE_API_TOKEN": "cf-token",
+        "CLOUDFLARE_ACCOUNT_ID": "cf-account",
+    }
+    service = ChatService(adapter=SimpleNamespace())
+    service.get_agent = AsyncMock(return_value=_agent_row(kind))  # type: ignore[method-assign]
+
+    async def secret(workspace_id: str, key: str):
+        row_id = f"row-{key}"
+        sealed = encrypt_secret_value(values[key], bound_to=secret_binding(workspace_id, row_id))
+        return ChatSecretRecord(encrypted_value=sealed, workspace_id=workspace_id, id=row_id)
+
+    service.get_workspace_secret = secret  # type: ignore[method-assign]
+    request = _request({"id": "x", "name": "x", "type": kind, "enabled": True, "model": "m"})
+    resolved = await service.resolve_provider(
+        provider=to_complete_chat_input(request).provider,
+        has_images=False,
+        agent_id="agent-1",
+        workspace_id="ws-1",
+    )
+    assert resolved is not None
+    expected = ("cf-token", "cf-account") if kind == "cloudflare" else ("sk-openai", None)
+    assert (resolved.api_key, resolved.account_id) == expected
 
 
 @pytest.mark.asyncio
@@ -358,6 +397,9 @@ async def test_an_abi_agent_runs_in_process_whatever_server_the_workspace_saved(
     service = _service()
     service.adapter.get_agent_by_id = AsyncMock(return_value=row)
     service.adapter.get_enabled_workspace_abi_server = AsyncMock(return_value=saved)
+    # The in-process agent reads the conversation's memory: bound to its user
+    # first (#904, F1). The engine's memory is not in this test.
+    service.adopt_agent_memory = AsyncMock()  # type: ignore[method-assign]
 
     resolved = await service.resolve_provider(
         provider=None, has_images=False, agent_id="agent-1", workspace_id="ws-1"
@@ -378,3 +420,4 @@ async def test_an_abi_agent_runs_in_process_whatever_server_the_workspace_saved(
     assert agent.prompts
     assert listener.hits == []
     service.adapter.get_enabled_workspace_abi_server.assert_not_called()
+    service.adopt_agent_memory.assert_awaited_once()

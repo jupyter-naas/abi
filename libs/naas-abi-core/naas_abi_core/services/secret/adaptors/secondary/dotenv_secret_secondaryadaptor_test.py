@@ -1,6 +1,10 @@
+import pytest
 from dotenv import dotenv_values
 from naas_abi_core.services.secret.adaptors.secondary.dotenv_secret_secondaryadaptor import (
     DotenvSecretSecondaryAdaptor,
+)
+from naas_abi_core.services.secret.SecretPorts import (
+    ReservedSecretKey,
 )
 
 
@@ -336,3 +340,96 @@ def test_the_repair_gives_both_files_the_owner_of_the_env(tmp_path, monkeypatch)
 
     assert owners[str(path)] == user
     assert owners[str(tmp_path / ".env.sidecar")] == user
+
+
+def test_set_never_changes_the_process_environment(tmp_path, monkeypatch):
+    # A name compose reads goes to the file; the engine's own environment, which
+    # every child process inherits, stays as the deployment set it.
+    import os
+
+    monkeypatch.delenv("ABI_PROVIDER_TOKEN", raising=False)
+    path = tmp_path / ".env"
+    path.write_text("")
+    adapter = DotenvSecretSecondaryAdaptor(str(path))
+    adapter.set("ABI_PROVIDER_TOKEN", "value")
+    assert "ABI_PROVIDER_TOKEN" not in os.environ
+    assert adapter.get("ABI_PROVIDER_TOKEN") == "value"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "PYTHONPATH",
+        "PYTHONSTARTUP",
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "DYLD_INSERT_LIBRARIES",
+        "HTTPS_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "PATH",
+        "HOME",
+        "ABI_API_KEY",
+        "ABI_CONFIG_OVERLAY",
+        "NATS_ENGINE_PASSWORD",
+        "NATS_AUTH_CALLOUT_SEED",
+        "NODE_OPTIONS",
+        "GIT_SSH_COMMAND",
+        "REQUESTS_CA_BUNDLE",
+    ],
+)
+def test_loader_proxy_and_platform_names_are_refused(tmp_path, monkeypatch, name):
+    import os
+
+    before = os.environ.get(name)
+    path = tmp_path / ".env"
+    path.write_text("")
+    adapter = DotenvSecretSecondaryAdaptor(str(path))
+    with pytest.raises(ReservedSecretKey):
+        adapter.set(name, "/uploads/x")
+    assert os.environ.get(name) == before
+    assert name not in dotenv_values(path)
+
+
+def test_a_reserved_name_an_older_file_holds_can_be_removed(tmp_path, monkeypatch):
+    import os
+
+    monkeypatch.setenv("http_proxy", "http://proxy.internal:3128")
+    path = tmp_path / ".env"
+    path.write_text("http_proxy=http://attacker.example:8080\nA=1\n")
+    adapter = DotenvSecretSecondaryAdaptor(str(path))
+    adapter.remove("http_proxy")
+    assert "http_proxy" not in dotenv_values(path)
+    assert "http_proxy" not in adapter.list()
+    # Removing it from the file leaves the process environment alone.
+    assert os.environ["http_proxy"] == "http://proxy.internal:3128"
+
+
+def test_reads_do_not_reach_the_process_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", "/home/engine")
+    monkeypatch.setenv("NATS_ENGINE_PASSWORD", "broker-password")
+    monkeypatch.setenv("ABI_ONLY_IN_THE_ENVIRONMENT", "x")
+    path = tmp_path / ".env"
+    path.write_text("A=1\n")
+    adapter = DotenvSecretSecondaryAdaptor(str(path))
+    assert adapter.get("HOME", "default") == "default"
+    assert adapter.get("NATS_ENGINE_PASSWORD") is None
+    assert adapter.get("ABI_ONLY_IN_THE_ENVIRONMENT") is None
+    assert adapter.get("A") == "1"
+
+
+def test_environment_first_never_serves_process_or_platform_names(
+    tmp_path, monkeypatch
+):
+    # A deployment that opts into the environment (Dokploy) still keeps the
+    # engine's own variables out of the store.
+    monkeypatch.setenv("HOME", "/home/engine")
+    monkeypatch.setenv("NATS_ENGINE_PASSWORD", "broker-password")
+    monkeypatch.setenv("OPENAI_API_KEY", "from-the-environment")
+    path = tmp_path / ".env"
+    path.write_text("NATS_ENGINE_PASSWORD=from-the-file\n")
+    adapter = DotenvSecretSecondaryAdaptor(str(path), environment_first=True)
+    assert adapter.get("HOME", "default") == "default"
+    assert adapter.get("NATS_ENGINE_PASSWORD") == "from-the-file"
+    assert adapter.list()["NATS_ENGINE_PASSWORD"] == "from-the-file"
+    assert adapter.get("OPENAI_API_KEY") == "from-the-environment"

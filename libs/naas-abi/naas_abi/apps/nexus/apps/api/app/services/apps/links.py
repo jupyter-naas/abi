@@ -235,10 +235,14 @@ def _revoke_app_grants(user_id: str, bound_to: Callable[[str], bool]) -> int:
     return ended
 
 
-def revoke_remote_app_links(user_id: str) -> int:
-    """End every remote app grant ``user_id`` holds now, on every device; how many.
-    Their sessions and other keys stay."""
-    return _revoke_app_grants(user_id, lambda resource: resource.startswith(f"{REMOTE_APP}/"))
+def revoke_app_links(user_id: str) -> int:
+    """End every app grant ``user_id`` holds now, on every device: a remote app's,
+    and a bundled app's (an ``/app-html/`` link, which calls its app's API as its
+    user); how many. Their sessions, web passes and other keys stay."""
+    return _revoke_app_grants(
+        user_id,
+        lambda resource: resource.startswith((f"{REMOTE_APP}/", APP_HTML_ROOT)),
+    )
 
 
 def revoke_web_passes(user_id: str) -> int:
@@ -250,8 +254,8 @@ async def arevoke_web_passes(user_id: str) -> int:
     return await asyncio.to_thread(revoke_web_passes, user_id)
 
 
-async def arevoke_remote_app_links(user_id: str) -> int:
-    return await asyncio.to_thread(revoke_remote_app_links, user_id)
+async def arevoke_app_links(user_id: str) -> int:
+    return await asyncio.to_thread(revoke_app_links, user_id)
 
 
 async def amint_link(**fields: Any) -> tuple[str, int]:

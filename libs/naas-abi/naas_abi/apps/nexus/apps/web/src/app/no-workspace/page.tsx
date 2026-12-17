@@ -7,6 +7,7 @@ import { useTenant } from '@/contexts/tenant-context';
 import { clearAuthFlagCookie } from '@/lib/auth-session';
 import { authFetch, selectSession, useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
+import { safeFontStylesheetUrl } from '@/lib/branding-values';
 
 function isLightColor(hex: string): boolean {
   const c = hex.replace('#', '');
@@ -160,7 +161,9 @@ export default function NoWorkspacePage() {
       className="flex min-h-screen flex-col items-center justify-center px-4"
       style={{ backgroundColor: bgColor, fontFamily: tenant.font_family || undefined }}
     >
-      {tenant.font_url && <link rel="stylesheet" href={tenant.font_url} />}
+      {safeFontStylesheetUrl(tenant.font_url) && (
+        <link rel="stylesheet" href={safeFontStylesheetUrl(tenant.font_url)} />
+      )}
       <div
         className="w-full"
         style={{

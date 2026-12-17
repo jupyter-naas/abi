@@ -115,6 +115,12 @@ def environment_name_ok(name: object) -> bool:
 class ICodingEnvironmentAdapter(ABC):
     """Secondary (driven) port for a coding-environment orchestrator."""
 
+    # Whether ``provision`` takes ``git_username`` and ``git_token`` params to
+    # clone ``repo_url`` with (for that clone only, never written down). A
+    # runtime that fetches its own git credentials (a Coder workspace, through
+    # the platform's credential helper) takes none, and none is given to it.
+    clones_with_token: bool = False
+
     @abstractmethod
     def ensure_user(
         self,

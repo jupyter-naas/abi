@@ -7,10 +7,10 @@ brand, not a copy of the app.
 
 The shared files are mounted *under the API prefix* rather than at a path of
 their own, so one prefix carries everything a page needs. Inside Nexus a page
-is a bundled app under ``/app-html/`` and only ``/app-html/`` reaches the
-backend from its iframe: an instance shown there mounts itself a second time
-beside its page, under ``/app-html/<module>/<app>/api``, and its page sets
-``data-people-api-base`` on ``<html>`` to that mount (see ``web/lib/config.js``).
+is a bundled app, sandboxed on the API's origin: its grant reaches the API
+paths its ``manifest.json`` declares (``api_paths``), so an instance shown there
+declares its prefix, and its page names it (``people-api-base``, see
+``web/lib/config.js``).
 """
 
 from __future__ import annotations

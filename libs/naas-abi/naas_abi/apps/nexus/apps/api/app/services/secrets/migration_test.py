@@ -16,6 +16,7 @@ from naas_abi.apps.nexus.apps.api.app.models import (
 )
 from naas_abi.apps.nexus.apps.api.app.services import secrets_crypto
 from naas_abi.apps.nexus.apps.api.app.services.secrets.migration import move_to_secrets_key
+from naas_abi.apps.nexus.apps.api.app.services.secrets_crypto import secret_binding
 from sqlalchemy import select
 
 OLD = "the-old-signing-key"
@@ -82,13 +83,23 @@ async def test_secrets_and_session_tokens_move_to_the_secrets_key(rows, monkeypa
         moved = await move_to_secrets_key(db, [OLD, "change-me-in-production"])
         await db.commit()
 
-    assert (moved.secrets, moved.session_tokens, moved.unreadable) == (2, 2, 1)
+    # s-new was under the new key already, unbound: it is bound now.
+    assert (moved.secrets, moved.session_tokens, moved.unreadable) == (3, 2, 1)
     async with rows() as db:
         secrets = {
             s.id: s.encrypted_value for s in (await db.execute(select(SecretModel))).scalars()
         }
         for ident, plain in (("s-old", "sk-old"), ("s-default", "sk-default"), ("s-new", "gh-new")):
-            assert secrets_crypto.decrypt_secret_value(secrets[ident]) == plain
+            # Each moved bound to its own row (#904, Bn7).
+            bound = secret_binding("w1", ident)
+            assert secrets_crypto.decrypt_secret_value(secrets[ident], bound_to=bound) == plain
+            assert secrets_crypto.try_decrypt_secret_value(secrets[ident]) is None
+        assert (
+            secrets_crypto.try_decrypt_secret_value(
+                secrets["s-old"], bound_to=secret_binding("w1", "s-new")
+            )
+            is None
+        )
         # What no known key opens is left as it was, never lost.
         assert secrets_crypto.try_decrypt_secret_value(secrets["s-lost"]) is None
         assert secrets["s-lost"] == LOST
@@ -135,7 +146,10 @@ async def test_the_signing_key_decrypts_nothing_after_the_move(rows, monkeypatch
         for row in (
             await db.execute(select(SecretModel).where(SecretModel.id == "s-old"))
         ).scalars():
-            assert secrets_crypto.try_decrypt_secret_value(row.encrypted_value) is None
+            bound = secret_binding("w1", "s-old")
+            assert (
+                secrets_crypto.try_decrypt_secret_value(row.encrypted_value, bound_to=bound) is None
+            )
 
 
 def test_nothing_is_encrypted_under_no_key(monkeypatch) -> None:

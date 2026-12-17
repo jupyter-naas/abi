@@ -27,6 +27,7 @@ from ..admin_credentials import (
 )
 from ..private_dir import keep_out_of_git, private_directory, private_file
 from ..utils.Copier import Copier
+from .images import nexus_web_tag, pinned_web_tag, stack_images
 
 LOCAL_ENV_MARKER = "# Added by abi deploy local command execution"
 HEADSCALE_SERVICE_MARKER = "  headscale:"
@@ -62,7 +63,7 @@ DEFAULT_ENV_VALUES: dict[str, str] = {
     # database to reclaim disk from historical/deleted data. Default: 1 day.
     "FUSEKI_COMPACT_INTERVAL_SECONDS": "86400",
     "NEXUS_WEB_IMAGE": "ghcr.io/jupyter-naas/nexus-web",
-    "NEXUS_WEB_TAG": "latest",
+    # NEXUS_WEB_TAG: default_env_values(), when a deploy applies them.
     "NEXUS_WEB_PORT": "3042",
     "HEADSCALE_SERVER_URL": "headscale.localhost",
     "HEADSCALE_SERVER_PORT": "8083",
@@ -76,6 +77,14 @@ DEFAULT_ENV_VALUES: dict[str, str] = {
 CODER_ACCESS_URL = "http://coder:7080"
 _OLD_CODER_ACCESS_URL = "http://host.docker.internal:7080"
 
+
+def default_env_values() -> dict[str, str]:
+    """The .env defaults of a deploy, the web image's tag with them: the
+    naas-abi release installed with this CLI, never a tag that moves. Read
+    when a deploy runs, so a command that deploys nothing never needs it."""
+    return {**DEFAULT_ENV_VALUES, "NEXUS_WEB_TAG": nexus_web_tag()}
+
+
 RANDOM_ENV_KEYS: tuple[str, ...] = (
     "POSTGRES_PASSWORD",
     "MINIO_ROOT_PASSWORD",
@@ -83,11 +92,12 @@ RANDOM_ENV_KEYS: tuple[str, ...] = (
     "FUSEKI_ADMIN_PASSWORD",
 )
 
+# The headscale service `abi deploy local --with-headscale` adds to a stack
+# rendered without it; its image is the templates' (templates/images).
 HEADSCALE_DOCKER_COMPOSE_SNIPPET = """
 
   headscale:
-    image: docker.io/headscale/headscale:stable
-    pull_policy: always
+    image: {image}
     restart: unless-stopped
     command: ["server"]
     ports:
@@ -159,7 +169,8 @@ def _ensure_headscale_service(docker_compose_target_path: str) -> None:
 
     compose_with_service = compose_content.replace(
         volumes_anchor,
-        HEADSCALE_DOCKER_COMPOSE_SNIPPET + volumes_anchor,
+        HEADSCALE_DOCKER_COMPOSE_SNIPPET.replace("{image}", stack_images()["headscale"])
+        + volumes_anchor,
         1,
     )
 
@@ -426,6 +437,21 @@ def _replace_env_var(env_path: str, key: str, value: str) -> None:
         env_file.write("\n".join(lines) + "\n")
 
 
+def _pin_nexus_web_tag(env_path: str) -> None:
+    """Move an older project off a web image tag that moves (``latest``) to
+    the release installed with this CLI; a release the project chose stays."""
+    current = _get_env_var(env_path, "NEXUS_WEB_TAG")
+    if current is None or pinned_web_tag(current) == current:
+        return
+    pinned = pinned_web_tag(current)
+    _replace_env_var(env_path, "NEXUS_WEB_TAG", pinned)
+    print(
+        f"Updated .env: NEXUS_WEB_TAG={current!r} became {pinned}, the Nexus web "
+        "release installed with this CLI. A tag that moves would run whatever "
+        "was published last.\n"
+    )
+
+
 def _get_env_var(env_path: str, key: str) -> str | None:
     if not os.path.exists(env_path):
         return None
@@ -603,6 +629,13 @@ _QDRANT_WITHOUT_KEY = re.compile(
 _OLD_MONITORING_URL = re.compile(
     r'^([ \t]*monitoring_url:[ \t]*)"http://nats:8222"', re.MULTILINE
 )
+# The plain-HTTP origins older projects listed in api.cors_origins. The stack
+# is served over TLS (Caddy, Traefik): a credentialed http:// origin would let
+# a network attacker read the API as the user.
+_PLAIN_HTTP_ORIGIN = re.compile(
+    r'^[ \t]*-[ \t]*"http://\{\{ secret\.PUBLIC_(?:WEB|API)_HOST \}\}"[ \t]*\n',
+    re.MULTILINE,
+)
 
 
 def _configured_admin(project_path: str) -> str:
@@ -644,7 +677,9 @@ def refuse_placeholder_admins(project_path: str) -> None:
 
 def upgrade_data_service_config(text: str) -> str:
     """``text`` (a config) with the stack's Redis password, Qdrant API key and
-    NATS monitoring address, where it has the lines older projects shipped."""
+    NATS monitoring address, and without the plain-HTTP CORS origins, where it
+    has the lines older projects shipped."""
+    text = _PLAIN_HTTP_ORIGIN.sub("", text)
     text = _OLD_REDIS_URL.sub(
         r'\1"redis://:{{ secret.REDIS_PASSWORD }}@redis:6379"', text
     )
@@ -655,6 +690,31 @@ def upgrade_data_service_config(text: str) -> str:
         text,
     )
     return _OLD_MONITORING_URL.sub(r'\1"http://nats-monitor:8222"', text)
+
+
+def _image_name(image: str) -> str:
+    """``registry/name`` of an image reference, without tag or digest."""
+    name = image.split("@", 1)[0]
+    last = name.rsplit("/", 1)
+    if ":" in last[-1]:
+        name = name[: name.rindex(":")]
+    return name.removeprefix("docker.io/").removeprefix("library/")
+
+
+def _unpinned_images(compose_text: str) -> list[str]:
+    """The images of the stack's own services (those the templates pull,
+    and the stain Fuseki of before) named without a digest. An image the
+    templates never name is the user's own service: theirs to pin, and
+    `--regenerate` would drop it."""
+    own = {_image_name(image) for image in stack_images().values()}
+    own.add("stain/jena-fuseki")
+    return [
+        image
+        for image in re.findall(r"(?m)^\s*image:\s*(\S+)", compose_text)
+        if not image.startswith("${")
+        and "@sha256:" not in image
+        and _image_name(image) in own
+    ]
 
 
 def outdated_stack(compose_text: str) -> list[str]:
@@ -674,8 +734,33 @@ def outdated_stack(compose_text: str) -> list[str]:
         missing.append("the broker has no nats-monitor network")
     if "\n  coder:\n" in compose_text and "coder-owner" not in compose_text:
         missing.append("coding workspaces and CI jobs have no networks of their own")
+    if "\n  act-runner:\n" in compose_text and "ci-docker" not in compose_text:
+        missing.append("CI jobs reach the host's Docker without the guard")
+    if re.search(r'DOCKER_GUARD_NAME: "(coder|ci)"', compose_text):
+        missing.append("the Docker guards share their names with other stacks")
+    if (
+        "\n  coder-docker:\n" in compose_text
+        and "DOCKER_GUARD_HUBS" not in compose_text
+    ):
+        missing.append("coding workspaces share one network")
+    unpinned = _unpinned_images(compose_text)
+    if unpinned:
+        missing.append(
+            "the stack pulls its images by tags that move (" + ", ".join(unpinned) + ")"
+        )
     if "\n  headscale:\n" in compose_text and "acl.hujson" not in compose_text:
         missing.append("headscale has no ACL policy mounted")
+    if "\n  abi:\n" in compose_text:
+        if "ENVIRONMENT=production" not in compose_text:
+            missing.append(
+                "the engine runs with development settings (no ENVIRONMENT=production: "
+                "public API docs, plain-HTTP origins, no HSTS)"
+            )
+        if "FORWARDED_ALLOW_IPS" not in compose_text:
+            missing.append(
+                "the API takes forwarded client addresses from every private network "
+                "(no FORWARDED_ALLOW_IPS)"
+            )
     return missing
 
 
@@ -714,7 +799,8 @@ def upgrade_project_config(project_path: str) -> None:
     print(
         "Updated config.local.yaml: the engine now reaches Redis with "
         "REDIS_PASSWORD, Qdrant with QDRANT_API_KEY and the broker's monitoring "
-        "port at nats-monitor:8222.\n"
+        "port at nats-monitor:8222, and trusts the https origins of its hosts "
+        "only.\n"
     )
 
 
@@ -794,7 +880,9 @@ def setup_local_deploy(
     ci_network = _compose_project_network(project_path, "ci")
 
     template_values = {
-        **DEFAULT_ENV_VALUES,
+        **default_env_values(),
+        # The third-party images, by version and digest.
+        "IMAGES": stack_images(),
         **generated_hosts,
         "NEXUS_API_URL": nexus_api_url,
         "INCLUDE_HEADSCALE": include_headscale,
@@ -805,6 +893,8 @@ def setup_local_deploy(
         "DISCOVERY_PROJECT": _discovery_project(project_path),
         "CODING_WORKSPACE_DOCKER_NETWORK": coding_network,
         "CODING_CI_DOCKER_NETWORK": ci_network,
+        # Names the stack's Docker guards (<project>-coder, <project>-ci).
+        "COMPOSE_PROJECT": compose_project_name(project_path),
         "NEXUS_USER_ADMIN_EMAIL": admin_email or _configured_admin(project_path),
         "POSTGRES_PASSWORD": str(uuid4()),
         "MINIO_ROOT_PASSWORD": str(uuid4()),
@@ -863,7 +953,7 @@ def setup_local_deploy(
             _append_local_env_once(local_env_template_path, local_env_target_path)
         os.remove(local_env_template_path)
 
-    for key, value in DEFAULT_ENV_VALUES.items():
+    for key, value in default_env_values().items():
         if not include_headscale and key.startswith("HEADSCALE_"):
             continue
         if key in {"PUBLIC_WEB_HOST", "PUBLIC_API_HOST"}:
@@ -872,6 +962,7 @@ def setup_local_deploy(
             continue
         _ensure_env_var(local_env_target_path, key, value)
 
+    _pin_nexus_web_tag(local_env_target_path)
     _ensure_env_var(local_env_target_path, "PUBLIC_WEB_HOST", public_web_host)
     _ensure_env_var(local_env_target_path, "PUBLIC_API_HOST", public_api_host)
     if include_headscale:

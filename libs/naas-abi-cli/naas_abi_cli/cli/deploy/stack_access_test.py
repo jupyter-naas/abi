@@ -3,8 +3,7 @@ and only Caddy (or Traefik, on Dokploy) faces the network.
 
 Covers every Compose file of the repository: the CLI's local template in the
 variants `abi new project` and `abi deploy local` render, the Dokploy template,
-the repository's own stack, the Nexus development stack and the Coder
-prototype.
+the repository's own stack and the Nexus development stack.
 """
 
 from __future__ import annotations
@@ -23,6 +22,7 @@ from naas_abi_cli.cli.admin_credentials import (
     DATA_SERVICE_SECRETS,
     ensure_data_service_secrets,
 )
+from naas_abi_cli.cli.deploy.images import stack_images
 from naas_abi_cli.cli.deploy.local import (
     setup_local_deploy,
     upgrade_data_service_config,
@@ -50,7 +50,9 @@ LOCAL_VARIANTS = {
 def _render(path: Path, **values) -> dict:
     text = path.read_text(encoding="utf-8")
     if "{%" in text or "{{" in text:
-        text = jinja2.Template(text).render(DISCOVERY_PROJECT="p", **values)
+        text = jinja2.Template(text).render(
+            DISCOVERY_PROJECT="p", IMAGES=stack_images(), **values
+        )
     return yaml.safe_load(text)
 
 

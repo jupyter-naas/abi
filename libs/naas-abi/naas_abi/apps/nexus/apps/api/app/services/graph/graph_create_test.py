@@ -136,11 +136,12 @@ async def test_the_record_says_when_it_was_made_and_last_changed(world):
             catalog, "http://ontology.naas.ai/graph/nexus", KnowledgeGraph._class_uri
         )
 
-    graph = await world.create("member", "ws-1", "Dated")
+    graph = await world.create("admin", "ws-1", "Dated")
     created = dates()[graph.uri]
     assert created
-    service = await world.service("member", "ws-1")
-    with world.acting("member"):
+    # Renamed by whoever may delete it: the workspace's admin (#904, B7).
+    service = await world.service("admin", "ws-1")
+    with world.acting("admin"):
         await service.update_graph("ws-1", graph.uri, "Dated again", None)
         await service.update_graph("ws-1", graph.uri, "Dated thrice", None)
     modified = dates()[graph.uri]

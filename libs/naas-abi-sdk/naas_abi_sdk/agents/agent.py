@@ -57,10 +57,13 @@ class AgentSharedState:
 
     def __init__(
         self,
-        thread_id: str = "1",
+        thread_id: str | None = None,
         current_active_agent: str | None = None,
         supervisor_agent: str | None = None,
     ):
+        # No thread given: a fresh one, never a default shared by every such run.
+        if thread_id is None:
+            thread_id = str(uuid.uuid4())
         assert isinstance(thread_id, str)
         self._thread_id = thread_id
         self._current_active_agent = current_active_agent

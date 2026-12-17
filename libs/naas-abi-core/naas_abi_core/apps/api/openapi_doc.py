@@ -20,7 +20,7 @@ The engine has no shared key. Each caller uses its own credential:
 - Agents: Nexus `/api/v1/chat/completions` with a personal key (`abi_pk_`, Nexus, Account, API keys).
 - Workflows and pipelines: Nexus `/api/workflows` or `/api/workspaces/{id}/workflows` with a personal key.
 - Module apps (`/app-html/`): an app link (`abi_gk_`, from Nexus `POST /api/apps/access-token`),
-  as `Authorization: Bearer <link>` or `?token=<link>`, then its cookie.
+  as `Authorization: Bearer <link>` or `?token=<link>`, on each request: no cookie carries it.
 - Module routes: the module checks its callers itself; the engine guard takes no shared key.
 
 *Example: an agent through Nexus*

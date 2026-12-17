@@ -123,14 +123,12 @@ def _build_openai_embedder(embedding_model: str, embedding_dimension: int):
             # Not registered — fall through to off-catalog OpenAI construction.
             pass
 
-    from naas_abi import ABIModule  # avoid a top-level cycle
-    from naas_abi_core.engine.call_context import as_service_account
+    from naas_abi.apps.nexus.apps.api.app.services.platform_secret import platform_secret
 
     # The platform's key, used for the embeddings of a user who was authorized to
-    # add the file: read as ourselves, never as the user.
-    secret_service = ABIModule.get_instance().engine.services.secret
-    with as_service_account("api"):
-        api_key = secret_service.get("OPENAI_API_KEY")
+    # add the file: the secret store read as ourselves, never as the user, then
+    # the deployment's environment.
+    api_key = platform_secret("OPENAI_API_KEY")
     if not api_key:
         raise RuntimeError(
             f"Cannot build an embedder for {embedding_model!r}: not registered "

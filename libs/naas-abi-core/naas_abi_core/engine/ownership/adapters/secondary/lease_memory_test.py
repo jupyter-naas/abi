@@ -10,3 +10,6 @@ class TestInMemoryLease(GenericLeaseAdapterTest):
     @asynccontextmanager
     async def open_lease(self):
         yield InMemoryLease()
+
+    async def forge(self, lease):
+        await lease.forge()

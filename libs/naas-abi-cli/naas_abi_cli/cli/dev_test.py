@@ -9,6 +9,7 @@ the literal. These two must not drift back together.
 
 import importlib
 import os
+import re
 import secrets
 import shutil
 from pathlib import Path
@@ -27,7 +28,6 @@ if TYPE_CHECKING:
     # an undefined name. Pull the type in statically instead; this branch never
     # executes, so the runtime shadowing described above still does not bite.
     from naas_abi_cli.cli.dev import ServiceSpec
-
 
 # The retired shared deployment key, spelled in two parts so that
 # `git grep -i` for its name finds only the decision text (libs/naas-abi-cli/AGENTS.md).
@@ -560,6 +560,14 @@ def test_nats_binds_the_ipv4_literal_and_both_ports(monkeypatch, tmp_path) -> No
     assert cmd[cmd.index("-p") + 1] == str(client_port)
     assert cmd[cmd.index("-m") + 1] == str(dev._nats_monitor_port(client_port))
     assert "-js" in cmd
+    # Hn12: the monitoring port has no login. nats-server binds it to the `-a`
+    # host (loopback) unless told otherwise: nothing tells it otherwise.
+    assert not {"--http_host", "--https_port", "-ms"} & set(cmd)
+    conf = cmd[cmd.index("-c") + 1]
+    text = Path(conf).read_text(encoding="utf-8")
+    assert not re.search(
+        r"^\s*(http|http_host|https|monitor_port)\s*[:=]", text, re.MULTILINE
+    )
 
 
 def test_nats_is_started_with_a_config_file_raising_max_payload_to_8mb(
@@ -1766,8 +1774,11 @@ def test_only_the_idp_module_is_told_the_client_secret(monkeypatch, tmp_path) ->
     monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
     monkeypatch.setattr(dev, "_read_pid", lambda spec: None)
     monkeypatch.setattr(
-        dev, "_load_or_create_instance", lambda: {"ports": {"api": 9942}}
+        dev,
+        "_load_or_create_instance",
+        lambda: {"ports": {"api": 9942, "nexus-web": 12042}},
     )
+    monkeypatch.delenv("ABI_DEV_IDP_SIGNUP", raising=False)
     monkeypatch.setattr(
         dev,
         "_spawn",
@@ -1794,7 +1805,48 @@ def test_only_the_idp_module_is_told_the_client_secret(monkeypatch, tmp_path) ->
         spawned["idp"]["ABI_IDP_REDIRECT_URIS"]
         == "http://localhost:9942/api/auth/oidc/callback"
     )
+    # Nexus's sign-out returns to its login page, registered exactly.
+    assert (
+        spawned["idp"]["ABI_IDP_POST_LOGOUT_REDIRECT_URIS"]
+        == "http://localhost:12042/auth/login"
+    )
+    assert spawned["idp"]["ABI_IDP_SIGNUP"] == "1"  # loopback: this machine only
     assert not any(k.startswith("ABI_IDP_") for k in spawned["researcher"])
+
+
+def test_a_wide_bind_keeps_self_registration_off_and_says_so(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    spawned: dict = {}
+    monkeypatch.setattr(dev, "BIND_HOST", "0.0.0.0")  # nosec B104 - test wide bind, not a bind
+    monkeypatch.delenv("ABI_DEV_IDP_SIGNUP", raising=False)
+    monkeypatch.delenv("ABI_IDP_SIGNUP", raising=False)
+    monkeypatch.setattr(dev, "_dev_dir", lambda: tmp_path)
+    monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
+    monkeypatch.setattr(dev, "_read_pid", lambda spec: None)
+    monkeypatch.setattr(
+        dev, "_load_or_create_instance", lambda: {"ports": {"api": 9942}}
+    )
+    monkeypatch.setattr(
+        dev,
+        "_spawn",
+        lambda spec, cmd, cwd, env: spawned.update({spec.name: env}) or 4242,
+    )
+    monkeypatch.setattr(
+        dev, "_module_key", lambda module, overlay: "abi_sk_" + "a" * 16 + "_k"
+    )
+    overlay = {
+        "nats": {"nats_url": "nats://127.0.0.1:13042", "discovery": {"project": "zen"}}
+    }
+    from naas_abi_cli.cli.dev_modules import implicit_idp_module
+
+    dev._start_module(implicit_idp_module(), overlay)
+    assert "ABI_IDP_SIGNUP" not in spawned["idp"]
+    out = capsys.readouterr().out
+    assert "self-registration is off" in out and "ABI_DEV_IDP_SIGNUP=1" in out
+    monkeypatch.setenv("ABI_DEV_IDP_SIGNUP", "1")
+    dev._start_module(implicit_idp_module(), overlay)
+    assert spawned["idp"]["ABI_IDP_SIGNUP"] == "1"
 
 
 def test_nexus_web_keeps_its_open_key_next_to_nats() -> None:
@@ -1814,7 +1866,10 @@ def test_nexus_web_keeps_its_open_key_next_to_nats() -> None:
 
 def _running_dev_project(tmp_path: Path, *, alive: bool = True) -> Path:
     """A project with the overlay `abi dev up` wrote and the api's pid file."""
-    (tmp_path / "pyproject.toml").write_text("[tool.uv.sources]\n")
+    # A project names the framework (`[tool.uv.sources]` alone is no marker).
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\ndependencies = ["naas-abi-core"]\n'
+    )
     dev_dir = tmp_path / ".abi" / "dev"
     dev_dir.mkdir(parents=True)
     overlay = dev_dir / "dev.overlay.yaml"

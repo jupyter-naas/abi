@@ -79,6 +79,21 @@ LAST_ADMIN = "The platform needs at least one active platform admin"
 NOT_SIGNED_IN = "They have no account yet: they become a platform admin once they sign in"
 
 
+# What follows a person's access when their account is deactivated or deleted,
+# each called with their IAM principal id, in a worker thread (the forge's
+# collaborations and git tokens: coding_environment ``forge_access``). A failure
+# is the follower's to log; it never fails the change.
+ACCESS_ENDED_FOLLOWERS: list[Callable[[str], None]] = []
+
+
+async def _access_ended(principal_id: str) -> None:
+    for follower in list(ACCESS_ENDED_FOLLOWERS):
+        try:
+            await asyncio.to_thread(follower, principal_id)
+        except Exception:  # noqa: BLE001 - the account change stands
+            logger.exception(f"Follower {follower!r} failed for {principal_id}")
+
+
 class DeletionBlocked(AccountChangeRefused):
     """The account cannot be deleted now (the plan says why)."""
 
@@ -400,6 +415,7 @@ class AccountService:
                 await self.access.resume(principal.id, by=actor)
             else:
                 await self.access.suspend(principal.id, by=actor)
+                await _access_ended(principal.id)
                 await self.store.end_sessions(user.id, now=self._clock())
                 await self.store.commit()
             problems: list[str] = []
@@ -551,6 +567,7 @@ class AccountService:
             # attempt already deleted is done: the rest goes on, so a retry finishes.
             if principal.status != "deleted":
                 await self.access.delete(principal.id, by=actor)
+            await _access_ended(principal.id)
             await self.store.retire(user.id, now=self._clock())
             await self.store.commit()
             await self._revoke(

@@ -120,6 +120,9 @@ class Copier:
         )
 
         for file in os.listdir(templates_path):
+            # Bytecode pip compiled beside a template's .py is not a template.
+            if file == "__pycache__" or file.endswith(".pyc"):
+                continue
             if os.path.isfile(os.path.join(templates_path, file)):
                 if False:
                     shutil.copy(

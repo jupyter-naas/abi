@@ -88,7 +88,7 @@ async def test_authorize_workspace_path_asks_iam_for_the_workspace(team) -> None
         op="read",
     )
 
-    assert scoped_path == "naas_abi/workspace-drive/ws-1/docs/readme.md"
+    assert scoped_path.path == "naas_abi/workspace-drive/ws-1/docs/readme.md"
     with pytest.raises(AuthzDenied) as denied:
         await files_api._authorize_workspace_path(
             current_user=SimpleNamespace(id="stranger"),
@@ -223,7 +223,11 @@ async def test_an_edit_and_a_delete_are_recorded_after_they_succeed(
     monkeypatch, workspace_activity
 ) -> None:
     async def authorized(current_user, path, workspace_id, scope, op, files_service=None):
-        return f"naas_abi/workspace-drive/{workspace_id}/{path}"
+        root = f"naas_abi/workspace-drive/{workspace_id}"
+        return files_api._Target(f"{root}/{path}", scope, root, "workspace", "container")
+
+    async def nothing(*_args, **_kwargs) -> None:
+        return None  # the quota and what is below: decided in their own tests
 
     def updated(*, path, content, content_type):
         return SimpleNamespace(
@@ -233,8 +237,12 @@ async def test_an_edit_and_a_delete_are_recorded_after_they_succeed(
     def refused(*, path):
         raise HTTPException(status_code=404, detail="Not found")
 
-    monkeypatch.setattr(files_api, "_authorize_path", authorized)
-    service = SimpleNamespace(update_file=updated, delete_path=refused)
+    monkeypatch.setattr(files_api, "_authorize_target", authorized)
+    monkeypatch.setattr(files_api, "_make_room", nothing)
+    monkeypatch.setattr(files_api, "_require_visible_and", nothing)
+    service = SimpleNamespace(
+        update_file=updated, delete_path=refused, tree=lambda path: SimpleNamespace(below=())
+    )
     user = SimpleNamespace(id="member")
     payload = files_api.CreateFileRequest(path="docs/a.md", workspace_id="ws-1", content="x")
 

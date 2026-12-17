@@ -29,6 +29,7 @@ from naas_abi.apps.nexus.apps.api.app.services.people import runtime as people_r
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.people_testing import (
     FakePeopleService,
 )
+from naas_abi_core.engine.call_context import as_service_account
 
 
 @pytest.fixture(autouse=True)
@@ -85,8 +86,10 @@ def _client(people: FakePeopleService) -> TestClient:
 
 
 def test_inviting_an_existing_account_links_it_and_gives_the_org_role(nexus_iam) -> None:
+    """An account that never signed in is linked and given the grant at once."""
     nexus_iam.user("newcomer")
     people = FakePeopleService.of(("newcomer", "new@example.com", "New"))
+    people.invited("newcomer")
 
     resp = _client(people).post(
         "/organizations/org-1/members/invite",
@@ -104,6 +107,27 @@ def test_inviting_an_existing_account_links_it_and_gives_the_org_role(nexus_iam)
     assert asked["profile"] == {"country": "France"}
     assert asked["organization_id"] == "org-1"
     assert asked["by"] == "admin"
+
+
+def test_inviting_an_account_that_signed_in_asks_it_first(nexus_iam) -> None:
+    """Someone who signed in and is not of the organization is asked (#905): the
+    answer is pending, with no member, and no role is given until they accept."""
+    nexus_iam.user("newcomer")
+    people = FakePeopleService.of(("newcomer", "new@example.com", "New"))
+
+    resp = _client(people).post(
+        "/organizations/org-1/members/invite",
+        json={"email": "new@example.com", "role": "member", "country": "France"},
+    )
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "pending" and body["member"] is None
+    assert body["invitation"]["status"] == "pending"
+    principal = nexus_iam.principal("newcomer")
+    with as_service_account("api"):
+        assert nexus_iam.iam.list_principal_groups(principal) == []
+        assert nexus_iam.iam.list_attachments(principal_id=principal) == []
 
 
 def test_reinviting_a_member_is_a_conflict_resend_is_its_own_route() -> None:

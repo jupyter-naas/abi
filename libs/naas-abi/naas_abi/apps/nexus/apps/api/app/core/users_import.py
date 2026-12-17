@@ -17,7 +17,7 @@ Create-only, so it is safe to run against a live platform:
 An entry (#1589)::
 
     - email: alice@example.com
-      level: member               # viewer | member, in all her workspaces
+      level: member               # viewer | member, in each organization she works in
       organizations:
         - slug: acme
           org_admin: true         # "<O> admins"

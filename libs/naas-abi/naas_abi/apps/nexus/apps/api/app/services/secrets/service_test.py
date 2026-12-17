@@ -128,10 +128,20 @@ async def test_reencrypt_rewrites_only_rows_under_an_old_key() -> None:
 
     count = await service.reencrypt_from_keys(
         ["change-me-in-production"],
-        reencrypt=lambda value, old_keys: reencrypt[value],
+        reencrypt=lambda value, old_keys, bound_to: reencrypt[value],
     )
 
     assert count == 1
     assert legacy.encrypted_value == "rotated"
     adapter.save.assert_awaited_once_with(legacy)
     adapter.commit.assert_awaited_once()
+
+
+def test_a_mask_shows_at_most_the_last_four_characters_of_a_long_value() -> None:
+    """Never the first characters, and nothing of a value under 20 (#904, B8)."""
+    from naas_abi.apps.nexus.apps.api.app.services.secrets.service import mask_secret_value
+
+    assert mask_secret_value("0123456789") == "****"
+    assert mask_secret_value("x" * 19) == "****"
+    assert mask_secret_value("sk-abcdefghijklmnopqrstuvwxyz") == "****wxyz"
+    assert mask_secret_value("") == "****"

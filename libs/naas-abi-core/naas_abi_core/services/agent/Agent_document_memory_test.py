@@ -28,6 +28,9 @@ from naas_abi_core.services.agent.DocumentCheckpointSaver import (
     DocumentCheckpointSaver,
 )
 from naas_abi_core.services.agent.IntentAgent import IntentAgent
+from naas_abi_core.services.agent.OwnerBoundSaver import OwnerBoundSaver
+from naas_abi_core.services.agent.tests.callers import acting_for
+from naas_abi_core.services.agent.thread_owner_stores import DocumentThreadOwners
 from naas_abi_core.services.document.DocumentFactory import DocumentFactory
 from naas_abi_core.services.document.DocumentService import DocumentService
 from pydantic import Field
@@ -86,7 +89,11 @@ class EngineDocuments:
         self.root = DocumentService._for_engine(
             DocumentFactory.DocumentAdapterSQLite(self.path)
         )
-        self.saver = DocumentCheckpointSaver.for_engine(self.root)
+        inner = DocumentCheckpointSaver.for_engine(self.root)
+        owners = DocumentThreadOwners(inner.documents, agent_id=inner.agent_id)
+        owners.setup()
+        # As Engine.load binds it: each thread bound to its owner.
+        self.saver = OwnerBoundSaver(inner, owners)
 
     def close(self) -> None:
         if self.root is not None:
@@ -95,8 +102,11 @@ class EngineDocuments:
 
 @pytest.fixture(autouse=True)
 def _standalone(monkeypatch):
-    monkeypatch.delenv("ENV", raising=False)  # dev mode randomizes thread ids
+    monkeypatch.delenv("ENV", raising=False)
     monkeypatch.delenv("POSTGRES_URL", raising=False)
+    # The engine's memory is kept for a known caller only.
+    with acting_for("alice"):
+        yield
 
 
 @contextmanager
@@ -242,7 +252,9 @@ def test_intent_agents_use_the_engine_memory_too(tmp_path):
 def test_agents_outside_an_engine_keep_their_standalone_memory():
     model = Scripted(replies=[AIMessage("noted"), AIMessage("Bob")])
     standalone = agent("Memo", model)
-    assert isinstance(standalone._checkpointer, InMemorySaver)
+    # This process's own memory, each thread bound to its owner (here: nobody).
+    assert isinstance(standalone._checkpointer, OwnerBoundSaver)
+    assert isinstance(standalone._checkpointer.inner, InMemorySaver)
     turn(standalone, "my name is Bob")
     turn(standalone, "what is my name?")
     assert model.received[1] == ["my name is Bob", "noted", "what is my name?"]

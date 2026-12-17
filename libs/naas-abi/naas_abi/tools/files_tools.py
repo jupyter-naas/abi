@@ -1,10 +1,12 @@
 """FilesAgent tools for Nexus Files (workspace object storage browser).
 
 Same operations as ``/api/files`` for two of the File System's views:
-Workspace Files (``workspace``, ``naas_abi/workspace-drive/<workspace_id>/...``,
-membership checked) and My Files (``my_drive``,
-``naas_abi/my-drive/<user_id>/...``). Paths go through the adapter's own
-scoping helpers, so a tool cannot step outside the caller's view. Organization
+Workspace Files (``workspace``, ``naas_abi/workspace-drive/<workspace_id>/...``)
+and My Files (``my_drive``, ``naas_abi/my-drive/<user_id>/...``). Paths go
+through the adapter's own scoping helpers, so a tool cannot step outside the
+caller's view, and IAM is asked what the router's ``_authorize_path`` asks: the
+same action (``ListFiles``, ``GetFile``, ``PutFile``; ``ListMyFiles``,
+``GetMyFile``, ``PutMyFile``) on the same path id. Organization
 Files, Platform Files and System Files are left to the UI, where IAM decides
 who may open each.
 
@@ -18,12 +20,14 @@ from __future__ import annotations
 from typing import Any
 
 from langchain_core.tools import BaseTool, tool
+from naas_abi_core.services.agent.confirmation import needs_confirmation
 
 from naas_abi.agents.feature.context import active_feature_resource_id
 from naas_abi.agents.feature.runtime import (
-    check_member,
     guarded,
     jsonable,
+    require_action,
+    run,
     tool_context,
 )
 
@@ -73,6 +77,43 @@ def _scoped(
     return scoped
 
 
+def _authorize(
+    op: str, drive: str, scoped: str, user_id: str, workspace_id: str
+) -> dict[str, str] | None:
+    """The router's ``_authorize_workspace_path`` / ``_authorize_my_drive_path``
+    for ``op`` (``list``, ``read``, ``write``) on the storage key ``scoped``:
+    ``file/workspace/<path>`` in the workspace, ``file/<user>/<path>`` in My
+    Files (decided at the platform, as the route names no workspace there)."""
+    from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__FastAPI import (
+        _ACTIONS,
+        _below,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import (
+        SCOPE_MY_DRIVE,
+        SCOPE_WORKSPACE,
+        my_drive_root,
+        workspace_drive_root,
+    )
+
+    if drive == "my_drive":
+        return run(
+            require_action(
+                user_id,
+                None,
+                _ACTIONS[op][SCOPE_MY_DRIVE],
+                id=(user_id, *_below(scoped, my_drive_root(user_id))),
+            )
+        )
+    return run(
+        require_action(
+            user_id,
+            workspace_id,
+            _ACTIONS[op][SCOPE_WORKSPACE],
+            id=("workspace", *_below(scoped, workspace_drive_root(workspace_id))),
+        )
+    )
+
+
 _MY_DRIVE_PREFIX = "my_drive:"
 
 
@@ -85,6 +126,29 @@ def _split_drive(value: str, drive: str = "") -> tuple[str, str]:
     if drive:
         return drive, text
     return ("my_drive" if "/my-drive/" in f"/{text}" else "workspace"), text
+
+
+def _make_room(
+    service: Any, drive: str, scoped: str, workspace_id: str, size: int
+) -> None:
+    """The routes' ``_make_room``: Workspace Files stay within
+    ``usage_limits.workspace_storage_bytes`` (``StorageQuotaExceededError`` past
+    it, #904 Bn12). A write of ``size`` bytes to ``scoped`` is charged what it
+    adds to the drive: all of it for a new file, the growth for one it writes
+    over. My Files are bounded elsewhere, as in the routes."""
+    from naas_abi.apps.nexus.apps.api.app.services import usage_limits
+    from naas_abi.apps.nexus.apps.api.app.services.files import storage_quota
+    from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import (
+        workspace_drive_root,
+    )
+
+    quota = usage_limits.limits().workspace_storage_bytes
+    if drive != "workspace" or quota <= 0:
+        return
+    adding = size - service.file_size(scoped)
+    storage_quota.ensure_room(
+        service, workspace_drive_root(workspace_id), max(0, adding), quota
+    )
 
 
 def _domain_error(exc: Exception) -> dict[str, str] | None:
@@ -118,13 +182,12 @@ def files_tools() -> list[BaseTool]:
         )
 
         def _run() -> Any:
-            if target_drive == "workspace":
-                role = check_member(user_id, workspace_id)
-                if isinstance(role, dict):
-                    return role
             scoped = _scoped(wanted, target_drive, user_id, workspace_id)
             if isinstance(scoped, dict):
                 return scoped
+            denied = _authorize("list", target_drive, scoped, user_id, workspace_id)
+            if denied:
+                return denied
             try:
                 listing = _service().list_files(
                     path=scoped,
@@ -165,13 +228,12 @@ def files_tools() -> list[BaseTool]:
         target_drive, wanted = _split_drive(raw)
 
         def _run() -> Any:
-            if target_drive == "workspace":
-                role = check_member(user_id, workspace_id)
-                if isinstance(role, dict):
-                    return role
             scoped = _scoped(wanted, target_drive, user_id, workspace_id)
             if isinstance(scoped, dict):
                 return scoped
+            denied = _authorize("read", target_drive, scoped, user_id, workspace_id)
+            if denied:
+                return denied
             try:
                 content = _service().read_file(path=scoped)
             except Exception as exc:
@@ -190,9 +252,16 @@ def files_tools() -> list[BaseTool]:
         return guarded(_FEATURE, _run)
 
     @tool
+    @needs_confirmation(
+        lambda path, content, overwrite: (
+            f"{'Write' if overwrite else 'Create'} the file {path} "
+            f"({len(content or '')} characters)"
+        )
+    )
     def write_text_file(path: str, content: str, overwrite: bool = False) -> Any:
         """Create a text file in Workspace Files (prefix the path with
         my_drive: for My Files). Set overwrite=True to replace an existing file.
+        The user approves the write in the chat first.
 
         A bare name lands in the folder open in the Files browser.
         """
@@ -213,15 +282,16 @@ def files_tools() -> list[BaseTool]:
         target_drive, name = _split_drive(name)
 
         def _run() -> Any:
-            if target_drive == "workspace":
-                role = check_member(user_id, workspace_id)
-                if isinstance(role, dict):
-                    return role
             scoped = _scoped(name, target_drive, user_id, workspace_id)
             if isinstance(scoped, dict):
                 return scoped
+            denied = _authorize("write", target_drive, scoped, user_id, workspace_id)
+            if denied:
+                return denied
             service = _service()
+            size = len((content or "").encode("utf-8"))
             try:
+                _make_room(service, target_drive, scoped, workspace_id, size)
                 try:
                     info = service.create_file(path=scoped, content=content)
                     action = "created"

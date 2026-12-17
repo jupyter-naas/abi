@@ -17,7 +17,22 @@ broker asks ``$SYS.REQ.USER.AUTH`` and this responder, logged in as ``auth``:
 
 The streams and consumers a module uses are created by the engine on demand
 (``nats_broker_control.py``). Each request is answered on its own task: one
-slow login holds up no other.
+slow login holds up no other. At most ``max_concurrent`` are decided at once
+and ``max_pending`` wait; a request beyond is dropped (the server refuses the
+login at its own timeout, and the client retries).
+
+Only the server's own requests are answered: on ``$SYS.REQ.USER.AUTH``, with
+the server's reply inbox (``$SYS._INBOX.``), signed by the server this
+responder is connected to. A module can make JetStream deliver a message of
+its choosing to any subject (a fetch with that reply subject): it arrives
+under its own subject, with a ``$JS.ACK.`` reply, and is dropped, as is a
+request any other nkey signed. This assumes one nats-server, as every
+template runs: in a cluster, the other servers' requests would be dropped,
+so a cluster needs an allowlist of its servers' public keys first.
+
+A pass carries finite limits (``SUBSCRIPTIONS`` by kind, the broker's own
+``max_payload``). nats-server enforces no ``data`` limit on a user, so none
+is claimed.
 
 Resource-level decisions stay in the domain services.
 """
@@ -47,8 +62,19 @@ from naas_abi_core.engine.nats_nkeys import (
 from naas_abi_core.services.iam.broker import BrokerPermissions
 from naas_abi_core.services.iam.IAMPorts import IAMError, KeyRefusedError
 from naas_abi_core.services.iam.IAMService import IAMService
+from naas_abi_core.services.iam.modules import parse_account
+from naas_abi_sdk.messages import secure_inboxes
 
 AUTH_SUBJECT = "$SYS.REQ.USER.AUTH"
+# Where nats-server asks for its answer: its own inbox in the system account.
+SERVER_REPLY_PREFIX = "$SYS._INBOX."
+# Subscriptions a connection may hold: a module hosts agents, apps, models and
+# jobs, each on a few subscriptions; another service account calls only.
+SUBSCRIPTIONS = {"module": 1024, "service_account": 256}
+# The broker's max_payload when the responder has not read it yet.
+DEFAULT_MAX_PAYLOAD = 8 * 1024 * 1024
+MAX_CONCURRENT = 16
+MAX_PENDING = 256
 # The user name a service key logs in with; the key is the password.
 KEY_USER = "sa"
 # NATS's global account: the one a broker without accounts puts every user in.
@@ -63,21 +89,29 @@ class AuthCallout:
         nats_url: str,
         *,
         admissions: Admissions | None = None,
+        max_concurrent: int = MAX_CONCURRENT,
+        max_pending: int = MAX_PENDING,
     ) -> None:
         self.iam = iam
         self.issuer = KeyPair.from_seed(issuer_seed)
         self.nats_url = nats_url
         self.admissions = admissions
+        self.max_pending = max_pending
         self._nc: Any = None
         self._tasks: set[asyncio.Task] = set()
+        self._deciding = asyncio.Semaphore(max_concurrent)
+        self._dropped = 0
+        self._refused_at, self._refusals = float("-inf"), 0
 
     @property
     def issuer_public_key(self) -> str:
         return self.issuer.public_key
 
     async def start(self) -> None:
-        self._nc = await nats.connect(
-            self.nats_url, name=connection_name("abi-engine:auth-callout")
+        self._nc = secure_inboxes(
+            await nats.connect(
+                self.nats_url, name=connection_name("abi-engine:auth-callout")
+            )
         )
         await self._nc.subscribe(AUTH_SUBJECT, cb=self._handle)
         await self._nc.flush()
@@ -93,9 +127,43 @@ class AuthCallout:
             task.cancel()
 
     async def _handle(self, msg: Any) -> None:
+        if msg.subject != AUTH_SUBJECT or not str(msg.reply or "").startswith(
+            SERVER_REPLY_PREFIX
+        ):
+            # Not the server asking: a JetStream delivery a module aimed here
+            # (its own subject, a ``$JS.ACK.`` reply), or a pub ack (no reply).
+            self._refused(
+                "a message the server did not send "
+                f"(subject {msg.subject[:64]!r}, reply {str(msg.reply or '')[:24]!r})"
+            )
+            return
+        if len(self._tasks) >= self.max_pending:
+            self._dropped += 1
+            if self._dropped == 1 or self._dropped % 100 == 0:
+                logger.warning(
+                    f"Auth callout: {self._dropped} login(s) dropped, "
+                    f"{self.max_pending} already waiting"
+                )
+            return
         task = asyncio.create_task(self._serve(msg))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    def _refused(self, what: str) -> None:
+        """Log a dropped message, at most once a minute: a module can send many."""
+        now = time.monotonic()
+        self._refusals += 1
+        if now - self._refused_at >= 60:
+            logger.warning(
+                f"Auth callout: dropped {what} ({self._refusals} since the last notice)"
+            )
+            self._refused_at, self._refusals = now, 0
+
+    def _server_id(self) -> str | None:
+        """The id of the server this responder is connected to (its INFO)."""
+        info = getattr(self._nc, "_server_info", None) or {}
+        found = info.get("server_id")
+        return found if isinstance(found, str) and found else None
 
     async def _serve(self, msg: Any) -> None:
         try:
@@ -103,7 +171,14 @@ class AuthCallout:
         except (NKeyError, UnicodeDecodeError) as exc:
             logger.warning(f"Auth callout: unreadable request refused ({exc})")
             return
-        answer, _ = await asyncio.to_thread(self._answer, request)
+        server = str(((request.get("nats") or {}).get("server_id") or {}).get("id", ""))
+        # Signed by the server it names, and that is the server we are connected
+        # to: any nkey can sign a request naming itself.
+        if request.get("iss") != server or server != self._server_id():
+            self._refused("a request another key than the server's signed")
+            return
+        async with self._deciding:
+            answer, _ = await asyncio.to_thread(self._answer, request)
         # Bounded by construction: one signed JWT naming the subjects of one policy.
         await msg.respond(answer.encode())
 
@@ -176,6 +251,8 @@ class AuthCallout:
             "aud": ACCOUNT,
             "name": principal.name or principal.id,
         }
+        kind = "module" if parse_account(principal.name or "") else "service_account"
+        max_payload = getattr(self._nc, "max_payload", None) or DEFAULT_MAX_PAYLOAD
         if expires is not None:
             claims["exp"] = int(expires)
         user = encode_jwt(
@@ -187,9 +264,10 @@ class AuthCallout:
                     # No "resp": response permissions would let a module answer
                     # any reply subject of a message it receives, and it picks
                     # the reply subject of what it sends itself.
-                    "subs": -1,
+                    "subs": SUBSCRIPTIONS[kind],
+                    # Not enforced on a user by nats-server: claimed as none.
                     "data": -1,
-                    "payload": -1,
+                    "payload": int(max_payload),
                     "type": "user",
                     "version": 2,
                 },

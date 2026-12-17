@@ -50,13 +50,14 @@ from naas_abi.apps.nexus.apps.api.app.services.files.archive_jobs.service import
 from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import (
     SCOPE_PATTERN,
 )
+from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
 from naas_abi_core.services.object_storage.ObjectStoragePort import Exceptions
 from pydantic import BaseModel, Field
 
-# ``_authorize_path`` of the files routes: (user, path, workspace_id, scope, op) -> the
-# storage path, or an HTTP refusal.
-Authorize = Callable[[User, str, str | None, str, str], Awaitable[str]]
+# ``_authorize_whole_folder`` of the files routes: (user, path, workspace_id, scope, op,
+# files service) -> the storage path, or an HTTP refusal.
+Authorize = Callable[[User, str, str | None, str, str, FilesService], Awaitable[str]]
 
 DOWNLOAD_CHUNK = 64 * 1024
 
@@ -160,7 +161,7 @@ def archive_jobs_router(authorize: Authorize, declares_read: list) -> APIRouter:
     ):
         """Queue the folder's archive: built in the background, downloaded when ready."""
         scoped_path = await authorize(
-            current_user, payload.path, payload.workspace_id, payload.scope, "read"
+            current_user, payload.path, payload.workspace_id, payload.scope, "read", service.files
         )
         try:
             job = await service.create(
@@ -213,7 +214,7 @@ def archive_jobs_router(authorize: Authorize, declares_read: list) -> APIRouter:
             raise _not_found()
         job = await service.ready_to_download(current_user.id, job_id)
         # Rights change: the folder is authorized again, as a folder download is.
-        await authorize(current_user, job.path, job.workspace_id, job.scope, "read")
+        await authorize(current_user, job.path, job.workspace_id, job.scope, "read", service.files)
         try:
             size = await run_in_threadpool(service.exports.size, job.storage_key)
         except Exceptions.ObjectNotFound:

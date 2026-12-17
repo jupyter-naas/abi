@@ -8,6 +8,10 @@ describe('image square values', () => {
     expect(isImageHref('https://cdn.example/face.png')).toBe(true);
     expect(isImageHref('/uploads/object-images/a.png')).toBe(true);
     expect(isImageHref('/uploads/../secret.png')).toBe(false);
+    // An image uploaded to the workspace's drive, served to the workspace (#904, B5).
+    expect(isImageHref('/api/ontology/icons/images/0123456789abcdef0123456789abcdef.png?workspace_id=ws-1')).toBe(true);
+    expect(isImageHref('/api/ontology/icons/images/../../x?workspace_id=ws-1')).toBe(false);
+    expect(isImageHref('/api/files/raw/x.png')).toBe(false);
     expect(isImageHref('javascript:alert(1)')).toBe(false);
     expect(normalizeImageHref('  https://cdn.example/a.png  ')).toBe('https://cdn.example/a.png');
     expect(materialIconName('material-symbols-light:public')).toBe('public');

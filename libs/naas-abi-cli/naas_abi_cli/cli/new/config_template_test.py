@@ -262,6 +262,21 @@ def test_the_dev_config_names_no_provider_so_abi_dev_up_adds_the_builtin_one() -
     )
 
 
+@pytest.mark.parametrize("filename", ["config.local.yaml", "config.remote.yaml"])
+@pytest.mark.parametrize("nats", [True, False])
+def test_deployed_configs_trust_https_origins_only(filename: str, nats: bool) -> None:
+    """A2: the Docker and remote stacks are served over TLS. A credentialed
+    http:// origin would let a network attacker read the API as the user."""
+    origins = _render(filename, nats=nats)["api"]["cors_origins"]
+    assert origins and all(origin.startswith("https://") for origin in origins)
+
+
+def test_the_dev_config_keeps_its_plain_http_origins() -> None:
+    """`abi dev up` serves the web app on http://localhost:<port>."""
+    origins = _render("config.yaml")["api"]["cors_origins"]
+    assert any(origin.startswith("http://") for origin in origins)
+
+
 # =============================================================================
 # Tracing: the Docker stack runs Jaeger, with traces on disk for 7 days.
 # =============================================================================

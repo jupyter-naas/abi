@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Package size guard: build every package the Release job publishes to PyPI and
-# fail when a wheel or an sdist is over the per-file budget. PyPI caps a whole
+# Package size guard: build every package the Release job publishes to PyPI, with
+# the release's hashed build dependencies, and fail when a build fails or a wheel
+# or an sdist is over the per-file budget. PyPI caps a whole
 # project at 10 GiB, so a few MB per file adds up over hundreds of releases.
 # CI runs it on every PR into main (the `package-size` job); run it locally with:
 #
@@ -35,7 +36,9 @@ over=()
 printf '%-52s %12s %12s  %s\n' "FILE" "SIZE (B)" "BUDGET (B)" "STATUS"
 for package in "${PACKAGES[@]}"; do
   pkg_out="$OUT_DIR/$package"
-  if ! uv build --project "$REPO/libs/$package" --out-dir "$pkg_out" "$REPO/libs/$package" >"$OUT_DIR/build.log" 2>&1; then
+  # Built like the release builds them (release.yml, build job): a build the
+  # release would fail, after tagging, fails here first.
+  if ! uv build --project "$REPO/libs/$package" --out-dir "$pkg_out" --build-constraints "$REPO/.github/requirements/build.txt" --require-hashes "$REPO/libs/$package" >"$OUT_DIR/build.log" 2>&1; then
     cat "$OUT_DIR/build.log" >&2
     echo "Build of $package failed" >&2
     exit 1

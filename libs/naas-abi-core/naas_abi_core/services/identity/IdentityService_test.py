@@ -188,6 +188,51 @@ def test_a_refresh_without_an_id_token_refuses_another_providers_user(
     assert refused.value.error == "subject_changed"
 
 
+def test_a_refresh_without_an_id_token_is_bound_to_its_subject(idp, service):
+    """#904 E5: with no ID token, the caller's ``principal_id`` is checked against the
+    subject the provider's userinfo names for the new access token."""
+    ada = sign_in(service, idp, idp.create_user(_email("rfd")))
+    bob = sign_in(service, idp, idp.create_user(_email("rfe")))
+    idp.refresh_returns_id_token = False
+    with as_service_account(CALLER), pytest.raises(SignInError) as refused:
+        service.refresh(
+            idp.provider_name,
+            refresh_token=ada.tokens.refresh_token or "",
+            principal_id=bob.user.principal_id,
+        )
+    assert refused.value.error == "subject_changed"
+
+
+def test_a_refresh_without_an_id_token_or_userinfo_is_refused(idp, service):
+    signed_in = sign_in(service, idp, idp.create_user(_email("rff")))
+    idp.refresh_returns_id_token = False
+    idp.userinfo_status = 404
+    with as_service_account(CALLER), pytest.raises(SignInError) as refused:
+        service.refresh(
+            idp.provider_name,
+            refresh_token=signed_in.tokens.refresh_token or "",
+            principal_id=signed_in.user.principal_id,
+        )
+    assert refused.value.error == "subject_unknown"
+
+
+@pytest.mark.parametrize("status", [500, 503])
+def test_a_userinfo_failure_after_the_exchange_ends_the_refresh(idp, service, status):
+    """#906 review: the token endpoint has accepted (and may have rotated) the refresh
+    token, so a userinfo failure is no "try again later" (the old token is spent): a
+    final ``SignInError``, and the user signs in again."""
+    signed_in = sign_in(service, idp, idp.create_user(_email("rfg")))
+    idp.refresh_returns_id_token = False
+    idp.userinfo_status = status
+    with as_service_account(CALLER), pytest.raises(SignInError) as refused:
+        service.refresh(
+            idp.provider_name,
+            refresh_token=signed_in.tokens.refresh_token or "",
+            principal_id=signed_in.user.principal_id,
+        )
+    assert refused.value.error == "subject_unknown"
+
+
 def test_a_user_of_the_built_in_login_linked_to_the_provider_keeps_its_principal(
     idp, service, iam
 ):

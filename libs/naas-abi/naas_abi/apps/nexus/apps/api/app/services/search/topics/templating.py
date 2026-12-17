@@ -14,7 +14,6 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import (
     sparql_iri,
-    sparql_string_literal,
 )
 from naas_abi.apps.nexus.apps.api.app.services.search.topics.topics__schema import (
     RESERVED_TOPIC_IDS,
@@ -24,6 +23,7 @@ from naas_abi.apps.nexus.apps.api.app.services.search.topics.topics__schema impo
     SearchTopicValidationError,
     TopicResultRowDef,
 )
+from naas_abi_core.utils.SPARQLTemplate import STRING, escape_literal, placeholder_contexts
 from rdflib.plugins.sparql import prepareQuery
 
 PLACEHOLDER = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}")
@@ -41,10 +41,23 @@ def placeholders(template: str) -> set[str]:
     return {m.group(1) for m in PLACEHOLDER.finditer(template)}
 
 
+_Q_OUTSIDE_A_LITERAL = (
+    "{{ q }} must stand inside a quoted string literal (\"{{ q }}\" or '{{ q }}')"
+)
+
+
+def _q_outside_a_literal(template: str) -> bool:
+    """Whether ``{{ q }}`` stands anywhere but inside a quoted literal: the
+    search text is escaped for a literal (either quote), and nowhere else."""
+    where = placeholder_contexts(template).get("q")
+    return bool(where) and where != {STRING}
+
+
 def _render_value(name: str, value: Any) -> str:
     if name == "q":
-        # Content of a string literal: the template supplies the quotes.
-        return sparql_string_literal(str(value or ""))[1:-1]
+        # Content of a string literal: the template supplies the quotes, single
+        # or double; both are escaped (finding Bn10 of #904).
+        return escape_literal(str(value or ""))
     if name == "uri":
         return sparql_iri(str(value))
     if name == "uris":
@@ -62,6 +75,8 @@ def _render_value(name: str, value: Any) -> str:
 def render(template: str, role: str, params: dict[str, Any]) -> str:
     """Substitute the role's placeholders. Unknown or missing ones are errors."""
     allowed = ROLE_CONTRACTS[role].placeholders
+    if _q_outside_a_literal(template):
+        raise GraphQuerySpecError(_Q_OUTSIDE_A_LITERAL)
 
     def substitute(match: re.Match[str]) -> str:
         name = match.group(1)
@@ -96,6 +111,8 @@ def validate_query(template: str, role: str, *, label: str = "") -> list[str]:
     ]
     if errors:
         return errors
+    if _q_outside_a_literal(template):
+        return [f"{prefix}{_Q_OUTSIDE_A_LITERAL}"]
     try:
         rendered = render(template, role, _SAMPLE_PARAMS)
         kind, _ = query_shape(rendered)

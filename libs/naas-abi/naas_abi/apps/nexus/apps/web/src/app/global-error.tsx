@@ -1,5 +1,7 @@
 'use client';
 
+import { errorReport } from '@/lib/error-report';
+
 export default function GlobalError({
   error,
   reset,
@@ -7,6 +9,8 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  // A stack and an internal message in development only (#904, Gn6).
+  const report = errorReport(error);
   return (
     <html>
       <body style={{ backgroundColor: '#1a1a2e', margin: 0 }}>
@@ -14,8 +18,10 @@ export default function GlobalError({
           <div style={{ maxWidth: 600, textAlign: 'center' }}>
             <h2 style={{ color: '#ff6b6b', fontSize: 24, fontWeight: 'bold', marginBottom: 16 }}>NEXUS Global Error</h2>
             <div style={{ backgroundColor: '#16213e', border: '1px solid #e94560', borderRadius: 8, padding: 16, textAlign: 'left', marginBottom: 16 }}>
-              <p style={{ color: '#ff6b6b', fontSize: 14 }}>{error.message}</p>
-              <pre style={{ color: '#a8a8a8', fontSize: 11, whiteSpace: 'pre-wrap' }}>{error.stack}</pre>
+              <p style={{ color: '#ff6b6b', fontSize: 14 }}>{report.message}</p>
+              {report.details && (
+                <pre style={{ color: '#a8a8a8', fontSize: 11, whiteSpace: 'pre-wrap' }}>{report.details}</pre>
+              )}
             </div>
             <button
               onClick={reset}

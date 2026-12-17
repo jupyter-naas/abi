@@ -44,8 +44,11 @@ MCP_PORT = int(os.environ.get("MCP_PORT", "8000"))
 
 _LOOPBACK_HOSTS = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
 _LOOPBACK_ORIGINS = ["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"]
-# How long a key Nexus accepted is taken as valid without asking again.
-_TOKEN_CACHE_SECONDS = 60.0
+# How long a key Nexus accepted is taken as valid without asking again: a key
+# revoked in Nexus still opens this server for at most this long (#904, Fn7).
+# It reaches nothing meanwhile: every tool call goes to Nexus with the key, and
+# Nexus checks it on each request.
+KEY_CACHE_SECONDS = 10.0
 
 
 def _listed(name: str, default: list[str]) -> list[str]:
@@ -66,7 +69,7 @@ def transport_security() -> TransportSecuritySettings:
 
 class NexusKeyVerifier:
     """A bearer is valid when Nexus accepts it: its gateway lists the agents
-    of the key's owner. Answers are kept for a minute, by the key's hash."""
+    of the key's owner. Answers are kept for ``KEY_CACHE_SECONDS``, by the key's hash."""
 
     def __init__(self) -> None:
         self._accepted: dict[str, float] = {}
@@ -88,9 +91,9 @@ class NexusKeyVerifier:
         if response.status_code != 200:
             self._accepted.pop(digest, None)
             return None
-        # Forget what expired, so the map holds only the last minute's keys.
+        # Forget what expired, so the map holds only the keys still cached.
         self._accepted = {k: t for k, t in self._accepted.items() if t > now}
-        self._accepted[digest] = now + _TOKEN_CACHE_SECONDS
+        self._accepted[digest] = now + KEY_CACHE_SECONDS
         return AccessToken(token=token, client_id="nexus", scopes=[])
 
 

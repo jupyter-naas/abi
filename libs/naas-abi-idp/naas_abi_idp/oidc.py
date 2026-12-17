@@ -6,10 +6,14 @@ tokens:
 
 * authorization code with PKCE (S256 only, required of every client) and OpenID
   Connect, ID tokens signed ES256;
-* refresh tokens, rotated on every use, a replayed one revoking its family;
+* refresh tokens, rotated on every use (a refresh that asks for none still
+  retires the one it used), a replayed one revoking its family, a family ending
+  ``refresh_token_max_days`` after its sign-in, whose ``auth_time`` its ID
+  tokens keep;
 * client credentials, for service accounts;
 * revocation (RFC 7009); no introspection, access tokens live ten minutes;
-* access tokens are ES256 JWTs (RFC 9068 shape) that ``userinfo`` verifies.
+* access tokens are ES256 JWTs (RFC 9068 shape) that ``userinfo`` verifies;
+* every authorization response, an error too, names the issuer (``iss``, RFC 9207).
 
 Nothing here is HTTP: ``web.py`` turns requests into ``HttpRequest`` and the
 ``(status, body, headers)`` it gets back into responses.
@@ -19,15 +23,15 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import secrets
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from authlib.common.encoding import to_native
+from authlib.common.urls import add_params_to_uri
 from authlib.jose import JsonWebToken
 from authlib.oauth2.rfc6749 import (
     AuthorizationServer,
@@ -42,6 +46,7 @@ from authlib.oauth2.rfc7636 import CodeChallenge
 from authlib.oidc.core import OpenIDCode, OpenIDToken, UserInfo
 from authlib.oidc.core.util import create_half_hash
 
+from naas_abi_idp.configuration import LOCAL_HOSTS
 from naas_abi_idp.models import AuthorizationCode, Client, User
 from naas_abi_idp.service import IdPService
 
@@ -139,18 +144,27 @@ class IdPAuthorizationServer(AuthorizationServer):
 
     def query_client(self, client_id: str) -> Client | None:
         client = self.service.get_client(client_id)
-        return None if client is None or client.disabled else client
+        if client is None or client.disabled:
+            return None
+        service = self.service
+        client.on_legacy_secret = lambda secret: service.upgrade_client_secret(
+            client_id, secret
+        )
+        return client
 
     def save_token(self, token: dict[str, Any], request: IdPOAuth2Request) -> None:
-        """Keep the refresh token the generator made (access tokens are stateless)."""
+        """Keep the refresh token the generator made (access tokens are
+        stateless). A refresh always retires the token it used, whether or not
+        it gets a new one (a client that dropped ``offline_access`` gets none):
+        a used refresh token never works twice."""
         refresh = token.get("refresh_token")
-        if not refresh:
-            return
         old = getattr(request, "refresh_token", None)
         if old is not None:  # a refresh: the new token continues the old one's family
-            kept = self.service.rotate_refresh_token(old, refresh)
+            kept = self.service.rotate_refresh_token(old, refresh or None)
             if kept is None:
                 raise InvalidGrantError("The refresh token was already used.")
+            return
+        if not refresh:
             return
         code = request.authorization_code
         self.service.issue_refresh_token(
@@ -159,6 +173,8 @@ class IdPAuthorizationServer(AuthorizationServer):
             token.get("scope", ""),
             token=refresh,
             code_id=code.id if code is not None else None,
+            auth_time=code.auth_time if code is not None else None,
+            amr=code.amr if code is not None else (),
         )
 
     def create_oauth2_request(self, request: Any) -> IdPOAuth2Request:
@@ -173,7 +189,19 @@ class IdPAuthorizationServer(AuthorizationServer):
             data = body.encode()
         else:
             data = body or b""
-        return HttpResult(int(status), data, [(k, v) for k, v in headers])
+        return HttpResult(
+            int(status), data, [(k, self._with_issuer(k, v)) for k, v in headers]
+        )
+
+    def _with_issuer(self, name: str, value: str) -> str:
+        """RFC 9207: an authorization response (a redirect to the client, an
+        error too) names the issuer, so a client that talks to several providers
+        knows which one answered. Only authorization responses redirect here."""
+        if name.lower() != "location":
+            return value
+        if any(k == "iss" for k, _ in parse_qsl(urlsplit(value).query)):
+            return value
+        return str(add_params_to_uri(value, [("iss", self.issuer)]))
 
     def send_signal(self, name: str, *args: Any, **kwargs: Any) -> None:
         return None
@@ -232,7 +260,9 @@ class IdPAuthorizationServer(AuthorizationServer):
         claims: dict[str, Any] = {"sub": user.id}
         if "email" in scopes:
             claims["email"] = user.email
-            claims["email_verified"] = True  # an address the provider mailed a code to
+            # True once a code mailed to this address opened the account; a
+            # password sign-in or an admin's change of address proves nothing.
+            claims["email_verified"] = user.email_verified_at is not None
         if "profile" in scopes:
             claims["name"] = user.name
             claims["preferred_username"] = user.email
@@ -397,18 +427,23 @@ class _OpenIDMixin:
         now = int(service.clock())
         key = service.keys.active()
         code = request.authorization_code
+        refreshed = getattr(request, "refresh_token", None)
         payload: dict[str, Any] = {
             "iss": self.server.issuer,
             "aud": [request.client.get_client_id()],
             "iat": now,
             "exp": now + service.configuration.id_token_seconds,
-            "auth_time": code.get_auth_time() if code is not None else now,
         }
+        auth_time = _auth_time(code, refreshed, now)
+        if auth_time is not None:
+            payload["auth_time"] = auth_time
         if code is not None:
             if code.get_nonce():
                 payload["nonce"] = code.get_nonce()
             if code.get_amr():
                 payload["amr"] = code.get_amr()
+        elif refreshed is not None and refreshed.amr:
+            payload["amr"] = list(refreshed.amr)
         half = create_half_hash(token["access_token"], "ES256")
         if half is not None:
             payload["at_hash"] = to_native(half)
@@ -445,10 +480,27 @@ class _Revocation(RevocationEndpoint):
         self.server.service.revoke_refresh_token(token)
 
 
+def _auth_time(code: Any, refreshed: Any, now: int) -> int | None:
+    """When the user signed in: the code's sign-in, or for a refresh the sign-in
+    its family began with (never the refresh itself, which proves nobody). A
+    refresh token of an older release did not keep it: None, and the ID token
+    says nothing rather than claim a recent sign-in (a ``max_age`` check then
+    fails, as it should)."""
+    if code is not None:
+        return int(code.get_auth_time())
+    if refreshed is not None:
+        return int(refreshed.auth_time) if refreshed.auth_time is not None else None
+    return now
+
+
 def allow_local_issuer(issuer: str) -> None:
-    """Authlib refuses non-https request URLs unless told this is local
-    testing. The configuration only accepts an http issuer on localhost, so
-    that is the one case it is told."""
+    """Check that an http issuer is local. Authlib (1.9) accepts http request
+    URLs on loopback hosts by itself (``is_secure_transport``), so nothing is
+    relaxed for the process: ``AUTHLIB_INSECURE_TRANSPORT`` is never set.
+    ``ValueError`` for an issuer that is neither https nor http on localhost."""
     parts = urlsplit(issuer)
-    if parts.scheme == "http":
-        os.environ.setdefault("AUTHLIB_INSECURE_TRANSPORT", "1")
+    if parts.scheme == "https" and parts.hostname:
+        return
+    if parts.scheme == "http" and parts.hostname in LOCAL_HOSTS:
+        return
+    raise ValueError("issuer is an https URL (http on localhost only)")

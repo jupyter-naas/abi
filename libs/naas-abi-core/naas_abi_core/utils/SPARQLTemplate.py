@@ -28,11 +28,14 @@ _PLACEHOLDER = re.compile(r"\{\{\s*(\w+)[^}]*\}\}")
 # IRIREF excludes these (SPARQL 1.1 grammar, rule 139).
 _NOT_IRI = re.compile(r'[\x00-\x20<>"{}|^`\\]')
 _NUMBER = re.compile(r"[+-]?\d+(\.\d+)?")
+# A whole IRIREF: its "#" is no comment and its "'" no quote.
+_IRIREF = re.compile(r'<[^\x00-\x20<>"{}|^`\\]*>')
 
 
 def _in_string(text: str) -> bool:
-    """Whether ``text`` ends inside a quoted SPARQL literal. Comments and
-    escapes are skipped; a long literal's three quotes keep the same parity."""
+    """Whether ``text`` ends inside a quoted SPARQL literal. Comments, escapes
+    and whole IRIs (``<...#label>``, ``<.../it's>``) are skipped; a long
+    literal's three quotes keep the same parity."""
     quote: str | None = None
     index = 0
     while index < len(text):
@@ -42,6 +45,9 @@ def _in_string(text: str) -> bool:
                 index += 1
             elif char == quote:
                 quote = None
+        elif char == "<" and (iri := _IRIREF.match(text, index)):
+            index = iri.end()
+            continue
         elif char in "\"'":
             quote = char
         elif char == "#":

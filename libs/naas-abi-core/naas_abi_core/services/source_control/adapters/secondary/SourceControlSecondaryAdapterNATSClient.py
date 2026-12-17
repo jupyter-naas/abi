@@ -368,6 +368,16 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         if response.HasField("error"):
             _raise_for_error(response.error)
 
+    # Collaborations are put in step with IAM by the owner, when it mints a
+    # token or reconciles a user: not served over NATS.
+    def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        del repo_id, username
+        raise NotImplementedError("remove_collaborator is not served over NATS")
+
+    def list_user_repos(self, *, username: str) -> list[str]:
+        del username
+        raise NotImplementedError("list_user_repos is not served over NATS")
+
     def list_contents(
         self, *, repo_id: str, path: str = "", ref: str | None = None
     ) -> list[ContentEntry]:
@@ -502,6 +512,19 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
             _raise_for_error(response.error)
         return [_pb_to_branch(b) for b in response.branches.branches]
 
+    def get_branch(self, *, repo_id: str, name: str) -> Branch:
+        request = source_control_pb2.GetBranchRequest(
+            context=self._context(), repo_id=repo_id, name=name
+        )
+        response = self._call(
+            f"{SUBJECT_PREFIX}.get_branch",
+            request,
+            source_control_pb2.GetBranchResponse,
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+        return _pb_to_branch(response.branch)
+
     def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
         request = source_control_pb2.CreateBranchRequest(
             context=self._context(), repo_id=repo_id, name=name, from_ref=from_ref
@@ -547,7 +570,9 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        actor: str | None = None,
     ) -> Proposal:
+        del actor  # the owner opens it as the call's forge user
         request = source_control_pb2.CreateProposalRequest(
             context=self._context(),
             repo_id=repo_id,
@@ -652,7 +677,9 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         body: str,
         path: str | None = None,
         line: int | None = None,
+        actor: str | None = None,
     ) -> Comment:
+        del actor  # the owner makes it as the call's forge user
         request = source_control_pb2.AddCommentRequest(
             context=self._context(), repo_id=repo_id, number=number, body=body
         )
@@ -670,8 +697,15 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         return _pb_to_comment(response.comment)
 
     def submit_review(
-        self, *, repo_id: str, number: int, event: str, body: str = ""
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        event: str,
+        body: str = "",
+        actor: str | None = None,
     ) -> Review:
+        del actor  # the owner makes it as the call's forge user
         request = source_control_pb2.SubmitReviewRequest(
             context=self._context(),
             repo_id=repo_id,
@@ -724,7 +758,21 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         if response.HasField("error"):
             _raise_for_error(response.error)
 
-    def merge(self, *, repo_id: str, number: int, method: str = "merge") -> MergeResult:
+    def required_approvals(self, *, repo_id: str, branch: str) -> int:
+        del repo_id, branch
+        raise NotImplementedError(
+            "required_approvals is not served over NATS: the owner checks it"
+        )
+
+    def merge(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        method: str = "merge",
+        actor: str | None = None,
+    ) -> MergeResult:
+        del actor  # the owner merges as the call's forge user
         request = source_control_pb2.MergeRequest(
             context=self._context(), repo_id=repo_id, number=number, method=method
         )
@@ -749,10 +797,11 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         return [_pb_to_workflow_run(r) for r in response.workflow_runs.workflow_runs]
 
     def mint_git_token(
-        self, *, user_id: str = "", external_id: str | None = None
+        self, *, user_id: str = "", external_id: str | None = None, label: str = ""
     ) -> str:
         # The owner mints for the call's user; ``user_id`` is ignored there.
-        del external_id
+        # The wire has no label: a token minted over NATS is unlabelled.
+        del external_id, label
         request = source_control_pb2.MintGitTokenRequest(
             context=self._context(), user_id=user_id
         )
@@ -764,3 +813,15 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         if response.HasField("error"):
             _raise_for_error(response.error)
         return response.token
+
+    def revoke_git_tokens(self, *, user_id: str, label: str | None = None) -> int:
+        del user_id, label
+        raise NotImplementedError(
+            "revoke_git_tokens is not served over NATS: Nexus calls the owner in "
+            "process"
+        )
+
+    def sweep_git_tokens(self) -> int:
+        raise NotImplementedError(
+            "sweep_git_tokens is not served over NATS: Nexus calls the owner in process"
+        )

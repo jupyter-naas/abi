@@ -57,7 +57,7 @@ def handoff(target: str) -> AIMessage:
 
 @pytest.fixture(autouse=True)
 def _standalone(monkeypatch):
-    monkeypatch.delenv("ENV", raising=False)  # dev mode randomizes thread ids
+    monkeypatch.delenv("ENV", raising=False)
     monkeypatch.delenv("POSTGRES_URL", raising=False)
 
 

@@ -11,6 +11,7 @@ import { useWorkspacesReady } from '@/hooks/use-workspaces-ready';
 import { PlatformLoader } from '@/components/shell/platform-loader';
 import { clearAuthFlagCookie } from '@/lib/auth-session';
 import { discardDeferredStorage } from '@/lib/deferred-storage';
+import { errorReport } from '@/lib/error-report';
 import { hasSession, selectSession, useAuthStore } from '@/stores/auth';
 
 // Catches unhandled promise rejections (not caught by React error boundaries)
@@ -40,7 +41,8 @@ function AsyncErrorCatcher() {
       const msg = event.reason?.message || event.reason?.toString() || 'Unknown async error';
       const stack = event.reason?.stack || '';
       console.error('[NEXUS Unhandled Rejection]', msg, stack);
-      setAsyncError(`${msg}\n\n${stack}`);
+      const report = errorReport(event.reason);
+      setAsyncError(report.details ? `${report.message}\n\n${report.details}` : report.message);
       event.preventDefault();
     };
 
@@ -49,7 +51,8 @@ function AsyncErrorCatcher() {
         return;
       }
       console.error('[NEXUS Global Error]', event.message, event.error?.stack);
-      setAsyncError(`${event.message}\n\n${event.error?.stack || ''}`);
+      const report = errorReport(event.error ?? { message: event.message });
+      setAsyncError(report.details ? `${report.message}\n\n${report.details}` : report.message);
     };
 
     window.addEventListener('unhandledrejection', handleUnhandledRejection);
@@ -65,7 +68,7 @@ function AsyncErrorCatcher() {
   return (
     <div style={{ position: 'fixed', bottom: 16, right: 16, zIndex: 99999, maxWidth: 500, backgroundColor: '#1a1a2e', border: '2px solid #e94560', borderRadius: 8, padding: 16, boxShadow: '0 4px 20px rgba(0,0,0,0.5)' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-        <span style={{ color: '#ff6b6b', fontWeight: 'bold', fontSize: 14 }}>Async Error Caught</span>
+        <span style={{ color: '#ff6b6b', fontWeight: 'bold', fontSize: 14 }}>Something went wrong</span>
         <button onClick={() => setAsyncError(null)} style={{ color: '#a8a8a8', background: 'none', border: 'none', fontSize: 18, cursor: 'pointer' }}>x</button>
       </div>
       <pre style={{ color: '#a8a8a8', fontSize: 11, whiteSpace: 'pre-wrap', wordBreak: 'break-all', maxHeight: 200, overflow: 'auto', margin: 0 }}>{asyncError}</pre>
@@ -93,16 +96,20 @@ class WorkspaceErrorBoundary extends Component<
 
   render() {
     if (this.state.hasError) {
+      // A stack and an internal message in development only (#904, Gn6).
+      const report = errorReport(this.state.error);
       return (
         <>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', width: '100vw', backgroundColor: '#1a1a2e', padding: 32 }}>
             <div style={{ maxWidth: 600, textAlign: 'center' }}>
               <h2 style={{ color: '#ff6b6b', fontSize: 24, fontWeight: 'bold', marginBottom: 16 }}>NEXUS Crash Report</h2>
               <div style={{ backgroundColor: '#16213e', border: '1px solid #e94560', borderRadius: 8, padding: 16, textAlign: 'left', marginBottom: 16, maxHeight: 300, overflow: 'auto' }}>
-                <p style={{ color: '#ff6b6b', fontSize: 14, fontWeight: 'bold', marginBottom: 8 }}>{this.state.error?.message}</p>
-                <pre style={{ color: '#a8a8a8', fontSize: 11, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-                  {this.state.error?.stack}
-                </pre>
+                <p style={{ color: '#ff6b6b', fontSize: 14, fontWeight: 'bold', marginBottom: 8 }}>{report.message}</p>
+                {report.details && (
+                  <pre style={{ color: '#a8a8a8', fontSize: 11, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+                    {report.details}
+                  </pre>
+                )}
               </div>
               <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
                 <button

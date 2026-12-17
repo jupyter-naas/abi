@@ -7,11 +7,12 @@ whoever is signed in.
 
 from __future__ import annotations
 
+import hmac
 import logging
 import os
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
@@ -43,7 +44,8 @@ router = APIRouter()
 
 AVATAR_STORAGE_PREFIX = "naas_abi/nexus/avatars"
 # Avatars used to be stored at the datastore root. They are still served from
-# there and moved to AVATAR_STORAGE_PREFIX on first read (see _read_avatar).
+# there, and moved to AVATAR_STORAGE_PREFIX once at start (move_legacy_avatars),
+# never by a read: the route is anonymous (#904, An4).
 LEGACY_AVATAR_STORAGE_PREFIX = "nexus/avatars"
 ALLOWED_AVATAR_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 AVATAR_MIME_TYPES = {
@@ -160,12 +162,17 @@ async def upload_avatar(
 
 
 def _drive_avatar_response(
-    object_storage: ObjectStorageService, user_id: str, basename: str
+    object_storage: ObjectStorageService, user_id: str, basename: str, version: str | None
 ) -> Response:
-    if not is_safe_drive_id(user_id):
+    """The picture, only by the URL Nexus stored for it (``?v=<digest>``, see
+    ``avatar_store.avatar_url``): a user id alone fetches nothing, so pictures
+    cannot be listed by id (#904, An4)."""
+    if not is_safe_drive_id(user_id) or not version:
         raise HTTPException(status_code=404, detail="Avatar not found")
     stored = avatar_store.read_avatar(object_storage, user_id, basename)
-    if stored is None:
+    if stored is None or not hmac.compare_digest(
+        version.encode(), avatar_store.avatar_version(stored.content).encode()
+    ):
         raise HTTPException(status_code=404, detail="Avatar not found")
     return Response(
         content=stored.content,
@@ -178,32 +185,37 @@ def _drive_avatar_response(
 @router.get("/avatar/user/{user_id}")
 async def get_user_avatar(
     user_id: str,
+    v: str | None = Query(default=None, max_length=64),
     object_storage: ObjectStorageService = Depends(_get_object_storage),
 ) -> Response:
     """The user's account picture from their drive. Public, like the legacy route:
-    ``<img>`` tags cannot send a bearer token."""
-    return _drive_avatar_response(object_storage, user_id, avatar_store.AVATAR_BASENAME)
+    ``<img>`` tags cannot send a bearer token; its stored URL is the capability."""
+    return _drive_avatar_response(object_storage, user_id, avatar_store.AVATAR_BASENAME, v)
 
 
 @router.get("/avatar/user/{user_id}/org")
 async def get_user_org_avatar(
     user_id: str,
+    v: str | None = Query(default=None, max_length=64),
     object_storage: ObjectStorageService = Depends(_get_object_storage),
 ) -> Response:
     """Legacy organization member picture (``avatar_org.*``, shared by every org). Public."""
-    return _drive_avatar_response(object_storage, user_id, avatar_store.ORG_AVATAR_BASENAME)
+    return _drive_avatar_response(object_storage, user_id, avatar_store.ORG_AVATAR_BASENAME, v)
 
 
 @router.get("/avatar/user/{user_id}/org/{org_id}")
 async def get_user_org_avatar_for_org(
     user_id: str,
     org_id: str,
+    v: str | None = Query(default=None, max_length=64),
     object_storage: ObjectStorageService = Depends(_get_object_storage),
 ) -> Response:
     """The member picture one organization set (``avatar_org_<org_id>.*``). Public."""
     if not is_safe_drive_id(org_id):
         raise HTTPException(status_code=404, detail="Avatar not found")
-    return _drive_avatar_response(object_storage, user_id, avatar_store.org_avatar_basename(org_id))
+    return _drive_avatar_response(
+        object_storage, user_id, avatar_store.org_avatar_basename(org_id), v
+    )
 
 
 @router.get("/avatar/{filename}")
@@ -243,7 +255,8 @@ async def remove_avatar(
 
 
 def _read_avatar(object_storage: ObjectStorageService, filename: str) -> bytes:
-    """The avatar's bytes, moving a legacy one under AVATAR_STORAGE_PREFIX on the way.
+    """The avatar's bytes, from AVATAR_STORAGE_PREFIX or else the legacy place.
+    A read writes nothing (#904, An4).
 
     Raises ``ObjectNotFound`` when neither location has it.
     """
@@ -251,13 +264,46 @@ def _read_avatar(object_storage: ObjectStorageService, filename: str) -> bytes:
         return object_storage.get_object(AVATAR_STORAGE_PREFIX, filename)
     except StorageExceptions.ObjectNotFound:
         pass
-    content = object_storage.get_object(LEGACY_AVATAR_STORAGE_PREFIX, filename)
+    return object_storage.get_object(LEGACY_AVATAR_STORAGE_PREFIX, filename)
+
+
+def move_legacy_avatars(object_storage: ObjectStorageService) -> int:
+    """Move the pictures of LEGACY_AVATAR_STORAGE_PREFIX under AVATAR_STORAGE_PREFIX
+    (run at each start until none is left; a picture already there is kept).
+
+    Each file on its own: a folder entry is skipped, a file another process moved
+    meanwhile is skipped, a write or delete that fails is logged and left for the
+    next start (the read path serves it from either place). Returns how many
+    files were moved."""
     try:
-        object_storage.put_object(AVATAR_STORAGE_PREFIX, filename, content)
-        object_storage.delete_object(LEGACY_AVATAR_STORAGE_PREFIX, filename)
-    except Exception as exc:  # noqa: BLE001 - the read already succeeded
-        logger.warning("Could not move legacy avatar %s: %s", filename, exc)
-    return content
+        names = object_storage.list_objects(LEGACY_AVATAR_STORAGE_PREFIX)
+    except StorageExceptions.ObjectNotFound:
+        return 0
+    moved = 0
+    for key in names:
+        filename = key.rstrip("/").rsplit("/", 1)[-1]
+        if not filename or key.endswith("/"):
+            continue
+        try:
+            content = object_storage.get_object(LEGACY_AVATAR_STORAGE_PREFIX, filename)
+        except StorageExceptions.ObjectNotFound:
+            continue  # a folder, or moved by another process
+        except Exception as exc:  # noqa: BLE001 - next start retries
+            logger.warning("Legacy avatar %s not read: %s", filename, type(exc).__name__)
+            continue
+        try:
+            try:
+                object_storage.get_object(AVATAR_STORAGE_PREFIX, filename)
+            except StorageExceptions.ObjectNotFound:
+                object_storage.put_object(AVATAR_STORAGE_PREFIX, filename, content)
+            object_storage.delete_object(LEGACY_AVATAR_STORAGE_PREFIX, filename)
+        except StorageExceptions.ObjectNotFound:
+            continue  # deleted by another process meanwhile
+        except Exception as exc:  # noqa: BLE001 - next start retries
+            logger.warning("Legacy avatar %s not moved: %s", filename, type(exc).__name__)
+            continue
+        moved += 1
+    return moved
 
 
 def _delete_old_avatar(

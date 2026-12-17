@@ -190,7 +190,8 @@ Respond only based on what your available agents and tools can actually deliver.
         from naas_abi import ABIModule
 
         agent_queue: Queue = Queue()
-        agent_shared_state = AgentSharedState(thread_id="0", supervisor_agent=cls.name)
+        # A thread of its own: a turn names its conversation (``duplicate``).
+        agent_shared_state = AgentSharedState(supervisor_agent=cls.name)
 
         candidate_classes: list[type[Agent]] = []
         seen_candidate_class_names: set[str] = set()

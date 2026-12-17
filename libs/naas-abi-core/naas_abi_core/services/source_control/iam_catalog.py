@@ -115,6 +115,7 @@ CATALOG = ActionCatalog(
         ),
         _action("ListCommits", "list", ("repo",), "list_commits"),
         _action("ListBranches", "list", ("branch",), "list_branches"),
+        _action("GetBranch", "read", ("branch",), "get_branch"),
         _action(
             "CreateBranch",
             "write",
