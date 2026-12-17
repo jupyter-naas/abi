@@ -337,6 +337,99 @@ Consequences:
   `new/config_template_test.py`, `admin_credentials_test.py`, `stack_test.py`,
   `repository_stack_test.py`.
 
+## Decision: Jaeger in the Compose stacks, traces on disk for 7 days
+
+Decision:
+
+- The repository's `docker-compose.yml` (`abi stack start`), the `abi deploy local`
+  template and the `abi deploy dokploy` template run a `jaeger` service by default (no
+  profile): Jaeger v2, `jaegertracing/jaeger` pinned by version and digest (`IMAGES.jaeger`
+  in the templates, as every stack image). Its config is
+  `.deploy/docker/jaeger/jaeger.yaml` (`deploy/templates/local/docker/jaeger/jaeger.yaml`,
+  which `abi deploy dokploy` writes too): OTLP/HTTP in on 4318, query API and UI on
+  16686, no self-tracing, no metrics endpoint, the health endpoint on the container's
+  loopback (13133).
+- Spans are in Badger on the `jaeger_data` volume (`/badger`, `ephemeral: false`), so a
+  restart loses none; Badger deletes them after 7 days (`ttl.spans: 168h`). No stack uses
+  `memstore`.
+- The image runs as uid 10001 and a new volume belongs to root: the one-shot
+  `jaeger-init` (the same image, as root) gives `/badger` to that user, and `jaeger`
+  starts once it succeeded.
+- Nothing waits for Jaeger. The engine sends spans in the background and drops them
+  while Jaeger is down, so a tracing problem never stops the platform.
+- OTLP and the query API have no login, so Jaeger is on the `tracing` network only,
+  which only the engines join: `abi` (the engine and the Nexus API) and, where it runs,
+  `dagster` (legacy: `abi stack start --legacy`, a project without NATS, Dokploy
+  without NATS), which builds an `Engine()` from the same config and so sends spans to
+  `telemetry.otlp_endpoint`. Remote modules, the IdP, mcp-server and nexus-web are on
+  `abi-network` and cannot read traces (`/api/v3/traces`) or write spans. `jaeger-init`
+  is on `tracing` too (it only changes the volume owner). A remote module reaches the
+  platform through NATS only.
+- Remote modules send no spans in the Docker stacks: OTLP is on `tracing` with the
+  query API, and the Compose service `abi new module` writes sets no
+  `OTEL_EXPORTER_OTLP_ENDPOINT`. Their work shows in traces as the engine's NATS calls.
+  A module that writes to the trace store could also put false spans in the Traces
+  tab. (`abi dev up --with-tracing` still gives modules the endpoint: one machine, one
+  developer.)
+- The UI has no login. The repository and local stacks publish 16686 on `127.0.0.1`
+  only (the query API shares the port); OTLP is not published. There `tracing` is a
+  normal bridge network, because Docker publishes no port from an `internal` network.
+  Dokploy publishes no port and has no Traefik route for it, and its `tracing` network
+  is `internal`.
+- `config.local.yaml` (the repository's and `abi new project`'s) has `telemetry:` on:
+  `otlp_endpoint: http://jaeger:4318`, `query_url: http://jaeger:16686`,
+  `ui_url: http://localhost:16686`. The Nexus System app reads traces through the API
+  at `query_url`, else at `ui_url`. `abi deploy dokploy` (`_without_trace_ui`):
+  - removes `telemetry.ui_url` from `config.dokploy.yaml`: the key at the first level
+    of the block, the lines of its value, and the comment lines right above it (a
+    commented-out key such as `# sample_ratio: 0.1` stays);
+  - refuses a config that has `ui_url` and no `query_url`, which would leave Nexus
+    with no traces and no error: it tells the user to add `query_url`;
+  - refuses a config where `ui_url` is not on its own line of the block in
+    `config.local.yaml` itself (a flow mapping, an include).
+- The file is `jaeger.yaml`, not `config.yaml`: the repository's `.gitignore` ignores
+  every `config.yaml`, and the CLI package build leaves out what git ignores.
+
+Consequences:
+
+- A project made before this has no `jaeger` service until
+  `abi deploy local --regenerate`, and no tracing until its `config.local.yaml` has the
+  `telemetry:` block (see the CLI README, `abi deploy local`).
+- `abi stack status` lists `jaeger` and `jaeger-init` (`stack_services.py`); the service
+  portal links the UI.
+- Tests: `deploy/jaeger_stack_test.py` (every Compose file, the config, the `tracing`
+  network, and with Docker a real Jaeger restarted on a new volume and the
+  repository's `jaeger` service out of reach from `abi-network`), `deploy/local_test.py`,
+  `deploy/dokploy_test.py`, `repository_stack_test.py`, `new/config_template_test.py`,
+  `stack_services_test.py`.
+
+## Decision: `abi dev` Jaeger, traces on disk for 7 days
+
+Decision:
+
+- `abi dev up --with-tracing` runs the native `jaeger` (v2) from a config it writes on
+  every start, `storage/jaeger/config.yaml` (`_jaeger_config`, `_launch_jaeger` in
+  `dev.py`). The spans are in one Badger store, apart from the config:
+  `storage/jaeger/data/keys` and `storage/jaeger/data/values`, made owner-only (0700)
+  before Jaeger starts. `ephemeral: false`, `ttl.spans: 168h`. No `memstore`.
+- The query extension and the exporter use the same store, so the Nexus Traces tab
+  shows the traces sent before a restart of Jaeger.
+- The paths are written as JSON strings without ASCII escapes: Jaeger's YAML loader
+  refuses the surrogate pair escapes of a character outside the BMP in a folder name.
+
+Consequences:
+
+- Disk use has no size limit within the 7 days (`memstore` kept at most
+  `max_traces: 100000`). Badger deletes spans older than 7 days.
+- To reset only the traces, stop Jaeger (`abi dev down --service jaeger`) and delete
+  `storage/jaeger/data`. `abi dev nuke` deletes all of `storage/`, the traces too.
+- When Jaeger does not become ready, the error points to its log and to
+  `storage/jaeger/data` (a Badger lock held by another `jaeger`, or a store a kill
+  damaged), not to `abi dev nuke`.
+- Tests: `dev_test.py` (the Badger config, a path outside the BMP, the private
+  folders, `abi dev nuke`, and with a `jaeger` binary on `PATH`, a trace read back
+  after a restart).
+
 ## Decision: the coding stack's networks and Coder's owner
 
 Decision:

@@ -22,7 +22,8 @@ without one runs in-process, with dagster and without the broker or the
 modules. Dagster is legacy, to be removed in the next major: it starts only
 when the project installs the naas-abi-core[dagster] extra. `--with-nats` and
 `--without-nats` choose the mode whatever the config says. `--with-tracing` starts a
-native Jaeger and has the engine export spans to it. The project config is
+native Jaeger and has the engine export spans to it. Jaeger keeps the traces on
+disk in `storage/jaeger` for 7 days, across restarts. The project config is
 left untouched: a generated overlay (`.abi/dev/dev.overlay.yaml`, via
 ABI_CONFIG_OVERLAY) adds the `nats:` and `telemetry:` blocks, or, with
 `--without-nats`, turns off the project's own `nats:` block.
@@ -683,9 +684,25 @@ def _write_dev_overlay(
     return path
 
 
-def _jaeger_config(ports: dict[str, int]) -> str:
-    """Jaeger v2 (an OpenTelemetry Collector build): OTLP/HTTP in, in-memory store,
-    query API + UI. Traces are lost when it stops."""
+# How long the dev Jaeger keeps a span before Badger deletes it (7 days).
+JAEGER_TRACE_TTL = "168h"
+JAEGER_STORE = "badger_store"
+
+
+def _jaeger_dir() -> Path:
+    """`storage/jaeger`: the generated config, and the stored traces in `data/`."""
+    return _project_root() / "storage" / "jaeger"
+
+
+def _jaeger_config(ports: dict[str, int], data_dir: Path) -> str:
+    """Jaeger v2 (an OpenTelemetry Collector build): OTLP/HTTP in, query API + UI,
+    traces on disk in a Badger store under ``data_dir`` (`keys/` and `values/`).
+    Traces stay when Jaeger stops; Badger deletes them after 7 days."""
+    # A JSON string is a YAML double-quoted scalar. ensure_ascii=False: go-yaml
+    # (Jaeger's loader) refuses the surrogate pair escapes of a character
+    # outside the BMP; json still escapes quotes, backslashes and controls.
+    keys = json.dumps(str(data_dir / "keys"), ensure_ascii=False)
+    values = json.dumps(str(data_dir / "values"), ensure_ascii=False)
     return f"""service:
   extensions: [jaeger_storage, jaeger_query]
   pipelines:
@@ -699,16 +716,21 @@ def _jaeger_config(ports: dict[str, int]) -> str:
 extensions:
   jaeger_query:
     storage:
-      traces: memstore
+      traces: {JAEGER_STORE}
     http:
       endpoint: {BIND_HOST}:{ports["query"]}
     grpc:
       endpoint: {BIND_HOST}:{ports["grpc"]}
   jaeger_storage:
     backends:
-      memstore:
-        memory:
-          max_traces: 100000
+      {JAEGER_STORE}:
+        badger:
+          directories:
+            keys: {keys}
+            values: {values}
+          ephemeral: false
+          ttl:
+            spans: {JAEGER_TRACE_TTL}
 receivers:
   otlp:
     protocols:
@@ -719,12 +741,15 @@ processors:
     timeout: 200ms
 exporters:
   jaeger_storage_exporter:
-    trace_storage: memstore
+    trace_storage: {JAEGER_STORE}
 """
 
 
 def _launch_jaeger(spec: ServiceSpec) -> int:
-    """Launch a native Jaeger v2 from a generated config (per-worktree ports)."""
+    """Launch a native Jaeger v2 from a generated config (per-worktree ports).
+
+    The config is `storage/jaeger/config.yaml`, the traces `storage/jaeger/data/`
+    (owner-only, like the rest of `storage/`; `abi dev nuke` deletes them)."""
     binary = shutil.which("jaeger")
     if binary is None:
         raise click.ClickException(
@@ -732,10 +757,14 @@ def _launch_jaeger(spec: ServiceSpec) -> int:
             "from https://github.com/jaegertracing/jaeger/releases, put the `jaeger` "
             "binary on PATH and retry, or drop `--with-tracing`."
         )
-    store_path = _project_root() / "storage" / "jaeger"
-    store_path.mkdir(parents=True, exist_ok=True)
-    config_path = store_path / "config.yaml"
-    config_path.write_text(_jaeger_config(_jaeger_ports(spec.port)), encoding="utf-8")
+    jaeger_dir = _jaeger_dir()
+    data_dir = jaeger_dir / "data"
+    for folder in (jaeger_dir, data_dir, data_dir / "keys", data_dir / "values"):
+        private_directory(folder)
+    config_path = jaeger_dir / "config.yaml"
+    config_path.write_text(
+        _jaeger_config(_jaeger_ports(spec.port), data_dir), encoding="utf-8"
+    )
     env = os.environ.copy()
     # Jaeger would otherwise try to export its own spans to a default collector.
     env["OTEL_TRACES_EXPORTER"] = "none"
@@ -2323,7 +2352,11 @@ def dev_up(
                 click.echo("jaeger: waiting for readiness...")
                 if not _wait_until_ready(spec.port, max_wait=30.0, path="/"):
                     raise click.ClickException(
-                        "jaeger did not become ready in 30s; see `.abi/dev/logs/jaeger.log`."
+                        "jaeger did not become ready in 30s; see `.abi/dev/logs/jaeger.log`. "
+                        "If the log names the trace store (a Badger lock held by "
+                        "another jaeger, or a store damaged by a kill), stop that "
+                        "jaeger or delete `storage/jaeger/data` (the traces only), "
+                        "not all of storage/ with `abi dev nuke`."
                     )
             # api & dagster connect to the oxigraph HTTP endpoint at engine
             # boot; block briefly until it answers so they don't race-crash.
@@ -2562,7 +2595,7 @@ def dev_ports() -> None:
 
 # What `abi dev nuke` removes. Paths are relative to project root.
 _NUKE_TARGETS: tuple[str, ...] = (
-    "storage",  # SQLite DBs, oxigraph store, vector store, kv, bus, email
+    "storage",  # SQLite DBs, oxigraph store, vector store, kv, bus, email, traces
     ".dagster",  # Dagster home (run history, logs)
     ".abi/dev/logs",  # Per-session log files
 )
@@ -2654,7 +2687,8 @@ def dev_nuke(yes: bool, start: bool, reset_env: bool) -> None:
     """Wipe all persistent dev state for this worktree.
 
     Removes the SQLite databases (nexus, kv, bus, vector store), the
-    oxigraph triple store, Dagster's run history, and stale log files.
+    oxigraph triple store, the Jaeger traces, Dagster's run history, and
+    stale log files.
     Refuses to run while any managed service is alive — stop first with
     `abi dev down`.
 

@@ -56,6 +56,18 @@ nats:
   # reachable on the Compose network and on 127.0.0.1 only.
   monitoring_url: "http://nats-monitor:8222"
 
+# Q: Where do the traces of a request go?
+# A: To the `jaeger` service of docker-compose.yml (OpenTelemetry over OTLP/HTTP).
+#    The engine and the Nexus API send their spans there; Jaeger keeps them on
+#    disk (jaeger_data volume) for 7 days. The Nexus System app (Traces tab)
+#    reads them through the API at query_url.
+telemetry:
+  enabled: true
+  otlp_endpoint: "http://jaeger:4318"
+  query_url: "http://jaeger:16686"
+  # The Jaeger UI, a secondary link: published on this machine only.
+  ui_url: "http://localhost:16686"
+
 # 2. MODULES: what the system does
 # Q: Which modules do you want to load at startup?
 # A: Set enabled: true to turn one on, false to turn it off without deleting its config.

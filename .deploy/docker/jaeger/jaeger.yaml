@@ -1,0 +1,63 @@
+# Jaeger v2 (an OpenTelemetry Collector build) for the Docker stack: the
+# `jaeger` service of docker-compose.yml (mounted at /etc/jaeger/jaeger.yaml).
+#
+# - OTLP/HTTP in on 4318: the engine and the Nexus API send their spans here
+#   (telemetry.otlp_endpoint).
+# - Query API and UI on 16686: the Nexus System app reads traces through the
+#   API (telemetry.query_url). The UI has no login.
+# - Badger, an embedded disk store, on the jaeger_data volume (/badger):
+#   traces outlive a restart, and Badger deletes spans after 7 days.
+service:
+  extensions: [jaeger_storage, jaeger_query, healthcheckv2]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [jaeger_storage_exporter]
+  # Jaeger does not trace itself, and keeps no metrics endpoint.
+  telemetry:
+    traces:
+      level: none
+    metrics:
+      level: none
+    logs:
+      level: info
+
+extensions:
+  # The container's healthcheck reads http://127.0.0.1:13133/status.
+  healthcheckv2:
+    use_v2: true
+    http:
+      endpoint: 127.0.0.1:13133
+
+  jaeger_query:
+    storage:
+      traces: badger_store
+    http:
+      endpoint: 0.0.0.0:16686
+    grpc:
+      endpoint: 127.0.0.1:16685
+
+  jaeger_storage:
+    backends:
+      badger_store:
+        badger:
+          directories:
+            keys: /badger/keys
+            values: /badger/values
+          ephemeral: false
+          ttl:
+            spans: 168h # 7 days
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch:
+
+exporters:
+  jaeger_storage_exporter:
+    trace_storage: badger_store

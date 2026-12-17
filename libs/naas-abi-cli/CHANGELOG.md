@@ -2,6 +2,28 @@
 
 <!-- version list -->
 
+## v6.1.0 (2026-12-17)
+
+### Bug Fixes
+
+- **cli**: Abi dev keeps Jaeger traces on disk for 7 days
+  ([`72ebe89`](https://github.com/jupyter-naas/abi/commit/72ebe891b1b038cdbe3f3f1bd392ffdcce53ebe4))
+
+- **cli**: Keep Jaeger store paths readable outside the BMP
+  ([`a2dac6d`](https://github.com/jupyter-naas/abi/commit/a2dac6deda2baf866b408a84440b1270498df145))
+
+- **stack**: Keep Jaeger on a network of its own, check ui_url on Dokploy
+  ([`fe3f35e`](https://github.com/jupyter-naas/abi/commit/fe3f35e6d183408f3207078ec0aa4847ee26e7ab))
+
+- **stack**: Put Dagster on the tracing network
+  ([`49f7bb9`](https://github.com/jupyter-naas/abi/commit/49f7bb9c5dbef18fe63e27b14add53dc81b9968b))
+
+### Features
+
+- **stack**: Jaeger service with traces on disk in the Docker stacks
+  ([`80a8bf4`](https://github.com/jupyter-naas/abi/commit/80a8bf4e3be90a83b53b065f08853802b4f346cd))
+
+
 ## v6.0.0 (2026-12-16)
 
 ### Features

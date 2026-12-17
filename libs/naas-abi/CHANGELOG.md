@@ -121,6 +121,19 @@
 
 <!-- version list -->
 
+## v8.3.0 (2026-12-17)
+
+### Documentation
+
+- **nexus**: Say that notify governs Nexus's own mails only
+  ([`bbb1144`](https://github.com/jupyter-naas/abi/commit/bbb1144fbd413e450a2762cbf2169d4fa2b80014))
+
+### Features
+
+- **nexus**: Invite someone without emailing them (notify: false)
+  ([`b077b31`](https://github.com/jupyter-naas/abi/commit/b077b31fe9214e3180ee127bd6f5932928477400))
+
+
 ## v8.2.1 (2026-12-16)
 
 ### Bug Fixes

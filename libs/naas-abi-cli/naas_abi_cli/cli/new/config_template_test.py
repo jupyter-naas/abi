@@ -275,3 +275,24 @@ def test_the_dev_config_keeps_its_plain_http_origins() -> None:
     """`abi dev up` serves the web app on http://localhost:<port>."""
     origins = _render("config.yaml")["api"]["cors_origins"]
     assert any(origin.startswith("http://") for origin in origins)
+
+
+# =============================================================================
+# Tracing: the Docker stack runs Jaeger, with traces on disk for 7 days.
+# =============================================================================
+
+
+@pytest.mark.parametrize("nats", [True, False])
+def test_the_docker_config_traces_to_the_jaeger_service(nats: bool) -> None:
+    from naas_abi_core.engine.engine_configuration.EngineConfiguration import (
+        TelemetryConfiguration,
+    )
+
+    telemetry = TelemetryConfiguration.model_validate(
+        _render("config.local.yaml", nats=nats)["telemetry"]
+    )
+
+    assert telemetry.enabled is True
+    assert telemetry.otlp_endpoint == "http://jaeger:4318"
+    assert telemetry.query_url == "http://jaeger:16686"
+    assert telemetry.ui_url == "http://localhost:16686"

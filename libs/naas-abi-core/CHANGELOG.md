@@ -24,6 +24,20 @@
 
 <!-- version list -->
 
+## v7.1.2 (2026-12-17)
+
+### Bug Fixes
+
+- **engine**: Token sources drop held tokens that IAM refuses
+  ([`94f4323`](https://github.com/jupyter-naas/abi/commit/94f43234c7acef9467d46a6f1736503f1d6249e5))
+
+- **iam**: A Deny of a sub-policy's chain takes from what it grants
+  ([`56e8d50`](https://github.com/jupyter-naas/abi/commit/56e8d5027954c04caf8797f60c03a8e8763be3cf))
+
+- **iam**: Take a chain Deny's exact forms only, and search it after the overlap
+  ([`c120c5f`](https://github.com/jupyter-naas/abi/commit/c120c5f6e1fb01330d9e92a015ed3b780a080f89))
+
+
 ## v7.1.1 (2026-12-16)
 
 ### Bug Fixes

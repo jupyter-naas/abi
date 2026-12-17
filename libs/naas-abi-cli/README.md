@@ -213,7 +213,7 @@ abi module list
 ### Local dev stack
 
 #### `abi dev up [--service <name>]... [-d] [--with-nats/--without-nats] [--with-tracing]`
-Runs the stack natively (no Docker). When the project config has a `nats:` block, the engine runs in NATS mode: oxigraph, nats, api, nexus-web, then the `dev.modules`. Dagster is left out (module jobs replace it). It needs `nats-server` 2.14 or later on `PATH` and fails with an install hint without it (or with an older one), rather than falling back to in-process mode. A project without a `nats:` block runs in-process with oxigraph, api, dagster and nexus-web. `--with-nats` and `--without-nats` choose the mode whatever the config says; `--without-nats` on a NATS project writes an overlay that sets `nats: null`. `--with-tracing` adds Jaeger. `abi dev down`, `abi dev status`, `abi dev logs <name> [-f]` manage it; pids and logs live in `.abi/dev/`. The discovery project is the config's `nats.discovery.project`, else the folder name.
+Runs the stack natively (no Docker). When the project config has a `nats:` block, the engine runs in NATS mode: oxigraph, nats, api, nexus-web, then the `dev.modules`. Dagster is left out (module jobs replace it). It needs `nats-server` 2.14 or later on `PATH` and fails with an install hint without it (or with an older one), rather than falling back to in-process mode. A project without a `nats:` block runs in-process with oxigraph, api, dagster and nexus-web. `--with-nats` and `--without-nats` choose the mode whatever the config says; `--without-nats` on a NATS project writes an overlay that sets `nats: null`. `--with-tracing` adds Jaeger: traces stay on disk in `storage/jaeger` (Badger) for 7 days, across restarts, and `abi dev nuke` deletes them. `abi dev down`, `abi dev status`, `abi dev logs <name> [-f]` manage it; pids and logs live in `.abi/dev/`. The discovery project is the config's `nats.discovery.project`, else the folder name.
 
 In NATS mode, the SDK modules listed under `dev.modules` in the project config (`abi new module` adds them) start once the api is ready, each under a supervisor that restarts it when it exits on its own (backing off from 1 s to 30 s):
 
@@ -279,6 +279,25 @@ Writes the project's Docker Compose stack (`docker-compose.yml`, `.deploy/`).
 - It stops before writing anything when `.env` is not writable, and prints the
   `chown` to run.
 - `docker-compose.override.yml` (remote modules) is never rewritten.
+- The stack runs Jaeger (`jaeger`), on by default: the engine and the Nexus API
+  send their spans to it, and it keeps them on disk (Badger, `jaeger_data`
+  volume) for 7 days, so a restart of Jaeger loses none. Read them in Nexus,
+  System > Traces. The Jaeger UI has no login: it is on `127.0.0.1:16686` only.
+  Jaeger is on a network that only the engines join (`abi`, and `dagster` in a
+  project without NATS): remote modules cannot read traces or send spans. With `sample_ratio: 1.0` (the default)
+  Jaeger keeps every request for 7 days: on a busy stack, set
+  `telemetry.sample_ratio` lower (for example `0.1`) to use less disk.
+  A project made before this adds the `telemetry:` block to its
+  `config.local.yaml` (new projects have it), then runs
+  `abi deploy local --regenerate`:
+
+  ```yaml
+  telemetry:
+    enabled: true
+    otlp_endpoint: "http://jaeger:4318"
+    query_url: "http://jaeger:16686"
+    ui_url: "http://localhost:16686"
+  ```
 
 `abi deploy local-up [-d]`, `local-down` and `local-logs` run Docker Compose
 with the override file.
@@ -334,6 +353,11 @@ replaces the local Caddy edge.
   without it, no wildcard certificate is requested
 - Calls between services use stack-unique aliases (`<ABI_STACK_NAME>-abi`,
   ...), so several stacks can share a server
+- Runs Jaeger with traces on disk for 7 days, as `abi deploy local` does, with
+  no host port and no Traefik route: `config.dokploy.yaml` has no
+  `telemetry.ui_url`, and Nexus (System > Traces) reads the traces at
+  `telemetry.query_url`. A `config.local.yaml` with `ui_url` and no
+  `query_url` is refused: add `query_url: "http://jaeger:16686"`
 - `--headscale` is not supported on Dokploy yet
 
 **Example:**
