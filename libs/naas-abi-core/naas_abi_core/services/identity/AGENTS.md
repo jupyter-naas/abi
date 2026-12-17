@@ -11,7 +11,10 @@ resolves them to IAM users. Authorization stays with IAM (`services/iam`).
   through two providers is two principals: nothing links them automatically.
 - **Verification** reads each issuer's discovery document and JWKS, follows key
   rotation, and checks `iss`, the signature, `aud`/`azp`, `exp`, `nbf`/`iat`
-  (30 s of skew) and the nonce.
+  (30 s of skew) and the nonce. `aud`/`azp` are the provider's configured client,
+  unless `verify_token` names another (`client_id`): Nexus checks a relying app's
+  ID token for the app's own client at that provider (#2046). Naming a client
+  never widens: the token must be that client's and no other's.
 - **Groups**: the provider's `groups_claim` values map to IAM groups through
   `iam.map_idp_group`; the mapped ids come back with the user (the engine
   token's `grp`).

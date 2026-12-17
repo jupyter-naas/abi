@@ -294,9 +294,11 @@ class IdentityService(IIdentityService):
     # Tokens
     # =========================================================================
 
-    def verify_token(self, token: str, *, nonce: str | None = None) -> VerifiedToken:
+    def verify_token(
+        self, token: str, *, nonce: str | None = None, client_id: str | None = None
+    ) -> VerifiedToken:
         self._authorize_token("identity:VerifyToken", token)
-        return self._verifier.verify(token, nonce=nonce)
+        return self._verifier.verify(token, nonce=nonce, client_id=client_id)
 
     def authenticate(
         self, token: str, *, nonce: str | None = None

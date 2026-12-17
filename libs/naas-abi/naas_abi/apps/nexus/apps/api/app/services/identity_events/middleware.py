@@ -97,7 +97,7 @@ def _bearer(headers: Headers) -> str | None:
 
 
 async def verified_credential(
-    headers: Headers, path: str, method: str = "GET"
+    headers: Headers, path: str, method: str | None = None
 ) -> tuple[Credential | None, CredentialKind | None]:
     """The credential of a request's bearer token, checked as IAM checks a key
     or an engine token: ``(credential, None)``; or
@@ -168,9 +168,9 @@ async def request_call_context(scope: Scope) -> CallContext:
     request's workspace and trigger)."""
     headers = Headers(scope=scope)
     state = scope.setdefault("state", {})
-    credential, refused = await verified_credential(
-        headers, scope.get("path", ""), scope.get("method", "GET")
-    )
+    # A WebSocket has no method: it takes no kind a method lets in.
+    method = scope.get("method") if scope["type"] == "http" else None
+    credential, refused = await verified_credential(headers, scope.get("path", ""), method)
     if credential is not None:
         state["nexus_credential"] = credential
     elif refused is not None:

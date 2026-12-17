@@ -121,6 +121,24 @@
 
 <!-- version list -->
 
+## v8.5.2 (2026-12-17)
+
+### Bug Fixes
+
+- **nexus**: Never take out whole a wildcard its organization denies in part
+  ([#2056](https://github.com/jupyter-naas/abi/pull/2056),
+  [`be51126`](https://github.com/jupyter-naas/abi/commit/be51126d4f98630f236a612f51c48719fc486cfd))
+
+
+## v8.5.1 (2026-12-17)
+
+### Bug Fixes
+
+- **nexus**: A new workspace offers nothing its organization refuses, and a refused feature can be
+  taken back ([#2054](https://github.com/jupyter-naas/abi/pull/2054),
+  [`67573ba`](https://github.com/jupyter-naas/abi/commit/67573ba202adfdaae479a960331ecc457e8cb599))
+
+
 ## v8.5.0 (2026-12-17)
 
 ### Bug Fixes

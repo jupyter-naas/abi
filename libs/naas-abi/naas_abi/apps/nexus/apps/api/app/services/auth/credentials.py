@@ -12,6 +12,9 @@ only where it belongs:
 | coding    | a coding environment's key or its ``abi:delegated:coding`` token  | the OpenAI gateway, ``/api/v1/*``            |
 | app       | a bundled app's grant: an ``/app-html/`` link locked to one app   | the ``/api/*`` paths that app's manifest     |
 |           | (``apps/module_app_routes.py``), as its page sends it             | declares (``api_paths``), never a Nexus one  |
+| relying-  | a person's token for a registered third-party app                 | the OpenAI gateway, ``/api/v1/*``, and the   |
+| app       | (``abi:delegated:relying-app``, #2046), bought at ``/api/iam/token``   | file reads: ``GET /api/files/`` (list) and     |
+|           | with the person's ID token and the app's service key              | ``GET /api/files/raw/*`` (download)            |
 
 Everything else is refused here: a link to every app, a preview link, a remote
 app grant (they open their own routes, ``apps/links.py``), an agent delegation
@@ -26,6 +29,12 @@ nothing.
 A session-only route is one that must never be reached with a key: the account
 (``/api/auth/*``), the IAM administration and the API-key management
 (``/api/iam/*``).
+
+A relying app's token is the person's, narrowed to the app's scope (its
+``abi_scope``, so what the person may do there and nothing the app does not reach)
+and bound to the app (its ``resource``, the app's id, which must still name a
+registered, enabled app). It is honoured on the routes above only, never by
+default: a route that does not name the kind refuses it, the WebSocket too.
 """
 
 from __future__ import annotations
@@ -45,6 +54,7 @@ from naas_abi_core.engine.nats_auth import (
     CODING_AUDIENCE,
     GRANT_KEY_PREFIX,
     PERSONAL_KEY_PREFIX,
+    RELYING_APP_AUDIENCE,
     SESSION_AUDIENCE,
     InvalidServiceTokenError,
     JWKSVerifier,
@@ -57,16 +67,18 @@ from naas_abi_core.services.iam.IAMPorts import (
     TokenExchange,
 )
 
-CredentialKind = Literal["session", "api-key", "coding", "app"]
+CredentialKind = Literal["session", "api-key", "coding", "app", "relying-app"]
 SESSION: CredentialKind = "session"
 API_KEY: CredentialKind = "api-key"
 CODING: CredentialKind = "coding"
 APP: CredentialKind = "app"
+RELYING_APP: CredentialKind = "relying-app"
 
 _KIND_OF_AUDIENCE: dict[str, CredentialKind] = {
     SESSION_AUDIENCE: SESSION,
     API_KEY_AUDIENCE: API_KEY,
     CODING_AUDIENCE: CODING,
+    RELYING_APP_AUDIENCE: RELYING_APP,
 }
 # The routes that take no key at all: the account, and the credentials' own
 # administration.
@@ -77,16 +89,33 @@ API_PREFIX = "/api/"
 # else, asks there for a short-lived git token (coding_environment, C4).
 GIT_CREDENTIAL_PATH = "/api/coding-environments/git-credential"
 
+# The file reads a relying app's token takes: the list of a folder, a download.
+FILES_LIST_PATHS = ("/api/files", "/api/files/")
+FILES_DOWNLOAD_PREFIX = "/api/files/raw/"
+_FILE_READS = ("GET", "HEAD")
 
-def accepted_kinds(path: str) -> frozenset[CredentialKind]:
-    """The kinds of credential the route at ``path`` accepts (an ``app``
-    credential is accepted on its own app's paths: ``accepts``)."""
+
+def _file_read(path: str, method: str | None) -> bool:
+    if (method or "").upper() not in _FILE_READS:
+        return False
+    return path in FILES_LIST_PATHS or (
+        path.startswith(FILES_DOWNLOAD_PREFIX) and len(path) > len(FILES_DOWNLOAD_PREFIX)
+    )
+
+
+def accepted_kinds(path: str, method: str | None = None) -> frozenset[CredentialKind]:
+    """The kinds of credential the route at ``path`` accepts, for a request of
+    ``method`` (None: a WebSocket, or a caller that does not say; then no file
+    read, so no relying app). An ``app`` credential is accepted on its own app's
+    paths: ``accepts``."""
     if path.startswith(GATEWAY_PREFIX):
-        return frozenset({SESSION, API_KEY, CODING})
+        return frozenset({SESSION, API_KEY, CODING, RELYING_APP})
     if path == GIT_CREDENTIAL_PATH:
         return frozenset({CODING})
     if path.startswith(SESSION_ONLY_PREFIXES):
         return frozenset({SESSION})
+    if _file_read(path, method):
+        return frozenset({SESSION, API_KEY, RELYING_APP})
     if path.startswith(API_PREFIX):
         return frozenset({SESSION, API_KEY})
     return frozenset({SESSION})
@@ -122,11 +151,13 @@ def _under(path: str, prefix: str) -> bool:
 _READS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
-def accepts(credential: Credential, path: str, method: str = "GET") -> bool:
-    """Whether the route at ``path`` takes ``credential`` for a ``method`` request."""
+def accepts(credential: Credential, path: str, method: str | None = "GET") -> bool:
+    """Whether the route at ``path`` takes ``credential`` for a ``method`` request
+    (None: a WebSocket, which takes no kind a method lets in, ``accepted_kinds``;
+    an app's link reads it as a GET, as before)."""
     if credential.kind != APP:
-        return credential.kind in accepted_kinds(path)
-    if credential.read_only and method.upper() not in _READS:
+        return credential.kind in accepted_kinds(path, method)
+    if credential.read_only and (method or "GET").upper() not in _READS:
         return False
     if (
         not path.startswith(API_PREFIX)
@@ -153,7 +184,7 @@ class Credential:
     # The token's ``abi_scope``: a list of Allow statements that narrows what
     # the user may do through it (None: not narrowed).
     scope: tuple[dict[str, Any], ...] | None = None
-    # What it is bound to: a coding environment's sidecar.
+    # What it is bound to: a coding environment's sidecar, a relying app's id.
     resource: str | None = None
     token_id: str | None = None
     # When the token it came from expires (epoch seconds); None for a cookie.
@@ -263,6 +294,8 @@ def _credential_of(claims: TokenClaims) -> Credential | None:
     kind = _KIND_OF_AUDIENCE.get(claims.audience)
     if kind is None or claims.actor is not None or claims.kind != "user":
         return None  # a delegation (acting for someone) is not a user's own
+    if kind == RELYING_APP and not _relying_app_bound(claims):
+        return None
     return Credential(
         kind=kind,
         user_id=claims.subject,
@@ -272,6 +305,24 @@ def _credential_of(claims: TokenClaims) -> Credential | None:
         token_id=claims.token_id,
         expires_at=claims.expires_at,
     )
+
+
+def _relying_app_bound(claims: TokenClaims) -> bool:
+    """A relying app's token is narrowed (a scope) and bound to an app that is
+    still registered and enabled, with the scope it has now: removing or
+    disabling the app, or changing its scope, ends its tokens at once."""
+    from naas_abi.apps.nexus.apps.api.app.services.relying_apps.registry import app_named
+    from naas_abi_core.services.iam.tokens import normalize_scope
+
+    if not claims.scope or not claims.resource:
+        return False
+    app = app_named(claims.resource)
+    if app is None:
+        return False
+    try:
+        return normalize_scope(list(claims.scope)) == normalize_scope(app.scope_claim())
+    except ValueError:
+        return False
 
 
 def _engine_credential(token: str) -> Credential | None:

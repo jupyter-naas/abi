@@ -32,8 +32,11 @@ What makes it safe to let one module do that:
   module's: no script, no object, no framing, and a form may only post to this
   origin and the relying parties' origins (the sign-in redirects to them).
 * **Which relying parties.** Nexus's (the origins of its redirect URI and of
-  the web app) and those listed in ``idp_client_origins``. ``/authorize`` refuses
-  any other ``redirect_uri``: its sign-in would end in a blocked redirect.
+  the web app), those listed in ``idp_client_origins`` and the redirect URIs of the
+  registered relying apps (``relying_apps``, #2046). ``/authorize`` refuses any
+  other ``redirect_uri``: its sign-in would end in a blocked redirect. For a
+  relying app's client it takes only that app's own redirect URIs, exactly (the
+  IdP checks them again against the client it registered).
 * **No user.** The module is told nothing of who is signed in to Nexus: it
   answers a browser, not a Nexus user.
 """
@@ -123,14 +126,32 @@ def relying_party_origins() -> list[str]:
     allowed to redirect to exactly these (a browser applies ``form-action`` to
     the redirect after a post), and ``/authorize`` refuses the rest."""
     from naas_abi.apps.nexus.apps.api.app.services.oidc.runtime import redirect_uri
+    from naas_abi.apps.nexus.apps.api.app.services.relying_apps.registry import (
+        redirect_origins,
+    )
 
     settings = nexus_config.settings
     candidates = [
         _origin(redirect_uri()),
         _origin(str(settings.frontend_url)),
         *(_origin(o) for o in getattr(settings, "idp_client_origins", ())),
+        *redirect_origins(),
     ]
     return list(dict.fromkeys(o for o in candidates if o))
+
+
+def _authorize_refused(request: Request) -> bool:
+    """Whether ``/authorize`` must not start: a redirect URI on no relying party's
+    origin, or, for a registered relying app's client, not one of its own."""
+    from naas_abi.apps.nexus.apps.api.app.services.relying_apps.registry import (
+        app_of_client,
+    )
+
+    target = request.query_params.get("redirect_uri")
+    if _origin(target) not in relying_party_origins():
+        return True
+    app = app_of_client(request.query_params.get("client_id"))
+    return app is not None and target not in app.redirect_uris
 
 
 def content_security_policy() -> str:
@@ -261,9 +282,7 @@ async def serve_idp(path: str, request: Request) -> Response:
     query = request.url.query
     if len(query.encode()) > MAX_QUERY_BYTES:
         return _refuse(414, "The URL is too long")
-    if below == "/authorize" and _origin(request.query_params.get("redirect_uri")) not in (
-        relying_party_origins()
-    ):
+    if below == "/authorize" and _authorize_refused(request):
         # Not a relying party this route serves: its sign-in would end in a
         # blocked redirect (form-action), so it never starts. Others are added
         # with `idp_client_origins`.
