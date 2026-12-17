@@ -273,7 +273,7 @@ function PropertyField({
     const value = values[0] ?? '';
     const box = <ValueBox id={id} value={value} label={group.label} title={group.uri} onChange={editable ? (next) => onChange([next]) : undefined} />;
     return (
-      <div className={cn('account-profile-field', isLong(value) && 'access-policy-description-field')} key={id}>
+      <div className={cn('account-profile-field', (isLong(value) || preview) && 'access-policy-description-field')} key={id}>
         <label className="account-profile-field-label" htmlFor={id} title={group.uri}>
           {group.label}
         </label>
