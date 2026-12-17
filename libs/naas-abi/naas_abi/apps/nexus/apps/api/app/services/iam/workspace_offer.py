@@ -910,7 +910,12 @@ def _use_action(kind: str) -> str:
 
 
 def within_organization(
-    offer: Offer, above: Sequence[Any], scope: str, known: Known | None = None
+    offer: Offer,
+    above: Sequence[Any],
+    scope: str,
+    known: Known | None = None,
+    *,
+    name_wildcards: bool = True,
 ) -> Offer:
     """``offer``, a new workspace's, less everything its organization refuses (issue #2052):
     what no allow-list among ``above`` allows and what a Deny of theirs names
@@ -953,7 +958,7 @@ def within_organization(
             ),
             default_model=default,
         )
-    return without_denied(met, above, scope, known)
+    return without_denied(met, above, scope, known, name_wildcards=name_wildcards)
 
 
 @dataclass(frozen=True)
@@ -983,6 +988,8 @@ def without_denied(
     above: Sequence[Any],
     scope: str,
     known: Known | None = None,
+    *,
+    name_wildcards: bool = True,
 ) -> Offer:
     """``offer``, a workspace's, less what a Deny of its organization's access (or of a
     policy above it, ``above`` as for ``within_organization``) names for the section's
@@ -998,7 +1005,10 @@ def without_denied(
     not known, or empty) is left as it is, never taken out whole (issue #2055):
     ``partly_denied`` still finds it, and the caller refuses its write or retries later.
     A wildcard named so is a list as of now: what the deployment adds later does not
-    reach it (``feature_access/AGENTS.md``).
+    reach it (``feature_access/AGENTS.md``). ``name_wildcards`` False keeps such a wildcard as
+    it is: where "<W> access" is under its organization's, IAM takes the denied part back
+    through the chain and accepts the wildcard, so naming it would only freeze the list
+    (issue #2055).
 
     Why (issue #2052): such a name grants nothing, yet a write of "<W> access" that keeps
     it is refused by IAM's "grant only what you hold" when the caller's holdings deny it
@@ -1026,7 +1036,7 @@ def without_denied(
             pattern = item_pattern(kind, module, name)
             if refused(action, pattern):
                 continue
-            if name != WHOLE_MODULE or not touched(action, pattern):
+            if name != WHOLE_MODULE or not name_wildcards or not touched(action, pattern):
                 kept.add((module, name))
                 continue
             named = (known or Known()).items_of(kind, module)
@@ -1056,7 +1066,8 @@ def without_denied(
         _sid, action, type_name = ID_SECTIONS[field_name]
         kept = {i for i in offer.ids(field_name) if not refused(action, id_resource(type_name, i))}
         if (
-            field_name == "models"
+            name_wildcards
+            and field_name == "models"
             and EVERY_MODEL in kept
             and touched(action, id_resource(type_name, EVERY_MODEL))
         ):

@@ -13,6 +13,8 @@ Documents ("You do not hold Documents here")."""
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -362,7 +364,9 @@ WILDCARDS = {
 }
 
 
-async def _partly_denied(nexus, acme, nexus_db, case: str) -> None:
+async def _partly_denied(nexus, acme, nexus_db, case: str, *, under: bool = False) -> None:
+    """Acme denies part of the case's wildcard; Alpha offers it, its access not under
+    Acme's (as the old code left it) or under it (``under``, as the code makes it)."""
     offer, deny = WILDCARDS[case]
     async with nexus_db() as db:
         org = await SqlDefaultsStore(db).get(org_container("acme"))
@@ -373,7 +377,32 @@ async def _partly_denied(nexus, acme, nexus_db, case: str) -> None:
         org.access_policy_id,
         {**document, "statements": [*document["statements"], deny]},
     )
-    _write(nexus, "api", acme.access_policy_id, offer_document(offer), parent="")
+    _write(
+        nexus,
+        "api",
+        acme.access_policy_id,
+        offer_document(offer),
+        **({} if under else {"parent": ""}),
+    )
+
+
+def _service(nexus_db, audit, known: Known | None, calls: list[str] | None = None):
+    """The service reading ``known`` as what the deployment has, each read in ``calls``."""
+
+    async def deployment() -> Known:
+        if calls is not None:
+            calls.append("read")
+        return known
+
+    return FeatureAccessService(
+        EngineIamGateway(),
+        SqlFeaturePolicyStore(nexus_db),
+        audit,
+        container_of=AUTHZ.container_of,
+        defaults_of=CONTAINER_DEFAULTS.record_of,
+        features=lambda: FEATURES,
+        known=deployment,
+    )
 
 
 def _named(nexus, acme, case: str) -> None:
@@ -453,19 +482,8 @@ async def test_a_write_that_cannot_name_the_wildcard_keeps_it_and_is_refused(
     await _partly_denied(nexus, acme, nexus_db, case)
     before = _policy(nexus, acme.access_policy_id)
 
-    async def unnamed() -> Known:
-        return UNNAMED[case]
-
-    service = FeatureAccessService(
-        EngineIamGateway(),
-        SqlFeaturePolicyStore(nexus_db),
-        audit,
-        container_of=AUTHZ.container_of,
-        defaults_of=CONTAINER_DEFAULTS.record_of,
-        features=lambda: FEATURES,
-        known=unnamed,
-    )
-    with pytest.raises(WildcardNotNamedError, match="could not be read") as refused:
+    service = _service(nexus_db, audit, UNNAMED[case])
+    with pytest.raises(WildcardNotNamedError, match="names none of the rest") as refused:
         await service.set_datasets("olivia", "alpha", {"people": False})
     assert "denies part of" in str(refused.value)
     after = _policy(nexus, acme.access_policy_id)
@@ -532,9 +550,12 @@ async def test_what_the_deployment_has_is_read_only_for_a_wildcard_denied_in_par
 
 
 @pytest.mark.asyncio
-async def test_a_new_workspace_reads_what_the_deployment_has_for_every_model_denied_in_part(
-    nexus, acme, nexus_db, monkeypatch
+async def test_a_new_workspace_keeps_every_model_its_organization_denies_one_of(
+    nexus, acme, nexus_db, audit, monkeypatch
 ):
+    """A new workspace's access is under its organization's: IAM takes the denied model
+    back through the chain and accepts ``*``, so it is kept, never named (a frozen list),
+    and what the deployment has is never read (#2055); its admins save it as ever."""
     from naas_abi.apps.nexus.apps.api.app.services.iam import container_defaults
 
     calls: list[str] = []
@@ -546,8 +567,93 @@ async def test_a_new_workspace_reads_what_the_deployment_has_for_every_model_den
     monkeypatch.setattr(container_defaults, "deployment_known", deployment_known)
     await _partly_denied(nexus, acme, nexus_db, "models")
     beta = await _create(nexus_db, "beta")
-    assert calls == ["read"]
-    assert offer_of(_policy(nexus, beta.access_policy_id).document).models == {"gpt-a"}
+    assert offer_of(_policy(nexus, beta.access_policy_id).document).models == {"*"}
+    service = _service(nexus_db, audit, UNNAMED["models"], calls)
+    await service.set_datasets("olivia", "beta", {"people": False})
+    await service.set_models("olivia", "beta", ["*"], None)
+    assert offer_of(_policy(nexus, beta.access_policy_id).document).models == {"*"}
+    assert calls == []
+
+
+# -- (h) under its organization's access, IAM decides the wildcard (#2056 review) ----------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("listed", [True, False])
+@pytest.mark.parametrize("case", ["models", "module"])
+async def test_a_workspace_under_its_organization_keeps_and_saves_its_wildcard(
+    nexus, acme, nexus_db, audit, case, listed
+):
+    """Alpha's access under Acme's: whatever the deployment's list, a save names nothing
+    and refuses nothing (IAM accepts the wildcard), and offering every model again goes."""
+    await _partly_denied(nexus, acme, nexus_db, case, under=True)
+    calls: list[str] = []
+    service = _service(nexus_db, audit, KNOWN if listed else UNNAMED[case], calls)
+    await service.set_datasets("olivia", "alpha", {"people": False})
+    offer, _deny = WILDCARDS[case]
+    after = offer_of(_policy(nexus, acme.access_policy_id).document)
+    assert after == replace(offer, datasets_closed=frozenset({"people"}))
+    if case == "models":
+        await service.set_models("olivia", "alpha", ["gpt-a"], "gpt-a")
+        await service.set_models("olivia", "alpha", ["*"], None)
+        assert offer_of(_policy(nexus, acme.access_policy_id).document).models == {"*"}
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_every_model_added_back_where_iam_refuses_it_is_iams_to_refuse(
+    nexus, acme, nexus_db, audit
+):
+    """Alpha's access not under Acme's, offering one model: offering every model again is an
+    addition, IAM's to decide (it refuses ``*`` there, a Deny reaching part of it), never
+    refused here as a wildcard that could not be named."""
+    await _partly_denied(nexus, acme, nexus_db, "models")
+    service = _service(nexus_db, audit, KNOWN)
+    await service.set_datasets("olivia", "alpha", {"people": False})
+    _named(nexus, acme, "models")
+    with pytest.raises(GrantNotHeldError, match="nexus:model"):
+        await service.set_models("olivia", "alpha", ["*"], None)
+    assert offer_of(_policy(nexus, acme.access_policy_id).document).models == {"gpt-a"}
+
+
+@pytest.mark.asyncio
+async def test_the_migration_keeps_the_wildcard_of_a_workspace_under_its_organization(
+    nexus, acme, nexus_db, monkeypatch
+):
+    calls: list[str] = []
+
+    async def deployment_known() -> Known:
+        calls.append("read")
+        return KNOWN
+
+    monkeypatch.setattr(organization_refusals, "deployment_known", deployment_known)
+    await _partly_denied(nexus, acme, nexus_db, "models", under=True)
+    async with nexus_db() as db:
+        report = await organization_refusals.migrate(db, nexus.iam)
+    assert report is not None and not report.failed and ALPHA in report.kept
+    assert offer_of(_policy(nexus, acme.access_policy_id).document).models == {"*"}
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_the_migration_is_recorded_after_its_last_attempt_with_what_is_pending(
+    nexus, acme, nexus_db
+):
+    """A module whose worker never shows: the move is retried ``MAX_ATTEMPTS`` starts, then
+    recorded with Alpha pending, its wildcard kept, rather than costing every start."""
+    await _partly_denied(nexus, acme, nexus_db, "module")
+    for _attempt in range(organization_refusals.MAX_ATTEMPTS - 1):
+        async with nexus_db() as db:
+            report = await organization_refusals.migrate(db, nexus.iam, UNNAMED["module"])
+        assert report is not None and ALPHA in report.failed and not report.pending
+    async with nexus_db() as db:
+        report = await organization_refusals.migrate(db, nexus.iam, UNNAMED["module"])
+    assert report is not None and ALPHA in report.pending
+    assert "pending" in report.to_dict()
+    offer, _deny = WILDCARDS["module"]
+    assert offer_of(_policy(nexus, acme.access_policy_id).document) == offer
+    async with nexus_db() as db:
+        assert await organization_refusals.migrate(db, nexus.iam, KNOWN) is None
 
 
 # -- (e) what the caller does not hold is still refused --------------------------------------

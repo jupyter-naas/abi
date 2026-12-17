@@ -122,25 +122,32 @@ Decision:
   logged), then the change applies, as the caller. IAM's check of what a write adds is unchanged: core
   IAM is not touched.
 - A wildcard of the offer a Deny reaches only in part (every model, `*`, with one model denied; a whole
-  module with one of its agents denied) is refused by IAM as well: the write names it item by item first,
-  what the deployment has (`container_defaults.deployment_known`: the engine's chat models, the modules'
-  items, read only then) within the organization's allow-lists less what is denied. When that list cannot
-  be read, or lists nothing (a registry that answered nothing, a module whose worker is not seen yet), the
+  module with one of its agents denied) is IAM's to decide where "<W> access" is under its organization's
+  (every workspace the code makes): the chain takes the denied part back, IAM accepts it, and a write
+  names nothing and refuses nothing. Where "<W> access" is not under it (the workspace of #2052), IAM
+  refuses it as it is: the write names a wildcard the offer already held item by item first, what the
+  deployment has (`container_defaults.deployment_known`: the engine's chat models, the modules' items,
+  read only then) within the organization's allow-lists less what is denied. When that list cannot be
+  read, or names none of it (a registry that answered nothing, a module whose worker is not seen yet), the
   wildcard is kept and the write refused (`WildcardNotNamedError`, 409, naming what the organization
-  denies; issue #2055), never taken out whole: that would take every model, or a whole module, from the
-  workspace. A change that takes the wildcard out itself (an explicit model list) goes. What a write drops
-  or names first is in its activity's detail (`healed=...`), and logged.
+  denies and why; issue #2055), never taken out whole: that would take every model, or a whole module,
+  from the workspace. A change that takes the wildcard out itself (an explicit model list) goes; one that
+  adds a wildcard is an addition, IAM's to decide (403 there). What a write drops or names first is in its
+  activity's detail (`healed=...`), and logged.
 - **A wildcard named item by item is a list as of then.** Once `*` is written as `gpt-a, gpt-b` (or
   `module/*` as its agents), a model or an agent the deployment adds later does not reach the workspace,
-  as `*` would have: its admins add it. Why: IAM refuses to write a wildcard a Deny reaches even in part
-  (core's "grant only what you hold"), and the offer's sections have no "every one but" form. It concerns
-  only organizations that deny one model or one agent; lifting that in core (a wildcard whose denied part
-  the chain takes back) would make the naming unnecessary.
+  as `*` would have: its admins add it. Why: where "<W> access" is not under its organization's, IAM refuses
+  to write a wildcard a Deny reaches even in part (core's "grant only what you hold"; the chain does not
+  take the denied part back), and the offer's sections have no "every one but" form. It concerns only such
+  workspaces in organizations that deny one model or one agent; a workspace under its organization's (every
+  one the code makes) keeps its wildcard, and a new workspace's is never named.
 - Nobody on a feature the organization refuses (`offered` false) is editable without holding it.
 - `iam/organization_refusals.py` takes what each organization denies out of every recorded "<W> access",
   once, at start (`iam_migrations` `workspace_offers_without_organization_denies_v1`), logged per workspace;
-  a wildcard it cannot name item by item yet (the list unreadable or empty) is kept and leaves the move
-  unrecorded, retried at the next start; what the deployment has is read only when a workspace needs it.
+  a wildcard is named only where "<W> access" is not under its organization's; one it cannot name yet (the
+  list unreadable or empty) is kept and leaves the move unrecorded, retried at the next start, up to
+  `MAX_ATTEMPTS` (5) starts, then recorded with those workspaces `pending` and a warning. Each policy is
+  read once per start, each organization's chain once, and what the deployment has only when needed.
 
 Consequences:
 

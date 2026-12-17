@@ -46,7 +46,6 @@ The groups are made empty: nobody gains or loses access.
 
 from __future__ import annotations
 
-import functools
 import json
 import re
 import time
@@ -404,56 +403,47 @@ def organization_chain(iam: Any, policy_id: str | None) -> list[Any]:
 
 
 def within_its_organization(
-    iam: Any,
-    offer: Offer,
-    organization_access: str | None,
-    container: str,
-    catalog: Known | Callable[[], Known | None] | None = None,
+    iam: Any, offer: Offer, organization_access: str | None, container: str
 ) -> Offer:
     """``offer``, a new workspace's (``container``), met with its organization's access
     (``organization_access``, "<O> access"): nothing the organization refuses, by its
-    allow-list or a Deny (issue #2052); a wildcard a Deny reaches in part named item by
-    item from ``catalog`` (``workspace_offer.without_denied``), called only then when it
-    is a function (issue #2055); one that cannot be named is kept as it is. What is left
-    out, or kept so, is logged. As ``api``."""
+    allow-list or a Deny (issue #2052). A wildcard a Deny reaches only in part (every model
+    with one denied, a whole module with one agent denied) is kept: the workspace's access
+    is made under its organization's, whose chain takes the denied part back, so IAM
+    accepts it, and naming it would only freeze the list (issue #2055). What is left out is
+    logged. As ``api``."""
     if not organization_access:
         return offer
     from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
-        partly_denied,
         refused_part,
         within_organization,
     )
 
     above = organization_chain(iam, organization_access)
-    known = None if callable(catalog) else catalog
-    met = within_organization(offer, above, container, known)
-    if callable(catalog) and partly_denied(met, above, container):
-        met = within_organization(offer, above, container, catalog())
+    met = within_organization(offer, above, container, name_wildcards=False)
     refused = refused_part(offer, met)
     if refused:
         logger.info(f"{container}: not offered, its organization refuses it: {refused}")
-    left = partly_denied(met, above, container)
-    if left:
-        logger.warning(
-            f"{container}: its organization denies part of {left}, kept as it is: what the "
-            "deployment has is not readable (a save names it item by item once it is)"
-        )
     return met
 
 
-def needs_catalog(iam: Any, offer: Offer, organization_access: str | None, container: str) -> bool:
-    """Whether ``offer``, met with its organization's access, holds a wildcard a Deny
-    reaches in part: only then is what the deployment has read (``deployment_known``,
-    issue #2055). As the caller (``api``)."""
-    if not organization_access:
+def is_under(iam: Any, policy: Any, ancestor_id: str | None) -> bool:
+    """Whether ``policy``'s chain in IAM (its parent, the parent's...) reaches the policy
+    ``ancestor_id``: a workspace's "<W> access" under its organization's "<O> access",
+    whose Denies IAM then takes back for whoever writes it. Read as the caller."""
+    if not ancestor_id:
         return False
-    from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
-        partly_denied,
-        within_organization,
-    )
-
-    above = organization_chain(iam, organization_access)
-    return bool(partly_denied(within_organization(offer, above, container), above, container))
+    seen: set[str] = set()
+    parent = getattr(policy, "parent_id", None)
+    while parent and parent not in seen and len(seen) < MAX_CHAIN:
+        if parent == ancestor_id:
+            return True
+        seen.add(parent)
+        try:
+            parent = iam.get_policy(parent).parent_id
+        except (IAMNotFoundError, ResourceNotFoundError):
+            return False
+    return False
 
 
 def known_models() -> frozenset[str] | None:
@@ -1164,13 +1154,6 @@ class ContainerDefaults:
             if ontologies:
                 offer = replace(offer, ontologies_org=offer.ontologies_org | ontologies)
         container = workspace_container(org_id, workspace_id)
-        # What the deployment has, read only for a wildcard its organization denies in part
-        # (issue #2055): the modules over NATS, the model registry.
-        catalog = None
-        if parent and await run_in_threadpool(
-            lambda: _as_api(lambda iam: needs_catalog(iam, offer, parent, container))
-        ):
-            catalog = await deployment_known()
         return await self._record(
             store,
             lambda iam: make_workspace(
@@ -1179,7 +1162,7 @@ class ContainerDefaults:
                 workspace_id,
                 label,
                 parent=parent,
-                offer=within_its_organization(iam, offer, parent, container, catalog),
+                offer=within_its_organization(iam, offer, parent, container),
             ),
         )
 
@@ -1453,7 +1436,6 @@ def apply_seeded_offers(
     report: Report,
     *,
     widen_orgs: bool = True,
-    catalog: Known | Callable[[], Known | None] | None = None,
 ) -> None:
     """A configured workspace's seed (``offers``: ``{workspace id: Offer}``, the
     configuration's own entries) is in its organization's allow-list and its own:
@@ -1479,7 +1461,7 @@ def apply_seeded_offers(
             wanted = instances_only(offer)
             if org_record is not None:
                 wanted = within_its_organization(
-                    iam, wanted, org_record.access_policy_id, record.container, catalog
+                    iam, wanted, org_record.access_policy_id, record.container
                 )
             if widen_offer(iam, record.access_policy_id, wanted):
                 report.offered.append(record.container)
@@ -1538,17 +1520,13 @@ def plan_and_apply(
     its own (``apply_seeded_offers``). As ``api``; pure of the database."""
     offers = offers or {}
     report = Report(notes=list(NOTES))
-    # What names "every model" item by item where an organization denies one, read once
-    # and only then (issue #2055); a whole module's items are not listed at start: such a
-    # wildcard is kept as it is, logged, and named by a save.
-    catalog = functools.cache(lambda: Known(models=known_models())) if offers else None
     missing_orgs = [o for o in sorted(orgs) if org_container(o) not in known]
     missing_workspaces = [
         w for w in sorted(workspaces) if workspace_container(workspaces[w][0], w) not in known
     ]
     if not missing_orgs and not missing_workspaces:
         reparent_workspace_access(iam, workspaces, known, report)
-        apply_seeded_offers(iam, workspaces, known, offers, report, catalog=catalog)
+        apply_seeded_offers(iam, workspaces, known, offers, report)
         return [], report
     # Every policy, listed once: what the move made, and what an attempt made before.
     policies = _pages(iam.list_policies)
@@ -1599,7 +1577,7 @@ def plan_and_apply(
                     parent=parent,
                     made_before=made_before,
                     offer=(
-                        within_its_organization(iam, offer, parent, container, catalog)
+                        within_its_organization(iam, offer, parent, container)
                         if offer is not None
                         else None
                     ),
@@ -1611,7 +1589,7 @@ def plan_and_apply(
             logger.exception(f"No access policy and groups for {container}")
             report.failed.append(f"{container}: {exc}")
     reparent_workspace_access(iam, workspaces, records, report)
-    apply_seeded_offers(iam, workspaces, records, offers, report, widen_orgs=False, catalog=catalog)
+    apply_seeded_offers(iam, workspaces, records, offers, report, widen_orgs=False)
     # The groups are made empty (#1585): who belongs where is theirs from now on, and
     # the roles held before stay attachments until the access move (#1587).
     return made, report
@@ -1816,7 +1794,7 @@ __all__ = [
     "within_its_organization",
     "known_models",
     "deployment_known",
-    "needs_catalog",
+    "is_under",
     "configured_offers",
     "migrate",
     "moves_pending",
