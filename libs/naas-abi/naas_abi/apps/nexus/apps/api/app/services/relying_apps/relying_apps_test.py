@@ -646,15 +646,64 @@ async def test_a_bad_request_is_refused_before_anything_is_checked(nexus, accoun
 
 
 @pytest.mark.asyncio
-async def test_failed_exchanges_are_rate_limited(
+async def test_one_persons_refusals_never_lock_the_portals_other_people_out(
+    nexus, idp, portal_client, account, people, attempts, team
+):
+    """Every exchange of a portal comes from its server: refused grants count per
+    person once the app is authenticated, never against the address."""
+    client, _ = nexus
+    gateway_test._grant_every_agent(team, "member")
+    member = await people.add("member")
+    stranger = await people.add("stranger")  # allowed nothing the portal reaches
+    member_token = sign_in_at_the_provider(idp, portal_client, member)["id_token"]
+    stranger_token = sign_in_at_the_provider(idp, portal_client, stranger)["id_token"]
+    assert exchange(client, member_token, account[1].value).status_code == 200
+    assert attempts == []
+    for _ in range(settings.rate_limit_ip_attempts):
+        refused = exchange(client, stranger_token, account[1].value)
+        assert refused.status_code in (400, 429)
+    # The stranger is limited...
+    assert exchange(client, stranger_token, account[1].value).status_code == 429
+    # ...and nobody else: not the member, not the address.
+    assert exchange(client, member_token, account[1].value).status_code == 200
+    assert not any(endpoint == "iam_token" for _, endpoint in attempts)
+    person_keys = {key for key, endpoint in attempts if endpoint == "iam_token_grant"}
+    assert len(person_keys) == 1
+    (key,) = person_keys
+    assert key.startswith("relying-app:portal:") and stranger.subject not in key
+
+
+@pytest.mark.asyncio
+async def test_tokens_nobody_verifies_count_per_app_with_a_higher_limit(
+    nexus, idp, portal_client, account, people, attempts, team, monkeypatch
+):
+    client, _ = nexus
+    gateway_test._grant_every_agent(team, "member")
+    member = await people.add("member")
+    member_token = sign_in_at_the_provider(idp, portal_client, member)["id_token"]
+    monkeypatch.setattr(settings, "rate_limit_ip_attempts", 2)
+    app_limit = 2 * token_adapter.APP_GRANTS_FACTOR
+    for _ in range(app_limit):
+        assert exchange(client, "not-a-token", account[1].value).status_code == 400
+    assert {key for key, _ in attempts} == {"relying-app:portal"}
+    # Over the app's own limit, the app waits; the address was never counted.
+    assert exchange(client, member_token, account[1].value).status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_an_unauthenticated_flood_is_still_limited_per_address(
     nexus, idp, portal_client, account, people, attempts, team
 ):
     client, _ = nexus
     gateway_test._grant_every_agent(team, "member")
-    user = await people.add("member")
-    id_token = sign_in_at_the_provider(idp, portal_client, user)["id_token"]
-    assert exchange(client, id_token, account[1].value).status_code == 200
-    assert attempts == []
-    for _ in range(settings.rate_limit_ip_attempts):
-        assert exchange(client, "not-a-token", account[1].value).status_code == 400
-    assert exchange(client, id_token, account[1].value).status_code == 429
+    member = await people.add("member")
+    member_token = sign_in_at_the_provider(idp, portal_client, member)["id_token"]
+    for _ in range(settings.rate_limit_ip_attempts // 2):
+        assert exchange(client, member_token, "abi_sk_aaaaaaaaaaaaaaaa_x").status_code == 401
+        missing = client.post(
+            "/api/iam/token",
+            data={"grant_type": EXCHANGE, "subject_token_type": ID_TOKEN, "client_secret": "x"},
+        )
+        assert missing.status_code == 400
+    # Over the address's limit, even the right key waits.
+    assert exchange(client, member_token, account[1].value).status_code == 429

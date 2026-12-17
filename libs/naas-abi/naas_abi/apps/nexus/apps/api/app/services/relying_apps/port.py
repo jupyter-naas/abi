@@ -30,6 +30,31 @@ class RelyingAppsUnavailable(RelyingAppError):
     """The engine's IAM or identity service is not there to decide."""
 
 
+class TooManyGrants(RelyingAppError):
+    """An authenticated app has had too many refused grants of one person (or,
+    when the person is unknown, of anyone) in the window: answered 429."""
+
+    def __init__(self, message: str, retry_after: int) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+class GrantAttempts(ABC):
+    """The refused grants of an authenticated app, counted per person (the
+    verified ``(issuer, sub)``), else per app with a higher limit. Never per
+    address: every exchange of a portal comes from its server, and one person's
+    refusals must not lock the others out."""
+
+    @abstractmethod
+    async def ensure(self, key: str, *, person: bool) -> None:
+        """``TooManyGrants`` when ``key`` is over its limit (a person's, or an app's
+        when ``person`` is False)."""
+
+    @abstractmethod
+    async def record(self, key: str) -> None:
+        """Count one refused grant against ``key``."""
+
+
 @dataclass(frozen=True)
 class ClientAccount:
     """The service account a valid key belongs to."""

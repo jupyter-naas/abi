@@ -97,3 +97,12 @@ has no Nexus session of the person and must not hold one.
   the user id>`): a chat id is sent back by the client and proves nothing, so a portal
   holding several people's replies cannot resume one person's thread as another.
   Gateway chats started before this change start a fresh agent memory.
+- Refused grants are counted per person (the verified `(issuer, sub)`, hashed), else per
+  app with ten times the per-address limit, once the app is authenticated; only the
+  unauthenticated failures (`invalid_client`, `invalid_request`) count against the
+  caller's address. All of a portal's exchanges come from its server: one refused
+  person (suspended, never signed in, a session retrying) must not lock the others out.
+- Once gateway turns are recorded as Nexus conversations (#2050), that write is decided
+  within the token's scope too: an app whose scope does not include `nexus:SendMessage`
+  on the workspace's conversations has its people's turns answered but not listed in
+  Nexus. Give the app that action when its chats must appear in Nexus.

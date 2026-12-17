@@ -43,6 +43,7 @@ from naas_abi.apps.nexus.apps.api.app.services.rate_limit import (
     get_rate_limit_identifier,
     record_attempt,
 )
+from naas_abi.apps.nexus.apps.api.app.services.relying_apps.port import GrantAttempts
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
 from naas_abi_core import logger
 from naas_abi_core.services.iam.IAMPorts import (
@@ -59,6 +60,10 @@ ISSUED_ACCESS_TOKEN = "urn:ietf:params:oauth:token-type:access_token"
 _service = ApiKeyService()
 # The rate limit's name for failed exchanges at the token endpoint.
 TOKEN_ENDPOINT = "iam_token"
+# A relying app's refused grants, per person (else per app), once the app is authenticated.
+GRANT_ENDPOINT = "iam_token_grant"
+# The per-app limit (person unknown) is this many times the per-address one.
+APP_GRANTS_FACTOR = 10
 
 
 def get_api_key_service() -> ApiKeyService:
@@ -268,26 +273,51 @@ def _client_credentials(request: Request, fields: dict[str, str]) -> tuple[str |
     return unquote_plus(client_id) or None, unquote_plus(secret)
 
 
+class _GrantAttempts(GrantAttempts):
+    """The refused grants of an authenticated relying app, in the rate limit's
+    table: per person (``rate_limit_attempts``), else per app (ten times the
+    per-address limit)."""
+
+    async def ensure(self, key: str, *, person: bool) -> None:
+        from naas_abi.apps.nexus.apps.api.app.services.relying_apps.port import (
+            TooManyGrants,
+        )
+
+        limit = (
+            settings.rate_limit_attempts
+            if person
+            else settings.rate_limit_ip_attempts * APP_GRANTS_FACTOR
+        )
+        try:
+            await ensure_under_limit(key, GRANT_ENDPOINT, limit)
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_429_TOO_MANY_REQUESTS:
+                raise
+            raise TooManyGrants(
+                f"too many refused grants ({'person' if person else 'app'})",
+                retry_after=settings.rate_limit_window_seconds,
+            ) from None
+
+    async def record(self, key: str) -> None:
+        await record_attempt(key, GRANT_ENDPOINT)
+
+
 async def _relying_app_token(request: Request, fields: dict[str, str]) -> TokenResponse:
     """A registered relying app's token of the person whose ID token it presents
-    (RFC 8693, ``services/relying_apps``). ``invalid_client`` (401) for the app,
-    ``invalid_grant`` (400) for the person, whatever the cause; both are counted
-    against the caller's address."""
+    (RFC 8693, ``services/relying_apps``). ``invalid_client`` (401) for the app and
+    ``invalid_request`` (400), counted against the caller's address; ``invalid_grant``
+    (400) for the person, whatever the cause, counted per person once the app is
+    authenticated (else per app), so that one person's refusals never lock the
+    portal's other people out (all its exchanges come from one address)."""
     from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
     from naas_abi.apps.nexus.apps.api.app.services.relying_apps import runtime as relying
     from naas_abi.apps.nexus.apps.api.app.services.relying_apps.port import (
         InvalidClient,
         InvalidGrant,
         RelyingAppsUnavailable,
+        TooManyGrants,
     )
 
-    client_id, secret = _client_credentials(request, fields)
-    subject_token = fields.get("subject_token", "")
-    subject_token_type = fields.get("subject_token_type", "")
-    if not secret or not subject_token or not subject_token_type:
-        raise HTTPException(status_code=400, detail="invalid_request")
-    if fields.get("requested_token_type", ISSUED_ACCESS_TOKEN) != ISSUED_ACCESS_TOKEN:
-        raise HTTPException(status_code=400, detail="invalid_request")
     if credentials.IAM() is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -295,15 +325,36 @@ async def _relying_app_token(request: Request, fields: dict[str, str]) -> TokenR
         )
     caller = get_rate_limit_identifier(request)
     await ensure_under_limit(caller, TOKEN_ENDPOINT, settings.rate_limit_ip_attempts)
+
+    async def bad_request() -> HTTPException:
+        await record_attempt(caller, TOKEN_ENDPOINT)
+        return HTTPException(status_code=400, detail="invalid_request")
+
+    client_id, secret = _client_credentials(request, fields)
+    subject_token = fields.get("subject_token", "")
+    subject_token_type = fields.get("subject_token_type", "")
+    if not secret or not subject_token or not subject_token_type:
+        raise await bad_request()
+    if fields.get("requested_token_type", ISSUED_ACCESS_TOKEN) != ISSUED_ACCESS_TOKEN:
+        raise await bad_request()
+    grants = _GrantAttempts()
     try:
         exchanged = await relying.service().exchange(
             client_id=client_id,
             client_secret=secret,
             subject_token=subject_token,
             subject_token_type=subject_token_type,
+            grants=grants,
         )
     except ValueError:
-        raise HTTPException(status_code=400, detail="invalid_request") from None
+        raise await bad_request() from None
+    except TooManyGrants as exc:
+        logger.info(f"Relying app token refused (rate limit): {exc}")
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many attempts. Please try again later.",
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from None
     except RelyingAppsUnavailable as exc:
         logger.warning(f"A relying app's token could not be made: {exc}")
         raise HTTPException(
@@ -320,7 +371,7 @@ async def _relying_app_token(request: Request, fields: dict[str, str]) -> TokenR
             headers={"WWW-Authenticate": "Basic"},
         ) from None
     except InvalidGrant as exc:
-        await record_attempt(caller, TOKEN_ENDPOINT)
+        # Counted per person (or per app) by the service, never per address.
         logger.info(f"Relying app token refused (grant): {exc}")
         raise HTTPException(status_code=400, detail="invalid_grant") from None
     except Exception:  # noqa: BLE001 - never echo what an exchange failed on

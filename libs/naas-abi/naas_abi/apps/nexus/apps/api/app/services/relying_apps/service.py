@@ -26,21 +26,28 @@ service key (``abi_sk_``), for a token of the person:
    app renews it with a fresh ID token (a refresh at its provider).
 
 Every refusal is ``InvalidClient`` (the app) or ``InvalidGrant`` (the person),
-whatever its cause; the log names the cause, never a token or a key.
+whatever its cause; the log names the cause, never a token or a key. The
+token endpoint counts the app's failures against the caller's address; once
+the app is authenticated, refused grants are counted per person (``GrantAttempts``,
+else per app): one person's refusals never lock a portal's other people out.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.relying_apps import registry
 from naas_abi.apps.nexus.apps.api.app.services.relying_apps.port import (
+    GrantAttempts,
     InvalidClient,
     InvalidGrant,
+    NexusUser,
     RelyingAppEngine,
     RelyingAppUsers,
 )
@@ -88,6 +95,7 @@ class RelyingAppService:
         client_secret: str,
         subject_token: str,
         subject_token_type: str,
+        grants: GrantAttempts | None = None,
     ) -> Exchanged:
         """The person's token for the app; ``InvalidClient``, ``InvalidGrant`` or
         ``RelyingAppsUnavailable`` otherwise. ``ValueError`` for a request that is
@@ -96,9 +104,40 @@ class RelyingAppService:
             raise ValueError("a relying app exchanges an ID token")
         app = await self._client(client_id, client_secret)
         await self._check_provider(app)
-        verified = await asyncio.to_thread(
-            self._engine.verify_id_token, subject_token, client_id=app.idp_client_id
+        # The app is authenticated: what fails from here on is the person's grant,
+        # counted per person (else per app), never against the app's address.
+        app_key = f"relying-app:{app.id}"
+        if grants is not None:
+            await grants.ensure(app_key, person=False)
+        try:
+            verified = await asyncio.to_thread(
+                self._engine.verify_id_token, subject_token, client_id=app.idp_client_id
+            )
+        except InvalidGrant:
+            if grants is not None:
+                await grants.record(app_key)
+            raise
+        person_key = f"{app_key}:{_person_digest(verified.issuer, verified.subject)}"
+        if grants is not None:
+            await grants.ensure(person_key, person=True)
+        try:
+            user, scope, ttl = await self._grant(app, verified)
+        except InvalidGrant:
+            if grants is not None:
+                await grants.record(person_key)
+            raise
+        issued = await asyncio.to_thread(
+            lambda: self._engine.issue(user.id, app_id=app.id, scope=scope, ttl_seconds=ttl)
         )
+        logger.info(f"Relying app {app.id} was given a token of {user.id} ({ttl} s)")
+        return Exchanged(token=issued, app=app, user_id=user.id)
+
+    async def _grant(
+        self, app: RelyingAppConfig, verified: VerifiedToken
+    ) -> tuple[NexusUser, list[dict[str, Any]], int]:
+        """The person of a verified ID token, the app's scope and the token's
+        lifetime; ``InvalidGrant`` for a token that is not the app's or a person who
+        gets nothing."""
         if verified.provider != app.provider:
             raise InvalidGrant(f"the token is from {verified.provider}, not {app.provider}")
         # Checked here too, whatever the engine did: an engine that predates the
@@ -120,11 +159,7 @@ class RelyingAppService:
         ttl = min(MAX_TOKEN_SECONDS, int(verified.expires_at - self._clock()))
         if ttl < 1:
             raise InvalidGrant("the ID token has expired")
-        issued = await asyncio.to_thread(
-            lambda: self._engine.issue(user.id, app_id=app.id, scope=scope, ttl_seconds=ttl)
-        )
-        logger.info(f"Relying app {app.id} was given a token of {user.id} ({ttl} s)")
-        return Exchanged(token=issued, app=app, user_id=user.id)
+        return user, scope, ttl
 
     async def _check_provider(self, app: RelyingAppConfig) -> None:
         """The app's provider is configured and its client there is not Nexus's
@@ -152,6 +187,11 @@ class RelyingAppService:
         ):
             raise InvalidClient(f"the key of {account.name} is no relying app's")
         return app
+
+
+def _person_digest(issuer: str, subject: str) -> str:
+    """A person's rate-limit key: their identity, hashed (the table holds no sub)."""
+    return hashlib.sha256(f"{issuer}\n{subject}".encode()).hexdigest()[:32]
 
 
 def issued_to(verified: VerifiedToken, client_id: str) -> bool:
