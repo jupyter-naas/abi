@@ -15,7 +15,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { ArrowLeft, ArrowUpRight, Pencil, Save, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, ImageOff, Pencil, Save, Trash2, X } from 'lucide-react';
 import { InstanceHeader } from '@/components/access/instance-header';
 import { ImageSquare } from '@/components/image-square';
 import { OntologyTopicIcon } from '@/components/ontology/ontology-topic-icon';
@@ -30,6 +30,7 @@ import { getApiUrl } from '@/lib/config';
 import { explorerRequest, type ExplorerCatalog } from '@/lib/graph-explorer';
 import { classDefinitionHref } from '@/lib/graph-instance-browser';
 import { uploadObjectImage } from '@/lib/image-square';
+import { browserInstanceImageSrc } from '@/lib/instance-image';
 import { resolveInstanceDisplayTitle, shortenInstanceTitle } from '@/lib/instance-display-title';
 import {
   draftLogos,
@@ -249,24 +250,39 @@ function PropertyField({
   group,
   values,
   editable,
+  preview,
+  workspaceId,
   onChange,
 }: {
   index: number;
   group: PropertyGroup;
   values: string[];
   editable: boolean;
+  /** A logo's property: each value shown as its image beside it. */
+  preview?: 'url' | 'path';
+  workspaceId: string;
   onChange: (values: string[]) => void;
 }) {
   const [editing, setEditing] = useState<number | null>(null);
   const id = `individual-property-${index}`;
+  const thumb = (value: string) =>
+    preview && value.trim() ? <LogoThumb workspaceId={workspaceId} source={{ kind: preview, value: value.trim() }} /> : null;
   if (group.values.length <= 1 && values.length <= 1) {
     const value = values[0] ?? '';
+    const box = <ValueBox id={id} value={value} label={group.label} title={group.uri} onChange={editable ? (next) => onChange([next]) : undefined} />;
     return (
       <div className={cn('account-profile-field', isLong(value) && 'access-policy-description-field')} key={id}>
         <label className="account-profile-field-label" htmlFor={id} title={group.uri}>
           {group.label}
         </label>
-        <ValueBox id={id} value={value} label={group.label} title={group.uri} onChange={editable ? (next) => onChange([next]) : undefined} />
+        {preview ? (
+          <div className="graph-individual-value-with-thumb">
+            {thumb(value)}
+            {box}
+          </div>
+        ) : (
+          box
+        )}
       </div>
     );
   }
@@ -278,6 +294,7 @@ function PropertyField({
       <ul className="graph-individual-values" aria-labelledby={`${id}-label`}>
         {values.map((value, at) => (
           <li key={at} className="graph-individual-value">
+            {thumb(value)}
             {editing === at && editable ? (
               <ValueBox
                 id={`${id}-${at}`}
@@ -321,6 +338,28 @@ function PropertyField({
         {!values.length ? <li className="graph-individual-value text-muted-foreground">All values removed: saving deletes them.</li> : null}
       </ul>
     </div>
+  );
+}
+
+/** A logo value's image, small, beside it in its field; a broken one says it does not load. */
+function LogoThumb({ workspaceId, source }: { workspaceId: string; source: LogoSource }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const src = useLogoSrc(workspaceId, source, (value) => setFailed(value));
+  const resolved = src ? browserInstanceImageSrc(src) : undefined;
+  const broken = failed === source.value;
+  return (
+    <span
+      className="graph-individual-value-thumb"
+      data-logo-preview={broken ? 'broken' : resolved ? 'image' : 'loading'}
+      title={broken ? (source.kind === 'path' ? 'No image at this path in the files you can read.' : 'This image does not load (the link is dead or refuses this site).') : source.value}
+    >
+      {broken ? (
+        <ImageOff size={16} aria-label="Image does not load" />
+      ) : resolved ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img key={resolved} src={resolved} alt="" onError={() => setFailed(source.value)} />
+      ) : null}
+    </span>
   );
 }
 
@@ -732,6 +771,8 @@ export function GraphIndividualPage({
                     group={group}
                     values={draftValues(group, values)}
                     editable={canWrite}
+                    workspaceId={workspaceId}
+                    preview={isLogoUrlProperty(group.uri, group.label) ? 'url' : isLogoPathProperty(group.uri, group.label) ? 'path' : undefined}
                     onChange={(next) => setValues((old) => ({ ...old, [group.uri]: next }))}
                   />
                 ))}
