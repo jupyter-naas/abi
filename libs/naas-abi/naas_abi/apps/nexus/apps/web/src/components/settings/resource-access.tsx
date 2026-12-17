@@ -297,9 +297,21 @@ export function ResourceAccessEditor({
                   <Checkbox
                     checked={!!policy.read_all}
                     onCheckedChange={(checked) =>
-                      changeOption({ read_all: checked }, `Read all graphs: ${checked ? 'on' : 'off'}.`)
+                      changeOption(
+                        { read_all: checked, write_all: checked && !!policy.write_all },
+                        `Read all graphs: ${checked ? 'on' : 'off'}.`,
+                      )
                     }
                     label="Read all graphs, including future graphs"
+                  />
+                  <Checkbox
+                    checked={!!policy.read_all && !!policy.write_all}
+                    disabled={!policy.read_all}
+                    onCheckedChange={(checked) =>
+                      changeOption({ write_all: checked }, `Edit all graphs: ${checked ? 'on' : 'off'}.`)
+                    }
+                    label="Edit all graphs, including future graphs (the schema graph excepted)"
+                    data-graphs-write-all=""
                   />
                   <Checkbox
                     checked={!!policy.include_owned}
@@ -417,10 +429,12 @@ export function ResourceAccessEditor({
                                     ? 'The schema graph is read-only'
                                     : owned
                                       ? 'Included as a workspace-owned graph'
-                                      : undefined
+                                      : policy.read_all && policy.write_all
+                                        ? 'Included by Edit all graphs'
+                                        : undefined
                                 }
                                 checked={item.editable}
-                                disabled={saving || item.read_only || owned}
+                                disabled={saving || item.read_only || owned || (!!policy.read_all && !!policy.write_all)}
                                 onCheckedChange={(checked) => toggleGraph(item.id, 'write', checked)}
                               />
                             </td>

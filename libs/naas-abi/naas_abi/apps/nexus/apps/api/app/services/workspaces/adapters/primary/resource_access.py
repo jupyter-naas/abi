@@ -301,6 +301,9 @@ async def _require_graph_rights(user: Any, current: dict, data: dict) -> None:
     if data["read_all"] and not current["read_all"]:
         if not await authz.allowed("ManageSystem", user=user):
             raise HTTPException(403, "Sharing every graph is for platform administrators.")
+    if data.get("write_all") and not current.get("write_all"):
+        if not await authz.allowed("ManageSystem", user=user):
+            raise HTTPException(403, "Writing every graph is for platform administrators.")
 
 
 def _held(kind: Kind, data: dict) -> set[str]:
