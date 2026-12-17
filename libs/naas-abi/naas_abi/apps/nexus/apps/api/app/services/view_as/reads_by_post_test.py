@@ -30,6 +30,9 @@ ALLOWED = {
     "/api/graph/explorer/overview",
     "/api/graph/explorer/instances",
     "/api/graph/explorer/network",
+    "/api/graph/explorer/neighbors",
+    "/api/graph/nodes/definitions",
+    "/api/graph/nodes/triples",
     "/api/graph/discovery/relation-targets",
     "/api/graph/discovery/properties",
     "/api/graph/discovery/instances",
@@ -68,6 +71,7 @@ REFUSED = {
     "/api/apps/sso-token",
     "/api/chat/conversations/{conversation_id}/export",
     "/api/graph/analyze",  # a multipart upload of the import flow
+    "/api/graph/explorer/recount",  # a count stored for every reader
     "/api/files/archives",  # the person's own prepared archive
 }
 

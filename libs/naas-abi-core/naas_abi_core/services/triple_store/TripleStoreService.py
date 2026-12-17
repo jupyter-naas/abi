@@ -197,6 +197,12 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
         backed by, mirroring ``ObjectStorageService.adapter``."""
         return self.__triple_store_adapter
 
+    @property
+    def supports_graph_management(self) -> bool:
+        return bool(
+            getattr(self.__triple_store_adapter, "supports_graph_management", True)
+        )
+
     def _schema_graph_bootstrapped(self) -> bool:
         """Return True when the built-in schema vocabulary is already in the store.
 

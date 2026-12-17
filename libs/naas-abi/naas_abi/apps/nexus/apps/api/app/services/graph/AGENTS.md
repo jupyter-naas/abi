@@ -62,7 +62,8 @@ rule of its own.
 - **Nothing follows memberships.** A person given a graph through W holds it while they
   belong to W's groups; leaving ends it at the next decision. An organization's admin,
   in none of W's groups, is not given W's graphs (nor held by its Denies).
-- `read_all` names patterns, so a graph created later in the organization is read too;
+- `read_all` names patterns, so a graph created later in the organization is read too
+  (`write_all`, with it, writes them the same way, the schema graph excepted);
   only those placed in the workspace's own organization (its own for a workspace in
   none), plus the schema graph: never another organization's, nor another personal
   workspace's, nor a platform graph (named in `read` to be given).
@@ -80,6 +81,32 @@ rule of its own.
   of the graphs its scope reads (`_scope_cache_key`); a write advances its graph's
   generation (`_invalidate_graph_cache`), so only scopes reading that graph miss.
   The cache directory is pruned by age and count (`_prune_cache_dir`).
+- **Platform Settings reads the Explorer over every graph.** `/admin/explorer/{catalog,
+  overview,instances,network}` are for platform administrators alone (`require_superadmin`):
+  the scope is `platform_scope`, the whole catalog read only (`PLATFORM_SCOPE`, never a
+  workspace id), and the kernel still decides each call as the caller. The workspace
+  routes keep their own scope. Both overviews name each graph's owner workspace (its IAM
+  placement) and carry `can_write` and the catalog's `updated_at` (`dcterms:modified`,
+  else `created`), the properties of the web's graphs database.
+- **Snapshots of the triple store** (#1738, ADR `20261202_triple_store_snapshots`).
+  `/admin/snapshots` (`graph__primary_adapter__snapshots.py`, mounted on this router,
+  `require_superadmin`): `GET` lists them with the latest runs, `POST` starts the
+  snapshot job, `POST /{id}/restore` (`{graph}` or `{all: true}`, `confirm` = the id)
+  starts the restore job. Runs start through `snapshots.SnapshotJobs` (adapter
+  `adapters/secondary/snapshot_jobs_admin.py`, the jobs admin) and answer 202 with
+  the run id; checked first: 404 unknown snapshot or graph, 409 unfinished, 400
+  confirm, 501 a store without named graphs, 503 no snapshot service or job host.
+  Tests: `graph_snapshots_test.py`.
+- **The graph read model** (#1737, ADR `20261202_graph_read_model`, package
+  `services/graph_read_model/`). `GraphService(read_model=...)` tells it of every
+  successful write (`_projected`: never raises) and reads the list (`list_graphs`), the
+  overview's and catalog's counts (`_graph_snapshots`: never counted while the page waits,
+  `computed_at` in the answer) and the term search (`search_terms`) from it. Without a
+  read model (tests, `read_model=None`) every read is the triple store's, as before. Its
+  source is `adapters/secondary/read_model_source.py` (as `api`). Routes
+  (`graph__primary_adapter__read_model.py`, mounted on this router): `GET /terms/search`
+  (the pickers), `GET /admin/read-model`, `POST /admin/read-model/rebuild`. Tests:
+  `graph_read_model_test.py` (real IAM and store), `graph_read_model_routes_test.py`.
 - **The catalog is kept in the process** (#1849). Nexus's catalog (the
   `KnowledgeGraph` rows of `graph/nexus`: label, role) is read as `api` for no user,
   so it is the same for every caller; `_CATALOG` keeps it per catalog store, as a

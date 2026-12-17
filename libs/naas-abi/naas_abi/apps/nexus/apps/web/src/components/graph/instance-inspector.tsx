@@ -27,13 +27,17 @@ function compactUri(uri: string): string {
   return uri.split(/[#/]/).filter(Boolean).pop() || uri;
 }
 
-export function InstanceInspector({ instance, graphUri, graphLabel, workspaceId, onClose, onSelectInstance }: {
+export function InstanceInspector({ instance, graphUri, graphLabel, workspaceId, onClose, onSelectInstance, onOpenPage, headless = false }: {
   instance: DiscoveryInstance;
   graphUri: string;
   graphLabel?: string;
   workspaceId: string;
   onClose: () => void;
   onSelectInstance?: (instance: DiscoveryInstance) => void;
+  /** The Knowledge graph opens the individual's own page there; elsewhere the full page is the editor. */
+  onOpenPage?: () => void;
+  /** Without its own heading (name, IRI, class): a panel that already shows them. */
+  headless?: boolean;
 }) {
   const [roleFilter, setRoleFilter] = useState<'domain' | 'range'>('domain');
   const loadIcons = useOntologyIconsStore(state => state.load);
@@ -51,15 +55,20 @@ export function InstanceInspector({ instance, graphUri, graphLabel, workspaceId,
   const relations = (detail?.relations ?? []).filter(relation => relation.role === roleFilter);
 
   return <section className="graph-instance-inspector" aria-label="Instance details">
-    <header className="graph-browser-heading">
+    {headless ? null : <header className="graph-browser-heading">
       <div><OntologyTopicIcon subject={{ id: classUri, name: classLabel || label, type: 'entity' }} /><h2>{label}</h2>
         {instance.uri ? <p className="graph-inspector-uri">{instance.uri}</p> : null}
         {classUri && <Link className="graph-browser-class-link" href={classDefinitionHref(workspaceId, classUri)}>{classLabel}<ArrowUpRight size={13} /></Link>}
       </div>
       <button className="graph-browser-icon-button" type="button" aria-label="Close inspector" onClick={onClose}><X size={16} /></button>
-    </header>
+    </header>}
     <div className="graph-inspector-content">
-      <p className="graph-browser-scope" title={graphUri}>Graph · {graphLabel || compactUri(graphUri)}</p>
+      <section className="graph-inspector-section graph-inspector-graph"><h3>Graph</h3>
+        <dl className="graph-inspector-properties">
+          <div><dt>label</dt><dd>{graphLabel || compactUri(graphUri)}</dd></div>
+          <div><dt>uri</dt><dd className="graph-inspector-graph-uri">{graphUri}</dd></div>
+        </dl>
+      </section>
       {loading ? <p className="graph-browser-message" role="status">Loading details…</p> : error ? <p className="graph-browser-message" role="alert">{error} <button type="button" onClick={retry}>Retry</button></p> : detail && <>
         <section className="graph-inspector-section"><h3>Properties <small>{detail.data_properties.length}</small></h3>
           {detail.data_properties.length ? <dl className="graph-inspector-properties">{sortInstanceProperties(detail.data_properties).map((property, index) => <div key={`${property.predicate_uri}:${index}`}><dt title={property.predicate_uri}>{property.predicate_label || compactUri(property.predicate_uri)}</dt><dd>{property.value}</dd></div>)}</dl> : <p className="graph-browser-muted">No properties recorded.</p>}
@@ -74,6 +83,8 @@ export function InstanceInspector({ instance, graphUri, graphLabel, workspaceId,
       </>}
       <details className="graph-inspector-identifiers"><summary>Identifiers</summary><dl>{classUri && <><dt>Class</dt><dd>{classUri}</dd></>}<dt>Graph</dt><dd>{graphUri}</dd></dl></details>
     </div>
-    <footer className="graph-inspector-footer"><Link href={individualHref(workspaceId, graphUri, classUri, instance.uri)}>Open full page <ArrowUpRight size={14} /></Link></footer>
+    {!headless && <footer className="graph-inspector-footer">{onOpenPage
+      ? <button type="button" onClick={onOpenPage}>Open page <ArrowUpRight size={14} /></button>
+      : <Link href={individualHref(workspaceId, graphUri, classUri, instance.uri)}>Open full page <ArrowUpRight size={14} /></Link>}</footer>}
   </section>;
 }

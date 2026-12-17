@@ -16,12 +16,16 @@ class ArchivingAdapter:
         return {"naas_abi_core.event_archive": "archive owner"}
 
 
-def bare_engine(nats, *services, dataset=None, facades=None) -> Engine:
+def bare_engine(
+    nats, *services, dataset=None, facades=None, snapshots=None, configuration=None
+) -> Engine:
     """``dataset`` is the engine's own dataset service; ``facades`` the NATS
     view handed to modules and dependencies (``Engine.services``)."""
     engine = Engine.__new__(Engine)
     engine._Engine__modules = {"some.module": "module"}  # type: ignore[attr-defined]
-    engine._Engine__configuration = SimpleNamespace(nats=nats)  # type: ignore[attr-defined]
+    engine._Engine__configuration = SimpleNamespace(  # type: ignore[attr-defined]
+        nats=nats, services=configuration
+    )
     engine._Engine__nats_dependencies = (  # type: ignore[attr-defined]
         None if facades is None else SimpleNamespace(module_services=facades)
     )
@@ -29,6 +33,8 @@ def bare_engine(nats, *services, dataset=None, facades=None) -> Engine:
         all=list(services),
         dataset_available=lambda: dataset is not None,
         dataset=dataset,
+        triple_store_snapshot_available=lambda: snapshots is not None,
+        triple_store_snapshot=snapshots,
     )
     return engine
 
@@ -67,6 +73,33 @@ def test_dataset_maintenance_runs_on_the_engines_own_dataset_service():
 
     assert isinstance(jobs, DatasetMaintenanceJobs)
     assert jobs.service is owner
+
+
+def test_triple_store_snapshots_run_on_the_configured_schedule():
+    from naas_abi_core.engine.engine_configuration.EngineConfiguration_TripleStoreService import (
+        TripleStoreSnapshotsConfiguration,
+    )
+    from naas_abi_core.services.triple_store_snapshot.TripleStoreSnapshotJobs import (
+        SNAPSHOT_JOB,
+        TRIPLE_STORE_SNAPSHOT_JOBS_OWNER,
+        TripleStoreSnapshotJobs,
+    )
+
+    service = object()
+    settings = TripleStoreSnapshotsConfiguration(schedule="0 0 4 * * *", retention=3)
+    engine = bare_engine(
+        object(),
+        snapshots=service,
+        configuration=SimpleNamespace(triple_store=SimpleNamespace(snapshots=settings)),
+    )
+
+    jobs = engine.job_owners()[TRIPLE_STORE_SNAPSHOT_JOBS_OWNER]
+
+    assert isinstance(jobs, TripleStoreSnapshotJobs)
+    assert jobs.service is service
+    assert jobs.retention == 3
+    (cron,) = next(j for j in jobs.jobs if j.name == SNAPSHOT_JOB).triggers
+    assert cron.expression == "0 0 4 * * *"
 
 
 def test_cross_domain_jobs_offered_by_adapters_keep_the_network_facades():

@@ -1,4 +1,3 @@
-import { systemRoute } from './ontology-navigation';
 import { buildOntologySystems, type OntologySystem } from './ontology-system-graph';
 import type { DictionaryTerm } from './ontology-dictionary-tree';
 
@@ -24,11 +23,12 @@ export function systemOntologyPaths(terms: DictionaryTerm[], query: string): Set
     .flatMap(term => term.sources?.map(source => source.path) || []));
 }
 
-/** Changing scope returns to its overview; drilling down keeps the checkbox selection. */
+/** The checkbox only changes which systems are in scope. It stays on the current page. */
 export function systemFilterRoute(query: string, selected: string[]) {
-  const next = systemRoute(query);
+  const next = new URLSearchParams(query);
   next.delete('systemFilter');
   next.delete('processView');
+  ['system', 'subsystem', 'process'].forEach(key => next.delete(key));
   [...new Set(selected)].sort().forEach(id => next.append('systemFilter', id));
   return next;
 }
