@@ -133,10 +133,15 @@ def render_asked_to_join(
         "Nothing changes until you accept: sign in and answer the invitation.\n\n"
         f"Sign in: {url}\n"
     )
-    html = (
-        f"<p>{escape(who)} invited you to join <b>{escape(app_name)}</b> as {escape(where)}.</p>"
-        "<p>Nothing changes until you accept: sign in and answer the invitation.</p>"
-        f'<p><a href="{escape(url, quote=True)}">Sign in</a></p>'
+    html = branded_email(
+        heading=subject,
+        paragraphs=[
+            f"{who} invited you to join {app_name} as {where}.",
+            "Nothing changes until you accept: sign in and answer the invitation.",
+        ],
+        button_label="Sign in",
+        button_url=url,
+        app_name=app_name,
     )
     return subject, text, html
 
