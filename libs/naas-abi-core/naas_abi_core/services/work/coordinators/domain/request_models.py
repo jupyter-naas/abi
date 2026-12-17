@@ -53,6 +53,11 @@ class RequestNotFound(RequestRefused, LookupError):
     """No request of that number."""
 
 
+class RightsUnread(RequestRefused):
+    """The right of the coordinator's person could not be read at an approval: nothing changed, the request is still
+    open; approve it again later."""
+
+
 class NoMaster(CoordinatorError):
     """`coordinator_master_send` with no live Master of its own."""
 

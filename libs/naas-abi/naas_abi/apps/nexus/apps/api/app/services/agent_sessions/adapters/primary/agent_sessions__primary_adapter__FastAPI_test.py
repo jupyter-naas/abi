@@ -753,12 +753,17 @@ def test_a_start_with_a_repository_the_caller_may_not_read_is_refused_with_no_ac
 def test_a_coordinator_s_session_title_names_its_workspace_by_its_name(tmp_path):
     """The work service titles a coordinator's session with its workspace's id
     ("Coordinator · ws-1/web"): the Agents page shows the workspace's name, as
-    the coordinators panel does. Other titles stay as they are."""
+    the coordinators panel does. Other titles stay as they are, and a title names
+    no workspace but the session's own: its owner chooses it."""
     with sessions_iam() as nexus, document_root(tmp_path) as documents:
         service = build_service(tmp_path, nexus, documents)
         service.start_runner("engine-1")
         try:
-            app = build_app(nexus, service, workspace_names={"ws-1": "Design Team"})
+            app = build_app(
+                nexus,
+                service,
+                workspace_names={"ws-1": "Design Team", "ws-2": "Secret Team"},
+            )
             client = TestClient(app)
             body = {"workspace_id": "ws-1", "profile_id": "fake"}
             coordinator = _send(
@@ -767,11 +772,18 @@ def test_a_coordinator_s_session_title_names_its_workspace_by_its_name(tmp_path)
             assert coordinator.status_code == 201, coordinator.text
             plain = _send(client, "alice", "POST", PREFIX, {**body, "title": "ws-1 notes"})
             assert plain.status_code == 201, plain.text
+            other = _send(
+                client, "alice", "POST", PREFIX, {**body, "title": "Coordinator · ws-2/web"}
+            )
+            assert other.status_code == 201, other.text
 
             listed = _send(client, "alice", "GET", f"{PREFIX}?workspace_id=ws-1", None)
             titles = {item["id"]: item["title"] for item in listed.json()["items"]}
             assert titles[coordinator.json()["id"]] == "Coordinator · Design Team/web"
             assert titles[plain.json()["id"]] == "ws-1 notes"
+            assert titles[other.json()["id"]] == "Coordinator · ws-2/web"
+            one_other = _send(client, "alice", "GET", f"{PREFIX}/{other.json()['id']}", None)
+            assert one_other.json()["title"] == "Coordinator · ws-2/web"
             one = _send(client, "alice", "GET", f"{PREFIX}/{coordinator.json()['id']}", None)
             assert one.json()["title"] == "Coordinator · Design Team/web"
         finally:

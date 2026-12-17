@@ -46,6 +46,7 @@ from naas_abi_core.services.work.coordinators.domain.request_models import (
     RequestNotFound,
     RequestRefused,
     RequestState,
+    RightsUnread,
     Step,
     StepKind,
 )
@@ -1330,6 +1331,29 @@ async def test_a_halted_coordinator_s_open_requests_go_stale_and_its_wake_waits(
     )
     assert await desk.requests.open(WEB) == []
     assert desk.tasks.done == [] and desk.tasks.landed == []
+
+
+async def test_a_right_not_read_at_an_approval_decides_nothing(desk):
+    """A read error of the person's right refuses this approval only: the request stays open, nothing runs, and the
+    next approval, with the right read, runs it."""
+    asked = await desk.ask()
+    reads: list[str] = []
+
+    async def rights(key) -> str | None:
+        reads.append(str(key))
+        if len(reads) == 1:
+            raise RuntimeError("IAM did not answer")
+        return None  # she still may
+
+    desk.requests._rights = rights
+    with pytest.raises(RightsUnread, match="still open"):
+        await desk.requests.approve(asked.id, by=ANN)
+    assert (await desk.requests.get(asked.id)).state is RequestState.OPEN
+    assert desk.tasks.done == []
+
+    approved = await desk.requests.approve(asked.id, by=ANN)
+    assert approved.state is RequestState.APPROVED
+    assert len(reads) == 2
 
 
 async def test_an_approval_asks_the_right_of_the_coordinator_s_person_again(desk):

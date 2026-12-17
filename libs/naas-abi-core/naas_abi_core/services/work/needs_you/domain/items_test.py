@@ -250,13 +250,13 @@ async def test_a_wait_on_no_person_goes_to_the_projects_request_approvers(world)
 async def test_a_wait_on_a_person_who_left_goes_to_the_approvers_and_never_to_them(
     world,
 ):
-    """Ann left the organisation: the wait on her closes in her inbox and goes to those who answer requests on its
-    project. Her role is read once a sync, whatever the number of her waits."""
-    asked: list[str] = []
+    """Ann left the wait's workspace: the wait on her closes in her inbox and goes to those who answer requests on its
+    project. Her role there (or org-wide) is read once a sync, whatever the number of her waits."""
+    asked: list[tuple[str, str | None]] = []
     roles = {ANN: True}
 
-    def member(person: str) -> bool:
-        asked.append(person)
+    def member(person: str, workspace: str | None) -> bool:
+        asked.append((person, workspace))
         return roles[person]
 
     world.needs_you._member = member
@@ -271,7 +271,40 @@ async def test_a_wait_on_a_person_who_left_goes_to_the_approvers_and_never_to_th
     await world.needs_you.sync()  # one sync, two waits on her
     assert world.inbox.of(ANN) == []
     assert {item.recipients for item in world.inbox.items.values()} == {(ADA,)}
-    assert asked == [ANN]
+    assert asked == [(ANN, "w1")]
+
+
+async def test_a_role_not_read_moves_no_wait_item(world):
+    """A read error of a person's role keeps the last answer read: the item stays where it is, with no new key and no
+    second notification. With no answer read yet, the item stays with the person."""
+    answers: list[bool | Exception] = [RuntimeError("IAM did not answer"), False]
+
+    def member(person: str, workspace: str | None) -> bool:
+        answer = answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    world.needs_you._member = member
+    await world.needs_you.adopt()
+    waits = [wait()]
+    await synced(world, waits)
+    await world.needs_you.settled()
+    [first] = world.inbox.items.values()
+    assert first.recipients == (ANN,)  # not read yet: she keeps it
+
+    answers.pop(0)  # she left
+    await world.needs_you.sync()
+    [moved] = world.inbox.items.values()
+    assert moved.recipients == (ADA,)
+    sent = len(world.inbox.sent)
+
+    answers.insert(0, RuntimeError("IAM did not answer"))
+    await world.needs_you.sync()
+    await world.needs_you.sync()
+    [kept] = world.inbox.items.values()
+    assert kept.key == moved.key and kept.recipients == (ADA,)
+    assert len(world.inbox.sent) == sent
 
 
 async def test_a_wait_on_no_person_with_no_approver_waits_for_one(world):

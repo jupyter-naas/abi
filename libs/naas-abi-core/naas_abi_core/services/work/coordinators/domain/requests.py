@@ -85,6 +85,7 @@ from naas_abi_core.services.work.coordinators.domain.request_models import (
     RequestRefused,
     RequestState,
     RequestTask,
+    RightsUnread,
     Step,
     StepKind,
     parse_step,
@@ -563,16 +564,21 @@ class Requests:
 
     async def _not_acting(self, key: CoordinatorKey) -> str | None:
         """Why no request of this coordinator may run any more: it is halted (`Coordinators.halt`), or its person may
-        no longer have it act for them (`rights`, asked now). None while it may."""
+        no longer have it act for them (`rights`, asked now). None while it may. Raises RightsUnread when the right
+        can't be read: nothing is decided then."""
         if (halted := self._coordinators.halted(key)) is not None:
             return _halted(halted)
         if self._rights is None:
             return None
         try:
             why = await self._rights(key)
-        except Exception:
+        except Exception as fault:
+            # A read error decides nothing: the request stays open, and the next approval asks again.
             log.exception("the right of %s was not read at an approval", key)
-            return "its person's right to it could not be read: approve it again later"
+            raise RightsUnread(
+                "The right of its coordinator's person could not be read now, so nothing changed and the request is "
+                "still open: approve it again later."
+            ) from fault
         return None if why is None else _halted(why)
 
     async def stale_of(self, key: CoordinatorKey, why: str) -> int:

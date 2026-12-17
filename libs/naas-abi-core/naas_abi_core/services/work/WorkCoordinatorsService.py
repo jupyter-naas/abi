@@ -84,6 +84,7 @@ from naas_abi_core.services.work.WorkPorts import (
     WorkError,
     WorkInvalid,
     WorkNotFound,
+    WorkUnavailable,
 )
 
 if TYPE_CHECKING:
@@ -1040,6 +1041,12 @@ class CoordinatorOperations:
                 master_models.RequestChanged,
             ) as changed:
                 raise WorkConflict(str(changed)) from changed
+            except (
+                request_models.RightsUnread,
+                master_models.RightsUnread,
+            ) as unread:
+                # Nothing was decided: retriable, as a read error is.
+                raise WorkUnavailable(str(unread)) from unread
             except (
                 coordinator_models.CoordinatorNotFound,
                 request_models.RequestNotFound,

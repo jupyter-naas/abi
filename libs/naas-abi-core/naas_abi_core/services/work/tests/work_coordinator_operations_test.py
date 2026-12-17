@@ -51,6 +51,7 @@ from naas_abi_core.services.work.WorkPorts import (
     WorkConflict,
     WorkInvalid,
     WorkNotFound,
+    WorkUnavailable,
 )
 from naas_abi_core.services.work.WorkService import WorkService
 
@@ -866,5 +867,92 @@ def test_a_person_who_left_has_their_master_s_requests_denied_and_nothing_runs(
     denied = _master_state(world, asked)
     assert denied.state.value == "denied"
     assert "no longer has a role" in (denied.comment or "")
+    with world.as_("ada"):
+        assert world.work.get_task(task.id).task.title == "Write docs"
+
+
+def test_an_approval_after_its_coordinator_was_switched_off_runs_as_the_approver(
+    world: World, project: int
+):
+    """A switch-off suspends the coordinator's account, but its steps run as the approver: the approval asks only
+    the person's part (a role where it is, the right), never the agent account's state."""
+    with world.as_("mia"):
+        world.work.configure_coordinator(f"project:{project}", True)
+        task = world.work.create_task(project, NewTask("Write docs", stage="ready"))
+    asked = _ask(world, "mia", project, task.id, ["move:review"])
+    with world.as_("mia"):
+        world.work.configure_coordinator(f"project:{project}", False)
+        world.work.approve_coordinator_request(WS, asked)
+        assert world.work.get_task(task.id).task.stage == "review"
+    assert _request(world, asked).state.value == "approved"
+
+
+def _needs_you_refs(world: World) -> set[str]:
+    async def read() -> set[str]:
+        organisation = await world.host.organisation(ORG)
+        await organisation.needs_you.sync()
+        return {item.ref for item in organisation.needs_you.items}
+
+    return world.on_loop(read)
+
+
+def test_a_request_of_a_coordinator_switched_off_goes_stale_when_its_person_leaves(
+    world: World, project: int
+):
+    """Mia switches her coordinator off while its request is open, then leaves the workspace. The check of the
+    rights closes the request with the reason, and its "Needs you" item closes: nothing reaches her."""
+    with world.as_("mia"):
+        world.work.configure_coordinator(f"project:{project}", True)
+        task = world.work.create_task(project, NewTask("Write docs", stage="ready"))
+    asked = _ask(world, "mia", project, task.id, ["land"])
+    with world.as_("mia"):
+        world.work.configure_coordinator(f"project:{project}", False)
+    organisation = world.on_loop(lambda: world.host.organisation(ORG))
+    world.on_loop(organisation.check_rights)
+    assert _request(world, asked).state.value == "open"  # she still may
+    assert f"request:{asked}" in _needs_you_refs(world)
+
+    workspace = world.h.iam.container("nexus", "workspace", WS)
+    with as_service_account("engine"):
+        world.h.iam.detach_policy("builtin.member", world.id("mia"), workspace)
+    world.on_loop(organisation.check_rights)
+
+    stale = _request(world, asked)
+    assert stale.state.value == "stale"
+    assert "no role in its workspace" in stale.outcome
+    assert f"request:{asked}" not in _needs_you_refs(world)
+
+
+def test_a_role_not_read_denies_no_master_request_and_the_next_good_read_decides(
+    world: World, project: int, monkeypatch: pytest.MonkeyPatch
+):
+    """A read error of the person's role decides nothing: the check leaves each Master request pending, and an
+    approval is refused this time only. The next check with the role read denies it."""
+    with world.as_("mia"):
+        task = world.work.create_task(project, NewTask("Write docs", stage="ready"))
+    asked = _master_request(world, "mia", "DELETE", f"/api/work/tasks/{task.id}")
+    organisation = world.on_loop(lambda: world.host.organisation(ORG))
+    read = world.work._member
+
+    def unread(*args: Any, **kwargs: Any) -> bool:
+        raise RuntimeError("IAM did not answer")
+
+    monkeypatch.setattr(world.work, "_member", unread)
+    world.on_loop(organisation.check_rights)
+    assert _master_state(world, asked).state.value == "pending"
+    with world.as_("ada"), pytest.raises(WorkUnavailable, match="still pending"):
+        world.work.approve_master_request(WS, asked)
+    assert _master_state(world, asked).state.value == "pending"
+
+    monkeypatch.setattr(world.work, "_member", read)
+    world.on_loop(organisation.check_rights)
+    assert (
+        _master_state(world, asked).state.value == "pending"
+    )  # she still has her role
+    workspace = world.h.iam.container("nexus", "workspace", WS)
+    with as_service_account("engine"):
+        world.h.iam.detach_policy("builtin.member", world.id("mia"), workspace)
+    world.on_loop(organisation.check_rights)
+    assert _master_state(world, asked).state.value == "denied"
     with world.as_("ada"):
         assert world.work.get_task(task.id).task.title == "Write docs"

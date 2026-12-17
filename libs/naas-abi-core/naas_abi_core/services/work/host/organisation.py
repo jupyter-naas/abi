@@ -174,6 +174,7 @@ log = logging.getLogger(__name__)
 NOT_ACTING = "It stopped: {why}."
 NOT_A_MEMBER = "its person no longer has a role in the organisation"
 COORDINATOR_HALTED = "its coordinator stopped: {why}"
+COORDINATOR_NOT_ACTING = "its coordinator may no longer act for its person: {why}"
 ROLE_UNREAD = "its person's role in the organisation could not be read at {checks} rights checks in a row"
 # The rights checks in a row whose read of a person's role fails before their live Masters stop: a lasting failure (a
 # principal deleted) never keeps a Master live on the person's login.
@@ -214,6 +215,8 @@ class OrganisationContext:
 
 
 Rights = Callable[[CoordinatorKey], Awaitable[str | None]]
+# Whether a person has a role in the organisation (workspace None), or in a workspace of it or org-wide.
+Member = Callable[[str, str | None], bool]
 
 
 @dataclass(frozen=True)
@@ -228,6 +231,9 @@ class OrganisationBinding:
     account can act: each call is refused, `NotActing`, saying why).
     `project_container(project_id)` and `organisation_container(org)`: IAM's containers, for the agents' reach.
     `rights(ctx)`: why a coordinator may no longer act for its person, None while it may (None: never asked).
+    `person_rights(ctx)`: the same for its person alone (a role where it is, the right to have it), whatever its
+    account's state: asked at an approval, where the steps run as the approver, and for a coordinator switched off
+    with open requests (None: never asked). Each raises on a read error, which decides nothing.
     `notifications`: the people's "Needs you" inbox (the notification service; None: no item is sent).
     `workspace_container(workspace_id)`: IAM's container of a workspace, for an item that names no project.
     `master_git`: where the Masters run git (`SandboxMasterGit` on the agent sessions' sandboxes; in memory when
@@ -248,6 +254,7 @@ class OrganisationBinding:
         default_factory=lambda: AgentSessionsBinding(RefusingRuns())
     )
     rights: Callable[[OrganisationContext], Rights | None] = lambda ctx: None
+    person_rights: Callable[[OrganisationContext], Rights | None] = lambda ctx: None
     accounts: AgentAccounts | None = None
     act_as_engine: bool = True
     history: History | None = None
@@ -266,11 +273,11 @@ class OrganisationBinding:
     # Why the caller may not merge into a repository a task lands in (repository, pull request number), None when they
     # may: asked in a request approver's call before a step that lands the task. None: never asked.
     merge_rights: Callable[[str | None, int | None], str | None] | None = None
-    # Whether a person still has a role in the organisation (at it, or in one of its workspaces), asked in a worker
-    # thread at each rights check: the live Masters of a person who has none are stopped. None: never asked.
-    members: Callable[[OrganisationContext], Callable[[str], bool] | None] = (
-        lambda ctx: None
-    )
+    # Whether a person still has a role in the organisation (at it, or in one of its workspaces), or with a workspace
+    # in that workspace (or org-wide), asked in a worker thread: at each rights check, the live Masters of a person who
+    # has none are stopped; a wait on a person with none where it is goes to the approvers. Raises on a read error.
+    # None: never asked.
+    members: Callable[[OrganisationContext], Member | None] = lambda ctx: None
 
 
 @dataclass
@@ -304,7 +311,9 @@ class OrganisationWork:
     timings: OrganisationTimings
     workspaces: set[str] = field(default_factory=set)
     # `OrganisationBinding.members`: whether a person still has a role in the organisation.
-    member: Callable[[str], bool] | None = None
+    member: Member | None = None
+    # `OrganisationBinding.person_rights`: for a coordinator switched off with open requests.
+    person_rights: Rights | None = None
     # The rights checks in a row that could not read a person's role, by person.
     _role_unread: dict[str, int] = field(default_factory=dict)
     _open: list[Wait] = field(default_factory=list)
@@ -568,6 +577,7 @@ class OrganisationWork:
                 closed = await self.requests.stale_of(key, why)
                 if closed:
                     log.info("work host: %s requests of %s went stale", closed, key)
+        await self._close_requests_of_people_gone({config.key for config in configs})
         await self._stop_masters_of_people_gone()
         denied = await self.master.close_gone()
         if denied:
@@ -601,6 +611,30 @@ class OrganisationWork:
                 continue
             log.info("work host: the Master %s stops: %s", key, why)
 
+    async def _close_requests_of_people_gone(
+        self, checked: set[CoordinatorKey]
+    ) -> None:
+        """The open requests of a coordinator not checked above (switched off, or halted before) whose person may no
+        longer have it act for them (`person_rights`) go stale with why: their "Needs you" items close, so nothing
+        reaches a person who left. A right not read decides nothing: asked again at the next check."""
+        if self.person_rights is None:
+            return
+        keys = {request.key for request in await self.requests.open()} - checked
+        for key in sorted(keys, key=str):
+            halted = self.coordinators.halted(key)
+            try:
+                why = halted if halted is not None else await self.person_rights(key)
+            except Exception:
+                log.exception("work host: the right of %s was not read", key)
+                continue
+            if why is None:
+                continue
+            closed = await self.requests.stale_of(key, why)
+            if closed:
+                log.info(
+                    "work host: %s requests of %s went stale: %s", closed, key, why
+                )
+
     def _coordinator_halted(self, key: MasterKey) -> str | None:
         """Why a coordinator's Master stops with its coordinator: the halt's reason; None for a person's own."""
         if key.personal:
@@ -617,7 +651,7 @@ class OrganisationWork:
         if member is None:
             return None
         try:
-            has_role = await asyncio.to_thread(member, person)
+            has_role = await asyncio.to_thread(member, person, None)
         except Exception:
             failed = self._role_unread[person] = self._role_unread.get(person, 0) + 1
             log.exception("work host: the role of %s was not read (%d)", person, failed)
@@ -789,6 +823,7 @@ def compose_organisation(
     coordinator_masters = AgentCoordinatorMasters(lambda: master_cell[0])
     approvers = binding.approvers(context)
     rights = binding.rights(context)
+    person_rights = binding.person_rights(context)
     requests = Requests(
         request_store,
         coordinators,
@@ -799,7 +834,7 @@ def compose_organisation(
         every=timings.requests_every,
         masters=coordinator_masters,
         approvers=approvers,
-        rights=rights,
+        rights=person_rights,
     )
     proposals = Proposals(
         proposal_store,
@@ -880,22 +915,21 @@ def compose_organisation(
     member = binding.members(context)
 
     async def master_gone(request: MasterRequest) -> str | None:
-        """Why a Master's request may not run: its coordinator is halted, or its person has no role left in the
-        organisation. A role not read refuses it this time."""
+        """Why a Master's request may not run: its coordinator is halted, or its person may no longer have it act for
+        them (`person_rights`: a role where it is, the right); for a person's own, they have no role left in the
+        organisation. Raises on a read error, which decides nothing."""
         key = request.master
         if not key.personal:
-            halted = coordinators.halted(
-                CoordinatorKey(Kind(key.kind.value), key.id, key.person)
-            )
+            coordinator = CoordinatorKey(Kind(key.kind.value), key.id, key.person)
+            halted = coordinators.halted(coordinator)
             if halted is not None:
                 return COORDINATOR_HALTED.format(why=halted)
+            if person_rights is not None and (why := await person_rights(coordinator)):
+                return COORDINATOR_NOT_ACTING.format(why=why)
+            return None
         if member is None:
             return None
-        try:
-            has_role = await asyncio.to_thread(member, key.person)
-        except Exception:
-            log.exception("work host: the role of %s was not read", key.person)
-            return "its person's role in the organisation could not be read: try again later"
+        has_role = await asyncio.to_thread(member, key.person, None)
         return None if has_role else NOT_A_MEMBER
 
     master = Master(
@@ -962,6 +996,7 @@ def compose_organisation(
         rights,
         timings,
         member=member,
+        person_rights=person_rights,
     )
     waits_cell.append(work.open_waits)
     context.open_waits = work.open_waits

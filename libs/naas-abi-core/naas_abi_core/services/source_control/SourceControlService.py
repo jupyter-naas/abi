@@ -372,6 +372,19 @@ class SourceControlService(ServiceBase):
             vouched_email=vouched_by_first_party(),
         )
 
+    def own_forge_user(self) -> str | None:
+        """The forge username bound to the call's principal now (``ensure_user``
+        bound it; a later ``ensure_user`` under another name renamed it), or None
+        before any. Checked as ``ensure_user`` (``EnsureUser`` on the principal's
+        own ``forge_user``): a caller reads only its own."""
+        principal = self._principal()
+        if self._guard.enforcing:
+            self._guard.require("EnsureUser", "forge_user", principal)
+        username = self._adapter.find_user(external_id=principal)
+        if username is not None:
+            _check_username(username)
+        return username
+
     def mint_git_token(self, *, user_id: str | None = None) -> str:
         """A git token for the call's principal's forge user (``ensure_user``
         first). ``user_id`` is ignored: never take the user from a request."""

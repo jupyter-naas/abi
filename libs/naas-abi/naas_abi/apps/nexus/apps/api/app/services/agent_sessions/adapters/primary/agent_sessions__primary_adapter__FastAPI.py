@@ -115,7 +115,7 @@ from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
 from naas_abi.apps.nexus.apps.api.app.services.work.coordinator_labels import (
     WorkspaceNames,
     get_workspace_names,
-    namer,
+    name_own,
 )
 from naas_abi_core.engine.call_context import current_call_context, use_call_context
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
@@ -280,12 +280,14 @@ async def _session(service: AgentSessions, user: User, session_id: str) -> Sessi
 
 async def _titled(names: WorkspaceNames, sessions: list[Session]) -> list[dict[str, Any]]:
     """``session_json`` of each, a work coordinator's title naming its workspace by
-    its name rather than its id."""
-    name = await namer(names, [session.title for session in sessions])
+    its name rather than its id. Only the session's own workspace is named (a
+    session runs in a workspace its start was allowed in): a title its owner chose
+    names no other workspace."""
     shown = [session_json(session) for session in sessions]
-    for item in shown:
+    titled = await name_own(names, [(s.title or "", s.workspace_id) for s in sessions])
+    for item, title in zip(shown, titled, strict=True):
         if isinstance(item["title"], str):
-            item["title"] = name(item["title"])
+            item["title"] = title
     return shown
 
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import Protocol
 
 from fastapi import Depends
@@ -54,11 +54,37 @@ async def namer(names: WorkspaceNames, texts: Iterable[str | None]) -> Callable[
     """How to name the workspaces of the coordinators ``texts`` show: one read of
     their names, then a function that names each text."""
     ids = {m.group(2) for text in texts if isinstance(text, str) for m in PLACE.finditer(text)}
+    found = await _read(names, ids)
+    return lambda text: PLACE.sub(lambda m: m.group(1) + found.get(m.group(2), m.group(2)), text)
+
+
+async def name_own(names: WorkspaceNames, titles: Sequence[tuple[str, str]]) -> list[str]:
+    """Each ``(title, workspace)`` with the coordinator's workspace named in it only
+    when it is ``workspace``, the one its session runs in (a session's owner chooses
+    its title, so a title names no other workspace): one read of the names."""
+    ids = {
+        workspace
+        for title, workspace in titles
+        if any(m.group(2) == workspace for m in PLACE.finditer(title))
+    }
+    found = await _read(names, ids)
+    return [
+        PLACE.sub(
+            lambda m, own=workspace: (
+                m.group(1)
+                + (found.get(m.group(2), m.group(2)) if m.group(2) == own else m.group(2))
+            ),
+            title,
+        )
+        for title, workspace in titles
+    ]
+
+
+async def _read(names: WorkspaceNames, ids: set[str]) -> dict[str, str]:
     if not ids:
-        return lambda text: text
+        return {}
     try:
-        found = await names(ids)
+        return await names(ids)
     except Exception:  # noqa: BLE001 - the names are a hint: the read goes on without them
         logger.warning("work: the workspaces of coordinators were not named", exc_info=True)
-        return lambda text: text
-    return lambda text: PLACE.sub(lambda m: m.group(1) + found.get(m.group(2), m.group(2)), text)
+        return {}

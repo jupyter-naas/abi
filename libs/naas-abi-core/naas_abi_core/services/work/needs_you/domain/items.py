@@ -6,9 +6,10 @@ request, in the inbox of the people who answer it (category `needs_you`, through
 - A wait on you (`On.YOU`: routing gave it to no coordinator, or it reached you from the top of your chain, by an
   escalation, the timeout, or a coordinator that is off or can't start) goes to its person (`Wait.person`: a run
   session's owner, a task's own wait's task owner). A wait on no person (a task's own wait on a task with no owner),
-  or on a person with no role left in the organisation (`member`, read once a sync), goes to the holders of
-  `work:ApproveRequest` on its project, else in the organisation (`RequestApprovers.holders`): nothing goes to a
-  person who left.
+  or on a person with no role left where it is (`member`: in its workspace, or org-wide; read once a sync), goes to
+  the holders of `work:ApproveRequest` on its project, else in the organisation (`RequestApprovers.holders`): nothing
+  goes to a person who left. A role not read keeps the last answer read (none yet: the person), so a read error moves
+  no item.
 - A wait of open requests of a run session (`blocked`) has one item. It is the work service's when the work service
   took the wait of each open request as it opened (`Wait.taken`: the agent sessions recorded it with each request, and
   opened no item for any); the work service then opens one when the wait reaches the person. Else it is the
@@ -134,12 +135,14 @@ class NeedsYou:
         master: MasterRequestSource | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         every: float = EVERY,
-        member: Callable[[str], bool] | None = None,
+        member: Callable[[str, str | None], bool] | None = None,
     ) -> None:
         """`approvers`: who approves requests on a project, for a wait on no person (None: no item for it).
         `requests`, `master`: the open coordinators' requests and the Masters' pending ones (None: none).
-        `member(person)`: whether they have a role in the organisation, from a worker thread (None: everyone has)."""
+        `member(person, workspace)`: whether they have a role in that workspace or org-wide, from a worker thread
+        (None: everyone has)."""
         self._member = member
+        self._roles: dict[tuple[str, str | None], bool] = {}  # the last answers read
         self._organisation = organisation
         self._notifications = notifications
         self._store = store
@@ -258,12 +261,14 @@ class NeedsYou:
         if self._waits is None:
             return
         wanted: dict[str, _Want] = {}
-        roles: dict[str, bool] = {}
+        roles: dict[tuple[str, str | None], bool] = {}
         for wait in self._waits:
             who = self._who(wait)
             if who is None:
                 continue
-            if who != APPROVERS and not await self._has_role(who, roles):
+            if who != APPROVERS and not await self._has_role(
+                who, wait.workspace_id, roles
+            ):
                 who = APPROVERS  # its person left: those who answer requests on its project get it
             ref = f"{_WAIT}{wait.id}@{wait.began.astimezone(UTC).isoformat()}:{who}"
             wanted[ref] = _Want(_bound(self._wait_item, ref, wait, who), "wait")
@@ -353,17 +358,28 @@ class NeedsYou:
 
     # Waits
 
-    async def _has_role(self, person: str, roles: dict[str, bool]) -> bool:
-        """Whether `person` has a role in the organisation, read once a sync (`roles`). Not read: they keep it."""
+    async def _has_role(
+        self,
+        person: str,
+        workspace: str | None,
+        roles: dict[tuple[str, str | None], bool],
+    ) -> bool:
+        """Whether `person` has a role in `workspace` or org-wide, read once a sync (`roles`). Not read: the last
+        answer read (none yet: they have it), so a read error moves no item."""
         if self._member is None:
             return True
-        if person not in roles:
+        place = (person, workspace)
+        if place not in roles:
             try:
-                roles[person] = await asyncio.to_thread(self._member, person)
+                roles[place] = self._roles[place] = await asyncio.to_thread(
+                    self._member, person, workspace
+                )
             except Exception:
-                log.exception("needs you: the role of %s was not read", person)
-                roles[person] = True
-        return roles[person]
+                log.exception(
+                    "needs you: the role of %s in %s was not read", person, workspace
+                )
+                roles[place] = self._roles.get(place, True)
+        return roles[place]
 
     def _who(self, wait: Wait) -> str | None:
         """Whom a wait's item goes to: its person, `APPROVERS` for a wait on no person, or None for no item of the

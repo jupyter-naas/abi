@@ -47,6 +47,7 @@ from naas_abi_core.services.work.master.domain.models import (
     Place,
     RequestNotFound,
     RequestState,
+    RightsUnread,
     person_key,
 )
 
@@ -652,6 +653,56 @@ async def test_a_write_on_a_task_handed_over_since_it_was_asked_never_runs(parts
         "Task 44 is no longer usr_ada's: the write didn't run. Ask again on a task of theirs."
     )
     assert parts["api"].calls == [] and parts["git"].runs == []
+
+
+async def test_a_task_not_read_at_an_approval_decides_nothing(parts):
+    """The work API does not answer the read of the task: the approval is refused this time only, the request stays
+    pending, nothing runs, and the next approval runs it."""
+    master = build(parts, wait=0.0)
+    asked = await ask(master, "api", write("/api/work/tasks/44", "Gone."))
+    board = parts["board"]
+    shown = board.show
+
+    async def unread(task_id):
+        raise MasterError("The work API didn't give task 44 (HTTP 503).")
+
+    board.show = unread
+    with pytest.raises(RightsUnread, match="still pending"):
+        await master.approve(asked["request"]["id"], by=ADA)
+    assert (await master.request(asked["request"]["id"])).state is RequestState.PENDING
+    assert parts["api"].calls == []
+
+    board.show = shown
+    done = await master.approve(asked["request"]["id"], by=ADA)
+    assert done.state is RequestState.APPROVED
+
+
+async def test_a_person_gone_not_read_at_an_approval_or_a_check_decides_nothing(parts):
+    """`gone` raises (IAM did not answer): the check leaves the request pending, and the approval is refused this
+    time only; with an answer, the check denies it with why."""
+    answers: list[str | None | Exception] = [RuntimeError("IAM did not answer")]
+
+    async def gone(request):
+        answer = answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    master = build(parts, wait=0.0, gone=gone)
+    asked = await ask(master, "api", write("/api/work/tasks/44", "Gone."))
+    request_id = asked["request"]["id"]
+
+    assert await master.close_gone() == 0
+    with pytest.raises(RightsUnread, match="still pending"):
+        await master.approve(request_id, by=ADA)
+    assert (await master.request(request_id)).state is RequestState.PENDING
+
+    answers[0] = "its person no longer has a role in the organisation"
+    assert await master.close_gone() == 1
+    denied = await master.request(request_id)
+    assert denied.state is RequestState.DENIED
+    assert denied.comment == "its person no longer has a role in the organisation"
+    assert parts["api"].calls == []
 
 
 async def test_a_write_nobody_could_approve_is_refused_when_it_is_asked(parts):

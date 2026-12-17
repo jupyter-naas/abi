@@ -68,6 +68,7 @@ from naas_abi_core.services.work.master.domain.models import (
     RequestChanged,
     RequestNotFound,
     RequestState,
+    RightsUnread,
 )
 from naas_abi_core.services.work.master.domain.routes import check_route, route_of
 from naas_abi_core.services.work.master.domain.views import (
@@ -587,8 +588,8 @@ class Master:
         return None
 
     async def _handed_over(self, request: MasterRequest) -> str | None:
-        """Why the request's write may no longer run: a task it names is not its Master's person's now. None when it
-        names no task, or each is still theirs."""
+        """Why the request's write may no longer run: a task it names is not its Master's person's now (or is gone).
+        None when it names no task, or each is still theirs. Raises RightsUnread when a task can't be read."""
         match request.action:
             case GitAction(place, _):
                 named: tuple[int, ...] = (
@@ -606,8 +607,14 @@ class Master:
         for task_id in named:
             try:
                 owner = _task_of(await self._board.show(task_id)).get("owner_id")
-            except MasterError:
-                owner = None
+            except InvalidRequest:
+                owner = None  # no such task: not its person's
+            except MasterError as fault:
+                # A read error (the work API did not answer) decides nothing: the request stays pending.
+                raise RightsUnread(
+                    f"Request {request.id}: task {task_id} could not be read now, so nothing changed and it is still "
+                    "pending: approve it again later."
+                ) from fault
             if owner != request.master.person:
                 return HANDED_OVER.format(task=task_id, person=request.master.person)
         return None
@@ -649,8 +656,7 @@ class Master:
         asked = await self._get(request_id)
         await self._may(asked, by, approve=True)
         if (
-            gone := (await self._gone(asked) if self._gone is not None else None)
-            or await self._handed_over(asked)
+            gone := await self._gone_now(asked) or await self._handed_over(asked)
         ) is not None:
             log.info("request %s: %s", request_id, gone)
             request = await self._decide(request_id, RequestState.DENIED, gone, by)
@@ -667,9 +673,26 @@ class Master:
         self._settle(request.id)
         return request
 
+    async def _gone_now(self, request: MasterRequest) -> str | None:
+        """`gone`, asked at an approval. A read error decides nothing: RightsUnread, and the request stays pending."""
+        if self._gone is None:
+            return None
+        try:
+            return await self._gone(request)
+        except Exception as fault:
+            log.exception(
+                "request %s: whether its Master acts for its person was not read",
+                request.id,
+            )
+            raise RightsUnread(
+                f"Request {request.id}: whether its Master still acts for its person could not be read now, so "
+                "nothing changed and it is still pending: approve it again later."
+            ) from fault
+
     async def close_gone(self) -> int:
         """Each pending request whose Master no longer acts for its person (`gone`) is denied with why, by the work
-        service: nothing of it runs, and its "Needs you" item closes. The number denied here."""
+        service: nothing of it runs, and its "Needs you" item closes. The number denied here. A request whose `gone`
+        can't be read stays pending (a read error decides nothing): the next check asks again."""
         if self._gone is None:
             return 0
         count = 0

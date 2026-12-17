@@ -45,6 +45,11 @@ class RequestNotFound(MasterError, LookupError):
     pass
 
 
+class RightsUnread(MasterError):
+    """Whether the Master still acts for its person could not be read at an approval: nothing changed, the request is
+    still pending; approve it again later."""
+
+
 class GitUnavailable(MasterError):
     """The sandbox can't run git for the Master now."""
 

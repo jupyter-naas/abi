@@ -12,11 +12,14 @@ from typing import Any
 import pytest
 
 from naas_abi_core.engine.call_context import (
+    CallContext,
     as_service_account,
     call_subject,
     current_call_context,
+    use_call_context,
     vouched_by_first_party,
 )
+from naas_abi_core.engine.call_context_types import user
 from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
 from naas_abi_core.services.iam.IAMService import IAMService
@@ -39,6 +42,12 @@ class Forge:
     def __init__(self, fails: bool = False) -> None:
         self.made: list[dict[str, Any]] = []
         self.fails = fails
+        self.bound: dict[str, str] = {}
+
+    def own_forge_user(self) -> str | None:
+        if self.fails:
+            raise RuntimeError("the forge did not answer")
+        return self.bound.get(call_subject() or "")
 
     def add_collaborator(self, **_: Any) -> None:
         pass
@@ -58,6 +67,7 @@ class Forge:
                 "vouched": vouched_by_first_party(context),
             }
         )
+        self.bound[call_subject() or ""] = username
         return username
 
 
@@ -95,7 +105,7 @@ def test_a_person_s_forge_user_is_made_with_their_email_and_name_for_them_once()
     work, h = _work(forge, may_write=True)
     mia = h.user("mia", email="mia@example.com", display_name="Mia Lane")
     work._ensure_forge_user(mia.id, REPO)
-    work._ensure_forge_user(mia.id, REPO)  # once per person in this process
+    work._ensure_forge_user(mia.id, REPO)  # bound already: read, not made again
 
     assert forge.made == [
         {
@@ -187,3 +197,26 @@ def test_a_repository_of_a_named_forge_needs_no_grant():
         mia.id, "github:acme/app"
     )  # its clone takes a token for the one repository
     assert _collaborators(forge) == {}
+
+
+def test_a_forge_user_renamed_since_the_last_clone_gets_the_grant_never_the_name_another_took():
+    """The web app renames a person's forge user after their profile (`ensure_user` under a new name). Then another
+    person takes the old name. The next clone reads the user bound to the person now: the grant goes to the new name,
+    and the other person's forge user gets nothing."""
+    work, h, forge = _real_forge()
+    mia = h.user("mia", email="mia@example.com", display_name="Mia Lane")
+    h.grant(mia.id, statement("Allow", ["source_control:UpsertFile"], [REPO_NAME]))
+    work._ensure_forge_user(mia.id, REPO)
+    assert _collaborators(forge) == {"mia-lane": "write"}
+
+    service = work.services.source_control
+    with use_call_context(CallContext(principal=user(mia.id))):
+        service.ensure_user(email="mia@example.com", username="mia-new")
+    del forge._owners["mia-lane"]  # as a forge's rename frees the old name
+    del forge._repo(REPO)["collaborators"]["mia-lane"]
+    other = h.user("lane", email="lane@example.com", display_name="Mia Lane")
+    with use_call_context(CallContext(principal=user(other.id))):
+        service.ensure_user(email="lane@example.com", username="mia-lane")
+
+    work._ensure_forge_user(mia.id, REPO)
+    assert _collaborators(forge) == {"mia-new": "write"}

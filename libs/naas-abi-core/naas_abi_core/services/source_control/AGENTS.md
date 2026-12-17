@@ -216,6 +216,11 @@ Actions by resource (the NATS subject is the operation under
   is named by its full id: `repo/<forge>%3A<owner>%2F<name>`
   (`repo/github%3Aacme%2Fapp`), so a placement covers one forge only.
   `forge_user/<principal id>` is personal.
+- **`own_forge_user` reads the forge user bound to the call's principal now**
+  (`find_user` for it), checked as `ensure_user` (`EnsureUser` on its own
+  `forge_user`): None before any. A caller that grants something to a person's
+  forge user reads it there, never a name it kept: the user may have been renamed
+  since, and its old name taken by another principal.
 - **The principal is the call's**, never a request field: the call's user, or the
   actor when the call is on behalf of no one. `ensure_user` binds the forge user to
   it (`ISourceControlAdapter.find_user`, persisted by Forgejo in the user's local
@@ -280,7 +285,8 @@ Actions by resource (the NATS subject is the operation under
   Nexus's direct agent session start with a repository (404 when the caller may not
   read it), and the work service's clone of a project's repository for a build or a
   Master (`WorkService._ensure_forge_user`, at each clone, for the person
-  themself, never their agent's account).
+  themself, never their agent's account, to the forge user bound to them then:
+  `own_forge_user`).
   **Not done:** nothing takes the access away when the person loses the right (the
   port has no removal). IAM still refuses each `source_control` call of theirs, a
   new grant gives what they still may, and the forge keeps the collaborator until

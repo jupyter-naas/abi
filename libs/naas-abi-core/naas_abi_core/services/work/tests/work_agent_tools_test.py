@@ -401,10 +401,10 @@ def test_a_master_stops_once_its_person_s_role_is_not_read_at_several_checks_in_
     member = org.member
     failing = {"on": True}
 
-    def unread(person: str) -> bool:
+    def unread(person: str, workspace: str | None) -> bool:
         if failing["on"]:
             raise RuntimeError("no such principal")
-        return member(person)
+        return member(person, workspace)
 
     monkeypatch.setattr(org, "member", unread)
     for _ in range(host_organisation.ROLE_UNREAD_CHECKS - 1):
