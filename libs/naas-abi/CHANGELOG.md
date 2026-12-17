@@ -121,6 +121,22 @@
 
 <!-- version list -->
 
+## v8.4.0 (2026-12-17)
+
+### Bug Fixes
+
+- **nexus**: Bound the root layout's tenant fetch
+  ([`f634730`](https://github.com/jupyter-naas/abi/commit/f6347309916db26071fe262602ca586ef94f54d5))
+
+### Features
+
+- **nexus**: A platform default theme for the pages outside a workspace
+  ([`5a7afe7`](https://github.com/jupyter-naas/abi/commit/5a7afe7a935d82ee318a382b2d79495912509c6c))
+
+- **nexus**: Branded invitation and "added" mails
+  ([`411b2c1`](https://github.com/jupyter-naas/abi/commit/411b2c1de7e8780b9ac9bb9811362960e9f4da4d))
+
+
 ## v8.3.0 (2026-12-17)
 
 ### Documentation
