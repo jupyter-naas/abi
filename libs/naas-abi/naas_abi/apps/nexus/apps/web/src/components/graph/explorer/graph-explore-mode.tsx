@@ -93,7 +93,10 @@ export function GraphExploreMode({
   bucketClasses,
   graphBuckets = [],
   onOpenIndividual,
+  filtersOpen = true,
 }: {
+  /** Whether the filters show at first (an instance's page starts with them closed). */
+  filtersOpen?: boolean;
   /** The graph's BFO categories, by individuals: those not drawn are listed unticked. */
   graphBuckets?: { bucket: BfoBucketDef; count: number }[];
   /** The classes of the graph in a BFO category (a `bucket:` seed reads their individuals). */
@@ -114,7 +117,7 @@ export function GraphExploreMode({
   const [error, setError] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
   // The filters show from the start (closed from their panel or the bar); the inspector opens on a click on an individual.
-  const [left, setLeft] = useState(true);
+  const [left, setLeft] = useState(filtersOpen);
   const [right, setRight] = useState(false);
   const [hood, setHood] = useState<Neighbourhood | null>(null);
   const [fitKey, setFitKey] = useState(0);

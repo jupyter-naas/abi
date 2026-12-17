@@ -141,6 +141,7 @@ function InstanceExplore({
           bucketClasses={bucketClasses}
           graphBuckets={graphBuckets}
           onOpenIndividual={onOpenIndividual}
+          filtersOpen={false}
         />
       </div>
     </Card>
