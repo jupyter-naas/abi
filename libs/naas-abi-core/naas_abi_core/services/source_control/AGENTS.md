@@ -224,7 +224,8 @@ Actions by resource (the NATS subject is the operation under
   operation (`abi.svc.source_control.v1.own_forge_user`): the request names no
   principal, and the owning service reads the one of the verified caller. The
   NATS client's `find_user` asks it for the call's own principal only, and
-  refuses any other (`NotImplementedError`).
+  refuses any other (`NotImplementedError`). Its subject is in the catalog's
+  `EnsureUser` action, so a module that holds `EnsureUser` may call it.
 - **The principal is the call's**, never a request field: the call's user, or the
   actor when the call is on behalf of no one. `ensure_user` binds the forge user to
   it (`ISourceControlAdapter.find_user`, persisted by Forgejo in the user's local

@@ -3600,3 +3600,24 @@ def test_every_coordinator_gives_a_request_that_could_show_a_secret_to_its_perso
         assert "a note, the task or its description names as holding a secret" in brief
         assert "Never allow it, however harmless it looks" in brief
         assert "A coordinator it reaches hands it on the same way, up to me." in brief
+
+
+def test_the_brief_names_the_person_as_the_chat_marks_their_messages():
+    """A long name, or one on several lines, is named in the brief as the chat's "From <name>:" mark keeps it: one
+    line, cut at the same length, and quoted."""
+    from naas_abi_core.services.work.coordinators.domain.conversations import (
+        MAX_AUTHOR,
+        author_name,
+        from_sender,
+    )
+    from naas_abi_core.services.work.runs.domain.briefs import MAX_NAME, me
+
+    assert MAX_NAME == MAX_AUTHOR
+    name = "Ann\n Lee " + "x" * 300
+    marked = author_name(name)
+    assert len(marked) == MAX_AUTHOR
+    told = me(name)
+    assert f'I\'m "{marked}":' in told
+    assert f'"{from_sender(marked, "")[:-2]}"' in told
+    assert "x" * (MAX_AUTHOR + 1) not in told
+    assert me(" \n ") == ""

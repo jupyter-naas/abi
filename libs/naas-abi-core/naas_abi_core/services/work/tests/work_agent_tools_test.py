@@ -368,6 +368,71 @@ def test_a_master_stops_once_its_person_has_no_role_left_in_the_organisation(wor
         assert world.agent.get(session_id).state.value == "closed"
 
 
+def test_a_master_ended_is_neither_read_nor_closed_again_and_a_new_start_is_checked(
+    world, monkeypatch
+):
+    """Once a Master of a person who left has ended, the next checks neither read its person's role for it nor close
+    it again. A new start of it (a new session) is checked again."""
+    mia = world.people["mia"].id
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("home"))
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def start() -> Any:
+        await org.master_agent.configure(MasterSettings(project.id))
+        return await org.master_agent.start(Actor(mia, "Mia"))
+
+    async def check() -> None:
+        await org.check_rights()
+
+    def live() -> bool:
+        return world.on_loop(lambda: org.master_agent.state(mia)).live
+
+    ends: list[Any] = []
+    reads: list[str] = []
+    end, role_gone = org.master_agent.end, org._role_gone
+
+    async def counted_end(key: Any) -> bool:
+        ends.append(key)
+        return await end(key)
+
+    async def counted_role_gone(person: str) -> str | None:
+        reads.append(person)
+        return await role_gone(person)
+
+    gone = {"on": False}
+    member = org.member
+
+    def role(person: str, workspace: str | None) -> bool:
+        return not gone["on"] and member(person, workspace)
+
+    monkeypatch.setattr(org.master_agent, "end", counted_end)
+    monkeypatch.setattr(org, "_role_gone", counted_role_gone)
+    monkeypatch.setattr(org, "member", role)
+    world.on_loop(start, "mia")
+    wait_for(live, what="Mia's Master")
+    first = world.on_loop(lambda: org.master_agent.state(mia)).session_id
+    gone["on"] = True
+    for _ in range(3):
+        world.on_loop(check)
+    assert not live()
+    assert (len(ends), reads.count(mia)) == (1, 1)
+    with as_service_account("engine"):
+        assert world.agent.get(first).state.value == "closed"
+
+    gone["on"] = False  # she has a role again, and starts a new Master
+    world.on_loop(start, "mia")
+    wait_for(live, what="Mia's new Master")
+    second = world.on_loop(lambda: org.master_agent.state(mia)).session_id
+    assert second != first
+    gone["on"] = True
+    world.on_loop(check)
+    assert not live()
+    assert len(ends) == 2
+    with as_service_account("engine"):
+        assert world.agent.get(second).state.value == "closed"
+
+
 def test_a_master_whose_account_may_no_longer_act_is_closed_by_the_work_service(
     world, monkeypatch
 ):
@@ -492,7 +557,8 @@ def test_a_master_stops_once_its_person_s_role_is_not_read_at_several_checks_in_
     world, monkeypatch
 ):
     """A lasting failure to read a person's role (a principal deleted) never keeps their Master live on their login:
-    it stops at the `ROLE_UNREAD_CHECKS`-th check in a row that fails, not before. A read that works again resets it."""
+    it stops at the `ROLE_UNREAD_CHECKS`-th check in a row that fails, not before. A read that works again resets it.
+    A read error ends nothing for good: the Master only stops, its session is never closed, and it resumes."""
     from naas_abi_core.services.work.host import organisation as host_organisation
 
     mia = world.people["mia"].id
@@ -523,8 +589,20 @@ def test_a_master_stops_once_its_person_s_role_is_not_read_at_several_checks_in_
     for _ in range(host_organisation.ROLE_UNREAD_CHECKS - 1):
         world.on_loop(check)
     assert live()
+    session_id = world.on_loop(lambda: org.master_agent.state(mia)).session_id
     world.on_loop(check)
     assert not live()
+    # A read error ends nothing for good: only a stop, which can be started again. Its session stays open (its
+    # sandbox stays), also at more checks that fail and after a read that works again.
+    for _ in range(host_organisation.ROLE_UNREAD_CHECKS):
+        world.on_loop(check)
+    failing["on"] = False
+    world.on_loop(check)
+    with as_service_account("engine"):
+        assert world.agent.get(session_id).state.value != "closed"
+    world.on_loop(lambda: start(org), "mia")
+    wait_for(live, what="Mia's Master again")
+    assert world.on_loop(lambda: org.master_agent.state(mia)).session_id == session_id
 
 
 def test_a_coordinator_s_master_stops_with_its_coordinator(world):

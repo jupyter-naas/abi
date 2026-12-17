@@ -316,6 +316,8 @@ class OrganisationWork:
     person_rights: Rights | None = None
     # The rights checks in a row that could not read a person's role, by person.
     _role_unread: dict[str, int] = field(default_factory=dict)
+    # The Masters ended once their person had no role left, by key and session: not read or closed again.
+    _masters_ended: set[tuple[Any, str | None]] = field(default_factory=set)
     _open: list[Wait] = field(default_factory=list)
     # The accounts of coordinators switched off whose suspension IAM did not make: suspended again at each check.
     _not_suspended: set[str] = field(default_factory=set)
@@ -584,42 +586,57 @@ class OrganisationWork:
             log.info("work host: %s Master requests of people gone were denied", denied)
 
     async def _stop_masters_of_people_gone(self) -> None:
-        """A live Master stops when it is no longer its person's to run: a coordinator's Master whose coordinator is
-        halted stops, and every Master (a person's own, and each of their coordinators') of a person with no role left
-        in the organisation (`member`), or whose role could not be read at `ROLE_UNREAD_CHECKS` checks in a row, ends:
-        its agent session closes, so that its agent and its sandbox stop and it never resumes (`MasterAgent.end`), a
-        Master stopped before whose session still waits idle for a resume too. IAM's personal grant alone reaches a
-        person's Masters anywhere; their tool calls are refused already, and this ends their sessions too. The log
-        says why. One that does not end is asked again at the next check."""
+        """A Master is no longer its person's to run:
+        - every Master (a person's own, and each of their coordinators') of a person with no role left in the
+          organisation (IAM answered so: `member`) ends: its agent session closes, so that its agent and its sandbox
+          stop and it never resumes (`MasterAgent.end`), a Master stopped before whose session is still open too. One
+          ended is remembered by its session, so later checks neither read nor close it again; a new start of it is
+          checked again;
+        - a live Master of a person whose role could not be read at `ROLE_UNREAD_CHECKS` checks in a row only stops,
+          as a stop it can be started again: a read error ends nothing for good;
+        - a live coordinator's Master whose coordinator is halted stops.
+        IAM's personal grant alone reaches a person's Masters anywhere; their tool calls are refused already, and this
+        ends their sessions too. The log says why. One that does not stop or end is asked again at the next check."""
         roles: dict[str, str | None] = {}
         live = {m.key for m in self.master_agent.sessions().values()}
         for master in self.master_agent.saved():
             key = master.key
+            if (key, master.session_id) in self._masters_ended and key not in live:
+                continue
             if key.person not in roles:
                 roles[key.person] = await self._role_gone(key.person)
             why = roles[key.person]
-            if why is None:
-                halted = self._coordinator_halted(key) if key in live else None
-                if halted is None:
-                    continue
+            if why == NOT_A_MEMBER:
                 try:
-                    await self.master_agent.stop_for(key, by=key.person)
+                    closed = await self.master_agent.end(key)
                 except Exception:
                     log.warning(
-                        "work host: the Master %s did not stop", key, exc_info=True
+                        "work host: the Master %s did not end", key, exc_info=True
                     )
                     continue
-                log.info("work host: the Master %s stops: %s", key, halted)
+                self._masters_ended.add((key, master.session_id))
+                if closed:
+                    log.info(
+                        "work host: the Master %s ends, its session closed: %s",
+                        key,
+                        why,
+                    )
                 continue
+            if key not in live:
+                continue
+            if why is None:
+                why = self._coordinator_halted(key)
+                if why is None:
+                    continue
             try:
-                closed = await self.master_agent.end(key)
+                if key.personal:
+                    await self.master_agent.stop(key.person)
+                else:
+                    await self.master_agent.stop_for(key, by=key.person)
             except Exception:
-                log.warning("work host: the Master %s did not end", key, exc_info=True)
+                log.warning("work host: the Master %s did not stop", key, exc_info=True)
                 continue
-            if closed:
-                log.info(
-                    "work host: the Master %s ends, its session closed: %s", key, why
-                )
+            log.info("work host: the Master %s stops: %s", key, why)
 
     async def _close_requests_of_people_gone(
         self, checked: set[CoordinatorKey]

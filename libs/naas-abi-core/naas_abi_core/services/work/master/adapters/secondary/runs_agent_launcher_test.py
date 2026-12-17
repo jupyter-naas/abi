@@ -255,7 +255,7 @@ async def test_a_master_s_brief_names_its_person_and_the_workspace_where_they_ha
 
     [spec] = runs.started
     assert (
-        'alone. I\'m Ann Lee: my messages to you come marked "From Ann Lee:", and you act on them as mine.'
+        'alone. I\'m "Ann Lee": my messages to you come marked "From Ann Lee:", and you act on them as mine.'
         in spec.brief
     )
     assert "You were started from Acme Web / web." in spec.brief

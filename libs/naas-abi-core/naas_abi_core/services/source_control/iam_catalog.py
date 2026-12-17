@@ -110,7 +110,9 @@ CATALOG = ActionCatalog(
             description="Mint or revoke a short git token for one repository.",
         ),
         _action("ListWorkflowRuns", "list", ("repo",), "list_workflow_runs"),
-        _action("EnsureUser", "admin", ("forge_user",), "ensure_user"),
+        _action(
+            "EnsureUser", "admin", ("forge_user",), "ensure_user", "own_forge_user"
+        ),
         _action(
             "MintGitToken",
             "write",

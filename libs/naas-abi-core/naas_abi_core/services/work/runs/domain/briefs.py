@@ -1496,13 +1496,19 @@ class StartedFor:
     idle_minutes: int  # how long it runs idle, with none of its write requests waiting, before it stops
 
 
+# The longest name a chat's "From <name>:" mark keeps (the coordinators' conversations, `MAX_AUTHOR`): the brief
+# names the person as their messages are marked.
+MAX_NAME = 100
+
+
 def me(person: str) -> str:
-    """Who "I" am in a brief: the person, by the name their messages come marked with ("From <name>:"), so that their
-    agent knows them and acts on their messages. Empty with no name."""
-    person = " ".join(person.split())
+    """Who "I" am in a brief: the person, by the name their messages come marked with ("From <name>:": one line, cut
+    at `MAX_NAME`, as the chat marks it), quoted, so that their agent knows them and acts on their messages. Empty
+    with no name."""
+    person = " ".join(person.split())[:MAX_NAME]
     if not person:
         return ""
-    return f' I\'m {person}: my messages to you come marked "From {person}:", and you act on them as mine.'
+    return f' I\'m "{person}": my messages to you come marked "From {person}:", and you act on them as mine.'
 
 
 def master_brief(

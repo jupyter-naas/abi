@@ -165,6 +165,23 @@ def test_a_catalogued_action_reaches_every_subject_its_endpoint_serves():
     assert "abi.svc.source_control.v1.delete_repo" not in permissions.publish
 
 
+def test_the_right_to_one_s_own_forge_user_reaches_both_of_its_subjects():
+    """`EnsureUser` makes the caller's forge user and reads it back (`own_forge_user`, which names no principal): a
+    module that holds it reaches both, and no other forge user operation."""
+    permissions = derive(allow(["source_control:EnsureUser"]), catalogs=kernel())
+    for subject in (
+        "abi.svc.source_control.v1.ensure_user",
+        "abi.svc.source_control.v1.own_forge_user",
+    ):
+        assert any(broker.subject_matches(p, subject) for p in permissions.publish), (
+            subject
+        )
+    assert not any(
+        broker.subject_matches(p, "abi.svc.source_control.v1.mint_git_token")
+        for p in permissions.publish
+    )
+
+
 def test_identity_is_reached_on_its_own_subjects():
     permissions = derive(
         allow(["identity:ListProviders", "identity:GetProvider"]), catalogs=kernel()

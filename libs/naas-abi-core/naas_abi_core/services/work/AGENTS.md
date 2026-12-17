@@ -530,8 +530,9 @@ composed (the host tests that need none).
   page names only the session's own workspace (`name_own`): a session's owner chooses its title, and a session runs
   only in a workspace its start was allowed in.
 - **Names in the briefs.** A fresh brief of a coordinator, a thread's agent and a Master names its person ("I'm
-  <name>: my messages to you come marked "From <name>:""), so that it acts on their messages: the name IAM keeps for
-  them (`WorkService._person_label`, the same name the chat marks their messages with). It names each workspace where
+  "<name>": my messages to you come marked "From <name>:""), so that it acts on their messages: the name IAM keeps for
+  them (`WorkService._person_label`), quoted, on one line and cut at `MAX_NAME` (the chat's `MAX_AUTHOR`), as the
+  chat marks their messages. It names each workspace where
   its person has a role (in the workspace or org-wide) by its name, and any other by its id
   (`WorkService._workspace_label_for`), so an agent never learns the name of a workspace its person can't see. The
   names come from the host (`WorkService.use_workspace_names`: Nexus gives its own at start,
@@ -564,14 +565,17 @@ composed (the host tests that need none).
   (a person's own, and each of their coordinators') of a person with no role left in the organisation
   (`OrganisationBinding.members`, read in that person's own context), or whose role could not be read at
   `ROLE_UNREAD_CHECKS` checks in a row (a principal deleted), and a coordinator's Master whose coordinator is halted.
-  A Master of a person with no role left ends (`MasterAgent.end`): its agent session closes, not only its turn, so its
+  These only stop: a stop can be started again, so a read error ends nothing for good. Only when IAM answers that
+  the person has no role left (`NOT_A_MEMBER`) does a Master end. A Master of a person with no role left ends (`MasterAgent.end`): its agent session closes, not only its turn, so its
   agent and its sandbox stop and it never resumes; a Master its person stopped before, whose session still waits idle
   for a resume, is closed too, and so is one whose session the agent session service stopped when idle (`stopped`:
   the work service reads it as ended, but its sandbox stays for a resume). So the close is asked of the agent session
   service, which reads the session's own state, not of `seen` (`AgentLauncher.close`, `SessionCloser.close` say
   whether they closed one still open). The close is the Master's account's, else the work service's own (`CloseSession` for
   the owner, on a work project's sessions only): the account of a person who left may no longer act. One that does not
-  close is asked again at the next check. The log says why.
+  close is asked again at the next check. One ended is remembered by its session (`_masters_ended`): later checks
+  neither read its person's role for it nor close it again, and a new start of it is checked again. The log says
+  why.
 
 **Not composed yet**, each with what binds it later:
 

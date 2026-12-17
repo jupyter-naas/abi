@@ -255,7 +255,7 @@ async def test_a_brief_names_the_person_and_the_workspaces_where_they_have_a_rol
 
     [spec] = runs.started
     assert spec.brief.startswith(
-        "You're my coordinator of Acme Web / web in the work service: you act for me, your person, alone. I'm Ann Lee: "
+        "You're my coordinator of Acme Web / web in the work service: you act for me, your person, alone. I'm \"Ann Lee\": "
         'my messages to you come marked "From Ann Lee:", and you act on them as mine.'
     )
     assert "w1" not in spec.brief
@@ -279,7 +279,9 @@ async def test_the_organisation_coordinator_names_only_the_workspaces_its_person
     ).launch(CoordinatorLaunch("r1", place, "claude", on=(("w1", "web"),)))
 
     [spec] = runs.started
-    assert 'I\'m Ann Lee: my messages to you come marked "From Ann Lee:"' in spec.brief
+    assert (
+        'I\'m "Ann Lee": my messages to you come marked "From Ann Lee:"' in spec.brief
+    )
     assert "Acme Web" in spec.brief and "w2" in spec.brief
     assert "w1" not in spec.brief
 
@@ -316,6 +318,6 @@ async def test_a_thread_s_agent_knows_its_person_too():
 
     [spec] = runs.started
     assert spec.brief.startswith(
-        "You work one thread of the coordinator of Acme Web in the work service, for me, its person. I'm Ann Lee: "
+        'You work one thread of the coordinator of Acme Web in the work service, for me, its person. I\'m "Ann Lee": '
     )
     assert "w1" not in spec.brief
