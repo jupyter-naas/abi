@@ -38,7 +38,7 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS, PINNED_FEATURES
@@ -81,12 +81,16 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     GRAPH_FIELDS,
     SECTIONS,
     WHOLE_MODULE,
+    Known,
     Offer,
     OrgFiles,
     ceiling_of,
     in_offer_form,
     offer_of,
+    partly_denied,
+    refused_part,
     with_offer,
+    without_denied,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam_admin.port import IamGateway
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
@@ -103,6 +107,7 @@ from naas_abi_core.services.iam.IAMPorts import (
     IIAMService,
     PermissionDeniedError,
     Policy,
+    ResourceNotFoundError,
 )
 from naas_abi_core.services.iam.IAMService import attachment_resource, policy_resource
 from naas_abi_core.services.iam.names import matches, substitute
@@ -785,6 +790,59 @@ def _default_org_offer_id() -> str | None:
         return default_org_offer.policy_id(runtime.iam())
 
 
+def _document_as_api(policy_id: str) -> Any:
+    """The document of ``policy_id`` as ``api`` reads it (Nexus reading what it is about
+    to write as the caller, who IAM checks then); None when gone."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import runtime
+
+    try:
+        with as_service_account("api"):
+            return runtime.iam().get_policy(policy_id).document
+    except (IAMNotFoundError, ResourceNotFoundError):
+        return None
+
+
+@dataclass(frozen=True)
+class _Heal:
+    """What a write of a workspace's "<W> access" drops first (``_healed``): the
+    workspace's container, the documents of its organization's "<O> access" and the
+    policies above it (nearest first), what the deployment has (``known``, read only when
+    a wildcard needs naming) and what it removes from the document as read before the
+    write (``removed``, ``refused_part``), for the activity's detail."""
+
+    container: str
+    documents: list[Any]
+    known: Known | None = None
+    removed: dict[str, list[str]] = field(default_factory=dict)
+
+    def detail(self, detail: str) -> str:
+        """``detail``, and what the write drops first (``healed=features:-documents...``)."""
+        if not self.removed:
+            return detail
+        healed = ";".join(
+            f"{section.rstrip('+')}:{'+' if section.endswith('+') else '-'}{','.join(names)}"
+            for section, names in sorted(self.removed.items())
+        )
+        return f"{detail};healed={healed}" if detail else f"healed={healed}"
+
+
+def _healed(policy: Policy, heal: _Heal) -> Any:
+    """``policy`` ("<W> access") without what its organization's access denies (``heal``:
+    the workspace's container and its organization's chain, ``workspace_offer.without_denied``):
+    a workspace written before its organization denied something (or by an older version,
+    issue #2052) is saved again, narrowed; a wildcard a Deny reaches in part is named item
+    by item (or dropped when it cannot be). Its document as it is when nothing is denied."""
+    offer = offer_of(policy.document)
+    met = without_denied(offer, heal.documents, heal.container, heal.known)
+    if met == offer:
+        return policy.document
+    _log.info(
+        f"{policy.name} ({policy.id}): dropped what its organization denies: "
+        f"{refused_part(offer, met)}"
+    )
+    return with_offer(policy.document, met)
+
+
 @dataclass(frozen=True)
 class _PlatformRecord:
     """The platform's defaults, as a container's: "Platform access", no groups."""
@@ -807,8 +865,10 @@ class FeatureAccessService:
         ontology_catalog: OntologyCatalog | None = None,
         dataset_catalog: DatasetCatalog | None = None,
         vector_catalog: VectorCatalog | None = None,
+        known: Callable[[], Awaitable[Known]] | None = None,
     ) -> None:
         self._gateway = gateway
+        self._known = known
         self._store = store
         self._audit = audit
         self._container_of = container_of
@@ -861,9 +921,26 @@ class FeatureAccessService:
         container, record = await self._where(workspace_id)
         session = self._gateway.bind(user)
         features = self._feature_keys(container)
+        organization = await self._organization_chain(container, workspace_id)
         return await run_in_threadpool(
-            self._snapshot, session, workspace_id, container, record, features, policy_id
+            self._snapshot,
+            session,
+            workspace_id,
+            container,
+            record,
+            features,
+            policy_id,
+            organization,
         )
+
+    async def _organization_chain(self, container: str, workspace_id: str) -> list[Policy]:
+        """A workspace's organization's "<O> access" and the policies above it, nearest
+        first, read from the organization's record; empty for an organization's own page,
+        the platform's or a workspace in no organization."""
+        if workspace_id == PLATFORM or is_org_level(workspace_id):
+            return []
+        ceiling_id = await self._ceiling_id(container, workspace_id)
+        return await run_in_threadpool(self._chain, ceiling_id) if ceiling_id else []
 
     def _target(
         self, container: str, access_id: str | None, policy_id: str | None
@@ -992,11 +1069,15 @@ class FeatureAccessService:
         record: Any,
         features: list[str],
         policy_id: str | None = None,
+        organization: Sequence[Policy] = (),
     ) -> dict[str, Any]:
         access_id = getattr(record, "access_policy_id", None)
         members_id = getattr(record, "members_group_id", None)
         can = self._can(session, container, access_id)
         chain = self._chain(access_id)
+        # What bounds "<W> access": the policies above it, else (one not under its
+        # organization's, issue #2052) its organization's access read from its record.
+        upper = chain[1:] or list(organization)
         access = chain[0] if chain else None
         target = self._target(container, access_id, policy_id)
         on_offer = target is None or access is None or target.id == access.id
@@ -1065,7 +1146,7 @@ class FeatureAccessService:
                         key in platform_ceiling
                         if platform_ceiling is not None
                         else (
-                            (offered(chain[1:], resource, container) if chain[1:] else True)
+                            (offered(upper, resource, container) if upper else True)
                             if on_offer
                             else (offered(chain, resource, container) if chain else True)
                         )
@@ -1117,7 +1198,9 @@ class FeatureAccessService:
             reason = "This workspace has no access policy yet."
         elif by_hand:
             reason = f"{access.name} allows {label} on its policy page: change it there."
-        elif not held:
+        elif not held and (offered_here or not in_section):
+            # Taking back what the organization refuses needs no holding: it only narrows
+            # (issue #2052). Giving it is refused (``_refusal``: not offered).
             reason = f"You do not hold {label} here, so you cannot give it or take it back."
         elif not can["widen"]:
             reason = f"IAM does not let you change {access.name}."
@@ -1266,7 +1349,55 @@ class FeatureAccessService:
             lambda document: with_offer(document, change(offer_of(document))),
             access_id=access_id,
             detail=detail,
+            workspace_id=workspace_id,
         )
+
+    async def _organization_above(
+        self, workspace_id: str | None, policy_id: str | None, access_id: str | None
+    ) -> _Heal | None:
+        """For a write of a workspace's "<W> access" (``policy_id`` is ``access_id``), the
+        workspace's container and the documents of its organization's "<O> access" and the
+        policies above that, nearest first: what the write drops first (``_healed``). Read
+        from the organization's record, not the IAM chain of "<W> access", which may not
+        reach it. What the deployment has is read when a wildcard of the offer needs naming
+        item by item. None for any other write, or a workspace in no organization."""
+        if (
+            not workspace_id
+            or not policy_id
+            or policy_id != access_id
+            or workspace_id == PLATFORM
+            or is_org_level(workspace_id)
+        ):
+            return None
+        container = await self._container_of(workspace_id)
+        if container is None:
+            return None
+        chain = await self._organization_chain(container, workspace_id)
+        if not chain:
+            return None
+        documents = [policy.document for policy in chain]
+        current = await run_in_threadpool(_document_as_api, policy_id)
+        if current is None:
+            return _Heal(container, documents)
+        offer = offer_of(current)
+        known = await self._known_items() if partly_denied(offer, documents, container) else None
+        met = without_denied(offer, documents, container, known)
+        return _Heal(container, documents, known, refused_part(offer, met))
+
+    async def _known_items(self) -> Known | None:
+        """What the deployment has (``container_defaults.deployment_known``, or the one
+        given); None when it cannot be read."""
+        try:
+            if self._known is not None:
+                return await self._known()
+            from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
+                deployment_known,
+            )
+
+            return await deployment_known()
+        except Exception:  # noqa: BLE001 - a wildcard not named is dropped, logged
+            _log.warning("What the deployment has is not known", exc_info=True)
+            return None
 
     async def _set_document(
         self,
@@ -1278,25 +1409,33 @@ class FeatureAccessService:
         *,
         access_id: str | None,
         detail: str = "",
+        workspace_id: str | None = None,
     ) -> None:
         """Rewrite the document of ``policy_id`` (``change(document) -> document``) as the
         caller, audited first: read again here, so a change made meanwhile is kept (and
         the revision checked). The container's access policy (``access_id``) that is no
         allow-list yet is not rewritten (``NotAnAllowListError``, 409): its sections would
-        say what it does not decide."""
+        say what it does not decide. A workspace's "<W> access" (``workspace_id``) first
+        drops what its organization's access denies (``_healed``), then ``change`` applies:
+        a write is never refused for a name the organization denies and the change only
+        keeps, and what the change adds is IAM's to check as ever."""
         if not policy_id:
             raise IAMNotFoundError("This workspace has no access policy yet")
+        above = await self._organization_above(workspace_id, policy_id, access_id)
 
         def write(session: IIAMService) -> None:
             policy = session.get_policy(policy_id)
             if policy.id == access_id and not is_allow_list(policy.document):
                 raise NotAnAllowListError(older_form(policy.name))
+            document = _healed(policy, above) if above is not None else policy.document
             session.update_policy(
                 policy.id,
                 expected_revision=policy.revision,
-                document=change(policy.document),
+                document=change(document),
             )
 
+        if above is not None:
+            detail = above.detail(detail)
         await self._change(user, operation, resource_id, write, detail=detail)
         AUTHZ.forget_offers()  # what the workspace's lists show (``filter_scopes``)
 
@@ -2454,18 +2593,23 @@ class FeatureAccessService:
         mode: access_levels.Mode = "cap" if target.id == access_id else "grant"
         access_levels.check_changes(changes, mode)
 
+        above = await self._organization_above(workspace_id, target.id, access_id)
+
         def write(session: IIAMService) -> None:
             policy = session.get_policy(target.id)
             if policy.id == access_id and not is_allow_list(policy.document):
                 raise NotAnAllowListError(older_form(policy.name))
-            levels = {**access_levels.levels_of(policy.document, mode), **changes}
+            document = _healed(policy, above) if above is not None else policy.document
+            levels = {**access_levels.levels_of(document, mode), **changes}
             session.update_policy(
                 policy.id,
                 expected_revision=policy.revision,
-                document=access_levels.with_levels(policy.document, mode, levels),
+                document=access_levels.with_levels(document, mode, levels),
             )
 
         detail = ",".join(f"{key}={level}" for key, level in sorted(changes.items()))
+        if above is not None:
+            detail = above.detail(detail)
         await self._change(user, f"access-levels.{mode}", target.id, write, detail=detail)
         AUTHZ.forget_offers()
         return await self.read_levels(user, workspace_id, kind, policy_id)
