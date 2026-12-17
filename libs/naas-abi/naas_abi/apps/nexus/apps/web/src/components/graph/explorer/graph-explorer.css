@@ -579,6 +579,10 @@
   object-fit: contain;
   border-radius: 4px;
 }
+/* A card whose graph has a logo shows the logo alone: no tile around it. */
+.data-card-icon:has(> .graph-logo-mark) {
+  background-color: transparent;
+}
 .graph-logo-leading {
   display: inline-flex;
   align-items: center;

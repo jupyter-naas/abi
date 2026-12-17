@@ -223,7 +223,7 @@ export function GraphCard({
     .map((key) => ({ id: key, label: GRAPHS_SCHEMA.propertyByKey[key].label, value: figure(record, key) }));
   return (
     <DataCard
-      iconNode={<GraphLogoMark src={graphLogoSrc(workspaceId, record.uri, record.logoSrc, record.logoPath)} label={record.label} size={20} />}
+      iconNode={<GraphLogoMark src={graphLogoSrc(workspaceId, record.uri, record.logoSrc, record.logoPath)} label={record.label} size={32} />}
       title={record.label}
       titleHint={record.uri}
       badges={badges.length > 0 ? badges : undefined}

@@ -94,7 +94,8 @@ export function graphLogoSrc(
  *  none or the image does not load. */
 export function GraphLogoMark({ src, label, size }: { src: string | undefined; label: string; size: number }) {
   const [failed, setFailed] = useState<string | null>(null);
-  if (!src || failed === src) return <GraphStar size={size} aria-hidden="true" />;
+  // No logo: the graph icon, at an icon's size in its tile.
+  if (!src || failed === src) return <GraphStar size={Math.min(size, 20)} aria-hidden="true" />;
   return (
     // eslint-disable-next-line @next/next/no-img-element -- a logo of any origin, as ImageSquare shows it
     <img
