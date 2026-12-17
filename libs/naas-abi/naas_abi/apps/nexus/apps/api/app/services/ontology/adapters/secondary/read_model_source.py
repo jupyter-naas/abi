@@ -10,6 +10,7 @@ own thread.
 from __future__ import annotations
 
 import asyncio
+import os
 from datetime import UTC, datetime
 from typing import Any
 
@@ -136,6 +137,14 @@ class OntologyListingSource(IOntologySource):
                     updated_at=_aware(created.updated or created.created),
                 )
         return next((r for r in self.ontologies() if r.path == path), None)
+
+    def modified_at(self, record: OntologyRecord) -> datetime | None:
+        if record.file_path:
+            try:
+                return datetime.fromtimestamp(os.stat(record.file_path).st_mtime, UTC)
+            except OSError:
+                return None
+        return record.updated_at
 
     def stats(self, path: str) -> GraphStats:
         from naas_abi.apps.nexus.apps.api.app.services.ontology.service import (

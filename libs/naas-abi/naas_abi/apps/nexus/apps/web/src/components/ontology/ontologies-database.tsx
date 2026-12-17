@@ -24,8 +24,9 @@ const VIEW_TYPES: ViewTypeDef<OntologyViewType>[] = [
   { type: 'table', label: 'Table', icon: Table2 },
 ];
 
-/** The figures a card shows under its description. Types and coverage stay on the table. */
-const CARD_FIGURES = ['classes', 'properties', 'individuals'] as const;
+/** The figures a card shows under its description: classes, and properties of every kind in one total.
+ *  Types, individuals and coverage stay on the table. */
+const CARD_FIGURES = ['classes', 'properties'] as const;
 
 /** The description, held to three lines, with the rest behind "See more". */
 function CardDescription({ text }: { text: string }) {
@@ -50,7 +51,7 @@ function PropertyText({ record, propertyKey }: { record: OntologyRecord; propert
 }
 
 /** An ontology as the platform's data card: its topic icon and name, its description on three
- *  lines, then classes, properties and individuals. */
+ *  lines, then its classes and properties. */
 export function OntologyCard({ record, visible, onOpen }: {
   record: OntologyRecord;
   visible: OntologyKey[];

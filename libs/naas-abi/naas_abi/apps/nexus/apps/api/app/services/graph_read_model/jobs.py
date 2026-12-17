@@ -1,10 +1,11 @@
 """The reconciliation as an Orchestrations job, and the read model's start.
 
-``graph_read_model_rebuild`` is a job of the ``naas_abi`` module (``ABIModule``),
-scheduled every ``REBUILD_EVERY`` and started by Platform Settings › Knowledge graph's
-Rebuild (``{"full": true}`` counts every graph again). It catches what was written
-outside Nexus: agents, imports, direct SPARQL. In NATS mode only, as every job; without
-a jobs host, Rebuild runs the same rebuild in the API process.
+``graph_read_model_rebuild`` is a job of the ``naas_abi`` module (``ABIModule``), on no
+schedule: Platform Settings › Knowledge graph's Rebuild starts it (``{"full": true}``
+counts every graph again). A write through the triple store counts its graph itself
+(``adapters/primary/triple_store_events.py``); a graph's page recounts it by hand. In
+NATS mode only, as every job; without a jobs host, Rebuild runs the same rebuild in the
+API process.
 
 A job runs on its host's loop, which is not the API's: it reads and writes Nexus's
 tables on an engine of its own (``NullPool``), disposed when it ends.
@@ -32,7 +33,6 @@ logger = logging.getLogger(__name__)
 
 JOBS_OWNER = "naas_abi"
 REBUILD_JOB = "graph_read_model_rebuild"
-REBUILD_EVERY = "30m"
 REBUILD_TIMEOUT = timedelta(hours=2)
 
 _startup_task: asyncio.Task[Any] | None = None
@@ -103,21 +103,40 @@ async def _logged(service: GraphReadModelService, full: bool) -> None:
 
 
 def start_graph_read_model() -> None:
-    """At API startup: projections from worker threads run on this loop, and the read
-    model is reconciled once in the background (what changed while the API was down;
-    what is missing, in memory, is everything)."""
+    """At API startup: projections from worker threads run on this loop, the triple
+    store's writes count their graphs, and the read model is reconciled once in the
+    background (graphs with no stats; in memory, that is every graph)."""
     global _startup_task
     service = get_graph_read_model()
     service.bind_loop(asyncio.get_running_loop())
     from naas_abi_core.engine.call_context import as_service_account
 
     with as_service_account("api"):
+        _listen_to_triple_store(service)
         _startup_task = asyncio.get_running_loop().create_task(_logged(service, False))
+
+
+def _listen_to_triple_store(service: GraphReadModelService) -> None:
+    """The engine's events, when it has them: without, only Nexus's own writes and the
+    hand-made recounts count a graph again."""
+    from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.adapters.primary.triple_store_events import (  # noqa: E501
+        listen_to_triple_store,
+    )
+
+    try:
+        from naas_abi import ABIModule
+
+        services = ABIModule.get_instance().engine.services
+        if not services.events_available():
+            logger.info("Read model: no event service; the store's writes are not heard")
+            return
+        listen_to_triple_store(services.events, service)
+    except Exception:  # noqa: BLE001 - the API starts all the same
+        logger.exception("Read model: listening to the triple store's writes failed")
 
 
 __all__ = [
     "JOBS_OWNER",
-    "REBUILD_EVERY",
     "REBUILD_JOB",
     "REBUILD_TIMEOUT",
     "rebuild_inline",

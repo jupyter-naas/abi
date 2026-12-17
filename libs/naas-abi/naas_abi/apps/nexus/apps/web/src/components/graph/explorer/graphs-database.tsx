@@ -6,8 +6,8 @@
  * shown, saved per workspace. Gallery shows the platform's data cards (`DataCard`,
  * as Vectors and Datasets).
  */
-import { useMemo, useState } from 'react';
-import { GraphStar, LayoutGrid, Table2 } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { LayoutGrid, Table2, type LucideIcon } from 'lucide-react';
 import { DataCard } from '@/components/data-card';
 import { Badge } from '@/components/ui/badge';
 import { createSchema, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
@@ -15,6 +15,7 @@ import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/databa
 import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
 import { DatabaseBody } from '@/components/database-view/views';
 import type { ExplorerGraphMetrics, KnowledgeGraphTarget } from '@/lib/graph-explorer';
+import { GraphLogoMark, graphLogoSrc } from './graph-logo';
 import './graph-explorer.css';
 
 export interface GraphRecord {
@@ -32,12 +33,19 @@ export interface GraphRecord {
   access: 'Read and write' | 'Read only' | null;
   /** The catalog's last change (ISO), null when it records none. */
   updatedAt: string | null;
+  /** What the graph holds, as typed when it was created or edited. */
+  description: string | null;
   pending: boolean;
   /** Metrics the store could not read for this graph. */
   unavailable: string[];
+  /** Its logo: a URL, or a path in the storage (`graph-logo.tsx`). */
+  logo: string | null;
+  logoPath: string | null;
+  /** The logo URL as the browser loads it. */
+  logoSrc: string | null;
 }
 
-export type GraphKey = 'name' | 'role' | 'iri' | 'triples' | 'instances' | 'classes' | 'owner' | 'access' | 'updated';
+export type GraphKey = 'name' | 'description' | 'role' | 'iri' | 'triples' | 'instances' | 'classes' | 'owner' | 'access' | 'updated';
 export type GraphViewType = 'gallery' | 'table';
 
 export const THIS_WORKSPACE = 'This workspace';
@@ -61,8 +69,12 @@ export function graphRecords(metrics: ExplorerGraphMetrics[], target: KnowledgeG
       owner,
       access: target.scope === 'platform' ? null : graph.can_write ? 'Read and write' : 'Read only',
       updatedAt: graph.updated_at ?? null,
+      description: graph.description?.trim() || null,
       pending: !!graph.pending,
       unavailable: graph.unavailable ?? [],
+      logo: graph.logo ?? null,
+      logoPath: graph.logo_path ?? null,
+      logoSrc: graph.logo_src ?? graph.logo ?? null,
     };
   });
 }
@@ -76,6 +88,7 @@ const numberKey = (value: number | null): string => (value === null ? '' : Strin
 
 const PROPERTIES: PropertyDef<GraphRecord, GraphKey>[] = [
   { key: 'name', label: 'Graph', type: 'title', values: (r) => [r.label] },
+  { key: 'description', label: 'Description', type: 'text', values: (r) => one(r.description) },
   { key: 'role', label: 'Role', type: 'select', values: (r) => [r.role] },
   { key: 'iri', label: 'IRI', type: 'text', values: (r) => [r.uri] },
   {
@@ -87,7 +100,7 @@ const PROPERTIES: PropertyDef<GraphRecord, GraphKey>[] = [
   },
   {
     key: 'instances',
-    label: 'Individuals',
+    label: 'Instances',
     type: 'text',
     values: (r) => (r.instances === null ? [] : [r.instances.toLocaleString()]),
     sortValue: (r) => numberKey(r.instances),
@@ -113,6 +126,8 @@ const PROPERTIES: PropertyDef<GraphRecord, GraphKey>[] = [
 export const GRAPHS_SCHEMA = createSchema<GraphRecord, GraphKey>(PROPERTIES);
 
 const VIEW_TYPE_LABELS: Record<GraphViewType, string> = { gallery: 'Gallery', table: 'Table' };
+/** The default views' names: the table lists the graphs (the Instances tab lists their instances). */
+const DEFAULT_VIEW_NAMES: Record<GraphViewType, string> = { gallery: 'Gallery', table: 'Graphs' };
 
 const DEFAULT_VISIBLE: Record<GraphViewType, GraphKey[]> = {
   // A card: the role and access as badges, then triples, individuals and classes.
@@ -128,8 +143,8 @@ export function graphViews(scope: KnowledgeGraphTarget['scope']): DatabaseViewsO
   const visible = (type: GraphViewType) =>
     DEFAULT_VISIBLE[type].filter((key) => scope === 'workspace' || key !== 'access');
   const options: DatabaseViewsOptions<GraphKey, GraphViewType> = {
-    // v3 drops Board. Views saved before, including a Board, are not read back.
-    storagePrefix: 'nexus.graph.graphs.views.v3',
+    // v3 dropped Board; v4 names the table "Graphs". Views saved before are not read back.
+    storagePrefix: 'nexus.graph.graphs.views.v4',
     viewTypeLabels: VIEW_TYPE_LABELS,
     propertyKeys: PROPERTIES.map((p) => p.key),
     titleKey: 'name',
@@ -141,7 +156,7 @@ export function graphViews(scope: KnowledgeGraphTarget['scope']): DatabaseViewsO
       sort: null,
       groupBy: null,
     }),
-    defaultViews: () => (['gallery', 'table'] as const).map((type) => options.createView(type, VIEW_TYPE_LABELS[type])),
+    defaultViews: () => (['gallery', 'table'] as const).map((type) => options.createView(type, DEFAULT_VIEW_NAMES[type])),
   };
   return options;
 }
@@ -174,8 +189,11 @@ export function GraphCard({
   record,
   visible,
   onOpen,
+  workspaceId = null,
 }: {
   record: GraphRecord;
+  /** The workspace whose graph serves a storage path's logo. */
+  workspaceId?: string | null;
   /** The properties the view shows, in its order. */
   visible: GraphKey[];
   onOpen: () => void;
@@ -201,16 +219,18 @@ export function GraphCard({
     );
   }
   const facts = visible
-    .filter((key) => !BADGE_KEYS.includes(key) && key !== 'name')
+    .filter((key) => !BADGE_KEYS.includes(key) && key !== 'name' && key !== 'description')
     .map((key) => ({ id: key, label: GRAPHS_SCHEMA.propertyByKey[key].label, value: figure(record, key) }));
   return (
     <DataCard
-      icon={GraphStar}
+      iconNode={<GraphLogoMark src={graphLogoSrc(workspaceId, record.uri, record.logoSrc, record.logoPath)} label={record.label} size={32} />}
       title={record.label}
       titleHint={record.uri}
       badges={badges.length > 0 ? badges : undefined}
+      summary={record.description ?? undefined}
       facts={facts}
       data-graph={record.uri}
+      data-graph-logo={record.logo ? 'url' : record.logoPath ? 'path' : 'none'}
       aria-label={`Open ${record.label}`}
       role="button"
       tabIndex={0}
@@ -225,11 +245,28 @@ export function GraphCard({
   );
 }
 
+/** A tab among the views that is not a saved view (Knowledge, Instances): the page fills it. */
+export interface GraphsPageTab {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  /** After the first view (Gallery) or the last (Graphs). */
+  at: 'first' | 'last';
+  active: boolean;
+  onSelect: () => void;
+  onLeave: () => void;
+  /** What the tab shows under the bar. */
+  content: ReactNode;
+  /** The bar's tools on the tab (Export). */
+  actions?: ReactNode;
+}
+
 export function GraphsDatabase({
   target,
   workspaceId,
   records,
   onOpen,
+  tabs = [],
 }: {
   target: KnowledgeGraphTarget;
   /** A workspace's views are saved for it; without one the default views show. */
@@ -237,6 +274,7 @@ export function GraphsDatabase({
   /** The graphs, after the sidebar's filters. */
   records: GraphRecord[];
   onOpen: (uri: string) => void;
+  tabs?: GraphsPageTab[];
 }) {
   const options = useMemo(() => graphViews(target.scope), [target.scope]);
   const api = useDatabaseViews(workspaceId, options);
@@ -244,6 +282,7 @@ export function GraphsDatabase({
   const view = api.activeView;
   const shown = useMemo(() => graphGroups(records, view, search), [records, view, search]);
   const count = shown.reduce((n, group) => n + group.records.length, 0);
+  const pageTab = tabs.find((tab) => tab.active);
 
   return (
     <div className="graph-database">
@@ -254,14 +293,17 @@ export function GraphsDatabase({
         records={records}
         search={search}
         onSearchChange={setSearch}
-        count={count}
-        countLabel={graphsBadge}
         defaultFilterProperty="role"
         iconOnly
         singleRow
         flush
+        pinnedTab={tabs.map(({ id, label, icon, at, active, onSelect, onLeave }) => ({ id, label, icon, at, active, onSelect, onLeave }))}
+        toolsHidden={!!pageTab}
+        actions={pageTab?.actions}
       />
-      {api.hydrated || !workspaceId ? (
+      {pageTab ? (
+        pageTab.content
+      ) : api.hydrated || !workspaceId ? (
         count === 0 ? (
           <p className="graph-database-empty">No graph matches this view. Change the search or the filters.</p>
         ) : (
@@ -274,8 +316,14 @@ export function GraphsDatabase({
             getId={(record) => record.uri}
             onOpen={(record) => onOpen(record.uri)}
             fitColumns
-            renderCard={(record, visible) => <GraphCard record={record} visible={visible} onOpen={() => onOpen(record.uri)} />}
-            renderLeading={() => <GraphStar size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />}
+            renderCard={(record, visible) => (
+              <GraphCard record={record} visible={visible} workspaceId={workspaceId} onOpen={() => onOpen(record.uri)} />
+            )}
+            renderLeading={(record) => (
+              <span className="graph-logo-leading shrink-0 text-muted-foreground">
+                <GraphLogoMark src={graphLogoSrc(workspaceId, record.uri, record.logoSrc, record.logoPath)} label={record.label} size={14} />
+              </span>
+            )}
             renderValue={(record, key) => <PropertyText record={record} propertyKey={key} />}
           />
         )

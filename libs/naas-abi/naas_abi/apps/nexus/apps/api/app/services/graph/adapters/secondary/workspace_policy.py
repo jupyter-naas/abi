@@ -96,7 +96,8 @@ def build_scope(
     offered = without_system_graphs(offered)
     readable = graph_iam.allowed("Query", offered, user=user)
     # The schema graph is read-only whatever IAM would say; sharing never writes it.
-    writing = without_system_graphs((set(config.write) | owned) - {SCHEMA_GRAPH}) & readable
+    every = catalog if config.read_all and config.write_all else set()
+    writing = without_system_graphs((every | set(config.write) | owned) - {SCHEMA_GRAPH}) & readable
     writable = graph_iam.allowed("Insert", writing, user=user)
     can_create = container is not None and graph_iam.may_create(container, user=user)
     return GraphAccessScope(workspace_id, frozenset(readable), frozenset(writable), can_create)
@@ -161,7 +162,9 @@ def catalog_inventory(
             grants.setdefault(uri, []).append(
                 {
                     "workspace": workspace,
-                    "access": "write" if uri in policy.write else "read",
+                    "access": "write"
+                    if uri in policy.write or (policy.write_all and uri != SCHEMA_GRAPH)
+                    else "read",
                 }
             )
     return [

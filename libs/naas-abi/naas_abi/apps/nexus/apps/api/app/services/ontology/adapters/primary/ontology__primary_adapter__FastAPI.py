@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, Response
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
@@ -48,6 +52,7 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontol
 from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_icons_postgres import (
     OntologyIconsPostgres,
 )
+from naas_abi.apps.nexus.apps.api.app.services.ontology.dictionary_cache import DICTIONARY_CACHE
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
     OntologyFileNotFoundError,
     OntologyNameInvalidError,
@@ -81,7 +86,17 @@ from naas_abi.apps.nexus.apps.api.app.services.workspaces.access_targets import 
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from pydantic import BaseModel, Field
 
-router = APIRouter(dependencies=[Depends(get_current_user_required)])
+
+async def _drop_dictionary_after_writes(request: Request) -> AsyncIterator[None]:
+    """A write here (a term, an import, a cache refresh) drops the kept dictionaries."""
+    yield
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        DICTIONARY_CACHE.clear()
+
+
+router = APIRouter(
+    dependencies=[Depends(get_current_user_required), Depends(_drop_dictionary_after_writes)]
+)
 
 
 class OntologyFastAPIPrimaryAdapter:
@@ -217,15 +232,30 @@ async def list_ontology_items(
 
 @router.get("/dictionary", dependencies=[guard("ListOntologies", literal="-")])
 async def workspace_dictionary(
+    request: Request,
     workspace_id: str = Query(..., min_length=1),
+    fresh: bool = Query(False, description="Build it again (after an edit made in Nexus)"),
     ontology_service: OntologyService = Depends(get_ontology_service),
     catalog_refs: list[str] = Depends(ontology_catalog_scope),
-) -> dict:
-    """Complete dictionary of the workspace's visible ontology file catalog."""
+) -> Response:
+    """Complete dictionary of the workspace's visible ontology file catalog, kept encoded
+    while its files stay the same (``dictionary_cache``); an unchanged one answers 304."""
+
+    async def build() -> dict[str, Any]:
+        value = await ontology_service.workspace_dictionary(catalog_refs=catalog_refs)
+        body = json.dumps(jsonable_encoder(value), separators=(",", ":")).encode()
+        return {"body": body, "etag": '"' + hashlib.sha256(body).hexdigest()[:32] + '"'}
+
     try:
-        return await ontology_service.workspace_dictionary(catalog_refs=catalog_refs)
+        files = await ontology_service.list_ontology_files(catalog_refs=catalog_refs)
+        kept = await DICTIONARY_CACHE.get(catalog_refs, [f.path for f in files], build, fresh=fresh)
     except OntologyServiceUnavailableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    # The browser asks again each time (no-cache) and reads its own copy while unchanged.
+    headers = {"ETag": kept["etag"], "Cache-Control": "private, no-cache"}
+    if request.headers.get("if-none-match") == kept["etag"]:
+        return Response(status_code=304, headers=headers)
+    return Response(content=kept["body"], media_type="application/json", headers=headers)
 
 
 class BfoBucketRefresh(BaseModel):
@@ -243,6 +273,7 @@ async def refresh_bfo_bucket(
         bucket = await ontology_service.refresh_bfo_bucket(data.iri, catalog_refs=catalog_refs)
     except OntologyServiceUnavailableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    DICTIONARY_CACHE.clear()
     return {"iri": data.iri, "bfoBucket": bucket}
 
 

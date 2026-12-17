@@ -26,7 +26,6 @@ function view(over: Partial<ReadModelView> = {}): ReadModelView {
     kind: 'sql',
     jobs_available: true,
     job: 'graph_read_model_rebuild',
-    schedule: 'every 30m',
     status: {
       graphs: 12,
       ontologies: 30,
@@ -78,7 +77,7 @@ describe('Knowledge graph › Read model', () => {
       '12 graphs · 12 counted · 11 indexed · 30 ontologies',
     );
     expect(m.host.querySelector('[data-testid="read-model-last"]')?.textContent).toContain('5 min ago');
-    expect(m.host.textContent).toContain('reconciled every 30m');
+    expect(m.host.textContent).toContain('counted again on every insert or delete');
     expect(m.host.textContent).toContain('Latest runs');
   });
 

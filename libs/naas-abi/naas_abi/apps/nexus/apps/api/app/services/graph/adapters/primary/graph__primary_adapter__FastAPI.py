@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
-from typing import Any
+import os
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import Response, StreamingResponse
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
     get_current_user_required,
@@ -16,6 +18,14 @@ from naas_abi.apps.nexus.apps.api.app.core.content_disposition import content_di
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (
     require_superadmin,
 )
+from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__FastAPI import (  # noqa: E501
+    authorize_storage_read,
+)
+from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import (
+    PLATFORM_DRIVE_ROOT,
+)
+from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import InvalidPathError
+from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService
 from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.primary.graph__primary_adapter__dependencies import (  # noqa: E501
     get_graph_service,
     graph_section_service,
@@ -54,17 +64,21 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.primary.graph__pri
     GraphEdge,
     GraphInfo,
     GraphKpis,
+    GraphLogoUpdate,
     GraphNode,
     GraphOverview,
     GraphPack,
     GraphUpdate,
     IndividualCreate,
     IndividualDelete,
+    IndividualSave,
+    IndividualTriplesRequest,
     NetworkNodeInstancesRequest,
     NetworkNodePropertiesRequest,
     NetworkSchema,
     NetworkSchemaEdge,
     NetworkSchemaNode,
+    TermDefinitionsRequest,
     UpdateDataPropertyRequest,
     UpdateObjectPropertyRequest,
 )
@@ -76,10 +90,12 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.discovery_triples_export im
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
     GraphAccessError,
+    GraphConflictError,
     GraphNameTakenError,
     GraphProtectedError,
     GraphQuerySpecError,
     GraphServiceUnavailableError,
+    IndividualValue,
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.query.adapters.primary.graph_query__primary_adapter__schemas import (  # noqa: E501
     GraphColumnsResponse,
@@ -156,6 +172,20 @@ class ExplorerInstancesRequest(ExplorerRequest):
     search: str = Field(default="", max_length=500)
     offset: int = Field(default=0, ge=0)
     limit: int = Field(default=50, ge=1, le=100)
+    # The individuals this relationship links from (a composition bar's detail).
+    predicate: str = Field(default="", max_length=2048)
+    # Individuals picked by IRI (Explore seeded with a selection).
+    instance_uris: list[str] = Field(default_factory=list, max_length=100)
+
+
+class ExplorerNeighborsRequest(ExplorerRequest):
+    """One page of an individual's neighbours, its distribution first (#2025)."""
+
+    instance_uri: str = Field(min_length=1, max_length=2048)
+    direction: Literal["any", "out", "in"] = "any"
+    predicate: str = Field(default="", max_length=2048)
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=50, ge=1, le=100)
 
 
 @router.post("/explorer/catalog", dependencies=READ)
@@ -189,6 +219,28 @@ async def explorer_overview(
     return await _with_owner_workspaces(result)
 
 
+class ExplorerRecountRequest(BaseModel):
+    workspace_id: str
+    graph_uri: str = Field(max_length=2048)
+
+
+@router.post("/explorer/recount", dependencies=READ)
+async def explorer_recount(
+    request: ExplorerRecountRequest,
+    user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, Any]:
+    """Count one graph again now (its page's Recount): ``{graph_uri, computed_at,
+    triples}``. Writes through the triple store count their graph themselves."""
+    graph_service = await graph_section_service(graph_service, user.id, request.workspace_id)
+    try:
+        return await graph_service.explorer_recount(request.workspace_id, request.graph_uri)
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/explorer/instances", dependencies=READ)
 async def explorer_instances(
     request: ExplorerInstancesRequest,
@@ -204,6 +256,7 @@ async def explorer_instances(
             request.search,
             request.offset,
             request.limit,
+            predicate=request.predicate,
         )
     except GraphAccessError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -233,6 +286,30 @@ async def explorer_network(
             request.graph_uris,
             request.class_uris,
             request.search,
+            request.offset,
+            request.limit,
+            instance_uris=request.instance_uris,
+        )
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/explorer/neighbors", dependencies=READ)
+async def explorer_neighbors(
+    request: ExplorerNeighborsRequest,
+    user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, Any]:
+    graph_service = await graph_section_service(graph_service, user.id, request.workspace_id)
+    try:
+        return await graph_service.explorer_neighbors(
+            request.workspace_id,
+            request.graph_uris,
+            request.instance_uri,
+            request.direction,
+            request.predicate,
             request.offset,
             request.limit,
         )
@@ -299,6 +376,8 @@ class PlatformExplorerInstancesRequest(PlatformExplorerRequest):
     search: str = Field(default="", max_length=500)
     offset: int = Field(default=0, ge=0)
     limit: int = Field(default=50, ge=1, le=100)
+    predicate: str = Field(default="", max_length=2048)
+    instance_uris: list[str] = Field(default_factory=list, max_length=100)
 
 
 async def _platform_graph_service(graph_service: GraphService) -> GraphService:
@@ -351,6 +430,24 @@ async def platform_explorer_overview(
     return await _with_owner_workspaces(result)
 
 
+class PlatformExplorerRecountRequest(BaseModel):
+    graph_uri: str = Field(max_length=2048)
+
+
+@router.post("/admin/explorer/recount")
+async def platform_explorer_recount(
+    request: PlatformExplorerRecountRequest,
+    _admin: User = Depends(require_superadmin),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, Any]:
+    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
+        PLATFORM_SCOPE,
+    )
+
+    service = await _platform_graph_service(graph_service)
+    return await _platform_read(service.explorer_recount(PLATFORM_SCOPE, request.graph_uri))
+
+
 @router.post("/admin/explorer/instances")
 async def platform_explorer_instances(
     request: PlatformExplorerInstancesRequest,
@@ -370,6 +467,7 @@ async def platform_explorer_instances(
             request.search,
             request.offset,
             request.limit,
+            predicate=request.predicate,
         )
     )
 
@@ -391,6 +489,39 @@ async def platform_explorer_network(
             request.graph_uris,
             request.class_uris,
             request.search,
+            request.offset,
+            request.limit,
+            instance_uris=request.instance_uris,
+        )
+    )
+
+
+class PlatformExplorerNeighborsRequest(PlatformExplorerRequest):
+    instance_uri: str = Field(min_length=1, max_length=2048)
+    direction: Literal["any", "out", "in"] = "any"
+    predicate: str = Field(default="", max_length=2048)
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=50, ge=1, le=100)
+
+
+@router.post("/admin/explorer/neighbors")
+async def platform_explorer_neighbors(
+    request: PlatformExplorerNeighborsRequest,
+    _admin: User = Depends(require_superadmin),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, Any]:
+    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
+        PLATFORM_SCOPE,
+    )
+
+    service = await _platform_graph_service(graph_service)
+    return await _platform_read(
+        service.explorer_neighbors(
+            PLATFORM_SCOPE,
+            request.graph_uris,
+            request.instance_uri,
+            request.direction,
+            request.predicate,
             request.offset,
             request.limit,
         )
@@ -787,7 +918,10 @@ async def delete_individual(
             workspace_id=payload.workspace_id,
             graph_uri=payload.graph_uri,
             individual_uri=payload.individual_uri,
+            expected_triples=payload.expected_triples,
         )
+    except GraphConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except GraphQuerySpecError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphAccessError as exc:
@@ -800,6 +934,294 @@ async def delete_individual(
         payload.workspace_id, "updated", "graph", payload.graph_uri, "Removed an individual"
     )
     return {"status": "deleted"}
+
+
+@router.post("/nodes/triples", dependencies=READ)
+async def individual_triples(
+    payload: IndividualTriplesRequest,
+    current_user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, Any]:
+    """Every triple of the graph the individual is in, as subject or object: what Remove
+    instance deletes, and their count to type."""
+    graph_service = await graph_section_service(
+        graph_service, current_user.id, payload.workspace_id
+    )
+    try:
+        triples = await graph_service.individual_triples(
+            workspace_id=payload.workspace_id,
+            graph_uri=payload.graph_uri,
+            individual_uri=payload.individual_uri,
+        )
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except GraphServiceUnavailableError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return {
+        "count": len(triples),
+        "triples": [
+            {
+                "subject": t.subject,
+                "predicate": t.predicate,
+                "object": t.object,
+                "object_kind": t.object_kind,
+            }
+            for t in triples
+        ],
+    }
+
+
+# An instance's image in the storage (its logo_path): images only, 5 MB at most.
+INSTANCE_IMAGE_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".svg": "image/svg+xml",
+}
+INSTANCE_IMAGE_MAX_BYTES = 5 * 1024 * 1024
+
+
+def _object_storage(request: Request) -> Any:
+    storage = getattr(request.app.state, "object_storage", None)
+    if storage is not None:
+        return storage
+    try:
+        from naas_abi import ABIModule  # noqa: PLC0415
+
+        storage = ABIModule.get_instance().engine.services.object_storage
+    except Exception as exc:  # noqa: BLE001 - no engine: no storage
+        raise HTTPException(status_code=500, detail="Object storage is not initialized.") from exc
+    request.app.state.object_storage = storage
+    return storage
+
+
+def _image_key(raw: str) -> str | None:
+    """The storage key of an image path, as Files normalizes a path, or ``None`` when it
+    is none: empty, climbing out (``..``), or not an image type."""
+    try:
+        key = FilesService.normalize_relative_path(raw)
+    except InvalidPathError:
+        return None
+    return key if os.path.splitext(key)[1].lower() in INSTANCE_IMAGE_TYPES else None
+
+
+def _shared_logo(key: str) -> bool:
+    """An instance's logo in the platform's shared logo folders: an image in a ``logos``
+    folder of Platform Files (``…/organizations/<Org>/logos/<file>``), shown to whoever
+    reads the instance, as an organization's logo is shown to anyone signed in. An
+    instance's logo_path comes from any writer of its graph (its page, an import, a
+    pipeline): any other key is read as Files decides."""
+    return key.startswith(f"{PLATFORM_DRIVE_ROOT}/") and "logos" in key.split("/")[:-1]
+
+
+async def _storage_image(request: Request, key: str) -> Response:
+    """The image at ``key`` in the object storage, served inert (no script, no sniffing)."""
+    ext = os.path.splitext(key)[1].lower()
+    storage = _object_storage(request)
+    prefix, _, name = key.rpartition("/")
+    try:
+        content = await asyncio.to_thread(storage.get_object, prefix, name)
+    except Exception as exc:  # noqa: BLE001 - not there, or the storage refused
+        raise HTTPException(status_code=404, detail="No file at this path.") from exc
+    if len(content) > INSTANCE_IMAGE_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="The image is larger than 5 MB.")
+    return Response(
+        content=content,
+        media_type=INSTANCE_IMAGE_TYPES[ext],
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            "Cache-Control": "private, max-age=300",
+        },
+    )
+
+
+@router.get("/logo", dependencies=READ)
+async def graph_logo(
+    workspace_id: str = Query(..., min_length=1, max_length=100),
+    graph_uri: str = Query(..., min_length=1),
+    current_user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, str | None]:
+    """``{logo, logo_path}``: the graph's logo, a URL or a storage path."""
+    graph_service = await graph_section_service(graph_service, current_user.id, workspace_id)
+    try:
+        return await graph_service.graph_logo(workspace_id=workspace_id, graph_uri=graph_uri)
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@router.post("/logo", dependencies=INSERT)
+async def set_graph_logo(
+    payload: GraphLogoUpdate,
+    current_user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, str | None]:
+    """Set the graph's logo (a URL, an upload's, or a storage path), or remove it.
+
+    A storage path is an image the person setting it may read in Files (an admin picks
+    one in Platform Files, say): it is checked here, once, and the logo is then shown to
+    whoever reads the graph, as a workspace's logo is, without their own Files rights."""
+    graph_service = await graph_section_service(
+        graph_service, current_user.id, payload.workspace_id
+    )
+    if payload.kind == "path":
+        key = _image_key(payload.value)
+        if key is None:
+            raise HTTPException(status_code=400, detail="Not an image path.")
+        await authorize_storage_read(current_user, key, payload.workspace_id)
+    try:
+        logo = await graph_service.set_graph_logo(
+            workspace_id=payload.workspace_id,
+            graph_uri=payload.graph_uri,
+            kind=payload.kind,
+            value=payload.value,
+        )
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (GraphProtectedError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await record_activity(
+        payload.workspace_id, "updated", "graph", payload.graph_uri, "Changed its logo"
+    )
+    return logo
+
+
+@router.get("/logo/image", dependencies=READ)
+async def graph_logo_image(
+    request: Request,
+    workspace_id: str = Query(..., min_length=1, max_length=100),
+    graph_uri: str = Query(..., min_length=1),
+    current_user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> Response:
+    """The graph's logo_path file from the storage: only the path the graph holds. Its
+    setter's Files rights were checked when it was set (``POST /logo``, the only writer
+    of the Nexus graph's logos): a reader of the graph sees it without their own."""
+    graph_service = await graph_section_service(graph_service, current_user.id, workspace_id)
+    try:
+        logo = await graph_service.graph_logo(workspace_id=workspace_id, graph_uri=graph_uri)
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    key = _image_key(logo.get("logo_path") or "")
+    if key is None:
+        raise HTTPException(status_code=404, detail="This graph has no logo file.")
+    return await _storage_image(request, key)
+
+
+@router.get("/nodes/image", dependencies=READ)
+async def individual_image(
+    request: Request,
+    workspace_id: str = Query(..., min_length=1, max_length=100),
+    graph_uri: str = Query(..., min_length=1),
+    individual_uri: str = Query(..., min_length=1),
+    path: str = Query(..., min_length=1, max_length=1024),
+    current_user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> Response:
+    """The image at ``path`` in the storage, when the individual holds that path (its
+    logo_path) in a graph the caller reads, and the caller may read that file in Files or
+    it lies in the platform's shared logo folders (``_shared_logo``): what its page shows
+    as its logo."""
+    key = _image_key(path)
+    if key is None:
+        raise HTTPException(status_code=400, detail="Not an image path.")
+    graph_service = await graph_section_service(graph_service, current_user.id, workspace_id)
+    try:
+        held = await graph_service.individual_holds_path(
+            workspace_id=workspace_id,
+            graph_uri=graph_uri,
+            individual_uri=individual_uri,
+            path=path,
+        )
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if not held:
+        raise HTTPException(status_code=404, detail="This instance has no such image.")
+    if not _shared_logo(key):
+        await authorize_storage_read(current_user, key, workspace_id)
+    return await _storage_image(request, key)
+
+
+@router.post("/nodes/definitions", dependencies=READ)
+async def term_definitions(
+    payload: TermDefinitionsRequest,
+    current_user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, Any]:
+    """``{definitions: {IRI: definition}, examples: {IRI: [example]}}``: the schema
+    graph's definitions and examples of the terms an instance of ``graph_uri`` uses."""
+    graph_service = await graph_section_service(
+        graph_service, current_user.id, payload.workspace_id
+    )
+    try:
+        found, examples = await asyncio.gather(
+            graph_service.term_definitions(
+                workspace_id=payload.workspace_id, graph_uri=payload.graph_uri, iris=payload.iris
+            ),
+            graph_service.term_examples(
+                workspace_id=payload.workspace_id, graph_uri=payload.graph_uri, iris=payload.iris
+            ),
+        )
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return {"definitions": found, "examples": examples}
+
+
+@router.post("/nodes/save", dependencies=REPLACE)
+async def save_individual(
+    payload: IndividualSave,
+    current_user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, int]:
+    """Save an individual's page: remove its old triples, insert the new ones, in its graph."""
+    graph_service = await graph_section_service(
+        graph_service, current_user.id, payload.workspace_id
+    )
+    try:
+        counts = await graph_service.save_individual(
+            workspace_id=payload.workspace_id,
+            graph_uri=payload.graph_uri,
+            individual_uri=payload.individual_uri,
+            remove=[
+                IndividualValue(v.predicate_uri, v.value, v.kind, v.direction)
+                for v in payload.remove
+            ],
+            add=[
+                IndividualValue(v.predicate_uri, v.value, v.kind, v.direction) for v in payload.add
+            ],
+        )
+    except GraphConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except GraphProtectedError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GraphServiceUnavailableError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    await record_activity(
+        payload.workspace_id, "updated", "graph", payload.graph_uri, "Edited an individual"
+    )
+    return counts
 
 
 @router.post("/nodes/data-property/add", dependencies=INSERT)

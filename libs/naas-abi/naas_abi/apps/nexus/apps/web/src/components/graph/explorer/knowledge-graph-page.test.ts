@@ -104,7 +104,7 @@ describe('KnowledgeGraphList', () => {
     expect(text(mounted)).toContain('3 graphs');
     // The list's figures, under the header: not one graph's (no coverage, no breakdown).
     const kpis = mounted.host.querySelector('[data-testid="graphs-kpis"]');
-    for (const kpi of ['Graphs', 'Triples', 'Individuals', 'Classes']) expect(kpis?.textContent).toContain(kpi);
+    for (const kpi of ['Graphs', 'Classes', 'Instances', 'Triples']) expect(kpis?.textContent).toContain(kpi);
     expect(kpis?.textContent).not.toContain('Writable');
     for (const kpi of ['Label coverage', 'Breakdown']) expect(text(mounted)).not.toContain(kpi);
     const button = [...mounted.host.querySelectorAll('button')].find((b) => b.textContent?.includes('New graph'));
@@ -118,7 +118,7 @@ describe('KnowledgeGraphList', () => {
     const cards = [...mounted.host.querySelectorAll<HTMLElement>('.data-card[data-graph]')];
     expect(cards.map((c) => c.querySelector('.data-card-title')?.textContent)).toEqual(['Leads', 'Sales', 'Schema']);
     expect(cards[1].textContent).toMatch(/Triples\s*1,200/);
-    expect(cards[1].textContent).toMatch(/Individuals\s*12/);
+    expect(cards[1].textContent).toMatch(/Instances\s*12/);
     expect(cards[1].textContent).toMatch(/Classes\s*4/);
     expect(cards[1].textContent).toContain('data');
     await mounted.click(cards[1]);
@@ -141,9 +141,9 @@ describe('KnowledgeGraphList', () => {
     mounted = await mount(KnowledgeGraphList, listProps({ overview: overview(METRICS, { computed_at: computedAt, pending: [] }) }));
     const kpis = mounted.host.querySelector('[data-testid="graphs-kpis"]');
     expect(kpis?.textContent).toContain('Named graphs in this view');
-    expect(kpis?.textContent).toContain('Statements stored in them');
-    expect(kpis?.textContent).toContain('owl:NamedIndividual, once each');
-    expect(kpis?.textContent).toContain('Types other than NamedIndividual');
+    expect(kpis?.textContent).toContain('Subject, predicate, object statements');
+    expect(kpis?.textContent).toContain('Unique subjects typed owl:NamedIndividual');
+    expect(kpis?.textContent).toContain('Unique rdf:type other than owl:NamedIndividual');
     expect(kpis?.textContent).not.toContain('min ago');
     expect(mounted.host.querySelector('[data-testid="graphs-computed-at"]')).toBeNull();
   });
@@ -192,7 +192,7 @@ describe('graphKpis', () => {
     expect(summary[2].note).toBe('81 labeled · 9 missing');
     expect(breakdown.map((k) => k.label)).toEqual([
       'Classes',
-      'Named individuals',
+      'Named instances',
       'Predicates',
       'Relationships',
       'Literal values',
@@ -231,7 +231,7 @@ describe('GraphDetail', () => {
 
   it('shows this graph\'s KPIs and breakdown', async () => {
     mounted = await mount(GraphDetail, props());
-    for (const label of ['Instances', 'Triples', 'Label coverage', 'Classes', 'Named individuals', 'Predicates', 'Relationships', 'Literal values'])
+    for (const label of ['Instances', 'Triples', 'Label coverage', 'Classes', 'Named instances', 'Predicates', 'Relationships', 'Literal values'])
       expect(text(mounted)).toContain(label);
     expect(text(mounted)).toContain('1,200');
     expect(text(mounted)).not.toContain('Named graphs');

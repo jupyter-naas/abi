@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import {classTerms,explorerQuery,explorerRequest,explorerScope,explorerScopeHasMultipleGraphs,explorerShowsGraphHint,graphMode,groupComposerViews,groupSearchHitsByClass,toggleValue} from './graph-explorer';
+import {classTerms,explorerQuery,explorerRequest,explorerScope,explorerScopeHasMultipleGraphs,explorerShowsGraphHint,graphMode,groupComposerViews,groupSearchHitsByClass,instanceGraphsHint,mergeInstanceHits,toggleValue,graphModule} from './graph-explorer';
+test('an instance in several graphs is one row, its graphs counted', () => {
+  const rows = mergeInstanceHits([
+    {uri:'urn:Acme',label:'Acme',graph_uri:'urn:g1'},
+    {uri:'urn:Bob',label:'Bob',graph_uri:'urn:g1'},
+    {uri:'urn:Acme',label:'Acme',graph_uri:'urn:g2'},
+    {uri:'urn:Acme',label:'Acme',graph_uri:'urn:g2'},
+  ]);
+  assert.deepEqual(rows.map((row) => [row.uri, row.graph_uri, row.graph_uris]), [['urn:Acme','urn:g1',['urn:g1','urn:g2']], ['urn:Bob','urn:g1',['urn:g1']]]);
+  assert.deepEqual(instanceGraphsHint(['urn:g1','urn:g2'], {'urn:g1':'Sales'}), {text:'2 graphs', title:'Sales\nurn:g2'});
+  assert.deepEqual(instanceGraphsHint(['urn:g1'], {'urn:g1':'Sales'}), {text:'Sales', title:'Sales'});
+  const groups = groupSearchHitsByClass([
+    {uri:'urn:Acme',label:'Acme',kind:'individual',class_uri:'urn:Org',class_label:'Org',graph_uri:'urn:g1',instance_count:0},
+    {uri:'urn:Acme',label:'Acme',kind:'individual',class_uri:'urn:Org',class_label:'Org',graph_uri:'urn:g2',instance_count:0},
+  ]);
+  assert.equal(groups[0].instances.length, 1);
+  assert.deepEqual(groups[0].instances[0].graph_uris, ['urn:g1','urn:g2']);
+});
 import {buildDictionaryTree} from './ontology-dictionary-tree';
 
 test('Explorer defaults to dashboard and supports direct instance links', () => {
@@ -98,4 +115,12 @@ test('a workspace reads its own Explorer routes, the platform the admin ones', (
     endpoint: 'admin/explorer/instances',
     body: { graph_uris: [], limit: 50 },
   });
+});
+
+test('A graph says where it comes from by its IRI', () => {
+  assert.equal(graphModule('http://ontology.naas.ai/graph/people/example'), 'people');
+  assert.equal(graphModule('http://ontology.naas.ai/graph/ws-020b55a7b116/market', 'Core Team'), 'Core Team · ws-020b55a7b116');
+  assert.equal(graphModule('http://ontology.naas.ai/graph/ws-020b55a7b116/market'), 'ws-020b55a7b116');
+  assert.equal(graphModule('http://ontology.naas.ai/graph/alstom'), null);
+  assert.equal(graphModule('urn:graph:alpha'), null);
 });

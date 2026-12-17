@@ -97,6 +97,9 @@ class Graphs(IGraphSource):
 class Ontologies(IOntologySource):
     def __init__(self) -> None:
         self.records: dict[str, OntologyRecord] = {}
+        self.modified: dict[str, datetime] = {}
+        self.classes = 3
+        self.counted: list[str] = []
 
     def ontologies(self) -> list[OntologyRecord]:
         return list(self.records.values())
@@ -105,9 +108,17 @@ class Ontologies(IOntologySource):
         return self.records.get(path)
 
     def stats(self, path: str) -> GraphStats:
+        self.counted.append(path)
         return GraphStats(
-            subject=path, kind="ontology", computed_at=NOW, classes=3, data={"types": 4}
+            subject=path,
+            kind="ontology",
+            computed_at=NOW,
+            classes=self.classes,
+            data={"types": 4},
         )
+
+    def modified_at(self, record: OntologyRecord) -> datetime | None:
+        return self.modified.get(record.path)
 
 
 def _service(graphs: Graphs, ontologies: Ontologies | None = None) -> GraphReadModelService:
@@ -288,7 +299,7 @@ async def test_a_rebuild_from_empty_gives_the_rows_the_projections_gave():
 
 
 @pytest.mark.asyncio
-async def test_a_rebuild_counts_only_what_is_missing_or_stale_unless_full():
+async def test_a_rebuild_counts_only_what_is_missing_unless_full():
     graphs = Graphs()
     graphs.add(G1, "Sales")
     service = _service(graphs)
@@ -298,14 +309,186 @@ async def test_a_rebuild_counts_only_what_is_missing_or_stale_unless_full():
     await service.rebuild()
     assert graphs.counted == []  # fresh: not counted again
 
-    service._clock = lambda: NOW + timedelta(hours=2)  # type: ignore[method-assign]
+    service._clock = lambda: NOW + timedelta(days=30)  # type: ignore[method-assign]
     await service.rebuild()
-    assert graphs.counted == [G1]  # stale
+    assert graphs.counted == []  # old, never written since: not counted by age
 
-    graphs.counted.clear()
-    service._clock = lambda: NOW  # type: ignore[method-assign]
     await service.rebuild(full=True)
     assert graphs.counted == [G1]
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_counts_an_ontology_again_once_its_file_changed_after_its_count():
+    ontologies = Ontologies()
+    path = "/modules/sales/ontologies/SalesOntology.ttl"
+    ontologies.records[path] = OntologyRecord(path=path, name="Sales", module_name="sales")
+    ontologies.modified[path] = NOW - timedelta(days=1)
+    service = _service(Graphs(), ontologies)
+    await service.rebuild()
+    ontologies.counted.clear()
+
+    await service.rebuild()
+    assert ontologies.counted == []  # unchanged since counted
+
+    ontologies.modified[path] = NOW + timedelta(minutes=5)  # a deploy replaced the file
+    ontologies.classes = 9
+    await service.rebuild()
+
+    assert ontologies.counted == [path]
+    assert (await service.stats_store.read([path]))[path].classes == 9
+
+
+# -- the triple store's writes --------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_old_stats_are_served_and_never_counted_again_for_their_age():
+    graphs = Graphs()
+    graphs.add(G1, "Sales", "Alice")
+    service = _service(graphs)
+    await service.rebuild()
+    graphs.counted.clear()
+    service._clock = lambda: NOW + timedelta(days=30)  # type: ignore[method-assign]
+
+    assert set(await service.stats([G1], GRAPH)) == {G1}
+    await asyncio.sleep(0.05)
+    await service.debouncer.drain()
+
+    assert graphs.counted == []
+
+
+@pytest.mark.asyncio
+async def test_a_burst_of_store_writes_to_a_graph_counts_it_once_after_the_burst():
+    graphs = Graphs()
+    graphs.add(G1, "Sales", "Alice")
+    service = _service(graphs)
+    await service.rebuild()
+    graphs.counted.clear()
+
+    for _ in range(5):
+        service.store_changed(G1)
+    assert graphs.counted == []
+    await asyncio.sleep(0.05)
+    await service.debouncer.drain()
+
+    assert graphs.counted == [G1]
+
+
+@pytest.mark.asyncio
+async def test_a_store_write_from_another_thread_counts_its_graph_on_the_bound_loop():
+    graphs = Graphs()
+    graphs.add(G1, "Sales", "Alice")
+    service = _service(graphs)
+    await service.rebuild()
+    graphs.counted.clear()
+    service.bind_loop(asyncio.get_running_loop())
+
+    await asyncio.to_thread(service.store_changed, G1)  # as the event bus calls it
+    await asyncio.sleep(0.05)
+    await service.debouncer.drain()
+
+    assert graphs.counted == [G1]
+
+
+@pytest.mark.asyncio
+async def test_store_writes_to_a_graph_the_catalog_does_not_list_are_not_counted():
+    graphs = Graphs()
+    graphs.add(G1, "Sales", "Alice")
+    service = _service(graphs)
+    await service.rebuild()
+    graphs.counted.clear()
+
+    service.store_changed("http://ontology.naas.ai/graph/schema")
+    await asyncio.sleep(0.05)
+    await service.debouncer.drain()
+
+    assert graphs.counted == []
+
+
+@pytest.mark.asyncio
+async def test_a_graph_another_process_counted_since_the_write_is_not_counted_again():
+    graphs = Graphs()
+    graphs.add(G1, "Sales", "Alice")
+    service = _service(graphs)
+    await service.rebuild()
+    graphs.counted.clear()
+
+    service.store_changed(G1)  # heard at NOW
+    newer = (await service.stats_store.read([G1]))[G1]
+    await service.stats_store.write(replace(newer, computed_at=NOW + timedelta(seconds=1)))
+    await asyncio.sleep(0.05)
+    await service.debouncer.drain()
+
+    assert graphs.counted == []
+
+
+@pytest.mark.asyncio
+async def test_a_long_count_spaces_the_next_count_of_its_graph():
+    from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.debounce import Debouncer
+
+    runs: list[float] = []
+    loop = asyncio.get_running_loop()
+
+    async def work(_: str) -> None:
+        runs.append(loop.time())
+        await asyncio.sleep(0.05)  # a count that takes "long"
+
+    debouncer = Debouncer(work, 0.01, spacing=4.0)
+    debouncer.schedule("graph:g")
+    await asyncio.sleep(0.1)
+    ended = loop.time()
+    debouncer.schedule("graph:g")  # written again right after
+    await asyncio.sleep(0.1)
+    assert len(runs) == 1  # not before 4 x 0.05 s after the first count ended
+    await asyncio.sleep(0.2)
+    await debouncer.drain()
+
+    assert len(runs) == 2
+    assert runs[1] - ended >= 0.15
+
+
+@pytest.mark.asyncio
+async def test_recounts_asked_at_once_share_one_count():
+    graphs = Graphs()
+    graphs.add(G1, "Sales", "Alice")
+    service = _service(graphs)
+    await service.rebuild()
+    graphs.counted.clear()
+    stats = graphs.stats
+
+    def slow(iri: str) -> GraphStats:
+        import time
+
+        time.sleep(0.1)
+        return stats(iri)
+
+    graphs.stats = slow  # type: ignore[method-assign]
+    first, second = await asyncio.gather(service.recount_graph(G1), service.recount_graph(G1))
+
+    assert graphs.counted == [G1]
+    assert first == second
+    await service.recount_graph(G1)  # once done, a new ask counts again
+    assert graphs.counted == [G1, G1]
+
+
+@pytest.mark.asyncio
+async def test_a_recount_counts_the_graph_now_and_drops_the_pending_count():
+    graphs = Graphs()
+    graphs.add(G1, "Sales", "Alice", "Bob")
+    service = _service(graphs)
+    await service.rebuild()
+    graphs.counted.clear()
+    service.store_changed(G1)
+
+    await service.terms.remove(G1)
+    stats = await service.recount_graph(G1)
+    assert stats.instances == 2
+    assert (await service.stats_store.read([G1]))[G1].instances == 2
+    await asyncio.sleep(0.05)
+    await service.debouncer.drain()
+
+    assert graphs.counted == [G1]  # once: the pending count was dropped
+    assert await service.terms.graphs() == {G1}  # indexed behind the answer
 
 
 # -- stats debounce -----------------------------------------------------------------------

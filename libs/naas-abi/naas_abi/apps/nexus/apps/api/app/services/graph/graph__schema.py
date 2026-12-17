@@ -46,7 +46,35 @@ class GraphQueryTimeoutError(Exception):
     """Raised when a query exceeds its per-query budget. Adapter maps to HTTP 504."""
 
 
+class GraphConflictError(Exception):
+    """Raised when a write was prepared against triples that changed since (a value
+    edited elsewhere, a count that no longer matches): HTTP 409."""
+
+
 # ── Domain data ───────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class IndividualValue:
+    """One object of an individual's triple, as its page shows it: a literal's lexical
+    form (``kind="literal"``) or an IRI (``kind="iri"``, a type or a relation)."""
+
+    predicate_uri: str
+    value: str
+    kind: str = "literal"
+    # "out": (individual, predicate, value); "in", an incoming relation:
+    # (value, predicate, individual), value an IRI.
+    direction: str = "out"
+
+
+@dataclass(frozen=True)
+class IndividualTriple:
+    """A triple an individual is in, subject or object, as Remove instance lists it."""
+
+    subject: str
+    predicate: str
+    object: str
+    object_kind: str
 
 
 @dataclass(frozen=True)
@@ -69,6 +97,8 @@ class GraphInfoData:
     can_write: bool = False
     # The catalog's last change of the graph (``dcterms:modified``, else ``created``), ISO.
     updated_at: str | None = None
+    # What the graph holds, as typed when it was created or edited (``nexus:description``).
+    description: str | None = None
 
 
 @dataclass(frozen=True)

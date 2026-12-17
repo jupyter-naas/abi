@@ -73,6 +73,322 @@
   box-shadow: none;
 }
 
+/* A graph instance's property with several values: one per row, Edit and Remove at its end. */
+.graph-individual-values {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1, 4px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.graph-individual-value {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2, 8px);
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border-hex);
+  background: var(--input-bg-hex, transparent);
+  font-size: var(--font-size-sm, 14px);
+}
+
+.graph-individual-value > input,
+.graph-individual-value > textarea {
+  flex: 1;
+  min-width: 0;
+}
+
+/* An instance's fields: one per row, every value shown whole. */
+.account-profile-form-grid.graph-individual-fields {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.graph-individual-value-area {
+  field-sizing: content;
+  min-height: 0;
+}
+
+/* An instance's Explore view: the graph's canvas with it at the centre, a fixed height in the page. */
+.graph-individual-explore {
+  height: 640px;
+  padding: 0 var(--space-4, 16px) var(--space-4, 16px);
+}
+
+/* A field's name, opening its definition below it. */
+.graph-individual-field-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.graph-individual-field-name:hover {
+  color: hsl(var(--primary));
+}
+
+.graph-individual-field-definition {
+  margin: 0 0 var(--space-1, 4px);
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  border-left: 2px solid hsl(var(--primary) / 0.5);
+  background: hsl(var(--primary) / 0.04);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  color: var(--muted-foreground-hex);
+  white-space: pre-wrap;
+}
+
+.graph-individual-field-definition > p {
+  margin: 0;
+}
+
+.graph-individual-field-examples {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: var(--space-1, 4px) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.graph-individual-field-definition > p + .graph-individual-field-examples {
+  margin-top: var(--space-2, 8px);
+}
+
+.graph-individual-field-example-label {
+  font-size: var(--font-size-xs, 12px);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: hsl(var(--primary));
+}
+
+/* A relationship's new end: a search of the graph's instances by name. */
+.graph-individual-instance-picker {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1, 4px);
+  min-width: 0;
+}
+
+.graph-individual-instance-options {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--border-hex);
+}
+
+.graph-individual-instance-option {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.graph-individual-instance-option:hover,
+.graph-individual-instance-option:focus-visible {
+  background: hsl(var(--primary) / 0.08);
+}
+
+/* An instance's page keeps its name and its actions in view while it scrolls. */
+[data-individual-page] .access-instance-header {
+  position: sticky;
+  /* Stuck at the scroller's edge, over its top padding (16px), so nothing shows above it. */
+  top: -16px;
+  z-index: 20;
+  margin-top: -16px;
+  padding-top: calc(16px + var(--space-3, 12px));
+  padding-bottom: var(--space-3, 12px);
+  background: var(--background-hex);
+  box-shadow: 0 1px 0 var(--border-hex);
+}
+
+/* An instance's relationships: outgoing, then incoming, each with its direction drawn. */
+.graph-individual-relations-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5, 20px);
+}
+
+.graph-individual-relations + .graph-individual-relations {
+  padding-top: var(--space-5, 20px);
+  border-top: 1px solid var(--border-hex);
+}
+
+.graph-individual-relations-head {
+  margin-bottom: var(--space-3, 12px);
+}
+
+.graph-individual-relations-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--font-size-sm, 14px);
+  font-weight: 600;
+}
+
+.graph-individual-relations-title > svg {
+  color: hsl(var(--primary));
+}
+
+.graph-individual-relations-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: var(--space-1, 4px) 0 0;
+  font-size: var(--font-size-xs, 12px);
+  color: var(--muted-foreground-hex);
+}
+
+.graph-individual-relation-self {
+  color: var(--foreground-hex, inherit);
+  font-weight: 600;
+}
+
+.graph-individual-relation-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: hsl(var(--primary));
+  text-decoration: none;
+}
+
+.graph-individual-relation-link:hover {
+  text-decoration: underline;
+}
+
+/* An instance's Type: a menu of its graph's classes, each with its description and IRI. */
+.graph-individual-type-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  width: 100%;
+  cursor: pointer;
+}
+
+.graph-individual-type-trigger-uri {
+  flex-shrink: 0;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--font-size-xs, 12px);
+  color: var(--muted-foreground-hex);
+}
+
+.graph-individual-type-menu {
+  width: var(--radix-dropdown-menu-trigger-width);
+  max-height: min(60vh, 480px);
+}
+
+.graph-individual-type-option {
+  align-items: flex-start;
+  padding-top: var(--space-2, 8px);
+  padding-bottom: var(--space-2, 8px);
+}
+
+.graph-individual-type-option-tick {
+  display: inline-flex;
+  width: 14px;
+  flex-shrink: 0;
+  padding-top: 3px;
+}
+
+.graph-individual-type-option-description {
+  display: -webkit-box;
+  margin: 2px 0;
+  overflow: hidden;
+  font-size: var(--font-size-xs, 12px);
+  line-height: 1.4;
+  color: var(--muted-foreground-hex);
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
+/* A logo value's image beside it. */
+.graph-individual-value-thumb {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  overflow: hidden;
+  border: 1px solid var(--border-hex);
+  background: var(--background-hex, #fff);
+  color: var(--muted-foreground-hex);
+}
+
+.graph-individual-value-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.graph-individual-value-thumb[data-logo-preview='broken'] {
+  color: var(--destructive-hex, #dc2626);
+}
+
+.graph-individual-value-with-thumb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+
+.graph-individual-value-with-thumb > input,
+.graph-individual-value-with-thumb > textarea {
+  flex: 1;
+  min-width: 0;
+}
+
+.graph-individual-value-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.graph-individual-value-actions {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.graph-individual-value-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  color: var(--muted-foreground-hex);
+}
+
+.graph-individual-value-action:hover,
+.graph-individual-value-action[aria-pressed='true'] {
+  color: var(--foreground-hex);
+  background: var(--muted-hex, rgba(0, 0, 0, 0.05));
+}
+
+/* Remove instance's triples: scroll inside the dialog. */
+.graph-individual-remove-triples {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--border-hex);
+}
+
 /* A group's description spans its Info row. */
 .access-group-description-field {
   grid-column: 1 / -1;

@@ -408,12 +408,16 @@ class SqlGraphTermIndex(IGraphTermIndex):
         if query.types:
             types = sorted(query.types)
             statement = statement.where(or_(_T.c.type.in_(types), _T.c.iri.in_(types)))
-        statement = statement.order_by(
-            case((_T.c.kind == literal(CLASS), 0), else_=1),
-            func.lower(_T.c.label),
-            _T.c.iri,
-            _T.c.graph,
-        ).limit(query.limit)
+        statement = (
+            statement.order_by(
+                case((_T.c.kind == literal(CLASS), 0), else_=1),
+                func.lower(_T.c.label),
+                _T.c.iri,
+                _T.c.graph,
+            )
+            .limit(query.limit)
+            .offset(query.offset)
+        )
         async with self._engine().connect() as conn:
             rows = (await conn.execute(statement)).all()
         return [_term(row) for row in rows]

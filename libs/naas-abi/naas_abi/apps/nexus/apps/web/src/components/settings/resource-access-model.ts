@@ -13,6 +13,8 @@ export type ResourcePolicy = {
   /** Graphs: the ones the organization shares with all its workspaces (read; its admins'). */
   organization?: string[];
   read_all?: boolean;
+  /** Graphs: every graph `read_all` reads is edited too (the schema graph excepted). */
+  write_all?: boolean;
   include_owned?: boolean;
   allow_create?: boolean;
 };
@@ -46,7 +48,8 @@ export function resourceRows(kind: ResourceKind, catalog: readonly ResourceEntry
     const enabled = !!draft.enabled?.includes(item.id);
     const ownedIncluded = !!draft.include_owned && !!item.owned;
     const organizationShared = !!draft.organization?.includes(item.id);
-    const editable = !item.read_only && (ownedIncluded || !!draft.write?.includes(item.id));
+    const editable =
+      !item.read_only && (ownedIncluded || (!!draft.read_all && !!draft.write_all) || !!draft.write?.includes(item.id));
     const readable =
       !!draft.read_all ||
       ownedIncluded ||
@@ -160,7 +163,7 @@ export function withGraphLevel(policy: ResourcePolicy, ids: readonly string[], l
  *  the schema graph is never edited. */
 export function graphLevelFits(row: ResourceRow, level: GraphLevel, policy: ResourcePolicy): boolean {
   if (row.ownedIncluded) return false;
-  if (level === 'edit') return !row.read_only;
+  if (level === 'edit') return !row.read_only && !(policy.read_all && policy.write_all);
   // Shared by the organization: read whatever this workspace gives it.
   if (row.organizationShared) return false;
   return !policy.read_all;

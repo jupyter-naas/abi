@@ -187,7 +187,7 @@ class InMemoryGraphTermIndex(IGraphTermIndex):
                 for term in self._terms.get(graph, {}).values()
                 if term_matches(term, query)
             ]
-        return sorted(found, key=term_order)[: query.limit]
+        return sorted(found, key=term_order)[query.offset : query.offset + query.limit]
 
     async def graphs(self) -> set[str]:
         with self._lock:

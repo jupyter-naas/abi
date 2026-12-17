@@ -400,7 +400,7 @@ export function RelationTargetPicker({
                     setOpen(false);
                   }
                 }}
-                placeholder="Search target individuals..."
+                placeholder="Search target instances..."
                 className="w-full rounded border-0 bg-muted py-2 pl-8 pr-3 text-sm outline-none focus:ring-1 focus:ring-primary/30"
               />
             </div>
@@ -428,7 +428,7 @@ export function RelationTargetPicker({
                     );
                   })}
                   {options.length === 0 && (
-                    <p className="px-3 py-2 text-sm text-muted-foreground">No matching individuals</p>
+                    <p className="px-3 py-2 text-sm text-muted-foreground">No matching instances</p>
                   )}
                 </>
               )}

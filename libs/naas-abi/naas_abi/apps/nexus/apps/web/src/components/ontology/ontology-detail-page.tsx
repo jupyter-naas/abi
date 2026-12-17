@@ -1,10 +1,11 @@
 'use client';
 
 /**
- * One ontology opened from the Ontology page (`dashboardFile`): back, then tabs
- * (Overview · Network · Terms · Details). A term is a separate page.
+ * One ontology opened from the Ontology page (`dashboardFile`): back, its heading (icon,
+ * name, description; Save on Details), then tabs (Overview · Network · Terms · Details).
+ * A term is a separate page.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, ArrowRight, X } from 'lucide-react';
 import { KpiCard } from '@/components/ui/kpi-card';
@@ -55,12 +56,15 @@ function OntologyDetailChrome({
   query,
   navigate,
   back,
+  heading,
   showTabs = true,
 }: {
   tab: OntologyTab;
   query: string;
   navigate: (next: URLSearchParams) => void;
   back: () => void;
+  /** The ontology's heading, above the tabs on every tab. */
+  heading?: ReactNode;
   showTabs?: boolean;
 }) {
   return (
@@ -73,6 +77,7 @@ function OntologyDetailChrome({
           <X size={18} aria-hidden />
         </button>
       </div>
+      {heading}
       {showTabs && (
         <Tabs
           label="Ontology views"
@@ -201,6 +206,17 @@ export function OntologyDetailPage({
         <OntologyIconPicker subject={tile} className="ontology-page-title-icon" />
         <h2 className="min-w-0 flex-1 truncate text-lg font-semibold text-foreground">{tile.name}</h2>
         {isCreatedOntology(meta) ? <CreatedOntologyActions path={tile.path} name={tile.name} /> : null}
+        {tab === 'details' ? (
+          <button
+            type="button"
+            className="org-settings-primary-button shrink-0"
+            data-action="save-ontology"
+            disabled
+            title="Saving this ontology is not available yet"
+          >
+            Save
+          </button>
+        ) : null}
       </div>
       <p className="ontology-page-heading-description">{tile.description || tile.moduleName}</p>
     </div>
@@ -209,7 +225,6 @@ export function OntologyDetailPage({
   if (tab === 'overview') {
     panel = (
       <div className="ontology-page-panel">
-        {ontologyTitle}
         {kpisPanel}
         <OntologyHierarchyQuality terms={tile.terms} allTerms={terms} path={tile.path} onOpen={openTerm} onOpenNetwork={() => navigate(ontologyTabRoute(query, 'types'))} />
       </div>
@@ -268,7 +283,7 @@ export function OntologyDetailPage({
 
   return (
     <div className="ontology-page ontology-page--detail">
-      <OntologyDetailChrome tab={tab} query={query} navigate={navigate} back={back} />
+      <OntologyDetailChrome tab={tab} query={query} navigate={navigate} back={back} heading={ontologyTitle} />
       <main className="ontology-page-body ontology-page-body--detail" aria-label={`Ontology ${tile.name}`}>
         {panel}
       </main>

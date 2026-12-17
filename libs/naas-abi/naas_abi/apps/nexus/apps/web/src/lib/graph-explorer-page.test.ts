@@ -10,6 +10,7 @@ import {
   individualReturn,
   individualsNetwork,
   keptNetworkData,
+  individualsView,
   presentIndividualsNetwork,
 } from './graph-explorer-page';
 import type { ExplorerClass } from './graph-explorer';
@@ -26,10 +27,19 @@ const classes: ExplorerClass[] = [
 describe('graph tabs', () => {
   it('reads the tab from the view, Overview by default', () => {
     expect(graphTab(`graph=${G}&view=instances`)).toBe('overview');
-    expect(graphTab('view=network')).toBe('network');
+    // The Graphs tab became the Individuals tab's graph views: its old links open there.
+    expect(graphTab('view=network')).toBe('individuals');
     expect(graphTab('view=individuals')).toBe('individuals');
     expect(graphTab('view=details')).toBe('details');
     expect(graphTab('')).toBe('overview');
+  });
+
+  it('opens the Individuals tab on Explore; the database views by their mode', () => {
+    expect(individualsView('view=individuals')).toBe('explore');
+    expect(individualsView('view=individuals&mode=clusters')).toBe('clusters');
+    expect(individualsView('view=individuals&mode=table')).toBe('table');
+    expect(individualsView('view=individuals&mode=gallery')).toBe('gallery');
+    expect(individualsView('view=individuals&mode=nonsense')).toBe('explore');
   });
 
   it('opens a tab and leaves an individual behind', () => {
@@ -45,16 +55,18 @@ describe('individual page', () => {
     const query = individualPageQuery(`graph=${G}&view=individuals`, 'urn:a', { from: 'individuals' });
     expect(individualPage(query)).toEqual({ uri: 'urn:a', graph: G });
     const back = individualReturn(query);
-    expect(back.label).toBe('Individuals');
+    expect(back.label).toBe('Instances');
     expect(new URLSearchParams(back.query).get('view')).toBe('individuals');
     expect(new URLSearchParams(back.query).has('selected')).toBe(false);
   });
 
   it('keeps the first origin from one individual to the next', () => {
-    const first = individualPageQuery(`graph=${G}&view=network`, 'urn:a', { from: 'network' });
+    const first = individualPageQuery(`graph=${G}&view=individuals&mode=clusters`, 'urn:a', { from: 'individuals' });
     const second = individualPageQuery(first, 'urn:b');
     expect(individualPage(second)?.uri).toBe('urn:b');
-    expect(individualReturn(second).label).toBe('Network');
+    expect(individualReturn(second).label).toBe('Instances');
+    // Back where it was opened from: the same view of the Individuals tab.
+    expect(individualsView(individualReturn(second).query)).toBe('clusters');
   });
 
   it('opened from the sidebar across graphs, carries its graph and goes back to the instances', () => {
@@ -86,6 +98,17 @@ describe('BFO buckets of a graph', () => {
     expect(bucketOf('urn:Loose').type).toBe('Process');
   });
 
+  it('resolves through the catalog equivalent classes of the schema graph', () => {
+    const bucketOf = classBucketResolver(
+      [
+        { uri: 'urn:Skill', label: 'Skill', count: 3, parents: ['urn:Quality'] },
+        { uri: 'urn:Quality', label: 'Quality', count: 0, parents: [], equivalents: [`${BFO}BFO_0000019`] },
+      ],
+      [],
+    );
+    expect(bucketOf('urn:Skill').type).toBe('Quality');
+  });
+
   it('groups the sidebar classes by bucket, nested under their superclasses', () => {
     const shown = classes.filter((item) => item.count > 0);
     const groups = graphClassBuckets(shown, classes, []);
@@ -112,7 +135,7 @@ describe('individuals', () => {
   it('are drawn in their bucket without relations, then with them on demand', () => {
     const data = {
       items,
-      neighbors: [{ uri: 'urn:fm', label: 'Forvis Mazars', graph_uri: G, class_uri: '', class_label: '' }],
+      neighbors: [{ uri: 'urn:fm', label: 'Example Org', graph_uri: G, class_uri: '', class_label: '' }],
       relations: [
         { source: 'urn:mandate', target: 'urn:icade', predicate: 'urn:for', label: 'for' },
         { source: 'urn:icade', target: 'urn:fm', predicate: 'urn:audited', label: 'audited by' },

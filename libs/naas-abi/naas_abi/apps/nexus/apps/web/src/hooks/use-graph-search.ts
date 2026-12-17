@@ -56,3 +56,82 @@ export function useGraphSearch(workspaceId: string, graphs: string[], classes: s
     retry: () => setAttempt(value => value + 1),
   };
 }
+
+/** A page of the A-Z listing of individuals. */
+export const INDIVIDUALS_PAGE = 50;
+
+type ListingPage = { results: GraphSearchHit[]; source?: string };
+type Listing = { items: GraphSearchHit[]; more: boolean; unindexed: boolean; count: number };
+
+/** The pages already read, per scope: the sidebar's preview and the Instances table share
+ *  them, so opening one after the other reads nothing again. A refresh forgets them. */
+const listings = new Map<string, Listing>();
+const reading = new Map<string, Promise<ListingPage>>();
+if (typeof window !== 'undefined') {
+  window.addEventListener('graph-cache-refresh', () => { listings.clear(); reading.clear(); });
+  // An instance saved: the next search reads it again, the one on screen stays.
+  window.addEventListener('graph-cache-revalidate', () => { listings.clear(); reading.clear(); });
+}
+
+function readListingPage(workspaceId: string, graphs: string[], classes: string[], offset: number, signal: AbortSignal): Promise<ListingPage> {
+  const params = new URLSearchParams({ workspace_id: workspaceId, q: '', kind: 'individual', limit: String(INDIVIDUALS_PAGE), offset: String(offset) });
+  graphs.forEach((uri) => params.append('graph_uri', uri));
+  classes.forEach((uri) => params.append('class_uri', uri));
+  const id = params.toString();
+  let pending = reading.get(id);
+  if (!pending) {
+    // Shared by every reader of the page: no one reader's abort cancels it.
+    pending = authFetch(`${getApiUrl()}${GRAPH_SEARCH_PATH}?${params}`).then(async (response) => {
+      if (!response.ok) throw new Error('The instances could not load.');
+      return (await response.json()) as ListingPage;
+    });
+    reading.set(id, pending);
+    pending.finally(() => reading.delete(id)).catch(() => undefined);
+  }
+  return new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+    pending!.then(resolve, reject);
+  });
+}
+
+/**
+ * The individuals of the graphs in view, A-Z by label, a page at a time, from the term index
+ * (#1737): the sidebar's A-Z preview and the Knowledge graph's Instances table. `unindexed`
+ * when the index cannot list them yet.
+ */
+export function useIndividualsListing(workspaceId: string, graphs: string[], classes: string[], enabled: boolean) {
+  const key = JSON.stringify([workspaceId, graphs, classes]);
+  const [state, setState] = useState<{ key: string; items: GraphSearchHit[]; more: boolean; loading: boolean; error: string | null; unindexed: boolean }>(() => {
+    const saved = listings.get(key);
+    return saved ? { key, items: saved.items, more: saved.more, loading: false, error: null, unindexed: saved.unindexed } : { key: '', items: [], more: false, loading: false, error: null, unindexed: false };
+  });
+  const [pages, setPages] = useState(() => ({ key, count: listings.get(key)?.count ?? 1 }));
+  const count = pages.key === key ? pages.count : listings.get(key)?.count ?? 1;
+  useEffect(() => {
+    if (!enabled || !workspaceId) return;
+    const saved = listings.get(key);
+    if (saved && saved.count >= count) {
+      setState({ key, items: saved.items, more: saved.more, loading: false, error: null, unindexed: saved.unindexed });
+      return;
+    }
+    const controller = new AbortController();
+    const [, picked, types] = JSON.parse(key) as [string, string[], string[]];
+    const offset = (count - 1) * INDIVIDUALS_PAGE;
+    setState((current) => (current.key === key ? { ...current, loading: true, error: null } : { key, items: [], more: false, loading: true, error: null, unindexed: false }));
+    readListingPage(workspaceId, picked, types, offset, controller.signal)
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        const before = offset ? listings.get(key)?.items ?? [] : [];
+        const next: Listing = { items: [...before, ...data.results], more: data.results.length === INDIVIDUALS_PAGE, unindexed: data.source === 'unindexed', count };
+        listings.set(key, next);
+        setState({ key, items: next.items, more: next.more, loading: false, error: null, unindexed: next.unindexed });
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted)
+          setState((current) => ({ ...current, key, loading: false, error: error instanceof Error ? error.message : 'The instances could not load.' }));
+      });
+    return () => controller.abort();
+  }, [key, count, enabled, workspaceId]);
+  const current = state.key === key ? state : { key, items: [], more: false, loading: enabled, error: null, unindexed: false };
+  return { ...current, loadMore: () => setPages({ key, count: count + 1 }) };
+}

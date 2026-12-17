@@ -40,7 +40,6 @@ export interface ReadModelView {
   kind: 'sql' | 'memory' | string;
   jobs_available: boolean;
   job: string;
-  schedule: string;
   status: ReadModelStatus;
   runs: ReadModelRun[];
 }

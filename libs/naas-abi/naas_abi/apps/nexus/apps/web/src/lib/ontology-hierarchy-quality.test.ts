@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { DictionaryTerm } from './ontology-dictionary-tree';
 import {
   bfoBucketSubclassChain,
+  BUCKET_DETAIL_PAGE,
   classesInBfoBucket,
   filterOntologyGapItems,
   ontologyClassBfoBucketBars,
   ontologyGapItems,
   ontologyGapReasonCounts,
+  searchBucketClasses,
 } from './ontology-hierarchy-quality';
 
 const path = '/people.ttl';
@@ -67,5 +69,19 @@ describe('ontology hierarchy quality', () => {
       bfoBucket: `${BFO}BFO_0000040`, bfoAncestors: ['abi:Agent', `${BFO}BFO_0000040`],
     };
     expect(bfoBucketSubclassChain(person, [person, agent])).toBe('Agent › BFO_0000040');
+  });
+
+  it('searches the classes of a bucket by every word of their name or IRI', () => {
+    const members = [
+      entity({ id: 'http://example.org/onto/Person', name: 'Person' }),
+      entity({ id: 'http://example.org/onto/Organization', name: 'Organisation légale' }),
+      entity({ id: 'http://example.org/hr/EmployeeRole', name: 'Employee role' }),
+    ];
+    expect(searchBucketClasses(members, '  ')).toBe(members);
+    expect(searchBucketClasses(members, 'LEGALE').map((term) => term.name)).toEqual(['Organisation légale']);
+    expect(searchBucketClasses(members, 'hr role').map((term) => term.name)).toEqual(['Employee role']);
+    expect(searchBucketClasses(members, 'example.org/onto')).toHaveLength(2);
+    expect(searchBucketClasses(members, 'nothing')).toEqual([]);
+    expect(BUCKET_DETAIL_PAGE).toBe(100);
   });
 });

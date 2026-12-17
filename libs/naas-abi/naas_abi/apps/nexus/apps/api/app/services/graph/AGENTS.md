@@ -62,7 +62,8 @@ rule of its own.
 - **Nothing follows memberships.** A person given a graph through W holds it while they
   belong to W's groups; leaving ends it at the next decision. An organization's admin,
   in none of W's groups, is not given W's graphs (nor held by its Denies).
-- `read_all` names patterns, so a graph created later in the organization is read too;
+- `read_all` names patterns, so a graph created later in the organization is read too
+  (`write_all`, with it, writes them the same way, the schema graph excepted);
   only those placed in the workspace's own organization (its own for a workspace in
   none), plus the schema graph: never another organization's, nor another personal
   workspace's, nor a platform graph (named in `read` to be given).

@@ -149,12 +149,20 @@ OFFER_SIDS = frozenset(
 # The given sections' ``Offer`` fields (``given_files``).
 GIVEN_FIELDS = tuple(given_files.SIDS)
 # The Graphs part's ``Offer`` fields (``given_graphs``): sets of names, and a switch.
-GRAPH_NAME_FIELDS = ("graphs_read", "graphs_write", "graphs_all", "graphs_org", "graphs_closed")
+GRAPH_NAME_FIELDS = (
+    "graphs_read",
+    "graphs_write",
+    "graphs_all",
+    "graphs_write_all",
+    "graphs_org",
+    "graphs_closed",
+)
 GRAPH_FIELDS = (*GRAPH_NAME_FIELDS, "graphs_no_create")
 _GRAPH_SID_FIELD = {
     given_graphs.READ_SID: "graphs_read",
     given_graphs.WRITE_SID: "graphs_write",
     given_graphs.ALL_SID: "graphs_all",
+    given_graphs.WRITE_ALL_SID: "graphs_write_all",
     given_graphs.ORG_SID: "graphs_org",
 }
 # The Maps part's ``Offer`` fields (``given_maps``): the given names, the closed ones.
@@ -255,10 +263,11 @@ class Offer:
     platform_files: Mode | None = None
     system_files: Mode | None = None
     # The graphs it is given (``given_graphs``), by absolute name: read (list and read),
-    # written, and every graph of its organization (``read_all``).
+    # written, and every graph of its organization (``read_all``), written too (``write_all``).
     graphs_read: frozenset[str] = field(default_factory=frozenset)
     graphs_write: frozenset[str] = field(default_factory=frozenset)
     graphs_all: frozenset[str] = field(default_factory=frozenset)
+    graphs_write_all: frozenset[str] = field(default_factory=frozenset)
     # The graphs its organization shares with every one of its workspaces (read only).
     graphs_org: frozenset[str] = field(default_factory=frozenset)
     # What it closes of its own, as Denies within ``${scope}``: creating graphs, and its
@@ -296,6 +305,7 @@ class Offer:
         graphs_read: Iterable[str] = (),
         graphs_write: Iterable[str] = (),
         graphs_all: Iterable[str] = (),
+        graphs_write_all: Iterable[str] = (),
         graphs_org: Iterable[str] = (),
         graphs_no_create: bool = False,
         graphs_closed: Iterable[str] = (),
@@ -325,6 +335,7 @@ class Offer:
             graphs_read=frozenset(graphs_read),
             graphs_write=frozenset(graphs_write),
             graphs_all=frozenset(graphs_all),
+            graphs_write_all=frozenset(graphs_write_all),
             graphs_org=frozenset(graphs_org),
             graphs_no_create=graphs_no_create,
             graphs_closed=frozenset(graphs_closed),
@@ -481,6 +492,7 @@ def offer_statements(offer: Offer) -> list[dict[str, Any]]:
         offer.graphs_no_create,
         offer.graphs_closed,
         offer.graphs_org,
+        offer.graphs_write_all,
     )
     statements += given_maps.statements(offer.maps, offer.maps_closed)
     statements += given_datasets.statements(offer.datasets_closed)

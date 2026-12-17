@@ -89,7 +89,7 @@ export function OntologyOverview({ onNewOntology }: {
     return <OntologyDetailPage workspaceId={workspaceId} tile={tile} record={records.find(item => item.path === filePath)} meta={inventory.meta.get(filePath)}
       terms={workspaceTerms} ontologies={ontologies} onReload={reload} />;
   }
-  const kpis = ontologiesKpis(shown);
+  const kpis = ontologiesKpis(shown, workspaceTerms);
   const open = (record: OntologyRecord) => router.push(`?${dashboardRoute(query, record.path)}`, { scroll: false });
   return <div className="ontology-page">
     <main className="ontology-page-body" aria-label="Ontologies">
@@ -100,8 +100,11 @@ export function OntologyOverview({ onNewOntology }: {
       {shown.length > 0 && <div className="ontology-overview-kpis" role="group" aria-label="Ontology figures" data-testid="ontologies-kpis">
         <KpiCard className="ontology-kpi-card" label="Ontologies" value={number(kpis.ontologies)} hint={<KpiDefinition term="OWL:Ontologies" definition="Information in OWL is gathered into ontologies, which can then be stored as documents in the World Wide Web. An OWL document consists of optional ontology headers plus any number of class axioms, property axioms, and facts about individuals." />} />
         <KpiCard className="ontology-kpi-card" label="Classes" value={number(kpis.classes)} hint={<KpiDefinition term="OWL:Classes" definition="Classes provide an abstraction mechanism for grouping resources with similar characteristics. Every OWL class is associated with a set of individuals, called the class extension. The individuals in the class extension are called the instances of the class." />} />
-        <KpiCard className="ontology-kpi-card" label="Properties" value={number(kpis.properties)} hint={<KpiDefinition term="OWL:Properties" definition="Object properties link individuals to individuals. Datatype properties link individuals to data values. OWL also has annotation properties, which annotate classes, properties, individuals and ontology headers." />} />
-        <KpiCard className="ontology-kpi-card" label="Individuals" value={number(kpis.individuals)} hint={<KpiDefinition term="OWL:Individuals" definition="The individuals in the class extension are called the instances of the class. Individuals are defined with individual axioms (also called facts): class membership, property values, and identity." />} />
+        <KpiCard className="ontology-kpi-card" label="Object Properties" value={number(kpis.objectProperties)} hint={<KpiDefinition term="OWL:ObjectProperties" definition="Object properties link individuals to individuals." />} />
+        <KpiCard className="ontology-kpi-card" label="Data Properties" value={number(kpis.dataProperties)} hint={<KpiDefinition term="OWL:DatatypeProperties" definition="Datatype properties link individuals to data values." />} />
+        <KpiCard className="ontology-kpi-card" label="Annotation Properties" value={number(kpis.annotationProperties)} hint={<KpiDefinition term="OWL:AnnotationProperties" definition="Annotation properties annotate classes, properties, individuals and ontology headers. They carry no logical meaning." />} />
+        <KpiCard className="ontology-kpi-card" label="Restrictions" value={number(kpis.restrictions)} hint={<KpiDefinition term="OWL:Restrictions" definition="A property restriction is a special kind of class description: the class of all individuals that satisfy the restriction (owl:allValuesFrom, owl:someValuesFrom, owl:hasValue, cardinality)." />} />
+        <KpiCard className="ontology-kpi-card" label="Individuals" value={number(kpis.individuals)} hint={<KpiDefinition term="OWL:NamedIndividuals" definition="The individuals in the class extension are called the instances of the class. Individuals are defined with individual axioms (also called facts): class membership, property values, and identity." />} />
       </div>}
       <OntologiesDatabase workspaceId={workspaceId} records={shown} total={tiles.length} onOpen={open}
         emptyHint="No ontology is offered to this workspace yet: an administrator gives them in Settings › Ontologies." />

@@ -336,6 +336,33 @@ async def test_reading_all_reads_the_organizations_graphs_made_later_too_and_no_
 
 
 @pytest.mark.asyncio
+async def test_writing_all_writes_the_organizations_graphs_made_later_too_never_the_schema(world):
+    own = await world.create("member", "ws-1")
+    foreign = await world.create("other", "ws-9", "Foreign")
+    for iri in (own.uri, foreign.uri, PLATFORM, SCHEMA_GRAPH):
+        world.put(iri)
+    await world.share("root", "ws-2", read_all=True, write_all=True)
+    assert world.offer("ws-2").graphs_write_all == set(
+        given_graphs.write_all_names(world.nexus.containers["ws-2"])
+    )
+    member = await world.view("member2", "ws-2")
+    assert own.uri in member.writable
+    assert not {foreign.uri, PLATFORM, SCHEMA_GRAPH} & member.writable
+    world.insert("member2", own.uri)
+    for closed in (foreign.uri, PLATFORM):
+        with pytest.raises(CLOSED):
+            world.insert("member2", closed)
+    # A graph made later in the organization is written too: a pattern, not a list.
+    later = await world.create("member", "ws-1", "Later")
+    world.put(later.uri)
+    world.insert("member2", later.uri)
+    # A Viewer still only reads.
+    assert (await world.view("viewer2", "ws-2")).writable == frozenset()
+    with pytest.raises(PermissionDeniedError):
+        world.insert("viewer2", later.uri)
+
+
+@pytest.mark.asyncio
 async def test_reading_all_never_reaches_another_tenants_or_a_graph_not_placed_in_it(world):
     """A personal workspace reads its own and the schema graph, nobody else's; a graph
     the application graph records for a workspace but IAM has not placed yet is at the
@@ -445,6 +472,8 @@ async def test_settings_graphs_reads_and_writes_the_offer_as_the_caller(world):
         everything = await http.put(uri, json={"revision": 1, "policy": {"read_all": True}})
         assert everything.status_code == 403
         assert world.offer("ws-2").graphs_all == frozenset()
+        every_write = {"read_all": True, "write_all": True}
+        assert (await http.put(uri, json={"revision": 1, "policy": every_write})).status_code == 403
         saved = await http.put(
             uri, json={"revision": 1, "policy": {"write": [mine.uri], "allow_create": False}}
         )

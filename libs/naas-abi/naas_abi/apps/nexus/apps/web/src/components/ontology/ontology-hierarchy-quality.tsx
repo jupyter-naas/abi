@@ -1,10 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, Search } from 'lucide-react';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
+import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import {
+  BUCKET_DETAIL_PAGE,
   bfoBucketSubclassChain,
   classesInBfoBucket,
   ontologyClassBfoBucketBars,
@@ -13,10 +16,15 @@ import {
   ontologyGapReasonCounts,
   ontologyGapReasonLabel,
   ONTOLOGY_GAP_QUICK_FILTERS,
+  searchBucketClasses,
   type ClassBfoBucketBar,
   type OntologyGapReason,
 } from '@/lib/ontology-hierarchy-quality';
+import { BFO_BUCKET_BY_TYPE, bfoBucketName } from '@/lib/bfo-buckets';
 import { OntologyTopicIcon } from './ontology-topic-icon';
+
+/** "Process (What)": the bucket's BFO name with the question it answers. */
+const barName = (bar: { key: string; label: string }) => (BFO_BUCKET_BY_TYPE[bar.key] ? bfoBucketName(BFO_BUCKET_BY_TYPE[bar.key]) : bar.label);
 
 const REASON_CLASS: Record<OntologyGapReason, string> = {
   label: 'is-label',
@@ -32,11 +40,11 @@ function BfoBucketBar({ bar, onSelect }: { bar: ClassBfoBucketBar; onSelect: (ba
   return (
     <li>
       <button type="button" className="ontology-bfo-bucket-row-button" onClick={() => onSelect(bar)}
-        aria-label={`${bar.label}: ${stat} of classes. Show details`}>
+        aria-label={`${barName(bar)}: ${stat} of classes. Show details`}>
         <div className="ontology-metadata-kind-head">
           <span className="ontology-metadata-kind-name ontology-bfo-bucket-title">
             <span className="ontology-bfo-bucket-swatch" style={{ backgroundColor: bar.color, borderColor: bar.border }} aria-hidden />
-            {bar.label}
+            {barName(bar)}
           </span>
           <span className="ontology-metadata-kind-pct">{stat}</span>
         </div>
@@ -63,7 +71,27 @@ function BfoBucketDetailDialog({
   onOpen: (term: DictionaryTerm) => void;
 }) {
   const members = useMemo(() => classesInBfoBucket(terms, bar.key), [terms, bar.key]);
-  const countLabel = `${bar.count.toLocaleString()} ${bar.count === 1 ? 'class' : 'classes'} in this file`;
+  const [search, setSearch] = useState('');
+  const [limit, setLimit] = useState(BUCKET_DETAIL_PAGE);
+  const matches = useMemo(() => searchBucketClasses(members, search), [members, search]);
+  const shown = matches.slice(0, limit);
+  const hasMore = matches.length > shown.length;
+  const more = () => setLimit((current) => current + BUCKET_DETAIL_PAGE);
+  // Scrolled to the end of the list: the next classes, as "Load more" would.
+  const end = useRef<HTMLLIElement | null>(null);
+  useEffect(() => {
+    const element = end.current;
+    if (!element || !hasMore || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setLimit((current) => current + BUCKET_DETAIL_PAGE);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasMore, shown.length]);
+  const noun = (count: number) => (count === 1 ? 'class' : 'classes');
+  const matched = search.trim() ? ` · ${matches.length.toLocaleString()} ${matches.length === 1 ? 'match' : 'matches'}` : '';
+  const listed = hasMore ? ` · ${shown.length.toLocaleString()} listed` : '';
+  const countLabel = `${bar.count.toLocaleString()} ${noun(bar.count)} in this file${matched}${listed}`;
   return (
     <Dialog
       open
@@ -71,28 +99,49 @@ function BfoBucketDetailDialog({
       onClose={onClose}
       title={<span className="inline-flex items-center gap-2">
         <span className="ontology-bfo-bucket-swatch mt-0.5" style={{ backgroundColor: bar.color, borderColor: bar.border }} aria-hidden />
-        {bar.label}
+        {barName(bar)}
       </span>}
       description={countLabel}
     >
       {members.length === 0
         ? <p className="text-muted-foreground">No classes in this bucket for this ontology file.</p>
-        : <ul className="ontology-bfo-bucket-detail-list">
-          {members.map((term) => (
-            <li key={term.id}>
-              <button type="button" className="ontology-bfo-bucket-detail-row" onClick={() => { onOpen(term); onClose(); }}
-                title={term.id}>
-                <OntologyTopicIcon subject={term} className="ontology-page-row-icon" />
-                <span className="ontology-bfo-bucket-detail-text">
-                  <span className="ontology-bfo-bucket-detail-name">{term.name}</span>
-                  <span className="ontology-bfo-bucket-detail-sub">
-                    Subclass of: {bfoBucketSubclassChain(term, allTerms)}
-                  </span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>}
+        : <>
+          <label className="ontology-bfo-bucket-detail-search">
+            <Search size={14} aria-hidden="true" />
+            <Input
+              type="search"
+              data-autofocus=""
+              value={search}
+              placeholder="Search the classes…"
+              aria-label={`Search the classes of ${barName(bar)}`}
+              onChange={(event) => { setSearch(event.target.value); setLimit(BUCKET_DETAIL_PAGE); }}
+            />
+          </label>
+          {matches.length === 0
+            ? <p className="text-muted-foreground">No class matches “{search.trim()}”.</p>
+            : <ul className="ontology-bfo-bucket-detail-list" aria-label={`Classes of ${barName(bar)}`}>
+              {shown.map((term) => (
+                <li key={term.id}>
+                  <button type="button" className="ontology-bfo-bucket-detail-row" onClick={() => { onOpen(term); onClose(); }}
+                    title={term.id}>
+                    <OntologyTopicIcon subject={term} className="ontology-page-row-icon" />
+                    <span className="ontology-bfo-bucket-detail-text">
+                      <span className="ontology-bfo-bucket-detail-name">{term.name}</span>
+                      <span className="ontology-bfo-bucket-detail-sub">
+                        Subclass of: {bfoBucketSubclassChain(term, allTerms)}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+              {hasMore && <li ref={end} aria-hidden className="h-px" />}
+            </ul>}
+          {hasMore && (
+            <Button variant="ghost" size="sm" className="mt-2" onClick={more}>
+              Load more
+            </Button>
+          )}
+        </>}
     </Dialog>
   );
 }

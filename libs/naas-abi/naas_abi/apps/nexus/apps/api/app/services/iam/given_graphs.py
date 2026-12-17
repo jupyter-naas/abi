@@ -12,6 +12,7 @@ Deny within ``${scope}``, which applies to W's people as any Deny of W's bound.
 | ``GivenGraphs`` (parts ``GivenGraphs2``...) | Allow | the graph actions at the list and read levels | each graph W reads or writes, by its absolute name |
 | ``GivenGraphsWrite`` (parts too) | Allow | ``Insert``, ``Remove`` | each graph W writes |
 | ``GivenGraphsAll`` | Allow | as ``GivenGraphs`` | every graph of W's organization (``<O>/triple_store:graph/*``, ``<O>/*/triple_store:graph/*``; W's own for a workspace in none) and the schema graph: "read all graphs, including future graphs" |
+| ``GivenGraphsWriteAll`` | Allow | as ``GivenGraphsWrite`` | every graph of W's organization, as ``GivenGraphsAll`` names them, the schema graph excepted: "write all graphs, including future graphs" (``write_all``, with ``read_all``) |
 | ``GivenGraphsOrg`` (parts too) | Allow | as ``GivenGraphs`` | each graph W's organization shares with all its workspaces, by its absolute name (ADR ``20261202_graph_shared_with_organization``) |
 | ``OfferGraphsDeny`` | Deny | ``CreateGraph`` | ``${scope}/triple_store:graph/*``: W creates no graph |
 | ``OfferGraphsDeny2``... | Deny | every graph action | ``${scope}/triple_store:graph/<iri>`` of each graph W owns and does not share with itself, and the name of "a new graph" (``NEW_GRAPH``), which says W excludes its own graphs |
@@ -71,9 +72,10 @@ ALL_ACTIONS = _actions("list", "read", "write", "admin") + CREATE_ACTIONS
 READ_SID = "GivenGraphs"
 WRITE_SID = "GivenGraphsWrite"
 ALL_SID = "GivenGraphsAll"
+WRITE_ALL_SID = "GivenGraphsWriteAll"
 ORG_SID = "GivenGraphsOrg"
 DENY_SID = "OfferGraphsDeny"
-SIDS = (READ_SID, WRITE_SID, ALL_SID, ORG_SID, DENY_SID)
+SIDS = (READ_SID, WRITE_SID, ALL_SID, WRITE_ALL_SID, ORG_SID, DENY_SID)
 
 SCOPE = "${scope}/"
 STEP = f"{SERVICE}:{GRAPH}/"
@@ -107,16 +109,20 @@ def closed_name(iri: str) -> str:
     return f"{SCOPE}{STEP}{graph_id(iri)}"
 
 
-def read_all_names(container: str) -> list[str]:
+def write_all_names(container: str) -> list[str]:
     """Every graph of the organization of the workspace ``container`` (its own, for a
-    workspace in none), and the store's schema graph: what ``read_all`` reads."""
+    workspace in none): what ``write_all`` writes."""
     organization = org_of(container)
     if organization is None:
-        mine = [f"{container}/{STEP}*"]
-    else:
-        org = org_container(organization)
-        mine = [f"{org}/{STEP}*", f"{org}/*/{STEP}*"]
-    return [*mine, *anywhere_names(SCHEMA_GRAPH)]
+        return [f"{container}/{STEP}*"]
+    org = org_container(organization)
+    return [f"{org}/{STEP}*", f"{org}/*/{STEP}*"]
+
+
+def read_all_names(container: str) -> list[str]:
+    """What ``write_all`` names, and the store's schema graph: what ``read_all``
+    reads."""
+    return [*write_all_names(container), *anywhere_names(SCHEMA_GRAPH)]
 
 
 def iri_of(pattern: str) -> str | None:
@@ -158,6 +164,7 @@ def statements(
     no_create: bool,
     closed: Iterable[str],
     organization: Iterable[str] = (),
+    write_all: Iterable[str] = (),
 ) -> list[dict[str, Any]]:
     """The Graphs sections of an offer: the given Allows, in parts past
     ``policy.MAX_PATTERNS`` names, then W's Denies."""
@@ -165,6 +172,7 @@ def statements(
         *_parts(READ_SID, "Allow", READ_ACTIONS, sorted(read)),
         *_parts(WRITE_SID, "Allow", WRITE_ACTIONS, sorted(write)),
         *_parts(ALL_SID, "Allow", READ_ACTIONS, sorted(read_all)),
+        *_parts(WRITE_ALL_SID, "Allow", WRITE_ACTIONS, sorted(write_all)),
         *_parts(ORG_SID, "Allow", READ_ACTIONS, sorted(organization)),
     ]
     if no_create:
@@ -199,7 +207,7 @@ def fields_of(
     current: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The ``Offer`` fields (``graphs_read``, ``graphs_write``, ``graphs_all``,
-    ``graphs_org``, ``graphs_no_create``, ``graphs_closed``) saying what ``config`` says
+    ``graphs_write_all``, ``graphs_org``, ``graphs_no_create``, ``graphs_closed``) saying what ``config`` says
     for the workspace
     ``container``. ``owned``: the graphs it owns, for the ones it excludes. ``current``:
     the fields it has, whose names are kept for the graphs that stay (``name_of`` names
@@ -213,6 +221,11 @@ def fields_of(
         read_all = frozenset(current.get("graphs_all") or ()) or frozenset(
             read_all_names(container)
         )
+    write_all: frozenset[str] = frozenset()
+    if config.read_all and config.write_all:
+        write_all = frozenset(current.get("graphs_write_all") or ()) or frozenset(
+            write_all_names(container)
+        )
     closed: frozenset[str] = frozenset()
     if not config.include_owned:
         # Reading all of its organization's graphs reads its own: none is closed.
@@ -222,6 +235,7 @@ def fields_of(
         "graphs_read": _kept(shared, current.get("graphs_read") or (), name_of),
         "graphs_write": _kept(written, current.get("graphs_write") or (), name_of),
         "graphs_all": read_all,
+        "graphs_write_all": write_all,
         "graphs_org": _kept(organization, current.get("graphs_org") or (), name_of),
         "graphs_no_create": not (config.allow_create and config.include_owned),
         "graphs_closed": closed,
@@ -245,6 +259,7 @@ def config_of(fields: Mapping[str, Any] | Any) -> WorkspaceGraphPolicyConfig:
     include_owned = not get("graphs_closed")
     return WorkspaceGraphPolicyConfig(
         read_all=bool(get("graphs_all")),
+        write_all=bool(get("graphs_all")) and bool(get("graphs_write_all")),
         read=graphs("graphs_read"),
         write=[iri for iri in graphs("graphs_write") if iri != SCHEMA_GRAPH],
         organization=graphs("graphs_org"),
@@ -262,6 +277,7 @@ def summary(fields: Mapping[str, Any] | Any) -> dict[str, Any]:
         "write": len(config.write),
         "organization": len(config.organization),
         "read_all": config.read_all,
+        "write_all": config.write_all,
         "include_owned": config.include_owned,
         "allow_create": config.allow_create,
     }
@@ -278,6 +294,7 @@ __all__ = [
     "READ_SID",
     "SIDS",
     "WRITE_ACTIONS",
+    "WRITE_ALL_SID",
     "WRITE_SID",
     "anywhere_names",
     "closed_name",
@@ -289,4 +306,5 @@ __all__ = [
     "read_all_names",
     "statements",
     "summary",
+    "write_all_names",
 ]

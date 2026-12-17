@@ -11,7 +11,8 @@ import './image-square.css';
 const PAGE_SIZE = 48;
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp', 'image/svg+xml', 'image/avif'];
 
-type Tab = 'icon' | 'upload' | 'url';
+type Tab = 'icon' | 'upload' | 'url' | 'path';
+const TAB_NAMES: Record<Tab, string> = { icon: 'Icon', upload: 'Upload', url: 'URL', path: 'Storage path' };
 
 /** Details-page square shared by Ontology and Knowledge Graph (photo or fallback glyph). */
 export function ImageSquare({
@@ -22,8 +23,13 @@ export function ImageSquare({
   disabled,
   disabledReason,
   currentIcon,
+  currentPath,
+  sources,
+  description,
   onCommit,
+  onCommitPath,
   onUpload,
+  onImageError,
 }: {
   src?: string | null;
   fallback: ReactNode;
@@ -32,8 +38,16 @@ export function ImageSquare({
   disabled?: boolean;
   disabledReason?: string;
   currentIcon?: string | null;
+  /** A file's path in the workspace's files, when the image is one (Storage path). */
+  currentPath?: string | null;
+  /** The picker's tabs, in order; Icon, Upload and URL by default, Storage path with `onCommitPath`. */
+  sources?: Tab[];
+  description?: string;
   onCommit?: (value: string | null) => Promise<void>;
+  onCommitPath?: (path: string) => Promise<void>;
   onUpload?: (file: File) => Promise<string>;
+  /** The image did not load (the caller may try another). */
+  onImageError?: () => void;
 }) {
   const [failed, setFailed] = useState(false);
   const imageSrc = src && isMaterialIconValue(src) ? undefined : src;
@@ -42,7 +56,7 @@ export function ImageSquare({
   const square = (
     <span className="image-square-face">
       {resolved && !failed ? (
-        <img src={resolved} alt={alt} onError={() => setFailed(true)} />
+        <img src={resolved} alt={alt} onError={() => { setFailed(true); onImageError?.(); }} />
       ) : (
         fallback
       )}
@@ -58,7 +72,11 @@ export function ImageSquare({
       disabledReason={disabledReason}
       currentIcon={currentIcon || (src && isMaterialIconValue(src) ? src : null)}
       currentHref={imageSrc && isImageHref(imageSrc) ? imageSrc : null}
+      currentPath={currentPath ?? null}
+      sources={sources ?? (onCommitPath ? ['icon', 'upload', 'url', 'path'] : ['icon', 'upload', 'url'])}
+      description={description}
       onCommit={onCommit}
+      onCommitPath={onCommitPath}
       onUpload={onUpload}
     >
       {square}
@@ -73,7 +91,11 @@ function ImageSquarePicker({
   disabledReason,
   currentIcon,
   currentHref,
+  currentPath,
+  sources,
+  description,
   onCommit,
+  onCommitPath,
   onUpload,
 }: {
   children: ReactNode;
@@ -82,7 +104,11 @@ function ImageSquarePicker({
   disabledReason?: string;
   currentIcon?: string | null;
   currentHref?: string | null;
+  currentPath: string | null;
+  sources: Tab[];
+  description?: string;
   onCommit: (value: string | null) => Promise<void>;
+  onCommitPath?: (path: string) => Promise<void>;
   onUpload?: (file: File) => Promise<string>;
 }) {
   const [open, setOpen] = useState(false);
@@ -97,6 +123,7 @@ function ImageSquarePicker({
   const [retry, setRetry] = useState(0);
   const [, renderPaths] = useState(0);
   const [urlDraft, setUrlDraft] = useState('');
+  const [pathDraft, setPathDraft] = useState('');
   const [position, setPosition] = useState({ left: 12, top: 12, width: 360, maxHeight: 480 });
   const trigger = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -141,6 +168,16 @@ function ImageSquarePicker({
     if (!href) { setError('Paste an http(s) image URL.'); return; }
     await commit(href);
   }
+  async function applyPath() {
+    const path = pathDraft.trim().replace(/^\/+/, '');
+    if (!path || path.includes('..') || !onCommitPath) { setError('Enter a file path, as Files shows it.'); return; }
+    setSaving(true); setError(null);
+    try {
+      await onCommitPath(path);
+      setOpen(false);
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not save the image.'); }
+    finally { setSaving(false); }
+  }
   async function applyFile(file: File | undefined) {
     if (!file || !onUpload) return;
     if (!IMAGE_TYPES.includes(file.type) && !/\.(png|jpe?g|gif|webp|svg|avif)$/i.test(file.name)) {
@@ -173,8 +210,9 @@ function ImageSquarePicker({
       setOpen(value);
       if (value) {
         setError(null);
-        setTab(currentHref ? 'url' : 'icon');
+        setTab(currentHref && sources.includes('url') ? 'url' : currentPath && sources.includes('path') ? 'path' : sources[0]);
         setUrlDraft(currentHref || '');
+        setPathDraft(currentPath || '');
       }
     }}>
       <Dialog.Trigger asChild>
@@ -201,13 +239,13 @@ function ImageSquarePicker({
           <header>
             <div>
               <Dialog.Title>Change image</Dialog.Title>
-              <Dialog.Description>Icon, upload, or URL. Shared with this workspace.</Dialog.Description>
+              <Dialog.Description>{description ?? 'Icon, upload, or URL. Shared with this workspace.'}</Dialog.Description>
             </div>
             <Dialog.Close className="image-square-picker-close" disabled={saving} aria-label="Close image picker"><X size={15} /></Dialog.Close>
           </header>
           <div className="image-square-picker-tabs" role="tablist" aria-label="Image source">
-            {([['icon', 'Icon'], ['upload', 'Upload'], ['url', 'URL']] as const).map(([id, name]) => (
-              <button key={id} type="button" role="tab" aria-selected={tab === id} disabled={saving} onClick={() => { setTab(id); setError(null); }}>{name}</button>
+            {sources.map((id) => (
+              <button key={id} type="button" role="tab" aria-selected={tab === id} disabled={saving} onClick={() => { setTab(id); setError(null); }}>{TAB_NAMES[id]}</button>
             ))}
           </div>
           {tab === 'icon' && (
@@ -258,9 +296,18 @@ function ImageSquarePicker({
                 <button type="submit" className="image-square-picker-more" disabled={saving || disabled}>Save URL</button>
               </form>
             )}
+            {tab === 'path' && (
+              <form className="image-square-picker-url" onSubmit={event => { event.preventDefault(); void applyPath(); }}>
+                <label>
+                  <Link2 size={15} />
+                  <input value={pathDraft} placeholder="folder/logo.png" aria-label="Storage path" onChange={event => setPathDraft(event.target.value)} />
+                </label>
+                <button type="submit" className="image-square-picker-more" disabled={saving || disabled}>Save path</button>
+              </form>
+            )}
           </div>
           <footer>
-            <button type="button" disabled={saving || disabled || (!currentIcon && !currentHref)} onClick={() => void commit(null)}>Reset</button>
+            <button type="button" disabled={saving || disabled || (!currentIcon && !currentHref && !currentPath)} onClick={() => void commit(null)}>Reset</button>
             {saving && <span role="status">Saving…</span>}
           </footer>
         </Dialog.Content>

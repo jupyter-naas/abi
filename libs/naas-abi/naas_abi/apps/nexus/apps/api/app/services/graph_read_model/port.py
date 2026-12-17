@@ -177,6 +177,8 @@ class TermQuery:
     kinds: frozenset[str] = frozenset()
     types: frozenset[str] = frozenset()
     limit: int = 30
+    #: Terms skipped first: a listing (no text, ``kinds`` given) pages A-Z.
+    offset: int = 0
 
 
 # ── Driven ports: where the read model is kept ─────────────────────────────────────
@@ -299,6 +301,12 @@ class IOntologySource(ABC):
     def stats(self, path: str) -> GraphStats:
         """Declarations and their label, definition and example coverage."""
 
+    @abstractmethod
+    def modified_at(self, record: OntologyRecord) -> datetime | None:
+        """When the ontology last changed, as far as its source can tell (a module
+        file's modification time, a created one's last edit); ``None`` when unknown.
+        A rebuild counts an ontology again when it changed after its stats."""
+
 
 class IReadModelJobs(ABC):
     """Starts the reconciliation as an Orchestrations job."""
@@ -345,6 +353,15 @@ class IGraphProjector(ABC):
     @abstractmethod
     async def graph_data_changed(self, iri: str) -> None:
         """A graph's content changed: count it and index it again (debounced)."""
+
+    @abstractmethod
+    def store_changed(self, iri: str) -> None:
+        """The triple store wrote a graph, in any process (its insert, delete, clear,
+        create and drop events): count it again, debounced. From any thread."""
+
+    @abstractmethod
+    async def recount_graph(self, iri: str) -> GraphStats:
+        """Count a graph again now, as someone asks. Raises."""
 
     @abstractmethod
     def ontology_written(self, path: str) -> None:

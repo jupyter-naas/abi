@@ -6,21 +6,27 @@ what the triple store and the ontology listing say.
   projector (``IGraphProjector``); the catalog row is projected at once, the stats and
   the term index are counted later, debounced. A projection that fails is logged and
   never fails the write: the reconciliation repairs it.
+- **The triple store's writes** (#2023). Every insert, delete, clear, create or drop
+  on a graph of the catalog, through ``TripleStoreService`` in any process, counts
+  that graph again (``store_changed``, debounced). Stats never go stale by age: a
+  graph is counted again only when it is written, or when someone asks
+  (``recount_graph``, the Rebuild).
 - **Reads.** The catalogs, the stats and the term index (``IGraphReadModelReader``).
   A catalog that was never built reads as ``None``: the caller reads the source.
-  Missing or old stats are counted in the background, never while a page waits.
+  Missing stats are counted in the background, never while a page waits.
 - **Reconciliation** (``rebuild``): the catalogs made again from the sources, the
-  stats and terms of graphs gone pruned, those missing or old (all with ``full``)
-  counted again. The Orchestrations job and Platform Settings' Rebuild run it.
+  stats and terms of graphs gone pruned, those missing (all with ``full``) counted.
+  At API startup, and when Platform Settings' Rebuild asks: never on a schedule.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import random
 from collections.abc import Awaitable, Callable, Iterable
 from concurrent.futures import Future
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, TypeVar
 
 from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.debounce import Debouncer
@@ -50,10 +56,14 @@ _T = TypeVar("_T")
 
 # A burst of writes to one graph is counted once, this long after the last.
 DEBOUNCE_SECONDS = 5.0
+# A graph's next count waits this many times as long as its last count took (at most
+# MAX_COUNT_SPACING_SECONDS): one written all the time is not counted back to back.
+COUNT_SPACING = 4.0
+MAX_COUNT_SPACING_SECONDS = 900.0
 # Stats asked for and missing are counted soon (a new graph, a first visit).
 MISSING_DELAY_SECONDS = 0.5
-# Stats older than this are served and counted again in the background.
-STATS_MAX_AGE = timedelta(hours=1)
+# The debouncer's key of a graph's term index alone (a hand-made recount).
+_TERMS = "terms"
 # How long a write waits for its projection from a worker thread.
 SYNC_PROJECTION_TIMEOUT = 30.0
 
@@ -73,7 +83,6 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
         ontology_source: IOntologySource | None = None,
         debounce_seconds: float = DEBOUNCE_SECONDS,
         missing_delay_seconds: float = MISSING_DELAY_SECONDS,
-        stats_max_age: timedelta = STATS_MAX_AGE,
         clock: Callable[[], datetime] = _now,
     ) -> None:
         self.catalog = catalog
@@ -82,15 +91,24 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
         self.graph_source = graph_source
         self.ontology_source = ontology_source
         self.missing_delay_seconds = missing_delay_seconds
-        self.stats_max_age = stats_max_age
         self._clock = clock
+        # When the store last said a graph changed, by debouncer key: a count that
+        # another API process made since is not made again.
+        self._changed_at: dict[str, datetime] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._graphs_ready = False
         self._ontologies_ready = False
         self._rebuild_lock = asyncio.Lock()
         self.rebuilding = False
         self.last_rebuild: RebuildReport | None = None
-        self.debouncer = Debouncer(self._count, debounce_seconds)
+        self.debouncer = Debouncer(
+            self._count,
+            debounce_seconds,
+            spacing=COUNT_SPACING,
+            max_spacing=MAX_COUNT_SPACING_SECONDS,
+        )
+        # Hand-made recounts in flight, by graph: asked again meanwhile, they share it.
+        self._recounts: dict[str, asyncio.Future[GraphStats]] = {}
 
     # ── Wiring ────────────────────────────────────────────────────────────────
 
@@ -151,6 +169,38 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
     async def graph_data_changed(self, iri: str) -> None:
         self.debouncer.schedule(f"{GRAPH}:{iri}")
 
+    def store_changed(self, iri: str) -> None:
+        """The triple store wrote ``iri`` (an insert, a delete, a clear, a create, a
+        drop), from any process: count it again, debounced. Called from any thread.
+        Every API process hears it: each waits a little more at random, and one that
+        finds the graph counted since the change does not count it again."""
+        key = f"{GRAPH}:{iri}"
+        self._changed_at[key] = self._clock()
+        delay = self.debouncer.delay
+        self.debouncer.schedule(key, delay + random.uniform(0, delay))
+
+    async def recount_graph(self, iri: str) -> GraphStats:
+        """Count ``iri`` now, as asked (the graph's Recount), and index its terms
+        after, in the background: a large graph's terms take far longer than its
+        counts. Asked again while it counts (two clicks, two people), the callers
+        share the one count. Raises."""
+        running = self._recounts.get(iri)
+        if running is not None:
+            return await asyncio.shield(running)
+        task = asyncio.ensure_future(self._recount(iri))
+        self._recounts[iri] = task
+        task.add_done_callback(lambda _: self._recounts.pop(iri, None))
+        return await asyncio.shield(task)
+
+    async def _recount(self, iri: str) -> GraphStats:
+        key = f"{GRAPH}:{iri}"
+        self.debouncer.cancel(key)
+        self._changed_at.pop(key, None)
+        stats = await self._off_loop(self._graph_source().stats, iri)
+        await self.stats_store.write(stats)
+        self.debouncer.schedule(f"{_TERMS}:{iri}", 0)
+        return stats
+
     def ontology_written(self, path: str) -> None:
         try:
             self._run_sync(self.project_ontology(path))
@@ -192,7 +242,14 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
 
     async def _count(self, key: str) -> None:
         kind, _, subject = key.partition(":")
+        if kind == _TERMS:
+            terms: list[GraphTerm] = await self._off_loop(self._graph_source().terms, subject)
+            await self.terms.index(subject, terms)
+            return
         if kind == GRAPH:
+            changed = self._changed_at.pop(key, None)
+            if changed is not None and not await self._count_needed(subject, changed):
+                return
             await self.count_graph(subject)
         else:
             await self.count_ontology(subject)
@@ -205,6 +262,15 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
         terms: list[GraphTerm] = await self._off_loop(source.terms, iri)
         await self.terms.index(iri, terms)
         return stats
+
+    async def _count_needed(self, iri: str, changed: datetime) -> bool:
+        """A write the store told of: only a graph of the catalog (not Nexus's own, the
+        schema's or a graph the catalog does not list), not counted since."""
+        page = await self.catalog.list_graphs(CatalogQuery(subjects=frozenset({iri}), limit=1))
+        if not page.total:
+            return False
+        found = (await self.stats_store.read([iri])).get(iri)
+        return found is None or found.computed_at <= changed
 
     async def count_ontology(self, path: str) -> GraphStats:
         source = self._ontology_source()
@@ -245,19 +311,15 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
         except Exception as exc:  # noqa: BLE001 - a page shows them as pending
             logger.warning("Read model: stats unavailable (%s)", exc)
             return {}
-        now = self._clock()
         for subject in wanted:
             key = f"{kind}:{subject}"
-            current = found.get(subject)
-            if current is None:
-                if not self.debouncer.pending(key):
-                    self.debouncer.schedule(key, self.missing_delay_seconds)
-            elif now - current.computed_at > self.stats_max_age and not self.debouncer.pending(key):
-                self.debouncer.schedule(key)
+            if subject not in found and not self.debouncer.pending(key):
+                self.debouncer.schedule(key, self.missing_delay_seconds)
         return found
 
     async def search(self, query: TermQuery) -> list[GraphTerm]:
-        if not query.graphs or not query.text.strip():
+        # No text: a listing, of given kinds only (never every term of every kind).
+        if not query.graphs or (not query.text.strip() and not query.kinds):
             return []
         return await self.terms.search(query)
 
@@ -293,9 +355,9 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
 
     async def rebuild(self, *, full: bool = False) -> RebuildReport:
         """Make the read model again from the sources. ``full`` counts every graph and
-        ontology again; otherwise only those with no stats or stats past
-        ``stats_max_age``. A part without a source bound is left as it is. One rebuild
-        at a time per process."""
+        ontology again; otherwise only those with no stats (a write counts its graph
+        itself). A part without a source bound is left as it is. One rebuild at a time
+        per process."""
         async with self._rebuild_lock:
             self.rebuilding = True
             try:
@@ -336,11 +398,22 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
         counted = 0
         indexed = 0
         current = await self.stats_store.read([*graph_iris, *ontology_paths])
-        now = self._clock()
+        # An ontology is not a triple store write: one changed since it was counted (a
+        # module file a deploy replaced, a created one edited) is counted again.
+        changed: set[str] = set()
+        if self.ontology_source is not None and not full:
+            source = self.ontology_source
+            modified = await self._off_loop(
+                lambda: {o.path: source.modified_at(o) for o in ontologies}
+            )
+            changed = {
+                path
+                for path, when in modified.items()
+                if when is not None and path in current and when > current[path].computed_at
+            }
 
         def due(subject: str) -> bool:
-            found = current.get(subject)
-            return full or found is None or now - found.computed_at > self.stats_max_age
+            return full or subject not in current or subject in changed
 
         for iri in graph_iris:
             if not due(iri):
@@ -386,7 +459,8 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
 
 
 __all__ = [
+    "COUNT_SPACING",
     "DEBOUNCE_SECONDS",
-    "STATS_MAX_AGE",
+    "MAX_COUNT_SPACING_SECONDS",
     "GraphReadModelService",
 ]
