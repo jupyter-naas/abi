@@ -53,10 +53,20 @@ import {
   saveChanges,
   type ValuesDraft,
 } from '@/lib/instance-page-draft';
-import { groupRelations, type RelationGroup } from '@/lib/instance-relations';
+import {
+  draftTargets,
+  groupRelations,
+  relationChanges,
+  relationKey,
+  type RelatedInstance,
+  type RelationDirection as RelationDirectionName,
+  type RelationGroup,
+  type RelationsDraft,
+} from '@/lib/instance-relations';
 import { cn } from '@/lib/utils';
 import { authFetch } from '@/stores/auth';
 import type { InstanceDetail } from '../instance-detail-editor';
+import type { ApiDiscoveryInstance } from '../individuals-table';
 import { GraphExploreMode } from './graph-explore-mode';
 import { NetworkBar, type NetworkBarSlots } from './graph-network-bar';
 import './graph-explorer.css';
@@ -336,30 +346,123 @@ function FieldCurie({ iri }: { iri: string }) {
   );
 }
 
+/** Another instance of the graph, found by its name: a relationship's new end. */
+function InstancePicker({
+  workspaceId,
+  graphUri,
+  exclude,
+  onPick,
+  onCancel,
+}: {
+  workspaceId: string;
+  graphUri: string;
+  /** Instances already linked: not offered again. */
+  exclude: string[];
+  onPick: (item: RelatedInstance) => void;
+  onCancel: () => void;
+}) {
+  const [text, setText] = useState('');
+  const [search, setSearch] = useState('');
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(text.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [text]);
+  const read = explorerRequest({ scope: 'workspace', workspaceId }, 'instances', {
+    graph_uris: [graphUri],
+    class_uris: [],
+    search,
+    offset: 0,
+    limit: 12,
+  });
+  const found = useGraphRequest<{ items: ApiDiscoveryInstance[] }>(read.endpoint, read.body, search.length > 0);
+  const items = (found.data?.items ?? []).filter((item) => !exclude.includes(item.uri));
+  return (
+    <div className="graph-individual-instance-picker" data-instance-picker>
+      <div className="flex items-center gap-2">
+        <input
+          className={INPUT}
+          autoFocus
+          value={text}
+          placeholder="Search an instance of this graph by name…"
+          aria-label="Search an instance"
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') onCancel();
+          }}
+        />
+        <button type="button" className="graph-individual-value-action" aria-label="Cancel" data-action="cancel-pick" onClick={onCancel}>
+          <X size={14} aria-hidden />
+        </button>
+      </div>
+      {search ? (
+        <ul className="graph-individual-instance-options" role="listbox" aria-label="Instances">
+          {found.loading ? <li className="text-xs text-muted-foreground">Searching…</li> : null}
+          {!found.loading && !items.length ? <li className="text-xs text-muted-foreground">No instance of this graph has this name.</li> : null}
+          {items.map((item) => (
+            <li key={item.uri}>
+              <button
+                type="button"
+                role="option"
+                aria-selected={false}
+                className="graph-individual-instance-option"
+                title={item.uri}
+                data-instance-option={item.uri}
+                onClick={() => onPick({ uri: item.uri, label: item.label || localName(item.uri) })}
+              >
+                <span className="truncate">{item.label || localName(item.uri)}</span>
+                {item.class_label ? <span className="text-xs text-muted-foreground">{item.class_label}</span> : null}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-xs text-muted-foreground">Type a name to find the instance to link.</p>
+      )}
+    </div>
+  );
+}
+
 /**
  * A relationship's property, as a data property's field: its name and namespace:id (its
- * definition and examples on click), then the instances it links, each a link to its page.
+ * definition and examples on click), then the instances it links, one per row, each a link to
+ * its page, with Edit (another instance) and Remove at its end.
  */
 function RelationField({
   group,
+  targets,
+  labelOf,
+  editable,
+  workspaceId,
+  graphUri,
   definition,
   examples,
   individualHref,
   onOpenIndividual,
+  onChange,
+  onPicked,
 }: {
   group: RelationGroup;
+  /** Its instances as the draft has them. */
+  targets: string[];
+  labelOf: (uri: string) => string;
+  editable: boolean;
+  workspaceId: string;
+  graphUri: string;
   definition?: string;
   examples?: string[];
   individualHref?: (uri: string) => string;
   onOpenIndividual: (uri: string) => void;
+  onChange: (targets: string[]) => void;
+  onPicked: (item: RelatedInstance) => void;
 }) {
   const [defined, setDefined] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null);
   const labelId = `relation-${group.uri}`;
   return (
     <div className="account-profile-field access-policy-description-field" data-relation-property={group.uri}>
       <FieldName
         id={labelId}
-        count={group.instances.length}
+        count={targets.length}
         label={group.label}
         iri={group.uri}
         expandable={Boolean(definition || examples?.length)}
@@ -368,25 +471,67 @@ function RelationField({
       />
       {defined ? <FieldNotes iri={group.uri} definition={definition} examples={examples} /> : null}
       <ul className="graph-individual-values" aria-labelledby={labelId}>
-        {group.instances.map((item) => (
-          <li key={item.uri} className="graph-individual-value">
-            <a
-              className="graph-individual-value-text graph-individual-relation-link"
-              href={individualHref?.(item.uri) ?? '#'}
-              title={item.uri}
-              data-related-instance={item.uri}
-              onClick={(event) => {
-                // A plain click opens it here; with a modifier, the browser opens the link.
-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-                event.preventDefault();
-                onOpenIndividual(item.uri);
-              }}
-            >
-              {item.label}
-              <ArrowUpRight size={12} aria-hidden />
-            </a>
+        {targets.map((target, at) => (
+          <li key={`${target}-${at}`} className="graph-individual-value" data-relation-value={target}>
+            {editing === at && editable ? (
+              <InstancePicker
+                workspaceId={workspaceId}
+                graphUri={graphUri}
+                exclude={targets}
+                onCancel={() => setEditing(null)}
+                onPick={(item) => {
+                  onPicked(item);
+                  onChange(targets.map((old, i) => (i === at ? item.uri : old)));
+                  setEditing(null);
+                }}
+              />
+            ) : (
+              <a
+                className="graph-individual-value-text graph-individual-relation-link"
+                href={individualHref?.(target) ?? '#'}
+                title={target}
+                data-related-instance={target}
+                onClick={(event) => {
+                  // A plain click opens it here; with a modifier, the browser opens the link.
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                  event.preventDefault();
+                  onOpenIndividual(target);
+                }}
+              >
+                {labelOf(target)}
+                <ArrowUpRight size={12} aria-hidden />
+              </a>
+            )}
+            {editable && editing !== at ? (
+              <span className="graph-individual-value-actions">
+                <button
+                  type="button"
+                  className="graph-individual-value-action"
+                  aria-label={`Link another instance instead of ${labelOf(target)}`}
+                  title="Link another instance instead"
+                  data-action="edit-relation"
+                  onClick={() => setEditing(at)}
+                >
+                  <Pencil size={14} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  className="graph-individual-value-action"
+                  aria-label={`Remove the link to ${labelOf(target)}`}
+                  title="Remove this link"
+                  data-action="remove-relation"
+                  onClick={() => {
+                    setEditing(null);
+                    onChange(targets.filter((_, i) => i !== at));
+                  }}
+                >
+                  <X size={14} aria-hidden />
+                </button>
+              </span>
+            ) : null}
           </li>
         ))}
+        {!targets.length ? <li className="graph-individual-value text-muted-foreground">All links removed: saving deletes them.</li> : null}
       </ul>
     </div>
   );
@@ -397,20 +542,34 @@ function RelationDirection({
   direction,
   title,
   groups,
+  draft,
+  labelOf,
+  editable,
+  workspaceId,
+  graphUri,
   definitions,
   examples,
   individualHref,
   onOpenIndividual,
+  onChange,
+  onPicked,
 }: {
-  direction: 'outgoing' | 'incoming';
+  direction: RelationDirectionName;
   title: string;
   groups: RelationGroup[];
+  draft: RelationsDraft;
+  labelOf: (uri: string) => string;
+  editable: boolean;
+  workspaceId: string;
+  graphUri: string;
   definitions: Record<string, string>;
   examples: Record<string, string[]>;
   individualHref?: (uri: string) => string;
   onOpenIndividual: (uri: string) => void;
+  onChange: (predicate: string, targets: string[]) => void;
+  onPicked: (item: RelatedInstance) => void;
 }) {
-  const links = groups.reduce((sum, group) => sum + group.instances.length, 0);
+  const links = groups.reduce((sum, group) => sum + draftTargets(group, direction, draft).length, 0);
   const self = <strong className="graph-individual-relation-self" title={title}>{shortenInstanceTitle(title, 40)}</strong>;
   const flow =
     direction === 'outgoing' ? (
@@ -450,10 +609,17 @@ function RelationDirection({
             <RelationField
               key={group.uri}
               group={group}
+              targets={draftTargets(group, direction, draft)}
+              labelOf={labelOf}
+              editable={editable}
+              workspaceId={workspaceId}
+              graphUri={graphUri}
               definition={definitions[group.uri]}
               examples={examples[group.uri]}
               individualHref={individualHref}
               onOpenIndividual={onOpenIndividual}
+              onChange={(next) => onChange(group.uri, next)}
+              onPicked={onPicked}
             />
           ))}
         </div>
@@ -829,6 +995,9 @@ export function GraphIndividualPage({
   const setField = (predicate: string) => (next: string[]) => setValues((old) => ({ ...old, [predicate]: next }));
 
   const [values, setValues] = useState<ValuesDraft>({});
+  // Relationships as edited, and the names of the instances picked for them.
+  const [relationsDraft, setRelationsDraft] = useState<RelationsDraft>({});
+  const [pickedLabels, setPickedLabels] = useState<Record<string, string>>({});
   const [type, setType] = useState('');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -837,11 +1006,15 @@ export function GraphIndividualPage({
   // A new read of the instance (after Save, or another) starts a new draft.
   useEffect(() => {
     setValues({});
+    setRelationsDraft({});
     setType(data?.class_uri || '');
   }, [data]);
 
   const typeChange = { from: classUri, to: type || classUri };
-  const dirty = canWrite && isDirty(groups, values, typeChange);
+  const relationEdits = relationChanges(relationGroups, relationsDraft);
+  const dirty = canWrite && (isDirty(groups, values, typeChange) || relationEdits.remove.length + relationEdits.add.length > 0);
+  const relatedLabels = useMemo(() => new Map(relations.map((relation) => [relation.other_uri, relation.other_label || localName(relation.other_uri)])), [relations]);
+  const labelOf = (target: string) => pickedLabels[target] || relatedLabels.get(target) || localName(target);
   const bucket = bucketOf(typeChange.to);
   // The classes of the graph's instances (not their BFO ancestors); two of one label told apart.
   const classes = useMemo(() => {
@@ -903,7 +1076,13 @@ export function GraphIndividualPage({
     setSaveError(null);
     try {
       const { remove, add } = saveChanges(groups, values, typeChange);
-      await graphPost('nodes/save', { workspace_id: workspaceId, graph_uri: graphUri, individual_uri: uri, remove, add });
+      await graphPost('nodes/save', {
+        workspace_id: workspaceId,
+        graph_uri: graphUri,
+        individual_uri: uri,
+        remove: [...remove, ...relationEdits.remove],
+        add: [...add, ...relationEdits.add],
+      });
       setSaved(true);
       setFailedLogos([]);
       setRevision((old) => old + 1);
@@ -919,6 +1098,7 @@ export function GraphIndividualPage({
   };
   const discard = () => {
     setValues({});
+    setRelationsDraft({});
     setType(classUri);
     setSaveError(null);
   };
@@ -1107,6 +1287,13 @@ export function GraphIndividualPage({
                     direction="outgoing"
                     title={title}
                     groups={relationGroups.outgoing}
+                    draft={relationsDraft}
+                    labelOf={labelOf}
+                    editable={canWrite}
+                    workspaceId={workspaceId}
+                    graphUri={graphUri}
+                    onChange={(predicate, next) => setRelationsDraft((old) => ({ ...old, [relationKey('outgoing', predicate)]: next }))}
+                    onPicked={(item) => setPickedLabels((old) => ({ ...old, [item.uri]: item.label }))}
                     definitions={definitions}
                     examples={examples}
                     individualHref={individualHref}
@@ -1116,6 +1303,13 @@ export function GraphIndividualPage({
                     direction="incoming"
                     title={title}
                     groups={relationGroups.incoming}
+                    draft={relationsDraft}
+                    labelOf={labelOf}
+                    editable={canWrite}
+                    workspaceId={workspaceId}
+                    graphUri={graphUri}
+                    onChange={(predicate, next) => setRelationsDraft((old) => ({ ...old, [relationKey('incoming', predicate)]: next }))}
+                    onPicked={(item) => setPickedLabels((old) => ({ ...old, [item.uri]: item.label }))}
                     definitions={definitions}
                     examples={examples}
                     individualHref={individualHref}

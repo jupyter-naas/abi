@@ -124,6 +124,8 @@ class IndividualValueItem(BaseModel):
     predicate_uri: str = Field(..., min_length=1)
     value: str
     kind: Literal["literal", "iri"] = "literal"
+    # "in": an incoming relation, (value, predicate, individual).
+    direction: Literal["out", "in"] = "out"
 
 
 class IndividualSave(BaseModel):

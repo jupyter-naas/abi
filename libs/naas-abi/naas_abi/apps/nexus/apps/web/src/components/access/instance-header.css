@@ -169,6 +169,54 @@
   color: hsl(var(--primary));
 }
 
+/* A relationship's new end: a search of the graph's instances by name. */
+.graph-individual-instance-picker {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1, 4px);
+  min-width: 0;
+}
+
+.graph-individual-instance-options {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--border-hex);
+}
+
+.graph-individual-instance-option {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.graph-individual-instance-option:hover,
+.graph-individual-instance-option:focus-visible {
+  background: hsl(var(--primary) / 0.08);
+}
+
+/* An instance's page keeps its name and its actions in view while it scrolls. */
+[data-individual-page] .access-instance-header {
+  position: sticky;
+  /* Stuck at the scroller's edge, over its top padding (16px), so nothing shows above it. */
+  top: -16px;
+  z-index: 20;
+  margin-top: -16px;
+  padding-top: calc(16px + var(--space-3, 12px));
+  padding-bottom: var(--space-3, 12px);
+  background: var(--background-hex);
+  box-shadow: 0 1px 0 var(--border-hex);
+}
+
 /* An instance's relationships: outgoing, then incoming, each with its direction drawn. */
 .graph-individual-relations-groups {
   display: flex;

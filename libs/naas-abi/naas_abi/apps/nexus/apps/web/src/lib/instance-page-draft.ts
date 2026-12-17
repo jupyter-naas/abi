@@ -13,7 +13,8 @@ export type PropertyRow = { predicate_uri: string; predicate_label?: string; val
 export type PropertyGroup = { uri: string; label: string; values: string[] };
 /** Values by property, as edited; a property absent keeps its values. */
 export type ValuesDraft = Record<string, string[]>;
-export type SaveValue = { predicate_uri: string; value: string; kind: 'literal' | 'iri' };
+/** `direction: 'in'`: an incoming relation, (value, predicate, this instance). */
+export type SaveValue = { predicate_uri: string; value: string; kind: 'literal' | 'iri'; direction?: 'out' | 'in' };
 
 const localName = (uri: string) => uri.split(/[#/]/).filter(Boolean).pop() || uri;
 

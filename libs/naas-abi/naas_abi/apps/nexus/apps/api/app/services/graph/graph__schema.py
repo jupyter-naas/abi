@@ -62,6 +62,9 @@ class IndividualValue:
     predicate_uri: str
     value: str
     kind: str = "literal"
+    # "out": (individual, predicate, value); "in", an incoming relation:
+    # (value, predicate, individual), value an IRI.
+    direction: str = "out"
 
 
 @dataclass(frozen=True)

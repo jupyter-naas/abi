@@ -3252,7 +3252,8 @@ class GraphService:
     ) -> dict[str, int]:
         """Save an individual's page: remove the triples ``(individual, p, o)`` of
         ``remove`` and insert those of ``add``, in its graph, through the triple store
-        (one remove, one insert). An edited literal keeps the datatype and language of
+        (one remove, one insert). An incoming relation (``direction="in"``) is the
+        triple ``(o, p, individual)``. An edited literal keeps the datatype and language of
         the value it replaces. Raises ``GraphConflictError`` when a value to remove is
         no longer there (edited elsewhere since the page read it)."""
         target_graph = URIRef(graph_uri)
@@ -3264,8 +3265,16 @@ class GraphService:
             _require_iri(change.predicate_uri)
             if change.kind not in ("literal", "iri"):
                 raise ValueError(f"Unknown value kind: {change.kind}")
+            if change.direction not in ("out", "in"):
+                raise ValueError(f"Unknown direction: {change.direction}")
+            if change.direction == "in" and change.kind != "iri":
+                raise ValueError("An incoming relation links an instance (an IRI).")
             if change.kind == "iri":
                 _require_iri(change.value)
+        outgoing_remove = [change for change in remove if change.direction == "out"]
+        outgoing_add = [change for change in add if change.direction == "out"]
+        incoming_remove = [change for change in remove if change.direction == "in"]
+        incoming_add = [change for change in add if change.direction == "in"]
         subject = URIRef(individual_uri)
         store = self._get_triple_store()
 
@@ -3273,7 +3282,7 @@ class GraphService:
             current = _individual_objects(store, subject, target_graph)
             removed = Graph()
             replaced: dict[str, Literal] = {}
-            for change in remove:
+            for change in outgoing_remove:
                 matches = [
                     o
                     for p, o in current
@@ -3293,7 +3302,28 @@ class GraphService:
                 (str(p), str(o)) for _, p, o in removed
             }
             added = Graph()
-            for change in add:
+            # Incoming relations: (other, p, individual).
+            if incoming_remove or incoming_add:
+                rows = store.query(
+                    f"SELECT ?s ?p WHERE {{ GRAPH <{target_graph}> {{ ?s ?p <{subject}> }} }}"
+                )
+                pointing = {
+                    (str(row.s), str(row.p))
+                    for row in rows
+                    if isinstance(row, ResultRow) and isinstance(row.s, URIRef)
+                }
+                for change in incoming_remove:
+                    if (change.value, change.predicate_uri) not in pointing:
+                        raise GraphConflictError(
+                            "This instance changed since the page was opened: reload it."
+                        )
+                    removed.add((URIRef(change.value), URIRef(change.predicate_uri), subject))
+                    pointing.discard((change.value, change.predicate_uri))
+                for change in incoming_add:
+                    if (change.value, change.predicate_uri) in pointing:
+                        continue
+                    added.add((URIRef(change.value), URIRef(change.predicate_uri), subject))
+            for change in outgoing_add:
                 if not change.value.strip() or (change.predicate_uri, change.value) in kept:
                     continue
                 if change.kind == "iri":

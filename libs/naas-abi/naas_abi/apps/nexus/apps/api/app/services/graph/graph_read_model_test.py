@@ -299,9 +299,12 @@ async def test_a_broken_read_model_never_fails_a_write_and_the_rebuild_repairs_i
 
 @pytest.mark.asyncio
 async def test_the_catalog_reads_its_classes_labels_once_until_a_graph_changes(wired):
+    from uuid import uuid4
+
     from naas_abi.apps.nexus.apps.api.app.services.graph import explorer
 
-    created = await wired.create("member", "ws-1", "Sales")
+    # The classes are kept on disk: a graph of its own keeps an earlier run's out.
+    created = await wired.create("member", "ws-1", f"Sales {uuid4().hex[:8]}")
     await wired.person("member", "ws-1", created.uri, "Alice Martin")
     await wired.settle()
     service = await wired.service("member", "ws-1")
@@ -418,6 +421,60 @@ async def test_saving_an_instance_removes_its_old_triples_and_inserts_the_new_in
         )
     )
     assert [row.o for row in ages] == [Literal("37", datatype=XSD.integer)]  # its datatype kept
+
+
+@pytest.mark.asyncio
+async def test_saving_an_instance_edits_its_outgoing_and_incoming_relations(wired):
+    sales = await wired.create("member", "ws-1", "Sales")
+    knows = "http://example.org/knows"
+    service = await wired.service("member", "ws-1")
+    with wired.world.acting("member"):
+        ada = (await service.create_individual("ws-1", sales.uri, "Ada", PERSON)).id
+        bob = (await service.create_individual("ws-1", sales.uri, "Bob", PERSON)).id
+        cy = (await service.create_individual("ws-1", sales.uri, "Cy", PERSON)).id
+        await service.save_individual(
+            "ws-1",
+            sales.uri,
+            ada,
+            remove=[],
+            add=[
+                IndividualValue(knows, bob, "iri"),
+                IndividualValue(knows, bob, "iri", "in"),
+            ],
+        )
+        # Ada knows Cy instead of Bob; Cy, not Bob, knows Ada.
+        counts = await service.save_individual(
+            "ws-1",
+            sales.uri,
+            ada,
+            remove=[
+                IndividualValue(knows, bob, "iri"),
+                IndividualValue(knows, bob, "iri", "in"),
+            ],
+            add=[
+                IndividualValue(knows, cy, "iri"),
+                IndividualValue(knows, cy, "iri", "in"),
+            ],
+        )
+        triples = await service.individual_triples("ws-1", sales.uri, ada)
+        # An incoming relation no longer there is a conflict; a literal one is refused.
+        with pytest.raises(GraphConflictError):
+            await service.save_individual(
+                "ws-1", sales.uri, ada, remove=[IndividualValue(knows, bob, "iri", "in")], add=[]
+            )
+        with pytest.raises(ValueError):
+            await service.save_individual(
+                "ws-1",
+                sales.uri,
+                ada,
+                remove=[],
+                add=[IndividualValue(knows, "Bob", "literal", "in")],
+            )
+
+    assert counts == {"removed": 2, "added": 2}
+    found = {(t.subject, t.predicate, t.object) for t in triples}
+    assert (ada, knows, cy) in found and (cy, knows, ada) in found
+    assert (ada, knows, bob) not in found and (bob, knows, ada) not in found
 
 
 @pytest.mark.asyncio

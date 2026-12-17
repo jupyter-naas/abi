@@ -1082,8 +1082,13 @@ async def save_individual(
             workspace_id=payload.workspace_id,
             graph_uri=payload.graph_uri,
             individual_uri=payload.individual_uri,
-            remove=[IndividualValue(v.predicate_uri, v.value, v.kind) for v in payload.remove],
-            add=[IndividualValue(v.predicate_uri, v.value, v.kind) for v in payload.add],
+            remove=[
+                IndividualValue(v.predicate_uri, v.value, v.kind, v.direction)
+                for v in payload.remove
+            ],
+            add=[
+                IndividualValue(v.predicate_uri, v.value, v.kind, v.direction) for v in payload.add
+            ],
         )
     except GraphConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
