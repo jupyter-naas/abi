@@ -18,6 +18,9 @@ from naas_abi.apps.nexus.apps.api.app.core.content_disposition import content_di
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (
     require_superadmin,
 )
+from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
+    authorize_storage_read,
+)
 from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.primary.graph__primary_adapter__dependencies import (  # noqa: E501
     get_graph_service,
     graph_section_service,
@@ -1068,7 +1071,9 @@ async def graph_logo_image(
     current_user: User = Depends(get_current_user_required),
     graph_service: GraphService = Depends(get_graph_service),
 ) -> Response:
-    """The graph's logo_path file from the storage: only the path the graph holds."""
+    """The graph's logo_path file from the storage: only the path the graph holds, and
+    only when the caller may read that file in Files (a graph names any path its writers
+    set)."""
     graph_service = await graph_section_service(graph_service, current_user.id, workspace_id)
     try:
         logo = await graph_service.graph_logo(workspace_id=workspace_id, graph_uri=graph_uri)
@@ -1080,6 +1085,7 @@ async def graph_logo_image(
     ext = os.path.splitext(key)[1].lower()
     if not key or ".." in key.split("/") or ext not in INSTANCE_IMAGE_TYPES:
         raise HTTPException(status_code=404, detail="This graph has no logo file.")
+    key = await authorize_storage_read(current_user, key, workspace_id)
     return await _storage_image(request, key)
 
 
@@ -1094,7 +1100,8 @@ async def individual_image(
     graph_service: GraphService = Depends(get_graph_service),
 ) -> Response:
     """The image at ``path`` in the storage, when the individual holds that path (its
-    logo_path) in a graph the caller reads: what its page shows as its logo."""
+    logo_path) in a graph the caller reads, and the caller may read that file in Files:
+    what its page shows as its logo."""
     key = path.strip().lstrip("/")
     ext = os.path.splitext(key)[1].lower()
     if not key or ".." in key.split("/") or ext not in INSTANCE_IMAGE_TYPES:
@@ -1113,6 +1120,7 @@ async def individual_image(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     if not held:
         raise HTTPException(status_code=404, detail="This instance has no such image.")
+    key = await authorize_storage_read(current_user, key, workspace_id)
     return await _storage_image(request, key)
 
 

@@ -23,10 +23,15 @@ from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.secondary imp
 )
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi_core.engine.IEngine import IEngine
+from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecondaryAdapterFS import (  # noqa: E501
+    ObjectStorageSecondaryAdapterFS,
+)
+from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
 from naas_abi_core.services.triple_store.adaptors.secondary.TripleStoreService__SecondaryAdaptor__OxigraphEmbedded import (  # noqa: E501
     TripleStoreService__SecondaryAdaptor__OxigraphEmbedded as OxigraphEmbedded,
 )
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
+from rdflib import Graph, Literal, URIRef
 
 _CONFIG = SimpleNamespace(
     configuration=SimpleNamespace(
@@ -476,3 +481,38 @@ async def test_a_workspace_overview_names_the_owner_and_what_the_caller_may_do(s
         tile = next(t for t in response.json()["graph_metrics"] if t["uri"] == g)
         assert tile["owner_workspace_id"] == WS
         assert tile["can_write"] is writes
+
+
+@pytest.mark.asyncio
+async def test_a_logo_path_is_served_only_when_its_reader_may_read_the_file(
+    stack, tmp_path
+) -> None:
+    """A graph's writers name any storage key as its logo_path, or an instance's: the
+    image routes read that key as Files would, never on the graph's word alone."""
+    from naas_abi.apps.nexus.apps.api.app.services.files import placement
+
+    placement._PLACED.clear()
+    app, store, _ = stack
+    storage = ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path / "files")))
+    own = "naas_abi/workspace-drive/ws-1/logos/own.png"
+    other = "naas_abi/workspace-drive/ws-2/logos/other.png"
+    for key in (own, other):
+        prefix, _, name = key.rpartition("/")
+        storage.put_object(prefix, name, b"\x89PNG\r\n\x1a\n")
+    app.state.object_storage = storage
+    g = await make_graph(app)
+    held = Graph()
+    for key in (own, other):
+        held.add((URIRef(THING), URIRef("urn:logo_path"), Literal(key)))
+    store.insert(held, graph_name=URIRef(g))
+    graph = {"workspace_id": WS, "graph_uri": g}
+    async with client(app, "member") as member:
+        for key, expected in ((own, 200), (other, 403)):
+            body = {**graph, "kind": "path", "value": key}
+            assert (await member.post("/api/graph/logo", json=body)).status_code == 200
+            logo = await member.get("/api/graph/logo/image", params=graph)
+            assert logo.status_code == expected, (key, logo.text)
+            image = await member.get(
+                "/api/graph/nodes/image", params={**graph, "individual_uri": THING, "path": key}
+            )
+            assert image.status_code == expected, (key, image.text)

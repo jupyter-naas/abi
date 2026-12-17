@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import Depends, HTTPException, Request
 from naas_abi.apps.nexus.apps.api.app.core import config as nexus_config
 from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import ArchiveLimits
@@ -82,3 +84,52 @@ async def may_use_org_files(user_id: str, workspace_id: str, *, write: bool = Fa
 
     mode = await org_files_mode(user_id, workspace_id)
     return mode == WRITE if write else mode in (READ, WRITE)
+
+
+async def authorize_storage_read(user: Any, key: str, workspace_id: str) -> str:
+    """Authorize ``user`` to read the object at the storage key ``key`` from
+    ``workspace_id``, as the Files routes decide a read of it, and return the key.
+
+    For a route that serves a file a record only names (a graph's or an instance's
+    ``logo_path``): naming a key in a graph one writes is not reading it. The drive the
+    key lies in decides: Workspace Files of its workspace, the Organization Files of
+    ``workspace_id``'s organization, Platform Files (IAM and the workspace's offer), the
+    caller's My Files; any other key is System Files, the platform admin's. Raises the
+    Files routes' ``HTTPException`` (403), or 404 for a key in a drive the caller has
+    none of (another person's My Files, another organization's Files)."""
+    from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary import (
+        files__primary_adapter__FastAPI as files_api,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import (
+        MY_DRIVE_ROOT,
+        ORGANIZATION_DRIVE_ROOT,
+        PLATFORM_DRIVE_ROOT,
+        SCOPE_MY_DRIVE,
+        SCOPE_ORGANIZATION_DRIVE,
+        SCOPE_PLATFORM_DRIVE,
+        SCOPE_SYSTEM_DRIVE,
+        SCOPE_WORKSPACE,
+        WORKSPACE_DRIVE_ROOT,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import InvalidPathError
+
+    try:
+        normalized = FilesService.normalize_relative_path(key)
+    except InvalidPathError as exc:
+        raise HTTPException(status_code=400, detail="Not a storage path.") from exc
+    scope, in_workspace = SCOPE_SYSTEM_DRIVE, None
+    for root, drive, named in (
+        (WORKSPACE_DRIVE_ROOT, SCOPE_WORKSPACE, None),  # the key names its workspace
+        (ORGANIZATION_DRIVE_ROOT, SCOPE_ORGANIZATION_DRIVE, workspace_id),
+        (PLATFORM_DRIVE_ROOT, SCOPE_PLATFORM_DRIVE, workspace_id),
+        (MY_DRIVE_ROOT, SCOPE_MY_DRIVE, None),
+    ):
+        if normalized.startswith(f"{root}/"):
+            scope, in_workspace = drive, named
+            break
+    resolved = await files_api._authorize_path(
+        current_user=user, path=normalized, workspace_id=in_workspace, scope=scope, op="read"
+    )
+    if resolved != normalized:  # re-anchored in the caller's own drive: not this key
+        raise HTTPException(status_code=404, detail="Not found")
+    return normalized
