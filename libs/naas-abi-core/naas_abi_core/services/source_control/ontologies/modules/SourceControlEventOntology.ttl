@@ -47,11 +47,13 @@ sc:ProposalMergeBlocked a owl:Class ;
 
 sc:RepoTokenMinted a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/source_control/MintRepoToken> ;
     rdfs:label "Repository Token Minted"@en ;
     rdfs:comment "A short git token for one repository was minted. The event never holds the token."@en .
 
 sc:RepoTokenRevoked a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/source_control/MintRepoToken> ;
     rdfs:label "Repository Token Revoked"@en ;
     rdfs:comment "A revoke of a short git token for one repository was asked for and accepted. The forge may have had nothing to revoke (a token revoked or expired already, or one it does not know for that repository). The event never holds the token."@en .
 

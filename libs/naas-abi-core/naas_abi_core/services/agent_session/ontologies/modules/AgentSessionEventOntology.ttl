@@ -3,6 +3,12 @@
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+
+as:AgentSessionEventOntology a owl:Ontology ;
+    dc:title "Agent Session Event Ontology"@en ;
+    dc:description "Audit events of the agent session service: sessions, their prompts, answers and files, terminal takeovers, profiles and machines. Each event type names the action whose operation records it."@en ;
+    owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> .
 
 #################################################################
 #    Agent session audit events (subclasses of abi:LogProcess)
@@ -10,26 +16,31 @@
 
 as:AgentSessionStarted a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/StartSession> ;
     rdfs:label "Agent Session Started"@en ;
     rdfs:comment "A person started an agent session."@en .
 
 as:AgentSessionPrompted a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/Prompt> ;
     rdfs:label "Agent Session Prompted"@en ;
     rdfs:comment "A person sent a prompt to an agent session: a turn started."@en .
 
 as:AgentSessionAnswered a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/Answer> ;
     rdfs:label "Agent Session Answered"@en ;
     rdfs:comment "A person answered a permission request or a question of an agent."@en .
 
 as:AgentSessionCancelled a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/Cancel> ;
     rdfs:label "Agent Session Cancelled"@en ;
     rdfs:comment "A person cancelled the running turn of an agent session."@en .
 
 as:AgentSessionClosed a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/CloseSession> ;
     rdfs:label "Agent Session Closed"@en ;
     rdfs:comment "A person closed an agent session."@en .
 
@@ -40,26 +51,31 @@ as:AgentSessionStartedDirectly a owl:Class ;
 
 as:MachineEnrolled a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/EnrolMachine> ;
     rdfs:label "Machine Enrolled"@en ;
     rdfs:comment "A person enrolled a machine with a one-time code."@en .
 
 as:MachineRemoved a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/RemoveMachine> ;
     rdfs:label "Machine Removed"@en ;
     rdfs:comment "A machine was removed: its keys revoked, its node cut off."@en .
 
 as:AgentSessionProfileCreated a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/CreateProfile> ;
     rdfs:label "Agent Session Profile Created"@en ;
     rdfs:comment "A Workspace Admin created a workspace agent profile."@en .
 
 as:AgentSessionProfileUpdated a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/UpdateProfile> ;
     rdfs:label "Agent Session Profile Updated"@en ;
     rdfs:comment "A Workspace Admin changed a workspace agent profile."@en .
 
 as:AgentSessionProfileDeleted a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/DeleteProfile> ;
     rdfs:label "Agent Session Profile Deleted"@en ;
     rdfs:comment "A Workspace Admin deleted a workspace agent profile."@en .
 
@@ -80,26 +96,31 @@ as:AgentSessionMcpKeyRevoked a owl:Class ;
 
 as:AgentSessionTakenOver a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/TakeOver> ;
     rdfs:label "Agent Session Taken Over"@en ;
     rdfs:comment "The owner took the agent of a session over in the agent's own terminal screen."@en .
 
 as:AgentSessionGivenBack a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/TakeOver> ;
     rdfs:label "Agent Session Given Back"@en ;
     rdfs:comment "A terminal lease ended and the agent went back to its session, with the reason."@en .
 
 as:AgentSessionTerminalWriterChanged a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/TakeOver> ;
     rdfs:label "Agent Session Terminal Writer Changed"@en ;
     rdfs:comment "The browser tab that has the keyboard of a taken-over session changed (tab ids only)."@en .
 
 as:AgentSessionFileAdded a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/AddFile> ;
     rdfs:label "Agent Session File Added"@en ;
     rdfs:comment "A person added a file to the sandbox of an agent session: its name and size, never its content."@en .
 
 as:AgentSessionFileRead a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/ReadFile> ;
     rdfs:label "Agent Session File Read"@en ;
     rdfs:comment "ABI read a file of the sandbox of an agent session, at a path its agent gave: its name and size, never its content."@en .
 

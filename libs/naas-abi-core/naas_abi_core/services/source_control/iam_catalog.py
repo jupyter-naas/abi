@@ -184,6 +184,7 @@ CATALOG = ActionCatalog(
             "mint_repo_token",
             "revoke_repo_token",
             description="Mint or revoke a short git token for one repository.",
+            events=event_types(EVENTS, "RepoTokenMinted", "RepoTokenRevoked"),
         ),
         _action("ListWorkflowRuns", "list", ("repo",), "list_workflow_runs"),
         _action(
