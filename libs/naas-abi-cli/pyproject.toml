@@ -51,7 +51,7 @@ build_command = """
 """
 
 [tool.semantic_release.commit_parser_options]
-path_filters = ["."]
+path_filters = [".", "!uv.lock", "!../../uv.lock"]
 # scope_prefix = "naas-abi-cli-"
 
 [tool.semantic_release.branches.main]

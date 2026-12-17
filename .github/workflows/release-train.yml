@@ -1,0 +1,147 @@
+name: Release train
+
+# Drafts or updates the ABI product release (naas-abi-stack). Does not publish
+# packages on push to main — only workflow_dispatch and the weekly schedule.
+# Publishing naas-abi-stack to PyPI needs environment release-approval (manual).
+
+on:
+  workflow_dispatch:
+    inputs:
+      stack_bump:
+        description: Product version bump for naas-abi-stack (major = ABI 4.0 decision)
+        required: true
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+      run_tests:
+        description: Run the repository test suite before opening the draft PR
+        required: true
+        type: boolean
+        default: true
+      publish_stack:
+        description: Publish naas-abi-stack to PyPI after approval (requires release-approval)
+        required: true
+        type: boolean
+        default: false
+  schedule:
+    - cron: "0 14 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    if: github.repository == 'jupyter-naas/abi'
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      product_version: ${{ steps.stack.outputs.product_version }}
+    steps:
+      - name: Setup | Checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup | Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup | uv
+        uses: astral-sh/setup-uv@96771ba1ae2289c829c1bd6236b0c3eb5548eb3e  # v7
+        with:
+          enable-cache: true
+
+      - name: Train | Regenerate stack pins
+        id: stack
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            uv run python scripts/release_train.py regenerate-pins --bump "${{ inputs.stack_bump }}"
+          else
+            uv run python scripts/release_train.py regenerate-pins
+          fi
+          product="$(uv run python -c "import tomllib; print(tomllib.load(open('libs/naas-abi-stack/pyproject.toml','rb'))['project']['version'])")"
+          echo "product_version=$product" >> "$GITHUB_OUTPUT"
+
+      - name: Train | Tests
+        if: github.event_name == 'workflow_dispatch' && inputs.run_tests == true
+        run: uv sync --all-extras && uv run python -m pytest tests/unit/test_release_train.py -v
+
+      - name: Train | Notes
+        id: notes
+        run: |
+          set -euo pipefail
+          notes="$(uv run python scripts/release_train.py release-notes)"
+          {
+            echo 'notes<<EOF'
+            echo "$notes"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Train | Open or update draft PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PRODUCT: ${{ steps.stack.outputs.product_version }}
+          NOTES: ${{ steps.notes.outputs.notes }}
+        run: |
+          set -euo pipefail
+          branch="release-train/abi-${PRODUCT}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add libs/naas-abi-stack/
+          if git diff --cached --quiet; then
+            echo "Stack pins already match main; skipping PR."
+            exit 0
+          fi
+          git commit -m "chore(release-train): ABI ${PRODUCT} stack pins"
+          git push -u origin "$branch" --force-with-lease
+          body="$(mktemp)"
+          {
+            echo "Automated release-train draft for **ABI ${PRODUCT}** (\`naas-abi-stack==${PRODUCT}\`)."
+            echo ""
+            echo "Merge only after review, missing PyPI republication (see #1656), and e2e validation."
+            echo ""
+            echo "$NOTES"
+          } >"$body"
+          existing="$(gh pr list --head "$branch" --state open --json number -q '.[0].number' || true)"
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --title "Release train: ABI ${PRODUCT}" --body-file "$body"
+          else
+            gh pr create --draft --base main --head "$branch" \
+              --title "Release train: ABI ${PRODUCT}" --body-file "$body"
+          fi
+
+  publish-stack:
+    runs-on: ubuntu-latest
+    needs: draft
+    if: github.repository == 'jupyter-naas/abi' && github.event_name == 'workflow_dispatch' && inputs.publish_stack == true
+    environment:
+      name: release-approval
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Setup | Checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: main
+
+      - name: Setup | uv
+        uses: astral-sh/setup-uv@96771ba1ae2289c829c1bd6236b0c3eb5548eb3e  # v7
+
+      - name: Publish | Build naas-abi-stack
+        run: uv build --project libs/naas-abi-stack
+
+      - name: Publish | PyPI (manual approval gate)
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          packages-dir: libs/naas-abi-stack/dist
+          skip-existing: true

@@ -63,6 +63,24 @@ def test_ci_requirements_keep_every_package_hashed(name: str) -> None:
     assert all("--hash=sha256:" in line for line in pins)
 
 
+def test_release_gates_majors_behind_release_approval() -> None:
+    release = _load(REPO / ".github/workflows/release.yml")
+    jobs = release["jobs"]
+    assert "release-precheck" in jobs
+    assert jobs["release-major-gate"]["environment"]["name"] == "release-approval"
+    assert jobs["release"]["needs"] == ["release-precheck", "release-major-gate"]
+    precheck = jobs["release-precheck"]["steps"][-1]["run"]
+    assert "scripts/psr_precheck.py" in precheck
+
+
+def test_release_train_is_dispatch_only_and_gates_publish() -> None:
+    workflow = _load(REPO / ".github/workflows/release-train.yml")
+    triggers = workflow[True]
+    assert "push" not in triggers
+    assert "workflow_dispatch" in triggers
+    assert workflow["jobs"]["publish-stack"]["environment"]["name"] == "release-approval"
+
+
 def test_release_keeps_its_token_apart_from_publishing() -> None:
     release = _load(REPO / ".github/workflows/release.yml")
     assert release["permissions"] == {"contents": "read"}

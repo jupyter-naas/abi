@@ -44,6 +44,25 @@ Details and versions: [Install and prerequisites](https://docs.naas.ai/user-guid
 
 > **Upgrading from 2.x?** ABI 3.0 runs on NATS: read [Migrate from 2.x to 3.0](https://docs.naas.ai/user-guide/upgrade/migrate-to-3) and [Breaking changes in 3.0](https://docs.naas.ai/user-guide/upgrade/breaking-changes-3).
 
+### ABI product versions (`naas-abi-stack`)
+
+The **ABI product version** (3.x) is what we communicate externally. Individual PyPI
+packages keep their own semver (`naas-abi` 7.x, `naas-abi-core` 6.x, …). Install a
+tested combination with the meta-package [`naas-abi-stack`](libs/naas-abi-stack/README.md):
+
+```bash
+uv pip install "naas-abi-stack==3.1.0"
+```
+
+| ABI product | Date | naas-abi | naas-abi-core | naas-abi-cli | naas-abi-marketplace | naas-abi-sdk | naas-abi-proto | naas-abi-idp |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **ABI 3.0** | 2026-10-20 | 3.0.0 | 3.0.0 | 3.0.0 | 3.61.0 | 0.1.0 | 0.1.0 | 0.1.0 |
+| **ABI 3.1** | current `main` | 7.7.0 | 6.5.0 | 5.2.2 | 5.0.0 | 0.8.1 | 0.6.1 | 0.3.3 |
+
+The release train (`.github/workflows/release-train.yml`) regenerates these pins, runs
+checks, and drafts ABI 3.x release notes. Publishing `naas-abi-stack` to PyPI requires
+manual approval in the protected `release-approval` environment.
+
 ### Get started
 
 ```bash

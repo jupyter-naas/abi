@@ -477,6 +477,32 @@ Non-obvious gotchas discovered during setup:
 - **Ports are offset per worktree** (see `abi dev ports`), so they are not the config defaults. `abi dev` injects `OXIGRAPH_URL` into each service; the `config.yaml` default `:7878` is not the live port. To run a test that builds its own engine against the live triple store, pass `OXIGRAPH_URL=http://127.0.0.1:<oxigraph-port>`.
 - **Login:** the platform administrator (`NEXUS_USER_ADMIN_EMAIL`) at the built-in identity provider, with the code it emails: `uv run abi dev code` prints the newest one (dev mail is a file in `storage/email`). There is no password. Web UI is the `nexus-web` port.
 
+## Decision: commit scopes and python-semantic-release
+
+Individual PyPI packages still release from `main` via python-semantic-release
+(`.github/workflows/release.yml`). A commit counts toward a package when monorepo
+`path_filters` match changed paths (lockfiles `uv.lock` and the repo-root `uv.lock` are
+excluded). A footer `!` or `BREAKING CHANGE:` in the commit message can still force a
+**major** for every package that matched the commit.
+
+Decision:
+
+- Use `!` / `BREAKING CHANGE:` only for a **real breaking change in the scoped package**
+  (the code you changed). Do not use it repo-wide “for hygiene” or in cross-cutting refactors
+  unless every touched package is intentionally breaking.
+- Prefer **split PRs per publishable package** when possible. When one PR must touch
+  several packages, keep commits scoped (`feat(naas-abi-core): …`) so unrelated packages
+  do not pick up accidental majors.
+- **ABI product versions** (3.x) are tracked by `naas-abi-stack` and the release train,
+  not by resetting `naas-abi` / `naas-abi-core` semver on PyPI.
+- Pending **major** package bumps require approval in the `release-approval` GitHub
+  environment (`scripts/psr_precheck.py` in CI).
+
+Consequences:
+
+- Lockfile-only commits no longer trigger package releases by themselves.
+- A major still ships when approvers accept the `release-major-gate` job.
+
 ## Decision: release and dependency inputs
 
 Decision:
