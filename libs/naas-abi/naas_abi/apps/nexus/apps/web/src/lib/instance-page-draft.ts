@@ -128,3 +128,17 @@ export function logoPredicate(groups: PropertyGroup[], kind: 'url' | 'path'): st
   const own = groups.find((group) => (kind === 'url' ? isLogoUrlProperty(group.uri, group.label) : isLogoPathProperty(group.uri, group.label)));
   return own?.uri ?? (kind === 'url' ? DEFAULT_LOGO_PREDICATE : DEFAULT_LOGO_PATH_PREDICATE);
 }
+
+const RDFS_LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
+
+/**
+ * The fields of an instance's page in their order: its label first (the page puts Type and
+ * Graph after it), then every other property by name, alphabetically.
+ */
+export function orderFields(groups: PropertyGroup[]): { label: PropertyGroup | null; rest: PropertyGroup[] } {
+  const label = groups.find((group) => group.uri === RDFS_LABEL) ?? null;
+  const rest = groups
+    .filter((group) => group !== label)
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true }) || a.uri.localeCompare(b.uri));
+  return { label, rest };
+}

@@ -100,6 +100,16 @@
   min-width: 0;
 }
 
+/* An instance's fields: one per row, every value shown whole. */
+.account-profile-form-grid.graph-individual-fields {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.graph-individual-value-area {
+  field-sizing: content;
+  min-height: 0;
+}
+
 /* A logo value's image beside it. */
 .graph-individual-value-thumb {
   display: inline-flex;

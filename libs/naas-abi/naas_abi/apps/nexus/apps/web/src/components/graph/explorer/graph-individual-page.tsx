@@ -42,9 +42,10 @@ import {
   isLogoUrlProperty,
   logoOfLogoInstance,
   logoPredicate,
-  saveChanges,
   type LogoSource,
   type PropertyGroup,
+  orderFields,
+  saveChanges,
   type ValuesDraft,
 } from '@/lib/instance-page-draft';
 import { cn } from '@/lib/utils';
@@ -224,6 +225,8 @@ function field(id: string, label: string, children: ReactNode, fullWidth = false
 
 const isLong = (value: string) => value.length > 80 || value.includes('\n');
 const INPUT = 'account-profile-field-input';
+/** A long value's rows, all of it shown (field-sizing grows it where the browser can). */
+const rowsFor = (value: string) => value.split('\n').reduce((total, line) => total + Math.max(1, Math.ceil(line.length / 140)), 0);
 const READ_ONLY = 'account-profile-field-input account-profile-field-input-readonly';
 
 /** One value's box: an input, or a text area for a long one; read only without `onChange`. */
@@ -238,7 +241,11 @@ function ValueBox({ id, value, label, title, onChange }: { id: string; value: st
     onChange: onChange ? (event: { target: { value: string } }) => onChange(event.target.value) : undefined,
     className: onChange ? INPUT : READ_ONLY,
   };
-  return isLong(value) ? <textarea {...shared} rows={3} className={cn(shared.className, 'ontology-term-field-area')} /> : <input type="text" {...shared} />;
+  return isLong(value) ? (
+    <textarea {...shared} rows={rowsFor(value)} className={cn(shared.className, 'ontology-term-field-area graph-individual-value-area')} />
+  ) : (
+    <input type="text" {...shared} />
+  );
 }
 
 /**
@@ -577,6 +584,8 @@ export function GraphIndividualPage({
   const classUri = data?.class_uri || '';
   const classLabel = data?.class_label || (classUri ? localName(classUri) : '');
   const groups = useMemo(() => groupProperties(data?.data_properties ?? []), [data]);
+  const fields = useMemo(() => orderFields(groups), [groups]);
+  const setField = (predicate: string) => (next: string[]) => setValues((old) => ({ ...old, [predicate]: next }));
   const relations = data?.relations ?? [];
 
   const [values, setValues] = useState<ValuesDraft>({});
@@ -762,7 +771,19 @@ export function GraphIndividualPage({
               </div>
             ) : null}
             <Card>
-              <div className="account-profile-form-grid">
+              <div className="account-profile-form-grid graph-individual-fields">
+                {fields.label ? (
+                  <PropertyField
+                    key={fields.label.uri}
+                    index={0}
+                    group={fields.label}
+                    values={draftValues(fields.label, values)}
+                    editable={canWrite}
+                    workspaceId={workspaceId}
+                    holder={{ graphUri, uri, revision }}
+                    onChange={setField(fields.label.uri)}
+                  />
+                ) : null}
                 {canWrite ? (
                   <div className="account-profile-field">
                     <label className="account-profile-field-label" htmlFor="individual-type">
@@ -796,17 +817,17 @@ export function GraphIndividualPage({
                   </label>
                   <ValueBox id="individual-graph" value={graphLabel || localName(graphUri)} label="Graph" title={graphUri} />
                 </div>
-                {groups.map((group, index) => (
+                {fields.rest.map((group, index) => (
                   <PropertyField
                     key={group.uri}
-                    index={index}
+                    index={index + 1}
                     group={group}
                     values={draftValues(group, values)}
                     editable={canWrite}
                     workspaceId={workspaceId}
                     holder={{ graphUri, uri, revision }}
                     preview={isLogoUrlProperty(group.uri, group.label) ? 'url' : isLogoPathProperty(group.uri, group.label) ? 'path' : undefined}
-                    onChange={(next) => setValues((old) => ({ ...old, [group.uri]: next }))}
+                    onChange={setField(group.uri)}
                   />
                 ))}
               </div>
