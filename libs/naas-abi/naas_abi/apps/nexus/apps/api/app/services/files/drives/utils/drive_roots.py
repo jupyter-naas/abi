@@ -68,7 +68,7 @@ def system_drive_root() -> str:
     return SYSTEM_DRIVE_ROOT
 
 
-# Each drive's root and the scope that reads it, the module root's own drives first.
+# Each drive's root and its scope; a key under none is System Files.
 _DRIVE_SCOPES = (
     (WORKSPACE_DRIVE_ROOT, SCOPE_WORKSPACE),
     (ORGANIZATION_DRIVE_ROOT, SCOPE_ORGANIZATION_DRIVE),

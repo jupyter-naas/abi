@@ -497,8 +497,9 @@ def _logo_storage(app, tmp_path, *keys: str) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("no_drive_placed")
 async def test_a_graph_logo_path_is_checked_once_when_set_then_shown_to_its_readers(
-    stack, tmp_path, no_drive_placed
+    stack, tmp_path
 ) -> None:
     """Who sets a graph's logo_path must read the file in Files; once set, every reader
     of the graph sees it, without their own Files rights (an admin's Platform Files logo
@@ -534,8 +535,9 @@ async def test_a_graph_logo_path_is_checked_once_when_set_then_shown_to_its_read
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("no_drive_placed")
 async def test_an_instance_logo_path_is_served_when_its_reader_may_read_the_file(
-    stack, tmp_path, no_drive_placed
+    stack, tmp_path
 ) -> None:
     """An instance's logo_path comes from any writer of its graph (an import, a pipeline):
     its image is read as Files decides, bar the platform's shared logo folders."""

@@ -786,8 +786,8 @@ function useLogoSrc(
     let url = '';
     let active = true;
     const encoded = path.split('/').map(encodeURIComponent).join('/');
-    // The storage key the instance holds (served for it by the graph), else the workspace's
-    // files, else the platform's (for platform admins).
+    // The storage key the instance holds (served for it by the graph); a key it does not hold
+    // yet (an unsaved edit) from the workspace's files, else the platform's.
     const graphUri = holder?.graphUri;
     const holderUri = holder?.uri;
     const read = async () => {

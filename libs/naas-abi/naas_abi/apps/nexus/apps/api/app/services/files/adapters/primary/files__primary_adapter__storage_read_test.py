@@ -36,7 +36,7 @@ async def _status(user_id: str, key: str) -> int:
 @pytest.mark.asyncio
 async def test_a_file_of_the_workspace_drive_is_read_by_its_people_alone() -> None:
     key = f"{WS1}/logos/acme.png"
-    assert await authorize_storage_read(_as("viewer"), key, "ws-1") == key
+    assert await _status("viewer", key) == 200
     assert await _status("member", key) == 200
     assert await _status("stranger", key) == 403
 

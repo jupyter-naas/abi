@@ -24,6 +24,8 @@ from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__pri
 from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import (
     PLATFORM_DRIVE_ROOT,
 )
+from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import InvalidPathError
+from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService
 from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.primary.graph__primary_adapter__dependencies import (  # noqa: E501
     get_graph_service,
     graph_section_service,
@@ -999,10 +1001,11 @@ def _object_storage(request: Request) -> Any:
 
 
 def _image_key(raw: str) -> str | None:
-    """The storage key of an image path (its leading "/" dropped), or ``None`` when it
+    """The storage key of an image path, as Files normalizes a path, or ``None`` when it
     is none: empty, climbing out (``..``), or not an image type."""
-    key = raw.strip().lstrip("/")
-    if not key or ".." in key.split("/"):
+    try:
+        key = FilesService.normalize_relative_path(raw)
+    except InvalidPathError:
         return None
     return key if os.path.splitext(key)[1].lower() in INSTANCE_IMAGE_TYPES else None
 
@@ -1128,8 +1131,9 @@ async def individual_image(
     graph_service: GraphService = Depends(get_graph_service),
 ) -> Response:
     """The image at ``path`` in the storage, when the individual holds that path (its
-    logo_path) in a graph the caller reads, and the caller may read that file in Files:
-    what its page shows as its logo."""
+    logo_path) in a graph the caller reads, and the caller may read that file in Files or
+    it lies in the platform's shared logo folders (``_shared_logo``): what its page shows
+    as its logo."""
     key = _image_key(path)
     if key is None:
         raise HTTPException(status_code=400, detail="Not an image path.")

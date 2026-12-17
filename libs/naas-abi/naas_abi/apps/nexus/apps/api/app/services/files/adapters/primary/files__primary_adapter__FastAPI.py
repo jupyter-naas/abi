@@ -506,9 +506,9 @@ async def _authorize_path(
     )
 
 
-async def authorize_storage_read(current_user: User, key: str, workspace_id: str) -> str:
+async def authorize_storage_read(current_user: User, key: str, workspace_id: str) -> None:
     """Authorize ``current_user`` to read the object at the storage key ``key`` from
-    ``workspace_id``, as the files routes decide a read of it, and return the key.
+    ``workspace_id``, as the files routes decide a read of it.
 
     For a key a record names rather than a path a person browses to (a graph's logo_path,
     checked when it is set; an instance's, when it is served). The drive the key lies in
@@ -523,11 +523,10 @@ async def authorize_storage_read(current_user: User, key: str, workspace_id: str
         ) from exc
     scope = drive_scope_of(normalized)
     # A workspace drive's key names its workspace; the others are reached from this one.
-    named = None if scope in (SCOPE_WORKSPACE, SCOPE_MY_DRIVE) else workspace_id
+    named = None if scope == SCOPE_WORKSPACE else workspace_id
     resolved = await _authorize_path(current_user, normalized, named, scope, "read")
     if resolved != normalized:  # re-anchored in the caller's own drive: not this key
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    return normalized
 
 
 # The drive every view is of: the object storage, the platform's file system.
