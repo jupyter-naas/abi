@@ -197,6 +197,10 @@ class TenantConfig(BaseModel):
     show_terms_footer: bool = False
     show_powered_by: bool = True
     login_footer_text: str | None = None
+    # The theme of a browser that has none yet, on the pages outside a workspace
+    # (sign-in landing, account, organization): a workspace applies its
+    # organization's. Unset keeps the web app's own default (dark).
+    default_theme: Literal["light", "dark", "system"] | None = None
     apps: list["ExternalAppConfig"] = Field(default_factory=list)
 
 
