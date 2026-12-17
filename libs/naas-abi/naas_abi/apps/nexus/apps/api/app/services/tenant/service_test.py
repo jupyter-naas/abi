@@ -41,6 +41,25 @@ async def test_without_a_name_the_tenant_has_none(monkeypatch: pytest.MonkeyPatc
     assert (await TenantService(store).get_tenant_config()).name is None
 
 
+@pytest.mark.asyncio
+async def test_the_tenant_names_the_default_theme(monkeypatch: pytest.MonkeyPatch, store) -> None:
+    monkeypatch.setattr(config.settings, "tenant", TenantConfig(default_theme="light"))
+    assert (await TenantService(store).get_tenant_config()).default_theme == "light"
+    monkeypatch.setattr(config.settings, "tenant", TenantConfig())
+    assert (await TenantService(store).get_tenant_config()).default_theme is None
+
+
+def test_the_default_theme_is_light_dark_or_system() -> None:
+    from naas_abi import TenantConfig as ModuleTenantConfig
+    from pydantic import ValidationError
+
+    assert ModuleTenantConfig(default_theme="system").default_theme == "system"
+    with pytest.raises(ValidationError):
+        ModuleTenantConfig(default_theme="blue")
+    with pytest.raises(ValidationError):
+        TenantConfig(default_theme="blue")
+
+
 def test_the_module_configuration_accepts_a_name() -> None:
     from naas_abi import TenantConfig as ModuleTenantConfig
 
