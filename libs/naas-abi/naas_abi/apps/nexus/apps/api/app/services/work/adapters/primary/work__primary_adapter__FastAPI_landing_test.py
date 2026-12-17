@@ -240,6 +240,15 @@ def _member_asks_to_land(tmp_path: Any, asks: list[list[str]]) -> Iterator[Asked
                 before = _ask(service, nexus.principal("mia"), project, task, steps)
                 approved = ada.post(f"/coordinators/requests/{before}/approve", params=PARAMS)
                 assert approved.json()["state"] == "approved", approved.text
+            if any("move:done" in steps for steps in asks[:-1]):
+                # In Done with its landing off, the task's work is kept: that record is
+                # saved after the move returns. Wait for it, so the tests read a landing
+                # that no longer changes.
+                def kept() -> bool:
+                    landing = mia.get(f"/tasks/{task}/landing").json()["landing"]
+                    return landing is not None and landing["status"] == "not_landed"
+
+                wait_for(kept, what="the work kept in Done")
             assert forge.proposal(REPOSITORY, proposal.number).state == "open"
             asked = _ask(service, nexus.principal("mia"), project, task, asks[-1])
 
