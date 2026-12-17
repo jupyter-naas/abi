@@ -34,7 +34,7 @@ memberships. Sign-in and credentials are in [`../oidc/AGENTS.md`](../oidc/AGENTS
 | `capabilities.py` | Capability groups made on demand (`ensure_capability`): an organization's "Workflow runners", the platform's "Models · all" |
 | `given_files.py` | The files a workspace's offer gives outside it: `GivenOrgFiles`, `GivenPlatformFiles`, `GivenSystemFiles` by mode (`statements`, `mode_of`) |
 | `files_offer.py` | Startup, once: the Platform Files groups of #1590 into `GivenPlatformFiles`, groups and policies deleted (`iam_migrations` `files_offer_v1`); the legacy drive flags (`convert_legacy_drive_flags`, `DriveFlagChange`) |
-| `given_graphs.py` | The graphs a workspace's offer gives outside it and what it closes of its own: `GivenGraphs`, `GivenGraphsWrite`, `GivenGraphsAll`, `OfferGraphsDeny` (`statements`, `fields_of` from a `WorkspaceGraphPolicyConfig`, `config_of` back, `summary`) |
+| `given_graphs.py` | The graphs a workspace's offer gives outside it and what it closes of its own: `GivenGraphs`, `GivenGraphsWrite`, `GivenGraphsAll`, `GivenGraphsWriteAll` (`write_all`: writes what `read_all` reads, schema graph excepted), `GivenGraphsOrg` (the graphs the organization shares with all its workspaces, ADR `20261202_graph_shared_with_organization`), `OfferGraphsDeny` (`statements`, `fields_of` from a `WorkspaceGraphPolicyConfig`, `config_of` back, `summary`) |
 | `workspace_models.py` | The chat models a workspace uses (its offer's `OfferModels`, `*` every one, and `OfferDefaultModel`; ADR `20261126_models_in_the_offer`): `WorkspaceModels` (`model_for` switches to the default, `require` refuses), `models_in_workspace`/`models_in_container` (the offer cache), `for_turn`/`set_for_turn`/`models_for_turn` (the turn's), `turn_llm_model` (by provider: switch, the engine's, or refuse), `install_substitute` (the engine's model registry asks it for a remote module's turn) |
 | `models_offer.py` | Startup, once: every model (`*`) into each recorded access policy that names none (`iam_migrations` `models_offer_v1`) |
 | `graphs_offer.py` | Startup, once: each workspace's graph assignment into its offer, the `workspace.<ws>.graphs.read|write` policies and their per-person attachments deleted (`iam_migrations` `graphs_offer_v1`); `configured_graphs` for a seeded workspace made later |
@@ -535,7 +535,7 @@ lock; it waits for `container_defaults_v1`. Built from what IAM holds now with S
   (`given_graphs.anywhere_names`). The graphs that stay keep their names (`fields_of(current=)`), so a workspace
   admin removes one without holding the others.
 - **Who changes them:** Settings › Graphs (`resource_access.py`, kind `graphs`) through
-  `FeatureAccessService.set_graphs`, as the caller and audited. `read_all` turned on also needs `ManageSystem`.
+  `FeatureAccessService.set_graphs`, as the caller and audited. `read_all` or `write_all` turned on also needs `ManageSystem`.
   A Deny of W's bound restricts W's own admins (core: only whom it does not restrict lifts it): reopening creation or
   W's own graphs is an organization admin's or the platform admin's. `read_offer` says `graphs`
   (`given_graphs.summary`), which the offer editor shows.

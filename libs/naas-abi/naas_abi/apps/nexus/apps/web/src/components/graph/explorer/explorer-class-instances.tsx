@@ -2,7 +2,7 @@
 
 import { OntologyTopicIcon } from '@/components/ontology/ontology-topic-icon';
 import { useGraphRequest } from '@/hooks/use-graph-request';
-import { EXPLORER_SIDEBAR_INSTANCE_LIMIT, explorerShowsGraphHint } from '@/lib/graph-explorer';
+import { EXPLORER_SIDEBAR_INSTANCE_LIMIT, explorerShowsGraphHint, instanceGraphsHint, mergeInstanceHits } from '@/lib/graph-explorer';
 import type { ApiDiscoveryInstance } from '../individuals-table';
 
 export function ExplorerClassInstances({
@@ -52,7 +52,8 @@ export function ExplorerClassInstances({
       </p>
     );
   }
-  const items = request.data?.items || [];
+  // An instance in several graphs is one row, its graphs counted.
+  const items = mergeInstanceHits((request.data?.items || []).map((item) => ({ ...item, graph_uri: item.graph_uri || graphs[0] || '' })));
   if (!items.length) {
     return <p className="graph-explorer-message">No instances.</p>;
   }
@@ -66,7 +67,7 @@ export function ExplorerClassInstances({
       {items.map((item) => {
         const graphUri = item.graph_uri || graphs[0] || '';
         return (
-          <li key={`${graphUri}:${item.uri}`} data-ontology-tree-row>
+          <li key={item.uri} data-ontology-tree-row>
             <div className="graph-explorer-tree-row">
               <button
                 type="button"
@@ -84,11 +85,11 @@ export function ExplorerClassInstances({
               >
                 <OntologyTopicIcon subject={{ id: classUri, name: classLabel, type: 'entity' }} />
                 <span>{item.label || item.uri.split(/[#/]/).pop() || item.uri}</span>
-                {showGraphHint && (
-                  <small className="graph-explorer-graph-hint">
-                    {graphLabels[graphUri] || graphUri}
+                {showGraphHint || item.graph_uris.length > 1 ? (
+                  <small className="graph-explorer-graph-hint" title={instanceGraphsHint(item.graph_uris, graphLabels).title} data-instance-graphs={item.graph_uris.length}>
+                    {instanceGraphsHint(item.graph_uris, graphLabels).text}
                   </small>
-                )}
+                ) : null}
               </button>
             </div>
           </li>

@@ -23,10 +23,15 @@ from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.secondary imp
 )
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi_core.engine.IEngine import IEngine
+from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecondaryAdapterFS import (  # noqa: E501
+    ObjectStorageSecondaryAdapterFS,
+)
+from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
 from naas_abi_core.services.triple_store.adaptors.secondary.TripleStoreService__SecondaryAdaptor__OxigraphEmbedded import (  # noqa: E501
     TripleStoreService__SecondaryAdaptor__OxigraphEmbedded as OxigraphEmbedded,
 )
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
+from rdflib import Graph, Literal, URIRef
 
 _CONFIG = SimpleNamespace(
     configuration=SimpleNamespace(
@@ -115,8 +120,21 @@ def routes(g: str) -> dict[str, tuple]:
         ),
         "columns": ("GET", "/columns", {**graph, "class_uri": CLASS}, None, None),
         "search": ("GET", "/search", {**ws, "q": "a"}, None, None),
+        "terms-search": ("GET", "/terms/search", {**ws, "q": "a"}, None, None),
         "explorer-catalog": ("POST", "/explorer/catalog", None, {**ws, "graph_uris": [g]}, None),
         "explorer-overview": ("POST", "/explorer/overview", None, {**ws, "graph_uris": [g]}, None),
+        "explorer-recount": ("POST", "/explorer/recount", None, {**ws, "graph_uri": g}, None),
+        "node-triples": ("POST", "/nodes/triples", None, {**body, "individual_uri": THING}, None),
+        "node-definitions": ("POST", "/nodes/definitions", None, {**body, "iris": [THING]}, None),
+        "graph-logo": ("GET", "/logo", graph, None, None),
+        "graph-logo-image": ("GET", "/logo/image", graph, None, None),
+        "node-image": (
+            "GET",
+            "/nodes/image",
+            {**graph, "individual_uri": THING, "path": "naas_abi/logos/thing.png"},
+            None,
+            None,
+        ),
         "explorer-instances": (
             "POST",
             "/explorer/instances",
@@ -125,6 +143,13 @@ def routes(g: str) -> dict[str, tuple]:
             None,
         ),
         "explorer-network": ("POST", "/explorer/network", None, {**ws, "graph_uris": [g]}, None),
+        "explorer-neighbors": (
+            "POST",
+            "/explorer/neighbors",
+            None,
+            {**ws, "graph_uris": [g], "instance_uri": THING},
+            None,
+        ),
         "relation-targets": ("POST", "/discovery/relation-targets", None, body, None),
         "properties": ("POST", "/discovery/properties", None, body, None),
         "instances": ("POST", "/discovery/instances", None, body, None),
@@ -165,9 +190,17 @@ def routes(g: str) -> dict[str, tuple]:
     w = {
         "create": ("POST", "/create", None, {**ws, "label": "New"}, None),
         "update": ("POST", "/update", None, {**ws, "uri": g, "label": "Renamed"}, None),
+        "graph-logo-set": (
+            "POST",
+            "/logo",
+            None,
+            {**body, "kind": "url", "value": "https://example.org/logo.png"},
+            None,
+        ),
         "cache": ("POST", "/cache/clear", ws, None, None),
         "node": ("POST", "/nodes", None, {**body, "label": "Ada"}, None),
         "node-delete": ("POST", "/nodes/delete", None, {**body, "individual_uri": THING}, None),
+        "node-save": ("POST", "/nodes/save", None, {**body, "individual_uri": THING}, None),
         "dp-add": ("POST", "/nodes/data-property/add", None, {**ind, "value": "v"}, None),
         "dp-delete": ("POST", "/nodes/data-property/delete", None, {**ind, "value": "v"}, None),
         "dp-update": (
@@ -270,7 +303,8 @@ async def test_every_route_is_covered_by_the_tables(stack) -> None:
         (method, "/api/graph" + route.path)
         for route in api.router.routes
         for method in route.methods
-        if route.path != "/admin/catalog"
+        # Platform administrators' routes: ``require_superadmin``, tested below.
+        if not route.path.startswith("/admin/")
     }
     assert declared == covered
 
@@ -389,3 +423,138 @@ async def test_a_workspace_without_the_graph_feature_is_closed_to_its_members(
                 await admin.get("/api/graph/list", params={"workspace_id": WS})
             ).status_code == 200
     OxigraphEmbedded._stores.pop(str(tmp_path / "ox2"), None)
+
+
+# Platform Settings › Data › Knowledge graph: every graph of the catalog, read through the
+# platform administrators' routes (``require_superadmin``), never through a workspace.
+PLATFORM_ROUTES = {
+    "catalog": "/admin/explorer/catalog",
+    "overview": "/admin/explorer/overview",
+    "instances": "/admin/explorer/instances",
+    "network": "/admin/explorer/network",
+    "neighbors": "/admin/explorer/neighbors",
+    "recount": "/admin/explorer/recount",
+}
+
+
+@pytest.mark.asyncio
+async def test_only_the_platform_admin_reads_the_platform_explorer(stack) -> None:
+    app, _, _ = stack
+    g = await make_graph(app)
+    for user in ("root", "owner", "admin", "viewer", "stranger"):
+        async with client(app, user) as http:
+            for name, path in PLATFORM_ROUTES.items():
+                body: dict[str, object] = {"graph_uris": [g]}
+                if name == "neighbors":
+                    body["instance_uri"] = "urn:a"
+                if name == "recount":
+                    body = {"graph_uri": g}
+                response = await http.post("/api/graph" + path, json=body)
+                expected = 200 if user == "root" else 403
+                assert response.status_code == expected, (user, name, response.text)
+
+
+@pytest.mark.asyncio
+async def test_the_platform_overview_lists_every_graph_with_its_owner_workspace(stack) -> None:
+    app, _, _ = stack
+    g = await make_graph(app)
+    async with client(app, "root") as root:
+        response = await root.post("/api/graph/admin/explorer/overview", json={"graph_uris": []})
+    assert response.status_code == 200, response.text
+    tiles = {tile["uri"]: tile for tile in response.json()["graph_metrics"]}
+    assert tiles[g]["label"] == "Sales"
+    assert tiles[g]["owner_workspace_id"] == WS
+    # Platform administrators read; they change graphs in the browser, not here.
+    assert tiles[g]["can_write"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_overview_names_the_owner_and_what_the_caller_may_do(stack) -> None:
+    app, _, _ = stack
+    g = await make_graph(app)
+    for user, writes in (("member", True), ("viewer", False)):
+        async with client(app, user) as http:
+            response = await http.post(
+                "/api/graph/explorer/overview", json={"workspace_id": WS, "graph_uris": []}
+            )
+        assert response.status_code == 200, response.text
+        tile = next(t for t in response.json()["graph_metrics"] if t["uri"] == g)
+        assert tile["owner_workspace_id"] == WS
+        assert tile["can_write"] is writes
+
+
+OWN = "naas_abi/workspace-drive/ws-1/logos/own.png"
+OTHER = "naas_abi/workspace-drive/ws-2/logos/other.png"
+
+
+def _logo_storage(app, tmp_path, *keys: str) -> None:
+    """A file storage for the app holding a PNG at each of ``keys``."""
+    storage = ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path / "files")))
+    for key in keys:
+        prefix, _, name = key.rpartition("/")
+        storage.put_object(prefix, name, b"\x89PNG\r\n\x1a\n")
+    app.state.object_storage = storage
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_drive_placed")
+async def test_a_graph_logo_path_is_checked_once_when_set_then_shown_to_its_readers(
+    stack, tmp_path
+) -> None:
+    """Who sets a graph's logo_path must read the file in Files; once set, every reader
+    of the graph sees it, without their own Files rights (an admin's Platform Files logo
+    is a viewer's logo too)."""
+    from naas_abi.apps.nexus.apps.api.app.services.graph.service import (
+        GRAPH_LOGO_PATH,
+        NEXUS_GRAPH_URI,
+    )
+
+    app, store, _ = stack
+    platform = "naas_abi/platform-drive/brand/acme.png"
+    _logo_storage(app, tmp_path, OWN, OTHER, platform)
+    g = await make_graph(app)
+    graph = {"workspace_id": WS, "graph_uri": g}
+    async with client(app, "member") as member:
+        for key, expected in ((OTHER, 403), (platform, 403), (OWN, 200)):
+            body = {**graph, "kind": "path", "value": key}
+            assert (await member.post("/api/graph/logo", json=body)).status_code == expected, key
+        assert (await member.get("/api/graph/logo", params=graph)).json()["logo_path"] == OWN
+        not_an_image = {**graph, "kind": "path", "value": "naas_abi/workspace-drive/ws-1/a.txt"}
+        assert (await member.post("/api/graph/logo", json=not_an_image)).status_code == 400
+    async with client(app, "viewer") as viewer:
+        assert (await viewer.get("/api/graph/logo/image", params=graph)).status_code == 200
+    # Set by someone who reads Platform Files (an admin): the viewer sees it all the same.
+    gone, held = Graph(), Graph()
+    gone.add((URIRef(g), GRAPH_LOGO_PATH, Literal(OWN)))
+    held.add((URIRef(g), GRAPH_LOGO_PATH, Literal(platform)))
+    store.remove(gone, graph_name=NEXUS_GRAPH_URI)
+    store.insert(held, graph_name=NEXUS_GRAPH_URI)
+    async with client(app, "viewer") as viewer:
+        image = await viewer.get("/api/graph/logo/image", params=graph)
+        assert image.status_code == 200, image.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_drive_placed")
+async def test_an_instance_logo_path_is_served_when_its_reader_may_read_the_file(
+    stack, tmp_path
+) -> None:
+    """An instance's logo_path comes from any writer of its graph (an import, a pipeline):
+    its image is read as Files decides, bar the platform's shared logo folders."""
+    app, store, _ = stack
+    shared = "naas_abi/platform-drive/organizations/acme/logos/acme.png"
+    report = "naas_abi/platform-drive/reports/chart.png"
+    keys = ((OWN, 200), (OTHER, 403), (shared, 200), (report, 403))
+    _logo_storage(app, tmp_path, *(key for key, _ in keys))
+    g = await make_graph(app)
+    held = Graph()
+    for key, _ in keys:
+        held.add((URIRef(THING), URIRef("urn:logo_path"), Literal(key)))
+    store.insert(held, graph_name=URIRef(g))
+    graph = {"workspace_id": WS, "graph_uri": g}
+    async with client(app, "member") as member:
+        for key, expected in keys:
+            image = await member.get(
+                "/api/graph/nodes/image", params={**graph, "individual_uri": THING, "path": key}
+            )
+            assert image.status_code == expected, (key, image.text)

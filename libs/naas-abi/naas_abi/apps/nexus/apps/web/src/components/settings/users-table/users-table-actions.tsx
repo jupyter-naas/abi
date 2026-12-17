@@ -29,26 +29,42 @@ export function UsersExportMenu({
   onExport,
   disabled = false,
   title,
+  iconOnly = false,
 }: {
   onExport: (format: UsersExportFormat) => void;
   disabled?: boolean;
+  /** A toolbar icon (a database view's bar), not a labelled button. */
+  iconOnly?: boolean;
   /** Why it is disabled, when it is. */
   title?: string;
 }) {
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
-        <button
-          type="button"
-          className="org-settings-users-secondary-button"
-          data-action="export"
-          disabled={disabled}
-          title={title}
-        >
-          <Download size={16} />
-          Export
-          <ChevronDown size={14} />
-        </button>
+        {iconOnly ? (
+          <button
+            type="button"
+            className="flex h-8 items-center px-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+            data-action="export"
+            disabled={disabled}
+            title={title ?? 'Export'}
+            aria-label="Export"
+          >
+            <Download size={14} aria-hidden />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="org-settings-users-secondary-button"
+            data-action="export"
+            disabled={disabled}
+            title={title}
+          >
+            <Download size={16} />
+            Export
+            <ChevronDown size={14} />
+          </button>
+        )}
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={4} className="org-settings-users-export-menu">

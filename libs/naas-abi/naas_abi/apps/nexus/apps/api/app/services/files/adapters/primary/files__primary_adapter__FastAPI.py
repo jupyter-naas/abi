@@ -62,6 +62,7 @@ from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots im
     SCOPE_WORKSPACE,
     SYSTEM_DRIVE_ROOT,
     WORKSPACE_DRIVE_ROOT,
+    drive_scope_of,
     my_drive_root,
     organization_drive_root,
     workspace_drive_root,
@@ -70,6 +71,7 @@ from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import (
     FileContentData,
     FileInfoData,
     FileListResponseData,
+    InvalidPathError,
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.placement import (
     ensure_organization_drive_placed,
@@ -510,6 +512,29 @@ async def _authorize_path(
         op=op,
         files_service=files_service,
     )
+
+
+async def authorize_storage_read(current_user: User, key: str, workspace_id: str) -> None:
+    """Authorize ``current_user`` to read the object at the storage key ``key`` from
+    ``workspace_id``, as the files routes decide a read of it.
+
+    For a key a record names rather than a path a person browses to (a graph's logo_path,
+    checked when it is set; an instance's, when it is served). The drive the key lies in
+    decides (``drive_scope_of``): a key in no drive is System Files, the platform admin's.
+    Raises the files routes' ``HTTPException`` (403), or 404 for a key in a drive the
+    caller has none of (another person's My Files, another organization's Files)."""
+    try:
+        normalized = FilesService.normalize_relative_path(key)
+    except InvalidPathError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Not a storage path."
+        ) from exc
+    scope = drive_scope_of(normalized)
+    # A workspace drive's key names its workspace; the others are reached from this one.
+    named = None if scope == SCOPE_WORKSPACE else workspace_id
+    resolved = await _authorize_path(current_user, normalized, named, scope, "read")
+    if resolved != normalized:  # re-anchored in the caller's own drive: not this key
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
 
 
 # The drive every view is of: the object storage, the platform's file system.
