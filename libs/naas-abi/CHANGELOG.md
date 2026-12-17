@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v8.6.0 (2026-12-17)
+
+### Features
+
+- **nexus**: A third-party app signs a person in through the IdP and calls /api/v1 as them
+  ([#2051](https://github.com/jupyter-naas/abi/pull/2051),
+  [`d669e6e`](https://github.com/jupyter-naas/abi/commit/d669e6e9093f92d0c8714bfeb7b2b64694f64061))
+
+
 ## v8.5.2 (2026-12-17)
 
 ### Bug Fixes
