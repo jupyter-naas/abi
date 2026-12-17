@@ -31,12 +31,19 @@ export function NetworkBar({
   count,
   search,
   tools,
-}: NetworkBarSlots & { mode: ExplorationMode; onMode: (mode: ExplorationMode) => void; extraTabs?: BarTab[] }) {
+  modes = true,
+}: NetworkBarSlots & {
+  mode: ExplorationMode;
+  onMode: (mode: ExplorationMode) => void;
+  extraTabs?: BarTab[];
+  /** The mode tabs; an instance's page shows Explore alone, without them. */
+  modes?: boolean;
+}) {
   return (
     <div className="graph-network-bar flex flex-nowrap items-center gap-2 border-b border-border/50 px-0">
       <div className="flex min-w-0 flex-1 items-center">
         <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto" role="tablist" aria-label="Network modes">
-          {SHOWN_EXPLORATION_MODES.map((item, index) => {
+          {(modes ? SHOWN_EXPLORATION_MODES : []).map((item, index) => {
             const Icon = MODE_ICONS[item.id];
             const active = item.id === mode;
             return (

@@ -130,15 +130,17 @@ export function logoPredicate(groups: PropertyGroup[], kind: 'url' | 'path'): st
 }
 
 const RDFS_LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
+const SKOS_ALT_LABEL = 'http://www.w3.org/2004/02/skos/core#altLabel';
 
 /**
- * The fields of an instance's page in their order: its label first (the page puts Type and
- * Graph after it), then every other property by name, alphabetically.
+ * The fields of an instance's page: its label and altLabel (the top block, with Graph and
+ * Type), then every other property by name, alphabetically (its Data Properties).
  */
-export function orderFields(groups: PropertyGroup[]): { label: PropertyGroup | null; rest: PropertyGroup[] } {
+export function orderFields(groups: PropertyGroup[]): { label: PropertyGroup | null; altLabel: PropertyGroup | null; rest: PropertyGroup[] } {
   const label = groups.find((group) => group.uri === RDFS_LABEL) ?? null;
+  const altLabel = groups.find((group) => group.uri === SKOS_ALT_LABEL) ?? null;
   const rest = groups
-    .filter((group) => group !== label)
+    .filter((group) => group !== label && group !== altLabel)
     .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true }) || a.uri.localeCompare(b.uri));
-  return { label, rest };
+  return { label, altLabel, rest };
 }

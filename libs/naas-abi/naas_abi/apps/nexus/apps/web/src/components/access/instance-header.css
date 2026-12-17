@@ -110,6 +110,12 @@
   min-height: 0;
 }
 
+/* An instance's Explore view: the graph's canvas with it at the centre, a fixed height in the page. */
+.graph-individual-explore {
+  height: 640px;
+  padding: 0 var(--space-4, 16px) var(--space-4, 16px);
+}
+
 /* A field's name, opening its definition below it. */
 .graph-individual-field-name {
   display: inline-flex;

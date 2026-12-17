@@ -5,15 +5,15 @@
  * (`ontology-term-page`): back and close, then its header (its logo or its class's icon, its
  * name, its IRI, its BFO 7 bucket; Save changes and Remove instance), its Type and Graph, its
  * data properties (a property with several values lists them, each editable and removable),
- * its relationships (read only for now) and its network.
+ * its relationships (read only for now) and Explore, the graph's exploration with it at
+ * the centre.
  *
  * Edits are a draft until Save changes: the old triples are removed and the new inserted in
  * the instance's graph (`POST /api/graph/nodes/save`, the triple store's remove then insert).
  * Remove instance lists every triple the instance is in, subject or object, and removes them
  * once their count is typed (`/nodes/triples`, `/nodes/delete` with `expected_triples`).
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import dynamic from 'next/dynamic';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, ImageOff, Pencil, Save, Trash2, X } from 'lucide-react';
@@ -28,7 +28,8 @@ import { Loading } from '@/components/ui/spinner';
 import { useGraphRequest } from '@/hooks/use-graph-request';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
 import { getApiUrl } from '@/lib/config';
-import { explorerRequest, type ExplorerCatalog } from '@/lib/graph-explorer';
+import { explorerRequest, type ExplorerCatalog, type ExplorerClass } from '@/lib/graph-explorer';
+import { loadExploration, saveExploration, type ExplorationState } from '@/lib/graph-exploration';
 import { classDefinitionHref } from '@/lib/graph-instance-browser';
 import { uploadObjectImage } from '@/lib/image-square';
 import { browserInstanceImageSrc } from '@/lib/instance-image';
@@ -53,11 +54,11 @@ import {
   type ValuesDraft,
 } from '@/lib/instance-page-draft';
 import { cn } from '@/lib/utils';
-import { individualsNetwork, type GraphIndividual } from '@/lib/graph-explorer-page';
 import { authFetch } from '@/stores/auth';
 import type { InstanceDetail } from '../instance-detail-editor';
-import { InstanceInspector } from '../instance-inspector';
-import { graphNetworkRead, type NetworkRead } from './graph-individuals-network';
+import { GraphExploreMode } from './graph-explore-mode';
+import { NetworkBar, type NetworkBarSlots } from './graph-network-bar';
+import './graph-explorer.css';
 import '@/components/ontology/ontology-context.css';
 import '../instance-browser.css';
 import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
@@ -84,133 +85,65 @@ async function graphPost<T>(path: string, body: object): Promise<T> {
   return (await response.json()) as T;
 }
 
-const OntologyFileNetworkFlow = dynamic(
-  () => import('@/components/ontology/ontology-file-network-flow').then((mod) => mod.OntologyFileNetworkFlow),
-  { ssr: false, loading: () => <p className="ontology-context-note">Loading network…</p> },
-);
 
 /**
- * The Network block of an individual's page, as a term page's: the individual and those its
- * relationships reach, placed in the BFO 7 buckets. Their classes come from the graph's
- * network read (the Network tab's); one it does not reach sits under Other.
+ * The Explore view of the graph (Network › Explore) with this instance at its centre: its
+ * neighbours drawn around it, expanded one step at a time. Its canvas is kept per instance
+ * in the browser tab, so the way back finds it as it was left.
  */
-function IndividualNetworkBlock({
+function InstanceExplore({
   workspaceId,
   graphUri,
   graphLabel,
-  detail,
-  title,
+  uri,
+  classes,
   bucketOf,
   onOpenIndividual,
 }: {
   workspaceId: string;
   graphUri: string;
-  graphLabel?: string;
-  detail: InstanceDetail;
-  title: string;
+  graphLabel: string;
+  uri: string;
+  classes: ExplorerClass[];
   bucketOf: (classUri: string) => BfoBucketDef;
   onOpenIndividual: (uri: string) => void;
 }) {
-  const read = graphNetworkRead({ scope: 'workspace', workspaceId }, graphUri);
-  const known = useGraphRequest<NetworkRead>(read.endpoint, read.body);
-  const [zones, setZones] = useState(true);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [focusRequestKey, setFocusRequestKey] = useState(0);
-  const graph = useMemo(() => {
-    const classes = new Map<string, GraphIndividual>();
-    for (const item of [...(known.data?.items ?? []), ...(known.data?.neighbors ?? [])]) if (item.class_uri) classes.set(item.uri, item);
-    const relations = detail.relations ?? [];
-    const others = [...new Map(relations.map((relation) => [relation.other_uri, relation])).values()];
-    const items: GraphIndividual[] = [
-      { uri: detail.uri, label: title, class_uri: detail.class_uri, class_label: detail.class_label },
-      ...others.map((relation) => ({
-        uri: relation.other_uri,
-        label: relation.other_label || localName(relation.other_uri),
-        class_uri: classes.get(relation.other_uri)?.class_uri ?? '',
-        class_label: classes.get(relation.other_uri)?.class_label ?? '',
-      })),
-    ];
-    return individualsNetwork(
-      {
-        items,
-        relations: relations.map((relation) => ({
-          source: relation.role === 'domain' ? detail.uri : relation.other_uri,
-          target: relation.role === 'domain' ? relation.other_uri : detail.uri,
-          predicate: relation.predicate_uri,
-          label: relation.predicate_label || localName(relation.predicate_uri),
-        })),
-      },
-      bucketOf,
-      { relations: true },
-    );
-  }, [known.data, detail, title, bucketOf]);
-  const selected = graph.nodes.find((node) => node.id === selectedId && node.id !== detail.uri) ?? null;
-  const badge = 'inline-flex shrink-0 items-center bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary';
+  const key = `instance|${workspaceId}|${graphUri}|${uri}`;
+  const [state, setState] = useState<ExplorationState>(() => loadExploration(key, graphUri));
+  useEffect(() => saveExploration(key, state), [key, state]);
+  const graphBuckets = useMemo(() => {
+    const found = new Map<string, { bucket: BfoBucketDef; count: number }>();
+    for (const item of classes) {
+      if (item.count <= 0) continue;
+      const bucket = bucketOf(item.uri);
+      const entry = found.get(bucket.type) ?? { bucket, count: 0 };
+      entry.count += item.count;
+      found.set(bucket.type, entry);
+    }
+    return [...found.values()].sort((a, b) => b.count - a.count);
+  }, [classes, bucketOf]);
+  const bucketClasses = useCallback(
+    (bucketType: string) => classes.filter((item) => item.count > 0 && bucketOf(item.uri).type === bucketType).map((item) => item.uri),
+    [classes, bucketOf],
+  );
   return (
-    <section className="ontology-context-network" aria-label={`Network for ${title}`}>
-      <div className="ontology-context-network-head">
-        <div className="min-w-0">
-          <div className="flex min-w-0 items-center gap-2">
-            <h2>Network</h2>
-            <span className={badge}>
-              {graph.nodes.length.toLocaleString()} {graph.nodes.length === 1 ? 'instance' : 'instances'}
-            </span>
-            <span className={badge}>
-              {graph.edges.length.toLocaleString()} {graph.edges.length === 1 ? 'relationship' : 'relationships'}
-            </span>
-          </div>
-          <p className="mt-0.5 text-sm text-muted-foreground">This instance and the instances its relationships connect it to, placed in the BFO 7 buckets.</p>
-        </div>
-        {graph.edges.length > 0 && (
-          <button type="button" className="ontology-quick-filter" aria-pressed={zones} onClick={() => setZones((on) => !on)}>
-            Zone
-          </button>
-        )}
+    <Card flush title="Explore" description="This instance at the centre of its graph: open a neighbour's links, filter, change the layout.">
+      <div className="graph-network-workspace graph-individual-explore" data-mode="explore" data-instance-explore>
+        <GraphExploreMode
+          bar={(slots: NetworkBarSlots = {}) => <NetworkBar mode="explore" onMode={() => undefined} modes={false} {...slots} />}
+          target={{ scope: 'workspace', workspaceId }}
+          graphUri={graphUri}
+          graphLabel={graphLabel}
+          bucketOf={bucketOf}
+          state={state}
+          setState={setState}
+          seed={`individual:${uri}`}
+          bucketClasses={bucketClasses}
+          graphBuckets={graphBuckets}
+          onOpenIndividual={onOpenIndividual}
+        />
       </div>
-      {graph.edges.length ? (
-        <>
-          <div className="ontology-context-network-stage">
-            <div className="ontology-context-network-canvas">
-              <OntologyFileNetworkFlow
-                key={detail.uri}
-                nodes={graph.nodes}
-                edges={graph.edges}
-                zones={zones}
-                selectedNodeId={selectedId}
-                focusRequestKey={focusRequestKey}
-                onSelect={setSelectedId}
-              />
-            </div>
-          </div>
-          {selected ? (
-            <div className="graph-individual-network-inspector">
-              <InstanceInspector
-                key={selected.id}
-                instance={{
-                  uri: selected.id,
-                  label: selected.label,
-                  class_uri: String(selected.properties.class_uri || ''),
-                  class_label: String(selected.properties.class_label || ''),
-                }}
-                graphUri={graphUri}
-                graphLabel={graphLabel}
-                workspaceId={workspaceId}
-                onClose={() => setSelectedId(null)}
-                onSelectInstance={(instance) => {
-                  if (graph.nodes.some((node) => node.id === instance.uri)) {
-                    setSelectedId(instance.uri);
-                    setFocusRequestKey((value) => value + 1);
-                  } else onOpenIndividual(instance.uri);
-                }}
-                onOpenPage={() => onOpenIndividual(selected.id)}
-              />
-            </div>
-          ) : null}
-        </>
-      ) : (
-        <p className="ontology-context-note">No relationships to display.</p>
-      )}
-    </section>
+    </Card>
   );
 }
 
@@ -718,7 +651,7 @@ export function GraphIndividualPage({
   const data = detail.data;
   // The classes of the instance's graph, for its Type.
   const catalogRead = explorerRequest({ scope: 'workspace', workspaceId }, 'catalog', { graph_uris: [graphUri] });
-  const catalog = useGraphRequest<ExplorerCatalog>(catalogRead.endpoint, catalogRead.body, canWrite);
+  const catalog = useGraphRequest<ExplorerCatalog>(catalogRead.endpoint, catalogRead.body);
   const title = data ? resolveInstanceDisplayTitle({ uri, label: data.label, dataProperties: data.data_properties }) : localName(uri);
   const classUri = data?.class_uri || '';
   const classLabel = data?.class_label || (classUri ? localName(classUri) : '');
@@ -959,10 +892,31 @@ export function GraphIndividualPage({
                     RDF_TYPE,
                   )
                 )}
+                {fields.altLabel ? (
+                  <PropertyField
+                    key={fields.altLabel.uri}
+                    index={1}
+                    group={fields.altLabel}
+                    values={draftValues(fields.altLabel, values)}
+                    editable={canWrite}
+                    workspaceId={workspaceId}
+                    holder={{ graphUri, uri, revision }}
+                    definition={definitions[fields.altLabel.uri]}
+                    onChange={setField(fields.altLabel.uri)}
+                  />
+                ) : null}
+              </div>
+            </Card>
+            <Card
+              title="Data Properties"
+              description={`${fields.rest.length} ${fields.rest.length === 1 ? 'property' : 'properties'} of this instance, by name.`}
+            >
+              {fields.rest.length ? (
+                <div className="account-profile-form-grid graph-individual-fields" data-data-properties>
                 {fields.rest.map((group, index) => (
                   <PropertyField
                     key={group.uri}
-                    index={index + 1}
+                    index={index + 2}
                     group={group}
                     values={draftValues(group, values)}
                     editable={canWrite}
@@ -973,7 +927,10 @@ export function GraphIndividualPage({
                     onChange={setField(group.uri)}
                   />
                 ))}
-              </div>
+                </div>
+              ) : (
+                <p className="access-policy-muted">No other data property recorded for this instance.</p>
+              )}
             </Card>
             <Card flush title="Relationships" description={`${relations.length} ${relations.length === 1 ? 'link' : 'links'} to other instances of this graph.`}>
               {relations.length ? (
@@ -1011,12 +968,12 @@ export function GraphIndividualPage({
                 <p className="access-policy-muted p-4">No relationships recorded for this instance.</p>
               )}
             </Card>
-            <IndividualNetworkBlock
+            <InstanceExplore
               workspaceId={workspaceId}
               graphUri={graphUri}
-              graphLabel={graphLabel}
-              detail={data}
-              title={title}
+              graphLabel={graphLabel || localName(graphUri)}
+              uri={uri}
+              classes={catalog.data?.classes ?? []}
               bucketOf={bucketOf}
               onOpenIndividual={onOpenIndividual}
             />

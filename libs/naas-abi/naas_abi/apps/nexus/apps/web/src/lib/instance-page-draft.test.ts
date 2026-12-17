@@ -89,18 +89,19 @@ describe('instance page draft', () => {
 });
 
 describe('orderFields', () => {
-  it('puts the label first, then the properties by name, alphabetically', () => {
+  it('keeps the label and altLabel apart, then the properties by name, alphabetically', () => {
     const groups = groupProperties([
       { predicate_uri: 'http://example.org/website', predicate_label: 'website url', value: 'x' },
       { predicate_uri: LOGO_PATH, predicate_label: 'logo_path', value: 'a/b.png' },
-      { predicate_uri: 'http://example.org/alt', predicate_label: 'altLabel', value: 'ACME' },
+      { predicate_uri: 'http://www.w3.org/2004/02/skos/core#altLabel', predicate_label: 'altLabel', value: 'ACME' },
       { predicate_uri: LABEL, predicate_label: 'label', value: 'Acme' },
       { predicate_uri: LOGO, predicate_label: 'Logo', value: 'https://example.org/l.png' },
       { predicate_uri: 'http://example.org/code', predicate_label: 'code_isin', value: 'X1' },
     ]);
-    const { label, rest } = orderFields(groups);
+    const { label, altLabel, rest } = orderFields(groups);
     expect(label?.uri).toBe(LABEL);
-    expect(rest.map((group) => group.label)).toEqual(['altLabel', 'code_isin', 'Logo', 'logo_path', 'website url']);
+    expect(altLabel?.label).toBe('altLabel');
+    expect(rest.map((group) => group.label)).toEqual(['code_isin', 'Logo', 'logo_path', 'website url']);
   });
 
   it('has no label field when the instance has none', () => {
