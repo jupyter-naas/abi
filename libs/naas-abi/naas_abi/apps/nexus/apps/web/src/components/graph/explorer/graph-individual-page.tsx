@@ -18,7 +18,7 @@ import { Loading } from '@/components/ui/spinner';
 import { useGraphRequest } from '@/hooks/use-graph-request';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
 import { classDefinitionHref, individualHref } from '@/lib/graph-instance-browser';
-import { resolveInstanceDisplayTitle } from '@/lib/instance-display-title';
+import { resolveInstanceDisplayTitle, shortenInstanceTitle } from '@/lib/instance-display-title';
 import { sortInstanceProperties } from '@/lib/instance-property-order';
 import { cn } from '@/lib/utils';
 import { individualsNetwork, type GraphIndividual } from '@/lib/graph-explorer-page';
@@ -254,7 +254,7 @@ export function GraphIndividualPage({
         <div className="access-policy-page access-instance-page ontology-term-page" data-individual-page={uri}>
           <section className="access-policy-editor access-policy-editor-sections" aria-label={`Instance ${title}`}>
             <InstanceHeader
-              name={title}
+              name={<span title={shortenInstanceTitle(title) === title ? undefined : title}>{shortenInstanceTitle(title)}</span>}
               id={uri}
               badge={<span className="platform-users-badge access-policy-badge">Instance</span>}
               avatar={
