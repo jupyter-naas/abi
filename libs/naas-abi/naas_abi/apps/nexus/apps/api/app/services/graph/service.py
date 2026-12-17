@@ -3191,6 +3191,26 @@ class GraphService:
             for s, p, o in found
         ]
 
+    @workspace_graph_operation()
+    async def individual_holds_path(
+        self, workspace_id: str, graph_uri: str, individual_uri: str, path: str
+    ) -> bool:
+        """Whether the individual has ``path`` as the value of one of its ``…path``
+        properties (``logo_path``, ``logo storage path``) in ``graph_uri``: the one
+        file of the storage its page may show (its logo)."""
+        _require_iri(individual_uri)
+        _require_iri(graph_uri)
+        store = self._get_triple_store()
+        found = await asyncio.to_thread(
+            _individual_objects, store, URIRef(individual_uri), URIRef(graph_uri)
+        )
+        return any(
+            isinstance(o, Literal)
+            and str(o) == path
+            and re.search(r"path$", str(p).rsplit("/", 1)[-1].rsplit("#", 1)[-1], re.I)
+            for p, o in found
+        )
+
     @workspace_graph_operation(write=True)
     async def save_individual(
         self,

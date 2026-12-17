@@ -252,6 +252,7 @@ function PropertyField({
   editable,
   preview,
   workspaceId,
+  holder,
   onChange,
 }: {
   index: number;
@@ -261,12 +262,13 @@ function PropertyField({
   /** A logo's property: each value shown as its image beside it. */
   preview?: 'url' | 'path';
   workspaceId: string;
+  holder?: { graphUri: string; uri: string; revision?: number };
   onChange: (values: string[]) => void;
 }) {
   const [editing, setEditing] = useState<number | null>(null);
   const id = `individual-property-${index}`;
   const thumb = (value: string) =>
-    preview && value.trim() ? <LogoThumb workspaceId={workspaceId} source={{ kind: preview, value: value.trim() }} /> : null;
+    preview && value.trim() ? <LogoThumb key={holder?.revision ?? 0} workspaceId={workspaceId} source={{ kind: preview, value: value.trim() }} holder={holder} /> : null;
   if (group.values.length <= 1 && values.length <= 1) {
     const value = values[0] ?? '';
     const box = <ValueBox id={id} value={value} label={group.label} title={group.uri} onChange={editable ? (next) => onChange([next]) : undefined} />;
@@ -342,16 +344,22 @@ function PropertyField({
 }
 
 /** A logo value's image, small, beside it in its field; a broken one says it does not load. */
-function LogoThumb({ workspaceId, source }: { workspaceId: string; source: LogoSource }) {
+function LogoThumb({ workspaceId, source, holder }: { workspaceId: string; source: LogoSource; holder?: { graphUri: string; uri: string; revision?: number } }) {
   const [failed, setFailed] = useState<string | null>(null);
-  const src = useLogoSrc(workspaceId, source, (value) => setFailed(value));
+  const src = useLogoSrc(workspaceId, source, (value) => setFailed(value), holder);
   const resolved = src ? browserInstanceImageSrc(src) : undefined;
   const broken = failed === source.value;
   return (
     <span
       className="graph-individual-value-thumb"
       data-logo-preview={broken ? 'broken' : resolved ? 'image' : 'loading'}
-      title={broken ? (source.kind === 'path' ? 'No image at this path in the files you can read.' : 'This image does not load (the link is dead or refuses this site).') : source.value}
+      title={
+        broken
+          ? source.kind === 'path'
+            ? 'No image at this path in the storage (a new path shows once saved).'
+            : 'This image does not load (the link is dead or refuses this site).'
+          : source.value
+      }
     >
       {broken ? (
         <ImageOff size={16} aria-label="Image does not load" />
@@ -364,7 +372,13 @@ function LogoThumb({ workspaceId, source }: { workspaceId: string; source: LogoS
 }
 
 /** The image of a logo: a URL as it is; a storage path read from the workspace's files. */
-function useLogoSrc(workspaceId: string, logo: LogoSource | null, onFail: (value: string) => void): string | null {
+function useLogoSrc(
+  workspaceId: string,
+  logo: LogoSource | null,
+  onFail: (value: string) => void,
+  /** The instance holding the path (its own, or its hasLogo instance), in its graph. */
+  holder?: { graphUri: string; uri: string; revision?: number },
+): string | null {
   const [blob, setBlob] = useState<{ path: string; url: string } | null>(null);
   const onFailRef = useRef(onFail);
   onFailRef.current = onFail;
@@ -374,8 +388,16 @@ function useLogoSrc(workspaceId: string, logo: LogoSource | null, onFail: (value
     let url = '';
     let active = true;
     const encoded = path.split('/').map(encodeURIComponent).join('/');
-    // The workspace's files, else the platform's (its object storage, for platform admins).
+    // The storage key the instance holds (served for it by the graph), else the workspace's
+    // files, else the platform's (for platform admins).
+    const graphUri = holder?.graphUri;
+    const holderUri = holder?.uri;
     const read = async () => {
+      if (graphUri && holderUri) {
+        const params = new URLSearchParams({ workspace_id: workspaceId, graph_uri: graphUri, individual_uri: holderUri, path });
+        const response = await authFetch(`${getApiUrl()}/api/graph/nodes/image?${params}`);
+        if (response.ok) return response;
+      }
       for (const scope of ['workspace', 'platform_drive']) {
         const response = await authFetch(`${getApiUrl()}/api/files/raw/${encoded}?${new URLSearchParams({ workspace_id: workspaceId, scope })}`);
         if (response.ok) return response;
@@ -398,7 +420,7 @@ function useLogoSrc(workspaceId: string, logo: LogoSource | null, onFail: (value
       active = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [workspaceId, path]);
+  }, [workspaceId, path, holder?.graphUri, holder?.uri, holder?.revision]);
   if (!logo) return null;
   if (logo.kind === 'url') return logo.value;
   return blob?.path === logo.value ? blob.url : null;
@@ -599,8 +621,16 @@ export function GraphIndividualPage({
   }, [groups, values, logoInstance.data]);
   // One that does not load (a private asset, a dead link) gives way to the next.
   const [failedLogos, setFailedLogos] = useState<string[]>([]);
+  // Saved changes read the logo again: a storage path is served once the instance holds it.
+  const [revision, setRevision] = useState(0);
   const logo = logos.find((item) => !failedLogos.includes(item.value)) ?? null;
-  const logoSrc = useLogoSrc(workspaceId, logo, (value) => setFailedLogos((old) => [...old, value]));
+  const ownLogo = logo ? draftLogos(groups, values).some((item) => item.value === logo.value) : true;
+  const logoSrc = useLogoSrc(
+    workspaceId,
+    logo,
+    (value) => setFailedLogos((old) => [...old, value]),
+    { graphUri, uri: ownLogo || !hasLogo ? uri : hasLogo.other_uri, revision },
+  );
   const setLogo = (kind: 'url' | 'path' | null, value = '') => {
     const next = { ...values };
     for (const group of groups) {
@@ -626,6 +656,8 @@ export function GraphIndividualPage({
       const { remove, add } = saveChanges(groups, values, typeChange);
       await graphPost('nodes/save', { workspace_id: workspaceId, graph_uri: graphUri, individual_uri: uri, remove, add });
       setSaved(true);
+      setFailedLogos([]);
+      setRevision((old) => old + 1);
       window.setTimeout(() => setSaved(false), 2000);
       window.dispatchEvent(new Event('graph-cache-refresh'));
       detail.refresh();
@@ -772,6 +804,7 @@ export function GraphIndividualPage({
                     values={draftValues(group, values)}
                     editable={canWrite}
                     workspaceId={workspaceId}
+                    holder={{ graphUri, uri, revision }}
                     preview={isLogoUrlProperty(group.uri, group.label) ? 'url' : isLogoPathProperty(group.uri, group.label) ? 'path' : undefined}
                     onChange={(next) => setValues((old) => ({ ...old, [group.uri]: next }))}
                   />

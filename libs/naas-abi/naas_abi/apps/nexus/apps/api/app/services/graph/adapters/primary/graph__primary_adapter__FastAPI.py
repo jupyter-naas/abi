@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
+import os
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import Response, StreamingResponse
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
     get_current_user_required,
@@ -959,6 +961,82 @@ async def individual_triples(
             for t in triples
         ],
     }
+
+
+# An instance's image in the storage (its logo_path): images only, 5 MB at most.
+INSTANCE_IMAGE_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".svg": "image/svg+xml",
+}
+INSTANCE_IMAGE_MAX_BYTES = 5 * 1024 * 1024
+
+
+def _object_storage(request: Request) -> Any:
+    storage = getattr(request.app.state, "object_storage", None)
+    if storage is not None:
+        return storage
+    try:
+        from naas_abi import ABIModule  # noqa: PLC0415
+
+        storage = ABIModule.get_instance().engine.services.object_storage
+    except Exception as exc:  # noqa: BLE001 - no engine: no storage
+        raise HTTPException(status_code=500, detail="Object storage is not initialized.") from exc
+    request.app.state.object_storage = storage
+    return storage
+
+
+@router.get("/nodes/image", dependencies=READ)
+async def individual_image(
+    request: Request,
+    workspace_id: str = Query(..., min_length=1, max_length=100),
+    graph_uri: str = Query(..., min_length=1),
+    individual_uri: str = Query(..., min_length=1),
+    path: str = Query(..., min_length=1, max_length=1024),
+    current_user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> Response:
+    """The image at ``path`` in the storage, when the individual holds that path (its
+    logo_path) in a graph the caller reads: what its page shows as its logo."""
+    key = path.strip().lstrip("/")
+    ext = os.path.splitext(key)[1].lower()
+    if not key or ".." in key.split("/") or ext not in INSTANCE_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="Not an image path.")
+    graph_service = await graph_section_service(graph_service, current_user.id, workspace_id)
+    try:
+        held = await graph_service.individual_holds_path(
+            workspace_id=workspace_id,
+            graph_uri=graph_uri,
+            individual_uri=individual_uri,
+            path=path,
+        )
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if not held:
+        raise HTTPException(status_code=404, detail="This instance has no such image.")
+    storage = _object_storage(request)
+    prefix, _, name = key.rpartition("/")
+    try:
+        content = await asyncio.to_thread(storage.get_object, prefix, name)
+    except Exception as exc:  # noqa: BLE001 - not there, or the storage refused
+        raise HTTPException(status_code=404, detail="No file at this path.") from exc
+    if len(content) > INSTANCE_IMAGE_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="The image is larger than 5 MB.")
+    return Response(
+        content=content,
+        media_type=INSTANCE_IMAGE_TYPES[ext],
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            "Cache-Control": "private, max-age=300",
+        },
+    )
 
 
 @router.post("/nodes/save", dependencies=REPLACE)

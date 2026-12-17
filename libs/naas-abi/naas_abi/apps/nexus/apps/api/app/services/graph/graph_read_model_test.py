@@ -476,3 +476,25 @@ async def test_a_viewer_cannot_save_an_instance(wired):
         await viewer.save_individual(
             "ws-1", sales.uri, ada, remove=[], add=[IndividualValue(str(RDFS.label), "x")]
         )
+
+
+@pytest.mark.asyncio
+async def test_an_instance_shows_only_the_storage_paths_it_holds(wired):
+    sales = await wired.create("member", "ws-1", "Sales")
+    service = await wired.service("member", "ws-1")
+    logo_path = "http://example.org/logo_path"
+    with wired.world.acting("member"):
+        ada = (
+            await service.create_individual(
+                "ws-1", sales.uri, "Ada", PERSON, properties={logo_path: "naas_abi/logos/ada.png"}
+            )
+        ).id
+        assert await service.individual_holds_path("ws-1", sales.uri, ada, "naas_abi/logos/ada.png")
+        # Another path, or her label (not a path property), is no file of hers.
+        assert not await service.individual_holds_path(
+            "ws-1", sales.uri, ada, "naas_abi/secret.png"
+        )
+        assert not await service.individual_holds_path("ws-1", sales.uri, ada, "Ada")
+    outsider = await wired.service("member2", "ws-2")
+    with wired.world.acting("member2"), pytest.raises(GraphAccessError):
+        await outsider.individual_holds_path("ws-2", sales.uri, ada, "naas_abi/logos/ada.png")
