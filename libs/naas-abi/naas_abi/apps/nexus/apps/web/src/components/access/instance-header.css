@@ -81,3 +81,9 @@
 .access-group-description {
   resize: vertical;
 }
+
+/* A graph instance's long values (a statement, a slide's text): drag the corner to
+   read them whole, beside scrolling them. */
+.access-instance-page[data-individual-page] .ontology-term-field-area {
+  resize: vertical;
+}
