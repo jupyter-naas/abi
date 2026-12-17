@@ -90,7 +90,7 @@ class AgentSessionAgents(AgentSessionRuns):
         coordinator_profile: str | None = None,
         master_profile: str | None = None,
         repository_of: Callable[[str, int], str | None] | None = None,
-        forge_user: Callable[[str], None] | None = None,
+        forge_user: Callable[[str, str], None] | None = None,
     ) -> None:
         super().__init__(
             sessions,
@@ -130,7 +130,7 @@ class AgentSessionAgents(AgentSessionRuns):
                 repository = self._repository_of(spec.workspace_id, spec.project_id)
                 if repository:
                     clone = {"repository": repository}
-                    self._ensure_forge_user()
+                    self._ensure_forge_user(repository)
             with inside(container_of()):
                 return self._sessions.start(
                     workspace_id=workspace_id,

@@ -66,8 +66,6 @@ workspace, it records none.
 from __future__ import annotations
 
 import logging
-import re
-from collections.abc import Iterable
 from datetime import datetime
 from typing import Any, Protocol, TypeVar, cast
 
@@ -76,7 +74,6 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
     get_current_user_required,
 )
-from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__guard import (  # noqa: E501
     KernelRoute,
 )
@@ -95,6 +92,11 @@ from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__prima
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__people import (  # noqa: E501
     PeopleNames,
     get_people_names,
+)
+from naas_abi.apps.nexus.apps.api.app.services.work.coordinator_labels import (
+    WorkspaceNames,
+    get_workspace_names,
+    namer,
 )
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.port import (
     WORK_COORDINATOR,
@@ -126,8 +128,6 @@ from naas_abi_core.services.work.WorkPorts import (
     WorkCoordinators,
 )
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -443,35 +443,8 @@ def _coordinators(service: Work = Depends(_service)) -> CoordinatorWork:
     return cast(CoordinatorWork, service)
 
 
-class WorkspaceNames(Protocol):
-    async def __call__(self, ids: Iterable[str]) -> dict[str, str]: ...
-
-
-class SqlWorkspaceNames:
-    """The names of workspaces, by id, from Nexus's workspaces."""
-
-    def __init__(self, db: AsyncSession) -> None:
-        self._db = db
-
-    async def __call__(self, ids: Iterable[str]) -> dict[str, str]:
-        from naas_abi.apps.nexus.apps.api.app.models import WorkspaceModel
-
-        wanted = sorted(set(ids))
-        if not wanted:
-            return {}
-        rows = await self._db.execute(
-            select(WorkspaceModel.id, WorkspaceModel.name).where(WorkspaceModel.id.in_(wanted))
-        )
-        return {str(row[0]): str(row[1]) for row in rows.all() if row[1]}
-
-
-def get_workspace_names(db: AsyncSession = Depends(get_db)) -> WorkspaceNames:
-    return SqlWorkspaceNames(db)
-
-
 # The work service names a coordinator by its workspace's id ("Coordinator · ws-1/web"):
-# it keeps no workspace's name. The routes name it as Nexus does now.
-PLACE = re.compile(r"(Coordinator · )([^/\s·]+)")
+# it keeps no workspace's name. The routes name it as Nexus does now (``coordinator_labels``).
 LABELS = ("label", "coordinator", "master")
 R = TypeVar("R", bound=BaseModel)
 
@@ -479,19 +452,7 @@ R = TypeVar("R", bound=BaseModel)
 async def _named(names: WorkspaceNames, items: list[R]) -> list[R]:
     """``items`` with each coordinator's label naming its workspace by its name. A name
     that is not read leaves the id: the names are a hint, never a failure."""
-    texts = [getattr(item, field, None) for item in items for field in LABELS]
-    ids = {m.group(2) for text in texts if isinstance(text, str) for m in PLACE.finditer(text)}
-    if not ids:
-        return items
-    try:
-        found = await names(ids)
-    except Exception:  # noqa: BLE001 - the names are a hint: the read goes on without them
-        logger.warning("work: the workspaces of coordinators were not named", exc_info=True)
-        return items
-
-    def name(text: str) -> str:
-        return PLACE.sub(lambda m: m.group(1) + found.get(m.group(2), m.group(2)), text)
-
+    name = await namer(names, [getattr(item, field, None) for item in items for field in LABELS])
     return [
         item.model_copy(
             update={

@@ -524,11 +524,21 @@ composed (the host tests that need none).
 - **History.** Each start, stop and prompt of a coordinator, a thread's agent or a Master is recorded
   (`coordinator_started`, `coordinator_stopped`, `coordinator_prompted`, `thread_*`, `master_*`) with its account and
   its person, beside the accounts' own records.
+- **Labels.** A coordinator's label, and the title of each of its sessions, name its workspace by its id
+  ("Coordinator · ws-1/web"): the work service keeps no workspace's name. Nexus's routes show the name instead, with
+  one rule for the coordinators panel and the Agents page (`apps/nexus/.../work/coordinator_labels.py`).
 - **A right lost.** At each adoption (before the coordinators adopt), each minute, and on demand
   (`OrganisationWork.check_rights`), each coordinator switched on is checked: its account acts for its person, and its
-  person holds `work:ConfigureCoordinator` on it. If not, it is halted (`Coordinators.halt`): its session and its
-  threads' stop, its state's error says why, and nothing starts it again (a wake, a look, an adoption's restart of a
-  cut start) until its person switches it again; what woke it waits. A halt is in memory: each adoption checks the
+  person has a role where it is (`_member` for them: in its workspace or org-wide for a project's or a workspace's, in
+  the organisation for the organisation's) and holds `work:ConfigureCoordinator` on it. If not, it is halted
+  (`Coordinators.halt`): its session and its threads' stop, its state's error says why, and nothing starts it again (a
+  wake, a look, an adoption's restart of a cut start) until its person switches it again; what woke it waits. Its open
+  requests go stale with the reason (`Requests.stale_of`; each tick settles any left), so nothing of them runs and
+  their "Needs you" items close; a halted coordinator is not woken by their outcome. An approval asks the same right
+  again (`Requests(rights=...)`) before any step runs: a request approved between the role change and the next check
+  goes stale too. A Master's pending request whose person has no role left, or whose coordinator is halted, is denied
+  with why (`Master(gone=...)`, at an approval and by `Master.close_gone` at each check). A wait on a person with no
+  role left goes to the request approvers of its project, never to them (`NeedsYou(member=...)`). A halt is in memory: each adoption checks the
   rights again before anything starts. It halts only the config it read (`halt(..., read)`): one its person switched
   again meanwhile runs on. The same check stops a live Master that is no longer its person's to run: every Master
   (a person's own, and each of their coordinators') of a person with no role left in the organisation
@@ -1457,7 +1467,10 @@ in a worker thread. It never raises: a failure is a warning with the key alone, 
   web API alike.
 - The work service makes a person's forge user before their session clones a repository (a build run, a Master), as
   the web app's direct session start does: with IAM's email and name for them, for them, vouched by the `api`
-  account (`WorkService._ensure_forge_user`).
+  account (`WorkService._ensure_forge_user`). Then, at each clone, it gives that user the access IAM lets the person
+  themself have on the project's repository, by `source_control`'s one rule (`repo_access.grant_repository_access`:
+  write, or read when they may only read, granted as `api`); a person who may not even read it gets no access, and
+  the start fails saying so. Nothing takes the access away when the right is lost (see `source_control`'s AGENTS.md).
 - Approve, deny and expire are a CAS on the request's version: a request is answered once across processes. A save
   with an output writes the output, then the request, through `WorkStore.write`.
 - One `MasterAgent` per organisation writes its `master_sessions` (no CAS on them).

@@ -24,7 +24,7 @@ import contextlib
 import json
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -184,13 +184,17 @@ class Master:
         lease: timedelta = RUN_LEASE,
         approvers: RequestApprovers | None = None,
         gates: StageGates | None = None,
+        gone: Callable[[MasterRequest], Awaitable[str | None]] | None = None,
     ) -> None:
         """`wait` is how long a write waits for an admin's answer before handing back its id. `coordinators`: what
         `master_coordinator_*` reaches (none: it is refused). `agents`: the Masters' lives, which `finish` ends (none: it
         is refused). `poll`: how often a wait reads its request again, for an answer another process gave. `lease`: how long this
         process holds a request it runs; it renews the hold every quarter of it. `approvers`: the rights a request needs;
         without them, its Master's person alone answers a request. `gates`: whether a move or a run start approves a
-        stage, which needs `approve:<column>` too (none: no write is read as one)."""
+        stage, which needs `approve:<column>` too (none: no write is read as one). `gone(request)`: why its Master no
+        longer acts for its person (they have no role left, its coordinator is halted), None while it does: such a
+        request is denied, at an approval and by `close_gone` (none: never asked)."""
+        self._gone = gone
         self._sessions = sessions
         self._requests = requests
         self._api = api
@@ -644,7 +648,10 @@ class Master:
         a task that is no longer its person's (handed over since it was asked) never runs: it is denied, and says why."""
         asked = await self._get(request_id)
         await self._may(asked, by, approve=True)
-        if (gone := await self._handed_over(asked)) is not None:
+        if (
+            gone := (await self._gone(asked) if self._gone is not None else None)
+            or await self._handed_over(asked)
+        ) is not None:
             log.info("request %s: %s", request_id, gone)
             request = await self._decide(request_id, RequestState.DENIED, gone, by)
             self._settle(request.id)
@@ -659,6 +666,29 @@ class Master:
         )
         self._settle(request.id)
         return request
+
+    async def close_gone(self) -> int:
+        """Each pending request whose Master no longer acts for its person (`gone`) is denied with why, by the work
+        service: nothing of it runs, and its "Needs you" item closes. The number denied here."""
+        if self._gone is None:
+            return 0
+        count = 0
+        for request in await self.pending():
+            try:
+                why = await self._gone(request)
+                if why is None:
+                    continue
+                denied = await self._decide(request.id, RequestState.DENIED, why)
+            except InvalidRequest:
+                continue  # answered or expired meanwhile
+            except Exception:
+                log.exception(
+                    "request %s was not closed for its gone person", request.id
+                )
+                continue
+            self._settle(denied.id)
+            count += 1
+        return count
 
     async def deny(
         self, request_id: int, comment: str | None = None, *, by: Actor

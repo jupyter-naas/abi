@@ -1313,3 +1313,35 @@ async def test_the_sweep_runs_what_a_stop_after_the_settle_left_once_its_lease_p
         f"Ada approved your request {request.id} on #{desk.done} ({request.says}). Turned landing off."
     ]
     assert await desk.store.owed() == []
+
+
+async def test_a_halted_coordinator_s_open_requests_go_stale_and_its_wake_waits(desk):
+    """Its person may no longer have it act for them: the next tick settles each of its open requests stale, with the
+    reason; nothing of them runs, and a halted coordinator is not woken by their outcome."""
+    asked = await desk.ask()
+    assert await desk.coordinators.halt(WEB, "It stopped: its person left.")
+    await desk.requests.tick()
+
+    stale = await desk.requests.get(asked.id)
+    assert stale.state is RequestState.STALE
+    assert (
+        stale.outcome
+        == "its coordinator stopped acting for its person: its person left"
+    )
+    assert await desk.requests.open(WEB) == []
+    assert desk.tasks.done == [] and desk.tasks.landed == []
+
+
+async def test_an_approval_asks_the_right_of_the_coordinator_s_person_again(desk):
+    """Between the role change and the next check of the rights, an approval finds the person may no longer have
+    their coordinator act for them: the request goes stale, and its steps never run."""
+    asked = await desk.ask()
+
+    async def rights(key):
+        return "its person has no role in its workspace or organisation any more"
+
+    desk.requests._rights = rights
+    settled = await desk.requests.approve(asked.id, by=ANN)
+    assert settled.state is RequestState.STALE
+    assert "no role in its workspace" in settled.outcome
+    assert desk.tasks.done == [] and desk.tasks.landed == []

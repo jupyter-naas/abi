@@ -10,6 +10,7 @@ Manage repositories, files, branches, proposals, reviews, and checks through int
 - `SourceControlService.py`: service orchestration, routing to forges and event publication.
 - `SourceControlFactory.py`: composition helpers.
 - `names.py`: what a repository id (with its forge), file path, ref, commit and username may be.
+- `repo_access.py`: the one rule that gives a person's forge user access to a repository (below).
 - `adapters/primary/`: NATS RPC server.
 - `adapters/secondary/`: local/provider implementations and NATS RPC client.
 - `tests/`: generic adapter contract tests.
@@ -265,12 +266,25 @@ Actions by resource (the NATS subject is the operation under
 
   The workspace's roles then reach it as any repository placed there. A member
   cannot place it.
-- **`add_collaborator` is `AddCollaborator`, an admin action.** Nexus grants a member
-  write on a workspace repository after its own check, as `api`
-  (`apps/nexus/.../coding_environment/repo_access.py`): only when the repository is
-  placed in the route's workspace (or is the deployment's shared repository), the
-  caller's role there is member or above, and IAM allows `source_control:UpsertFile`
-  for them. Another workspace's repository answers as a missing one.
+- **`add_collaborator` is `AddCollaborator`, an admin action.** A person's forge
+  user clones the default forge's repositories with its own token, so the forge
+  must let it in. One rule gives that access, for every path that clones
+  (`repo_access.grant_repository_access`): IAM decides for the person, on the
+  repository as placed, `source_control:UpsertFile` giving `write` and
+  `ListContents` alone `read` (a writer before is made a reader); neither gives
+  nothing (`RepositoryAccessRefused`); then the grant is made as `api`. A
+  repository of a named forge needs none: its clone takes a token for that one
+  repository. The paths: Nexus's coding environment routes (`grant_write`, after
+  its own check that the repository is placed in the route's workspace or is the
+  deployment's shared repository: another workspace's answers as a missing one),
+  Nexus's direct agent session start with a repository (404 when the caller may not
+  read it), and the work service's clone of a project's repository for a build or a
+  Master (`WorkService._ensure_forge_user`, at each clone, for the person
+  themself, never their agent's account).
+  **Not done:** nothing takes the access away when the person loses the right (the
+  port has no removal). IAM still refuses each `source_control` call of theirs, a
+  new grant gives what they still may, and the forge keeps the collaborator until
+  an admin removes it there.
 - Lists (`list_repos`, `list_branches`, `list_proposals`) keep the items the caller
   may list, by the full id; branch and proposal lists first need the repository
   to be visible.

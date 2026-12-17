@@ -36,7 +36,10 @@ from fastapi.testclient import TestClient
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import User, get_current_user_required
 from naas_abi.apps.nexus.apps.api.app.core.config import FeatureFlagsConfig
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS
-from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import AsHeaderUser
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import (
+    AsHeaderUser,
+    FixedWorkspaceNames,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
     work__primary_adapter__coordinators as coordinator_routes,
@@ -304,16 +307,6 @@ def directory() -> Directory:
     for name in [*PEOPLE, WITHOUT_FEATURE, "carol"]:
         found.add(name)
     return found
-
-
-class FixedWorkspaceNames:
-    """Nexus's workspace names, by id: ``workspaces``."""
-
-    def __init__(self, workspaces: dict[str, str]) -> None:
-        self.workspaces = workspaces
-
-    async def __call__(self, ids: Any) -> dict[str, str]:
-        return {one: self.workspaces[one] for one in ids if one in self.workspaces}
 
 
 def build_app(

@@ -277,8 +277,11 @@ def test_a_session_that_clones_a_repository_makes_its_person_s_forge_user_first(
     )
     from naas_abi_core.services.work.runs.domain.models import SessionFailed
 
-    made: list[str] = []
+    made: list[tuple[str, str]] = []
     sessions = CloningSessions()
+
+    def make(person: str, repository: str) -> None:
+        made.append((person, repository))
 
     def agents(forge_user: Any) -> AgentSessionAgents:
         return AgentSessionAgents(
@@ -296,12 +299,12 @@ def test_a_session_that_clones_a_repository_makes_its_person_s_forge_user_first(
         on_behalf_of=user("usr_mia"),
     )
     with use_call_context(context):
-        asyncio.run(agents(made.append).start(_start(Phase.MASTER, "m1")))
-        asyncio.run(agents(made.append).start(_start(Phase.COORDINATOR, "c1")))
-    assert made == ["usr_mia"]
+        asyncio.run(agents(make).start(_start(Phase.MASTER, "m1")))
+        asyncio.run(agents(make).start(_start(Phase.COORDINATOR, "c1")))
+    assert made == [("usr_mia", "acme/work")]  # with its access to the repository
     assert len(sessions.starts) == 2
 
-    def refused(person: str) -> None:
+    def refused(person: str, repository: str) -> None:
         raise ValueError("your account has no email")
 
     with use_call_context(context), pytest.raises(SessionFailed, match="no email"):

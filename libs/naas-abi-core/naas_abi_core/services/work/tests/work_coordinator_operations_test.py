@@ -761,3 +761,110 @@ def test_a_workspace_that_caps_work_at_read_refuses_each_coordinator_write(
         assert world.work.get_coordinator(key).enabled
         assert said.id in [e.id for e in world.work.read_coordinator_log(key).entries]
         assert [r.id for r in world.work.list_coordinator_requests(WS)] == [asked]
+
+
+def _requests_of(world: World, person: str) -> dict[int, Any]:
+    async def read() -> dict[int, Any]:
+        organisation = await world.host.organisation(ORG)
+        return {
+            r.id: r
+            for r in await organisation.requests._store.open()
+            if r.key.person == world.id(person)
+        }
+
+    return world.on_loop(read)
+
+
+def _request(world: World, request_id: int) -> Any:
+    async def read() -> Any:
+        organisation = await world.host.organisation(ORG)
+        return await organisation.requests.get(request_id)
+
+    return world.on_loop(read)
+
+
+def test_a_person_who_left_the_workspace_has_their_requests_closed_and_nothing_runs(
+    world: World, project: int
+):
+    """Mia leaves the workspace while her coordinator's request waits. Her coordinator halts with the reason, the
+    request goes stale with it, and an admin's approval then runs nothing."""
+    with world.as_("mia"):
+        world.work.configure_coordinator(f"project:{project}", True)
+        task = world.work.create_task(project, NewTask("Write docs", stage="ready"))
+    asked = _ask(world, "mia", project, task.id, ["land"])  # Ada approves it
+    organisation = world.on_loop(lambda: world.host.organisation(ORG))
+    world.on_loop(organisation.check_rights)
+    assert _request(world, asked).state.value == "open"  # she still may
+
+    workspace = world.h.iam.container("nexus", "workspace", WS)
+    with as_service_account("engine"):
+        world.h.iam.detach_policy("builtin.member", world.id("mia"), workspace)
+    world.on_loop(organisation.check_rights)
+
+    key = project_key(project, world.id("mia"))
+    assert organisation.coordinators.halted(key) is not None
+    stale = _request(world, asked)
+    assert stale.state.value == "stale"
+    assert "no role in its workspace" in stale.outcome
+    assert _requests_of(world, "mia") == {}
+    with world.as_("ada"), pytest.raises(WorkInvalid, match="stale already"):
+        world.work.approve_coordinator_request(WS, asked)
+    with world.as_("ada"):
+        assert world.work.get_task(task.id).task.stage == "ready"
+
+
+def test_an_approval_before_the_check_of_the_rights_runs_nothing_for_a_person_who_left(
+    world: World, project: int
+):
+    """The approval checks the person's right again: a request approved between the role change and the next check
+    of the rights goes stale, with the reason, and its steps never run."""
+    with world.as_("mia"):
+        world.work.configure_coordinator(f"project:{project}", True)
+        task = world.work.create_task(project, NewTask("Write docs", stage="ready"))
+    asked = _ask(world, "mia", project, task.id, ["land"])  # Ada approves it
+    workspace = world.h.iam.container("nexus", "workspace", WS)
+    with as_service_account("engine"):
+        world.h.iam.detach_policy("builtin.member", world.id("mia"), workspace)
+
+    with world.as_("ada"):
+        settled = world.work.approve_coordinator_request(WS, asked)
+    assert settled.state == "stale"
+    with world.as_("ada"):
+        assert world.work.get_task(task.id).task.stage == "ready"
+    assert "no role in its workspace" in _request(world, asked).outcome
+
+
+def _master_state(world: World, request_id: int) -> Any:
+    async def read() -> Any:
+        organisation = await world.host.organisation(ORG)
+        return await organisation.master.request(request_id)
+
+    return world.on_loop(read)
+
+
+def test_a_person_who_left_has_their_master_s_requests_denied_and_nothing_runs(
+    world: World, project: int
+):
+    """Mia's Master asked to delete a task (an admin's approval), then Mia left the organisation's only workspace she
+    had a role in. The check of the rights denies the request, with the reason; one asked after is denied when an
+    admin approves it, and the task stays."""
+    with world.as_("mia"):
+        task = world.work.create_task(project, NewTask("Write docs", stage="ready"))
+    asked = _master_request(world, "mia", "DELETE", f"/api/work/tasks/{task.id}")
+    workspace = world.h.iam.container("nexus", "workspace", WS)
+    with as_service_account("engine"):
+        world.h.iam.detach_policy("builtin.member", world.id("mia"), workspace)
+    late = _master_request(world, "mia", "DELETE", f"/api/work/tasks/{task.id}")
+
+    with world.as_("ada"):
+        approved = world.work.approve_master_request(WS, late)
+    assert approved.state == "denied"
+    assert "no longer has a role" in (_master_state(world, late).comment or "")
+
+    organisation = world.on_loop(lambda: world.host.organisation(ORG))
+    world.on_loop(organisation.check_rights)
+    denied = _master_state(world, asked)
+    assert denied.state.value == "denied"
+    assert "no longer has a role" in (denied.comment or "")
+    with world.as_("ada"):
+        assert world.work.get_task(task.id).task.title == "Write docs"

@@ -54,6 +54,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from naas_abi_core.engine.call_context import (
+    CallContext,
     as_service_account,
     call_subject,
     current_call_context,
@@ -220,6 +221,7 @@ _INVALID: tuple[type[BaseException], ...] = (
 MAX_PREVIEW = 20
 # Why a coordinator stops when its person may no longer have it act for them.
 LOST_RIGHT = "its person no longer holds work:ConfigureCoordinator on it"
+NO_ROLE = "its person has no role in its workspace or organisation any more"
 
 
 class WorkService(CoordinatorOperations, ServiceBase):
@@ -248,9 +250,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
         self._coordinator_profile = coordinator_profile
         self._master_profile = master_profile
         self._guard = ServiceGuard.of(CATALOG, self)
-        self._forge_users: set[str] = (
-            set()
-        )  # the people whose forge user this process made sure of
+        # The forge user's name of each person whose forge user this process made sure of.
+        self._forge_users: dict[str, str] = {}
 
     def set_services(self, services: IEngine.Services) -> None:
         super().set_services(services)
@@ -626,20 +627,32 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 )
 
             def member(key: Any) -> bool:
-                """An organisation coordinator is its person's while they have a role in the organisation
-                (`_member`): IAM's personal grant alone reaches it anywhere."""
-                return key.kind.value != "organisation" or self._member(
-                    str(key.id), person=key.person
-                )
+                """A coordinator is its person's while they have a role where it is (`_member`, for them): an
+                organisation coordinator in the organisation (IAM's personal grant alone reaches it anywhere); a
+                workspace's or a project's in its workspace, or org-wide. A project or a workspace that is gone is not
+                decided here."""
+                kind = key.kind.value
+                if kind == "organisation":
+                    return self._member(str(key.id), person=key.person)
+                try:
+                    workspace = (
+                        str(key.id)
+                        if kind == "workspace"
+                        else self._project_workspace(int(key.id))
+                    )
+                    organisation = self.organisation_of(workspace)
+                except WorkNotFound:
+                    return True
+                return self._member(organisation, workspace, person=key.person)
 
             async def lost(key: Any) -> str | None:
                 try:
                     await ctx.acting.coordinator(key)
                 except NotActing as refused:
                     return WHY.get(refused.reason, refused.reason)
-                if not await asyncio.to_thread(
-                    holds, key
-                ) or not await asyncio.to_thread(member, key):
+                if not await asyncio.to_thread(member, key):
+                    return NO_ROLE
+                if not await asyncio.to_thread(holds, key):
                     return LOST_RIGHT
                 return None
 
@@ -978,21 +991,49 @@ class WorkService(CoordinatorOperations, ServiceBase):
             workspace_id, lambda work: work.projects.project(project_id)
         ).repository
 
-    def _ensure_forge_user(self, person: str) -> None:
-        """The person's forge user, which the clone of a repository in their session's sandbox needs (its git token is
-        the forge user's), made as the web app's direct session start makes it: with the email and the name IAM has for
-        them, vouched by the `api` account for them. Once per person in this process; safe to repeat. Nothing to do
-        without `source_control` or IAM. Raises WorkInvalid when IAM has no email for them, or the forge refuses."""
-        if person in self._forge_users:
-            return
+    def _ensure_forge_user(self, person: str, repository: str) -> None:
+        """The person's forge user, which the clone of `repository` in their session's sandbox needs (its git token is
+        the forge user's), and its access to `repository`, as the web app's direct session start gives them: the user
+        made with the email and the name IAM has for them, vouched by the `api` account for them (once per person in
+        this process), then the access by `source_control`'s one rule (`grant_repository_access`, at each clone):
+        write or read as IAM lets the person themself (never their agent's account), granted as `api`. Nothing to do
+        without `source_control` or IAM. Raises WorkInvalid when IAM has no email for them, the forge refuses, or IAM
+        lets them not even read the repository."""
         services = self.services
         iam = self._iam()
         if iam is None or not services.source_control_available():
             return
+        username = self._forge_users.get(person) or self._make_forge_user(person, iam)
+        if not username:
+            return
+        from naas_abi_core.services.source_control.repo_access import (
+            RepositoryAccessRefused,
+            grant_repository_access,
+        )
+
+        try:
+            with use_call_context(CallContext(principal=user(person))):
+                grant_repository_access(
+                    services.source_control, iam, repository, username
+                )
+        except RepositoryAccessRefused:
+            raise WorkInvalid(
+                f"Cloning {repository} needs the right to read it, which you do not have: ask an administrator for "
+                "access to the project's repository."
+            ) from None
+        except Exception as error:
+            raise WorkInvalid(
+                f"The forge did not give your forge user access to {repository}: {error}"
+            ) from error
+
+    def _make_forge_user(self, person: str, iam: Any) -> str | None:
+        """Makes the person's forge user (`_ensure_forge_user`) and returns its name; None for a principal that is not
+        a user."""
+        services = self.services
         with as_service_account("engine"):
             record = iam.get_principal(person)
         if record.kind != "user":
-            return
+            return None
         email = (record.email or "").strip()
         if not email:
             raise WorkInvalid(
@@ -1005,18 +1046,18 @@ class WorkService(CoordinatorOperations, ServiceBase):
             on_behalf_of=user(person),
             delegated_token=None,
         )
+        username = forge_username(record.display_name or "", email)
         try:
             with use_call_context(context):
                 services.source_control.ensure_user(
-                    external_id=person,
-                    email=email,
-                    username=forge_username(record.display_name or "", email),
+                    external_id=person, email=email, username=username
                 )
         except Exception as error:
             raise WorkInvalid(
                 f"The forge did not make your forge user, which cloning the project's repository needs: {error}"
             ) from error
-        self._forge_users.add(person)
+        self._forge_users[person] = username
+        return username
 
     def _project_container(self, workspace_id: str, project_id: int) -> str:
         """The IAM container of a project of the workspace, where its runs' sessions are placed."""

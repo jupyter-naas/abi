@@ -376,7 +376,7 @@ def test_a_coordinator_whose_person_left_the_workspace_stops_with_the_reason(wor
 
     state = world.on_loop(lambda: org.coordinators.state(key))
     assert not state.live
-    assert state.error is not None and "ConfigureCoordinator" in state.error
+    assert state.error is not None and "no role in its workspace" in state.error
 
 
 def test_a_coordinator_with_no_login_of_its_person_fails_once_and_starts_again_with_one(

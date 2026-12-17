@@ -37,8 +37,15 @@ from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import (
     sessions_iam,
     wait_for,
 )
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
+    canonical_repo_id,
+)
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import principal_of
-from naas_abi_core.engine.call_context import call_subject
+from naas_abi_core.engine.call_context import (
+    as_service_account,
+    call_subject,
+    current_call_context,
+)
 from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreDocumentAdapter import (  # noqa: E501
     EVENTS,
     NAMESPACE,
@@ -529,6 +536,11 @@ class _Forge:
     def __init__(self) -> None:
         self.users: set[str] = set()
         self.calls: list[dict[str, str | None]] = []
+        self.granted: list[tuple[str, str, str, str | None]] = []
+
+    def add_collaborator(self, *, repo_id: str, username: str, permission: str = "write") -> None:
+        # Who grants: an admin action, as ``api``.
+        self.granted.append((repo_id, username, permission, current_call_context().principal.name))
 
     def ensure_user(self, *, email: str, username: str, external_id: str | None = None) -> str:
         self.calls.append({"email": email, "username": username, "external_id": external_id})
@@ -560,10 +572,20 @@ class _CloningSandboxes(SessionSandboxes):
         return []
 
 
+def _place_repository(nexus: Any, repo_id: str, workspace: str) -> None:
+    """``repo_id`` placed in ``workspace``: its members' roles reach it."""
+    with as_service_account("engine"):
+        container = nexus.iam.container("nexus", "workspace", workspace)
+        key = canonical_repo_id(repo_id)
+        nexus.iam.put_placement("source_control", key, container)
+        nexus.iam.put_placement("source_control", f"{key}/*", container)
+
+
 def test_a_start_with_a_repository_ensures_the_forge_user_of_a_user_who_has_none(tmp_path):
     forge = _Forge()
     sandboxes = _CloningSandboxes(forge, str(tmp_path))
     with sessions_iam() as nexus, document_root(tmp_path) as documents:
+        _place_repository(nexus, "acme/app", "ws-1")
         service = build_service(tmp_path, nexus, documents, sandboxes=sandboxes)
         service.start_runner("engine-1")
         try:
@@ -579,6 +601,8 @@ def test_a_start_with_a_repository_ensures_the_forge_user_of_a_user_who_has_none
             assert forge.calls == [
                 {"email": "alice@example.com", "username": "alice", "external_id": "alice"}
             ]
+            # Its access to the repository, as IAM lets her (a member writes), granted as api.
+            assert forge.granted == [("acme/app", "alice", "write", "api")]
             # A start with no repository makes no forge user.
             plain = _send(
                 client, "bob", "POST", PREFIX, {"workspace_id": "ws-1", "profile_id": "fake"}
@@ -702,5 +726,53 @@ def test_a_body_over_the_limit_is_a_413_before_it_is_read(tmp_path, monkeypatch)
                 bad = _send(client, "alice", "POST", url, body)
                 assert bad.status_code == 422, bad.text
             assert _send(client, "alice", "POST", url, FILE).status_code == 201
+        finally:
+            service.stop_runner()
+
+
+def test_a_start_with_a_repository_the_caller_may_not_read_is_refused_with_no_access(tmp_path):
+    """The forge user gets no access to a repository IAM lets the caller not even
+    read: 404, as for one that does not exist, and no session."""
+    forge = _Forge()
+    sandboxes = _CloningSandboxes(forge, str(tmp_path))
+    with sessions_iam() as nexus, document_root(tmp_path) as documents:
+        service = build_service(tmp_path, nexus, documents, sandboxes=sandboxes)
+        service.start_runner("engine-1")
+        try:
+            client = TestClient(build_app(nexus, service, source_control=forge))
+            body = {"workspace_id": "ws-1", "profile_id": "fake", "repository": "other/private"}
+            refused = _send(client, "alice", "POST", PREFIX, body)
+            assert refused.status_code == 404, refused.text
+            assert refused.json()["detail"]["code"] == "REPOSITORY_NOT_FOUND"
+            assert forge.granted == []
+            assert service.store.list_sessions(workspace_id="ws-1").items == []
+        finally:
+            service.stop_runner()
+
+
+def test_a_coordinator_s_session_title_names_its_workspace_by_its_name(tmp_path):
+    """The work service titles a coordinator's session with its workspace's id
+    ("Coordinator · ws-1/web"): the Agents page shows the workspace's name, as
+    the coordinators panel does. Other titles stay as they are."""
+    with sessions_iam() as nexus, document_root(tmp_path) as documents:
+        service = build_service(tmp_path, nexus, documents)
+        service.start_runner("engine-1")
+        try:
+            app = build_app(nexus, service, workspace_names={"ws-1": "Design Team"})
+            client = TestClient(app)
+            body = {"workspace_id": "ws-1", "profile_id": "fake"}
+            coordinator = _send(
+                client, "alice", "POST", PREFIX, {**body, "title": "Coordinator · ws-1/web"}
+            )
+            assert coordinator.status_code == 201, coordinator.text
+            plain = _send(client, "alice", "POST", PREFIX, {**body, "title": "ws-1 notes"})
+            assert plain.status_code == 201, plain.text
+
+            listed = _send(client, "alice", "GET", f"{PREFIX}?workspace_id=ws-1", None)
+            titles = {item["id"]: item["title"] for item in listed.json()["items"]}
+            assert titles[coordinator.json()["id"]] == "Coordinator · Design Team/web"
+            assert titles[plain.json()["id"]] == "ws-1 notes"
+            one = _send(client, "alice", "GET", f"{PREFIX}/{coordinator.json()['id']}", None)
+            assert one.json()["title"] == "Coordinator · Design Team/web"
         finally:
             service.stop_runner()

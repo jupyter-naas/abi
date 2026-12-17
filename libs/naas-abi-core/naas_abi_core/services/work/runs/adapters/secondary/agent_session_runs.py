@@ -118,9 +118,9 @@ def run_state(state: AgentState) -> SessionState:
 class AgentSessionRuns:
     """`Runs` on the `agent_session` service (`AgentSessions`: the service in process, or its client).
     `project_container(workspace_id, project_id)`: the IAM container of a project, where its runs' sessions are
-    placed. `profiles`: the profile of each agent provider. `forge_user(person)`: makes the person's forge user, which
-    the clone of a repository needs, before a session that clones one starts (sync, in the worker thread; it raises
-    why it can't)."""
+    placed. `profiles`: the profile of each agent provider. `forge_user(person, repository)`: makes the person's forge
+    user, which the clone of a repository needs, and gives it the access to `repository` IAM lets the person have,
+    before a session that clones one starts (sync, in the worker thread; it raises why it can't)."""
 
     def __init__(
         self,
@@ -128,7 +128,7 @@ class AgentSessionRuns:
         project_container: Callable[[str, int], str],
         profiles: Mapping[str, str] | None = None,
         repository_of: Callable[[str, int], str | None] | None = None,
-        forge_user: Callable[[str], None] | None = None,
+        forge_user: Callable[[str, str], None] | None = None,
     ) -> None:
         self._sessions = sessions
         self._project_container = project_container
@@ -166,8 +166,8 @@ class AgentSessionRuns:
                 if repository
                 else {}
             )
-            if clone:
-                self._ensure_forge_user()
+            if repository:
+                self._ensure_forge_user(repository)
             container = self._project_container(workspace_id, project_id)
             with inside(container):
                 session = self._sessions.start(
@@ -186,14 +186,14 @@ class AgentSessionRuns:
         self._remember(spec.run_id, started)
         return started
 
-    def _ensure_forge_user(self) -> None:
-        """The caller's person's forge user, before their session clones a repository: its git token is that forge
-        user's. Raises SessionFailed saying why it can't be made."""
+    def _ensure_forge_user(self, repository: str) -> None:
+        """The caller's person's forge user and its access to `repository`, before their session clones it: its git
+        token is that forge user's. Raises SessionFailed saying why it can't be made."""
         person = call_subject()
         if self._forge_user is None or person is None:
             return
         try:
-            self._forge_user(person)
+            self._forge_user(person, repository)
         except Exception as error:
             raise SessionFailed(str(error)) from error
 

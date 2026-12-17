@@ -219,19 +219,19 @@ def test_without_a_repository_or_a_branch_nothing_is_cloned(repository, spec):
 
 
 def test_a_build_that_clones_makes_its_person_s_forge_user_first():
-    """The clone's git token is the person's forge user's: it is made before their run's session starts, and only
-    for a session that clones."""
-    made: list[str] = []
+    """The clone's git token is the person's forge user's: it is made, with its access to the repository, before their
+    run's session starts, and only for a session that clones."""
+    made: list[tuple[str, str]] = []
     sessions = StartedSessions()
     runs = AgentSessionRuns(
         sessions,
         lambda workspace, project: "c",
         repository_of=lambda workspace, project: "github:acme/app",
-        forge_user=made.append,
+        forge_user=lambda person, repository: made.append((person, repository)),
     )
     _start(runs, _spec())
     _start(runs, _spec(run_id="r2", branch=None, base=None))
-    assert made == ["u-1"]
+    assert made == [("u-1", "github:acme/app")]
     assert len(sessions.starts) == 2
 
 

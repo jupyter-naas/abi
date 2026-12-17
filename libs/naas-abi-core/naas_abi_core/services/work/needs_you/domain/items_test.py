@@ -247,6 +247,33 @@ async def test_a_wait_on_no_person_goes_to_the_projects_request_approvers(world)
     assert item.recipients == (ADA,)
 
 
+async def test_a_wait_on_a_person_who_left_goes_to_the_approvers_and_never_to_them(
+    world,
+):
+    """Ann left the organisation: the wait on her closes in her inbox and goes to those who answer requests on its
+    project. Her role is read once a sync, whatever the number of her waits."""
+    asked: list[str] = []
+    roles = {ANN: True}
+
+    def member(person: str) -> bool:
+        asked.append(person)
+        return roles[person]
+
+    world.needs_you._member = member
+    await world.needs_you.adopt()
+    waits = [wait(), wait(id="agent:s2", task_id=45)]
+    await synced(world, waits)
+    assert {item.recipients for item in world.inbox.items.values()} == {(ANN,)}
+
+    await world.needs_you.settled()
+    roles[ANN] = False
+    asked.clear()
+    await world.needs_you.sync()  # one sync, two waits on her
+    assert world.inbox.of(ANN) == []
+    assert {item.recipients for item in world.inbox.items.values()} == {(ADA,)}
+    assert asked == [ANN]
+
+
 async def test_a_wait_on_no_person_with_no_approver_waits_for_one(world):
     world.needs_you._approvers.approvers = {}
     await world.needs_you.adopt()

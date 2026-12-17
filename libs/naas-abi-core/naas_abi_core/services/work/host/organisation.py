@@ -143,7 +143,7 @@ from naas_abi_core.services.work.master.adapters.secondary.runs_master_projects 
 )
 from naas_abi_core.services.work.master.domain.agent import MasterAgent
 from naas_abi_core.services.work.master.domain.master import Master
-from naas_abi_core.services.work.master.domain.models import MasterKey
+from naas_abi_core.services.work.master.domain.models import MasterKey, MasterRequest
 from naas_abi_core.services.work.master.ports import (
     AgentLauncher,
     ApiDispatcher,
@@ -545,7 +545,8 @@ class OrganisationWork:
 
     async def check_rights(self) -> None:
         """Each coordinator switched on whose person may no longer have it act for them (`rights`) is halted, with
-        the reason. The accounts a switch-off did not suspend are suspended again first."""
+        the reason, and its open requests go stale with it (nothing of them runs, whoever approves). The accounts a
+        switch-off did not suspend are suspended again first."""
         await self._suspend_again()
         if self.rights is None:
             return
@@ -564,7 +565,13 @@ class OrganisationWork:
                 key, NOT_ACTING.format(why=why), config
             ):
                 log.info("work host: %s stops: %s", key, why)
+                closed = await self.requests.stale_of(key, why)
+                if closed:
+                    log.info("work host: %s requests of %s went stale", closed, key)
         await self._stop_masters_of_people_gone()
+        denied = await self.master.close_gone()
+        if denied:
+            log.info("work host: %s Master requests of people gone were denied", denied)
 
     async def _stop_masters_of_people_gone(self) -> None:
         """A live Master stops when it is no longer its person's to run: every Master (a person's own, and each of
@@ -781,6 +788,7 @@ def compose_organisation(
     master_cell: list[MasterAgent] = []
     coordinator_masters = AgentCoordinatorMasters(lambda: master_cell[0])
     approvers = binding.approvers(context)
+    rights = binding.rights(context)
     requests = Requests(
         request_store,
         coordinators,
@@ -791,6 +799,7 @@ def compose_organisation(
         every=timings.requests_every,
         masters=coordinator_masters,
         approvers=approvers,
+        rights=rights,
     )
     proposals = Proposals(
         proposal_store,
@@ -868,6 +877,27 @@ def compose_organisation(
     )
     master_cell.append(master_agent)
     context.master_agent = master_agent
+    member = binding.members(context)
+
+    async def master_gone(request: MasterRequest) -> str | None:
+        """Why a Master's request may not run: its coordinator is halted, or its person has no role left in the
+        organisation. A role not read refuses it this time."""
+        key = request.master
+        if not key.personal:
+            halted = coordinators.halted(
+                CoordinatorKey(Kind(key.kind.value), key.id, key.person)
+            )
+            if halted is not None:
+                return COORDINATOR_HALTED.format(why=halted)
+        if member is None:
+            return None
+        try:
+            has_role = await asyncio.to_thread(member, key.person)
+        except Exception:
+            log.exception("work host: the role of %s was not read", key.person)
+            return "its person's role in the organisation could not be read: try again later"
+        return None if has_role else NOT_A_MEMBER
+
     master = Master(
         master_sessions,
         request_log,
@@ -879,6 +909,7 @@ def compose_organisation(
         agents=master_agent,
         approvers=approvers,
         gates=OrganisationStageGates(scope),
+        gone=master_gone,
     )
 
     needs_you = NeedsYou(
@@ -893,6 +924,7 @@ def compose_organisation(
         master=master,
         clock=clock,
         every=timings.needs_you_every,
+        member=member,
     )
 
     # Who hears whom.
@@ -927,9 +959,9 @@ def compose_organisation(
         BoardTaskProposals(proposals, session_owner=owner),
         acting,
         binding.accounts,
-        binding.rights(context),
+        rights,
         timings,
-        member=binding.members(context),
+        member=member,
     )
     waits_cell.append(work.open_waits)
     context.open_waits = work.open_waits

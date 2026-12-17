@@ -252,6 +252,7 @@ def _continue_agent_ids() -> list[str]:
 
 def _prepare_clone(
     sc: SourceControlService,
+    iam: IIAMService | None,
     *,
     repo_id: str,
     external_id: str,
@@ -272,7 +273,7 @@ def _prepare_clone(
     # Per-user push: the user pushes branch-per-workspace changes to a shared
     # monorepo they don't own, so they need write access. The caller checked
     # ``_authorize_repo(..., write=True)`` first.
-    grant_write(sc, repo_id, username)
+    grant_write(sc, iam, repo_id, username)
 
     if new_branch:
         existing = {b.name for b in sc.list_branches(repo_id=repo_id)}
@@ -592,7 +593,7 @@ async def create_repo(
             email=str(current_user.email),
             username=username,
         )
-        await run_in_threadpool(grant_write, source_control, repo_id, username)
+        await run_in_threadpool(grant_write, source_control, iam, repo_id, username)
     except RepoNameTaken:
         raise taken from None
     except SourceControlError as exc:
@@ -713,7 +714,7 @@ async def generate_git_token(
             username=username,
         )
         if repo_id:
-            await run_in_threadpool(grant_write, source_control, repo_id, username)
+            await run_in_threadpool(grant_write, source_control, iam, repo_id, username)
         # The token is the caller's: the service mints for the call's user.
         token = await run_in_threadpool(source_control.mint_git_token)
     except SourceControlError as exc:
@@ -920,6 +921,7 @@ async def provision_environment(
             repo_url, checkout_branch = await run_in_threadpool(
                 _prepare_clone,
                 source_control,
+                iam,
                 repo_id=repo_id,
                 external_id=current_user.id,
                 email=str(current_user.email),
@@ -1161,6 +1163,7 @@ async def ensure_sandbox_runtime(
             repo_url, checkout_branch = await run_in_threadpool(
                 _prepare_clone,
                 source_control,
+                iam,
                 repo_id=repo_id,
                 external_id=current_user.id,
                 email=str(current_user.email),
