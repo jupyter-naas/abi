@@ -116,6 +116,30 @@ class IndividualDelete(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     graph_uri: str = Field(..., min_length=1)
     individual_uri: str = Field(..., min_length=1)
+    # Remove instance's typed count: removed only when that many triples are there still.
+    expected_triples: int | None = Field(default=None, ge=0)
+
+
+class IndividualValueItem(BaseModel):
+    predicate_uri: str = Field(..., min_length=1)
+    value: str
+    kind: Literal["literal", "iri"] = "literal"
+
+
+class IndividualSave(BaseModel):
+    """An individual's page saved: its triples to remove, then those to insert."""
+
+    workspace_id: str = Field(..., min_length=1, max_length=100)
+    graph_uri: str = Field(..., min_length=1)
+    individual_uri: str = Field(..., min_length=1)
+    remove: list[IndividualValueItem] = Field(default_factory=list, max_length=500)
+    add: list[IndividualValueItem] = Field(default_factory=list, max_length=500)
+
+
+class IndividualTriplesRequest(BaseModel):
+    workspace_id: str = Field(..., min_length=1, max_length=100)
+    graph_uri: str = Field(..., min_length=1)
+    individual_uri: str = Field(..., min_length=1)
 
 
 class AddDataPropertyRequest(BaseModel):

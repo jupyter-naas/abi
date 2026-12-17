@@ -60,6 +60,8 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.primary.graph__pri
     GraphUpdate,
     IndividualCreate,
     IndividualDelete,
+    IndividualSave,
+    IndividualTriplesRequest,
     NetworkNodeInstancesRequest,
     NetworkNodePropertiesRequest,
     NetworkSchema,
@@ -76,10 +78,12 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.discovery_triples_export im
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
     GraphAccessError,
+    GraphConflictError,
     GraphNameTakenError,
     GraphProtectedError,
     GraphQuerySpecError,
     GraphServiceUnavailableError,
+    IndividualValue,
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.query.adapters.primary.graph_query__primary_adapter__schemas import (  # noqa: E501
     GraphColumnsResponse,
@@ -902,7 +906,10 @@ async def delete_individual(
             workspace_id=payload.workspace_id,
             graph_uri=payload.graph_uri,
             individual_uri=payload.individual_uri,
+            expected_triples=payload.expected_triples,
         )
+    except GraphConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except GraphQuerySpecError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphAccessError as exc:
@@ -915,6 +922,79 @@ async def delete_individual(
         payload.workspace_id, "updated", "graph", payload.graph_uri, "Removed an individual"
     )
     return {"status": "deleted"}
+
+
+@router.post("/nodes/triples", dependencies=READ)
+async def individual_triples(
+    payload: IndividualTriplesRequest,
+    current_user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, Any]:
+    """Every triple of the graph the individual is in, as subject or object: what Remove
+    instance deletes, and their count to type."""
+    graph_service = await graph_section_service(
+        graph_service, current_user.id, payload.workspace_id
+    )
+    try:
+        triples = await graph_service.individual_triples(
+            workspace_id=payload.workspace_id,
+            graph_uri=payload.graph_uri,
+            individual_uri=payload.individual_uri,
+        )
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except GraphServiceUnavailableError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return {
+        "count": len(triples),
+        "triples": [
+            {
+                "subject": t.subject,
+                "predicate": t.predicate,
+                "object": t.object,
+                "object_kind": t.object_kind,
+            }
+            for t in triples
+        ],
+    }
+
+
+@router.post("/nodes/save", dependencies=REPLACE)
+async def save_individual(
+    payload: IndividualSave,
+    current_user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, int]:
+    """Save an individual's page: remove its old triples, insert the new ones, in its graph."""
+    graph_service = await graph_section_service(
+        graph_service, current_user.id, payload.workspace_id
+    )
+    try:
+        counts = await graph_service.save_individual(
+            workspace_id=payload.workspace_id,
+            graph_uri=payload.graph_uri,
+            individual_uri=payload.individual_uri,
+            remove=[IndividualValue(v.predicate_uri, v.value, v.kind) for v in payload.remove],
+            add=[IndividualValue(v.predicate_uri, v.value, v.kind) for v in payload.add],
+        )
+    except GraphConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except GraphProtectedError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GraphServiceUnavailableError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    await record_activity(
+        payload.workspace_id, "updated", "graph", payload.graph_uri, "Edited an individual"
+    )
+    return counts
 
 
 @router.post("/nodes/data-property/add", dependencies=INSERT)

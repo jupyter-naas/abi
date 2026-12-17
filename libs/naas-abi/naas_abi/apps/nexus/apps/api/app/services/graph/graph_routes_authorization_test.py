@@ -119,6 +119,7 @@ def routes(g: str) -> dict[str, tuple]:
         "explorer-catalog": ("POST", "/explorer/catalog", None, {**ws, "graph_uris": [g]}, None),
         "explorer-overview": ("POST", "/explorer/overview", None, {**ws, "graph_uris": [g]}, None),
         "explorer-recount": ("POST", "/explorer/recount", None, {**ws, "graph_uri": g}, None),
+        "node-triples": ("POST", "/nodes/triples", None, {**body, "individual_uri": THING}, None),
         "explorer-instances": (
             "POST",
             "/explorer/instances",
@@ -177,6 +178,7 @@ def routes(g: str) -> dict[str, tuple]:
         "cache": ("POST", "/cache/clear", ws, None, None),
         "node": ("POST", "/nodes", None, {**body, "label": "Ada"}, None),
         "node-delete": ("POST", "/nodes/delete", None, {**body, "individual_uri": THING}, None),
+        "node-save": ("POST", "/nodes/save", None, {**body, "individual_uri": THING}, None),
         "dp-add": ("POST", "/nodes/data-property/add", None, {**ind, "value": "v"}, None),
         "dp-delete": ("POST", "/nodes/data-property/delete", None, {**ind, "value": "v"}, None),
         "dp-update": (

@@ -15,6 +15,11 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary import g
 from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.read_model_source import (  # noqa: E501
     TripleStoreGraphSource,
 )
+from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
+    GraphAccessError,
+    GraphConflictError,
+    IndividualValue,
+)
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph_offer_test import (  # noqa: F401
     _CONFIG,
     team,
@@ -365,3 +370,109 @@ async def test_a_graph_is_recounted_by_hand_only_by_someone_who_reads_it(wired):
 
     assert counted["graph_uri"] == mine.uri
     assert counted["computed_at"] is not None and counted["triples"]
+
+
+# -- an instance's page: save and remove ---------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_saving_an_instance_removes_its_old_triples_and_inserts_the_new_in_its_graph(wired):
+    from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
+
+    sales = await wired.create("member", "ws-1", "Sales")
+    service = await wired.service("member", "ws-1")
+    with wired.world.acting("member"):
+        ada = (await service.create_individual("ws-1", sales.uri, "Ada", PERSON)).id
+        typed = Graph()
+        typed.add(
+            (URIRef(ada), URIRef("http://example.org/age"), Literal("36", datatype=XSD.integer))
+        )
+        wired.world.store.insert(typed, URIRef(sales.uri))
+
+        counts = await service.save_individual(
+            "ws-1",
+            sales.uri,
+            ada,
+            remove=[
+                IndividualValue(str(RDFS.label), "Ada"),
+                IndividualValue("http://example.org/age", "36"),
+                IndividualValue(str(RDF.type), PERSON, "iri"),
+            ],
+            add=[
+                IndividualValue(str(RDFS.label), "Ada Lovelace"),
+                IndividualValue("http://example.org/age", "37"),
+                IndividualValue(str(RDF.type), "http://example.org/Agent", "iri"),
+            ],
+        )
+        triples = await service.individual_triples("ws-1", sales.uri, ada)
+
+    assert counts == {"removed": 3, "added": 3}
+    found = {(t.predicate, t.object) for t in triples}
+    assert (str(RDFS.label), "Ada Lovelace") in found
+    assert (str(RDFS.label), "Ada") not in found
+    assert (str(RDF.type), "http://example.org/Agent") in found
+    assert (str(RDF.type), PERSON) not in found
+    ages = list(
+        wired.world.store.query(
+            f"SELECT ?o WHERE {{ GRAPH <{sales.uri}> {{ <{ada}> <http://example.org/age> ?o }} }}"
+        )
+    )
+    assert [row.o for row in ages] == [Literal("37", datatype=XSD.integer)]  # its datatype kept
+
+
+@pytest.mark.asyncio
+async def test_saving_a_value_changed_elsewhere_since_is_refused(wired):
+    from rdflib import RDFS
+
+    sales = await wired.create("member", "ws-1", "Sales")
+    service = await wired.service("member", "ws-1")
+    with wired.world.acting("member"):
+        ada = (await service.create_individual("ws-1", sales.uri, "Ada", PERSON)).id
+        with pytest.raises(GraphConflictError):
+            await service.save_individual(
+                "ws-1",
+                sales.uri,
+                ada,
+                remove=[IndividualValue(str(RDFS.label), "Not her label")],
+                add=[IndividualValue(str(RDFS.label), "Ada L.")],
+            )
+        triples = await service.individual_triples("ws-1", sales.uri, ada)
+    assert (str(RDFS.label), "Ada") in {(t.predicate, t.object) for t in triples}
+
+
+@pytest.mark.asyncio
+async def test_an_instance_is_removed_with_its_mentions_only_at_the_count_typed(wired):
+    sales = await wired.create("member", "ws-1", "Sales")
+    service = await wired.service("member", "ws-1")
+    knows = "http://example.org/knows"
+    with wired.world.acting("member"):
+        ada = (await service.create_individual("ws-1", sales.uri, "Ada", PERSON)).id
+        await service.create_individual(
+            "ws-1", sales.uri, "Charles", PERSON, relations=[(knows, ada)]
+        )
+        triples = await service.individual_triples("ws-1", sales.uri, ada)
+        # Hers (named individual, Person, label) and Charles's link to her.
+        assert len(triples) == 4
+        assert any(t.predicate == knows and t.object == ada for t in triples)
+
+        with pytest.raises(GraphConflictError):
+            await service.delete_individual("ws-1", sales.uri, ada, expected_triples=3)
+        assert len(await service.individual_triples("ws-1", sales.uri, ada)) == 4
+
+        await service.delete_individual("ws-1", sales.uri, ada, expected_triples=4)
+        assert await service.individual_triples("ws-1", sales.uri, ada) == []
+
+
+@pytest.mark.asyncio
+async def test_a_viewer_cannot_save_an_instance(wired):
+    from rdflib import RDFS
+
+    sales = await wired.create("member", "ws-1", "Sales")
+    member = await wired.service("member", "ws-1")
+    with wired.world.acting("member"):
+        ada = (await member.create_individual("ws-1", sales.uri, "Ada", PERSON)).id
+    viewer = await wired.service("viewer", "ws-1")
+    with wired.world.acting("viewer"), pytest.raises(GraphAccessError):
+        await viewer.save_individual(
+            "ws-1", sales.uri, ada, remove=[], add=[IndividualValue(str(RDFS.label), "x")]
+        )

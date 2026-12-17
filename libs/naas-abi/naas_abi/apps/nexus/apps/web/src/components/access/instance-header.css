@@ -73,6 +73,68 @@
   box-shadow: none;
 }
 
+/* A graph instance's property with several values: one per row, Edit and Remove at its end. */
+.graph-individual-values {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1, 4px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.graph-individual-value {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2, 8px);
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border-hex);
+  background: var(--input-bg-hex, transparent);
+  font-size: var(--font-size-sm, 14px);
+}
+
+.graph-individual-value > input,
+.graph-individual-value > textarea {
+  flex: 1;
+  min-width: 0;
+}
+
+.graph-individual-value-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.graph-individual-value-actions {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.graph-individual-value-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  color: var(--muted-foreground-hex);
+}
+
+.graph-individual-value-action:hover,
+.graph-individual-value-action[aria-pressed='true'] {
+  color: var(--foreground-hex);
+  background: var(--muted-hex, rgba(0, 0, 0, 0.05));
+}
+
+/* Remove instance's triples: scroll inside the dialog. */
+.graph-individual-remove-triples {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--border-hex);
+}
+
 /* A group's description spans its Info row. */
 .access-group-description-field {
   grid-column: 1 / -1;

@@ -4,6 +4,7 @@ import asyncio
 import contextvars
 import hashlib
 import os
+import re
 import shutil
 import threading
 import time
@@ -44,6 +45,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
     DiscoveryRelationTypeData,
     GraphAccessError,
     GraphAnalysisData,
+    GraphConflictError,
     GraphDetailData,
     GraphEdgeData,
     GraphExportData,
@@ -58,6 +60,8 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
     GraphProtectedError,
     GraphQuerySpecError,
     GraphServiceUnavailableError,
+    IndividualTriple,
+    IndividualValue,
     NetworkSchemaData,
     NetworkSchemaEdgeData,
     NetworkSchemaNodeData,
@@ -2229,6 +2233,31 @@ def _get_or_create_knowledge_graph_role(
     return role
 
 
+_IRI = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:[^\s<>\"{}|\\^`]+$")
+
+
+def _require_iri(value: str) -> None:
+    """An IRI safe to put between ``<>`` in SPARQL; else ``GraphQuerySpecError``."""
+    if not _IRI.match(value or ""):
+        raise GraphQuerySpecError(f"Not an IRI: {value!r}")
+
+
+def _individual_objects(store: Any, subject: URIRef, graph: URIRef) -> list[tuple[Any, Any]]:
+    rows = store.query(f"SELECT ?p ?o WHERE {{ GRAPH <{graph}> {{ <{subject}> ?p ?o }} }}")
+    return [(row.p, row.o) for row in rows if isinstance(row, ResultRow)]
+
+
+def _individual_triples(store: Any, uri: URIRef, graph: URIRef) -> list[tuple[Any, Any, Any]]:
+    """The triples of ``graph`` with ``uri`` as subject, then those with it as object."""
+    found = [(uri, p, o) for p, o in _individual_objects(store, uri, graph)]
+    rows = store.query(f"SELECT ?s ?p WHERE {{ GRAPH <{graph}> {{ ?s ?p <{uri}> }} }}")
+    seen = set(found)
+    for row in rows:
+        if isinstance(row, ResultRow) and (row.s, row.p, uri) not in seen:
+            found.append((row.s, row.p, uri))
+    return found
+
+
 class GraphService:
     def __init__(
         self,
@@ -3111,13 +3140,27 @@ class GraphService:
         workspace_id: str,
         graph_uri: str,
         individual_uri: str,
+        expected_triples: int | None = None,
     ) -> None:
+        """Remove every triple of ``graph_uri`` the individual is in. With
+        ``expected_triples`` (Remove instance's typed count), only when that many are
+        there still; else ``GraphConflictError``."""
         target_graph = URIRef(graph_uri)
         if target_graph in _PROTECTED_URIS:
             raise GraphProtectedError(
                 "Individuals cannot be deleted from the Schema or Nexus graph."
             )
         store = self._get_triple_store()
+        _require_iri(individual_uri)
+        if expected_triples is not None:
+            found = await asyncio.to_thread(
+                _individual_triples, store, URIRef(individual_uri), target_graph
+            )
+            if len(found) != expected_triples:
+                raise GraphConflictError(
+                    f"The instance is in {len(found)} triples now, not {expected_triples}: "
+                    "review them again before removing it."
+                )
         self._remove_subject_and_object_triples(
             store=store,
             uri=URIRef(individual_uri),
@@ -3125,6 +3168,106 @@ class GraphService:
         )
         _invalidate_graph_cache(graph_uri)
         await self._projected(graph_uri, "data")
+
+    @workspace_graph_operation()
+    async def individual_triples(
+        self, workspace_id: str, graph_uri: str, individual_uri: str
+    ) -> list[IndividualTriple]:
+        """Every triple of ``graph_uri`` the individual is in, as subject or as object:
+        what removing it deletes."""
+        _require_iri(individual_uri)
+        _require_iri(graph_uri)
+        store = self._get_triple_store()
+        found = await asyncio.to_thread(
+            _individual_triples, store, URIRef(individual_uri), URIRef(graph_uri)
+        )
+        return [
+            IndividualTriple(
+                subject=str(s),
+                predicate=str(p),
+                object=str(o),
+                object_kind="literal" if isinstance(o, Literal) else "iri",
+            )
+            for s, p, o in found
+        ]
+
+    @workspace_graph_operation(write=True)
+    async def save_individual(
+        self,
+        workspace_id: str,
+        graph_uri: str,
+        individual_uri: str,
+        remove: list[IndividualValue],
+        add: list[IndividualValue],
+    ) -> dict[str, int]:
+        """Save an individual's page: remove the triples ``(individual, p, o)`` of
+        ``remove`` and insert those of ``add``, in its graph, through the triple store
+        (one remove, one insert). An edited literal keeps the datatype and language of
+        the value it replaces. Raises ``GraphConflictError`` when a value to remove is
+        no longer there (edited elsewhere since the page read it)."""
+        target_graph = URIRef(graph_uri)
+        if target_graph in _PROTECTED_URIS:
+            raise GraphProtectedError("Individuals cannot be edited in the Schema or Nexus graph.")
+        _require_iri(individual_uri)
+        _require_iri(graph_uri)
+        for change in [*remove, *add]:
+            _require_iri(change.predicate_uri)
+            if change.kind not in ("literal", "iri"):
+                raise ValueError(f"Unknown value kind: {change.kind}")
+            if change.kind == "iri":
+                _require_iri(change.value)
+        subject = URIRef(individual_uri)
+        store = self._get_triple_store()
+
+        def write() -> dict[str, int]:
+            current = _individual_objects(store, subject, target_graph)
+            removed = Graph()
+            replaced: dict[str, Literal] = {}
+            for change in remove:
+                matches = [
+                    o
+                    for p, o in current
+                    if str(p) == change.predicate_uri
+                    and str(o) == change.value
+                    and isinstance(o, Literal) == (change.kind == "literal")
+                ]
+                if not matches:
+                    raise GraphConflictError(
+                        "This instance changed since the page was opened: reload it."
+                    )
+                for o in matches:
+                    removed.add((subject, URIRef(change.predicate_uri), o))
+                    if isinstance(o, Literal):
+                        replaced.setdefault(change.predicate_uri, o)
+            kept = {(str(p), str(o)) for p, o in current} - {
+                (str(p), str(o)) for _, p, o in removed
+            }
+            added = Graph()
+            for change in add:
+                if not change.value.strip() or (change.predicate_uri, change.value) in kept:
+                    continue
+                if change.kind == "iri":
+                    added.add((subject, URIRef(change.predicate_uri), URIRef(change.value)))
+                    continue
+                like = replaced.get(change.predicate_uri)
+                literal = (
+                    Literal(change.value, lang=like.language)
+                    if like is not None and like.language
+                    else Literal(change.value, datatype=like.datatype)
+                    if like is not None and like.datatype
+                    else Literal(change.value)
+                )
+                added.add((subject, URIRef(change.predicate_uri), literal))
+            if len(removed):
+                store.remove(removed, graph_name=target_graph)
+            if len(added):
+                store.insert(added, graph_name=target_graph)
+            return {"removed": len(removed), "added": len(added)}
+
+        counts = await asyncio.to_thread(write)
+        _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "data")
+        return counts
 
     @workspace_graph_operation(write=True)
     async def add_data_property(

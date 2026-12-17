@@ -1,33 +1,61 @@
 'use client';
 
 /**
- * An individual's own page in the Knowledge graph, laid out as a term's on the Ontology page
- * (`ontology-term-page`): back to where it was opened and close, then its header (its class's
- * icon, its name, Individual, its IRI), its fields (BFO 7 buckets, class, graph, data
- * properties), its network and its relationships. Editing stays on the graph's editor page.
+ * An instance's own page in the Knowledge graph, laid out as a term's on the Ontology page
+ * (`ontology-term-page`): back and close, then its header (its logo or its class's icon, its
+ * name, its IRI, its BFO 7 bucket; Save changes and Remove instance), its Type and Graph, its
+ * data properties (a property with several values lists them, each editable and removable),
+ * its relationships (read only for now) and its network.
+ *
+ * Edits are a draft until Save changes: the old triples are removed and the new inserted in
+ * the instance's graph (`POST /api/graph/nodes/save`, the triple store's remove then insert).
+ * Remove instance lists every triple the instance is in, subject or object, and removes them
+ * once their count is typed (`/nodes/triples`, `/nodes/delete` with `expected_triples`).
  */
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { ArrowLeft, ArrowUpRight, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Pencil, Save, Trash2, X } from 'lucide-react';
 import { InstanceHeader } from '@/components/access/instance-header';
+import { ImageSquare } from '@/components/image-square';
 import { OntologyTopicIcon } from '@/components/ontology/ontology-topic-icon';
+import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
 import { useGraphRequest } from '@/hooks/use-graph-request';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
-import { classDefinitionHref, individualHref } from '@/lib/graph-instance-browser';
+import { getApiUrl } from '@/lib/config';
+import { explorerRequest, type ExplorerCatalog } from '@/lib/graph-explorer';
+import { classDefinitionHref } from '@/lib/graph-instance-browser';
+import { uploadObjectImage } from '@/lib/image-square';
 import { resolveInstanceDisplayTitle, shortenInstanceTitle } from '@/lib/instance-display-title';
-import { sortInstanceProperties } from '@/lib/instance-property-order';
+import {
+  draftLogos,
+  draftValues,
+  groupProperties,
+  isDirty,
+  isHasLogoRelation,
+  isLogoPathProperty,
+  isLogoUrlProperty,
+  logoOfLogoInstance,
+  logoPredicate,
+  saveChanges,
+  type LogoSource,
+  type PropertyGroup,
+  type ValuesDraft,
+} from '@/lib/instance-page-draft';
 import { cn } from '@/lib/utils';
 import { individualsNetwork, type GraphIndividual } from '@/lib/graph-explorer-page';
+import { authFetch } from '@/stores/auth';
 import type { InstanceDetail } from '../instance-detail-editor';
 import { InstanceInspector } from '../instance-inspector';
 import { graphNetworkRead, type NetworkRead } from './graph-individuals-network';
 import '@/components/ontology/ontology-context.css';
 import '../instance-browser.css';
 import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
+import '@/app/organizations/[orgId]/settings/general/general.css';
 import '@/app/account/profile/profile.css';
 import '@/components/access/instance-header.css';
 import '@/components/access/policies/policies.css';
@@ -36,6 +64,19 @@ import '@/components/ontology/ontology-page.css';
 import '@/components/shell/sidebar/ontology-dictionary-entry.css';
 
 const localName = (uri: string) => uri.split(/[#/]/).filter(Boolean).pop() || uri;
+
+async function graphPost<T>(path: string, body: object): Promise<T> {
+  const response = await authFetch(`${getApiUrl()}/api/graph/${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new Error(typeof payload?.detail === 'string' ? payload.detail : 'The change could not be saved. Please try again.');
+  }
+  return (await response.json()) as T;
+}
 
 const OntologyFileNetworkFlow = dynamic(
   () => import('@/components/ontology/ontology-file-network-flow').then((mod) => mod.OntologyFileNetworkFlow),
@@ -180,24 +221,262 @@ function field(id: string, label: string, children: ReactNode, fullWidth = false
   );
 }
 
-function readOnlyText(id: string, label: string, value: string, title?: string) {
-  const multiline = value.length > 80 || value.includes('\n');
+const isLong = (value: string) => value.length > 80 || value.includes('\n');
+const INPUT = 'account-profile-field-input';
+const READ_ONLY = 'account-profile-field-input account-profile-field-input-readonly';
+
+/** One value's box: an input, or a text area for a long one; read only without `onChange`. */
+function ValueBox({ id, value, label, title, onChange }: { id: string; value: string; label: string; title?: string; onChange?: (value: string) => void }) {
   const shared = {
     id,
     value,
     title,
-    readOnly: true,
-    'aria-readonly': true as const,
+    'aria-label': label,
     placeholder: 'Not specified',
-    className: 'account-profile-field-input account-profile-field-input-readonly',
+    readOnly: !onChange,
+    onChange: onChange ? (event: { target: { value: string } }) => onChange(event.target.value) : undefined,
+    className: onChange ? INPUT : READ_ONLY,
   };
+  return isLong(value) ? <textarea {...shared} rows={3} className={cn(shared.className, 'ontology-term-field-area')} /> : <input type="text" {...shared} />;
+}
+
+/**
+ * A data property's field: one value, as a box; several, listed under its name, each with
+ * Edit and Remove at its end.
+ */
+function PropertyField({
+  index,
+  group,
+  values,
+  editable,
+  onChange,
+}: {
+  index: number;
+  group: PropertyGroup;
+  values: string[];
+  editable: boolean;
+  onChange: (values: string[]) => void;
+}) {
+  const [editing, setEditing] = useState<number | null>(null);
+  const id = `individual-property-${index}`;
+  if (group.values.length <= 1 && values.length <= 1) {
+    const value = values[0] ?? '';
+    return (
+      <div className={cn('account-profile-field', isLong(value) && 'access-policy-description-field')} key={id}>
+        <label className="account-profile-field-label" htmlFor={id} title={group.uri}>
+          {group.label}
+        </label>
+        <ValueBox id={id} value={value} label={group.label} title={group.uri} onChange={editable ? (next) => onChange([next]) : undefined} />
+      </div>
+    );
+  }
   return (
-    <div className={cn('account-profile-field', multiline && 'access-policy-description-field')} key={id}>
-      <label className="account-profile-field-label" htmlFor={id} title={title}>
-        {label}
-      </label>
-      {multiline ? <textarea {...shared} rows={3} className={cn(shared.className, 'ontology-term-field-area')} /> : <input type="text" {...shared} />}
+    <div className="account-profile-field access-policy-description-field" key={id} data-property-values={group.uri}>
+      <span className="account-profile-field-label" id={`${id}-label`} title={group.uri}>
+        {group.label} <span className="text-xs font-normal text-muted-foreground">· {values.length} values</span>
+      </span>
+      <ul className="graph-individual-values" aria-labelledby={`${id}-label`}>
+        {values.map((value, at) => (
+          <li key={at} className="graph-individual-value">
+            {editing === at && editable ? (
+              <ValueBox
+                id={`${id}-${at}`}
+                value={value}
+                label={`${group.label} ${at + 1}`}
+                onChange={(next) => onChange(values.map((old, i) => (i === at ? next : old)))}
+              />
+            ) : (
+              <span className="graph-individual-value-text" title={value}>
+                {value || <span className="text-muted-foreground">Empty</span>}
+              </span>
+            )}
+            {editable ? (
+              <span className="graph-individual-value-actions">
+                <button
+                  type="button"
+                  className="graph-individual-value-action"
+                  aria-label={editing === at ? `Done editing ${group.label} ${at + 1}` : `Edit ${group.label} ${at + 1}`}
+                  aria-pressed={editing === at}
+                  data-action="edit-value"
+                  onClick={() => setEditing(editing === at ? null : at)}
+                >
+                  <Pencil size={14} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  className="graph-individual-value-action"
+                  aria-label={`Remove ${group.label} ${at + 1}`}
+                  data-action="remove-value"
+                  onClick={() => {
+                    setEditing(null);
+                    onChange(values.filter((_, i) => i !== at));
+                  }}
+                >
+                  <X size={14} aria-hidden />
+                </button>
+              </span>
+            ) : null}
+          </li>
+        ))}
+        {!values.length ? <li className="graph-individual-value text-muted-foreground">All values removed: saving deletes them.</li> : null}
+      </ul>
     </div>
+  );
+}
+
+/** The image of a logo: a URL as it is; a storage path read from the workspace's files. */
+function useLogoSrc(workspaceId: string, logo: LogoSource | null, onFail: (value: string) => void): string | null {
+  const [blob, setBlob] = useState<{ path: string; url: string } | null>(null);
+  const onFailRef = useRef(onFail);
+  onFailRef.current = onFail;
+  const path = logo?.kind === 'path' ? logo.value : null;
+  useEffect(() => {
+    if (!path) return;
+    let url = '';
+    let active = true;
+    const encoded = path.split('/').map(encodeURIComponent).join('/');
+    // The workspace's files, else the platform's (its object storage, for platform admins).
+    const read = async () => {
+      for (const scope of ['workspace', 'platform_drive']) {
+        const response = await authFetch(`${getApiUrl()}/api/files/raw/${encoded}?${new URLSearchParams({ workspace_id: workspaceId, scope })}`);
+        if (response.ok) return response;
+      }
+      return null;
+    };
+    void read()
+      .then(async (response) => {
+        if (!active) return;
+        const type = response?.headers.get('content-type') || '';
+        if (!response || !type.startsWith('image/')) {
+          onFailRef.current(path);
+          return;
+        }
+        url = URL.createObjectURL(await response.blob());
+        if (active) setBlob({ path, url });
+      })
+      .catch(() => active && onFailRef.current(path));
+    return () => {
+      active = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [workspaceId, path]);
+  if (!logo) return null;
+  if (logo.kind === 'url') return logo.value;
+  return blob?.path === logo.value ? blob.url : null;
+}
+
+type TriplesRead = { count: number; triples: Array<{ subject: string; predicate: string; object: string; object_kind: 'literal' | 'iri' }> };
+
+/** Remove instance: every triple it is in, subject or object, removed once their count is typed. */
+function RemoveInstanceDialog({
+  workspaceId,
+  graphUri,
+  uri,
+  title,
+  onClose,
+  onRemoved,
+}: {
+  workspaceId: string;
+  graphUri: string;
+  uri: string;
+  title: string;
+  onClose: () => void;
+  onRemoved: () => void;
+}) {
+  const [read, setRead] = useState<TriplesRead | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setRead(null);
+    graphPost<TriplesRead>('nodes/triples', { workspace_id: workspaceId, graph_uri: graphUri, individual_uri: uri })
+      .then((data) => active && setRead(data))
+      .catch((failure: unknown) => active && setError(failure instanceof Error ? failure.message : 'Could not read its triples.'));
+    return () => {
+      active = false;
+    };
+  }, [workspaceId, graphUri, uri, attempt]);
+  const confirmed = read !== null && typed.trim() === String(read.count);
+  const remove = async () => {
+    if (!read || !confirmed) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await graphPost('nodes/delete', { workspace_id: workspaceId, graph_uri: graphUri, individual_uri: uri, expected_triples: read.count });
+      onRemoved();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not remove the instance.');
+      setTyped('');
+      setAttempt((value) => value + 1);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const term = (value: string, kind: 'literal' | 'iri') =>
+    kind === 'iri' ? (
+      <span title={value} className={value === uri ? 'font-medium' : undefined}>
+        {value === uri ? title : localName(value)}
+      </span>
+    ) : (
+      <span title={value}>“{shortenInstanceTitle(value, 60)}”</span>
+    );
+  return (
+    <Dialog
+      title={`Remove ${shortenInstanceTitle(title, 60)}`}
+      description="Removes every triple of this graph the instance is in: its own, and those that mention it as their object."
+      tone="danger"
+      size="lg"
+      dismissible={!busy}
+      onClose={onClose}
+      onSubmit={() => void remove()}
+      footer={
+        <>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="destructive" data-action="confirm-remove-instance" disabled={!confirmed || busy} onClick={() => void remove()}>
+            <Trash2 size={16} aria-hidden />
+            {busy ? 'Removing…' : `Remove ${read?.count ?? ''} triples`}
+          </Button>
+        </>
+      }
+    >
+      {error ? <Notice tone="error">{error}</Notice> : null}
+      {!read ? (
+        error ? null : <Loading label="Reading its triples…" />
+      ) : (
+        <div className="space-y-3">
+          <div className="graph-individual-remove-triples" data-remove-triples={read.count}>
+            <table className="access-policy-table ontology-term-table">
+              <thead>
+                <tr>
+                  <th>Subject</th>
+                  <th>Predicate</th>
+                  <th>Object</th>
+                </tr>
+              </thead>
+              <tbody>
+                {read.triples.map((triple, index) => (
+                  <tr key={index}>
+                    <td>{term(triple.subject, 'iri')}</td>
+                    <td title={triple.predicate}>{localName(triple.predicate)}</td>
+                    <td>{term(triple.object, triple.object_kind)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <label className="account-profile-field">
+            <span className="account-profile-field-label">
+              Type <strong>{read.count}</strong>, the number of triples, to remove them
+            </span>
+            <input className={INPUT} inputMode="numeric" value={typed} data-autofocus aria-label="Number of triples" onChange={(event) => setTyped(event.target.value)} />
+          </label>
+        </div>
+      )}
+    </Dialog>
   );
 }
 
@@ -230,15 +509,101 @@ export function GraphIndividualPage({
     instance_uri: uri,
   });
   const data = detail.data;
+  // The classes of the instance's graph, for its Type.
+  const catalogRead = explorerRequest({ scope: 'workspace', workspaceId }, 'catalog', { graph_uris: [graphUri] });
+  const catalog = useGraphRequest<ExplorerCatalog>(catalogRead.endpoint, catalogRead.body, canWrite);
   const title = data ? resolveInstanceDisplayTitle({ uri, label: data.label, dataProperties: data.data_properties }) : localName(uri);
   const classUri = data?.class_uri || '';
   const classLabel = data?.class_label || (classUri ? localName(classUri) : '');
-  const bucket = bucketOf(classUri);
-  const properties = data ? sortInstanceProperties(data.data_properties ?? []) : [];
+  const groups = useMemo(() => groupProperties(data?.data_properties ?? []), [data]);
   const relations = data?.relations ?? [];
 
+  const [values, setValues] = useState<ValuesDraft>({});
+  const [type, setType] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  // A new read of the instance (after Save, or another) starts a new draft.
+  useEffect(() => {
+    setValues({});
+    setType(data?.class_uri || '');
+  }, [data]);
+
+  const typeChange = { from: classUri, to: type || classUri };
+  const dirty = canWrite && isDirty(groups, values, typeChange);
+  const bucket = bucketOf(typeChange.to);
+  // The classes of the graph's instances (not their BFO ancestors); two of one label told apart.
+  const classes = useMemo(() => {
+    const listed = (catalog.data?.classes ?? [])
+      .filter((item) => item.count > 0 || item.uri === classUri)
+      .map((item) => ({ uri: item.uri, label: item.label || localName(item.uri) }));
+    if (classUri && !listed.some((item) => item.uri === classUri)) listed.push({ uri: classUri, label: classLabel });
+    const seen = new Map<string, number>();
+    for (const item of listed) seen.set(item.label.toLowerCase(), (seen.get(item.label.toLowerCase()) ?? 0) + 1);
+    return listed
+      .map((item) => ((seen.get(item.label.toLowerCase()) ?? 0) > 1 ? { ...item, label: `${item.label} (${item.uri.replace(/^https?:\/\//, '')})` } : item))
+      .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+  }, [catalog.data, classUri, classLabel]);
+
+  // Its logo: a logo property's, else a hasLogo instance's.
+  const hasLogo = relations.find((relation) => relation.role === 'domain' && isHasLogoRelation(relation.predicate_uri, relation.predicate_label));
+  const logoInstance = useGraphRequest<InstanceDetail>(
+    'discovery/instance-detail',
+    { workspace_id: workspaceId, graph_uri: graphUri, instance_uri: hasLogo?.other_uri ?? '' },
+    Boolean(hasLogo),
+  );
+  const logos = useMemo(() => {
+    const own = draftLogos(groups, values);
+    const linked = logoInstance.data ? logoOfLogoInstance(logoInstance.data.data_properties ?? []) : null;
+    return linked ? [...own, linked] : own;
+  }, [groups, values, logoInstance.data]);
+  // One that does not load (a private asset, a dead link) gives way to the next.
+  const [failedLogos, setFailedLogos] = useState<string[]>([]);
+  const logo = logos.find((item) => !failedLogos.includes(item.value)) ?? null;
+  const logoSrc = useLogoSrc(workspaceId, logo, (value) => setFailedLogos((old) => [...old, value]));
+  const setLogo = (kind: 'url' | 'path' | null, value = '') => {
+    const next = { ...values };
+    for (const group of groups) {
+      if (isLogoUrlProperty(group.uri, group.label) || isLogoPathProperty(group.uri, group.label)) {
+        if (kind === null) next[group.uri] = [];
+      }
+    }
+    if (kind) {
+      const predicate = logoPredicate(groups, kind);
+      const current = groups.find((group) => group.uri === predicate);
+      const others = (predicate in next ? next[predicate] : current?.values ?? []).filter((old) => old !== value);
+      // A new URL leads the logo's values; a path replaces the path.
+      next[predicate] = kind === 'url' ? [value, ...others] : [value];
+    }
+    setValues(next);
+  };
+
+  const save = async () => {
+    if (!dirty) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const { remove, add } = saveChanges(groups, values, typeChange);
+      await graphPost('nodes/save', { workspace_id: workspaceId, graph_uri: graphUri, individual_uri: uri, remove, add });
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 2000);
+      window.dispatchEvent(new Event('graph-cache-refresh'));
+      detail.refresh();
+    } catch (failure) {
+      setSaveError(failure instanceof Error ? failure.message : 'The change could not be saved. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+  const discard = () => {
+    setValues({});
+    setType(classUri);
+    setSaveError(null);
+  };
+
   let body: ReactNode;
-  if (detail.loading) body = <Loading label="Loading instance…" />;
+  if (detail.loading && !data) body = <Loading label="Loading instance…" />;
   else if (detail.error || !data)
     body = (
       <Notice tone="error">
@@ -257,62 +622,108 @@ export function GraphIndividualPage({
               name={<span title={shortenInstanceTitle(title) === title ? undefined : title}>{shortenInstanceTitle(title)}</span>}
               id={uri}
               badge={<span className="platform-users-badge access-policy-badge">Instance</span>}
+              meta={
+                <span className="flex flex-wrap items-center gap-2" data-instance-bucket="">
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full border" style={{ backgroundColor: bucket.color, borderColor: bucket.border }} aria-hidden />
+                  <span title={bucket.uri || bucket.description}>{bfoBucketName(bucket)}</span>
+                </span>
+              }
               avatar={
                 <div className="account-profile-avatar-wrapper ontology-term-avatar">
-                  <OntologyTopicIcon subject={{ id: classUri, name: classLabel || title, type: 'entity' }} />
+                  <ImageSquare
+                    src={logoSrc}
+                    alt={`${title} logo`}
+                    label={title}
+                    fallback={<OntologyTopicIcon subject={{ id: typeChange.to, name: classLabel || title, type: 'entity' }} />}
+                    currentPath={logo?.kind === 'path' ? logo.value : null}
+                    sources={['upload', 'url', 'path']}
+                    description="Saved in this instance's logo (a URL) or logo_path (a file path), with Save changes."
+                    disabled={!canWrite}
+                    disabledReason="Your role in this graph cannot change this instance"
+                    onCommit={canWrite ? async (value) => setLogo(value ? 'url' : null, value ?? '') : undefined}
+                    onCommitPath={canWrite ? async (path) => setLogo('path', path) : undefined}
+                    onUpload={canWrite ? (file) => uploadObjectImage(workspaceId, file) : undefined}
+                    onImageError={() => logo && setFailedLogos((old) => [...old, logo.value])}
+                  />
                 </div>
               }
               actions={
                 canWrite ? (
-                  <Link className="org-settings-primary-button" data-action="edit-individual" href={individualHref(workspaceId, graphUri, classUri, uri)}>
-                    Edit
-                  </Link>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void save()}
+                      disabled={!dirty || saving}
+                      data-action="save-individual"
+                      className={saved ? 'org-settings-primary-button org-settings-primary-button-saved' : 'org-settings-primary-button'}
+                    >
+                      <Save size={16} aria-hidden />
+                      {saved ? 'Saved!' : saving ? 'Saving...' : 'Save changes'}
+                    </button>
+                    <button type="button" className="org-member-detail-remove-button" data-action="remove-individual" onClick={() => setRemoving(true)}>
+                      <Trash2 size={16} aria-hidden />
+                      Remove instance
+                    </button>
+                  </>
                 ) : undefined
               }
             />
+            {saveError ? <Notice tone="error">{saveError}</Notice> : null}
+            {dirty ? (
+              <div className="org-settings-general-draft" role="status">
+                <p className="org-settings-general-draft-text">Unsaved changes.</p>
+                <button type="button" onClick={discard} className="org-settings-general-draft-discard">
+                  Discard changes
+                </button>
+              </div>
+            ) : null}
             <Card>
               <div className="account-profile-form-grid">
-                {field(
-                  'individual-bfo',
-                  'BFO 7 buckets',
-                  <span className="flex flex-wrap items-center gap-2">
-                    <span className="h-2.5 w-2.5 shrink-0 rounded-full border" style={{ backgroundColor: bucket.color, borderColor: bucket.border }} aria-hidden />
-                    <span title={bucket.uri || bucket.description}>
-                      {bfoBucketName(bucket)}
-                    </span>
-                  </span>,
+                {canWrite ? (
+                  <div className="account-profile-field">
+                    <label className="account-profile-field-label" htmlFor="individual-type">
+                      Type
+                    </label>
+                    <select id="individual-type" className={INPUT} value={typeChange.to} data-field="type" onChange={(event) => setType(event.target.value)}>
+                      {!typeChange.to ? <option value="">Not typed</option> : null}
+                      {classes.map((item) => (
+                        <option key={item.uri} value={item.uri} title={item.uri}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  field(
+                    'individual-type',
+                    'Type',
+                    classUri ? (
+                      <Link className="text-workspace-accent hover:underline" href={classDefinitionHref(workspaceId, classUri)} title={classUri}>
+                        {classLabel}
+                      </Link>
+                    ) : (
+                      <span className="text-muted-foreground">Not typed</span>
+                    ),
+                  )
                 )}
-                {field(
-                  'individual-class',
-                  'Instance of',
-                  classUri ? (
-                    <Link className="text-workspace-accent hover:underline" href={classDefinitionHref(workspaceId, classUri)} title={classUri}>
-                      {classLabel}
-                    </Link>
-                  ) : (
-                    <span className="text-muted-foreground">Not typed</span>
-                  ),
-                )}
-                {readOnlyText('individual-graph', 'Graph', graphLabel || localName(graphUri), graphUri)}
-                {properties.map((property, index) =>
-                  readOnlyText(
-                    `individual-property-${index}`,
-                    property.predicate_label || localName(property.predicate_uri),
-                    property.value,
-                    property.predicate_uri,
-                  ),
-                )}
+                <div className="account-profile-field">
+                  <label className="account-profile-field-label" htmlFor="individual-graph" title={graphUri}>
+                    Graph
+                  </label>
+                  <ValueBox id="individual-graph" value={graphLabel || localName(graphUri)} label="Graph" title={graphUri} />
+                </div>
+                {groups.map((group, index) => (
+                  <PropertyField
+                    key={group.uri}
+                    index={index}
+                    group={group}
+                    values={draftValues(group, values)}
+                    editable={canWrite}
+                    onChange={(next) => setValues((old) => ({ ...old, [group.uri]: next }))}
+                  />
+                ))}
               </div>
             </Card>
-            <IndividualNetworkBlock
-              workspaceId={workspaceId}
-              graphUri={graphUri}
-              graphLabel={graphLabel}
-              detail={data}
-              title={title}
-              bucketOf={bucketOf}
-              onOpenIndividual={onOpenIndividual}
-            />
             <Card flush title="Relationships" description={`${relations.length} ${relations.length === 1 ? 'link' : 'links'} to other instances of this graph.`}>
               {relations.length ? (
                 <div className="overflow-x-auto">
@@ -349,8 +760,31 @@ export function GraphIndividualPage({
                 <p className="access-policy-muted p-4">No relationships recorded for this instance.</p>
               )}
             </Card>
+            <IndividualNetworkBlock
+              workspaceId={workspaceId}
+              graphUri={graphUri}
+              graphLabel={graphLabel}
+              detail={data}
+              title={title}
+              bucketOf={bucketOf}
+              onOpenIndividual={onOpenIndividual}
+            />
           </section>
         </div>
+        {removing ? (
+          <RemoveInstanceDialog
+            workspaceId={workspaceId}
+            graphUri={graphUri}
+            uri={uri}
+            title={title}
+            onClose={() => setRemoving(false)}
+            onRemoved={() => {
+              setRemoving(false);
+              window.dispatchEvent(new Event('graph-cache-refresh'));
+              onClose();
+            }}
+          />
+        ) : null}
       </article>
     );
 
