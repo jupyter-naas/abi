@@ -67,6 +67,71 @@ def test_the_module_configuration_accepts_a_name() -> None:
 
 
 @pytest.mark.asyncio
+async def test_the_tenant_gives_its_domain_and_ontology_namespace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config.settings, "tenant", TenantConfig(domain="example.org"))
+    monkeypatch.setattr(config.settings, "ontology_base_uri", None)
+    tenant = await TenantService(InMemoryPlatformColorsStore()).get_tenant_config()
+    assert (tenant.domain, tenant.ontology_namespace) == (
+        "example.org",
+        "https://ontology.example.org/",
+    )
+
+
+@pytest.mark.asyncio
+async def test_without_a_domain_the_namespace_is_the_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config.settings, "tenant", TenantConfig())
+    monkeypatch.setattr(config.settings, "ontology_base_uri", None)
+    tenant = await TenantService(InMemoryPlatformColorsStore()).get_tenant_config()
+    assert (tenant.domain, tenant.ontology_namespace) == (None, "http://ontology.naas.ai/")
+
+
+@pytest.mark.asyncio
+async def test_a_configured_namespace_wins_over_the_domain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config.settings, "tenant", TenantConfig(domain="example.org"))
+    monkeypatch.setattr(config.settings, "ontology_base_uri", "https://kg.acme.example/")
+    tenant = await TenantService(InMemoryPlatformColorsStore()).get_tenant_config()
+    assert tenant.ontology_namespace == "https://kg.acme.example/"
+
+
+def test_get_api_tenant_answers_the_domain_and_namespace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from naas_abi.apps.nexus.apps.api.app.services.tenant.adapters.primary import (
+        tenant__primary_adapter__FastAPI as tenant_endpoint,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.tenant.runtime import get_tenant_service
+
+    monkeypatch.setattr(config.settings, "tenant", TenantConfig(domain="example.org"))
+    monkeypatch.setattr(config.settings, "ontology_base_uri", None)
+    app = FastAPI()
+    app.include_router(tenant_endpoint.router, prefix="/api/tenant")
+    app.dependency_overrides[get_tenant_service] = lambda: TenantService(
+        InMemoryPlatformColorsStore()
+    )
+    body = TestClient(app).get("/api/tenant").json()
+    assert (body["domain"], body["ontology_namespace"]) == (
+        "example.org",
+        "https://ontology.example.org/",
+    )
+
+
+def test_the_tenant_domain_must_be_a_host_name() -> None:
+    from pydantic import ValidationError
+
+    assert TenantConfig(domain=" Example.org ").domain == "example.org"
+    with pytest.raises(ValidationError):
+        TenantConfig(domain="https://example.org/")
+
+
+@pytest.mark.asyncio
 async def test_without_stored_colors_the_configuration_decides(service) -> None:
     tenant = await service.get_tenant_config()
     assert (tenant.primary_color, tenant.accent_color) == ("#003366", "#0055AA")

@@ -10,7 +10,11 @@ export type ResourcePolicy = {
   enabled?: string[];
   read?: string[];
   write?: string[];
+  /** Graphs: the ones the organization shares with all its workspaces (read; its admins'). */
+  organization?: string[];
   read_all?: boolean;
+  /** Graphs: every graph `read_all` reads is edited too (the schema graph excepted). */
+  write_all?: boolean;
   include_owned?: boolean;
   allow_create?: boolean;
 };
@@ -32,6 +36,8 @@ export type ResourceRow = ResourceEntry & {
   enabled: boolean;
   /** Graphs: included as a graph created in this workspace. */
   ownedIncluded: boolean;
+  /** Graphs: read because the organization shares it with all its workspaces. */
+  organizationShared: boolean;
   readable: boolean;
   editable: boolean;
 };
@@ -41,8 +47,15 @@ export function resourceRows(kind: ResourceKind, catalog: readonly ResourceEntry
   return catalog.map((item) => {
     const enabled = !!draft.enabled?.includes(item.id);
     const ownedIncluded = !!draft.include_owned && !!item.owned;
-    const editable = !item.read_only && (ownedIncluded || !!draft.write?.includes(item.id));
-    const readable = !!draft.read_all || ownedIncluded || !!draft.read?.includes(item.id) || !!draft.write?.includes(item.id);
+    const organizationShared = !!draft.organization?.includes(item.id);
+    const editable =
+      !item.read_only && (ownedIncluded || (!!draft.read_all && !!draft.write_all) || !!draft.write?.includes(item.id));
+    const readable =
+      !!draft.read_all ||
+      ownedIncluded ||
+      organizationShared ||
+      !!draft.read?.includes(item.id) ||
+      !!draft.write?.includes(item.id);
     const access: ResourceAccess =
       kind === 'ontologies'
         ? enabled
@@ -50,10 +63,10 @@ export function resourceRows(kind: ResourceKind, catalog: readonly ResourceEntry
           : 'disabled'
         : editable
           ? 'edit'
-          : draft.read_all || ownedIncluded || draft.read?.includes(item.id)
+          : draft.read_all || ownedIncluded || organizationShared || draft.read?.includes(item.id)
             ? 'read'
             : 'none';
-    return { ...item, access, enabled, ownedIncluded, readable, editable };
+    return { ...item, access, enabled, ownedIncluded, organizationShared, readable, editable };
   });
 }
 
@@ -145,10 +158,13 @@ export function withGraphLevel(policy: ResourcePolicy, ids: readonly string[], l
   return { ...policy, read: [...read], write: [...write] };
 }
 
-/** Whether a row can take `level` here: a graph read through "every graph" or as the
- *  workspace's own is not given one by one, and the schema graph is never edited. */
+/** Whether a row can take `level` here: a graph read through "every graph", as the
+ *  workspace's own or as the organization's shared one is not given (read) one by one, and
+ *  the schema graph is never edited. */
 export function graphLevelFits(row: ResourceRow, level: GraphLevel, policy: ResourcePolicy): boolean {
   if (row.ownedIncluded) return false;
-  if (level === 'edit') return !row.read_only;
+  if (level === 'edit') return !row.read_only && !(policy.read_all && policy.write_all);
+  // Shared by the organization: read whatever this workspace gives it.
+  if (row.organizationShared) return false;
   return !policy.read_all;
 }

@@ -23,6 +23,12 @@ import {
   EXPLORER_MENU_FOOTER_PX,
   EXPLORER_MENU_SIZE,
   placeExplorerMenu,
+  RECENTS_FIRST,
+  RECENTS_MAX,
+  RECENTS_STEP,
+  nextRecentsCount,
+  recentFilesQuery,
+  recentsFailure,
 } from './files-explorer';
 
 describe('normalizeExplorerPath', () => {
@@ -291,5 +297,35 @@ describe('placeExplorerMenu', () => {
     expect(placed.placement).toBe('above');
     expect(placed.top + EXPLORER_MENU_SIZE.height).toBeLessThanOrEqual(viewport.height - EXPLORER_MENU_FOOTER_PX);
     expect(placed.top).toBeLessThan(bottom);
+  });
+});
+
+describe('Recents', () => {
+  it('asks the recents of the workspace, twenty at most', () => {
+    expect(RECENTS_MAX).toBe(20);
+    expect(Object.fromEntries(new URLSearchParams(recentFilesQuery('ws-1')))).toEqual({
+      workspace_id: 'ws-1',
+      limit: '20',
+    });
+  });
+
+  it('shows three, then five more per "See more", never past what there is', () => {
+    expect(RECENTS_FIRST).toBe(3);
+    expect(RECENTS_STEP).toBe(5);
+    expect(nextRecentsCount(3, 20)).toBe(8);
+    expect(nextRecentsCount(13, 20)).toBe(18);
+    expect(nextRecentsCount(18, 20)).toBe(20);
+    expect(nextRecentsCount(18, 40)).toBe(20);
+    expect(nextRecentsCount(3, 6)).toBe(6);
+    expect(nextRecentsCount(3, 2)).toBe(3);
+  });
+
+  it('hides the group without the right to list, shows an error otherwise', () => {
+    expect(recentsFailure(401)).toBe('closed');
+    expect(recentsFailure(403)).toBe('closed');
+    expect(recentsFailure(404)).toBe('closed');
+    expect(recentsFailure(500)).toBe('error');
+    expect(recentsFailure(503)).toBe('error');
+    expect(recentsFailure(null)).toBe('error');
   });
 });

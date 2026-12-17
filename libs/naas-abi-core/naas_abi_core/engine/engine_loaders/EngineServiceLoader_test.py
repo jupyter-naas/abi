@@ -60,6 +60,39 @@ def test_nats_mode_loads_every_service_without_module_dependencies(monkeypatch):
     assert _available(services) == {*ON_DEMAND, "bus"}
 
 
+def test_the_snapshot_service_is_built_over_the_triple_store_and_object_storage(
+    monkeypatch,
+):
+    services = _loader(monkeypatch, {}).load_services({})
+
+    snapshots = services.triple_store_snapshot
+    assert snapshots.triple_store is services.triple_store
+    assert snapshots.object_storage is services.object_storage
+
+
+def test_no_snapshot_service_without_object_storage_or_when_disabled(monkeypatch):
+    from naas_abi_core.services.triple_store.TripleStoreService import (
+        TripleStoreService,
+    )
+
+    services = _loader(monkeypatch, None).load_services(
+        {"m": ModuleDependencies(modules=[], services=[TripleStoreService])}
+    )
+    assert not services.triple_store_snapshot_available()
+
+    disabled = {
+        "triple_store": {
+            "triple_store_adapter": {
+                "adapter": "oxigraph_embedded",
+                "config": {"store_path": "storage/triplestore/oxigraph"},
+            },
+            "snapshots": {"enabled": False},
+        }
+    }
+    services = _loader(monkeypatch, {}, disabled).load_services({})
+    assert not services.triple_store_snapshot_available()
+
+
 def test_without_nats_only_declared_services_load(monkeypatch):
     services = _loader(monkeypatch, None).load_services(
         {"m": ModuleDependencies(modules=[], services=[DocumentService])}
