@@ -229,12 +229,12 @@ export default function HomePage() {
           framing={backgroundFraming}
           className="absolute inset-0"
         />
-        <div className={cn('relative z-10 flex h-full w-full', isMobile ? 'flex-col overflow-auto' : 'flex-row')}>
+        <div className={cn('relative z-10 h-full w-full', isMobile && 'flex flex-col overflow-auto')}>
         {isMobile && widgets}
         <div
           className={cn(
-            'flex min-w-0 flex-1 content-start flex-wrap items-start gap-x-7 gap-y-8 p-8',
-            !isMobile && 'overflow-auto',
+            'flex min-w-0 content-start flex-wrap items-start gap-x-7 gap-y-8 p-8',
+            !isMobile && 'h-full overflow-auto',
           )}
         >
           {surfaceIcons.map((section) => (

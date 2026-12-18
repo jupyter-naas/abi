@@ -18,9 +18,21 @@ class HomeWidget:
     type: str
     size: str = "small"
     config: dict[str, Any] = field(default_factory=dict)
+    # Its cell on the desk grid (column, row), chosen by dragging it; None: the web app
+    # places it in the first free cell.
+    x: int | None = None
+    y: int | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {"id": self.id, "type": self.type, "size": self.size, "config": self.config}
+        out: dict[str, Any] = {
+            "id": self.id,
+            "type": self.type,
+            "size": self.size,
+            "config": self.config,
+        }
+        if self.x is not None and self.y is not None:
+            out["x"], out["y"] = self.x, self.y
+        return out
 
 
 class HomeWidgetsStorePort(ABC):

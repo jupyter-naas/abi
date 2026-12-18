@@ -7,7 +7,10 @@ import {
   availableWidgetKinds,
   isHttpUrl,
   linkLabel,
-  moveWidget,
+  canDropWidget,
+  deskCells,
+  dropWidget,
+  placeWidgets,
   removeWidget,
   updateWidget,
   visibleWidgets,
@@ -47,13 +50,54 @@ describe('layout edits', () => {
     expect(addWidget(full, widgetKind('clock')!)).toBe(full);
   });
 
-  it('removes, resizes and moves', () => {
+  it('removes and resizes', () => {
     const layout = [w('a'), w('b'), w('c')];
     expect(removeWidget(layout, 'b').map((x) => x.id)).toEqual(['a', 'c']);
     expect(updateWidget(layout, 'b', { size: 'large' })[1].size).toBe('large');
-    expect(moveWidget(layout, 'c', { targetId: 'a' }).map((x) => x.id)).toEqual(['c', 'a', 'b']);
-    expect(moveWidget(layout, 'a', { offset: 1 }).map((x) => x.id)).toEqual(['b', 'a', 'c']);
-    expect(moveWidget(layout, 'a', { offset: -1 })).toBe(layout);
+  });
+});
+
+describe('the desk grid', () => {
+  const at = (id: string, x: number, y: number, size: HomeWidget['size'] = 'small'): HomeWidget => ({
+    ...w(id),
+    size,
+    x,
+    y,
+  });
+  const cells = (layout: HomeWidget[], columns: number) =>
+    placeWidgets(layout, columns).map((x) => [x.id, x.x, x.y]);
+
+  it('counts the cells that fit, never fewer than the widest widget', () => {
+    expect(deskCells(1100)).toBe(6);
+    expect(deskCells(100)).toBe(2);
+  });
+
+  it('keeps a dragged widget on its cell and puts the others from the right edge down', () => {
+    expect(cells([at('a', 0, 0), w('b'), { ...w('c'), size: 'medium' }], 6)).toEqual([
+      ['a', 0, 0],
+      ['b', 5, 0],
+      ['c', 3, 0],
+    ]);
+  });
+
+  it('pulls a widget left on a narrower desk, and moves one that would cover another', () => {
+    expect(cells([at('a', 9, 0, 'medium')], 4)).toEqual([['a', 2, 0]]);
+    expect(cells([at('a', 0, 0, 'large'), at('b', 1, 1)], 4)).toEqual([
+      ['a', 0, 0],
+      ['b', 3, 0],
+    ]);
+  });
+
+  it('drops a widget on a free cell, and refuses a taken cell or one off the grid', () => {
+    const layout = [at('a', 0, 0), at('b', 2, 0)];
+    const moved = dropWidget(layout, 'a', 4, 3, 6);
+    expect(moved.map((x) => [x.id, x.x, x.y])).toEqual([
+      ['a', 4, 3],
+      ['b', 2, 0],
+    ]);
+    expect(dropWidget(layout, 'a', 2, 0, 6)).toBe(layout);
+    expect(canDropWidget(layout, 'a', 6, 0, 6)).toBe(false);
+    expect(canDropWidget(layout, 'a', -1, 0, 6)).toBe(false);
   });
 });
 

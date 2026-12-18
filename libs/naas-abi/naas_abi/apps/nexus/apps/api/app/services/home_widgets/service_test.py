@@ -85,6 +85,22 @@ async def test_a_bad_layout_is_refused(service, layout) -> None:
         await service.replace(ADMIN, "ws-1", layout)
 
 
+async def test_a_widget_keeps_the_cell_it_was_dragged_to(service) -> None:
+    await service.replace(ADMIN, "ws-1", [w("k", "clock", x=5, y=2), w("n", "note")])
+    widgets = await service.read(ADMIN, "ws-1")
+    assert [(x.id, x.x, x.y) for x in widgets] == [("k", 5, 2), ("n", None, None)]
+    assert "x" not in widgets[1].as_dict()
+
+
+@pytest.mark.parametrize(
+    "cell",
+    [{"x": -1, "y": 0}, {"x": 0, "y": 64}, {"x": "1", "y": 0}, {"x": True, "y": 0}, {"x": 1}],
+)
+async def test_a_cell_off_the_grid_is_refused(service, cell) -> None:
+    with pytest.raises(InvalidLayout):
+        await service.replace(ADMIN, "ws-1", [w("k", "clock", **cell)])
+
+
 async def test_links_keep_their_label_and_url(service) -> None:
     links = [{"label": "Site", "url": "https://frv.example/a"}]
     await service.replace(ADMIN, "ws-1", [w("l", "links", config={"links": links})])

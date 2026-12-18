@@ -27,6 +27,9 @@ export interface HomeWidget {
   type: HomeWidgetType;
   size: HomeWidgetSize;
   config: HomeWidgetConfig;
+  /** Its cell on the desk grid (column, row), where it was dragged; none: the first free cell. */
+  x?: number;
+  y?: number;
 }
 
 export interface HomeWidgetKind {
@@ -112,16 +115,91 @@ export function updateWidget(widgets: HomeWidget[], id: string, change: Partial<
   return widgets.map((widget) => (widget.id === id ? { ...widget, ...change } : widget));
 }
 
-/** Move the widget `id` to the place of `targetId` (drag and drop), or by `offset` (keys). */
-export function moveWidget(widgets: HomeWidget[], id: string, to: { targetId: string } | { offset: number }) {
-  const from = widgets.findIndex((widget) => widget.id === id);
-  if (from < 0) return widgets;
-  const index = 'targetId' in to ? widgets.findIndex((widget) => widget.id === to.targetId) : from + to.offset;
-  if (index < 0 || index >= widgets.length || index === from) return widgets;
-  const next = [...widgets];
-  const [moved] = next.splice(from, 1);
-  next.splice(index, 0, moved);
-  return next;
+/** The desk grid: square cells of CELL px, GAP px apart; a widget starts on a cell. */
+export const DESK_CELL = 160;
+export const DESK_GAP = 12;
+export const DESK_PITCH = DESK_CELL + DESK_GAP;
+export const MAX_DESK_CELL = 63;
+
+/** Columns and rows a widget takes. */
+export function widgetSpan(size: HomeWidgetSize): { w: number; h: number } {
+  return size === 'small' ? { w: 1, h: 1 } : size === 'medium' ? { w: 2, h: 1 } : { w: 2, h: 2 };
+}
+
+/** How many cells fit in a length of `px` (at least the widest widget). */
+export function deskCells(px: number): number {
+  return Math.max(2, Math.floor((px + DESK_GAP) / DESK_PITCH));
+}
+
+export interface PlacedWidget extends HomeWidget {
+  x: number;
+  y: number;
+}
+
+function overlaps(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+/**
+ * Every widget with a cell on a desk `columns` wide. A widget keeps the cell it was
+ * dragged to (pulled left when the desk is narrower); the others, and one that would
+ * cover a placed one, take the first free cell, scanning from the right edge down, so
+ * they sit away from the icons.
+ */
+export function placeWidgets(widgets: HomeWidget[], columns: number): PlacedWidget[] {
+  const taken: { x: number; y: number; w: number; h: number }[] = [];
+  const fits = (box: { x: number; y: number; w: number; h: number }) => !taken.some((t) => overlaps(t, box));
+  const placed = new Map<string, PlacedWidget>();
+  const later: HomeWidget[] = [];
+  for (const widget of widgets) {
+    const { w, h } = widgetSpan(widget.size);
+    if (widget.x === undefined || widget.y === undefined) {
+      later.push(widget);
+      continue;
+    }
+    const box = { x: Math.max(0, Math.min(widget.x, columns - w)), y: widget.y, w, h };
+    if (fits(box)) {
+      taken.push(box);
+      placed.set(widget.id, { ...widget, x: box.x, y: box.y });
+    } else {
+      later.push(widget);
+    }
+  }
+  for (const widget of later) {
+    const { w, h } = widgetSpan(widget.size);
+    let spot: { x: number; y: number } | null = null;
+    for (let y = 0; y <= MAX_DESK_CELL && !spot; y += 1) {
+      for (let x = columns - w; x >= 0 && !spot; x -= 1) {
+        if (fits({ x, y, w, h })) spot = { x, y };
+      }
+    }
+    const box = { ...(spot ?? { x: 0, y: 0 }), w, h };
+    taken.push(box);
+    placed.set(widget.id, { ...widget, x: box.x, y: box.y });
+  }
+  return widgets.map((widget) => placed.get(widget.id)!);
+}
+
+/**
+ * Drop the widget `id` on the cell (x, y) of a desk `columns` wide: every widget then
+ * keeps the cell it shows. Refused (the layout comes back unchanged) off the grid or
+ * over another widget.
+ */
+export function dropWidget(widgets: HomeWidget[], id: string, x: number, y: number, columns: number): HomeWidget[] {
+  const placed = placeWidgets(widgets, columns);
+  const moving = placed.find((widget) => widget.id === id);
+  if (!moving) return widgets;
+  const { w, h } = widgetSpan(moving.size);
+  if (x < 0 || y < 0 || x + w > columns || y > MAX_DESK_CELL) return widgets;
+  const box = { x, y, w, h };
+  const blocked = placed.some((other) => other.id !== id && overlaps(box, { x: other.x, y: other.y, ...widgetSpan(other.size) }));
+  if (blocked) return widgets;
+  return placed.map((widget) => (widget.id === id ? { ...widget, x, y } : widget));
+}
+
+/** Whether the widget `id` may be dropped on (x, y): on the grid and over no other widget. */
+export function canDropWidget(widgets: HomeWidget[], id: string, x: number, y: number, columns: number): boolean {
+  return dropWidget(widgets, id, x, y, columns) !== widgets;
 }
 
 /** How many rows a list widget shows at each size. */

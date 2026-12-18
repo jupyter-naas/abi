@@ -31,6 +31,8 @@ MAX_TITLE = 80
 MAX_NOTE = 2000
 MAX_LINKS = 8
 MAX_URL = 2048
+# The desk grid's last column and row a widget may start on.
+MAX_CELL = 63
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
@@ -90,7 +92,17 @@ def parse_widget(raw: Any) -> HomeWidget:
     size = raw.get("size") or "small"
     if size not in SIZES:
         raise InvalidLayout(f"A widget's size is one of {', '.join(SIZES)}")
-    return HomeWidget(id=widget_id, type=kind, size=size, config=_config(kind, raw.get("config")))
+    x, y = raw.get("x"), raw.get("y")
+    if x is None and y is None:
+        return HomeWidget(
+            id=widget_id, type=kind, size=size, config=_config(kind, raw.get("config"))
+        )
+    cells = (x, y)
+    if any(isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= MAX_CELL for v in cells):
+        raise InvalidLayout(f"A widget's x and y are whole numbers from 0 to {MAX_CELL}")
+    return HomeWidget(
+        id=widget_id, type=kind, size=size, config=_config(kind, raw.get("config")), x=x, y=y
+    )
 
 
 def parse_layout(raw: Any) -> list[HomeWidget]:
