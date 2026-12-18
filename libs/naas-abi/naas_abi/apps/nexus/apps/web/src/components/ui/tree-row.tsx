@@ -60,7 +60,7 @@ export function TreeRow({
   className,
 }: {
   twisty?: ReactNode;
-  /** Shown on hover or focus, while the row's menu is open, and always where there is no hover (touch). */
+  /** Shown on hover or focus, while the row's menu is open, and always on phones and wherever there is no hover (touch). */
   actions?: ReactNode;
   menuOpen?: boolean;
   onContextMenu?: (event: React.MouseEvent) => void;
@@ -76,7 +76,7 @@ export function TreeRow({
       {twisty}
       {children}
       {actions ? (
-        <div className="flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/tree-row:opacity-100 group-data-[menu-open]/tree-row:opacity-100 hover-reveal">
+        <div className="flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/tree-row:opacity-100 group-data-[menu-open]/tree-row:opacity-100 max-md:opacity-100 hover-reveal">
           {actions}
         </div>
       ) : null}
