@@ -94,6 +94,9 @@ export function BackgroundImageEditor({
   keepAs?: PageKey;
 }) {
   const [source, setSource] = useState<Source>('file');
+  // The URL field takes the focus when the user picks From URL, not when the editor opens on an
+  // external wallpaper: a focused field scrolls the page down to it (#2067).
+  const [focusUrl, setFocusUrl] = useState(false);
   const [url, setUrl] = useState('');
   const [draft, setDraft] = useState<string | null>(null);
   /** The committed wallpaper being re-framed, when no new image was picked. */
@@ -134,6 +137,7 @@ export function BackgroundImageEditor({
 
   const reset = useCallback(() => {
     setSource('file');
+    setFocusUrl(false);
     setUrl('');
     setDraft(null);
     setCurrent(null);
@@ -199,9 +203,11 @@ export function BackgroundImageEditor({
     }
     if (!currentBackgroundUrl) return;
     if (!isApiBackgroundUrl(currentBackgroundUrl)) {
+      // Shown as the desk shows it, not staged: nothing waits to be saved until the user loads
+      // it (Load) to frame it, or picks another image (#2067).
       setSource('url');
       setUrl(currentBackgroundUrl);
-      void load({ url: currentBackgroundUrl });
+      setPreviewUrl(currentBackgroundUrl);
       return;
     }
     const { imageUrl, framing: saved, fileName } = parseBackgroundImageUrl(currentBackgroundUrl);
@@ -336,6 +342,7 @@ export function BackgroundImageEditor({
       aria-selected={source === value}
       onClick={() => {
         setSource(value);
+        setFocusUrl(value === 'url');
         setError(null);
       }}
       className={cn(
@@ -350,7 +357,8 @@ export function BackgroundImageEditor({
 
   const iconButton =
     'flex h-7 w-7 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40';
-  const canFrame = Boolean(previewUrl) && busy === null;
+  // An external wallpaper shown as it is (not loaded) is not framed here: Load it first.
+  const canFrame = Boolean(previewUrl) && busy === null && Boolean(draft || current);
 
   return (
     <div data-testid="background-image-editor">
@@ -403,7 +411,7 @@ export function BackgroundImageEditor({
                 onChange={(event) => setUrl(event.target.value)}
                 placeholder="https://example.com/wallpaper.jpg"
                 aria-label="Image URL"
-                autoFocus
+                autoFocus={focusUrl}
                 className="min-w-0 flex-1 border border-border bg-muted/50 px-3 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-workspace-accent"
               />
               <button

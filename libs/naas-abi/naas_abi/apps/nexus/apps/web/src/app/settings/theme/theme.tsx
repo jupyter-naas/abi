@@ -17,6 +17,7 @@ import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
 import { Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
 import { SearchBox } from '@/components/ui/search-box';
+import { StatusLine } from '@/components/ui/status-line';
 import { Progress } from '@/components/ui/progress';
 import { Loading, Spinner } from '@/components/ui/spinner';
 import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
@@ -207,6 +208,9 @@ export default function ThemePage() {
         <Notice tone="error">The workspace could not be loaded. Try again in a moment.</Notice>
         <Notice tone="warning">This key expires in 3 days.</Notice>
         <Notice tone="info">Members see this page read-only.</Notice>
+        <Row label="status line">
+          <StatusLine>Read all graphs: on.</StatusLine>
+        </Row>
       </Specimen>
 
       <Specimen id="empty" entries={sections.empty}>

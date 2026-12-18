@@ -1,5 +1,6 @@
 'use client';
 
+import { StatusLine } from '@/components/ui/status-line';
 import Link from 'next/link';
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle, ChevronDown, ChevronRight } from 'lucide-react';
@@ -210,11 +211,7 @@ export function DatasetsOffer({
           {error}
         </Notice>
       )}
-      {notice && (
-        <p className="text-xs text-muted-foreground" role="status" data-datasets-notice="">
-          {notice}
-        </p>
-      )}
+      <StatusLine marker="datasets-notice">{notice}</StatusLine>
       {state?.error && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
           {state.error}

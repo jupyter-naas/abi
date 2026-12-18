@@ -1,5 +1,6 @@
 'use client';
 
+import { StatusLine } from '@/components/ui/status-line';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
@@ -175,11 +176,7 @@ export function OntologiesOffer({
       {state && !state.editable && (
         <Notice>{access ? `Read-only: IAM does not let you change ${access.name}.` : 'No access policy yet.'}</Notice>
       )}
-      {notice && (
-        <p className="text-xs text-muted-foreground" role="status" data-ontologies-notice="">
-          {notice}
-        </p>
-      )}
+      <StatusLine marker="ontologies-notice">{notice}</StatusLine>
 
       {!state ? (
         !error && <Loading label="Loading ontologies…" />
