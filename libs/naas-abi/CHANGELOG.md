@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v8.11.2 (2026-12-18)
+
+### Bug Fixes
+
+- **nexus**: A workspace opens on its Home, not on Chat (#2083)
+  ([#2084](https://github.com/jupyter-naas/abi/pull/2084),
+  [`d106002`](https://github.com/jupyter-naas/abi/commit/d106002e25fc1619cdf427c85e612554ac86ab81))
+
+
 ## v8.11.1 (2026-12-18)
 
 ### Bug Fixes
