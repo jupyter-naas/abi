@@ -1,5 +1,6 @@
 'use client';
 
+import { getWorkspaceHomePath } from '@/lib/feature-access';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useTenant } from '@/contexts/tenant-context';
@@ -20,7 +21,8 @@ export default function WorkspaceFeatureNotAvailablePage() {
   const tenant = useTenant();
   const workspaceId = String(params.workspaceId ?? '');
   const from = searchParams.get('from');
-  const fallbackPath = `/workspace/${workspaceId}/chat`;
+  // Home: every workspace has it, whatever features it offers.
+  const fallbackPath = getWorkspaceHomePath(workspaceId);
   const blockedPath = from ? decodeURIComponent(from) : null;
 
   // Inside the workspace: its colors win over the platform's (Platform Settings › General).
