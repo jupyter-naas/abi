@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { User, Palette, Key, Shield, Bell } from 'lucide-react';
+import { User, Palette, Key, Shield } from 'lucide-react';
 
 export type AccountSettingsNavItem = {
   href: string;
@@ -15,7 +15,6 @@ export const accountSettingsNav: AccountSettingsNavItem[] = [
   { href: '/account/api-keys', label: 'API Keys', icon: Key },
   // Deactivated (not implemented yet):
   { href: '/account/security', label: 'Security', icon: Shield, enabled: false },
-  { href: '/account/notifications', label: 'Notifications', icon: Bell, enabled: false },
 ];
 
 export const accountSettingsNavVisible = accountSettingsNav.filter(

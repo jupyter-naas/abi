@@ -60,47 +60,6 @@
   overflow: hidden;
 }
 
-/* Toggle switch */
-.account-toggle {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  width: 44px;
-  height: 24px;
-  padding: 0;
-  border: none;
-  border-radius: var(--org-border-radius, 0px);
-  cursor: pointer;
-  transition: background-color 0.15s ease;
-}
-
-.account-toggle-on {
-  background-color: var(--color-primary);
-}
-
-.account-toggle-off {
-  background-color: var(--muted-bg-hex);
-}
-
-.account-toggle-knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--org-border-radius, 0px);
-  background-color: var(--color-primary-foreground);
-  transition: transform 0.15s ease;
-}
-
-.account-toggle-on .account-toggle-knob {
-  transform: translateX(20px);
-}
-
-.account-toggle-off .account-toggle-knob {
-  transform: translateX(0);
-}
-
 /* Action row (icon + title + description + action) */
 .account-action-row {
   display: flex;
