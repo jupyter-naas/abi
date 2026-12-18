@@ -19,7 +19,7 @@ The document is written in sections, one statement each, by ``sid``:
 | ``OfferJobs`` | ``module:RunJob``, ``module:ReadJobRuns`` | ``${scope}/module:job/...`` |
 | ``OfferFeatures`` | ``nexus:UseFeature`` | ``${scope}/nexus:feature/<key>`` |
 | ``OfferSearchSources`` | ``nexus:UseSearchSource`` | ``${scope}/nexus:search_source/<id>`` |
-| ``OfferOntologies`` | ``nexus:UseOntology`` | ``${scope}/nexus:ontology_file/<ref>`` |
+| ``OfferOntologies`` | ``nexus:UseOntology`` | ``${scope}/nexus:ontology_file/<ref>``, or ``*``: every ontology file |
 | ``OfferOntologiesOrg`` | ``nexus:UseOntology`` | the same, for each ontology the organization shares with all its workspaces (a created ontology's IRI; ADR ``20261202_graph_shared_with_organization``) |
 | ``OfferModels`` | ``nexus:UseModel`` | ``${scope}/nexus:model/<canonical id>``, or ``*``: every model |
 | ``OfferDefaultModel`` | ``nexus:UseModel`` | the one model an agent whose model is not offered switches to |
@@ -123,6 +123,8 @@ MODELS_SID = "OfferModels"
 DEFAULT_MODEL_SID = "OfferDefaultModel"
 # The models section naming every model (the person's model set decides which).
 EVERY_MODEL = "*"
+# The ontologies section naming every ontology file, the ones added later too (#2016).
+EVERY_ONTOLOGY = "*"  # as ``workspace_catalog_seed.EVERY_ONTOLOGY`` reads it
 # The sections naming Nexus ids in the workspace (``${scope}/nexus:<type>/<id>``), by
 # the ``Offer`` field they fill: its sid, its action, the resource type.
 ID_SECTIONS: dict[str, tuple[str, str, str]] = {
@@ -132,8 +134,9 @@ ID_SECTIONS: dict[str, tuple[str, str, str]] = {
     "ontologies_org": (ONTOLOGIES_ORG_SID, USE_ONTOLOGY, "ontology_file"),
     "models": (MODELS_SID, USE_MODEL, "model"),
 }
-# The id sections that may name every id of their type (``*``).
-_WILDCARD_TYPES = frozenset({"model"})
+# The id sections that may name every id of their type (``*``): the models, the ontology
+# files (``EVERY_ONTOLOGY``, one ref instead of one per file, #2016).
+_WILDCARD_TYPES = frozenset({"model", "ontology_file"})
 OFFER_SIDS = frozenset(
     {
         *(sid for sid, _ in SECTIONS.values()),
@@ -705,6 +708,7 @@ def with_features(offer: Offer, features: Iterable[str]) -> Offer:
 __all__ = [
     "DEFAULT_MODEL_SID",
     "EVERY_MODEL",
+    "EVERY_ONTOLOGY",
     "FEATURES_SID",
     "MODELS_SID",
     "USE_MODEL",
@@ -849,12 +853,13 @@ def _meet(lower: Iterable[Item], upper: Iterable[Item]) -> set[Item]:
     return kept
 
 
-def _meet_models(lower: frozenset[str], upper: frozenset[str]) -> frozenset[str]:
-    """The models ``lower`` names that ``upper`` allows too (``EVERY_MODEL`` on either side
-    keeps the other's)."""
-    if EVERY_MODEL in upper:
+def _meet_ids(lower: frozenset[str], upper: frozenset[str]) -> frozenset[str]:
+    """The ids ``lower`` names that ``upper`` allows too, for a section that may name every
+    id of its type (``*``: ``EVERY_MODEL``, ``EVERY_ONTOLOGY``): ``*`` on either side keeps
+    the other's."""
+    if "*" in upper:
         return lower
-    if EVERY_MODEL in lower:
+    if "*" in lower:
         return upper
     return lower & upper
 
@@ -877,8 +882,8 @@ def within_ceiling(offer: Offer, ceiling: Offer) -> Offer:
         **{kind: frozenset(_meet(offer.items(kind), ceiling.items(kind))) for kind in SECTIONS},
         features=offer.features & ceiling.features,
         search_sources=offer.search_sources & ceiling.search_sources,
-        ontologies=offer.ontologies & ceiling.ontologies,
-        models=_meet_models(offer.models, ceiling.models),
+        ontologies=_meet_ids(offer.ontologies, ceiling.ontologies),
+        models=_meet_ids(offer.models, ceiling.models),
         default_model=default,
         graphs_no_create=offer.graphs_no_create or ceiling.graphs_no_create,
         graphs_closed=offer.graphs_closed | ceiling.graphs_closed,
@@ -950,7 +955,10 @@ def within_organization(
             **{kind: frozenset(_meet(met.items(kind), theirs.items(kind))) for kind in SECTIONS},
             features=met.features & theirs.features,
             search_sources=met.search_sources & theirs.search_sources,
-            ontologies=met.ontologies if every_file else met.ontologies & theirs.ontologies,
+            # Every ontology file (``*``, #2016) below one naming some is those it names.
+            ontologies=(
+                met.ontologies if every_file else _meet_ids(met.ontologies, theirs.ontologies)
+            ),
             models=(
                 met.models
                 if EVERY_MODEL in met.models or EVERY_MODEL in theirs.models
@@ -1022,6 +1030,14 @@ def without_denied(
         return offer
     values: dict[str, str | None] = {"scope": scope}
     bounds = [offer_of(d) for d in above if _bounds_sections(_parts_of(d))]
+    # The ontology files each allow-list above names; None for one offering every file.
+    file_bounds = [
+        None
+        if _offers_every_file(d) or EVERY_ONTOLOGY in offer_of(d).ontologies
+        else offer_of(d).ontologies
+        for d in above
+        if _bounds_sections(_parts_of(d))
+    ]
 
     def refused(action: str, pattern: str) -> bool:
         return _denied(denies, values, action, pattern, whole=True)
@@ -1088,6 +1104,23 @@ def without_denied(
                     and all(EVERY_MODEL in b.models or m in b.models for b in bounds)
                     and not refused(action, id_resource(type_name, m))
                 )
+        if (
+            name_wildcards
+            and field_name == "ontologies"
+            and EVERY_ONTOLOGY in kept
+            and touched(action, id_resource(type_name, EVERY_ONTOLOGY))
+        ):
+            # Every ontology file (#2016) a Deny reaches in part: the files the allow-lists
+            # above name, less the denied ones. The deployment's files are not known here:
+            # under organizations offering every file, it cannot be named, and stays as it
+            # is (never taken out whole, issue #2055).
+            kept.discard(EVERY_ONTOLOGY)
+            naming = [b for b in file_bounds if b is not None]
+            files = frozenset.intersection(*naming) - {EVERY_ONTOLOGY} if naming else None
+            if not files:
+                kept.add(EVERY_ONTOLOGY)
+            else:
+                kept.update(f for f in files if not refused(action, id_resource(type_name, f)))
         return frozenset(kept)
 
     default = offer.default_model
@@ -1103,8 +1136,8 @@ def without_denied(
 
 def partly_denied(offer: Offer, above: Sequence[Any], scope: str) -> dict[str, list[str]]:
     """The wildcards of ``offer`` a Deny of ``above`` reaches in part (whole modules,
-    every model), by section: what IAM would still refuse to write as it is, and
-    ``without_denied`` could not name item by item. Empty when none."""
+    every model, every ontology file), by section: what IAM would still refuse to write as
+    it is, and ``without_denied`` could not name item by item. Empty when none."""
     denies = _denies_of(above)
     values: dict[str, str | None] = {"scope": scope}
     found: dict[str, list[str]] = {}
@@ -1122,7 +1155,18 @@ def partly_denied(offer: Offer, above: Sequence[Any], scope: str) -> dict[str, l
         denies, values, USE_MODEL, id_resource("model", EVERY_MODEL), whole=False
     ):
         found["models"] = [EVERY_MODEL]
+    if EVERY_ONTOLOGY in offer.ontologies and _denied(
+        denies, values, USE_ONTOLOGY, id_resource("ontology_file", EVERY_ONTOLOGY), whole=False
+    ):
+        found["ontologies"] = [EVERY_ONTOLOGY]
     return found
+
+
+def _offers_every_file(document: Any) -> bool:
+    """Whether a policy allows every ontology file (an organization's ``EVERY_FILE``)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.ontologies_offer import EVERY_FILE_SID
+
+    return any(sid == EVERY_FILE_SID and e == "Allow" for sid, e, _a, _r in _parts_of(document))
 
 
 def _parts_of(document: Any) -> list[tuple[Any, str, list[str], list[str]]]:

@@ -35,6 +35,7 @@ Deny of theirs still wins.
 
 from __future__ import annotations
 
+import json
 import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
@@ -42,7 +43,10 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS, PINNED_FEATURES
-from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import ontology_matches_seed
+from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import (
+    is_created_ontology,
+    ontology_matches_seed,
+)
 from naas_abi.apps.nexus.apps.api.app.services.feature_access import bounds as above_bounds
 from naas_abi.apps.nexus.apps.api.app.services.feature_access.port import (
     CHOICES,
@@ -78,6 +82,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     org_of,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
+    EVERY_ONTOLOGY,
     GRAPH_FIELDS,
     SECTIONS,
     WHOLE_MODULE,
@@ -111,7 +116,7 @@ from naas_abi_core.services.iam.IAMPorts import (
 )
 from naas_abi_core.services.iam.IAMService import attachment_resource, policy_resource
 from naas_abi_core.services.iam.names import matches, substitute
-from naas_abi_core.services.iam.policy import Statement
+from naas_abi_core.services.iam.policy import MAX_DOCUMENT_BYTES, Statement
 from starlette.concurrency import run_in_threadpool
 
 _log = logging.getLogger(__name__)
@@ -698,6 +703,12 @@ def vector_rows(
     return rows
 
 
+def _document_bytes(document: Any) -> int:
+    """The size of a policy document as IAM measures it (``MAX_DOCUMENT_BYTES``)."""
+    data = document.to_dict() if hasattr(document, "to_dict") else document
+    return len(json.dumps(data, separators=(",", ":"), default=str).encode())
+
+
 def _refs_naming(entry: Mapping[str, Any] | None, ref: str, refs: Iterable[str]) -> set[str]:
     """The ``refs`` that name ``ref`` (a catalog id): itself, or any alias of its file."""
     return {
@@ -723,8 +734,9 @@ def ontology_rows(
     every file), whether the caller may assign it, and why they may not change it. A file
     the offer names stays removable; one it does not is given only by whoever may assign
     it, never one a policy above closes (``bounds``: ``closed_above``, #1913). A ref no
-    file answers to is a row of its own (``available`` false), to remove."""
-    refs = set(refs)
+    file answers to is a row of its own (``available`` false), to remove; ``*``
+    (``EVERY_ONTOLOGY``, said by ``every``) is none."""
+    refs = set(refs) - {EVERY_ONTOLOGY}
     named: set[str] = set()
     rows: list[dict[str, Any]] = []
 
@@ -740,7 +752,9 @@ def ontology_rows(
     for entry in entries:
         hits = _refs_naming(entry, entry["id"], refs)
         named |= hits
-        on, may_give = every or bool(hits), entry["id"] in assignable
+        # Every file is every file of the catalog: a created ontology is given by its IRI.
+        on = (every and not is_created_ontology(entry)) or bool(hits)
+        may_give = entry["id"] in assignable
         closed_by = above_bounds.ontology_closed_by(
             bounds, lambda above, e=entry: bool(_refs_naming(e, e["id"], above))
         )
@@ -1599,8 +1613,11 @@ class FeatureAccessService:
                     bounds=bounds,
                     every=(
                         target is not None
-                        and is_org_level(workspace_id)
-                        and ontologies_offer.has_every_file(target.document)
+                        and (
+                            ontologies_offer.has_every_file(target.document)
+                            if is_org_level(workspace_id)
+                            else EVERY_ONTOLOGY in offer.ontologies
+                        )
                     ),
                 ),
             }
@@ -1765,6 +1782,29 @@ class FeatureAccessService:
         wanted = frozenset(str(r).strip() for r in refs if str(r).strip())
         _container, record = await self._where(workspace_id)
         access_id = getattr(record, "access_policy_id", None)
+        if EVERY_ONTOLOGY in wanted:
+            # IAM bounds every file to what the chain names; said here rather than offered
+            # in name only (#2016).
+            above = await run_in_threadpool(self._above, access_id, None)
+            closed_by = above_bounds.every_ontology_closed_by(above_bounds.bounds_of(above))
+            if closed_by is not None:
+                raise ValueError(
+                    f"{closed_by} offers some ontology files only: this workspace offers "
+                    "every file once it offers every one."
+                )
+        else:
+            # Each file named: said here when they do not fit IAM's policy limit (#2016).
+            policy = await run_in_threadpool(self._gateway.policy, access_id) if access_id else None
+            if policy is not None:
+                document = with_offer(
+                    policy.document, replace(offer_of(policy.document), ontologies=wanted)
+                )
+                if _document_bytes(document) > MAX_DOCUMENT_BYTES:
+                    raise ValueError(
+                        f"Naming these {len(wanted)} ontology files goes beyond IAM's policy "
+                        f"limit ({MAX_DOCUMENT_BYTES // 1024} KB): offer every ontology "
+                        "instead, or fewer files."
+                    )
         await self._set_offer(
             user,
             workspace_id,
@@ -2123,13 +2163,17 @@ class FeatureAccessService:
         every: bool = False,
     ) -> dict[str, Any] | None:
         """The Ontologies part: the offer's refs, whether it allows every file (an
-        organization's), and a row per file (``ontology_rows``)."""
+        organization's ``EVERY_FILE``, a workspace's ``EVERY_ONTOLOGY``), the nearest policy
+        above naming some files only (``every_closed_by``: no every file below it), and a
+        row per file (``ontology_rows``)."""
         if listing is None:
             return None
+        every_closed_by = above_bounds.every_ontology_closed_by(bounds)
         if isinstance(listing, str):
             return {
                 "offered": sorted(offer.ontologies),
                 "every": every,
+                "every_closed_by": every_closed_by,
                 "rows": [],
                 "error": listing,
             }
@@ -2143,7 +2187,13 @@ class FeatureAccessService:
             bounds=bounds,
             every=every,
         )
-        return {"offered": sorted(offer.ontologies), "every": every, "rows": rows, "error": None}
+        return {
+            "offered": sorted(offer.ontologies),
+            "every": every,
+            "every_closed_by": every_closed_by,
+            "rows": rows,
+            "error": None,
+        }
 
     async def save_ontologies(
         self, user: Any, workspace_id: str, changes: Mapping[str, bool]
@@ -2153,7 +2203,12 @@ class FeatureAccessService:
         Adding a file needs the right to assign it there (``AssignOntology``,
         ``PermissionDeniedError``: 403); a ref of no file of the deployment is refused
         (``ValueError``: 422); taking one back removes every ref naming its file. IAM's
-        own rules apply to the write. Answers the offer after."""
+        own rules apply to the write. Answers the offer after.
+
+        ``*`` (``EVERY_ONTOLOGY``) switches every file, the ones added later too, as one ref
+        (#2016): on, for whoever may assign each file; off, or one file taken back from every
+        file, names the files the workspace reads (the others, then). IAM refuses every file
+        below an organization naming some only (422)."""
         if not changes:
             raise ValueError("Name an ontology to change")
         if is_org_level(workspace_id):
@@ -2172,16 +2227,51 @@ class FeatureAccessService:
         if listing is None:
             raise ValueError("This deployment lists no ontology file")
         entries, assignable = listing
-        refs = set(offer_of(policy.document).ontologies)
+        offered = set(offer_of(policy.document).ontologies)
+        every = EVERY_ONTOLOGY in offered
         by_id = {entry["id"]: entry for entry in entries}
+        catalog = [entry for entry in entries if not is_created_ontology(entry)]
+        # What every file does not cover, kept beside it: a created ontology's IRI (#1718),
+        # a ref no file answers to.
+        beside = {
+            ref
+            for ref in offered - {EVERY_ONTOLOGY}
+            if not any(_refs_naming(entry, entry["id"], {ref}) for entry in catalog)
+        }
+        files = dict(changes)
+        switch = files.pop(EVERY_ONTOLOGY, None)
+        wanted_every = switch
+        if wanted_every is None:
+            # Every file stays unless a file of the catalog is taken back from it.
+            wanted_every = every and not any(
+                not on and ref in by_id and not is_created_ontology(by_id[ref])
+                for ref, on in files.items()
+            )
+        if wanted_every and not every:
+            beyond = sorted(e["id"] for e in catalog if e["id"] not in assignable)
+            if beyond:
+                raise PermissionDeniedError(
+                    message="You may not offer every ontology file to this workspace: "
+                    f"{ASSIGNS_ONTOLOGY}."
+                )
+        if wanted_every or (every and switch is False):
+            # Every file switched off names no file of the catalog: naming each may not fit
+            # the policy (IAM's 32 KB). The workspace switches on the ones it uses.
+            refs = beside
+        elif every:
+            # A file taken back from every file names the others (``set_ontologies`` says
+            # when they do not fit).
+            refs = {entry["id"] for entry in catalog} | beside
+        else:
+            refs = offered
         wanted = set(refs)
         refused: list[str] = []
-        for ref, on in sorted(changes.items()):
+        for ref, on in sorted(files.items()):
             entry = by_id.get(ref)
             naming = _refs_naming(entry, ref, refs)
             if not on:
                 wanted -= naming
-            elif naming:
+            elif naming or (wanted_every and entry is not None and not is_created_ontology(entry)):
                 continue
             elif entry is None:
                 raise ValueError(
@@ -2190,13 +2280,16 @@ class FeatureAccessService:
             elif ref not in assignable:
                 refused.append(ref)
             else:
-                wanted.add(ref)
+                # A created ontology by its IRI, as its workspace gave it (#1718).
+                wanted.add(entry["path"] if is_created_ontology(entry) else ref)
         if refused:
             raise PermissionDeniedError(
                 message=f"You may not assign {', '.join(refused)} to this workspace: "
                 f"{ASSIGNS_ONTOLOGY}."
             )
-        if wanted != refs:
+        if wanted_every:
+            wanted.add(EVERY_ONTOLOGY)
+        if wanted != offered:
             await self.set_ontologies(user, workspace_id, sorted(wanted))
         return await self.read_offer(user, workspace_id)
 
@@ -2224,6 +2317,9 @@ class FeatureAccessService:
             raise ValueError(listing)
         entries, _assignable = listing
         by_id = {entry["id"]: entry for entry in entries}
+        # ``*``, as a workspace's page names every file (#2016): every file, or each named.
+        changes = dict(changes)
+        every_change = changes.pop(EVERY_ONTOLOGY, None)
         unknown = sorted(ref for ref, on in changes.items() if on and ref not in by_id)
         if unknown:
             raise ValueError(
@@ -2235,13 +2331,18 @@ class FeatureAccessService:
         named = {e["id"] for e in entries if every or _refs_naming(e, e["id"], refs)}
         # A ref no file answers to stays until taken back.
         stale = {r for r in refs if not any(_refs_naming(e, e["id"], {r}) for e in entries)}
+        if every_change is not None:
+            named |= set(by_id)
+            stale = set() if every_change else stale
         for ref, on in changes.items():
             if on:
                 named.add(ref)
             else:
                 named.discard(ref)
                 stale.discard(ref)
-        wanted_every = bool(entries) and named >= set(by_id) and not stale
+        wanted_every = (
+            every_change is not False and bool(entries) and named >= set(by_id) and not stale
+        )
         wanted = frozenset() if wanted_every else frozenset(named | stale)
         if wanted_every != every or wanted != refs:
 

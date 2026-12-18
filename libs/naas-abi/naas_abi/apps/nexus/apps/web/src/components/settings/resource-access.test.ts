@@ -104,6 +104,24 @@ describe('Workspace settings › Ontologies (resource access)', () => {
     expect([...mounted.host.querySelectorAll('button')].map((b) => b.textContent)).not.toContain('Save changes');
   });
 
+  it('offers every ontology, including future ones, in one save; taking one back names the others (#2016)', async () => {
+    mounted = await mount(ResourceAccessEditor, { workspaceId: 'ws-1', kind: 'ontologies' });
+    await mounted.flush();
+    const every = () =>
+      [...mounted!.host.querySelectorAll('label')]
+        .find((l) => l.textContent === 'Every ontology, including future ontologies')!
+        .querySelector('input') as HTMLInputElement;
+    expect(every().checked).toBe(false);
+    await mounted.click(every());
+    await mounted.flush();
+    expect(PUTS[0]).toMatchObject({ revision: 1, policy: { enabled: ['onto-02'], every: true } });
+    expect(notice()).toBe('Every ontology is enabled, including future ontologies.');
+    // Every row reads enabled under it.
+    expect(
+      [...mounted.host.querySelectorAll<HTMLInputElement>('[aria-label^="Enable Ontology"]')].every((box) => box.checked),
+    ).toBe(true);
+  });
+
   it("says it sets the workspace's own ontologies when another policy is picked in the column", async () => {
     mounted = await mount(ResourceAccessEditor, { workspaceId: 'ws-1', kind: 'ontologies', policyPicked: true });
     await mounted.flush();

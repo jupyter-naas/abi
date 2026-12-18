@@ -132,8 +132,15 @@ export type OntologyRow = {
 };
 
 /** The Ontologies part: the offer's refs as written, a row per file, or why they are not listed;
- *  `every`: an organization's access (or the platform's) allowing every file, the later ones too. */
-export type OfferOntologies = { offered: string[]; every?: boolean; rows: OntologyRow[]; error: string | null };
+ *  `every`: every file allowed, the later ones too (an organization's access, or a workspace's
+ *  `*`, #2016); `every_closed_by`: the nearest policy above naming some files only. */
+export type OfferOntologies = {
+  offered: string[];
+  every?: boolean;
+  every_closed_by?: string | null;
+  rows: OntologyRow[];
+  error: string | null;
+};
 
 /** What the offer gives of the graphs outside the workspace, and closes of its own. */
 export type GraphsSummary = {

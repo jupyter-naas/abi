@@ -585,6 +585,41 @@ describe('WorkspaceOfferEditor: ontologies', () => {
     expect(saveOntologies).toHaveBeenLastCalledWith('ws-1', { 'gone:Old.ttl': false });
   });
 
+  it('offers every ontology as one change, closed while a policy above names some (#2016)', async () => {
+    const after: OfferState = {
+      ...ONTOLOGIES,
+      ontologies: {
+        ...ONTOLOGIES.ontologies!,
+        offered: ['*'],
+        every: true,
+        rows: ONTOLOGIES.ontologies!.rows.map((r) => ({ ...r, offered: true })),
+      },
+    };
+    const parts = setup(ONTOLOGIES);
+    const saveOntologies = vi.fn().mockResolvedValue(after);
+    Object.assign(parts.offerApi, { saveOntologies });
+    await render(parts);
+    const every = () =>
+      document.querySelector<HTMLButtonElement>('[data-offer-ontologies-every] [role="switch"]');
+    expect(every()?.getAttribute('aria-checked')).toBe('false');
+    await mounted!.click(every());
+    await mounted!.flush();
+    expect(saveOntologies).toHaveBeenCalledWith('ws-1', { '*': true });
+    expect(every()?.getAttribute('aria-checked')).toBe('true');
+    expect(ontologySwitch('core:agent.ttl')?.getAttribute('aria-checked')).toBe('true');
+    await mounted!.unmount();
+
+    const closed = setup({
+      ...ONTOLOGIES,
+      ontologies: { ...ONTOLOGIES.ontologies!, every_closed_by: 'Acme access' },
+    });
+    await render(closed);
+    expect(every()?.disabled).toBe(true);
+    expect(document.querySelector('[data-offer-ontologies-every]')?.textContent).toContain(
+      'Acme access names some ontologies only',
+    );
+  });
+
   it('says a refusal and keeps the switch as it was', async () => {
     const parts = setup(ONTOLOGIES);
     const saveOntologies = vi.fn().mockRejectedValue(new Error('You may not assign core:agent.ttl to this workspace'));

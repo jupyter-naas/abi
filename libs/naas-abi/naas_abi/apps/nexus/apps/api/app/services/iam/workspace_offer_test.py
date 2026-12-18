@@ -743,6 +743,17 @@ def test_an_offer_within_a_ceiling_keeps_what_both_allow_and_what_either_closes(
     )
 
 
+def test_every_ontology_file_is_one_ref_met_with_what_a_ceiling_names():
+    """A workspace offering every ontology file (#2016): one resource, not one per file."""
+    document = offer_document(Offer.of(ontologies=["*"]))
+    section = [s for s in document["statements"] if s["sid"] == "OfferOntologies"]
+    assert [s["resources"] for s in section] == [["${scope}/nexus:ontology_file/*"]]
+    assert offer_of(document).ontologies == {"*"}
+    named = Offer.of(ontologies=["core:bfo.ttl"])
+    assert within_ceiling(Offer.of(ontologies=["*"]), named).ontologies == {"core:bfo.ttl"}
+    assert within_ceiling(named, Offer.of(ontologies=["*"])).ontologies == {"core:bfo.ttl"}
+
+
 # -- what its organization refuses (issue #2052) ---------------------------------------------
 
 
@@ -967,3 +978,40 @@ def test_a_configured_workspace_offers_nothing_its_organization_denies(world):
         assert (
             "documents" not in offer_of(world.iam.get_policy(w.access_policy_id).document).features
         )
+
+
+def test_every_ontology_file_within_an_organization_naming_some_is_those_files():
+    """#2016 with #2052: a new workspace asking every ontology file, below an organization
+    that names some, gets those (IAM refuses ``*`` there), not none."""
+    organization = offer_document(Offer.of(features=["chat"], ontologies=["x:a.ttl", "y:b.ttl"]))
+    offer = Offer.of(features=["chat"], ontologies=["*"])
+    assert within_organization(offer, [organization], W).ontologies == {"x:a.ttl", "y:b.ttl"}
+
+
+def test_every_ontology_file_a_deny_reaches_in_part_is_named_file_by_file():
+    from naas_abi.apps.nexus.apps.api.app.services.iam.ontologies_offer import with_every_file
+
+    naming = _with_deny(
+        offer_document(Offer.of(ontologies=["x:a.ttl", "y:b.ttl"])),
+        "nexus:UseOntology",
+        scoped_resource("ontology_file", "y:b.ttl"),
+    )
+    offer = Offer.of(features=["chat"], ontologies=["*"])
+    assert partly_denied(offer, [naming], W) == {"ontologies": ["*"]}
+    met = without_denied(offer, [naming], W)
+    assert met.ontologies == {"x:a.ttl"}
+    assert partly_denied(met, [naming], W) == {}
+    # Below an organization offering every file, nothing here names them: kept as it is
+    # (never taken out whole, issue #2055), and found.
+    every = _with_deny(
+        with_every_file(offer_document(Offer.of(features=["chat"])), True),
+        "nexus:UseOntology",
+        scoped_resource("ontology_file", "y:b.ttl"),
+    )
+    kept = without_denied(offer, [every], W)
+    assert kept.ontologies == {"*"}
+    assert partly_denied(kept, [every], W) == {"ontologies": ["*"]}
+    # Not named where the chain takes the denied part back (``name_wildcards`` False).
+    assert without_denied(offer, [naming], W, name_wildcards=False).ontologies == {"*"}
+    # No Deny reaching it: every file stays.
+    assert without_denied(offer, [offer_document(Offer.of(ontologies=["x:a.ttl"]))], W) == offer
