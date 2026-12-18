@@ -9,6 +9,7 @@ import { TopNavProvider } from '@/components/shell/topnav-content';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useWorkspacesReady } from '@/hooks/use-workspaces-ready';
 import { PlatformLoader } from '@/components/shell/platform-loader';
+import { Loading } from '@/components/ui/spinner';
 import { clearAuthFlagCookie } from '@/lib/auth-session';
 import { discardDeferredStorage } from '@/lib/deferred-storage';
 import { hasSession, selectSession, useAuthStore } from '@/stores/auth';
@@ -200,7 +201,9 @@ export default function WorkspaceShellLayout({
     }
   }, [workspacesReady, token, workspaceCount, router]);
 
-  const showShell = authReady && !!token && workspacesReady;
+  // The shell shows once the session is known (#2063); its content waits for the workspaces, in
+  // the platform's colors until the workspace's are known (`shellBrandColors`).
+  const showShell = authReady && !!token;
 
   return (
     <WorkspaceErrorBoundary>
@@ -218,7 +221,15 @@ export default function WorkspaceShellLayout({
           <TopNavProvider>
             {/* The workspace's orchestrations, read once: the rail's badge, the panel, the page. */}
             <CurrentWorkspaceOrchestrations>
-              <WorkspaceLayout>{children}</WorkspaceLayout>
+              <WorkspaceLayout>
+                {workspacesReady ? (
+                  children
+                ) : (
+                  <div data-feature-loading="" className="flex min-h-0 w-full flex-1 justify-center">
+                    <Loading label={retrying ? 'The platform is starting… retrying' : 'Loading your workspaces…'} />
+                  </div>
+                )}
+              </WorkspaceLayout>
             </CurrentWorkspaceOrchestrations>
           </TopNavProvider>
         </ShellTitleProvider>
