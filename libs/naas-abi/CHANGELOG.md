@@ -121,6 +121,37 @@
 
 <!-- version list -->
 
+## v8.9.2 (2026-12-18)
+
+### Bug Fixes
+
+- **nexus**: A data read the API never answers ends in an error after 30 s
+  ([#2070](https://github.com/jupyter-naas/abi/pull/2070),
+  [`7281887`](https://github.com/jupyter-naas/abi/commit/7281887a317e01b294faf6b682076249c6875342))
+
+- **nexus**: Bound the Office PDF preview as a long read; no listener piled on a polling signal
+  ([#2070](https://github.com/jupyter-naas/abi/pull/2070),
+  [`7281887`](https://github.com/jupyter-naas/abi/commit/7281887a317e01b294faf6b682076249c6875342))
+
+- **nexus**: Lists say loading, empty or failed, and counts wait for the final number
+  ([#2069](https://github.com/jupyter-naas/abi/pull/2069),
+  [`1cfeae8`](https://github.com/jupyter-naas/abi/commit/1cfeae8297c9a0141dcbb2503b15040f69c48f6d))
+
+- **nexus**: No empty Agents on a return to a workspace; failed reads again keep the rows
+  ([#2069](https://github.com/jupyter-naas/abi/pull/2069),
+  [`1cfeae8`](https://github.com/jupyter-naas/abi/commit/1cfeae8297c9a0141dcbb2503b15040f69c48f6d))
+
+- **nexus**: Organization › Workspaces prefetches a workspace on intent only
+  ([#2068](https://github.com/jupyter-naas/abi/pull/2068),
+  [`abfc385`](https://github.com/jupyter-naas/abi/commit/abfc385e5c8793d89353cf52b8f01d5b50cc6c3d))
+
+### Documentation
+
+- **nexus**: Organization › Workspaces prefetches on intent, as the Settings column
+  ([#2068](https://github.com/jupyter-naas/abi/pull/2068),
+  [`abfc385`](https://github.com/jupyter-naas/abi/commit/abfc385e5c8793d89353cf52b8f01d5b50cc6c3d))
+
+
 ## v8.9.1 (2026-12-18)
 
 ### Bug Fixes
