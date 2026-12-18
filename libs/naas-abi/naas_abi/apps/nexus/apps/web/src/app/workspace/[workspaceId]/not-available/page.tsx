@@ -24,7 +24,7 @@ export default function WorkspaceFeatureNotAvailablePage() {
   const from = searchParams.get('from');
   // Home: every workspace has it, whatever features it offers.
   const fallbackPath = getWorkspaceHomePath(workspaceId);
-  const section = blockedSectionLabel(from ? decodeURIComponent(from) : null);
+  const section = blockedSectionLabel(from);
 
   // Inside the workspace: its colors win over the platform's (Platform Settings › General).
   const workspaceTheme = useWorkspaceStore(
