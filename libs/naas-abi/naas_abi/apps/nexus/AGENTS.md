@@ -839,7 +839,7 @@ An answer's sources are every `http(s)` URL of its text, its tool outputs and it
 - The PDF preview is a full-screen sheet below 768 px (`useIsMobile`), the resizable side panel above.
 - Markdown tables (`components/chat/chat-table.tsx`) scroll instead of squeezing: numbers and short cells stay on one line (`isCompactCell`), prose cells keep a minimum width, and the side that hides columns fades (`useScrollEdges`, `.chat-scroll-fade`). A link whose text is a URL wraps after its separators (`url-wrap.tsx`).
 - Suggestions are a chip row above the composer on a phone (`SuggestionsBlock compact`); the disclaimer is an "i" in the toolbar on a small or short screen (`composer-disclaimer.tsx`).
-- Small chat controls take `.chat-touch-target` (`chat-components.css`): a 40×40 hit area on a coarse pointer, same look. Controls revealed on hover also show on `(hover: none)`.
+- Small chat controls take `.chat-touch-target` (`chat-components.css`), and every row's "⋮" (`.chat-list-row-menu-trigger`) has the same rule: a 40×40 hit area on a coarse pointer, same look. Controls revealed on hover also show on `(hover: none)`.
 - The composer reads "Auto" on a new chat only; in a conversation it names the agent that answers (`agentTriggerLabel`).
 
 ### Semantic CSS
