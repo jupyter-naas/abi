@@ -40,6 +40,29 @@ const nextConfig = {
         destination: '/workspace/:workspaceId/settings/general',
         permanent: true,
       },
+      // Retired pages, kept for bookmarks (the query string is carried over).
+      // The IDE and code review moved into Code; Lab is retired.
+      {
+        source: '/workspace/:workspaceId/ide',
+        destination: '/workspace/:workspaceId/code/workspaces',
+        permanent: true,
+      },
+      {
+        source: '/workspace/:workspaceId/lab',
+        destination: '/workspace/:workspaceId/code',
+        permanent: true,
+      },
+      {
+        source: '/workspace/:workspaceId/review',
+        destination: '/workspace/:workspaceId/code/pulls',
+        permanent: true,
+      },
+      // The Knowledge Graph explorer replaced Network; `class` opens the same class there.
+      {
+        source: '/workspace/:workspaceId/graph/network',
+        destination: '/workspace/:workspaceId/graph/explorer',
+        permanent: true,
+      },
     ];
   },
   async rewrites() {
