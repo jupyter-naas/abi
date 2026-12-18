@@ -73,7 +73,10 @@ export default function WorkspaceIdLayout({
         // Unknown slug: fall through to the first workspace.
       }
 
-      if (list.length === 0) return;
+      // A run its cleanup cancelled (a remount, as when the mobile shell takes
+      // over, or a newer list) must not bounce: the run that replaced it
+      // resolves the same URL.
+      if (cancelled || list.length === 0) return;
       const fallback = list[0];
       router.replace(
         `${getWorkspaceSwitchPath({
