@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   appOrigins,
-  createProbeFrame,
   isAppOrigin,
+  isPdfUrl,
+  opensInPreview,
   PREVIEW_FRAME_SANDBOX,
-  PROBE_FRAME_SANDBOX,
 } from './citation-frames';
 
 const WEB = 'https://nexus.example.com/workspace/w/chat';
@@ -31,13 +31,21 @@ describe('citation frames', () => {
     expect(appOrigins('/', WEB)).toEqual(['https://nexus.example.com', 'https://nexus.example.com']);
   });
 
-  it('keeps the probe frame without script and without an origin of the app', () => {
-    const frame = createProbeFrame('https://example.org/article');
-    expect(frame.hasAttribute('sandbox')).toBe(true);
-    expect(frame.getAttribute('sandbox')).toBe(PROBE_FRAME_SANDBOX);
-    expect(PROBE_FRAME_SANDBOX).toBe('');
-    expect(frame.getAttribute('referrerpolicy')).toBe('no-referrer');
-    expect(frame.isConnected).toBe(false);
+  it('decides where a cited link opens from the URL alone', () => {
+    const origins = appOrigins(API, WEB);
+    expect(opensInPreview('https://example.org/article', origins)).toBe(true);
+    expect(opensInPreview('https://example.org/paper.pdf?x=1', origins)).toBe(true);
+    expect(opensInPreview('https://api.nexus.example.com/api/files/report.pdf', origins)).toBe(true);
+    expect(opensInPreview('https://www.linkedin.com/in/someone', origins)).toBe(false);
+    expect(opensInPreview('https://example.org/reports/q4.csv', origins)).toBe(false);
+    expect(opensInPreview('https://example.org/download/42', origins)).toBe(false);
+    expect(opensInPreview('https://nexus.example.com/workspace/w/files', origins)).toBe(false);
+    expect(opensInPreview('javascript:alert(1)', origins)).toBe(false);
+  });
+
+  it('recognises a PDF by its path, not its query', () => {
+    expect(isPdfUrl('https://example.org/a/b.PDF')).toBe(true);
+    expect(isPdfUrl('https://example.org/a?file=b.pdf')).toBe(false);
   });
 
   it('keeps the preview frame off the app origin', () => {

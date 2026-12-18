@@ -622,10 +622,14 @@ aside.glass :focus-visible {
   line-height: 1.625;
 }
 
-/* Chat tables: the wrapper (components/chat markdown `table`) clips and scrolls,
- * so a wide GFM table stays inside the bubble instead of overflowing it. */
+/* Chat tables (components/chat/chat-table.tsx): the wrapper scrolls, so a wide
+ * GFM table stays inside the bubble. Columns keep a readable width instead of
+ * squeezing until words split ("Chang/e", "+13.7/%"): numbers and short cells
+ * stay on one line, prose cells keep a minimum width, and the side that hides
+ * more columns fades out. */
 .chat-message-body .chat-table-scroll {
   @apply my-3 w-full max-w-full overflow-x-auto rounded-lg border border-border/70;
+  overscroll-behavior-x: contain;
 }
 
 .chat-message-body .chat-table-scroll table {
@@ -635,17 +639,20 @@ aside.glass :focus-visible {
 .chat-message-body .chat-table-scroll th,
 .chat-message-body .chat-table-scroll td {
   @apply px-3 py-2 text-left align-top;
-  /* break-word, not anywhere: at cell level `anywhere` shrinks every column's
-   * min-content width, so ordinary words split too ("externa l", "bundle d").
-   * Only the long-identifier tokens below opt into mid-token breaking. */
   overflow-wrap: break-word;
   word-break: normal;
 }
 
-/* Headers never wrap: their widths are the table's min-content floor, which is
- * what keeps the body columns from being squeezed into one-word-per-line. */
-.chat-message-body .chat-table-scroll thead th {
+/* Headers, numbers and short cells never wrap: their widths are the table's
+ * floor, and the wrapper scrolls past it. */
+.chat-message-body .chat-table-scroll thead th,
+.chat-message-body .chat-table-scroll td.is-compact {
   white-space: nowrap;
+}
+
+/* Prose cells wrap at word boundaries, never down to one word per line. */
+.chat-message-body .chat-table-scroll td:not(.is-compact) {
+  min-width: 8rem;
 }
 
 .chat-message-body .chat-table-scroll thead th {
@@ -660,32 +667,22 @@ aside.glass :focus-visible {
   @apply border-b-0;
 }
 
-/* Long identifiers (`module.app:id`) are the one thing allowed to break
- * mid-token, so no single cell can force the table wider than the bubble.
- * Scoped to the inline token, not the cell: any prose beside it still wraps at
- * word boundaries. No min-width floor here — a floor is exactly what used to
- * pin the table wide and hand it to the wrapper's scrollbar. */
+/* Long identifiers (`module.app:id`) in prose cells are the one thing allowed
+ * to break mid-token, so no single cell can force the table wider. */
 .chat-message-body .chat-table-scroll code {
   @apply text-[11px];
 }
 
-.chat-message-body .chat-table-scroll td code,
-.chat-message-body .chat-table-scroll td strong {
+.chat-message-body .chat-table-scroll td:not(.is-compact) code,
+.chat-message-body .chat-table-scroll td:not(.is-compact) strong {
   overflow-wrap: anywhere;
 }
 
-/* Phone widths: six columns cannot hold full words at 390px, so trade density
- * for fit — tighter cells, wrappable headers, and mid-word breaks everywhere.
- * The wrapper keeps overflow-x-auto as the last resort if even this overflows. */
+/* Phone widths: tighter cells; the table scrolls rather than squeezes. */
 @media (max-width: 640px) {
-  .chat-message-body .chat-table-scroll thead th {
-    white-space: normal;
-  }
-
   .chat-message-body .chat-table-scroll th,
   .chat-message-body .chat-table-scroll td {
-    @apply px-2 py-1.5 text-[11px];
-    overflow-wrap: anywhere;
+    @apply px-2.5 py-1.5;
   }
 }
 

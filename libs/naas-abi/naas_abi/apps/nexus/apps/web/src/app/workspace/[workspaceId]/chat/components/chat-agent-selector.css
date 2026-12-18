@@ -598,6 +598,38 @@ button.chat-slides-composer-row:hover {
   padding-top: 0;
 }
 
+/* Phone: the suggestions as one row of chips to swipe (SuggestionsBlock
+   compact), above the composer box; the edge that hides more chips fades. */
+.chat-suggestion-chips {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 0 12px 4px;
+  scrollbar-width: none;
+}
+
+.chat-suggestion-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.chat-suggestion-chip {
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--border-hex);
+  border-radius: var(--org-border-radius, 0px);
+  background: var(--background-hex);
+  font-size: 14px;
+  color: var(--foreground-hex);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chat-suggestion-chip:active {
+  background: var(--muted-bg-hex);
+}
+
 /* Artifact-identity strip (PresentationInfoBlock / DocumentInfoBlock):
    title + version tag inside its own .chat-composer-header-toggle button,
    expandable to the commit log behind the version, like Suggestions/Files. */
@@ -735,6 +767,33 @@ button.chat-slides-composer-row:hover {
   font-size: 11px;
   line-height: 1.3;
   color: var(--muted-foreground-hex);
+}
+
+/* The disclaimer: a line under the composer, or on a small or short screen
+   an "i" in the toolbar (ComposerDisclaimerInfo), to keep the thread's room. */
+.chat-composer-disclaimer-info {
+  display: none;
+}
+
+.chat-context-usage-popover.is-end {
+  left: auto;
+  right: 0;
+}
+
+.chat-composer-disclaimer-popover {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted-foreground-hex);
+}
+
+@media (max-width: 767px), (max-height: 500px) {
+  .chat-composer-disclaimer {
+    display: none;
+  }
+
+  .chat-composer-disclaimer-info {
+    display: block;
+  }
 }
 
 @media (max-width: 767px) {
