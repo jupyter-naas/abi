@@ -11,7 +11,7 @@ import './security.css';
 export default function SecurityPage() {
   return (
     <div className="account-security-page">
-      <AccountPageHeader title="Security" subtitle="Your account and how it ends" />
+      <AccountPageHeader title="Security" subtitle="Deleting your account" />
 
       <div className="account-security-danger-card">
         <div className="account-security-danger-header">

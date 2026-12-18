@@ -415,7 +415,7 @@ src/app/account/
 
 | Component | Purpose | Used by |
 |---|---|---|
-| `AccountPageHeader` | Title + subtitle; optional `actions` slot | All 5 routes |
+| `AccountPageHeader` | Title + subtitle; optional `actions` slot | All 4 routes |
 | `AccountSectionCard` | Bordered card shell (`padded`, `stack`, `flush`, `overflowHidden`) | profile, api-keys |
 | `AccountActionRow` | Icon + title + description + action button | security |
 
