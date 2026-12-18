@@ -109,4 +109,12 @@ describe('authFetch bounds its reads (#2065)', () => {
     expect(read.value).not.toBeInstanceOf(ReadTimeoutError);
     expect((read.value as Error).name).toBe('AbortError');
   });
+
+  it("adds nothing to the caller's signal, which a poll reuses for every read", async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })));
+    const controller = new AbortController();
+    const added = vi.spyOn(controller.signal, 'addEventListener');
+    for (let i = 0; i < 20; i += 1) await authFetch('/api/workspaces/ws-1/orchestrations/failures', { signal: controller.signal });
+    expect(added).not.toHaveBeenCalled();
+  });
 });

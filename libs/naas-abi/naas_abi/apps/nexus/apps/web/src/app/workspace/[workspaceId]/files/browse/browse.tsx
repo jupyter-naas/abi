@@ -1204,8 +1204,11 @@ function FilesBrowser() {
 
     try {
       const encodedPath = file.path.split('/').map(encodeURIComponent).join('/');
+      // The server converts for up to 60 s: a long read, under its own bound (#2065).
       const response = await authFetch(
-        `/api/files/preview/pdf/${encodedPath}?${fileQueryParams}`
+        `/api/files/preview/pdf/${encodedPath}?${fileQueryParams}`,
+        {},
+        { timeoutMs: LONG_READ_TIMEOUT_MS },
       );
       if (!response.ok) {
         throw new Error(`${officeKindLabel(file)} preview unavailable right now`);

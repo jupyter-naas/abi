@@ -388,7 +388,7 @@ export const LONG_READ_TIMEOUT_MS = 10 * 60_000;
 export class ReadTimeoutError extends Error {
   readonly name = 'ReadTimeoutError';
   constructor(readonly url: string, readonly timeoutMs: number) {
-    super(`The API did not answer within ${Math.round(timeoutMs / 1000)} s. Try again.`);
+    super(`The API did not answer within ${Math.round(timeoutMs / 1000)} s.`);
   }
 }
 
@@ -401,18 +401,17 @@ const BOUNDED_METHODS = new Set(['GET', 'HEAD']);
 async function boundedFetch(url: string, init: RequestInit, timeoutMs: number | null): Promise<Response> {
   if (timeoutMs === null) return fetch(url, init);
   const controller = new AbortController();
+  // The caller's signal and the bound's, joined: nothing is added to the caller's signal, which a
+  // poll reuses for every read (one listener a read would pile up).
   const caller = init.signal;
-  if (caller) {
-    if (caller.aborted) controller.abort(caller.reason);
-    else caller.addEventListener('abort', () => controller.abort(caller.reason), { once: true });
-  }
+  const signal = caller ? AbortSignal.any([caller, controller.signal]) : controller.signal;
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
   }, timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await fetch(url, { ...init, signal });
   } catch (error) {
     if (timedOut) throw new ReadTimeoutError(url, timeoutMs);
     throw error;
