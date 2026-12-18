@@ -47,8 +47,9 @@ def _service() -> Any:
 def _scoped_service(user_id: str, workspace_id: str) -> Any | dict[str, str]:
     """The graph service bound to this caller's workspace scope, as for HTTP.
 
-    ``GraphService`` refuses every read without an access scope; this is the
-    same membership check and policy load as ``workspace_graph_service``.
+    ``GraphService`` refuses every read without an access scope. The scope is
+    loaded for the caller, as ``workspace_graph_service`` does, so IAM narrows
+    the workspace's graphs to what this user may read.
     """
     from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
         load_workspace_scope,
@@ -61,7 +62,7 @@ def _scoped_service(user_id: str, workspace_id: str) -> Any | dict[str, str]:
         if isinstance(role, dict):
             return role
         return await load_workspace_scope(
-            db, service._get_catalog_store(), workspace_id, role
+            db, service._get_catalog_store(), workspace_id, user_id
         )
 
     scope = run_db(_scope)

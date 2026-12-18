@@ -85,8 +85,8 @@ def _patch_graph_scope(monkeypatch, role="member"):
     async def _member(db, user_id, workspace_id):
         return role
 
-    async def _load(db, store, workspace_id, role):
-        loads.append((store, workspace_id, role))
+    async def _load(db, store, workspace_id, user):
+        loads.append((store, workspace_id, user))
         return SimpleNamespace(workspace_id=workspace_id)
 
     monkeypatch.setattr(graph_tools, "_service", _FakeGraphService)
@@ -103,7 +103,7 @@ def test_graph_tools_read_through_the_callers_workspace_scope(monkeypatch) -> No
 
     out = tools["list_workspace_graphs"].invoke({})
 
-    assert loads == [("catalog", "ws-1", "member")]
+    assert loads == [("catalog", "ws-1", "user-1")]
     assert [g["id"] for g in out["packs"][0]["graphs"]] == ["sales", "hr"]
 
 
