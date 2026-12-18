@@ -22,11 +22,11 @@ const rowClass =
   'flex w-full min-w-0 items-center gap-2 px-1 py-1 text-left text-[13px] text-white/90 hover:bg-white/10 disabled:hover:bg-transparent';
 
 function Title({ children }: { children: ReactNode }) {
-  return <div className="mb-1.5 truncate text-[11px] font-semibold uppercase tracking-wide text-white/60">{children}</div>;
+  return <div className="mb-1.5 truncate text-[11px] font-semibold uppercase tracking-wide text-white/80">{children}</div>;
 }
 
 function Empty({ children }: { children: ReactNode }) {
-  return <p className="text-[13px] text-white/60">{children}</p>;
+  return <p className="text-[13px] text-white/75">{children}</p>;
 }
 
 function useNow(): Date {
@@ -100,7 +100,7 @@ function LinksWidget({ widget, data }: { widget: HomeWidget; data: HomeWidgetDat
                 className={rowClass}
                 title={link.url}
               >
-                <ExternalLink size={13} className="shrink-0 text-white/60" />
+                <ExternalLink size={13} className="shrink-0 text-white/75" />
                 <span className="truncate">{linkLabel(link)}</span>
               </a>
             </li>
@@ -128,7 +128,7 @@ function ConversationsWidget({ widget, data }: { widget: HomeWidget; data: HomeW
                 disabled={!data.interactive}
                 onClick={() => data.onOpenConversation(conversation.id)}
               >
-                <MessageSquare size={13} className="shrink-0 text-white/60" />
+                <MessageSquare size={13} className="shrink-0 text-white/75" />
                 <span className="truncate">{conversation.title || 'Untitled conversation'}</span>
               </button>
             </li>
@@ -158,9 +158,9 @@ function StarredWidget({ widget, data }: { widget: HomeWidget; data: HomeWidgetD
                 title={item.path}
               >
                 {item.type === 'folder' ? (
-                  <Folder size={13} className="shrink-0 text-white/60" />
+                  <Folder size={13} className="shrink-0 text-white/75" />
                 ) : (
-                  <File size={13} className="shrink-0 text-white/60" />
+                  <File size={13} className="shrink-0 text-white/75" />
                 )}
                 <span className="truncate">{item.name}</span>
               </button>

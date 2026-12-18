@@ -44,7 +44,7 @@ const DESK_PADDING = 32;
 /** A press that moves less than this is a click, not a drag. */
 const DRAG_THRESHOLD = 5;
 
-const cardClass = 'group/widget relative min-w-0 overflow-hidden bg-black/40 p-3 text-white shadow-lg backdrop-blur-md';
+const cardClass = 'group/widget relative min-w-0 overflow-hidden bg-black/55 p-3 text-white shadow-lg backdrop-blur-md';
 
 export interface DeskIcon {
   key: string;
@@ -288,7 +288,9 @@ export function HomeWidgets({
         data-widget-control
         className={cn(
           'absolute right-2 top-2 z-10 flex gap-1 transition-opacity',
-          editing ? 'opacity-100' : 'opacity-0 focus-within:opacity-100 group-hover/widget:opacity-100',
+          editing
+            ? 'opacity-100'
+            : 'opacity-0 focus-within:opacity-100 group-hover/widget:opacity-100 [@media(hover:none)]:opacity-100',
         )}
       >
         <button
@@ -403,7 +405,7 @@ export function HomeWidgets({
           </div>
         )}
         {gallery}
-        <div className="flex content-start flex-wrap items-start gap-x-7 gap-y-8 p-8">
+        <div className="flex content-start flex-wrap items-start gap-x-7 gap-y-8 p-8 pb-28">
           {icons.map((icon) => (
             <div key={icon.key}>{icon.node}</div>
           ))}
