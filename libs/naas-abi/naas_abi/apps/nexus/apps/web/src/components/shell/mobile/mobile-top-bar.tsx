@@ -16,7 +16,7 @@ import { useShellTitle } from '../shell-title';
 import { resolveMobileTopBarTitle } from './mobile-top-bar-title';
 import { AccountMenu } from '../account-menu';
 import { toggleWorkspacesPanel } from '../toggle-workspaces-panel';
-import { PHONE_SHEET_INSETS } from './safe-area';
+import { PHONE_SHEET_INSETS, PHONE_TOP_INSET } from './safe-area';
 
 type MobileTopBarProps = {
   /** Top-level tab chrome, or an immersive detail view (chat thread, file browser). */
@@ -97,7 +97,7 @@ export function MobileTopBar({
           height would swallow the row on notched devices in standalone mode. */}
       <header
         className="flex min-h-12 flex-shrink-0 items-center gap-2 border-b border-border/60 px-2"
-        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+        style={PHONE_TOP_INSET}
       >
         {variant === 'detail' ? (
           <button

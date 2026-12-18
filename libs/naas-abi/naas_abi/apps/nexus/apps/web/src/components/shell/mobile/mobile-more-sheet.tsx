@@ -9,14 +9,10 @@ import { useFeatures } from '@/hooks/use-feature';
 import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
 import { settingsLevelReturnPath } from '@/lib/settings-scope-path';
 import { useWorkspaceStore } from '@/stores/workspace';
-import { getWorkspacePath } from '../sidebar/utils';
 import { shellTokens } from '../tokens';
-import { navEntries, type NavFeature } from '../nav-registry';
+import { navEntries, navHomePath, type NavFeature } from '../nav-registry';
 import { mobileNavTarget } from './mobile-nav-target';
 import { PHONE_SHEET_INSETS } from './safe-area';
-
-/** On a phone, Settings is Account (#2094, D3): its last page in this tab, else its list. */
-const PHONE_SETTINGS_HOME = '/account';
 
 interface MobileMoreSheetProps {
   open: boolean;
@@ -47,14 +43,15 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
   if (!mounted || !open) return null;
 
   const handleItem = (item: NavFeature) => {
-    setActivePanelSection(item.id === 'home' || item.id === 'settings' ? null : item.id);
-    // A feature: its last page in this tab, else its top; its top when it is already shown.
-    router.push(
-      item.id === 'settings'
-        ? settingsLevelReturnPath('account') ?? PHONE_SETTINGS_HOME
-        : mobileNavTarget(getWorkspacePath(currentWorkspaceId, item.home ?? item.href), pathname, featureEntryPath)
-    );
     onClose();
+    if (item.id === 'settings') {
+      // On a phone, Settings is Account (#2094, D3): its last page in this tab, else its list.
+      router.push(settingsLevelReturnPath('account') ?? '/account');
+      return;
+    }
+    setActivePanelSection(item.id === 'home' ? null : item.id);
+    // Its last page in this tab, else its top; its top when it is already shown.
+    router.push(mobileNavTarget(navHomePath(item, currentWorkspaceId), pathname, featureEntryPath));
   };
 
   return createPortal(

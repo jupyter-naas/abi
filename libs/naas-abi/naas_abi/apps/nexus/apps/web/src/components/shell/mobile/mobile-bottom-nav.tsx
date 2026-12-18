@@ -6,8 +6,7 @@ import { cn } from '@/lib/utils';
 import { useFeatures } from '@/hooks/use-feature';
 import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
 import { useWorkspaceStore } from '@/stores/workspace';
-import { getWorkspacePath } from '../sidebar/utils';
-import { isNavFeaturePath, navEntries, type NavFeature } from '../nav-registry';
+import { isNavFeaturePath, navEntries, navHomePath, type NavFeature } from '../nav-registry';
 import { mobileNavTarget } from './mobile-nav-target';
 import { PHONE_BOTTOM_INSET } from './safe-area';
 
@@ -39,7 +38,7 @@ export function MobileBottomNav({ moreOpen, onMoreToggle }: MobileBottomNavProps
     }
     setActivePanelSection(tab.id);
     // The feature's last page in this tab, else its top; its top when it is already shown.
-    router.push(mobileNavTarget(getWorkspacePath(currentWorkspaceId, tab.home ?? tab.href), pathname, featureEntryPath));
+    router.push(mobileNavTarget(navHomePath(tab, currentWorkspaceId), pathname, featureEntryPath));
   };
 
   return (

@@ -75,9 +75,14 @@ export function navFeature(id: SidebarSection | null | undefined): NavFeature | 
   return id && id !== 'workspaces' ? BY_ID.get(id) : undefined;
 }
 
-/** How ``id`` works on a phone. */
+/** How ``id`` works on a phone: what the desktop-only gate reads. */
 export function mobileLevelOf(id: NavFeatureId): MobileLevel {
-  return BY_ID.get(id)?.mobile ?? 'desktop-only';
+  return BY_ID.get(id)!.mobile;
+}
+
+/** ``entry``'s top page in the workspace ``workspaceId``. */
+export function navHomePath(entry: NavFeature, workspaceId: string | null): string {
+  return getWorkspacePath(workspaceId, entry.home ?? entry.href);
 }
 
 /** Whether the workspace turned ``entry`` on (`mergeFeatureFlags` of the role and the flags). */
