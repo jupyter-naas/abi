@@ -9,6 +9,9 @@ export const PHONE_SIDE_INSETS: CSSProperties = {
   paddingRight: 'env(safe-area-inset-right, 0px)',
 };
 
+/** Clears the notch and the status bar of a phone held upright. */
+export const PHONE_TOP_INSET: CSSProperties = { paddingTop: 'env(safe-area-inset-top, 0px)' };
+
 /** Clears the home indicator. */
 export const PHONE_BOTTOM_INSET: CSSProperties = { paddingBottom: 'env(safe-area-inset-bottom, 0px)' };
 

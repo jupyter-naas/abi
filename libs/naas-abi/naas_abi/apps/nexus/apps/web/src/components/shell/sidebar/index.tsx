@@ -31,7 +31,7 @@ import { RailBadgeMark, railLabel, useRailBadges } from './rail-badge';
 import { WorkspaceSwitcher } from '../workspace-switcher';
 import { useSettingsHref } from '@/hooks/use-avatar-settings-links';
 import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
-import { isNavFeatureOn, isNavFeaturePath, navEntries, navFeature, NAV_FEATURES, type NavFeature } from '../nav-registry';
+import { isNavFeatureOn, isNavFeaturePath, navEntries, navFeature, navHomePath, NAV_FEATURES, type NavFeature } from '../nav-registry';
 
 export function Sidebar() {
   const [mounted, setMounted] = useState(false);
@@ -191,8 +191,7 @@ export function Sidebar() {
   const pendingId = pendingSection && pendingSection.from === pathname ? pendingSection.id : null;
 
   const isSectionActive = (section: NavFeature) => {
-    if (pendingId) return pendingId === section.id;
-    return isNavFeaturePath(section, pathname, currentWorkspaceId);
+    return pendingId ? pendingId === section.id : urlSection?.id === section.id;
   };
 
   const orderedSections = useMemo(() => {
@@ -219,7 +218,7 @@ export function Sidebar() {
   const getHomePath = useCallback((sectionId: SidebarSection): string | undefined => {
     if (sectionId === 'settings') return settingsHref;
     const entry = navFeature(sectionId);
-    return getWorkspacePath(currentWorkspaceId, entry ? entry.home ?? entry.href : '/home');
+    return entry ? navHomePath(entry, currentWorkspaceId) : getWorkspacePath(currentWorkspaceId, '/home');
   }, [currentWorkspaceId, settingsHref]);
 
   // Where a click opens a section: the feature's last page in this tab, else its top.
