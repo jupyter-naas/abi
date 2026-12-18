@@ -41,6 +41,24 @@ describe('the chat pane frees the screen', () => {
     expect(store().activePanelSection).toBe('ontology');
   });
 
+  it('forgets the column it held once the user picks or closes one', () => {
+    store().setContextPanelOpen(true);
+    store().setActivePanelSection('ontology');
+    store().setActivePanelSection(null);
+
+    store().setContextPanelOpen(false);
+    expect(store().activePanelSection).toBeNull();
+  });
+
+  it('still gives it back after a look at the Workspaces picker', () => {
+    store().setContextPanelOpen(true);
+    store().setActivePanelSection('workspaces');
+    store().closeWorkspacesPanel();
+
+    store().setContextPanelOpen(false);
+    expect(store().activePanelSection).toBe('graph');
+  });
+
   it('lets a route open its column when the pane holds none', () => {
     useWorkspaceStore.setState({ activePanelSection: null });
     store().setContextPanelOpen(true);

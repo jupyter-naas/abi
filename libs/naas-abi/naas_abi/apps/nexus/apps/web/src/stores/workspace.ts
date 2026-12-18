@@ -670,6 +670,10 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       section === 'workspaces' && state.activePanelSection !== 'workspaces'
         ? state.activePanelSection
         : state.panelSectionBeforeWorkspaces,
+    // A column the user picks or closes while the chat pane is open replaces the one the
+    // pane holds: closing the pane then gives nothing back. A look at the Workspaces picker keeps it.
+    panelSectionBeforePane:
+      section && isTransientPanelSection(section) ? state.panelSectionBeforePane : null,
   })),
   lastActivePanelSection: null,
   panelSectionBeforeWorkspaces: null,
