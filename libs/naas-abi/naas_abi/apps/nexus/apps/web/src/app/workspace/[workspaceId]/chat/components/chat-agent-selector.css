@@ -606,11 +606,6 @@ button.chat-slides-composer-row:hover {
   overflow-x: auto;
   overscroll-behavior-x: contain;
   padding: 0 12px 4px;
-  scrollbar-width: none;
-}
-
-.chat-suggestion-chips::-webkit-scrollbar {
-  display: none;
 }
 
 .chat-suggestion-chip {

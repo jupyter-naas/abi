@@ -290,7 +290,7 @@ function PreviewPanel({ url, onClose, width }: { url: string; onClose: () => voi
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          className="chat-touch-target relative flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="chat-touch-target flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
           title="Open in new tab"
         >
           <ExternalLink size={14} />
@@ -298,7 +298,7 @@ function PreviewPanel({ url, onClose, width }: { url: string; onClose: () => voi
         <button
           type="button"
           onClick={handleReload}
-          className="chat-touch-target relative flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="chat-touch-target flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
           title="Reload"
         >
           <RefreshCw size={13} />
@@ -306,7 +306,7 @@ function PreviewPanel({ url, onClose, width }: { url: string; onClose: () => voi
         <button
           type="button"
           onClick={onClose}
-          className="chat-touch-target relative flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="chat-touch-target flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
           title="Close"
         >
           <X size={14} />
@@ -430,7 +430,7 @@ function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => 
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          className="chat-touch-target relative flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="chat-touch-target flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
           title="Open in new tab"
         >
           <ExternalLink size={14} />
@@ -438,7 +438,7 @@ function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => 
         <button
           type="button"
           onClick={onClose}
-          className="chat-touch-target relative flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="chat-touch-target flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
           title="Close"
         >
           <X size={14} />
@@ -602,6 +602,16 @@ export function ChatInterface({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [panelWidth, setPanelWidth] = useState(420);
   const isMobile = useIsMobile();
+
+  // The phone preview is a full-screen sheet: Escape closes it, as a dialog.
+  useEffect(() => {
+    if (!previewUrl || !isMobile) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreviewUrl(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [previewUrl, isMobile]);
   const [isPanelDragging, setIsPanelDragging] = useState(false);
   const isPanelDraggingRef = useRef(false);
   const panelDragStartXRef = useRef(0);
@@ -2867,6 +2877,16 @@ export function ChatInterface({
     />
   );
 
+  // The PDF viewer or the page preview: a side panel of `width` on desktop,
+  // the whole sheet on a phone.
+  const closePreview = () => setPreviewUrl(null);
+  const renderPreview = (width?: number) =>
+    previewUrl && isPdfUrl(previewUrl) ? (
+      <PdfPreviewPanel url={previewUrl} onClose={closePreview} width={width} />
+    ) : previewUrl ? (
+      <PreviewPanel url={previewUrl} onClose={closePreview} width={width} />
+    ) : null;
+
   return (
     <div className="relative flex h-full min-h-0 flex-1">
     {/* Chat column */}
@@ -3009,7 +3029,7 @@ export function ChatInterface({
                     <button
                       type="button"
                       onClick={() => setPendingFileAttachments((prev) => prev.filter((_, i) => i !== idx))}
-                      className="chat-touch-target relative ml-0.5 rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      className="chat-touch-target ml-0.5 rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                       aria-label="Remove attachment"
                       title="Remove attachment"
                     >
@@ -3452,11 +3472,7 @@ export function ChatInterface({
         aria-modal="true"
         aria-label="Link preview"
       >
-        {isPdfUrl(previewUrl) ? (
-          <PdfPreviewPanel url={previewUrl} onClose={() => setPreviewUrl(null)} />
-        ) : (
-          <PreviewPanel url={previewUrl} onClose={() => setPreviewUrl(null)} />
-        )}
+        {renderPreview()}
       </div>
     )}
 
@@ -3477,11 +3493,7 @@ export function ChatInterface({
             ))}
           </div>
         </div>
-        {isPdfUrl(previewUrl) ? (
-          <PdfPreviewPanel url={previewUrl} onClose={() => setPreviewUrl(null)} width={panelWidth} />
-        ) : (
-          <PreviewPanel url={previewUrl} onClose={() => setPreviewUrl(null)} width={panelWidth} />
-        )}
+        {renderPreview(panelWidth)}
       </>
     )}
     </div>
@@ -3823,7 +3835,6 @@ function formatMessageStamp(value: Date | string | undefined): string {
   });
 }
 
-// Matches page titles that indicate a soft-404 ("Page Not Found", etc.)
 const MessageBubble = React.memo(function MessageBubble({
   message,
   currentSelectedAgent,
@@ -4012,7 +4023,8 @@ const MessageBubble = React.memo(function MessageBubble({
         }
         // A link whose text is its URL wraps at the URL's separators.
         const text = Array.isArray(children) && children.length === 1 ? children[0] : children;
-        const linkLabel = isUrlText(text ?? href) ? <BreakableUrl text={(text ?? href) as string} /> : children;
+        const label = text ?? href;
+        const linkLabel = isUrlText(label) ? <BreakableUrl text={label} /> : children;
         if (isPdfUrl(href) && onPreviewUrl) {
           return (
             <a
@@ -4386,7 +4398,7 @@ function CopyMessageButton({ content }: { content: string }) {
     <button
       onClick={handleCopy}
       title="Copy message"
-      className="chat-touch-target relative flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40"
+      className="chat-touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40"
     >
       {copied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
     </button>
@@ -4501,7 +4513,7 @@ function ReadAloudButton({ messageId, content }: { messageId: string; content: s
       disabled={state === 'loading'}
       title={title}
       aria-label={title}
-      className={`chat-touch-target relative flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
+      className={`chat-touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
         state === 'playing' ? 'text-emerald-600 border-emerald-600/40 bg-emerald-50/40' : ''
       } ${state === 'error' ? 'text-red-600' : ''}`}
     >
@@ -4715,7 +4727,7 @@ function AssistantMessageActions({
           onClick={handleLikeClick}
           disabled={busy !== null}
           title={feedback === 'like' ? 'Remove like' : 'Like'}
-          className={`chat-touch-target relative flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
+          className={`chat-touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
             feedback === 'like' ? 'text-emerald-600 border-emerald-600/40 bg-emerald-50/40' : ''
           }`}
         >
@@ -4733,7 +4745,7 @@ function AssistantMessageActions({
           onClick={handleDislikeClick}
           disabled={busy !== null}
           title={feedback === 'dislike' ? 'Remove dislike' : 'Dislike'}
-          className={`chat-touch-target relative flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
+          className={`chat-touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
             feedback === 'dislike' ? 'text-red-600 border-red-600/40 bg-red-50/40' : ''
           }`}
         >
@@ -4753,7 +4765,7 @@ function AssistantMessageActions({
             disabled={regenerateDisabled}
             title="Run this request again"
             aria-label="Run this request again"
-            className="chat-touch-target relative flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-40"
+            className="chat-touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <RefreshCw size={12} />
           </button>

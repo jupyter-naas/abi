@@ -116,7 +116,6 @@
 }
 
 .chat-list-row-menu-trigger {
-  position: relative;
   flex-shrink: 0;
   padding: 2px;
   border-radius: var(--org-border-radius, var(--radius-sm));
@@ -374,7 +373,11 @@
 
 /* Touch (chat-local; the kit-wide rules live in components/ui): on a coarse
    pointer a small chat control keeps its look but answers a 40x40 finger
-   area. The control must be positioned (relative or absolute). */
+   area. Zero specificity: an `absolute` control stays absolute. */
+:where(.chat-touch-target) {
+  position: relative;
+}
+
 @media (pointer: coarse) {
   .chat-touch-target::after {
     content: '';

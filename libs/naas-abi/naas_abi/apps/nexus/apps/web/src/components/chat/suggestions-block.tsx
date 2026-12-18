@@ -88,7 +88,7 @@ export function SuggestionsBlock({
 
   if (compact) {
     return (
-      <div ref={chipRowRef} className="chat-suggestion-chips chat-scroll-fade" aria-label="Suggested questions" {...fadeProps}>
+      <div ref={chipRowRef} className="chat-suggestion-chips chat-scroll-fade scrollbar-none" aria-label="Suggested questions" {...fadeProps}>
         {chips.map((suggestion) => (
           <button
             key={`${suggestion.label}:${suggestion.value}`}

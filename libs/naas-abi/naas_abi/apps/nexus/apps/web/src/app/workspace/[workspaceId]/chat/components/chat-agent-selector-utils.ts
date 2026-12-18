@@ -122,11 +122,11 @@ export function modelOptionHints(modelId: string, label: string) {
 }
 
 /**
- * The composer's agent label. "Auto" (the workspace default) is for a new
- * chat only: in an open conversation it names the agent that answers. Whether
- * a conversation's agent came back as an explicit pick depended on what loaded
- * first (the conversation list or the roster), so one thread read "Auto" on a
- * phone and "Abi" on a desktop.
+ * The composer's agent label: "Auto" (the workspace default) on a new chat
+ * only; in an open conversation, the agent that answers. Whether the
+ * conversation's agent is restored as an explicit pick still depends on load
+ * order (conversation list vs roster), so the label must not read that flag
+ * alone there.
  */
 export function agentTriggerLabel({
   isPane,
