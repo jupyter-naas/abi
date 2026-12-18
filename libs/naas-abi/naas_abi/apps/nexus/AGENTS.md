@@ -251,6 +251,24 @@ Every surface is built from the kit in `apps/web/src/components/ui`: buttons, ba
 - `toast()` from `ui/toast` (one `<Toaster />` in the root layout), `useConfirm` / `usePrompt` from `ui/dialogs` instead of `window.confirm` / `alert` / `prompt`.
 - Decision record: `docs/adr/20261125_nexus_design_kit.md`.
 
+### Decision: a list says loading, empty or failed, never one for another (#2064)
+
+A list rendered its empty state and its count badge from what it held, whatever its read was doing: "0 agents, No agents configured" while 41 agents were being read, counts that changed as the second half of a page's reads landed (Modules 25 → 35), "No orchestrations" after a failed read.
+
+Decision:
+
+- `lib/list-status.ts`: `listStatus({ loading, error, count })` is `loading`, `error`, `empty` or `ready`; a page derives it from **every** read its rows depend on (the roster and the module catalog, the offer and what modules publish). `countBadge(status, …)` gives the header's count only when the status is `empty` or `ready`: no number while a read is in flight.
+- The empty state shows only for `empty`. A failed first read shows the kit's `LoadError` (`components/ui/notice.tsx`: an error `Notice` with Try again, which reads again), not an empty list. An error after the rows are read (a save, a read again after a save) stays a `Notice` above the table, which keeps its rows.
+- Rows held from an earlier read (a persisted roster, topics already in the store) show while they are read again: they are an answer, not a guess.
+- A bulk change writes once where the API takes a batch: Settings › Search sends its features and engines in one `PUT …/offer/search-sources` (`topicsApi.setScopesEnabled`, at most `SCOPE_CHANGES_MAX` = 50 per write), then its topics one by one.
+
+Consequences:
+
+- Applied to Workspace settings › Agents, Modules, Orchestrations, Search and Organization › Workspaces. Other lists keep their own logic until they are moved to it; a new list uses it.
+- A store that swallows a failed read (the agents store) is read as failed when the read is done and nothing is held for the scope. The agents store forgets when a workspace was read once it empties the roster for it (a switch), so an earlier read is never taken for the one in flight.
+- An error after rows are shown (a read again of Search's topics, Organization › Workspaces' member counts) keeps the rows: a notice above them, or the column left unknown.
+- Tests: `lib/list-status.test.ts`, the `#2064` cases of `settings/agents/page.test.ts`, `settings/modules/modules.test.ts`, `settings/search/page.test.ts`, `settings/orchestrations/workflows-loading.test.ts`, `organizations/[orgId]/settings/workspaces/workspaces-loading.test.ts`.
+
 ### Why semantic CSS for product surfaces
 
 Our approach is informed by [Tailwind CSS vs Semantic CSS](https://dev.to/7jw92nvd1klaq1/tailwindcss-vs-semantic-css-411j). That article's core tradeoff: Tailwind wins on prototyping speed; semantic CSS wins on readable markup and explicit control over design.
