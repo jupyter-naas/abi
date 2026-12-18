@@ -1,6 +1,7 @@
 'use client';
 
 import { getWorkspaceHomePath } from '@/lib/feature-access';
+import { blockedSectionLabel } from '@/lib/feature-labels';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useTenant } from '@/contexts/tenant-context';
@@ -23,7 +24,7 @@ export default function WorkspaceFeatureNotAvailablePage() {
   const from = searchParams.get('from');
   // Home: every workspace has it, whatever features it offers.
   const fallbackPath = getWorkspaceHomePath(workspaceId);
-  const blockedPath = from ? decodeURIComponent(from) : null;
+  const section = blockedSectionLabel(from ? decodeURIComponent(from) : null);
 
   // Inside the workspace: its colors win over the platform's (Platform Settings › General).
   const workspaceTheme = useWorkspaceStore(
@@ -50,13 +51,8 @@ export default function WorkspaceFeatureNotAvailablePage() {
       >
         <h1 className="text-2xl font-bold leading-tight">Feature not available</h1>
         <p className="mt-3 text-sm" style={{ color: mutedTextColor }}>
-          Your workspace role does not grant access to this section yet.
+          Your workspace role does not grant access to {section ?? 'this section'} yet.
         </p>
-        {blockedPath ? (
-          <p className="mt-2 text-xs" style={{ color: mutedTextColor }}>
-            Blocked path: {blockedPath}
-          </p>
-        ) : null}
         <Link
           href={fallbackPath}
           className="mt-6 flex h-11 w-full items-center justify-center px-4 text-sm font-medium text-white transition-all"
