@@ -404,13 +404,11 @@ src/app/account/
 │   ├── account-components.css # Shared component styles
 │   ├── account-page-header.tsx
 │   ├── account-section-card.tsx
-│   ├── account-toggle.tsx
 │   └── account-action-row.tsx
 ├── profile/                   # page.tsx + profile.tsx + profile.css
 ├── appearance/
 ├── api-keys/
-├── security/
-└── notifications/
+└── security/
 ```
 
 ### Shared components
@@ -418,8 +416,7 @@ src/app/account/
 | Component | Purpose | Used by |
 |---|---|---|
 | `AccountPageHeader` | Title + subtitle; optional `actions` slot | All 5 routes |
-| `AccountSectionCard` | Bordered card shell (`padded`, `stack`, `flush`, `overflowHidden`) | profile, api-keys, security, notifications |
-| `AccountToggle` | Pill on/off toggle | notifications |
+| `AccountSectionCard` | Bordered card shell (`padded`, `stack`, `flush`, `overflowHidden`) | profile, api-keys |
 | `AccountActionRow` | Icon + title + description + action button | security |
 
 Navigation config lives in `lib/nav.ts` and is imported by `layout.tsx`.
