@@ -277,7 +277,7 @@ describe('pathNeedsAgentCatalog', () => {
 
 describe('pathNeedsGraphExport', () => {
   it('is true only on graph routes', () => {
-    expect(pathNeedsGraphExport('/workspace/ws1/graph/network')).toBe(true);
+    expect(pathNeedsGraphExport('/workspace/ws1/graph/explorer')).toBe(true);
     expect(pathNeedsGraphExport('/workspace/ws1/apps')).toBe(false);
   });
 });

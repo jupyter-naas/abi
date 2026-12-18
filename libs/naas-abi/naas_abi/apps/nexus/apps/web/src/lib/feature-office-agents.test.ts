@@ -56,7 +56,7 @@ describe('FEATURE_OFFICE_AGENTS', () => {
 describe('getPaneSurfaceForPath', () => {
   it('names the feature, or nothing on Home and other routes', () => {
     expect(getPaneSurfaceForPath('/workspace/ws-1/apps')).toBe('apps');
-    expect(getPaneSurfaceForPath('/workspace/ws-1/graph/network')).toBe('graph');
+    expect(getPaneSurfaceForPath('/workspace/ws-1/graph/explorer')).toBe('graph');
     expect(getPaneSurfaceForPath('/workspace/ws-1/help')).toBe('settings');
     expect(getPaneSurfaceForPath('/workspace/ws-1/home')).toBeNull();
     expect(getPaneSurfaceForPath('/workspace/ws-1/admin/events')).toBeNull();

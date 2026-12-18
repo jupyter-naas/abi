@@ -1,4 +1,4 @@
-"""KnowledgeGraphAgent tools for the Nexus Knowledge Graph (NodeGraph).
+"""KnowledgeGraphAgent tools for the Nexus Knowledge Graph.
 
 Same data as ``/api/graph`` (``/list``, ``/kpis``, ``/overview``,
 ``/network/search``, ``/discovery/instance-detail``) and ``/api/view/list``,
