@@ -54,6 +54,160 @@ def test_graph_defaults_to_the_open_graph() -> None:
     assert graph_tools._resolve_graph("", _GRAPHS).id == "hr"
 
 
+class _FakeGraphService:
+    """GraphService stand-in: refuses reads without a scope, like the real one."""
+
+    def __init__(self, scope=None, read_model="the API's pool") -> None:
+        self.access_scope = scope
+        self.read_model = read_model
+
+    def _get_catalog_store(self) -> str:
+        return "catalog"
+
+    def for_scope(self, scope) -> _FakeGraphService:
+        return _FakeGraphService(scope, self.read_model)
+
+    async def list_graphs(self, *, workspace_id: str):
+        if self.access_scope is None:
+            raise RuntimeError("A workspace graph scope is required")
+        assert workspace_id == self.access_scope.workspace_id
+        return [SimpleNamespace(role_label="Workspace", graphs=_GRAPHS)]
+
+
+def _patch_graph_scope(monkeypatch, role="member"):
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary import (
+        workspace_policy,
+    )
+
+    loads: list[tuple] = []
+
+    async def _member(db, user_id, workspace_id):
+        return role
+
+    async def _load(db, store, workspace_id, user):
+        loads.append((store, workspace_id, user))
+        return SimpleNamespace(workspace_id=workspace_id)
+
+    monkeypatch.setattr(graph_tools, "_service", _FakeGraphService)
+    monkeypatch.setattr(graph_tools, "require_member", _member)
+    monkeypatch.setattr(graph_tools, "run_db", lambda fn: asyncio.run(fn(None)))
+    monkeypatch.setattr(graph_tools, "run", asyncio.run)
+    monkeypatch.setattr(workspace_policy, "load_workspace_scope", _load)
+    return loads
+
+
+def test_graph_tools_read_through_the_callers_workspace_scope(monkeypatch) -> None:
+    loads = _patch_graph_scope(monkeypatch)
+    tools = {t.name: t for t in graph_tools.graph_tools()}
+
+    out = tools["list_workspace_graphs"].invoke({})
+
+    assert loads == [("catalog", "ws-1", "user-1")]
+    assert [g["id"] for g in out["packs"][0]["graphs"]] == ["sales", "hr"]
+
+
+def test_graph_tools_never_reach_the_read_model_from_their_own_loop(
+    monkeypatch,
+) -> None:
+    # The read model runs on the API's database pool, bound to the API's event loop;
+    # a tool runs its coroutines on a loop of its own (`run`).
+    _patch_graph_scope(monkeypatch)
+
+    service = graph_tools._scoped_service("user-1", "ws-1")
+
+    assert service.read_model is None
+
+
+def _patch_overview(monkeypatch, metrics: dict, classes: list) -> list[tuple]:
+    asked: list[tuple] = []
+
+    async def _overview(self, workspace_id, graph_uris):
+        if self.access_scope is None:
+            raise RuntimeError("A workspace graph scope is required")
+        asked.append((workspace_id, graph_uris))
+        return {
+            "graph_metrics": [{"uri": graph_uris[0], **metrics}],
+            "classes": classes,
+        }
+
+    async def _catalog(self, workspace_id, graph_uris):
+        asked.append(("catalog", workspace_id, graph_uris))
+        # The labels the page shows: the catalog's (rdfs:label), not local names.
+        return {"classes": [{"uri": "urn:Role", "label": "Executive role"}]}
+
+    monkeypatch.setattr(
+        _FakeGraphService, "explorer_overview", _overview, raising=False
+    )
+    monkeypatch.setattr(_FakeGraphService, "explorer_catalog", _catalog, raising=False)
+    return asked
+
+
+def test_graph_stats_are_the_counts_the_explorer_shows(monkeypatch) -> None:
+    # The graph's page reads the explorer overview. The legacy KPIs count other
+    # things: 0 individuals where the page shows 249 instances.
+    _patch_graph_scope(monkeypatch)
+    asked = _patch_overview(
+        monkeypatch,
+        {
+            "triples": 1881,
+            "instances": 249,
+            "named_individuals": 0,
+            "labeled_instances": 249,
+            "classes": 27,
+            "predicates": 40,
+            "relations": 545,
+            "literal_values": 900,
+            "computed_at": "2026-12-18T10:00:00+00:00",
+        },
+        [
+            {"uri": "urn:Person", "label": "Person", "count": 29, "parents": []},
+            {"uri": "urn:Role", "label": "Role", "count": 58, "parents": []},
+        ],
+    )
+    tools = {t.name: t for t in graph_tools.graph_tools()}
+
+    out = tools["get_graph_stats"].invoke({"graph": "sales"})
+
+    assert asked == [
+        ("ws-1", ["http://x/graph/sales"]),
+        ("catalog", "ws-1", ["http://x/graph/sales"]),
+    ]
+    assert out["counts"] == {
+        "triples": 1881,
+        "instances": 249,
+        "named_individuals": 0,
+        "classes": 27,
+        "relations": 545,
+    }
+    assert [c["label"] for c in out["top_classes"]] == ["Executive role", "Person"]
+    assert out["computed_at"] == "2026-12-18T10:00:00+00:00"
+
+
+def test_graph_stats_say_when_a_graph_is_still_being_counted(monkeypatch) -> None:
+    _patch_graph_scope(monkeypatch)
+    _patch_overview(monkeypatch, {"triples": None, "pending": True}, [])
+    tools = {t.name: t for t in graph_tools.graph_tools()}
+
+    out = tools["get_graph_stats"].invoke({"graph": "sales"})
+
+    assert out["pending"] is True
+    assert "counts" not in out
+
+
+def test_graph_tools_stop_at_the_membership_check(monkeypatch) -> None:
+    loads = _patch_graph_scope(
+        monkeypatch, role={"error": "You do not have access to this workspace."}
+    )
+    tools = {t.name: t for t in graph_tools.graph_tools()}
+
+    out = tools["search_graph"].invoke({"query": "Tesla"})
+
+    assert out == {"error": "You do not have access to this workspace."}
+    assert loads == []
+
+
 # ── Files: drive comes from the open item, never guessed wrong ───────────────
 
 

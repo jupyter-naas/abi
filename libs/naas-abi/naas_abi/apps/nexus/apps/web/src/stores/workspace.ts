@@ -303,6 +303,12 @@ interface WorkspaceState {
   contextPanelOpen: boolean;
   toggleContextPanel: () => void;
   setContextPanelOpen: (open: boolean) => void;
+  /** The left column the chat pane closed to free the screen, given back when the
+   *  pane closes (null: none to give back). Not persisted. */
+  panelSectionBeforePane: SidebarSection | null;
+  /** While the chat pane holds the left column closed, keep `section` (the column of
+   *  the page just reached) for the pane to give back, and say so; else false. */
+  deferPanelToPane: (section: SidebarSection) => boolean;
   /** The Activity panel (recent changes), beside the Abi pane. Not persisted. */
   activityPanelOpen: boolean;
   toggleActivityPanel: () => void;
@@ -592,6 +598,24 @@ const mapApiConversation = (conversation: ApiConversation): Conversation => ({
   archived: Boolean(conversation.archived),
 });
 
+/**
+ * Opening the chat pane closes the left column to free the screen; closing the pane
+ * gives it back, unless a column was opened meanwhile. The Workspaces picker (left of
+ * the dock) stays as it is.
+ */
+function chatPaneChange(state: WorkspaceState, open: boolean): Partial<WorkspaceState> {
+  if (open === state.contextPanelOpen) return {};
+  if (open) {
+    const column = state.activePanelSection;
+    if (!column || isTransientPanelSection(column)) {
+      return { contextPanelOpen: true, panelSectionBeforePane: null };
+    }
+    return { contextPanelOpen: true, activePanelSection: null, panelSectionBeforePane: column };
+  }
+  const back = state.activePanelSection === null ? state.panelSectionBeforePane : null;
+  return { contextPanelOpen: false, panelSectionBeforePane: null, ...(back ? { activePanelSection: back } : {}) };
+}
+
 /** What a workspace change drops from the Abi pane: it closes, and forgets the
  *  previous workspace's threads and agent. It reopens on an agent of the new
  *  workspace (agents sync binds its default, or Abi), never one kept in memory:
@@ -599,6 +623,7 @@ const mapApiConversation = (conversation: ApiConversation): Conversation => ({
 function paneResetOnWorkspaceChange(): Pick<
   WorkspaceState,
   | 'contextPanelOpen'
+  | 'panelSectionBeforePane'
   | 'paneConversationId'
   | 'paneOpenTabIds'
   | 'paneAgent'
@@ -606,6 +631,7 @@ function paneResetOnWorkspaceChange(): Pick<
 > {
   return {
     contextPanelOpen: false,
+    panelSectionBeforePane: null,
     paneConversationId: null,
     paneOpenTabIds: [],
     paneAgent: '',
@@ -644,6 +670,10 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       section === 'workspaces' && state.activePanelSection !== 'workspaces'
         ? state.activePanelSection
         : state.panelSectionBeforeWorkspaces,
+    // A column the user picks or closes while the chat pane is open replaces the one the
+    // pane holds: closing the pane then gives nothing back. A look at the Workspaces picker keeps it.
+    panelSectionBeforePane:
+      section && isTransientPanelSection(section) ? state.panelSectionBeforePane : null,
   })),
   lastActivePanelSection: null,
   panelSectionBeforeWorkspaces: null,
@@ -665,8 +695,15 @@ export const useWorkspaceStore = create<WorkspaceState>()(
 
   // Context panel (right AI / compare surface)
   contextPanelOpen: false,
-  toggleContextPanel: () => set((state) => ({ contextPanelOpen: !state.contextPanelOpen })),
-  setContextPanelOpen: (open) => set({ contextPanelOpen: open }),
+  toggleContextPanel: () => set((state) => chatPaneChange(state, !state.contextPanelOpen)),
+  setContextPanelOpen: (open) => set((state) => chatPaneChange(state, open)),
+  panelSectionBeforePane: null,
+  deferPanelToPane: (section) => {
+    const state = get();
+    const held = state.contextPanelOpen && state.activePanelSection === null && state.panelSectionBeforePane !== null;
+    if (held) set({ panelSectionBeforePane: section });
+    return held;
+  },
   activityPanelOpen: false,
   toggleActivityPanel: () => set((state) => ({ activityPanelOpen: !state.activityPanelOpen })),
   setActivityPanelOpen: (open) => set({ activityPanelOpen: open }),
@@ -1951,7 +1988,9 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         slidesPaneConversationByKey: state.slidesPaneConversationByKey,
         documentsPaneConversationByKey: state.documentsPaneConversationByKey,
         sheetsPaneConversationByKey: state.sheetsPaneConversationByKey,
-        activePanelSection: state.activePanelSection,
+        // The column the chat pane closed for now is the one to show after a reload
+        // (the pane is not kept open across one).
+        activePanelSection: state.activePanelSection ?? state.panelSectionBeforePane,
         dockWidth: state.dockWidth,
         sectionPanelWidth: state.sectionPanelWidth,
         aiPaneWidth: state.aiPaneWidth,

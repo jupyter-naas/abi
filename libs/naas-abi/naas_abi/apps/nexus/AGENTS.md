@@ -1041,7 +1041,7 @@ Several NEXUS surfaces use the same mobile UX: a **list screen first**, then a *
 
 | Section | Mobile today | Suggested detail route |
 |---|---|---|
-| Graph / Knowledge | Bottom nav → network view directly | `/graph` list → `/graph/network` (partial; graph has sub-views) |
+| Graph / Knowledge | More sheet → the explorer (`/graph/explorer`) | `/graph/explorer` graphs → one graph's tabs (`?graph=<uri>`) |
 | Apps | Bottom nav → apps grid | `/apps` list → `/apps/{slug}` |
 | Ontology, Lab, Code, Search, Marketplace, Settings | More sheet only | Apply same list-first when promoted to primary mobile tabs |
 
