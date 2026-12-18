@@ -2,13 +2,10 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import {
-  Map as MapIcon, Search, MessageSquare, BrainCircuit, Files, Database, Code, Presentation, FileText, Table2, SquareKanban, Network, LayoutGrid, Store, Settings, Home, MoreHorizontal,
-  GraphStar,
-} from 'lucide-react';
+import { MoreHorizontal } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
-import { useFeature } from '@/hooks/use-feature';
+import { useFeatures } from '@/hooks/use-feature';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { useFilesStore } from '@/stores/files';
 import {
@@ -34,44 +31,7 @@ import { RailBadgeMark, railLabel, useRailBadges } from './rail-badge';
 import { WorkspaceSwitcher } from '../workspace-switcher';
 import { useSettingsHref } from '@/hooks/use-avatar-settings-links';
 import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
-import { VectorsIcon } from '@/components/vectors/vectors-icon';
-
-type SectionDef = {
-  id: SidebarSection;
-  icon: React.ReactNode;
-  label: string;
-  description: string;
-  href: string;
-  feature?: 'maps' | 'chat' | 'files' | 'datasets' | 'vectors' | 'apps' | 'marketplace' | 'search' | 'ontology' | 'graph' | 'code' | 'slides' | 'documents' | 'sheets' | 'tasks' | 'orchestrations';
-  extraHref?: string;
-};
-
-const SECTIONS: SectionDef[] = [
-  { id: 'home',        icon: <Home size={18} />,          label: 'Home',        description: 'Workspace overview and shortcuts',     href: '/home' },
-  { id: 'search',      icon: <Search size={18} />,        label: 'Search',      description: 'Search people, organizations and more',     href: '/search',      feature: 'search' },
-  { id: 'apps',        icon: <LayoutGrid size={18} />,    label: 'Apps',        description: 'Installed and available apps',          href: '/apps' },
-  { id: 'files',       icon: <Files size={18} />,         label: 'Files',       description: 'Browse and manage workspace files',     href: '/files',       feature: 'files' },
-  { id: 'chat',        icon: <MessageSquare size={18} />, label: 'Chat',        description: 'Conversations with Abi and your team',  href: '/chat',        feature: 'chat' },
-  { id: 'maps',        icon: <MapIcon size={18} />,       label: 'Maps',        description: 'Geographic and network presence maps',  href: '/maps',        feature: 'maps' },
-  { id: 'ontology',    icon: <BrainCircuit size={18} />,  label: 'Ontology',    description: 'Explore ontology classes and relations', href: '/ontology',    feature: 'ontology' },
-  { id: 'graph',       icon: <GraphStar size={18} />,     label: 'Knowledge Graph', description: 'Browse the knowledge graph',        href: '/graph', feature: 'graph' },
-  { id: 'datasets',    icon: <Database size={18} />,      label: 'Datasets',    description: 'Manage structured datasets',            href: '/datasets',    feature: 'datasets' },
-  { id: 'vectors',     icon: <VectorsIcon size={18} />,   label: 'Vectors',     description: 'Vector collections: inspect and search embeddings', href: '/vectors', feature: 'vectors' },
-  { id: 'slides',      icon: <Presentation size={18} />,  label: 'Slides',      description: 'Create and edit presentation decks',    href: '/slides',      feature: 'slides' },
-  { id: 'documents',   icon: <FileText size={18} />,      label: 'Documents',   description: 'Create and edit rich documents',        href: '/documents',   feature: 'documents' },
-  { id: 'sheets',      icon: <Table2 size={18} />,        label: 'Sheets',      description: 'Spreadsheets with HTML source and XLSX export', href: '/sheets', feature: 'sheets' },
-  { id: 'tasks',       icon: <SquareKanban size={18} />,  label: 'Tasks',       description: 'Project tasks in weekly iterations',    href: '/tasks',       feature: 'tasks' },
-  { id: 'orchestrations', icon: <Network size={18} />,  label: 'Orchestrations', description: 'Jobs and workflows: schedules, runs and failures', href: '/orchestrations', feature: 'orchestrations' },
-  { id: 'code',        icon: <Code size={18} />,          label: 'Code',        description: 'Code editor and repositories',          href: '/code',        feature: 'code' },
-  { id: 'marketplace', icon: <Store size={18} />,        label: 'Marketplace', description: 'Discover and install new apps',          href: '/marketplace', feature: 'marketplace' },
-];
-
-const BOTTOM_SECTIONS: SectionDef[] = [
-  // Opens Settings at the last page visited: every level, no column of its own.
-  { id: 'settings', icon: <Settings size={18} />, label: 'Settings', description: 'Account, workspace, organization and platform settings', href: '/settings' },
-];
-
-const ALL_SECTIONS: SectionDef[] = [...SECTIONS, ...BOTTOM_SECTIONS];
+import { isNavFeatureOn, isNavFeaturePath, navEntries, navFeature, NAV_FEATURES, type NavFeature } from '../nav-registry';
 
 export function Sidebar() {
   const [mounted, setMounted] = useState(false);
@@ -135,22 +95,8 @@ export function Sidebar() {
 
   const fetchFiles = useFilesStore((s) => s.fetchFiles);
 
-  const canMaps = useFeature('maps');
-  const canChat = useFeature('chat');
-  const canFiles = useFeature('files');
-  const canDatasets = useFeature('datasets');
-  const canVectors = useFeature('vectors');
-  const canApps = useFeature('apps');
-  const canMarketplace = useFeature('marketplace');
-  const canSearch = useFeature('search');
-  const canOntology = useFeature('ontology');
-  const canGraph = useFeature('graph');
-  const canCode = useFeature('code');
-  const canSlides = useFeature('slides');
-  const canDocuments = useFeature('documents');
-  const canSheets = useFeature('sheets');
-  const canTasks = useFeature('tasks');
-  const canOrchestrations = useFeature('orchestrations');
+  // The dock's list, and Settings pinned under it: from the navigation's registry.
+  const features = useFeatures();
   // What needs looking at, on its item (Orchestrations: failed runs not seen yet).
   const railBadges = useRailBadges();
   const settingsHref = useSettingsHref();
@@ -204,21 +150,13 @@ export function Sidebar() {
   }, [activePanelSection]);
 
   const urlSection = useMemo(() => {
-    return ALL_SECTIONS.find((s) => {
-      const base = getWorkspacePath(currentWorkspaceId, s.href);
-      if (pathname.startsWith(base)) return true;
-      if (s.extraHref) {
-        const extra = getWorkspacePath(currentWorkspaceId, s.extraHref);
-        if (pathname.startsWith(extra)) return true;
-      }
-      return false;
-    }) ?? null;
+    return NAV_FEATURES.find((s) => isNavFeaturePath(s, pathname, currentWorkspaceId)) ?? null;
   }, [pathname, currentWorkspaceId]);
 
   useEffect(() => {
-    if (urlSection?.id === 'files' && canFiles) { fetchFiles(); }
+    if (urlSection?.id === 'files' && features.files) { fetchFiles(); }
     // Ontology reads its own lists (the dictionary, the ontology files): nothing to fetch here.
-  }, [urlSection?.id, currentWorkspaceId, canFiles, fetchFiles]);
+  }, [urlSection?.id, currentWorkspaceId, features.files, fetchFiles]);
 
   useEffect(() => {
     setPendingSection(null);
@@ -249,49 +187,20 @@ export function Sidebar() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname, urlSection]);
 
-  const isFeatureEnabled = (feature?: SectionDef['feature']) => {
-    if (!feature) return true;
-    if (feature === 'maps') return !!canMaps;
-    if (feature === 'chat') return !!canChat;
-    if (feature === 'files') return !!canFiles;
-    if (feature === 'datasets') return !!canDatasets;
-    if (feature === 'vectors') return !!canVectors;
-    if (feature === 'apps') return !!canApps;
-    if (feature === 'marketplace') return !!canMarketplace;
-    if (feature === 'search') return !!canSearch;
-    if (feature === 'ontology') return !!canOntology;
-    if (feature === 'graph') return !!canGraph;
-    if (feature === 'code') return !!canCode;
-    if (feature === 'slides') return !!canSlides;
-    if (feature === 'documents') return !!canDocuments;
-    if (feature === 'sheets') return !!canSheets;
-    if (feature === 'tasks') return !!canTasks;
-    if (feature === 'orchestrations') return !!canOrchestrations;
-    return true;
-  };
-
   // Pending until the pathname moves off the one the click started from.
   const pendingId = pendingSection && pendingSection.from === pathname ? pendingSection.id : null;
 
-  const isSectionActive = (section: SectionDef) => {
+  const isSectionActive = (section: NavFeature) => {
     if (pendingId) return pendingId === section.id;
-    const base = getWorkspacePath(currentWorkspaceId, section.href);
-    if (pathname.startsWith(base)) return true;
-    if (section.extraHref) {
-      const extra = getWorkspacePath(currentWorkspaceId, section.extraHref);
-      if (pathname.startsWith(extra)) return true;
-    }
-    return false;
+    return isNavFeaturePath(section, pathname, currentWorkspaceId);
   };
 
   const orderedSections = useMemo(() => {
     const order = mergeNavOrder(sidebarNavOrder, DEFAULT_NAV_ORDER);
     const index = new Map<string, number>(order.map((id, i) => [id, i]));
-    return SECTIONS
-      .filter((s) => isFeatureEnabled(s.feature))
+    return navEntries('dock', features)
       .sort((a, b) => (index.get(a.id) ?? 999) - (index.get(b.id) ?? 999));
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sidebarNavOrder, canMaps, canChat, canFiles, canDatasets, canVectors, canApps, canMarketplace, canSearch, canOntology, canGraph, canCode, canSlides, canDocuments, canSheets, canTasks, canOrchestrations]);
+  }, [sidebarNavOrder, features]);
 
   const dockLayout = layoutDockNav(
     navMeasure?.available ?? Number.POSITIVE_INFINITY,
@@ -308,27 +217,9 @@ export function Sidebar() {
 
   // A section's top: where a new tab opens it, and where clicking it again goes back to.
   const getHomePath = useCallback((sectionId: SidebarSection): string | undefined => {
-    switch (sectionId) {
-      case 'home':     return getWorkspacePath(currentWorkspaceId, '/home');
-      case 'maps':     return getWorkspacePath(currentWorkspaceId, '/maps');
-      case 'search':   return getWorkspacePath(currentWorkspaceId, '/search');
-      case 'chat':     return getWorkspacePath(currentWorkspaceId, '/chat');
-      case 'ontology': return getWorkspacePath(currentWorkspaceId, '/ontology');
-      case 'graph':    return getWorkspacePath(currentWorkspaceId, '/graph/explorer');
-      case 'files':    return getWorkspacePath(currentWorkspaceId, '/files');
-      case 'datasets': return getWorkspacePath(currentWorkspaceId, '/datasets');
-      case 'vectors':  return getWorkspacePath(currentWorkspaceId, '/vectors');
-      case 'code':     return getWorkspacePath(currentWorkspaceId, '/code');
-      case 'slides':   return getWorkspacePath(currentWorkspaceId, '/slides');
-      case 'documents': return getWorkspacePath(currentWorkspaceId, '/documents');
-      case 'sheets':    return getWorkspacePath(currentWorkspaceId, '/sheets');
-      case 'tasks':     return getWorkspacePath(currentWorkspaceId, '/tasks');
-      case 'orchestrations': return getWorkspacePath(currentWorkspaceId, '/orchestrations');
-      case 'apps':         return getWorkspacePath(currentWorkspaceId, '/apps');
-      case 'marketplace':  return getWorkspacePath(currentWorkspaceId, '/marketplace');
-      case 'settings':     return settingsHref;
-      case 'workspaces':   return getWorkspacePath(currentWorkspaceId, '/home');
-    }
+    if (sectionId === 'settings') return settingsHref;
+    const entry = navFeature(sectionId);
+    return getWorkspacePath(currentWorkspaceId, entry ? entry.home ?? entry.href : '/home');
   }, [currentWorkspaceId, settingsHref]);
 
   // Where a click opens a section: the feature's last page in this tab, else its top.
@@ -354,15 +245,15 @@ export function Sidebar() {
   // may not open.
   const [hoverIntent] = useState(createHoverIntent);
   useEffect(() => () => hoverIntent.leave(), [hoverIntent]);
-  const warmSection = (section: SectionDef) =>
-    prefetchSectionData(section.id, currentWorkspaceId, isFeatureEnabled(section.feature));
-  const prefetchRoute = (section: SectionDef) => {
+  const warmSection = (section: NavFeature) =>
+    prefetchSectionData(section.id, currentWorkspaceId, isNavFeatureOn(section, features));
+  const prefetchRoute = (section: NavFeature) => {
     const path = getDefaultPath(section.id);
     if (path) router.prefetch(path);
     prefetchSectionPanel(section.id);
   };
 
-  const handleSectionClick = (section: SectionDef) => {
+  const handleSectionClick = (section: NavFeature) => {
     setHoverTip(null);
     // The list read starts with the click, alongside the route's code.
     hoverIntent.leave();
@@ -494,7 +385,7 @@ export function Sidebar() {
   const opensElsewhere = (e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) =>
     e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey;
 
-  const onItemPointerDown = (section: SectionDef, e: React.PointerEvent<HTMLElement>) => {
+  const onItemPointerDown = (section: NavFeature, e: React.PointerEvent<HTMLElement>) => {
     if (opensElsewhere(e)) return;
     e.preventDefault();
     const btn = e.currentTarget;
@@ -555,7 +446,7 @@ export function Sidebar() {
     if (next != null && next !== dropIndexRef.current) setDrop(next);
   };
 
-  const onItemPointerUp = (section: SectionDef, _e: React.PointerEvent<HTMLElement>) => {
+  const onItemPointerUp = (section: NavFeature, _e: React.PointerEvent<HTMLElement>) => {
     if (holdTimerRef.current) {
       clearTimeout(holdTimerRef.current);
       holdTimerRef.current = null;
@@ -767,7 +658,7 @@ export function Sidebar() {
                 zIndex: isPressed ? 1 : undefined,
               }}
             >
-              <span className="flex-shrink-0 pointer-events-none">{section.icon}</span>
+              <span className="flex-shrink-0 pointer-events-none"><section.icon size={18} /></span>
               {labeled && <span className="truncate text-sm font-medium pointer-events-none">{section.label}</span>}
               <RailBadgeMark badge={railBadges[section.id]} labeled={labeled} />
             </a>
@@ -831,7 +722,7 @@ export function Sidebar() {
           labeled ? 'px-2' : 'items-center px-2'
         )}
       >
-        {BOTTOM_SECTIONS.filter((s) => isFeatureEnabled(s.feature)).map((section) => {
+        {navEntries('dock-bottom', features).map((section) => {
           const active = isSectionActive(section);
           return (
             <a
@@ -860,7 +751,7 @@ export function Sidebar() {
                 labeled ? 'w-full gap-3 py-2 pl-3 pr-4' : 'h-10 w-10 justify-center'
               )}
             >
-              <span className="flex-shrink-0">{section.icon}</span>
+              <span className="flex-shrink-0"><section.icon size={18} /></span>
               {labeled && <span className="truncate text-sm font-medium">{section.label}</span>}
             </a>
           );
@@ -894,7 +785,7 @@ export function Sidebar() {
             willChange: 'transform',
           }}
         >
-          <span className="flex-shrink-0">{draggingSection.icon}</span>
+          <span className="flex-shrink-0"><draggingSection.icon size={18} /></span>
           {labeled && <span className="truncate text-sm font-medium">{draggingSection.label}</span>}
         </div>,
         document.body,
@@ -931,7 +822,7 @@ export function Sidebar() {
                   active ? 'bg-workspace-accent-15 text-workspace-accent' : 'text-foreground',
                 )}
               >
-                <span className="flex-shrink-0">{section.icon}</span>
+                <span className="flex-shrink-0"><section.icon size={18} /></span>
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-medium">{section.label}</span>
                   <span className="block truncate text-xs text-muted-foreground">{section.description}</span>
