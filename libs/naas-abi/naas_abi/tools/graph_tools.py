@@ -1,6 +1,6 @@
 """KnowledgeGraphAgent tools for the Nexus Knowledge Graph.
 
-Same data as ``/api/graph`` (``/list``, ``/kpis``, ``/overview``,
+Same data as ``/api/graph`` (``/list``, ``/explorer/overview``,
 ``/network/search``, ``/discovery/instance-detail``) and ``/api/view/list``,
 with the same workspace membership check. Every graph argument is resolved
 against ``list_graphs(workspace_id)`` first, so a tool can only read graphs
@@ -8,7 +8,7 @@ this workspace lists. There is deliberately no raw SPARQL tool: the triple
 store is shared across tenants and a free-form query could read another
 workspace's graphs.
 
-The graph selected in the network view arrives as the open feature resource
+The graph open in the explorer arrives as the open feature resource
 (kind ``graph``, the graph id or URI), so tools default to it.
 """
 
@@ -30,6 +30,8 @@ from naas_abi.agents.feature.runtime import (
 )
 
 GRAPH_RESOURCE_KIND = "graph"
+# The counts a graph's page shows (``graph-tabs-page``), from the explorer overview.
+_GRAPH_COUNTS = ("triples", "instances", "named_individuals", "classes", "relations")
 _FEATURE = "Knowledge Graph"
 _MAX_NODES = 40
 
@@ -139,8 +141,9 @@ def graph_tools() -> list[BaseTool]:
 
     @tool
     def get_graph_stats(graph: str = "") -> Any:
-        """KPIs for a graph (classes, individuals, relations, properties) and
-        the top classes by instance count. Omit graph to use the open one."""
+        """Counts for a graph, as its page shows them (triples, instances,
+        named instances, classes, relationships), and its top classes by
+        instance count. Omit graph to use the open one."""
         ctx = tool_context()
         if isinstance(ctx, dict):
             return ctx
@@ -154,18 +157,36 @@ def graph_tools() -> list[BaseTool]:
             target = _resolve_graph(wanted, _workspace_graphs(service, workspace_id))
             if isinstance(target, dict):
                 return target
-            kpis = run(
-                service.get_graph_kpis(workspace_id=workspace_id, graph_uri=target.uri)
+            # The page's own counts (its heading, its Overview), not the legacy KPIs.
+            found = run(service.explorer_overview(workspace_id, [target.uri]))
+            metrics = next(
+                (
+                    m
+                    for m in found.get("graph_metrics", [])
+                    if m.get("uri") == target.uri
+                ),
+                {},
             )
-            overview = run(
-                service.get_graph_overview(
-                    workspace_id=workspace_id, graph_uri=target.uri, limit=200
-                )
-            )
+            head = {
+                "graph": {"id": target.id, "uri": target.uri, "label": target.label}
+            }
+            if metrics.get("pending"):
+                return {
+                    **head,
+                    "pending": True,
+                    "note": "The graph is still being counted. Ask again in a moment.",
+                }
+            top = sorted(
+                found.get("classes", []), key=lambda c: (-c["count"], c["label"])
+            )[:20]
             return {
-                "graph": {"id": target.id, "uri": target.uri, "label": target.label},
-                "kpis": jsonable(kpis),
-                "instances_by_class": jsonable(overview.instances_by_class[:20]),
+                **head,
+                "counts": {key: metrics.get(key) for key in _GRAPH_COUNTS},
+                "computed_at": metrics.get("computed_at"),
+                "top_classes": [
+                    {"label": c["label"], "uri": c["uri"], "count": c["count"]}
+                    for c in top
+                ],
             }
 
         return guarded(_FEATURE, _run)

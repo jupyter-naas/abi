@@ -120,6 +120,73 @@ def test_graph_tools_never_reach_the_read_model_from_their_own_loop(
     assert service.read_model is None
 
 
+def _patch_overview(monkeypatch, metrics: dict, classes: list) -> list[tuple]:
+    asked: list[tuple] = []
+
+    async def _overview(self, workspace_id, graph_uris):
+        if self.access_scope is None:
+            raise RuntimeError("A workspace graph scope is required")
+        asked.append((workspace_id, graph_uris))
+        return {
+            "graph_metrics": [{"uri": graph_uris[0], **metrics}],
+            "classes": classes,
+        }
+
+    monkeypatch.setattr(
+        _FakeGraphService, "explorer_overview", _overview, raising=False
+    )
+    return asked
+
+
+def test_graph_stats_are_the_counts_the_explorer_shows(monkeypatch) -> None:
+    # The graph's page reads the explorer overview. The legacy KPIs count other
+    # things: 0 individuals where the page shows 249 instances.
+    _patch_graph_scope(monkeypatch)
+    asked = _patch_overview(
+        monkeypatch,
+        {
+            "triples": 1881,
+            "instances": 249,
+            "named_individuals": 0,
+            "labeled_instances": 249,
+            "classes": 27,
+            "predicates": 40,
+            "relations": 545,
+            "literal_values": 900,
+            "computed_at": "2026-12-18T10:00:00+00:00",
+        },
+        [
+            {"uri": "urn:Person", "label": "Person", "count": 29, "parents": []},
+            {"uri": "urn:Role", "label": "Role", "count": 58, "parents": []},
+        ],
+    )
+    tools = {t.name: t for t in graph_tools.graph_tools()}
+
+    out = tools["get_graph_stats"].invoke({"graph": "sales"})
+
+    assert asked == [("ws-1", ["http://x/graph/sales"])]
+    assert out["counts"] == {
+        "triples": 1881,
+        "instances": 249,
+        "named_individuals": 0,
+        "classes": 27,
+        "relations": 545,
+    }
+    assert [c["label"] for c in out["top_classes"]] == ["Role", "Person"]
+    assert out["computed_at"] == "2026-12-18T10:00:00+00:00"
+
+
+def test_graph_stats_say_when_a_graph_is_still_being_counted(monkeypatch) -> None:
+    _patch_graph_scope(monkeypatch)
+    _patch_overview(monkeypatch, {"triples": None, "pending": True}, [])
+    tools = {t.name: t for t in graph_tools.graph_tools()}
+
+    out = tools["get_graph_stats"].invoke({"graph": "sales"})
+
+    assert out["pending"] is True
+    assert "counts" not in out
+
+
 def test_graph_tools_stop_at_the_membership_check(monkeypatch) -> None:
     loads = _patch_graph_scope(
         monkeypatch, role={"error": "You do not have access to this workspace."}
