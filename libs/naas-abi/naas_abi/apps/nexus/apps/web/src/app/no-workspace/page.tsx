@@ -1,5 +1,6 @@
 'use client';
 
+import { getWorkspaceHomePath } from '@/lib/feature-access';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, Loader2, LogOut } from 'lucide-react';
@@ -86,7 +87,7 @@ export default function NoWorkspacePage() {
 
   useEffect(() => {
     if (checking || workspaces.length === 0) return;
-    router.replace(`/workspace/${workspaces[0].id}/chat`);
+    router.replace(getWorkspaceHomePath(workspaces[0].id));
   }, [checking, workspaces, router]);
 
   const handleCreate = async (event: FormEvent) => {
@@ -113,7 +114,7 @@ export default function NoWorkspacePage() {
       }
       const created = await response.json();
       await fetchWorkspaces();
-      router.replace(`/workspace/${created.id}/chat`);
+      router.replace(getWorkspaceHomePath(created.id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create workspace');
     } finally {

@@ -1,5 +1,6 @@
 'use client';
 
+import { getWorkspaceHomePath } from '@/lib/feature-access';
 import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -60,7 +61,7 @@ export default function AccountLayout({
   }, [currentWorkspaceId, workspaceOrgId]);
 
   const workspaceHref = useWorkspaceReturnPath(
-    currentWorkspaceId ? `/workspace/${currentWorkspaceId}/chat` : '/',
+    currentWorkspaceId ? getWorkspaceHomePath(currentWorkspaceId) : '/',
     currentWorkspaceId
   );
 

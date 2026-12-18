@@ -65,7 +65,7 @@ export default function WorkspaceIdLayout({
         if (slugRes.ok) {
           const row = (await slugRes.json()) as { id?: string };
           if (row?.id && !cancelled) {
-            const suffix = (pathname || '').replace(`/workspace/${workspaceId}`, '') || '/chat';
+            const suffix = (pathname || '').replace(`/workspace/${workspaceId}`, '') || '/home';
             router.replace(`/workspace/${row.id}${suffix}${search}`);
             return;
           }
