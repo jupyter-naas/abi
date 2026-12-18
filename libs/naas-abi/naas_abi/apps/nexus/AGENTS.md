@@ -237,6 +237,26 @@ Consequences:
 - A legitimate read slower than 30 s to answer now fails: give it its own bound where it is made, rather than raising the default.
 - Tests: `stores/auth-read-timeout.test.ts` (the bound, writes, named bounds, body not cut, caller abort), `components/ontology/use-ontology-inventory.test.ts` (error after the bound, Try again after recovery).
 
+### Decision: Settings content does not move under the pointer (#2067)
+
+On zen.naas.ai, Workspace settings › Files pushed its rows down when "Unsaved changes" appeared (the next click landed on the row below), Graphs did the same with "Read all graphs: on.", Workspace › General opened scrolled down to Desktop wallpaper, and the level tabs appeared late and grew the header.
+
+Decision:
+
+- The unsaved-changes bar (`.org-settings-general-draft`, `general.css`) floats at the bottom of the window (`position: fixed`, opaque, above the page): every page that shows it (the General pages, Files, the instance forms, the batch bar of the settings tables, which shares it) moves nothing when it comes and goes. Files draws it after its rows.
+- A settings page's one-line status ("3 agents enabled.") is the kit's `StatusLine` (`components/ui/status-line.tsx`): there, one line tall, from the first render; `marker` names the message (`data-<marker>`) while there is one.
+- While the tabs' reads are in flight (`useSettingsTabs().pagesReady`), `SettingsShellHeader` holds the tab bar (`tabsPending`, `aria-busy`), so the header has its final height from the first render.
+- The wallpaper editor takes the focus to its URL field only when the user picks From URL; opening on an external wallpaper shows it as the desk does and stages nothing, so the page opens at its top and nothing waits to be saved. A plain wheel scrolls the page; Ctrl + scroll zooms (`wheelZoomStep`).
+
+Consequences:
+
+- A bar shown over the content could cover the last row: while one shows, `.org-settings-layout-main` adds room at its end, so the page scrolls clear of it. Settings › Features can show both bars (levels changed, then rows selected): the batch bar then sits above the unsaved one (`body:has(...)`), so Discard stays in reach.
+- The graph individual page (outside Settings) shares the bar: on a phone it floats over the bottom of its content.
+- An external wallpaper is framed after Load (it is then staged), not on opening.
+- A user with a single level loses the held bar once the reads answer (the only shift left).
+- Not done here: the Access pages' own notices (`access-policy-notice`, `access-source-note`) and error notices still take their line when they appear.
+- Tests: `components/ui/status-line.test.ts`, `organizations/[orgId]/settings/general/general-draft-layout.test.ts` (the CSS rule), the `#2067` cases of `settings-shell-header.test.ts`, `resource-access.test.ts` (Graphs), `settings/files/workspace-files.test.ts`, `home/components/background-image-editor.test.ts` (General).
+
 ## Web styling conventions
 
 This is the most opinionated area of the frontend. The choices below exist because NEXUS is a **tenant-branded product UI**, not a single-theme internal tool.

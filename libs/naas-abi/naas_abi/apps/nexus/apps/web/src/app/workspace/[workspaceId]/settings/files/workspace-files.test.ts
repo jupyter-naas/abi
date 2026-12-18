@@ -204,4 +204,18 @@ describe('WorkspaceFiles', () => {
     expect(m.host.querySelector('[data-files="org_files"]')?.textContent).toContain('Set in each workspace');
     expect(m.host.textContent).toContain('whether its workspaces may offer them');
   });
+
+  it('shows the unsaved bar out of the flow: the rows stay where the pointer is (#2067)', async () => {
+    const m = await render(
+      { read: vi.fn().mockResolvedValue(offer(FILES)) },
+      { read: vi.fn().mockResolvedValue(features([featureRow()])) },
+    );
+    const rowIndex = (files: string) => [...m.host.querySelectorAll('*')].indexOf(m.host.querySelector(`[data-files="${files}"]`)!);
+    const before = rowIndex('platform_files');
+    await m.click(choice(m, 'workspace', 'nobody'));
+    // The bar is the floating one (general.css, pinned by general-draft-layout.test.ts), drawn
+    // after the rows: nothing is inserted above them.
+    expect(bar(m)?.textContent).toContain('Unsaved changes.');
+    expect(rowIndex('platform_files')).toBe(before);
+  });
 });

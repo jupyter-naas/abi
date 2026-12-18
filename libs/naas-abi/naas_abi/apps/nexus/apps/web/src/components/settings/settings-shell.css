@@ -90,6 +90,10 @@
   scrollbar-width: none;
 }
 
+.settings-tab-placeholder {
+  visibility: hidden;
+}
+
 .settings-tabs::-webkit-scrollbar {
   display: none;
 }

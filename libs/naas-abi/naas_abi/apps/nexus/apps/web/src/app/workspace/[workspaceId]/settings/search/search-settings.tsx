@@ -9,6 +9,7 @@
  * query is checked against its role's contract on save, and can be run on the
  * workspace graphs from here before it is.
  */
+import { StatusLine } from '@/components/ui/status-line';
 import { WORKSPACE_PAGE_DESCRIPTIONS } from '@/components/settings/settings-page-descriptions';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -286,7 +287,7 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
       {error && savedTopics.length > 0 && <Notice tone="error"><span role="alert">{error}</span></Notice>}
       {tableError && <Notice tone="error"><span role="alert" className="whitespace-pre-line">{tableError}</span></Notice>}
       {!canEdit && !loading && <Notice>Only workspace owners and admins can change search topics.</Notice>}
-      {notice && <p className="text-xs text-muted-foreground" role="status" data-search-notice="">{notice}</p>}
+      <StatusLine marker="search-notice">{notice}</StatusLine>
 
       {status === 'error' ? (
         <LoadError onRetry={() => void load(workspaceId, true)}>{error}</LoadError>

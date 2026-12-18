@@ -1,5 +1,6 @@
 'use client';
 
+import { StatusLine } from '@/components/ui/status-line';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { AlertCircle, ChevronDown, ChevronRight } from 'lucide-react';
@@ -330,11 +331,7 @@ export function WorkspaceModules({
           {error}
         </Notice>
       )}
-      {notice && (
-        <p className="text-xs text-muted-foreground" role="status" data-modules-notice="">
-          {notice}
-        </p>
-      )}
+      <StatusLine marker="modules-notice">{notice}</StatusLine>
       {offer && !allowList ? (
         <UnnarrowedNotice policy={edited?.name} />
       ) : offer && !editable ? (

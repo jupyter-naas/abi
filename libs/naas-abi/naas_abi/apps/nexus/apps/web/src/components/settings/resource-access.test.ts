@@ -188,3 +188,26 @@ describe('Workspace settings › Graphs (resource access)', () => {
     expect(PUTS[1]).toMatchObject({ revision: 2, policy: { read_all: true } });
   });
 });
+
+describe('Workspace settings › Graphs keeps its place (#2067)', () => {
+  it('says "Read all graphs: on." in a line held from the first render: the table does not move', async () => {
+    mounted = await mount(ResourceAccessEditor, { workspaceId: 'ws-1', kind: 'graphs' });
+    await mounted.flush();
+    const line = mounted.host.querySelector('[data-status-line]');
+    expect(line).not.toBeNull();
+    expect(notice()).toBeNull();
+    const table = mounted.host.querySelector('table');
+    // What precedes the table, before the change.
+    const before = [...mounted.host.querySelectorAll('*')].indexOf(table!);
+
+    const readAll = [...mounted.host.querySelectorAll('label')]
+      .find((l) => l.textContent === 'Read all graphs, including future graphs')!
+      .querySelector('input')!;
+    await mounted.click(readAll);
+    await mounted.flush();
+    expect(notice()).toBe('Read all graphs: on.');
+    // The same line says it: nothing was inserted above the table.
+    expect(mounted.host.querySelector('[data-status-line]')).toBe(line);
+    expect([...mounted.host.querySelectorAll('*')].indexOf(mounted.host.querySelector('table')!)).toBe(before);
+  });
+});
