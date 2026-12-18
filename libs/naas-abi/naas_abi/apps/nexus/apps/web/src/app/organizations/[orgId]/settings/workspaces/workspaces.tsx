@@ -565,6 +565,8 @@ export default function OrganizationWorkspacesPage() {
                 )}
                 {visibleWorkspaces.map((workspace) => {
                   const features = featuresOf(workspace);
+                  const homePath = getWorkspaceHomePath(workspace.id);
+                  const prefetchHome = () => router.prefetch(homePath);
                   return (
                     <tr
                       key={workspace.id}
@@ -637,15 +639,20 @@ export default function OrganizationWorkspacesPage() {
                       </td>
                       <td>
                         <div className="org-workspaces-actions">
+                          {/* On intent only (#2066): a long table must not warm every workspace it lists. */}
                           <Link
-                            href={getWorkspaceHomePath(workspace.id)}
+                            href={homePath}
+                            prefetch={false}
+                            onMouseEnter={prefetchHome}
+                            onFocus={prefetchHome}
+                            onTouchStart={prefetchHome}
                             className="org-settings-users-secondary-button org-workspaces-open"
                             data-action="open"
                             onClick={(event) => {
                               // A new tab (Cmd/Ctrl/Shift, middle click) reads the workspace from its URL.
                               if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
                               event.preventDefault();
-                              void openWorkspace(workspace.id, getWorkspaceHomePath(workspace.id));
+                              void openWorkspace(workspace.id, homePath);
                             }}
                           >
                             <ExternalLink size={14} />
