@@ -220,6 +220,23 @@ An administrator sees Nexus as another person, read-only, in one workspace (serv
 - **Decision: the person replaces the viewer in the store, not beside it.** Consequences: no component needs to know about views to show the person; a component that must act as the viewer (Stop, sign-out) reads `viewer` or uses the session as it is.
 - Tests: `lib/view-flag.test.ts` (flag, guard script, storages, middleware), `stores/auth-view.test.ts`, `components/view-as/*.test.ts`, `components/access/people/{person,view-as-control}.test.ts`, `contexts/websocket-context.test.ts`.
 
+### Decision: a rail click shows the new feature loading at once (#2063)
+
+A rail click left the previous feature on screen until the next route rendered (up to ~4 s for Search on zen.naas.ai): no workspace feature route had a `loading.tsx`, rail items were `<button>`s (no URL on hover, no new tab), and the `[workspaceId]` layout rendered nothing until the web pass was in hand.
+
+Decision:
+
+- Every workspace feature route (`app/workspace/[workspaceId]/<feature>/`) has a `loading.tsx` rendering `FeatureRouteLoading` (`components/shell/feature-route-loading.tsx`, the kit's `Loading` with "Loading <feature>…"). Next shows it at once on navigation, inside the shell. `settings` keeps its own; `not-available` renders at once. `feature-route-loading.test.ts` fails when a feature folder has none.
+- Rail items (the dock and Settings under it) are `<a href>` to the route a click opens (`getDefaultPath`), `draggable={false}`. A plain press still navigates on pointer up with the rail's logic (panels, drag to reorder) and the click is prevented, so the page does not reload; Enter (a click no pointer began) navigates too. A middle or modified press is left to the browser: a new tab or window. The More menu stays a menu of buttons.
+- The `[workspaceId]` layout shows `FeatureRouteLoading` instead of nothing while the web pass is fetched.
+
+Consequences:
+
+- A new feature route must add its `loading.tsx` (the test says so).
+- A middle press no longer navigates in the same tab (it used to: the pointer up navigated whatever the button).
+- Not changed: the full-screen loader of `app/workspace/layout.tsx` until the workspaces are read, which is deliberate ("never a shell without the client's workspaces and colors").
+- Tests: `app/workspace/[workspaceId]/feature-route-loading.test.ts`, `components/shell/sidebar/rail-links.test.ts`.
+
 ## Web styling conventions
 
 This is the most opinionated area of the frontend. The choices below exist because NEXUS is a **tenant-branded product UI**, not a single-theme internal tool.

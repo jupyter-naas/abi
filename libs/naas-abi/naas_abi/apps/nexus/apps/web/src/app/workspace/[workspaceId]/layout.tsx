@@ -7,6 +7,7 @@ import { GraphExportResume } from '@/components/graph/graph-export-resume';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { selectSession, useAuthStore } from '@/stores/auth';
 import { useWebPassReady } from '@/lib/use-web-pass-ready';
+import { FeatureRouteLoading } from '@/components/shell/feature-route-loading';
 
 export default function WorkspaceIdLayout({
   children,
@@ -113,7 +114,8 @@ export default function WorkspaceIdLayout({
   return (
     <>
       {pathNeedsGraphExport(pathname) && <GraphExportResume workspaceId={workspaceId} />}
-      {webPassReady ? children : null}
+      {/* The shell is there; its content says it loads until the pass is in hand (#2063). */}
+      {webPassReady ? children : <FeatureRouteLoading />}
     </>
   );
 }
