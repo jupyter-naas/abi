@@ -12,6 +12,7 @@ import { PlatformLoader } from '@/components/shell/platform-loader';
 import { clearAuthFlagCookie } from '@/lib/auth-session';
 import { discardDeferredStorage } from '@/lib/deferred-storage';
 import { hasSession, selectSession, useAuthStore } from '@/stores/auth';
+import { isBenignBrowserNotice } from '@/lib/browser-notices';
 
 // Catches unhandled promise rejections (not caught by React error boundaries)
 // Next.js uses thrown sentinels (NEXT_REDIRECT, NEXT_NOT_FOUND) to drive
@@ -48,6 +49,7 @@ function AsyncErrorCatcher() {
       if (isNextNavigationSentinel(event.error) || event.message === 'Uncaught Error: NEXT_REDIRECT' || event.message === 'Uncaught Error: NEXT_NOT_FOUND') {
         return;
       }
+      if (isBenignBrowserNotice(event.message)) return;
       console.error('[NEXUS Global Error]', event.message, event.error?.stack);
       setAsyncError(`${event.message}\n\n${event.error?.stack || ''}`);
     };

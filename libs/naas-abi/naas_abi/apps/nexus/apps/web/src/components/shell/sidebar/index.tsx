@@ -241,6 +241,8 @@ export function Sidebar() {
       currentPanel: ws.activePanelSection,
     });
     if (next === 'keep') return;
+    // While the chat pane holds the column closed, the page's column waits for the pane.
+    if (next !== null && ws.deferPanelToPane(next)) return;
     // On first load the column held is the stored one: no click to defer to.
     if (previousPath === null) intendedPanelRef.current = null;
     applyPanelFromRoute(next);
