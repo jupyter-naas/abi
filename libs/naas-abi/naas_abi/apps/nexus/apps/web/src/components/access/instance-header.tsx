@@ -1,14 +1,16 @@
 'use client';
 
 import type { ReactNode, Ref } from 'react';
+import { CopyButton } from '@/app/settings/system/data/data-ui';
 import '@/app/account/profile/profile.css';
 import './instance-header.css';
 
 /**
  * The top of an instance's page (a group, a policy, a person), above its sections, as Settings
  * shows a workspace or an account: its picture at the left when it has one, its name, then its
- * id (and its slug when it has one), then what describes it (badges, a line). Its actions sit at
- * the right: the page has no header of the list above it.
+ * slug when it has one, then what describes it (badges, a line). Its id is not shown: a Copy id
+ * button beside the name gives it to whoever needs it. Its actions sit at the right: the page
+ * has no header of the list above it.
  */
 export function InstanceHeader({
   name,
@@ -38,7 +40,6 @@ export function InstanceHeader({
   /** Where other parts of the page put their actions (a portal's target), after `actions`. */
   actionsRef?: Ref<HTMLSpanElement>;
 }) {
-  const ids = [slug ? `/${slug}` : null, id].filter(Boolean).join(' · ');
   return (
     <div className="access-instance-header" data-instance-header="">
       <div className="account-profile-avatar-section access-instance-identity">
@@ -56,10 +57,11 @@ export function InstanceHeader({
               {name}
             </h2>
             {badge}
+            {id && <CopyButton value={id} label="Copy id" />}
           </div>
-          {ids && (
+          {slug && (
             <p className="account-profile-avatar-info-email access-instance-ids" data-instance-ids="">
-              {ids}
+              /{slug}
             </p>
           )}
           {meta && (

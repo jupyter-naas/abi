@@ -175,7 +175,9 @@ describe('Workspace settings › Maps', () => {
     mounted = await mount(MapsSettingsView, { feed: 'feed-01' });
     await mounted.flush();
     expect(mounted.host.querySelector('[data-instance-name]')?.textContent).toBe('Feed 01');
-    expect(mounted.host.querySelector('[data-instance-ids]')?.textContent).toBe('feed-01');
+    // Its id is behind Copy id, not printed.
+    expect(mounted.host.querySelector('[data-instance-ids]')).toBeNull();
+    expect(mounted.host.querySelector('button[aria-label="Copy id"]')).not.toBeNull();
     expect(mounted.host.querySelector('a[data-action="back"]')?.getAttribute('href')).toBe('/workspace/ws-1/settings/maps');
     await mounted.click(mounted.host.querySelector('tr[data-layer="feed-01-roads"] td:nth-child(2)'));
     expect(NAV.pushed).toEqual(['/workspace/ws-1/settings/maps/layers/feed-01-roads']);
