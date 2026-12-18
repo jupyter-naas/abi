@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v8.11.1 (2026-12-18)
+
+### Bug Fixes
+
+- **nexus**: An empty workspace accent falls back to the workspace primary
+  ([#2077](https://github.com/jupyter-naas/abi/pull/2077),
+  [`ab888a9`](https://github.com/jupyter-naas/abi/commit/ab888a94b3f369db75d5297e62baee432a082c84))
+
+
 ## v8.11.0 (2026-12-18)
 
 ### Bug Fixes
