@@ -425,28 +425,28 @@ aside.glass :focus-visible {
 
 /* Text with workspace accent color */
 .text-workspace-accent {
-  color: var(--workspace-accent, #22c55e);
+  color: var(--workspace-accent, hsl(var(--primary)));
 }
 
 /* Background with workspace accent color (with opacity variants) */
 .bg-workspace-accent {
-  background-color: var(--workspace-accent, #22c55e);
+  background-color: var(--workspace-accent, hsl(var(--primary)));
 }
 
 .bg-workspace-accent-10 {
-  background-color: color-mix(in srgb, var(--workspace-accent, #22c55e) 10%, transparent);
+  background-color: color-mix(in srgb, var(--workspace-accent, hsl(var(--primary))) 10%, transparent);
 }
 
 .bg-workspace-accent-15 {
-  background-color: color-mix(in srgb, var(--workspace-accent, #22c55e) 15%, transparent);
+  background-color: color-mix(in srgb, var(--workspace-accent, hsl(var(--primary))) 15%, transparent);
 }
 
 .bg-workspace-accent-5 {
-  background-color: color-mix(in srgb, var(--workspace-accent, #22c55e) 5%, transparent);
+  background-color: color-mix(in srgb, var(--workspace-accent, hsl(var(--primary))) 5%, transparent);
 }
 
 .bg-workspace-accent-20 {
-  background-color: color-mix(in srgb, var(--workspace-accent, #22c55e) 20%, transparent);
+  background-color: color-mix(in srgb, var(--workspace-accent, hsl(var(--primary))) 20%, transparent);
 }
 
 .bg-workspace-accent-30 {
@@ -459,28 +459,28 @@ aside.glass :focus-visible {
 
 /* Border with workspace accent color */
 .border-workspace-accent {
-  border-color: var(--workspace-accent, #22c55e);
+  border-color: var(--workspace-accent, hsl(var(--primary)));
 }
 
 /* Side borders with workspace accent (e.g. the drag-drop column insert indicator). */
 .border-l-workspace-accent {
-  border-left-color: var(--workspace-accent, #22c55e);
+  border-left-color: var(--workspace-accent, hsl(var(--primary)));
 }
 .border-r-workspace-accent {
-  border-right-color: var(--workspace-accent, #22c55e);
+  border-right-color: var(--workspace-accent, hsl(var(--primary)));
 }
 
 /* Hover variants */
 .hover\:bg-workspace-accent-10:hover {
-  background-color: color-mix(in srgb, var(--workspace-accent, #22c55e) 10%, transparent);
+  background-color: color-mix(in srgb, var(--workspace-accent, hsl(var(--primary))) 10%, transparent);
 }
 
 .hover\:text-workspace-accent:hover {
-  color: var(--workspace-accent, #22c55e);
+  color: var(--workspace-accent, hsl(var(--primary)));
 }
 
 .hover\:border-workspace-accent:hover {
-  border-color: var(--workspace-accent, #22c55e);
+  border-color: var(--workspace-accent, hsl(var(--primary)));
 }
 
 /* ============================================
@@ -524,7 +524,7 @@ aside.glass :focus-visible {
   height: 12px;
   width: 12px;
   border-radius: 9999px;
-  background: var(--workspace-accent, #22c55e);
+  background: var(--workspace-accent, hsl(var(--primary)));
   border: 2px solid hsl(var(--background));
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
   cursor: ew-resize;
@@ -535,19 +535,19 @@ aside.glass :focus-visible {
   height: 12px;
   width: 12px;
   border-radius: 9999px;
-  background: var(--workspace-accent, #22c55e);
+  background: var(--workspace-accent, hsl(var(--primary)));
   border: 2px solid hsl(var(--background));
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
   cursor: ew-resize;
 }
 
 .range-dual:focus-visible::-webkit-slider-thumb {
-  outline: 2px solid var(--workspace-accent, #22c55e);
+  outline: 2px solid var(--workspace-accent, hsl(var(--primary)));
   outline-offset: 2px;
 }
 
 .range-dual:focus-visible::-moz-range-thumb {
-  outline: 2px solid var(--workspace-accent, #22c55e);
+  outline: 2px solid var(--workspace-accent, hsl(var(--primary)));
   outline-offset: 2px;
 }
 
