@@ -121,6 +121,29 @@
 
 <!-- version list -->
 
+## v8.10.0 (2026-12-18)
+
+### Bug Fixes
+
+- **nexus**: One loading state between features, and the URL's workspace first
+  ([#2072](https://github.com/jupyter-naas/abi/pull/2072),
+  [`1be8843`](https://github.com/jupyter-naas/abi/commit/1be8843db613e44c4d0f33e84621a83329bb37df))
+
+- **nexus**: The workspace accent falls back to the platform's primary
+  ([#2072](https://github.com/jupyter-naas/abi/pull/2072),
+  [`1be8843`](https://github.com/jupyter-naas/abi/commit/1be8843db613e44c4d0f33e84621a83329bb37df))
+
+### Features
+
+- **nexus**: A direct URL shows the shell before the workspaces are read
+  ([#2072](https://github.com/jupyter-naas/abi/pull/2072),
+  [`1be8843`](https://github.com/jupyter-naas/abi/commit/1be8843db613e44c4d0f33e84621a83329bb37df))
+
+- **nexus**: A rail click shows the new feature loading at once
+  ([#2072](https://github.com/jupyter-naas/abi/pull/2072),
+  [`1be8843`](https://github.com/jupyter-naas/abi/commit/1be8843db613e44c4d0f33e84621a83329bb37df))
+
+
 ## v8.9.3 (2026-12-18)
 
 ### Bug Fixes
