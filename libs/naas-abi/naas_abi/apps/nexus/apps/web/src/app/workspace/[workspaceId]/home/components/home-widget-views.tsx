@@ -173,7 +173,7 @@ function StarredWidget({ widget, data }: { widget: HomeWidget; data: HomeWidgetD
 }
 
 function AppsWidget({ widget, data }: { widget: HomeWidget; data: HomeWidgetData }) {
-  const limit = widget.size === 'large' ? 12 : widget.size === 'medium' ? 4 : 4;
+  const limit = widget.size === 'large' ? 16 : widget.size === 'medium' ? 8 : 4;
   const apps = data.apps.slice(0, limit);
   const columns = widget.size === 'small' ? 'grid-cols-2' : 'grid-cols-4';
   return (

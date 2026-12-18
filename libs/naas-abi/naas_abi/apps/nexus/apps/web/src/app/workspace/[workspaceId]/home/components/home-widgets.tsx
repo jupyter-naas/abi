@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { Minus, Pencil, Plus } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { MoreHorizontal, Pencil, Minus, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Menu, type MenuEntry } from '@/components/ui/menu';
 import { toast } from '@/components/ui/toast';
 import type { FeatureKey } from '@/lib/feature-access';
 import {
@@ -16,6 +17,7 @@ import {
   deskCells,
   dropWidget,
   fetchHomeWidgets,
+  placeIcons,
   placeWidgets,
   removeWidget,
   saveHomeWidgets,
@@ -24,6 +26,7 @@ import {
   widgetKind,
   widgetSpan,
   type HomeWidget,
+  type HomeWidgetConfig,
   type HomeWidgetSize,
   type PlacedWidget,
 } from '@/lib/home-widgets';
@@ -31,34 +34,50 @@ import { cn } from '@/lib/utils';
 import { HomeWidgetConfigDialog } from './home-widget-config-dialog';
 import { HomeWidgetView, type HomeWidgetData } from './home-widget-views';
 
-const SIZE_CLASS: Record<HomeWidgetSize, string> = {
+const SIZE_NAME: Record<HomeWidgetSize, string> = { small: 'Small', medium: 'Medium', large: 'Large' };
+const SIZE_LETTER: Record<HomeWidgetSize, string> = { small: 'S', medium: 'M', large: 'L' };
+/** Phone: two columns, a small widget one cell, a medium or large one the row. */
+const MOBILE_SIZE_CLASS: Record<HomeWidgetSize, string> = {
   small: 'col-span-1 row-span-1',
   medium: 'col-span-2 row-span-1',
   large: 'col-span-2 row-span-2',
 };
-const SIZE_LETTER: Record<HomeWidgetSize, string> = { small: 'S', medium: 'M', large: 'L' };
-const SIZE_NAME: Record<HomeWidgetSize, string> = { small: 'Small', medium: 'Medium', large: 'Large' };
 /** The desk's padding (Tailwind p-8), where the grid starts. */
 const DESK_PADDING = 32;
+/** A press that moves less than this is a click, not a drag. */
+const DRAG_THRESHOLD = 5;
 
-const cardClass = 'relative min-w-0 overflow-hidden bg-black/40 p-3 text-white shadow-lg backdrop-blur-md';
+const cardClass = 'group/widget relative min-w-0 overflow-hidden bg-black/40 p-3 text-white shadow-lg backdrop-blur-md';
+
+export interface DeskIcon {
+  key: string;
+  node: ReactNode;
+}
+
+interface Press {
+  id: string;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  /** Pointer offset inside the card, in px. */
+  dx: number;
+  dy: number;
+}
 
 interface Drag {
   id: string;
-  /** Pointer offset inside the card when it was picked up. */
-  dx: number;
-  dy: number;
-  /** Card's top-left, in grid pixels. */
   left: number;
   top: number;
 }
 
 /**
- * The widgets of the Home desk (#2078), frosted cards on a grid over the wallpaper.
- * Members see them; owners and admins (`canEdit`) open the edit mode from Home › Edit ›
- * Edit widgets…: drag a widget to any free cell (or Alt + arrows), remove, resize, add
- * from the gallery, then Done saves the layout with every widget's cell and Cancel drops
- * the changes. On a phone the widgets stack, in order.
+ * The Home desk (#2078): the icons and the widgets on one grid over the wallpaper. An
+ * icon takes a cell, a widget a block of cells; widgets never overlap, and the icons fill
+ * the cells they leave, row by row. Members see the widgets; owners and admins
+ * (`canEdit`) drag a widget to free cells, and from its ⋯ menu (or a right click) edit
+ * its content, resize it or remove it, each saved at once. Home › Edit › Edit widgets…
+ * opens the gallery to add widgets; there, changes wait for Done. On a phone the
+ * widgets stack above the icons.
  */
 export function HomeWidgets({
   workspaceId,
@@ -68,6 +87,7 @@ export function HomeWidgets({
   canUse,
   isMobile,
   data,
+  icons,
 }: {
   workspaceId: string;
   canEdit: boolean;
@@ -76,14 +96,19 @@ export function HomeWidgets({
   canUse: (feature: FeatureKey) => boolean;
   isMobile: boolean;
   data: Omit<HomeWidgetData, 'interactive'>;
+  /** The desk's icons (Chat, Files, apps, starred), placed around the widgets. */
+  icons: DeskIcon[];
 }) {
   const [saved, setSaved] = useState<HomeWidget[]>([]);
   const [draft, setDraft] = useState<HomeWidget[]>([]);
   const [saving, setSaving] = useState(false);
   const [configuring, setConfiguring] = useState<string | null>(null);
+  const [menuFor, setMenuFor] = useState<string | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
-  const [columns, setColumns] = useState(6);
+  const [columns, setColumns] = useState(10);
   const layer = useRef<HTMLDivElement>(null);
+  const press = useRef<Press | null>(null);
+  const dragged = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -116,12 +141,48 @@ export function HomeWidgets({
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [isMobile, editing, saved.length]);
+  }, [isMobile]);
 
+  const current = editing ? draft : saved;
   const kinds = useMemo(() => availableWidgetKinds(canUse), [canUse]);
-  const shown = visibleWidgets(editing ? draft : saved, canUse);
+  const shown = useMemo(() => visibleWidgets(current, canUse), [current, canUse]);
   const placed = useMemo(() => placeWidgets(shown, columns), [shown, columns]);
-  const configured = configuring ? draft.find((widget) => widget.id === configuring) ?? null : null;
+  const iconCells = useMemo(() => placeIcons(icons.length, placed, columns), [icons.length, placed, columns]);
+  const configured = configuring ? current.find((widget) => widget.id === configuring) ?? null : null;
+
+  /** Every widget with the cell it shows, so the desk stays as arranged once saved. */
+  const withCells = useCallback(
+    (widgets: HomeWidget[]) => {
+      if (isMobile) return widgets;
+      const cells = new Map(placeWidgets(widgets, columns).map((w) => [w.id, w]));
+      return widgets.map((w) => cells.get(w.id) ?? w);
+    },
+    [columns, isMobile],
+  );
+
+  /** Outside the edit mode a change is saved at once (and undone if the save fails). */
+  const persist = useCallback(
+    async (next: HomeWidget[]) => {
+      const before = saved;
+      const layout = withCells(next);
+      setSaved(layout);
+      try {
+        setSaved(await saveHomeWidgets(workspaceId, layout));
+      } catch (error) {
+        setSaved(before);
+        toast({ tone: 'error', title: 'Widget not saved', detail: error instanceof Error ? error.message : undefined });
+      }
+    },
+    [saved, withCells, workspaceId],
+  );
+
+  const apply = useCallback(
+    (change: (widgets: HomeWidget[]) => HomeWidget[]) => {
+      if (editing) setDraft((widgets) => change(widgets));
+      else void persist(change(saved));
+    },
+    [editing, persist, saved],
+  );
 
   const cancel = useCallback(() => {
     setConfiguring(null);
@@ -131,17 +192,14 @@ export function HomeWidgets({
   const done = useCallback(async () => {
     setSaving(true);
     try {
-      // Every widget is saved with the cell it shows, so the desk stays as arranged.
-      const cells = new Map(placeWidgets(draft, columns).map((w) => [w.id, w]));
-      const layout = isMobile ? draft : draft.map((w) => cells.get(w.id) ?? w);
-      setSaved(await saveHomeWidgets(workspaceId, layout));
+      setSaved(await saveHomeWidgets(workspaceId, withCells(draft)));
       onEditingChange(false);
     } catch (error) {
       toast({ tone: 'error', title: 'Widgets not saved', detail: error instanceof Error ? error.message : undefined });
     } finally {
       setSaving(false);
     }
-  }, [columns, draft, isMobile, onEditingChange, workspaceId]);
+  }, [draft, onEditingChange, withCells, workspaceId]);
 
   const add = (type: HomeWidget['type']) => {
     const kind = kinds.find((k) => k.type === type);
@@ -151,7 +209,8 @@ export function HomeWidgets({
     if (kind.configurable && next.length > draft.length) setConfiguring(next[next.length - 1].id);
   };
 
-  // Pointer position in grid pixels (inside the padding, scroll included).
+  // --- Dragging (admins; a press that moves is a drag, else a click) -----------------
+
   const gridPoint = (event: PointerEvent) => {
     const element = layer.current!;
     const box = element.getBoundingClientRect();
@@ -161,108 +220,178 @@ export function HomeWidgets({
     };
   };
 
-  const startDrag = (event: PointerEvent<HTMLDivElement>, widget: PlacedWidget) => {
-    if (!editing || isMobile || event.button !== 0) return;
-    if ((event.target as HTMLElement).closest('button')) return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>, widget: PlacedWidget) => {
+    if (!canEdit || isMobile || event.button !== 0) return;
+    if ((event.target as HTMLElement).closest('[data-widget-control]')) return;
     const point = gridPoint(event);
-    const left = widget.x * DESK_PITCH;
-    const top = widget.y * DESK_PITCH;
-    setDrag({ id: widget.id, dx: point.x - left, dy: point.y - top, left, top });
+    press.current = {
+      id: widget.id,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      dx: point.x - widget.x * DESK_PITCH,
+      dy: point.y - widget.y * DESK_PITCH,
+    };
+    dragged.current = false;
   };
 
-  const moveDrag = (event: PointerEvent<HTMLDivElement>) => {
-    if (!drag) return;
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const started = press.current;
+    if (!started) return;
+    if (!drag) {
+      if (Math.hypot(event.clientX - started.startX, event.clientY - started.startY) < DRAG_THRESHOLD) return;
+      event.currentTarget.setPointerCapture(started.pointerId);
+      dragged.current = true;
+      setMenuFor(null);
+    }
     const point = gridPoint(event);
-    setDrag({ ...drag, left: point.x - drag.dx, top: point.y - drag.dy });
+    setDrag({ id: started.id, left: point.x - started.dx, top: point.y - started.dy });
   };
 
-  const target = drag
-    ? { x: Math.round(drag.left / DESK_PITCH), y: Math.round(drag.top / DESK_PITCH) }
-    : null;
-  const targetOk = drag && target ? canDropWidget(draft, drag.id, target.x, target.y, columns) : false;
+  const target = drag ? { x: Math.round(drag.left / DESK_PITCH), y: Math.round(drag.top / DESK_PITCH) } : null;
+  const targetOk = drag && target ? canDropWidget(current, drag.id, target.x, target.y, columns) : false;
 
-  const endDrag = () => {
-    if (drag && target && targetOk) setDraft((current) => dropWidget(current, drag.id, target.x, target.y, columns));
+  const onPointerUp = () => {
+    if (drag && target && targetOk) {
+      const { id } = drag;
+      const { x, y } = target;
+      apply((widgets) => dropWidget(widgets, id, x, y, columns));
+    }
+    press.current = null;
     setDrag(null);
   };
 
-  const onCardKey = (event: KeyboardEvent<HTMLDivElement>, widget: PlacedWidget) => {
-    if (!editing || !event.altKey) return;
+  const onKey = (event: KeyboardEvent<HTMLDivElement>, widget: PlacedWidget) => {
+    if (!canEdit || !event.altKey) return;
     const step = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key];
     if (!step) return;
     event.preventDefault();
-    setDraft((current) => dropWidget(current, widget.id, widget.x + step[0], widget.y + step[1], columns));
+    apply((widgets) => dropWidget(widgets, widget.id, widget.x + step[0], widget.y + step[1], columns));
   };
 
-  const editControls = (widget: HomeWidget) => (
-    <>
-      <button
-        type="button"
-        aria-label={`Remove ${widgetKind(widget.type)?.label}`}
-        title="Remove"
-        onClick={() => setDraft((current) => removeWidget(current, widget.id))}
-        className="absolute left-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-neutral-800/90 text-white shadow hover:bg-neutral-700"
-      >
-        <Minus size={12} />
-      </button>
-      <div className="absolute bottom-1.5 right-1.5 flex items-center gap-0.5 bg-neutral-900/80 p-0.5">
-        {widgetKind(widget.type)?.configurable && (
-          <button
-            type="button"
-            aria-label="Edit content"
-            title="Edit content"
-            onClick={() => setConfiguring(widget.id)}
-            className="flex h-5 w-5 items-center justify-center text-white/80 hover:bg-white/15"
-          >
-            <Pencil size={11} />
-          </button>
+  // --- A widget's menu: edit, resize, remove ------------------------------------------
+
+  const menuItems = (widget: HomeWidget): MenuEntry[] => [
+    ...(widgetKind(widget.type)?.configurable
+      ? [{ id: 'edit', label: 'Edit content…', onSelect: () => setConfiguring(widget.id) } as MenuEntry]
+      : []),
+    {
+      kind: 'submenu',
+      id: 'size',
+      label: 'Size',
+      value: SIZE_NAME[widget.size],
+      items: HOME_WIDGET_SIZES.map((size) => ({
+        id: size,
+        label: SIZE_NAME[size],
+        checked: widget.size === size,
+        onSelect: () => apply((widgets) => updateWidget(widgets, widget.id, { size })),
+      })),
+    },
+    { kind: 'separator', id: 'sep' },
+    ...(editing ? [] : [{ id: 'add', label: 'Add widgets…', onSelect: () => onEditingChange(true) } as MenuEntry]),
+    {
+      id: 'remove',
+      label: 'Remove widget',
+      destructive: true,
+      onSelect: () => apply((widgets) => removeWidget(widgets, widget.id)),
+    },
+  ];
+
+  const controls = (widget: HomeWidget) =>
+    canEdit ? (
+      <div
+        data-widget-control
+        className={cn(
+          'absolute right-1.5 top-1.5 z-10 transition-opacity',
+          editing || menuFor === widget.id ? 'opacity-100' : 'opacity-0 focus-within:opacity-100 group-hover/widget:opacity-100',
         )}
-        {HOME_WIDGET_SIZES.map((size) => (
-          <button
-            key={size}
-            type="button"
-            aria-label={SIZE_NAME[size]}
-            aria-pressed={widget.size === size}
-            title={SIZE_NAME[size]}
-            onClick={() => setDraft((current) => updateWidget(current, widget.id, { size }))}
-            className={cn(
-              'h-5 w-5 text-[10px] font-semibold',
-              widget.size === size ? 'bg-white text-neutral-900' : 'text-white/80 hover:bg-white/15',
-            )}
-          >
-            {SIZE_LETTER[size]}
-          </button>
-        ))}
+      >
+        <Menu
+          open={menuFor === widget.id}
+          onOpenChange={(open) => setMenuFor(open ? widget.id : null)}
+          items={menuItems(widget)}
+          align="end"
+          testId={`home-widget-menu-${widget.id}`}
+          trigger={
+            <button
+              type="button"
+              aria-label={`${widgetKind(widget.type)?.label} options`}
+              className="flex h-6 w-6 items-center justify-center rounded-full bg-neutral-900/70 text-white shadow hover:bg-neutral-800"
+            >
+              <MoreHorizontal size={14} />
+            </button>
+          }
+        />
       </div>
-    </>
-  );
+    ) : null;
+
+  const editBadges = (widget: HomeWidget) =>
+    editing ? (
+      <div data-widget-control>
+        <button
+          type="button"
+          aria-label={`Remove ${widgetKind(widget.type)?.label}`}
+          title="Remove"
+          onClick={() => apply((widgets) => removeWidget(widgets, widget.id))}
+          className="absolute left-1.5 top-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-neutral-800/90 text-white shadow hover:bg-neutral-700"
+        >
+          <Minus size={12} />
+        </button>
+        <div className="absolute bottom-1.5 right-1.5 z-10 flex items-center gap-0.5 bg-neutral-900/80 p-0.5">
+          {widgetKind(widget.type)?.configurable && (
+            <button
+              type="button"
+              aria-label="Edit content"
+              title="Edit content"
+              onClick={() => setConfiguring(widget.id)}
+              className="flex h-5 w-5 items-center justify-center text-white/80 hover:bg-white/15"
+            >
+              <Pencil size={11} />
+            </button>
+          )}
+          {HOME_WIDGET_SIZES.map((size) => (
+            <button
+              key={size}
+              type="button"
+              aria-label={SIZE_NAME[size]}
+              aria-pressed={widget.size === size}
+              title={SIZE_NAME[size]}
+              onClick={() => apply((widgets) => updateWidget(widgets, widget.id, { size }))}
+              className={cn(
+                'h-5 w-5 text-[10px] font-semibold',
+                widget.size === size ? 'bg-white text-neutral-900' : 'text-white/80 hover:bg-white/15',
+              )}
+            >
+              {SIZE_LETTER[size]}
+            </button>
+          ))}
+        </div>
+      </div>
+    ) : null;
 
   const configDialog = (
     <HomeWidgetConfigDialog
       widget={configured}
       onClose={() => setConfiguring(null)}
-      onSave={(config) => {
-        if (configuring) setDraft((current) => updateWidget(current, configuring, { config }));
+      onSave={(config: HomeWidgetConfig) => {
+        const id = configuring;
         setConfiguring(null);
+        if (id) apply((widgets) => updateWidget(widgets, id, { config }));
       }}
     />
   );
 
-  const gallery = (
+  const gallery = editing ? (
     <section
       aria-label="Widget gallery"
       data-testid="home-widgets-gallery"
       className={cn(
         'bg-black/55 p-3 text-white shadow-2xl backdrop-blur-xl',
-        isMobile ? 'w-full' : 'absolute bottom-6 left-1/2 z-30 w-[min(56rem,calc(100%-4rem))] -translate-x-1/2',
+        isMobile ? 'mx-6 mt-4' : 'absolute bottom-6 left-1/2 z-30 w-[min(56rem,calc(100%-4rem))] -translate-x-1/2',
       )}
     >
       <div className="mb-2 flex items-center justify-between gap-3">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-white/60">
-          Drag a widget anywhere on the desk · Add
-        </span>
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-white/60">Add a widget</span>
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" onClick={cancel} disabled={saving}>
             Cancel
@@ -292,11 +421,10 @@ export function HomeWidgets({
         ))}
       </ul>
     </section>
-  );
+  ) : null;
 
-  if (!editing && shown.length === 0) {
-    if (!canEdit) return null;
-    return (
+  const addButton =
+    canEdit && !editing && shown.length === 0 ? (
       <button
         type="button"
         onClick={() => onEditingChange(true)}
@@ -308,41 +436,68 @@ export function HomeWidgets({
       >
         <Plus size={13} /> Add widgets
       </button>
-    );
-  }
+    ) : null;
 
-  // Phone: the widgets stack in order, the gallery under them.
+  // Phone: the widgets stack in order above the icons.
   if (isMobile) {
     return (
-      <aside aria-label="Widgets" data-testid="home-widgets" className="flex w-full shrink-0 flex-col gap-4 px-6 pt-6">
+      <div className="flex h-full w-full flex-col overflow-auto">
+        {addButton}
         {shown.length > 0 && (
-          <div className="grid grid-flow-row-dense grid-cols-2 auto-rows-[9rem] gap-3">
+          <div data-testid="home-widgets" className="grid grid-flow-row-dense grid-cols-2 auto-rows-[9rem] gap-3 px-6 pt-6">
             {shown.map((widget) => (
-              <div key={widget.id} data-testid={`home-widget-${widget.type}`} className={cn(cardClass, SIZE_CLASS[widget.size])}>
+              <div
+                key={widget.id}
+                data-testid={`home-widget-${widget.type}`}
+                className={cn(cardClass, MOBILE_SIZE_CLASS[widget.size])}
+              >
                 <HomeWidgetView widget={widget} data={{ ...data, interactive: !editing }} />
-                {editing && editControls(widget)}
+                {editing ? editBadges(widget) : controls(widget)}
               </div>
             ))}
           </div>
         )}
-        {editing && gallery}
+        {gallery}
+        <div className="flex content-start flex-wrap items-start gap-x-7 gap-y-8 p-8">
+          {icons.map((icon) => (
+            <div key={icon.key}>{icon.node}</div>
+          ))}
+        </div>
         {configDialog}
-      </aside>
+      </div>
     );
   }
 
-  const rows = placed.reduce((max, w) => Math.max(max, w.y + widgetSpan(w.size).h), 0) + (editing ? 2 : 0);
+  const bottom = Math.max(
+    ...placed.map((w) => w.y + widgetSpan(w.size).h),
+    ...iconCells.map((c) => c.y + 1),
+    0,
+  );
+  const rows = bottom + (editing || drag ? 4 : 0);
+  const draggedWidget = drag ? placed.find((w) => w.id === drag.id) : undefined;
 
   return (
     <>
       <div
         ref={layer}
-        aria-label="Widgets"
-        data-testid="home-widgets"
-        className={cn('absolute inset-0 z-20 overflow-auto p-8', editing ? 'pb-56' : 'pointer-events-none')}
+        data-testid="home-desk"
+        className={cn('absolute inset-0 overflow-auto p-8', editing && 'pb-56')}
       >
         <div className="relative" style={{ width: columns * DESK_PITCH - DESK_GAP, height: Math.max(0, rows * DESK_PITCH - DESK_GAP) }}>
-          {editing && drag && target && (
+          {icons.map((icon, index) => (
+            <div
+              key={icon.key}
+              className="absolute flex justify-center transition-[left,top] duration-150"
+              style={{
+                left: iconCells[index].x * DESK_PITCH,
+                top: iconCells[index].y * DESK_PITCH,
+                width: DESK_PITCH - DESK_GAP,
+              }}
+            >
+              {icon.node}
+            </div>
+          ))}
+          {draggedWidget && target && (
             <div
               aria-hidden
               className={cn(
@@ -352,49 +507,68 @@ export function HomeWidgets({
               style={{
                 left: target.x * DESK_PITCH,
                 top: target.y * DESK_PITCH,
-                width: widgetSpan(placed.find((w) => w.id === drag.id)!.size).w * DESK_PITCH - DESK_GAP,
-                height: widgetSpan(placed.find((w) => w.id === drag.id)!.size).h * DESK_PITCH - DESK_GAP,
+                width: widgetSpan(draggedWidget.size).w * DESK_PITCH - DESK_GAP,
+                height: widgetSpan(draggedWidget.size).h * DESK_PITCH - DESK_GAP,
               }}
             />
           )}
-          {placed.map((widget) => {
-            const { w, h } = widgetSpan(widget.size);
-            const dragging = drag?.id === widget.id;
-            return (
-              <div
-                key={widget.id}
-                data-testid={`home-widget-${widget.type}`}
-                tabIndex={editing ? 0 : undefined}
-                onPointerDown={(event) => startDrag(event, widget)}
-                onPointerMove={moveDrag}
-                onPointerUp={endDrag}
-                onPointerCancel={() => setDrag(null)}
-                onKeyDown={(event) => onCardKey(event, widget)}
-                aria-label={editing ? `${widgetKind(widget.type)?.label}: drag it, or Alt and the arrow keys` : undefined}
-                className={cn(
-                  cardClass,
-                  'pointer-events-auto absolute',
-                  editing && 'cursor-grab touch-none select-none outline-1 outline-white/30 focus-visible:outline focus-visible:outline-2',
-                  dragging && 'z-10 cursor-grabbing opacity-90 shadow-2xl',
-                  !dragging && 'transition-[left,top] duration-150',
-                )}
-                style={{
-                  left: dragging ? drag.left : widget.x * DESK_PITCH,
-                  top: dragging ? drag.top : widget.y * DESK_PITCH,
-                  width: w * DESK_PITCH - DESK_GAP,
-                  height: h * DESK_PITCH - DESK_GAP,
-                }}
-              >
-                <HomeWidgetView widget={widget} data={{ ...data, interactive: !editing }} />
-                {editing && editControls(widget)}
-              </div>
-            );
-          })}
+          <div aria-label="Widgets" data-testid="home-widgets">
+            {placed.map((widget) => {
+              const { w, h } = widgetSpan(widget.size);
+              const dragging = drag?.id === widget.id;
+              return (
+                <div
+                  key={widget.id}
+                  data-testid={`home-widget-${widget.type}`}
+                  tabIndex={canEdit ? 0 : undefined}
+                  onPointerDown={(event) => onPointerDown(event, widget)}
+                  onPointerMove={onPointerMove}
+                  onPointerUp={onPointerUp}
+                  onPointerCancel={() => {
+                    press.current = null;
+                    setDrag(null);
+                  }}
+                  onClickCapture={(event) => {
+                    // The click that ends a drag opens nothing.
+                    if (dragged.current) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      dragged.current = false;
+                    }
+                  }}
+                  onContextMenu={(event) => {
+                    if (!canEdit) return;
+                    event.preventDefault();
+                    setMenuFor(widget.id);
+                  }}
+                  onKeyDown={(event) => onKey(event, widget)}
+                  aria-label={canEdit ? `${widgetKind(widget.type)?.label}: drag it, or Alt and the arrow keys` : undefined}
+                  className={cn(
+                    cardClass,
+                    'absolute',
+                    canEdit && 'touch-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60',
+                    editing && 'cursor-grab select-none outline-1 outline-white/30',
+                    dragging && 'z-20 cursor-grabbing select-none opacity-90 shadow-2xl',
+                    !dragging && 'transition-[left,top,width,height] duration-150',
+                  )}
+                  style={{
+                    left: dragging ? drag.left : widget.x * DESK_PITCH,
+                    top: dragging ? drag.top : widget.y * DESK_PITCH,
+                    width: w * DESK_PITCH - DESK_GAP,
+                    height: h * DESK_PITCH - DESK_GAP,
+                  }}
+                >
+                  <HomeWidgetView widget={widget} data={{ ...data, interactive: !editing }} />
+                  {editing ? editBadges(widget) : controls(widget)}
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
-      {editing && gallery}
+      {addButton}
+      {gallery}
       {configDialog}
     </>
   );
 }
-

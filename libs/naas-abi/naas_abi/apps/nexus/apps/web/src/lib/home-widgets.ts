@@ -115,20 +115,23 @@ export function updateWidget(widgets: HomeWidget[], id: string, change: Partial<
   return widgets.map((widget) => (widget.id === id ? { ...widget, ...change } : widget));
 }
 
-/** The desk grid: square cells of CELL px, GAP px apart; a widget starts on a cell. */
-export const DESK_CELL = 160;
-export const DESK_GAP = 12;
+/**
+ * The desk grid, shared by the icons and the widgets: square cells of CELL px, GAP px
+ * apart. An icon takes one cell; a widget takes a block of cells and starts on one.
+ */
+export const DESK_CELL = 96;
+export const DESK_GAP = 16;
 export const DESK_PITCH = DESK_CELL + DESK_GAP;
 export const MAX_DESK_CELL = 63;
 
 /** Columns and rows a widget takes. */
 export function widgetSpan(size: HomeWidgetSize): { w: number; h: number } {
-  return size === 'small' ? { w: 1, h: 1 } : size === 'medium' ? { w: 2, h: 1 } : { w: 2, h: 2 };
+  return size === 'small' ? { w: 2, h: 2 } : size === 'medium' ? { w: 4, h: 2 } : { w: 4, h: 4 };
 }
 
 /** How many cells fit in a length of `px` (at least the widest widget). */
 export function deskCells(px: number): number {
-  return Math.max(2, Math.floor((px + DESK_GAP) / DESK_PITCH));
+  return Math.max(4, Math.floor((px + DESK_GAP) / DESK_PITCH));
 }
 
 export interface PlacedWidget extends HomeWidget {
@@ -197,6 +200,24 @@ export function dropWidget(widgets: HomeWidget[], id: string, x: number, y: numb
   return placed.map((widget) => (widget.id === id ? { ...widget, x, y } : widget));
 }
 
+/**
+ * The cells of `count` icons, row by row from the top left, around the widgets: an icon
+ * never sits under a widget, it moves to the next free cell.
+ */
+export function placeIcons(count: number, widgets: PlacedWidget[], columns: number): { x: number; y: number }[] {
+  const taken = new Set<string>();
+  for (const widget of widgets) {
+    const { w, h } = widgetSpan(widget.size);
+    for (let dx = 0; dx < w; dx += 1) for (let dy = 0; dy < h; dy += 1) taken.add(`${widget.x + dx}:${widget.y + dy}`);
+  }
+  const cells: { x: number; y: number }[] = [];
+  for (let index = 0; cells.length < count; index += 1) {
+    const cell = { x: index % columns, y: Math.floor(index / columns) };
+    if (!taken.has(`${cell.x}:${cell.y}`)) cells.push(cell);
+  }
+  return cells;
+}
+
 /** Whether the widget `id` may be dropped on (x, y): on the grid and over no other widget. */
 export function canDropWidget(widgets: HomeWidget[], id: string, x: number, y: number, columns: number): boolean {
   return dropWidget(widgets, id, x, y, columns) !== widgets;
@@ -204,7 +225,7 @@ export function canDropWidget(widgets: HomeWidget[], id: string, x: number, y: n
 
 /** How many rows a list widget shows at each size. */
 export function widgetRows(size: HomeWidgetSize): number {
-  return size === 'large' ? 8 : 3;
+  return size === 'large' ? 12 : 5;
 }
 
 /** A link's text: its label, else its host. */

@@ -10,6 +10,7 @@ import {
   canDropWidget,
   deskCells,
   dropWidget,
+  placeIcons,
   placeWidgets,
   removeWidget,
   updateWidget,
@@ -68,36 +69,47 @@ describe('the desk grid', () => {
     placeWidgets(layout, columns).map((x) => [x.id, x.x, x.y]);
 
   it('counts the cells that fit, never fewer than the widest widget', () => {
-    expect(deskCells(1100)).toBe(6);
-    expect(deskCells(100)).toBe(2);
+    expect(deskCells(1100)).toBe(9);
+    expect(deskCells(100)).toBe(4);
   });
 
   it('keeps a dragged widget on its cell and puts the others from the right edge down', () => {
-    expect(cells([at('a', 0, 0), w('b'), { ...w('c'), size: 'medium' }], 6)).toEqual([
+    // small 2x2, medium 4x2
+    expect(cells([at('a', 0, 0), w('b'), { ...w('c'), size: 'medium' }], 10)).toEqual([
       ['a', 0, 0],
-      ['b', 5, 0],
-      ['c', 3, 0],
+      ['b', 8, 0],
+      ['c', 4, 0],
     ]);
   });
 
   it('pulls a widget left on a narrower desk, and moves one that would cover another', () => {
-    expect(cells([at('a', 9, 0, 'medium')], 4)).toEqual([['a', 2, 0]]);
-    expect(cells([at('a', 0, 0, 'large'), at('b', 1, 1)], 4)).toEqual([
+    expect(cells([at('a', 9, 0, 'medium')], 8)).toEqual([['a', 4, 0]]);
+    expect(cells([at('a', 0, 0, 'large'), at('b', 1, 1)], 8)).toEqual([
       ['a', 0, 0],
-      ['b', 3, 0],
+      ['b', 6, 0],
     ]);
   });
 
-  it('drops a widget on a free cell, and refuses a taken cell or one off the grid', () => {
+  it('drops a widget on free cells, and refuses taken cells or cells off the grid', () => {
     const layout = [at('a', 0, 0), at('b', 2, 0)];
-    const moved = dropWidget(layout, 'a', 4, 3, 6);
-    expect(moved.map((x) => [x.id, x.x, x.y])).toEqual([
+    expect(dropWidget(layout, 'a', 4, 3, 8).map((x) => [x.id, x.x, x.y])).toEqual([
       ['a', 4, 3],
       ['b', 2, 0],
     ]);
-    expect(dropWidget(layout, 'a', 2, 0, 6)).toBe(layout);
-    expect(canDropWidget(layout, 'a', 6, 0, 6)).toBe(false);
-    expect(canDropWidget(layout, 'a', -1, 0, 6)).toBe(false);
+    expect(dropWidget(layout, 'a', 1, 0, 8)).toBe(layout);
+    expect(canDropWidget(layout, 'a', 7, 0, 8)).toBe(false);
+    expect(canDropWidget(layout, 'a', -1, 0, 8)).toBe(false);
+  });
+
+  it('puts the icons row by row in the cells the widgets leave free', () => {
+    const widgets = placeWidgets([at('a', 1, 0)], 4);
+    expect(placeIcons(5, widgets, 4)).toEqual([
+      { x: 0, y: 0 },
+      { x: 3, y: 0 },
+      { x: 0, y: 1 },
+      { x: 3, y: 1 },
+      { x: 0, y: 2 },
+    ]);
   });
 });
 

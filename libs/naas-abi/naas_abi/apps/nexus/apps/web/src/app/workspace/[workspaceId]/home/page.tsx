@@ -20,7 +20,7 @@ import type { FeatureKey } from '@/lib/feature-access';
 import { BackgroundImageDialog } from './components/background-image-dialog';
 import { DeskWallpaper } from './components/desk-wallpaper';
 import { HomeMenuBar } from './components/home-menu-bar';
-import { HomeWidgets } from './components/home-widgets';
+import { HomeWidgets, type DeskIcon } from './components/home-widgets';
 import { buildHomeFileMenuRows } from './home-desk-nav';
 import { appsForHomeDesk } from './home-desk-apps';
 import { deskSurfaceIcons, resolveDeskImageUrl, type DeskSurfaceId } from './home-desk';
@@ -181,8 +181,73 @@ export default function HomePage() {
     openStarred,
   ]);
 
-  const widgets = currentWorkspaceId ? (
+  const deskIcons: DeskIcon[] = [
+    ...surfaceIcons.map((section) => ({
+      key: `surface:${section}`,
+      node: (
+        <button
+          type="button"
+          className="flex w-[88px] flex-col items-center gap-3 text-white"
+          onClick={() => openSurface(section)}
+          title={section === 'chat' ? 'Chat' : 'Files'}
+        >
+          <span className="flex h-14 w-14 items-center justify-center bg-black/35 shadow-lg">
+            {section === 'chat' ? <MessageSquare size={28} /> : <Folder size={28} />}
+          </span>
+          <span className="w-full break-words text-center text-[11px] font-medium leading-tight [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]">
+            {section === 'chat' ? 'Chat' : 'Files'}
+          </span>
+        </button>
+      ),
+    })),
+    ...desktopApps.map((app) => ({
+      key: `app:${app.app_id}`,
+      node: (
+        <button
+          type="button"
+          className="flex w-[88px] flex-col items-center gap-3 text-white"
+          onClick={() => openApp(app.app_id)}
+          title={app.name}
+        >
+          {app.avatar_url ? (
+            <span className="relative h-14 w-14 overflow-hidden p-0 shadow-lg">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={app.avatar_url} alt="" className="absolute inset-0 h-full w-full object-cover" />
+            </span>
+          ) : (
+            <span className="flex h-14 w-14 items-center justify-center bg-black/35 text-2xl shadow-lg">
+              {app.icon_emoji || app.name.slice(0, 1)}
+            </span>
+          )}
+          <span className="w-full break-words text-center text-[11px] font-medium leading-tight [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]">
+            {app.name}
+          </span>
+        </button>
+      ),
+    })),
+    ...desktopFiles.map((item) => ({
+      key: `starred:${item.workspaceId}:${item.source}:${item.path}`,
+      node: (
+        <button
+          type="button"
+          className="flex w-[88px] flex-col items-center gap-3 text-white"
+          onClick={() => openStarred(item)}
+          title={item.path}
+        >
+          <span className="flex h-14 w-14 items-center justify-center bg-black/35 shadow-lg">
+            {item.type === 'folder' ? <Folder size={28} /> : <File size={28} />}
+          </span>
+          <span className="w-full break-words text-center text-[11px] font-medium leading-tight [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]">
+            {item.name}
+          </span>
+        </button>
+      ),
+    })),
+  ];
+
+  const desk = currentWorkspaceId ? (
     <HomeWidgets
+      icons={deskIcons}
       workspaceId={currentWorkspaceId}
       canEdit={canEditBackground}
       editing={editingWidgets}
@@ -229,76 +294,7 @@ export default function HomePage() {
           framing={backgroundFraming}
           className="absolute inset-0"
         />
-        <div className={cn('relative z-10 h-full w-full', isMobile && 'flex flex-col overflow-auto')}>
-        {isMobile && widgets}
-        <div
-          className={cn(
-            'flex min-w-0 content-start flex-wrap items-start gap-x-7 gap-y-8 p-8',
-            !isMobile && 'h-full overflow-auto',
-          )}
-        >
-          {surfaceIcons.map((section) => (
-            <button
-              key={section}
-              type="button"
-              className="flex w-[88px] flex-col items-center gap-3 text-white"
-              onClick={() => openSurface(section)}
-              title={section === 'chat' ? 'Chat' : 'Files'}
-            >
-              <span className="flex h-14 w-14 items-center justify-center bg-black/35 shadow-lg">
-                {section === 'chat' ? <MessageSquare size={28} /> : <Folder size={28} />}
-              </span>
-              <span className="w-full break-words text-center text-[11px] font-medium leading-tight [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]">
-                {section === 'chat' ? 'Chat' : 'Files'}
-              </span>
-            </button>
-          ))}
-          {desktopApps.map((app) => (
-            <button
-              key={app.app_id}
-              type="button"
-              className="flex w-[88px] flex-col items-center gap-3 text-white"
-              onClick={() => openApp(app.app_id)}
-              title={app.name}
-            >
-              {app.avatar_url ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <span className="relative h-14 w-14 overflow-hidden p-0 shadow-lg">
-                  <img
-                    src={app.avatar_url}
-                    alt=""
-                    className="absolute inset-0 h-full w-full object-cover"
-                  />
-                </span>
-              ) : (
-                <span className="flex h-14 w-14 items-center justify-center bg-black/35 text-2xl shadow-lg">
-                  {app.icon_emoji || app.name.slice(0, 1)}
-                </span>
-              )}
-              <span className="w-full break-words text-center text-[11px] font-medium leading-tight [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]">
-                {app.name}
-              </span>
-            </button>
-          ))}
-          {desktopFiles.map((item) => (
-            <button
-              key={`${item.workspaceId}:${item.source}:${item.path}`}
-              type="button"
-              className="flex w-[88px] flex-col items-center gap-3 text-white"
-              onClick={() => openStarred(item)}
-              title={item.path}
-            >
-              <span className="flex h-14 w-14 items-center justify-center bg-black/35 shadow-lg">
-                {item.type === 'folder' ? <Folder size={28} /> : <File size={28} />}
-              </span>
-              <span className="w-full break-words text-center text-[11px] font-medium leading-tight [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]">
-                {item.name}
-              </span>
-            </button>
-          ))}
-        </div>
-        {!isMobile && widgets}
-        </div>
+        <div className="relative z-10 h-full w-full">{desk}</div>
       </div>
     </div>
   );
