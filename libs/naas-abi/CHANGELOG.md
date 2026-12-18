@@ -121,6 +121,19 @@
 
 <!-- version list -->
 
+## v8.9.3 (2026-12-18)
+
+### Bug Fixes
+
+- **nexus**: Settings content no longer moves under the pointer
+  ([#2071](https://github.com/jupyter-naas/abi/pull/2071),
+  [`7c98b0a`](https://github.com/jupyter-naas/abi/commit/7c98b0a035a9028446739acadd7e26d341fbfa49))
+
+- **nexus**: The batch bar sits above the unsaved one; pages scroll clear of a floating bar
+  ([#2071](https://github.com/jupyter-naas/abi/pull/2071),
+  [`7c98b0a`](https://github.com/jupyter-naas/abi/commit/7c98b0a035a9028446739acadd7e26d341fbfa49))
+
+
 ## v8.9.2 (2026-12-18)
 
 ### Bug Fixes
