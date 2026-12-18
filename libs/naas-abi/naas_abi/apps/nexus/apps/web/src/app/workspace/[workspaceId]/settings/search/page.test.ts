@@ -282,4 +282,13 @@ describe('Workspace settings › Search while it reads (#2064)', () => {
     const engine = WEB_ENGINES[0];
     expect((mounted.host.querySelector(`[aria-label="${engine.label} enabled"]`) as HTMLInputElement).checked).toBe(true);
   });
+
+  it('keeps the topics shown when a read again fails, and says so above them', async () => {
+    Object.assign(STORE, { error: 'Could not load search topics' });
+    mounted = await mount(SearchSettingsPage, {});
+    await mounted.flush();
+    expect(mounted.host.querySelectorAll('[data-entry]').length).toBeGreaterThan(0);
+    expect(mounted.host.querySelector('[role="alert"]')?.textContent).toContain('Could not load search topics');
+    expect(mounted.host.querySelector('[data-action="retry"]')).toBeNull();
+  });
 });

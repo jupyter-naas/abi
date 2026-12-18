@@ -185,14 +185,19 @@ export default function OrganizationWorkspacesPage() {
         setLoading(false);
         if (isOrgAdminRole(role)) {
           void fetchMembers(orgId);
-          const membersRes = await authFetch(`/api/organizations/${orgId}/member-workspaces`);
-          if (membersRes.ok && !cancelled) {
-            const data: { memberships: { workspace_id: string }[] } = await membersRes.json();
-            const counts: Record<string, number> = {};
-            for (const row of data.memberships) {
-              counts[row.workspace_id] = (counts[row.workspace_id] || 0) + 1;
+          // The list is read and shown: a failed member count leaves its column at "—" (#2064).
+          try {
+            const membersRes = await authFetch(`/api/organizations/${orgId}/member-workspaces`);
+            if (membersRes.ok && !cancelled) {
+              const data: { memberships: { workspace_id: string }[] } = await membersRes.json();
+              const counts: Record<string, number> = {};
+              for (const row of data.memberships) {
+                counts[row.workspace_id] = (counts[row.workspace_id] || 0) + 1;
+              }
+              setMemberCounts(counts);
             }
-            setMemberCounts(counts);
+          } catch {
+            // Counts stay unknown.
           }
         }
       } catch {

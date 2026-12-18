@@ -228,7 +228,8 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
       topicsWorkspace !== workspaceId ||
       (loading && savedTopics.length === 0) ||
       (Boolean(policy) && policyDisabled === null),
-    error,
+    // Topics already shown stay on a failed read again: the error is said above them.
+    error: savedTopics.length === 0 ? error : null,
     count: entries.length,
   });
 
@@ -282,6 +283,7 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
       {/* The policy the page sets, under its words, as on every page of Features and Access. */}
       {workspaceId && <WorkspacePolicyPicker workspaceId={workspaceId} row />}
 
+      {error && savedTopics.length > 0 && <Notice tone="error"><span role="alert">{error}</span></Notice>}
       {tableError && <Notice tone="error"><span role="alert" className="whitespace-pre-line">{tableError}</span></Notice>}
       {!canEdit && !loading && <Notice>Only workspace owners and admins can change search topics.</Notice>}
       {notice && <p className="text-xs text-muted-foreground" role="status" data-search-notice="">{notice}</p>}

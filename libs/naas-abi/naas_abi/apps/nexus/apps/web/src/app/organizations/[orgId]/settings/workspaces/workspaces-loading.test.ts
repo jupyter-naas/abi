@@ -35,10 +35,11 @@ const workspace = (id: string) => ({
   created_at: '2026-12-01T00:00:00Z',
 });
 
-/** How each read answers; the members' read waits for `members` when set. */
+/** How each read answers; the members' read waits for `members` when set, fails with `membersFail`. */
 const API = {
   workspaces: async (): Promise<Response> => Response.json(['ws-a', 'ws-b', 'ws-c'].map(workspace)),
   members: null as Promise<void> | null,
+  membersFail: false,
   workspaceReads: 0,
 };
 
@@ -50,6 +51,7 @@ beforeEach(() => {
   clearResources();
   API.workspaces = async () => Response.json(['ws-a', 'ws-b', 'ws-c'].map(workspace));
   API.members = null;
+  API.membersFail = false;
   API.workspaceReads = 0;
   vi.stubGlobal('fetch', vi.fn(async (input: string) => {
     const path = new URL(input).pathname;
@@ -60,6 +62,7 @@ beforeEach(() => {
     if (path === '/api/organizations/acme') return Response.json({ id: 'acme', name: 'Acme', current_user_role: 'admin' });
     if (path === '/api/organizations/acme/member-workspaces') {
       if (API.members) await API.members;
+      if (API.membersFail) throw new TypeError('Failed to fetch');
       return Response.json({ memberships: [{ workspace_id: 'ws-a' }] });
     }
     if (path === '/api/organizations/acme/members') return Response.json([]);
@@ -106,6 +109,14 @@ describe('Organization › Workspaces while it reads (#2064)', () => {
     expect(API.workspaceReads).toBe(2);
     expect(mounted!.host.querySelector('[role="alert"]')).toBeNull();
     expect(openLinks()).toBe(3);
+    expect(mounted!.host.textContent).toContain('3 workspaces');
+  });
+
+  it('keeps the list when the member counts fail: their column stays unknown', async () => {
+    API.membersFail = true;
+    await open();
+    expect(openLinks()).toBe(3);
+    expect(mounted!.host.querySelector('[role="alert"]')).toBeNull();
     expect(mounted!.host.textContent).toContain('3 workspaces');
   });
 });
