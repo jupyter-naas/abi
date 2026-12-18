@@ -9,8 +9,8 @@ the key the engine stores it under. The engine accepts a module's files only und
 Loading is additive, as for in-engine modules: a file removed later stays in the schema graph.
 A failed load never changes readiness: it is logged as an error. A transient failure (the
 engine unreachable or busy) is retried in the background; a refusal that cannot change
-(``INVALID_ARGUMENT``: not Turtle, a forged ``internal:`` vocabulary, a malformed source;
-``PERMISSION_DENIED``) is logged once, and that file is not sent again by this process.
+(``INVALID_ARGUMENT``: not Turtle, the ``internal:`` or ``intentMapping:`` vocabulary, a
+malformed source; ``PERMISSION_DENIED``) is logged once, and that file is not sent again by this process.
 """
 
 from __future__ import annotations
@@ -34,8 +34,10 @@ MAX_SOURCE_LENGTH = 512
 SOURCE_PREFIX = "module"
 _MODULE_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:-]{0,255}")
 _SEGMENT = re.compile(r"[A-Za-z0-9_.-]+")
-# What the engine answers to a file that no retry makes acceptable.
-TERMINAL_CODES = frozenset({"INVALID_ARGUMENT", "PERMISSION_DENIED"})
+# What the engine answers to a file that no retry makes acceptable. NOT_FOUND:
+# the module may load no schema at all (triple_store:LoadSchema), so it cannot
+# even see the source; like a refusal, only an approved manifest changes it.
+TERMINAL_CODES = frozenset({"INVALID_ARGUMENT", "PERMISSION_DENIED", "NOT_FOUND"})
 # Seconds between attempts at a failed load: doubled each time, up to the cap.
 RETRY_FIRST_SECONDS = 1.0
 RETRY_MAX_SECONDS = 60.0

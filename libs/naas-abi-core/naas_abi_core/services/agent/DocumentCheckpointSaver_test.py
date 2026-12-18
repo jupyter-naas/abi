@@ -17,6 +17,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.base import ERROR
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.types import Command
+from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
 from naas_abi_core.services.agent.DocumentCheckpointSaver import (
     ENGINE_MEMORY_ID,
     ENGINE_MEMORY_NAMESPACE,
@@ -65,7 +66,7 @@ class InProcessTransport:
     def __init__(
         self, root: DocumentService, max_payload: int = 8 * 1024 * 1024
     ) -> None:
-        self.server = DocumentPrimaryAdapterNATS(root, "s" * 32)
+        self.server = DocumentPrimaryAdapterNATS(root, TEST_TOKENS.verifier)
         self.max_payload = max_payload
         self.largest = 0
         self.page_bytes: int | None = None  # the engine's find budget, if any
@@ -238,6 +239,41 @@ def test_engine_scope_is_one_shared_namespace_and_agent_id(root):
     assert saver.agent_id == ENGINE_MEMORY_ID
     assert set(saver.documents.collections()) == set(COLLECTIONS)
     DocumentCheckpointSaver.for_engine(root)  # setup is idempotent
+
+
+NAMED_CALLS: list[str] = []
+
+
+def _named_function(value: str) -> str:
+    NAMED_CALLS.append(value)
+    return value
+
+
+def test_engine_memory_keeps_stored_values_as_data(root):
+    import ormsgpack
+    from langgraph.checkpoint.base import empty_checkpoint
+    from langgraph.checkpoint.serde.jsonplus import EXT_CONSTRUCTOR_SINGLE_ARG
+
+    NAMED_CALLS.clear()
+    saver = DocumentCheckpointSaver.for_engine(root)
+    config = {"configurable": {"thread_id": "t-1", "checkpoint_ns": ""}}
+    saver.put(config, empty_checkpoint(), {"source": "input", "step": 0}, {})
+    stored = ormsgpack.packb(
+        ormsgpack.Ext(
+            EXT_CONSTRUCTOR_SINGLE_ARG,
+            ormsgpack.packb([__name__, "_named_function", "metadata"]),
+        )
+    )
+    memory = root.for_namespace(ENGINE_MEMORY_NAMESPACE)
+    for doc in memory.iterate(CHECKPOINTS):
+        data = dict(doc.data)
+        data["metadata"] = {**data["metadata"], "kind": "msgpack", "payload": stored}
+        memory.put(CHECKPOINTS, doc.id, data)
+
+    loaded = saver.get_tuple(config)
+
+    assert loaded is not None
+    assert NAMED_CALLS == []
 
 
 def test_threads_migrated_from_postgres_keep_string_versions(root):

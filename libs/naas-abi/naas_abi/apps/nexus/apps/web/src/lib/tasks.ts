@@ -405,12 +405,21 @@ export function tasksPath(
 
 // -- API ------------------------------------------------------------------------
 
-async function call<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await authFetch(url, {
+/** A tasks API request, uncached by the browser (the store keeps what it may reuse). */
+export function tasksRequest(url: string, init?: RequestInit): Promise<Response> {
+  return authFetch(url, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     cache: 'no-store',
   });
+}
+
+async function call<T>(url: string, init?: RequestInit): Promise<T> {
+  return tasksAnswer<T>(await tasksRequest(url, init));
+}
+
+/** The body of a tasks API answer, or its `detail` thrown. */
+export async function tasksAnswer<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
     const detail = typeof body.detail === 'string' ? body.detail : `Request failed (${res.status})`;
@@ -429,9 +438,17 @@ const q = (params: Record<string, string | boolean | undefined>) => {
   return search.toString();
 };
 
+/** The reads the Tasks store keeps on the resource cache (`stores/tasks.ts`). */
+export const tasksReadUrls = {
+  settings: (workspaceId: string) => `/api/tasks/settings?${q({ workspace_id: workspaceId })}`,
+  iterations: (workspaceId: string) => `/api/tasks/iterations?${q({ workspace_id: workspaceId })}`,
+  members: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/members`,
+  tasks: (workspaceId: string) => `/api/tasks?${q({ workspace_id: workspaceId, include_archived: true })}`,
+  feed: (workspaceId: string) => `/api/tasks/feed?${q({ workspace_id: workspaceId })}`,
+};
+
 export const tasksApi = {
-  getSettings: (workspaceId: string) =>
-    call<TasksSettings>(`/api/tasks/settings?${q({ workspace_id: workspaceId })}`),
+  getSettings: (workspaceId: string) => call<TasksSettings>(tasksReadUrls.settings(workspaceId)),
   saveSettings: (
     workspaceId: string,
     settings: Pick<
@@ -452,8 +469,7 @@ export const tasksApi = {
       method: 'PUT',
       body: JSON.stringify({ ...settings, today }),
     }),
-  listIterations: (workspaceId: string) =>
-    call<TaskIteration[]>(`/api/tasks/iterations?${q({ workspace_id: workspaceId })}`),
+  listIterations: (workspaceId: string) => call<TaskIteration[]>(tasksReadUrls.iterations(workspaceId)),
   /** The iteration of the week ``date`` falls in, created when missing. */
   ensureIteration: (workspaceId: string, date: string) =>
     call<TaskIteration>(`/api/tasks/iterations?${q({ workspace_id: workspaceId })}`, {
@@ -515,13 +531,11 @@ export const tasksApi = {
       { method: 'DELETE' },
     ),
   /** The workspace's latest task events, newest first, as the feed settings configure it. */
-  listFeed: (workspaceId: string) =>
-    call<TaskActivity[]>(`/api/tasks/feed?${q({ workspace_id: workspaceId })}`),
+  listFeed: (workspaceId: string) => call<TaskActivity[]>(tasksReadUrls.feed(workspaceId)),
   listActivity: (workspaceId: string, taskId: string) =>
     call<TaskActivity[]>(
       `/api/tasks/${encodeURIComponent(taskId)}/activity?${q({ workspace_id: workspaceId })}`,
     ),
   /** Everyone who may be assigned: explicit and organization-inherited members. */
-  listMembers: (workspaceId: string) =>
-    call<TasksMember[]>(`/api/workspaces/${encodeURIComponent(workspaceId)}/members`),
+  listMembers: (workspaceId: string) => call<TasksMember[]>(tasksReadUrls.members(workspaceId)),
 };

@@ -375,6 +375,37 @@ def test_replicas_must_declare_identical_jobs():
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("digest", ["abc", "A" * 64, "g" * 64, "a" * 65])
+def test_a_maps_digest_is_a_sha256_or_empty(digest):
+    async def scenario():
+        service = DiscoveryService(MemoryRegistry())
+        req = registration("provider", "instance")
+        req.descriptor.maps_digest = digest
+        with pytest.raises(DiscoveryError, match="Invalid maps digest"):
+            await service.register(req, "owner")
+        req = registration("provider", "instance")
+        req.descriptor.maps_digest = "0" * 64
+        await service.register(req, "owner")
+
+    asyncio.run(scenario())
+
+
+def test_replicas_must_serve_the_same_maps():
+    async def scenario():
+        service = DiscoveryService(
+            MemoryRegistry(), lease_seconds=20, clock=lambda: 0.0
+        )
+        first = registration("m", "i1")
+        first.descriptor.maps_digest = "a" * 64
+        await service.register(first, "owner")
+        other = registration("m", "i2")
+        other.descriptor.maps_digest = "b" * 64
+        with pytest.raises(DiscoveryError, match="DESCRIPTOR_CONFLICT"):
+            await service.register(other, "owner")
+
+    asyncio.run(scenario())
+
+
 def test_platform_admins_evict_and_the_owner_must_register_again():
     async def scenario():
         service = DiscoveryService(
@@ -399,29 +430,79 @@ def test_platform_admins_evict_and_the_owner_must_register_again():
     asyncio.run(scenario())
 
 
-def test_only_admin_identities_evict():
-    async def scenario():
-        service = DiscoveryService(
-            MemoryRegistry(), clock=lambda: 0.0, admin_identities=("ops",)
-        )
-        await service.register(registration("research", "r-1"), "research")
+def test_without_iam_evicting_never_fails_open():
+    """Regression: with no IAM to ask, a module cannot evict another one."""
 
-        for caller in ("research", "api", "engine"):
+    async def scenario():
+        service = DiscoveryService(MemoryRegistry(), clock=lambda: 0.0)
+        await service.register(registration("research", "r-1"), "research")
+        for caller in ("research", "other-module"):
             with pytest.raises(DiscoveryError, match="PERMISSION_DENIED"):
                 await service.evict(pb.EvictRequest(instance_id="r-1"), caller)
-        await service.evict(pb.EvictRequest(instance_id="r-1"), "ops")
+        await service.evict(pb.EvictRequest(instance_id="r-1"), "engine")
 
     asyncio.run(scenario())
 
 
-def test_default_admins_are_the_api_and_the_engine():
+def test_a_heartbeat_reads_the_registry_once():
+    from naas_abi_core.engine.call_context import as_service_account
+    from naas_abi_core.services.iam.tests.authorization_contract import (
+        contract_iam,
+    )
+
+    class CountingRegistry(MemoryRegistry):
+        reads = 0
+
+        async def read(self):
+            self.reads += 1
+            return await super().read()
+
     async def scenario():
-        service = DiscoveryService(MemoryRegistry(), clock=lambda: 0.0)
-        for i, caller in enumerate(("api", "engine")):
-            await service.register(registration("m", f"m-{i}"), "m")
-            await service.evict(pb.EvictRequest(instance_id=f"m-{i}"), caller)
-        with pytest.raises(DiscoveryError, match="PERMISSION_DENIED"):
-            await service.evict(pb.EvictRequest(instance_id="m-0"), "m")
+        registry = CountingRegistry()
+        service = DiscoveryService(registry, clock=lambda: 0.0, iam=contract_iam())
+        req = registration("research", "r-1")
+        with as_service_account("engine"):
+            await service.register(req, "research")
+            registry.reads = 0
+            await service.renew(
+                pb.RenewRequest(instance_id="r-1", lease_token=req.lease_token),
+                "research",
+            )
+        assert registry.reads == 1
+
+    asyncio.run(scenario())
+
+
+def test_evicting_is_a_policy_not_an_identity():
+    from naas_abi_core.engine.call_context import as_service_account
+    from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+    from naas_abi_core.services.iam.tests.authorization_contract import (
+        contract_iam,
+    )
+    from naas_abi_core.services.iam.tests.iam_harness import IAMHarness, statement
+
+    async def scenario():
+        iam = contract_iam()
+        h = IAMHarness(iam)
+        ops, viewer = h.service_account("ops"), h.service_account("viewer")
+        h.grant(
+            ops.id,
+            statement("Allow", ["discovery:Evict"], ["abi:discovery:module/*"]),
+        )
+        h.grant(
+            viewer.id,
+            statement("Allow", ["discovery:GetModule"], ["abi:discovery:module/*"]),
+        )
+        service = DiscoveryService(MemoryRegistry(), clock=lambda: 0.0, iam=iam)
+        with as_service_account("engine"):
+            await service.register(registration("research", "r-1"), "research")
+        # Can see the module, may not evict: denied. Cannot see it: not found.
+        with h.as_(viewer), pytest.raises(PermissionDeniedError):
+            await service.evict(pb.EvictRequest(instance_id="r-1"), "viewer")
+        with h.as_(h.user()), pytest.raises(DiscoveryError, match="INSTANCE_NOT_FOUND"):
+            await service.evict(pb.EvictRequest(instance_id="r-1"), "someone")
+        with h.as_(ops):
+            await service.evict(pb.EvictRequest(instance_id="r-1"), "ops")
 
     asyncio.run(scenario())
 
@@ -441,11 +522,6 @@ def test_evicting_an_unknown_or_malformed_instance_is_refused(instance_id, code)
             await service.evict(pb.EvictRequest(instance_id=instance_id), "api")
 
     asyncio.run(scenario())
-
-
-def test_admin_identities_must_be_named():
-    with pytest.raises(ValueError):
-        DiscoveryService(MemoryRegistry(), admin_identities=("",))
 
 
 def test_rollout_waits_for_the_cohort_then_drains_the_previous_generation():
@@ -1139,5 +1215,95 @@ def test_an_instance_id_is_one_subject_token(instance_id):
         service = DiscoveryService(MemoryRegistry())
         with pytest.raises(DiscoveryError, match="INVALID_ARGUMENT"):
             await service.register(registration("acme.c", instance_id), "acme.c")
+
+    asyncio.run(scenario())
+
+
+def _with_presented_agent(agent):
+    req = registration("acme.accounts", "presented-1")
+    req.descriptor.agents.append(agent)
+    return req
+
+
+def _presented_agent(**presentation):
+    return pb.AgentDescriptor(
+        name="ACME_Account_Director",
+        contract_major=1,
+        capabilities=["agent.invoke.v1"],
+        **presentation,
+    )
+
+
+def test_agent_presentation_is_registered_and_listed():
+    async def scenario():
+        service = DiscoveryService(MemoryRegistry())
+        agent = _presented_agent(
+            display_name="ACME Account Director",
+            avatar_url="/modules/acme/assets/public/acme.png",
+            suggestions=[
+                pb.AgentSuggestion(
+                    label="Brief", value="Brief me.", description="One screen"
+                )
+            ],
+        )
+        await _up(service, _with_presented_agent(agent))
+        listed = await service.list_modules(pb.ListModulesRequest(limit=10))
+        assert listed.instances[0].descriptor.agents[0] == agent
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "presentation",
+    [
+        {"display_name": "x" * 129},
+        {"display_name": "   "},
+        {"avatar_url": "http://insecure.example.com/a.png"},
+        {"avatar_url": "data:image/png;base64,AAAA"},
+        {"avatar_url": "javascript:alert(1)"},
+        {"avatar_url": "/modules/acme/../../etc/passwd"},
+        {"avatar_url": "https://example.com/" + "a" * 1024},
+        {"suggestions": [pb.AgentSuggestion(label="l", value="v")] * 9},
+        {"suggestions": [pb.AgentSuggestion(label="", value="v")]},
+        {"suggestions": [pb.AgentSuggestion(label="l", value="v" * 1025)]},
+    ],
+)
+def test_unbounded_or_unsafe_agent_presentation_is_refused(presentation):
+    async def scenario():
+        service = DiscoveryService(MemoryRegistry())
+        with pytest.raises(DiscoveryError, match="INVALID_ARGUMENT"):
+            await service.register(
+                _with_presented_agent(_presented_agent(**presentation)), "owner"
+            )
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("avatar_url", "accepted"),
+    [
+        ("/modules/acme/assets/public/console.svg", True),
+        ("https://cdn.example.com/console.png", True),
+        ("data:image/png;base64,AAAA", False),
+        ("intelligence/acme/assets/public/console.svg", False),
+    ],
+)
+def test_an_app_tile_image_is_a_reference(avatar_url, accepted):
+    async def scenario():
+        service = DiscoveryService(MemoryRegistry())
+        req = registration("acme.apps", "apps-1")
+        req.descriptor.apps.append(
+            pb.AppDescriptor(
+                name="console",
+                contract_major=1,
+                entry="index.html",
+                avatar_url=avatar_url,
+            )
+        )
+        if accepted:
+            await service.register(req, "owner")
+        else:
+            with pytest.raises(DiscoveryError, match="INVALID_ARGUMENT"):
+                await service.register(req, "owner")
 
     asyncio.run(scenario())

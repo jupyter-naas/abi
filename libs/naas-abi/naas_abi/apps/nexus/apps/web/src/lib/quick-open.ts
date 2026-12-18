@@ -27,7 +27,7 @@ export type QuickOpenSection = {
 /** Surfaces the palette can jump to. Hrefs are workspace-relative. */
 export const QUICK_OPEN_SECTIONS: readonly QuickOpenSection[] = [
   { id: 'home', label: 'Home', href: '/home' },
-  { id: 'apps', label: 'Apps', href: '/apps', feature: 'apps' },
+  { id: 'apps', label: 'Apps', href: '/apps' },
   { id: 'files', label: 'Files', href: '/files', feature: 'files' },
   { id: 'chat', label: 'Chat', href: '/chat', feature: 'chat' },
   { id: 'search', label: 'Search', href: '/search', feature: 'search' },
@@ -35,6 +35,7 @@ export const QUICK_OPEN_SECTIONS: readonly QuickOpenSection[] = [
   { id: 'ontology', label: 'Ontology', href: '/ontology', feature: 'ontology' },
   { id: 'graph', label: 'Knowledge Graph', href: '/graph/explorer', feature: 'graph' },
   { id: 'datasets', label: 'Datasets', href: '/datasets', feature: 'datasets' },
+  { id: 'vectors', label: 'Vectors', href: '/vectors', feature: 'vectors' },
   { id: 'slides', label: 'Slides', href: '/slides', feature: 'slides' },
   { id: 'documents', label: 'Documents', href: '/documents', feature: 'documents' },
   {
@@ -53,8 +54,8 @@ export const QUICK_OPEN_SECTIONS: readonly QuickOpenSection[] = [
   },
   { id: 'code', label: 'Code', href: '/code', feature: 'code' },
   { id: 'marketplace', label: 'Marketplace', href: '/marketplace', feature: 'marketplace' },
-  { id: 'settings', label: 'Settings', href: '/settings', feature: 'settings.workspace' },
-  { id: 'infrastructure', label: 'Infrastructure', href: '/settings/infrastructure', feature: 'settings.workspace' },
+  // Every level the caller may open: Account at least.
+  { id: 'settings', label: 'Settings', href: '/settings' },
 ];
 
 export const QUICK_OPEN_GROUP_LABEL: Record<QuickOpenGroup, string> = {

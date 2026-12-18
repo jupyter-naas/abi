@@ -1,4 +1,4 @@
-# onto2py-source-sha256: 1fd595dad34bea58477ccabb7fdcc6973f6af8361f9b25134d7e332d14d2c07d
+# onto2py-source-sha256: fb3ae21c0d8b347c3fd7977e0642d9bcd3b7ef6f7f7833b32f5f34b7b57d4652
 from __future__ import annotations
 
 import datetime
@@ -345,16 +345,24 @@ class LogProcess(Process, RDFEntity):
         "creator": "http://purl.org/dc/terms/creator",
         "label": "http://www.w3.org/2000/01/rdf-schema#label",
         "actor_user_id": "http://ontology.naas.ai/abi/actorUserId",
+        "actor_container": "http://ontology.naas.ai/abi/actorContainer",
         "actor_workspace_id": "http://ontology.naas.ai/abi/actorWorkspaceId",
         "triggered_via": "http://ontology.naas.ai/abi/triggeredVia",
+        "actor_id": "http://ontology.naas.ai/abi/actorId",
+        "trace_id": "http://ontology.naas.ai/abi/traceId",
+        "span_id": "http://ontology.naas.ai/abi/spanId",
     }
     _object_properties: ClassVar[set[str]] = set()
 
     # Data properties
     created_at: Annotated[datetime.datetime, Field(description="ISO 8601 timestamp at which the event occurred. Populated by EventService.publish() if not set by the caller.")] | None = None
     actor_user_id: Annotated[str, Field(description="Identifier of the user account the event happened for. Populated by EventService.publish() from the request context if not set by the caller.")] | None = None
-    actor_workspace_id: Annotated[str, Field(description="Identifier of the workspace the event happened in. Populated by EventService.publish() from the request context if not set by the caller.")] | None = None
+    actor_container: Annotated[str, Field(description="Name of the container the event happened in (abi:..., e.g. a Nexus workspace's). Populated by EventService.publish() from the request context if not set by the caller.")] | None = None
+    actor_workspace_id: Annotated[str, Field(description="Identifier of the workspace the event happened in, on events recorded before container paths. No longer populated: see actor container.")] | None = None
     triggered_via: Annotated[str, Field(description="Channel that triggered the event, e.g. api, configuration, system. Populated by EventService.publish() from the request context if not set by the caller.")] | None = None
+    actor_id: Annotated[str, Field(description="IAM principal id of whom the event happened for: the call's user, else the service account that made the call. The same identifier as the activity log's actor. Populated by EventService.publish() from the request context if not set by the caller.")] | None = None
+    trace_id: Annotated[str, Field(description="W3C trace id (32 hex digits) of the work the event happened in: the key shared by its spans, its events and its activity log row. Populated by EventService.publish() from the call's trace if not set by the caller.")] | None = None
+    span_id: Annotated[str, Field(description="W3C span id (16 hex digits) of the span current when the event was published, in the trace of trace id. Populated by EventService.publish() if not set by the caller.")] | None = None
     label: Annotated[str, Field(description="Label of the resource.")] | None = None
     created: Annotated[
         datetime.datetime | None,

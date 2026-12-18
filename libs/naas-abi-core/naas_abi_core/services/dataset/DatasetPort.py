@@ -30,6 +30,11 @@ WriteMode = Literal["append", "replace", "upsert"]
 IDENTIFIER_PATTERN = r"^[A-Za-z][A-Za-z0-9_]*$"
 
 
+class DatasetRequestRefused(ValueError):
+    """A request refused for what it says: its message is safe to show the
+    caller. Any other ``ValueError`` comes from a backend and is not."""
+
+
 class DatasetNotFoundError(Exception):
     def __init__(self, name: str, namespace: str) -> None:
         self.name = name
@@ -172,6 +177,24 @@ class DatasetSnapshotInfo(BaseModel):
     created_at: datetime
 
 
+class DatasetStats(BaseModel):
+    """A dataset's freshness and storage, for a catalog listing.
+
+    ``updated_at`` is when the last snapshot that changed the table's rows or
+    schema was committed (maintenance that rewrites files without changing
+    rows does not count); None when that snapshot has expired. ``size_bytes``
+    is what the table's live files take in storage (see
+    ``IDatasetPort.stats``).
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    namespace: str
+    updated_at: datetime | None
+    size_bytes: int
+
+
 class QueryResult(BaseModel):
     """``rows`` hold the same portable values on every adapter (DatasetValues.py)."""
 
@@ -181,7 +204,7 @@ class QueryResult(BaseModel):
 
 @dataclass
 class RowStream:
-    """A query result read incrementally (docs/adr/20261003_nats-streamed-results.md).
+    """A query result read incrementally.
 
     ``rows`` is a single-use iterator, valid inside the ``query_stream`` block,
     holding the values of DatasetValues.py.
@@ -238,7 +261,7 @@ class IDatasetPort(ABC):
         timeout_seconds: float | None = None,
     ) -> DatasetInfo:
         """``write`` for rows read from an iterator once, committed in one
-        snapshot: all of them or none (docs/adr/20261003_nats-streamed-results.md).
+        snapshot: all of them or none.
         ``timeout_seconds`` bounds the whole upload and commit.
 
         This default collects the rows and calls ``write``; adapters that can
@@ -332,6 +355,32 @@ class IDatasetPort(ABC):
         """
 
     @abstractmethod
+    def history(
+        self, name: str, *, namespace: str = "default"
+    ) -> builtins.list[DatasetSnapshotInfo]:
+        """The snapshots that created this table or changed its rows or
+        schema, oldest first.
+
+        Each one is a ``snapshot_id`` ``query`` can time travel to. Maintenance
+        that rewrites files without changing rows (flush, compaction) is not a
+        change. Expired snapshots are gone from it. A table dropped and created
+        again under the same name starts a new history. Raises
+        DatasetNotFoundError.
+        """
+
+    @abstractmethod
+    def stats(self, *, namespace: str | None = None) -> builtins.list[DatasetStats]:
+        """Freshness and storage size of every dataset, optionally in one
+        namespace: one call for a whole listing.
+
+        ``size_bytes`` counts the table's live data files and the live delete
+        files on them, as stored (compressed). Rows inlined in the catalog
+        (DuckLake data inlining, see ``inlined_row_count``) are in no file and
+        are not counted, so a small table can be 0 bytes. Files kept only for
+        time travel are not counted either.
+        """
+
+    @abstractmethod
     def drop(self, name: str, *, namespace: str = "default") -> None:
         """Drop the current table. Historical snapshots retain data until expiry."""
 
@@ -341,7 +390,7 @@ def _require_identifier(value: str, label: str) -> str:
 
     text = str(value).strip()
     if not re.fullmatch(IDENTIFIER_PATTERN, text):
-        raise ValueError(
+        raise DatasetRequestRefused(
             f"{label} {value!r} must match {IDENTIFIER_PATTERN} "
             "(letter, then letters, digits, or underscore)"
         )

@@ -93,8 +93,7 @@ services:
         collection_name="docs",
         ids=["doc-1"],
         vectors=[np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)],
-        metadata=[{"source": "e2e"}],
-        payloads=[{"text": "hello"}],
+        metadata=[{"source": "e2e", "text": "hello"}],
     )
     assert vector_service.get_document("docs", "doc-1") is not None
     vector_service.adapter.close()

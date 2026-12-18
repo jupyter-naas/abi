@@ -4,16 +4,18 @@ Supports: Anthropic (Claude), OpenAI, Ollama, Cloudflare Workers AI, and custom 
 """
 
 import importlib
+import inspect
 import logging
 import pkgutil
 import threading
 from collections.abc import AsyncGenerator, Callable
 from typing import Any, Literal
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import quote, urlparse
 
 import httpx
-from naas_abi.apps.nexus.apps.api.app.core.config import settings
+from naas_abi.apps.nexus.apps.api.app.core import config as nexus_config
 from naas_abi.apps.nexus.apps.api.app.services.ollama import resolve_endpoint
+from naas_abi_core.utils import outbound
 from pydantic import BaseModel
 
 # Try importing provider SDKs
@@ -60,6 +62,52 @@ class UnsafeProviderEndpointError(ValueError):
     pass
 
 
+def provider_origin_entries(*, ollama: bool = False) -> list[str]:
+    """Origins on the deployment's own network a provider call may reach.
+
+    The origins listed in ``provider_allowed_origins`` (``host:port`` or a URL)
+    and, for Ollama calls only, the platform Ollama's origin. Every other
+    provider address must be public: :func:`provider_client` checks it when it
+    connects.
+    """
+    entries = [
+        str(entry).strip()
+        for entry in getattr(nexus_config.settings, "provider_allowed_origins", None) or ()
+        if str(entry).strip()
+    ]
+    if ollama:
+        entries.append(resolve_endpoint())
+    return entries
+
+
+def provider_client(timeout: float, *, ollama: bool = False) -> httpx.AsyncClient:
+    """The HTTP client of every provider call: the guarded outbound client.
+
+    It resolves each provider host once, refuses non-public addresses unless
+    the deployment lists the origin (host and port), connects to the address
+    it checked and ignores proxy settings from the environment. ``ollama``
+    adds the platform Ollama's origin, for the Ollama calls.
+    """
+    return outbound.async_client(
+        timeout=timeout, allowed_origins=provider_origin_entries(ollama=ollama)
+    )
+
+
+def client_error_message(exc: BaseException) -> str:
+    """What a chat client is told when a provider call fails.
+
+    The exception text (addresses, response bodies, library messages) stays in
+    the server log.
+    """
+    if isinstance(exc, PermissionError):
+        return str(exc)
+    if isinstance(exc, (UnsafeProviderEndpointError, outbound.OutboundRefused)):
+        return "The provider endpoint is not allowed."
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"The provider answered with HTTP {exc.response.status_code}."
+    return "The provider could not complete the request."
+
+
 _OFFICIAL_ENDPOINTS: dict[str, str] = {
     "xai": "https://api.x.ai/v1",
     "openai": "https://api.openai.com/v1",
@@ -70,9 +118,9 @@ _OFFICIAL_ENDPOINTS: dict[str, str] = {
     "perplexity": "https://api.perplexity.ai",
 }
 
-_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
-_SENSITIVE_QUERY_KEYS = {"token", "api_key", "key", "access_token", "auth", "authorization"}
-_REDACTED = "REDACTED"
+_METADATA_HOSTS = frozenset(
+    {"169.254.169.254", "fd00:ec2::254", "metadata.google.internal", "metadata.goog"}
+)
 
 _INPROCESS_AGENT_INDEX: dict[str, callable] = {}
 _INPROCESS_AGENT_HINTS: list[str] = []
@@ -81,79 +129,22 @@ _INPROCESS_AGENT_LOCK = threading.Lock()
 _INPROCESS_AGENT_INSTANCES: dict[str, object] = {}
 
 
-def redact_url_for_logs(url: str) -> str:
-    parsed = urlparse(url)
-    if not parsed.query:
-        return url
-    redacted_query = []
-    for key, value in parse_qsl(parsed.query, keep_blank_values=True):
-        if key.lower() in _SENSITIVE_QUERY_KEYS:
-            redacted_query.append((key, _REDACTED))
-        else:
-            redacted_query.append((key, value))
-    return urlunparse(parsed._replace(query=urlencode(redacted_query, doseq=True)))
-
-
-def _is_ip_literal(host: str) -> bool:
-    import ipaddress
-
-    try:
-        ipaddress.ip_address(host)
-        return True
-    except ValueError:
-        return False
-
-
-def _is_private_or_local_ip(host: str) -> bool:
-    import ipaddress
-
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
-
-
-def _is_allowed_local_provider_ip(
-    host: str,
-    *,
-    allow_localhost: bool,
-    allow_private_lan: bool,
-) -> bool:
-    """Whether a private/local IP literal is permitted for this provider type.
-
-    ``allow_localhost`` covers loopback. ``allow_private_lan`` covers RFC1918 and
-    link-local addresses (WSL NAT gateway, LAN Ollama box). Metadata hosts are
-    rejected earlier and never reach this helper.
-    """
-    import ipaddress
-
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    if host in _LOCAL_HOSTS or ip.is_loopback:
-        return allow_localhost
-    if ip.is_private or ip.is_link_local:
-        return allow_private_lan
-    return False
-
-
 def _validate_endpoint_url(
     endpoint: str,
     *,
     require_https: bool,
-    allow_localhost: bool,
-    allow_private_lan: bool = False,
+    allowed_origins: frozenset[outbound.Origin] = frozenset(),
 ) -> str:
-    parsed = urlparse(endpoint)
+    """``endpoint`` without its trailing ``/``, once it is a safe provider URL.
+
+    Local and private hosts (``outbound.host_refusal``) are refused unless the
+    endpoint's origin is in ``allowed_origins``; cloud metadata hosts always.
+    """
+    try:
+        parsed = urlparse(endpoint)
+        port = parsed.port
+    except ValueError as exc:
+        raise UnsafeProviderEndpointError("Provider endpoint is not a valid URL") from exc
     if parsed.scheme not in {"http", "https"}:
         raise UnsafeProviderEndpointError("Provider endpoint must use http or https")
     if require_https and parsed.scheme != "https":
@@ -165,38 +156,25 @@ def _validate_endpoint_url(
     if parsed.query or parsed.fragment:
         raise UnsafeProviderEndpointError("Provider endpoint cannot include query parameters")
 
-    host = parsed.hostname.lower()
-    if host in {"169.254.169.254", "metadata.google.internal"}:
+    host = outbound.normalize_host(parsed.hostname)
+    if host in _METADATA_HOSTS:
         raise UnsafeProviderEndpointError("Provider endpoint targets forbidden metadata host")
-
-    if _is_ip_literal(host) and _is_private_or_local_ip(host):
-        if not _is_allowed_local_provider_ip(
-            host,
-            allow_localhost=allow_localhost,
-            allow_private_lan=allow_private_lan,
-        ):
-            raise UnsafeProviderEndpointError(
-                "Provider endpoint cannot target local/private IP ranges"
-            )
-
-    if host.endswith(".local") and not allow_localhost and not allow_private_lan:
-        raise UnsafeProviderEndpointError("Provider endpoint cannot target local network hostnames")
-
-    if host in _LOCAL_HOSTS and not allow_localhost:
-        raise UnsafeProviderEndpointError("Provider endpoint cannot target localhost")
-
+    origin = (host, port if port is not None else (443 if parsed.scheme == "https" else 80))
+    if origin not in allowed_origins and outbound.host_refusal(host) is not None:
+        raise UnsafeProviderEndpointError("Provider endpoint cannot target local or private hosts")
     return endpoint.rstrip("/")
 
 
 def validated_provider_endpoint(config: ProviderConfig) -> str | None:
+    listed = outbound.parse_origins(provider_origin_entries())
     if config.type == "custom":
         if not config.endpoint:
             raise UnsafeProviderEndpointError("Custom endpoint URL is required")
-        return _validate_endpoint_url(config.endpoint, require_https=True, allow_localhost=False)
+        return _validate_endpoint_url(config.endpoint, require_https=True, allowed_origins=listed)
 
     if config.type in _OFFICIAL_ENDPOINTS:
         endpoint = config.endpoint or _OFFICIAL_ENDPOINTS[config.type]
-        validated = _validate_endpoint_url(endpoint, require_https=True, allow_localhost=False)
+        validated = _validate_endpoint_url(endpoint, require_https=True)
         if urlparse(validated).hostname != urlparse(_OFFICIAL_ENDPOINTS[config.type]).hostname:
             raise UnsafeProviderEndpointError(
                 f"Endpoint host is not allowed for provider type '{config.type}'"
@@ -204,24 +182,23 @@ def validated_provider_endpoint(config: ProviderConfig) -> str | None:
         return validated
 
     if config.type == "ollama":
-        # Local-only provider: loopback, host.docker.internal, and private LAN /
-        # WSL gateway IPs from resolve_endpoint() are all legitimate. Cloud
-        # providers keep the stricter deny list above.
+        # The platform's Ollama (loopback, host.docker.internal, a LAN or WSL
+        # gateway address from resolve_endpoint()) is deployment configuration:
+        # its origin is allowed, for Ollama calls only.
         endpoint = config.endpoint or resolve_endpoint()
         return _validate_endpoint_url(
             endpoint,
             require_https=False,
-            allow_localhost=True,
-            allow_private_lan=True,
+            allowed_origins=outbound.parse_origins(provider_origin_entries(ollama=True)),
         )
 
     if config.type == "abi":
-        if config.endpoint and config.endpoint.startswith("inprocess://"):
+        # An ``abi`` agent runs in process only: the ABI server path is removed (#1458).
+        if not config.endpoint:
+            return None
+        if config.endpoint.startswith("inprocess://"):
             return config.endpoint
-        if config.endpoint:
-            return _validate_endpoint_url(
-                config.endpoint, require_https=False, allow_localhost=True
-            )
+        raise UnsafeProviderEndpointError("An ABI agent runs in process only")
     return config.endpoint.rstrip("/") if config.endpoint else None
 
 
@@ -234,12 +211,10 @@ async def complete_with_anthropic(
     if not HAS_ANTHROPIC:
         raise RuntimeError("anthropic package not installed. Run: uv add anthropic")
 
-    # Use env var as fallback
-    api_key = config.api_key or settings.anthropic_api_key
+    # The key comes from the workspace's configuration, never the platform's.
+    api_key = config.api_key
     if not api_key:
-        raise ValueError(
-            "Anthropic API key is required. Set ANTHROPIC_API_KEY env var or provide in settings."
-        )
+        raise ValueError("No Anthropic API key is configured for this workspace.")
 
     client = anthropic.Anthropic(api_key=api_key)
 
@@ -260,7 +235,10 @@ async def complete_with_anthropic(
         if msg.role == "system":
             system_parts.append(msg.content)
 
-    response = client.messages.create(
+    import asyncio
+
+    response = await asyncio.to_thread(
+        client.messages.create,
         model=config.model,
         max_tokens=4096,
         system="\n\n".join(system_parts) if system_parts else None,
@@ -279,12 +257,10 @@ async def complete_with_openai(
     if not HAS_OPENAI:
         raise RuntimeError("openai package not installed. Run: uv add openai")
 
-    # Use env var as fallback
-    api_key = config.api_key or settings.openai_api_key
+    # The key comes from the workspace's configuration, never the platform's.
+    api_key = config.api_key
     if not api_key:
-        raise ValueError(
-            "OpenAI API key is required. Set OPENAI_API_KEY env var or provide in settings."
-        )
+        raise ValueError("No OpenAI API key is configured for this workspace.")
 
     client = openai.OpenAI(api_key=api_key)
 
@@ -301,7 +277,10 @@ async def complete_with_openai(
             }
         )
 
-    response = client.chat.completions.create(
+    import asyncio
+
+    response = await asyncio.to_thread(
+        client.chat.completions.create,
         model=config.model,
         messages=openai_messages,
         max_tokens=4096,
@@ -335,7 +314,7 @@ async def complete_with_ollama(
             message_dict["images"] = msg.images
         ollama_messages.append(message_dict)
 
-    async with httpx.AsyncClient(timeout=120.0) as client:
+    async with provider_client(120.0, ollama=True) as client:
         response = await client.post(
             f"{endpoint}/api/chat",
             json={
@@ -378,7 +357,7 @@ async def stream_with_ollama(
             message_dict["images"] = msg.images
         ollama_messages.append(message_dict)
 
-    async with httpx.AsyncClient(timeout=120.0) as client:
+    async with provider_client(120.0, ollama=True) as client:
         async with client.stream(
             "POST",
             f"{endpoint}/api/chat",
@@ -461,7 +440,7 @@ async def stream_with_openai_compatible(
 
     logger.info(f"🚀 Streaming to {endpoint}/chat/completions with model={config.model}")
 
-    async with httpx.AsyncClient(timeout=120.0) as client:
+    async with provider_client(120.0) as client:
         async with client.stream(
             "POST",
             f"{endpoint}/chat/completions",
@@ -532,19 +511,15 @@ async def complete_with_cloudflare(
     system_prompt: str | None,
 ) -> str:
     """Complete chat using Cloudflare Workers AI API."""
-    # Use env vars as fallback
-    api_key = config.api_key or settings.cloudflare_api_token
-    account_id = config.account_id or settings.cloudflare_account_id
+    # Token and account come from the workspace's configuration.
+    api_key = config.api_key
+    account_id = config.account_id
 
     if not api_key:
-        raise ValueError(
-            "Cloudflare API token is required. Set CLOUDFLARE_API_TOKEN env var or provide in settings."
-        )
+        raise ValueError("No Cloudflare API token is configured for this workspace.")
 
     if not account_id:
-        raise ValueError(
-            "Cloudflare Account ID is required. Set CLOUDFLARE_ACCOUNT_ID env var or provide in settings."
-        )
+        raise ValueError("No Cloudflare account is configured for this workspace.")
 
     # Build messages list
     cf_messages = []
@@ -561,15 +536,18 @@ async def complete_with_cloudflare(
 
     # Cloudflare Workers AI endpoint
     # Model format: @cf/meta/llama-3.1-8b-instruct
-    model_path = config.model.lstrip("@cf/")
-    url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/{model_path}"
+    model_path = config.model.removeprefix("@cf/")
+    url = (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        f"{quote(account_id, safe='')}/ai/run/@cf/{quote(model_path, safe='/')}"
+    )
 
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
 
-    async with httpx.AsyncClient(timeout=120.0) as client:
+    async with provider_client(120.0) as client:
         response = await client.post(
             url,
             headers=headers,
@@ -594,15 +572,15 @@ async def stream_with_cloudflare(
     """Stream chat using Cloudflare Workers AI API with SSE."""
     import json
 
-    # Use env vars as fallback
-    api_key = config.api_key or settings.cloudflare_api_token
-    account_id = config.account_id or settings.cloudflare_account_id
+    # Token and account come from the workspace's configuration.
+    api_key = config.api_key
+    account_id = config.account_id
 
     if not api_key:
-        raise ValueError("Cloudflare API token is required.")
+        raise ValueError("No Cloudflare API token is configured for this workspace.")
 
     if not account_id:
-        raise ValueError("Cloudflare Account ID is required.")
+        raise ValueError("No Cloudflare account is configured for this workspace.")
 
     # Build messages list
     cf_messages = []
@@ -618,15 +596,18 @@ async def stream_with_cloudflare(
         )
 
     # Cloudflare Workers AI endpoint
-    model_path = config.model.lstrip("@cf/")
-    url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/{model_path}"
+    model_path = config.model.removeprefix("@cf/")
+    url = (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        f"{quote(account_id, safe='')}/ai/run/@cf/{quote(model_path, safe='/')}"
+    )
 
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
 
-    async with httpx.AsyncClient(timeout=120.0) as client:
+    async with provider_client(120.0) as client:
         async with client.stream(
             "POST",
             url,
@@ -680,7 +661,7 @@ async def complete_with_custom(
     if config.api_key:
         headers["Authorization"] = f"Bearer {config.api_key}"
 
-    async with httpx.AsyncClient(timeout=120.0) as client:
+    async with provider_client(120.0) as client:
         response = await client.post(
             f"{endpoint}/v1/chat/completions",
             headers=headers,
@@ -702,9 +683,11 @@ async def complete_chat(
     *,
     thread_id: str | None = None,
     injection_preamble: str | None,
+    workspace_id: str | None = None,
 ) -> str:
     """
-    Route chat completion to the appropriate provider.
+    Route chat completion to the appropriate provider. ``workspace_id``: the
+    turn's workspace, which a remote agent's run is placed in.
     """
     if not config.enabled:
         raise ValueError(f"Provider '{config.name}' is not enabled")
@@ -729,7 +712,11 @@ async def complete_chat(
         )
     elif config.type == "remote":
         return await complete_with_remote_agent(
-            messages, config, thread_id=thread_id, injection_preamble=injection_preamble
+            messages,
+            config,
+            thread_id=thread_id,
+            injection_preamble=injection_preamble,
+            workspace_id=workspace_id,
         )
     else:
         raise ValueError(f"Unknown provider type: {config.type}")
@@ -741,6 +728,7 @@ async def complete_with_remote_agent(
     *,
     thread_id: str | None,
     injection_preamble: str | None,
+    workspace_id: str | None = None,
 ) -> str:
     """The streamed answer of an agent published by a remote module, whole:
     its text chunks joined, its step events left out. Raises when the agent is
@@ -758,6 +746,7 @@ async def complete_with_remote_agent(
         thread_id,
         user_context_preamble=injection_preamble,
         invocation_id=None,
+        workspace_id=workspace_id,
     ):
         if isinstance(chunk, str):
             parts.append(chunk)
@@ -772,31 +761,35 @@ async def complete_with_abi(
     thread_id: str | None = None,
     injection_preamble: str | None,
 ) -> str:
+    """An agent of the provider ``abi``, run in process (``inprocess://abi``, or no
+    endpoint). Any other endpoint is refused before any request: the ABI server
+    path is removed (#1458)."""
     del system_prompt
 
-    endpoint = (config.endpoint or "").rstrip("/")
-    if endpoint.startswith("inprocess://"):
-        template_agent = _resolve_inprocess_abi_agent(config.model)
-        if template_agent is None:
-            raise ValueError(f"In-process ABI agent not found: {config.model}")
+    validated_provider_endpoint(config)
+    template_agent = _resolve_inprocess_abi_agent(config.model)
+    if template_agent is None:
+        raise ValueError(f"In-process ABI agent not found: {config.model}")
 
-        latest_user_message = next((m.content for m in reversed(messages) if m.role == "user"), "")
-        if not latest_user_message:
-            return ""
+    latest_user_message = next((m.content for m in reversed(messages) if m.role == "user"), "")
+    if not latest_user_message:
+        return ""
 
-        if injection_preamble:
-            latest_user_message = f"{injection_preamble.strip()}\n\n{latest_user_message}"
+    if injection_preamble:
+        latest_user_message = f"{injection_preamble.strip()}\n\n{latest_user_message}"
 
-        # Per-request isolation: never execute against the cached singleton.
-        llm_model = resolve_inprocess_llm_model_for_turn(
-            config.model,
-            (getattr(config, "llm_model", None) or "").strip() or None,
-        )
-        import asyncio
+    # Per-request isolation: never execute against the cached singleton.
+    llm_model = resolve_inprocess_llm_model_for_turn(
+        config.model,
+        (getattr(config, "llm_model", None) or "").strip() or None,
+    )
+    import asyncio
 
-        agent = await asyncio.to_thread(
-            _duplicate_inprocess_agent, template_agent, thread_id
-        )
+    agent = await asyncio.to_thread(_turn_copy, template_agent, thread_id)
+    if agent is None:
+        raise PermissionError(f"You may not use the agent {config.model} here")
+    models, llm_model = await _workspace_models_for_turn(agent, llm_model)
+    with agents_own_models(agent, models):
         if llm_model:
             _retarget_inprocess_chat_model(agent, llm_model)
 
@@ -804,27 +797,7 @@ async def complete_with_abi(
             return await agent.ainvoke(latest_user_message, thread_id=thread_id)
         if hasattr(agent, "invoke"):
             return agent.invoke(latest_user_message)
-        raise ValueError(f"In-process ABI agent '{config.model}' cannot be invoked")
-
-    if not endpoint:
-        raise ValueError("ABI endpoint is required")
-
-    latest_user_message = next((m.content for m in reversed(messages) if m.role == "user"), "")
-    payload = {
-        "prompt": latest_user_message,
-        "thread_id": thread_id or str(hash(tuple(m.content for m in messages[-5:]))),
-    }
-    url = f"{endpoint}/agents/{config.model}/completion?token={config.api_key or ''}"
-
-    async with httpx.AsyncClient(timeout=120.0) as client:
-        response = await client.post(
-            url, json=payload, headers={"Content-Type": "application/json"}
-        )
-        response.raise_for_status()
-        data = response.json()
-        if isinstance(data, dict) and isinstance(data.get("completion"), str):
-            return data["completion"]
-        return str(data)
+    raise ValueError(f"In-process ABI agent '{config.model}' cannot be invoked")
 
 
 # Known multimodal (vision) model patterns
@@ -956,7 +929,7 @@ async def stream_with_ollama_tools(
     if tools:
         request_body["tools"] = tools
 
-    async with httpx.AsyncClient(timeout=120.0) as client:
+    async with provider_client(120.0, ollama=True) as client:
         full_response = ""
         tool_calls = []
 
@@ -1036,7 +1009,7 @@ async def check_ollama_status(endpoint: str | None = None) -> dict:
     """Check if Ollama is running and list available models with multimodal info."""
     endpoint = endpoint or resolve_endpoint()
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with provider_client(5.0, ollama=True) as client:
             response = await client.get(f"{endpoint}/api/tags")
             response.raise_for_status()
             data = response.json()
@@ -1049,126 +1022,6 @@ async def check_ollama_status(endpoint: str | None = None) -> dict:
             }
     except Exception as e:
         return {"status": "offline", "error": str(e), "models": [], "multimodal_models": []}
-
-
-async def stream_with_abi(
-    messages: list[Message],
-    config: ProviderConfig,
-    system_prompt: str | None = None,
-) -> AsyncGenerator[str | dict[str, Any], None]:
-    """Stream chat completion from ABI server (custom API).
-
-    ABI uses a custom endpoint format:
-    POST {endpoint}/agents/{agent_name}/stream-completion?token={token}
-
-    Body format (expected):
-    {
-        "prompt": "user message here",
-        "thread_id": "conversation_id"
-    }
-    """
-    import logging
-
-    logger = logging.getLogger(__name__)
-
-    endpoint = config.endpoint.rstrip("/")
-    agent_name = config.model  # e.g., "ForvisMazars_Corporate"
-    token = config.api_key
-
-    # ABI expects a single "prompt" field with the latest user message
-    # and a thread_id for conversation continuity
-    latest_user_message = None
-    for msg in reversed(messages):
-        if msg.role == "user":
-            latest_user_message = msg.content
-            break
-
-    if not latest_user_message:
-        logger.warning("No user message found in conversation")
-        yield "Error: No user message to send"
-        return
-
-    # Build request URL with token as query param
-    url = f"{endpoint}/agents/{agent_name}/stream-completion?token={token}"
-
-    logger.info("🔌 Streaming from ABI: %s (agent: %s)", redact_url_for_logs(url), agent_name)
-
-    # Use conversation ID as thread_id (or generate one from messages hash)
-    thread_id = str(
-        hash(tuple(m.content for m in messages[-5:]))
-    )  # Last 5 messages as thread context
-
-    request_body = {
-        "prompt": latest_user_message,
-        "thread_id": thread_id,
-    }
-
-    try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            async with client.stream(
-                "POST",
-                url,
-                json=request_body,
-                headers={"Content-Type": "application/json"},
-            ) as response:
-                response.raise_for_status()
-
-                # ABI returns SSE events. Depending on the agent/runtime, content can
-                # arrive under either:
-                # - event: ai_message
-                # - event: message
-                # Some runtimes emit both (duplicate content), others only one.
-                # We therefore:
-                # 1) prefer ai_message when present,
-                # 2) fallback to message when ai_message is absent,
-                # 3) skip duplicate consecutive chunks.
-                current_event = None
-                saw_ai_message = False
-                last_emitted_chunk = None
-                async for line in response.aiter_lines():
-                    if not line or not line.strip():
-                        continue
-
-                    # Parse SSE format
-                    if line.startswith("event: "):
-                        current_event = line[7:].strip()  # Extract event name
-                    elif line.startswith("data: "):
-                        content = line[6:]  # Remove "data: " prefix
-
-                        # Skip [DONE] marker
-                        if content == "[DONE]":
-                            break
-
-                        if not content.strip():
-                            continue
-
-                        should_emit = False
-                        if current_event == "ai_message":
-                            saw_ai_message = True
-                            should_emit = True
-                        elif current_event == "message" and not saw_ai_message:
-                            # Fallback path when no ai_message events are emitted.
-                            should_emit = True
-
-                        if should_emit and content != last_emitted_chunk:
-                            logger.debug(f"📨 ABI chunk ({current_event}): {content[:100]}...")
-                            yield content
-                            last_emitted_chunk = content
-                        elif current_event == "tool_usage" and content.strip():
-                            yield {"event": "tool_usage", "tool": content.strip()}
-                        elif current_event == "tool_response" and content.strip():
-                            yield {"event": "tool_response", "output": content.strip()}
-                        elif current_event == "call_model" and content.strip():
-                            yield {"event": "call_model", "agent": content.strip()}
-                        elif current_event == "agent_routing" and content.strip():
-                            yield {"event": "agent_routing", "agent": content.strip()}
-
-    except httpx.HTTPStatusError as e:
-        logger.error("ABI API error: status=%s endpoint=%s", e.response.status_code, endpoint)
-        yield f"\n\n**Error:** ABI server returned {e.response.status_code}\n\n{e.response.text}"
-    except Exception as e:
-        logger.error(f"ABI streaming error: {e}")
-        yield f"\n\n**Error:** Failed to connect to ABI server: {str(e)}"
 
 
 def _normalize_agent_key(value: str) -> str:
@@ -1371,9 +1224,7 @@ def _normalize_inprocess_llm_model(model_id: str | None) -> str | None:
     return _INPROCESS_LLM_MODEL_ALIASES.get(mid, mid)
 
 
-_INPROCESS_LLM_MODEL_RESOLVERS: list[
-    Callable[[str, str | None], str | None]
-] = []
+_INPROCESS_LLM_MODEL_RESOLVERS: list[Callable[[str, str | None], str | None]] = []
 
 
 def register_inprocess_llm_model_resolver(
@@ -1395,9 +1246,7 @@ def _ensure_inprocess_llm_resolvers_loaded() -> None:
         pass
 
 
-def resolve_inprocess_llm_model_for_turn(
-    agent_name: str, config_llm: str | None
-) -> str | None:
+def resolve_inprocess_llm_model_for_turn(agent_name: str, config_llm: str | None) -> str | None:
     """Resolve the chat model id for an in-process ABI agent turn."""
     _ensure_inprocess_llm_resolvers_loaded()
     normalized = _normalize_inprocess_llm_model(config_llm)
@@ -1430,35 +1279,81 @@ def _retarget_inprocess_chat_model(agent: Any, model_id: str) -> None:
     Applies recursively to nested sub-agents so orchestrators (e.g. Axi) and
     delegated specialists (e.g. Counter-UAS) share the same per-request model.
     """
-    from naas_abi_core.services.agent.tools.utils import can_bind_tools
-
     chat_model = _load_inprocess_chat_model(model_id)
     base = getattr(chat_model, "model", chat_model)
-
-    def _apply_to_node(node: Any) -> None:
-        node._chat_model = base
-        tools_to_bind: list[Any] = []
-        tools_to_bind.extend(getattr(node, "_structured_tools", []) or [])
-        tools_to_bind.extend(getattr(node, "_native_tools", []) or [])
-        if tools_to_bind and can_bind_tools(base):
-            node._chat_model_with_tools = base.bind_tools(tools_to_bind)
-            requires_ws = getattr(type(node), "_requires_workspace", None)
-            if callable(requires_ws):
-                gated = [t for t in tools_to_bind if not requires_ws(t)]
-                node._chat_model_without_workspace_tools = (
-                    base.bind_tools(gated)
-                    if len(gated) != len(tools_to_bind)
-                    else node._chat_model_with_tools
-                )
-            else:
-                node._chat_model_without_workspace_tools = node._chat_model_with_tools
-            return
-        node._chat_model_with_tools = base
-        node._chat_model_without_workspace_tools = base
-
-    _apply_to_node(agent)
+    _bind_chat_model(agent, base)
     for sub_agent in getattr(agent, "_agents", None) or []:
         _retarget_inprocess_chat_model(sub_agent, model_id)
+
+
+def _bind_chat_model(node: Any, base: Any) -> None:
+    """Rebind one agent node (not its sub-agents) to ``base``, its tools bound again."""
+    from naas_abi_core.services.agent.tools.utils import can_bind_tools
+
+    node._chat_model = base
+    tools_to_bind: list[Any] = []
+    tools_to_bind.extend(getattr(node, "_structured_tools", []) or [])
+    tools_to_bind.extend(getattr(node, "_native_tools", []) or [])
+    if tools_to_bind and can_bind_tools(base):
+        node._chat_model_with_tools = base.bind_tools(tools_to_bind)
+        requires_ws = getattr(type(node), "_requires_workspace", None)
+        if callable(requires_ws):
+            gated = [t for t in tools_to_bind if not requires_ws(t)]
+            node._chat_model_without_workspace_tools = (
+                base.bind_tools(gated)
+                if len(gated) != len(tools_to_bind)
+                else node._chat_model_with_tools
+            )
+        else:
+            node._chat_model_without_workspace_tools = node._chat_model_with_tools
+        return
+    node._chat_model_with_tools = base
+    node._chat_model_without_workspace_tools = base
+
+
+def inprocess_agent_model_ids(agent_name: str) -> set[str]:
+    """The models an in-process agent was built with (the registry's gates on its chat
+    model); none for an agent not found or a model the registry does not name."""
+    from naas_abi_core.services.model_registry.agent_models import gated_model_ids
+
+    template = _resolve_inprocess_abi_agent(agent_name)
+    return gated_model_ids(getattr(template, "_chat_model", None)) if template else set()
+
+
+def keep_agent_to_models(
+    agent: Any, models: Any, *, load: Callable[[str], Any] | None = None
+) -> list[str]:
+    """For a turn in a workspace limited to some models (``iam/workspace_models``), on
+    its own copy of the agent: the agent and each sub-agent built on a model the
+    workspace does not offer (or on one the registry's gate does not name) is switched
+    to the workspace's default model; the others keep theirs. Returns the class names
+    switched. ``load``: the default model's loader (the registry's, by default)."""
+    from naas_abi_core.services.model_registry.agent_models import gated_model_ids
+
+    if not models.restricted:
+        return []
+    switched: list[str] = []
+    base: Any = None
+
+    def visit(node: Any, depth: int) -> None:
+        nonlocal base
+        if depth > _MAX_AGENT_DEPTH:
+            return
+        current = getattr(node, "_chat_model", None)
+        if current is not None:
+            ids = gated_model_ids(current)
+            if not ids or not all(models.allows(i) for i in ids):
+                default = models.model_for(None)
+                if base is None:
+                    loaded = (load or _load_inprocess_chat_model)(default)
+                    base = getattr(loaded, "model", loaded)
+                _bind_chat_model(node, base)
+                switched.append(type(node).__name__)
+        for sub in getattr(node, "_agents", None) or []:
+            visit(sub, depth + 1)
+
+    visit(agent, 0)
+    return switched
 
 
 def _inprocess_agent_class_name(agent: Any) -> str:
@@ -1466,8 +1361,131 @@ def _inprocess_agent_class_name(agent: Any) -> str:
     return f"{cls.__module__}/{cls.__name__}"
 
 
+# How deep the sub-agents of a turn are read for their models.
+_MAX_AGENT_DEPTH = 8
+
+
+def _declared_model_ids(agent_cls: type) -> set[str]:
+    """The chat models an agent class declares (``get_chat_model_ids``,
+    ``get_chat_model_id``): those a turn may switch it to."""
+    found: set[str] = set()
+    for getter, many in (("get_chat_model_ids", True), ("get_chat_model_id", False)):
+        method = getattr(agent_cls, getter, None)
+        if not callable(method):
+            continue
+        try:
+            value = method()
+        except Exception:  # noqa: BLE001 - a class that cannot say declares nothing
+            logger.debug("%s.%s failed", agent_cls.__name__, getter, exc_info=True)
+            continue
+        values = (value or []) if many else ([value] if value else [])
+        found.update(str(v).strip() for v in values if str(v).strip())
+    return found
+
+
+def agent_model_owners(agent: Any, container: str | None) -> dict[str, list[str]]:
+    """``{canonical model id: [agent scope names]}`` of this turn's agent and its
+    sub-agents in ``container`` (the workspace the turn runs in): the models each
+    was built with (the registry's gates on its chat model) and those its class
+    declares. Agents a workspace built (no module scope) own none."""
+    if not container:
+        return {}
+    from naas_abi.apps.nexus.apps.api.app.services.agents.scopes import class_scope
+    from naas_abi_core.services.model_registry.agent_models import gated_model_ids
+
+    try:
+        from naas_abi.apps.nexus.apps.api.app.services.agents.adapters.primary import (
+            agents__primary_adapter__FastAPI as agents_api,
+        )
+
+        module_of = agents_api.agent_class_modules()
+    except Exception:  # noqa: BLE001 - no engine registry: the classes' own modules
+        module_of = {}
+    owners: dict[str, list[str]] = {}
+
+    def visit(node: Any, depth: int) -> None:
+        if depth > _MAX_AGENT_DEPTH:
+            return
+        scope = class_scope(_inprocess_agent_class_name(node), type(node), module_of)
+        if scope is not None:
+            resource = scope.resource(container)
+            models = gated_model_ids(getattr(node, "_chat_model", None))
+            models |= _declared_model_ids(type(node))
+            for canonical_id in models:
+                owners.setdefault(canonical_id, []).append(resource)
+        for sub in getattr(node, "_agents", None) or []:
+            visit(sub, depth + 1)
+
+    visit(agent, 0)
+    return owners
+
+
+def agents_own_models(agent: Any, models: Any = None) -> Any:
+    """For the turn of ``agent``: its own models are allowed to whoever may use it
+    (``module:UseAgent`` on its scope where the turn runs), whatever their model
+    set (core ``model_registry/agent_models``), those the workspace uses only
+    (``models``, ``iam/workspace_models``: every one when None). Any other model stays
+    theirs."""
+    from naas_abi_core.engine.call_context import current_call_context
+    from naas_abi_core.services.model_registry.agent_models import agent_models
+
+    owners = agent_model_owners(agent, current_call_context().container)
+    if models is not None:
+        owners = {cid: scopes for cid, scopes in owners.items() if models.allows(cid)}
+    return agent_models("module:UseAgent", owners)
+
+
+async def _workspace_models_for_turn(agent: Any, llm_model: str | None) -> tuple[Any, str | None]:
+    """The workspace models of this turn (``workspace_models.models_for_turn``) and the
+    model it runs on: a picked model the workspace does not offer is switched to its
+    default; with none picked, each agent node on a model it does not offer is
+    (``keep_agent_to_models``). Raises ``ModelNotOfferedError`` with no default."""
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import (
+        models_for_turn,
+    )
+
+    models = await models_for_turn()
+    if not models.restricted:
+        return models, llm_model
+    if llm_model:
+        return models, models.model_for(llm_model)
+    switched = await asyncio.to_thread(keep_agent_to_models, agent, models)
+    if switched:
+        logger.info("Switched to the workspace's default model: %s", ", ".join(switched))
+    return models, None
+
+
+def _turn_copy(template_agent: Any, thread_id: str | None) -> Any | None:
+    """This turn's copy of ``template_agent``, with only the sub-agents the
+    caller may use; None when the caller may not run it.
+
+    A route sets the agents the caller may use where the turn runs (the roster,
+    the features and the module scopes it holds: ``agent_workspace_enabled_class_names``):
+    no other agent answers, whatever name the request gave. The others are left
+    out before the copy is built (``Agent.duplicate(keep=)``): no handoff tool,
+    graph node or intent leads to them. Pruning after the copy stays as a
+    backstop for a sub-agent whose ``duplicate`` takes no ``keep``. Unset (a
+    caller outside Nexus's routes), nothing is narrowed."""
+    from naas_abi_core.services.agent.context import agent_workspace_enabled_class_names
+
+    allowed = agent_workspace_enabled_class_names.get()
+    if allowed is None:
+        return _duplicate_inprocess_agent(template_agent, thread_id)
+    if _inprocess_agent_class_name(template_agent) not in allowed:
+        return None
+    agent = _duplicate_inprocess_agent(
+        template_agent,
+        thread_id,
+        keep=lambda sub: _inprocess_agent_class_name(sub) in allowed,
+    )
+    _prune_inprocess_subagents_for_roster(agent, allowed)
+    return agent
+
+
 def _prune_inprocess_subagents_for_roster(agent: Any, allowed: frozenset[str]) -> None:
-    """Drop sub-agents absent from the caller's enabled workspace roster."""
+    """Drop sub-agents the caller may not use (absent from ``allowed``)."""
     from naas_abi.agents.feature.registry import spec_for_class_name
 
     subagents = getattr(agent, "_agents", None) or []
@@ -1481,34 +1499,24 @@ def _prune_inprocess_subagents_for_roster(agent: Any, allowed: frozenset[str]) -
         return class_name in allowed
 
     pruned = [sub for sub in subagents if keep(sub)]
+    for sub in pruned:
+        _prune_inprocess_subagents_for_roster(sub, allowed)
     if len(pruned) == len(subagents):
         return
 
     agent._agents = pruned
-    for sub in pruned:
-        _prune_inprocess_subagents_for_roster(sub, allowed)
 
     if type(agent).__name__ == "AbiAgent":
         from naas_abi.agents.AbiAgent import AbiAgent
 
         agent._intents = AbiAgent.get_intents(agents=pruned)
-        configuration = getattr(agent, "configuration", None)
-        agents_section = (
-            "\n".join(f"- {sub.name}: {sub.description}" for sub in pruned) or ""
-        )
-        if configuration is not None and hasattr(configuration, "system_prompt"):
-            import re
-
-            configuration.system_prompt = re.sub(
-                r"(<agents>)(.*?)(</agents>)",
-                rf"\1\n{agents_section}\n\3",
-                configuration.system_prompt,
-                count=1,
-                flags=re.DOTALL,
-            )
+        # The copy's own configuration: the template's is shared by every turn.
+        agent._configuration = AbiAgent.with_agents_section(agent._configuration, pruned)
 
 
-def _duplicate_inprocess_agent(template: Any, thread_id: str | None) -> Any:
+def _duplicate_inprocess_agent(
+    template: Any, thread_id: str | None, keep: Callable[[Any], bool] | None = None
+) -> Any:
     """Return a per-request copy of the cached template agent.
 
     The resolver caches a single shared instance per factory. Running requests
@@ -1537,6 +1545,8 @@ def _duplicate_inprocess_agent(template: Any, thread_id: str | None) -> Any:
         # current_active_agent=current_active_agent,
     )
     fresh_queue: Queue = Queue()
+    if keep is not None and "keep" in inspect.signature(template.duplicate).parameters:
+        return template.duplicate(queue=fresh_queue, agent_shared_state=fresh_state, keep=keep)
     return template.duplicate(queue=fresh_queue, agent_shared_state=fresh_state)
 
 
@@ -1655,7 +1665,6 @@ async def stream_with_abi_inprocess(
     knowing the next time one of them is tightened.
     """
     import asyncio
-    import json
 
     from naas_abi_core import logger
 
@@ -1694,14 +1703,41 @@ async def stream_with_abi_inprocess(
     # (the previous behaviour) caused cross-conversation response leakage when
     # two requests overlapped — see jupyter-naas/abi#991.
     assert thread_id is not None, "thread_id is required"
-    agent = await asyncio.to_thread(
-        _duplicate_inprocess_agent, template_agent, thread_id
+    agent = await asyncio.to_thread(_turn_copy, template_agent, thread_id)
+    if agent is None:
+        yield f"\n\n**Error:** You may not use the agent {agent_name} here."
+        return
+    from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import (
+        ModelNotOfferedError,
     )
-    from naas_abi_core.services.agent.context import agent_workspace_enabled_class_names
 
-    allowed = agent_workspace_enabled_class_names.get()
-    if allowed:
-        _prune_inprocess_subagents_for_roster(agent, allowed)
+    try:
+        models, llm_model = await _workspace_models_for_turn(agent, llm_model)
+    except ModelNotOfferedError as exc:
+        yield f"\n\n**Error:** {exc}"
+        return
+    # The agent's own models are its users', whatever their model set (those the
+    # workspace uses).
+    with agents_own_models(agent, models):
+        async for chunk in _stream_inprocess_turn(
+            agent, agent_name, latest_user_message, thread_id, llm_model
+        ):
+            yield chunk
+
+
+async def _stream_inprocess_turn(
+    agent: Any,
+    agent_name: str,
+    latest_user_message: str,
+    thread_id: str,
+    llm_model: str | None,
+) -> AsyncGenerator[str | dict[str, Any], None]:
+    """The turn of ``stream_with_abi_inprocess``, once its agent is this turn's copy."""
+    import asyncio
+    import json
+
+    from naas_abi_core import logger
+
     if llm_model:
         try:
             _retarget_inprocess_chat_model(agent, llm_model)
@@ -1786,9 +1822,7 @@ async def stream_with_abi_inprocess(
             if event_name == "message" and text.strip():
                 final_replay.append(text.strip())
                 continue
-            chunk = agent_event_chunk(
-                event_name, text, chat_source=event.get("chat_source")
-            )
+            chunk = agent_event_chunk(event_name, text, chat_source=event.get("chat_source"))
             if chunk is not None:
                 emitted = emitted or isinstance(chunk, str)
                 yield chunk

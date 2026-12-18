@@ -15,16 +15,16 @@ export const SECTION_LABELS: Record<SidebarSection, string> = {
   graph: 'Knowledge Graph',
   files: 'Files',
   datasets: 'Datasets',
+  vectors: 'Vectors',
   code: 'Code',
   slides: 'Slides',
   sheets: 'Sheets',
   tasks: 'Tasks',
+  orchestrations: 'Orchestrations',
   documents: 'Documents',
   apps: 'Apps',
   marketplace: 'Marketplace',
   settings: 'Settings',
-  events: 'Events',
-  infrastructure: 'Infrastructure',
 };
 
 /** Panel titles that open the section home. Slides goes to the cover gallery. */

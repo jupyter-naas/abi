@@ -35,6 +35,7 @@ from naas_abi_core.services.document.DocumentPort import (
     VersionConflict,
 )
 from naas_abi_core.services.document.DocumentService import DocumentService
+from naas_abi_core.services.iam.enforcement import own_storage
 from naas_abi_sdk.langgraph_documents import (
     BLOBS,
     CHECKPOINT_PAGE,
@@ -53,6 +54,7 @@ from naas_abi_sdk.langgraph_documents import (
     Put,
     Retained,
     RetentionReport,
+    checkpoint_serde,
     created_before,
     kept_checkpoints,
     next_version,
@@ -90,7 +92,8 @@ class DocumentCheckpointSaver(BaseCheckpointSaver):
         serde: SerializerProtocol | None = None,
         legacy_reads: bool = True,
     ) -> None:
-        super().__init__(serde=serde)
+        # Stored values decode as data unless the caller brings its own serde.
+        super().__init__(serde=serde or checkpoint_serde())
         self.schema = CheckpointDocuments(agent_id, self.serde)
         self.documents = documents
         self.agent_id = agent_id
@@ -98,9 +101,14 @@ class DocumentCheckpointSaver(BaseCheckpointSaver):
 
     @classmethod
     def for_engine(cls, root: DocumentService) -> DocumentCheckpointSaver:
-        """The saver every engine-hosted agent shares, its collections ensured."""
+        """The saver every engine-hosted agent shares, its collections ensured.
+
+        The engine's memory namespace, used as the engine: an agent's caller
+        is authorized on the agent, not on its checkpoints.
+        """
         saver = cls(
-            root.for_namespace(ENGINE_MEMORY_NAMESPACE), agent_id=ENGINE_MEMORY_ID
+            own_storage(root.for_namespace(ENGINE_MEMORY_NAMESPACE)),
+            agent_id=ENGINE_MEMORY_ID,
         )
         saver.setup()
         return saver

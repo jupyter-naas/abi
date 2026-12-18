@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -97,12 +98,46 @@ class AccessDeniedError(CodingEnvironmentError):
     """RBAC / scope denial (401/403)."""
 
 
+class InvalidRequestError(CodingEnvironmentError):
+    """A request field is not acceptable: an environment name, a repository (422)."""
+
+
+# An environment's name: one lowercase segment, as orchestrators name
+# workspaces. Adapters make directories, hostnames and URLs of it.
+_ENVIRONMENT_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,99}")
+
+
+def environment_name_ok(name: object) -> bool:
+    """Lowercase letters, digits and ``-``, starting with a letter or a digit."""
+    return isinstance(name, str) and bool(_ENVIRONMENT_NAME.fullmatch(name))
+
+
 class ICodingEnvironmentAdapter(ABC):
     """Secondary (driven) port for a coding-environment orchestrator."""
 
     @abstractmethod
-    def ensure_user(self, *, external_id: str, email: str, username: str) -> str:
-        """Idempotently ensure an orchestrator user exists; return its id."""
+    def ensure_user(
+        self,
+        *,
+        external_id: str,
+        email: str,
+        username: str,
+        vouched_email: bool = False,
+    ) -> str:
+        """Idempotently ensure an orchestrator user exists for the principal
+        ``external_id``; return its id.
+
+        An existing user is the principal's only when it is already bound to
+        it, or when ``vouched_email`` (a first-party caller verified ``email``)
+        and the user's email is that one. Never an administrator, never a user
+        bound to another principal: those raise ``AccessDeniedError``.
+        """
+        raise NotImplementedError()
+
+    @abstractmethod
+    def find_user(self, *, external_id: str) -> str | None:
+        """The orchestrator user id ``ensure_user`` returned for ``external_id``,
+        or None when it is not known (yet)."""
         raise NotImplementedError()
 
     @abstractmethod

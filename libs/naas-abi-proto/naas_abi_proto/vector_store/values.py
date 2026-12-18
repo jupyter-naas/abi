@@ -1,5 +1,5 @@
-"""Vector store metadata, payloads and filters on the wire: one JSON object as
-UTF-8 bytes.
+"""Vector store metadata and filters on the wire: one JSON object as UTF-8
+bytes.
 
 ``google.protobuf.Struct`` made every number a double (42 came back as 42.0,
 integers above 2^53 rounded) and nested values arrived as Struct objects. JSON
@@ -20,8 +20,29 @@ JSON_OBJECT_FIELDS: dict[str, tuple[str, ...]] = {
     "abi.vector_store.v1.VectorDocument": ("metadata", "payload"),
     "abi.vector_store.v1.SearchResult": ("metadata", "payload"),
     "abi.vector_store.v1.SearchRequest": ("filter",),
+    "abi.vector_store.v1.SearchTextRequest": ("filter",),
     "abi.vector_store.v1.UpdateVectorRequest": ("metadata", "payload"),
 }
+
+# Deprecated JSON object fields, by message: never written, and read merged into the
+# message's ``metadata`` (its own keys win a clash) by every reader. Older peers still
+# send them: the data attached to a vector is its metadata, one dict
+# (docs/adr/20261203_vector_store_metadata.md).
+DEPRECATED_FIELDS: dict[str, tuple[str, ...]] = {
+    "abi.vector_store.v1.VectorDocument": ("payload",),
+    "abi.vector_store.v1.SearchResult": ("payload",),
+    "abi.vector_store.v1.UpdateVectorRequest": ("payload",),
+}
+
+
+def merge_into_metadata(
+    metadata: dict[str, Any] | None, legacy: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """``metadata`` with the keys of a deprecated nested object added, metadata keys
+    winning a clash; ``metadata`` as it is when there is none."""
+    if legacy is None:
+        return metadata
+    return {**legacy, **(metadata or {})}
 
 
 def _portable(value: Any) -> Any:

@@ -22,6 +22,9 @@ _SPLIT = re.compile(r"[^a-z0-9+]+")
 def fold(value: object) -> str:
     """Lowercase and strip accents, so "Cédric" and "cedric" are one word."""
     text = "" if value is None else str(value)
+    if text.isascii():
+        # No ASCII character decomposes or combines: normalizing changes nothing.
+        return text.lower()
     decomposed = unicodedata.normalize("NFKD", text)
     stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
     return stripped.lower()

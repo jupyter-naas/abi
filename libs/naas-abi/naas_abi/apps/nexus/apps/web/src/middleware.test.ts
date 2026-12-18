@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server';
 
 import { middleware } from './middleware';
 import { LEGACY_WORKSPACE_SETTINGS_SLUGS } from './app/settings/lib/tables';
+import { PLATFORM_SETTINGS_SECTIONS } from './app/settings/lib/redirects';
 
 function requestFor(pathname: string, cookies: Record<string, string> = {}): NextRequest {
   const url = `https://nexus.example.com${pathname}`;
@@ -20,26 +21,24 @@ describe('middleware auth redirects', () => {
     process.env.NODE_ENV = originalNodeEnv;
   });
 
-  it('allows magic-link confirmation when auth cookie is present', () => {
+  it('no longer treats the retired login pages as auth routes', () => {
     process.env.NODE_ENV = 'production';
 
-    const response = middleware(
-      requestFor('/auth/magic-link?token=abc', { 'nexus-auth-flag': 'true' }),
-    );
-    expect(response.status).toBe(200);
-    expect(response.headers.get('location')).toBeNull();
+    for (const path of ['/auth/register', '/auth/magic-link', '/auth/forgot-password']) {
+      const response = middleware(requestFor(path, { 'nexus-auth-flag': 'true' }));
+      expect(response.headers.get('location')).toBeNull();
+    }
   });
 
-  it('marks the magic-link page as uncacheable', () => {
+  it('sends a visitor with no auth cookie from a protected route to the login', () => {
     process.env.NODE_ENV = 'production';
 
-    const response = middleware(
-      requestFor('/auth/magic-link?token=abc', { 'nexus-auth-flag': 'true' }),
-    );
-    expect(response.headers.get('cache-control')).toContain('no-store');
+    const response = middleware(requestFor('/workspace/w/chat'));
+    expect(response.status).toBe(307);
+    expect(response.headers.get('location')).toContain('/auth/login?redirect=');
   });
 
-  it('redirects other auth routes when auth cookie is present', () => {
+  it('redirects the login when auth cookie is present when auth cookie is present', () => {
     process.env.NODE_ENV = 'production';
 
     const response = middleware(
@@ -52,7 +51,24 @@ describe('middleware auth redirects', () => {
   it('serves Platform Settings instead of redirecting it to a workspace', () => {
     process.env.NODE_ENV = 'production';
 
-    for (const path of ['/settings', '/settings/users', '/settings/workspace_members']) {
+    for (const path of [
+      '/settings',
+      '/settings/tables',
+      '/settings/tables/users',
+      '/settings/tables/users/user-1',
+      '/settings/system',
+      '/settings/activity',
+      '/settings/activity/requests',
+      '/settings/data/documents',
+      '/settings/access/policies',
+      '/settings/access/policies/builtin.owner',
+      '/settings/users/usr_1',
+      '/settings/features/datasets',
+      '/settings/features/vectors',
+      '/settings/features/agents',
+      '/settings/features/apps',
+      '/settings/features/orchestrations',
+    ]) {
       const response = middleware(requestFor(path, { 'nexus-auth-flag': 'true' }));
       expect(response.headers.get('location')).toBeNull();
     }
@@ -61,8 +77,81 @@ describe('middleware auth redirects', () => {
   it('requires sign-in for Platform Settings', () => {
     process.env.NODE_ENV = 'production';
 
-    const response = middleware(requestFor('/settings/users'));
+    const response = middleware(requestFor('/settings/tables/users'));
     expect(response.headers.get('location')).toContain('/auth/login');
+  });
+
+  it('redirects an old table page to Nexus tables', () => {
+    process.env.NODE_ENV = 'production';
+
+    const cookies = { 'nexus-auth-flag': 'true' };
+    const users = middleware(requestFor('/settings/workspace_members', cookies));
+    expect(users.status).toBe(307);
+    expect(users.headers.get('location')).toBe(
+      'https://nexus.example.com/settings/tables/workspace_members',
+    );
+    const userRow = middleware(requestFor('/settings/users/user-1', cookies));
+    expect(userRow.headers.get('location')).toBe('https://nexus.example.com/settings/tables/users/user-1');
+    // The Users page itself: no redirect.
+    expect(middleware(requestFor('/settings/users', cookies)).headers.get('location')).toBeNull();
+    const secrets = middleware(requestFor('/settings/secrets_table/s-1', cookies));
+    expect(secrets.headers.get('location')).toBe(
+      'https://nexus.example.com/settings/tables/secrets/s-1',
+    );
+  });
+
+  it('redirects the old Roles & permissions pages to the Access page or the person they opened', () => {
+    process.env.NODE_ENV = 'production';
+
+    const cookies = { 'nexus-auth-flag': 'true' };
+    const at = (path: string) => middleware(requestFor(path, cookies)).headers.get('location');
+    expect(at('/settings/roles?section=policies')).toBe('https://nexus.example.com/settings/access/policies');
+    expect(at('/settings/roles?section=people&person=usr_1')).toBe('https://nexus.example.com/settings/users/usr_1');
+    expect(at('/organizations/org-1/settings/roles?section=groups')).toBe(
+      'https://nexus.example.com/organizations/org-1/settings/groups',
+    );
+    expect(at('/workspace/ws-1/settings/permissions?section=policies&policy=pol_1')).toBe(
+      'https://nexus.example.com/workspace/ws-1/settings/policies/pol_1',
+    );
+    expect(at('/org/acme/workspace/ws-1/settings/permissions?section=people')).toBe(
+      'https://nexus.example.com/org/acme/workspace/ws-1/settings/users',
+    );
+  });
+
+  it('redirects the old System and Events pages into Platform Settings', () => {
+    process.env.NODE_ENV = 'production';
+
+    const cookies = { 'nexus-auth-flag': 'true' };
+    const traces = middleware(
+      requestFor('/workspace/ws-1/admin/system?tab=traces&trace=abc', cookies),
+    );
+    expect(traces.headers.get('location')).toBe(
+      'https://nexus.example.com/settings/system/traces?trace=abc',
+    );
+    const access = middleware(requestFor('/org/acme/workspace/ws-1/admin/system?tab=access', cookies));
+    expect(access.headers.get('location')).toBe('https://nexus.example.com/settings/access');
+    const events = middleware(requestFor('/workspace/ws-1/admin/events', cookies));
+    expect(events.headers.get('location')).toBe('https://nexus.example.com/settings/activity');
+    const store = middleware(requestFor('/settings/activity/event-store?q=bus', cookies));
+    expect(store.headers.get('location')).toBe('https://nexus.example.com/settings/activity?q=bus&view=types');
+    const oldEvents = middleware(requestFor('/settings/activity/events?event=e1', cookies));
+    expect(oldEvents.headers.get('location')).toBe('https://nexus.example.com/settings/activity?event=e1');
+    const data = middleware(requestFor('/settings/system/data?service=cache', cookies));
+    expect(data.headers.get('location')).toBe('https://nexus.example.com/settings/data/cache');
+  });
+
+  it('sends the old Access › Datasets and Vectors pages to Features (#1911)', () => {
+    process.env.NODE_ENV = 'production';
+
+    const response = middleware(requestFor('/settings/access/datasets?org=org-1', { 'nexus-auth-flag': 'true' }));
+    expect(response.headers.get('location')).toBe('https://nexus.example.com/settings/features/datasets?org=org-1');
+  });
+
+  it('keeps sending the bare /settings/features, a workspace link, to the workspace', () => {
+    process.env.NODE_ENV = 'production';
+
+    const response = middleware(requestFor('/settings/features', { 'nexus-auth-flag': 'true' }));
+    expect(response.headers.get('location')).toMatch(/\/workspace\/.+\/settings\/features$/);
   });
 
   it('keeps redirecting legacy workspace settings links', () => {
@@ -71,19 +160,70 @@ describe('middleware auth redirects', () => {
     const response = middleware(
       requestFor('/settings/members', { 'nexus-auth-flag': 'true' }),
     );
-    expect(response.headers.get('location')).toMatch(/\/workspace\/.+\/settings\/members$/);
+    expect(response.headers.get('location')).toMatch(/\/workspace\/.+\/settings\/users$/);
+  });
+
+  it("sends a workspace's old Members address to Users, a person's page and the query kept", () => {
+    process.env.NODE_ENV = 'production';
+    const cookies = { 'nexus-auth-flag': 'true' };
+
+    const list = middleware(requestFor('/workspace/ws-1/settings/members?added=1', cookies));
+    expect(list.headers.get('location')).toBe('https://nexus.example.com/workspace/ws-1/settings/users?added=1');
+    const person = middleware(requestFor('/workspace/ws-1/settings/members/usr_1', cookies));
+    expect(person.headers.get('location')).toBe('https://nexus.example.com/workspace/ws-1/settings/users/usr_1');
+    const org = middleware(requestFor('/org/acme/workspace/ws-1/settings/members/new', cookies));
+    expect(org.headers.get('location')).toBe('https://nexus.example.com/org/acme/workspace/ws-1/settings/users/new');
   });
 
   it('redirects every legacy workspace settings link, even where a table shares the name', () => {
     process.env.NODE_ENV = 'production';
 
-    for (const slug of LEGACY_WORKSPACE_SETTINGS_SLUGS) {
+    // A slug Platform Settings now serves (General) is its page, not a legacy link.
+    for (const slug of LEGACY_WORKSPACE_SETTINGS_SLUGS.filter((s) => !PLATFORM_SETTINGS_SECTIONS.includes(s))) {
       const response = middleware(
         requestFor(`/settings/${slug}`, { 'nexus-auth-flag': 'true' }),
       );
+      // Members became Users.
       expect(response.headers.get('location')).toMatch(
-        new RegExp(`/workspace/.+/settings/${slug}$`),
+        new RegExp(`/workspace/.+/settings/${slug === 'members' ? 'users' : slug}$`),
       );
+    }
+  });
+
+  it('serves Platform Settings › General at /settings/general', () => {
+    process.env.NODE_ENV = 'production';
+
+    const response = middleware(requestFor('/settings/general', { 'nexus-auth-flag': 'true' }));
+    expect(response.headers.get('location')).toBeNull();
+  });
+
+  it('serves Platform Settings › Drives at /settings/drives, no longer a workspace link', () => {
+    process.env.NODE_ENV = 'production';
+
+    const response = middleware(requestFor('/settings/drives', { 'nexus-auth-flag': 'true' }));
+    expect(response.headers.get('location')).toBeNull();
+  });
+});
+
+describe('middleware: routes that fetch for a page', () => {
+  const originalNodeEnv = process.env.NODE_ENV;
+
+  afterEach(() => {
+    process.env.NODE_ENV = originalNodeEnv;
+  });
+
+  it('keeps callers without a web pass out, in every mode', async () => {
+    for (const mode of ['production', 'development']) {
+      process.env.NODE_ENV = mode;
+      for (const path of ['/api/image-data', '/api/link-preview', '/api/maps/place', '/api/maps/firms']) {
+        // The page's own flag is no pass: page script sets it.
+        const response = middleware(requestFor(path, { 'nexus-auth-flag': 'true' }));
+        expect(response.status, `${mode} ${path}`).toBe(401);
+        expect(response.headers.get('cache-control')).toBe('private, no-store');
+      }
+      const withPass = middleware(requestFor('/api/image-data', { 'nexus-web-pass': 'abi_gk_a_b' }));
+      expect(withPass.status).toBe(200);
+      expect(withPass.headers.get('x-middleware-next')).toBe('1');
     }
   });
 });

@@ -75,6 +75,10 @@ Which sections are **process-shaped** (ActOfWorking / ActOfStudying / ActOfCerti
 
 ## Rules
 
+- **A link is a web URL.** A link built from graph or dataset values goes through `safeHref` (`web/lib/dom.js`):
+  only `http(s):` URLs become an `href`; `mailto:` and `tel:` only for the contacts
+  `scripts/profile_payload.py` builds (`_contact_href`, which also keeps other
+  contact links to web URLs). Anything else is shown as text.
 - **An empty section is an answer.** A person with no recommendations renders
   the configured `empty_text`. Never hide the section, and never fill it with a
   placeholder: "nothing recorded" and "we failed to load it" must not look alike.
@@ -170,6 +174,15 @@ Which sections are **process-shaped** (ActOfWorking / ActOfStudying / ActOfCerti
 - **No branding in code.** The logo and the favicon come from `web/assets/` by way
   of `config.yaml`; with neither set, the app draws `brand.mark`. A hardcoded
   logo makes the app one client's, which is the opposite of the point.
+- **A curator's decision is never written into an imported graph.** An import
+  replaces its graph whole; an edited label or a merge written there would be
+  gone at the next one. They go to the workspace's curation graph through
+  `scripts/curation.py` (the only writer), and are applied over the tables on
+  read. The source's name (`rdfs:label`, `linkedin:profile_name`), the IRI and the
+  LinkedIn URL are never changed by a curation. Routes that take a slug resolve
+  it with `ctx.canonical(slug)` first, so a merged person's link opens the
+  person kept. Pinned in `scripts/curation_test.py` and
+  `api/curation_routes_test.py`.
 - **SQL takes no client strings.** Values reaching `ds.sql_literal` are folded
   search words, a slug that matched `SLUG_PATTERN`, or a facet value read back
   out of the people table.
@@ -198,6 +211,44 @@ Python package `people` · catalog id `people` · API prefix
 
 An instance picks its own prefix and namespace and keeps everything else, for
 example `/api/people-acme` and `people_acme`.
+
+Per-graph datasets (`backend: workspace_dataset`) are named by
+`scripts/graph_datasets.graph_namespace`, the one place writers and readers
+agree on: the name the instance recorded in its registry
+(`data.registry_namespace`, table `graph_namespaces`: graph, namespace, label,
+description, previous, pending), else `<namespace>__<graph>`. A writer that chooses a
+name passes `name=GraphNamespace(...)` to `materialize_graph`; never compute a
+namespace elsewhere. The label and description are what Nexus shows beside the
+namespace.
+
+What the guards refuse, and must keep refusing:
+
+- A chosen name that is not a lower-case SQL identifier, the registry,
+  `data.namespace` or any `<data.namespace>__*` name (the rule's space: an
+  unregistered graph's dataset). `check_chosen_name` is the one check; the
+  exporter's `--namespace` goes through it too.
+- A name the registry gives another graph, or one already holding tables the
+  registry does not give this graph (`NamespaceTakenError`). The default-rule
+  writer refuses a namespace the registry gives another graph.
+- `drop_namespace` drops only a graph's previous dataset (its default-rule
+  name, or an earlier chosen name kept in `previous`); a live default-named
+  dataset, `data.namespace` or anything without a registry needs `force=True`.
+
+- The registry is never dropped: `_ensure_registry` upgrades an older table
+  with its rows kept (never `ds.ensure_dataset`, which recreates a table whose
+  columns changed). A name is recorded `pending` for its graph before the
+  rows are written, so a failed switch can be run again.
+- Names compare case-folded (the adapter stores lower case);
+  `data.registry_namespace` must be lower case and outside `<namespace>__*`.
+- Check-then-write is not atomic across processes: one writer per graph.
+
+**Renames must not overlap syncs of the same graph.** `rename_graph_namespace`
+compares the source's snapshot version before the copy and before the switch
+and raises `NamespaceChangedError` if a sync wrote it meanwhile (nothing
+switched, the copy dropped: run it again). A sync that read the old entry and
+lands after the switch still writes the old namespace, and `drop_previous` can
+drop tables under a sync or reader still on them: pause the graph's syncs while
+renaming, and drop the old dataset on a later run.
 
 ## Tests
 

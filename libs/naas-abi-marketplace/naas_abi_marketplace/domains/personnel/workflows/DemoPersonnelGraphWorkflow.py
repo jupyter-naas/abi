@@ -10,9 +10,11 @@ graph; the people instances go to the people graph through the people module's
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Annotated, Literal
 
+from fastapi import APIRouter
 from langchain_core.tools import BaseTool, StructuredTool
 from naas_abi_core.services.triple_store.TripleStorePorts import ITripleStoreService
 from naas_abi_core.workflow import Workflow, WorkflowConfiguration
@@ -167,8 +169,17 @@ class DemoPersonnelGraphWorkflow(Workflow[DemoPersonnelGraphWorkflowParameters])
             )
         ]
 
-    def as_api(self) -> None:
-        pass
+    def as_api(
+        self,
+        router: APIRouter,
+        route_name: str = "",
+        name: str = "",
+        description: str = "",
+        description_stream: str = "",
+        tags: list[str | Enum] | None = None,
+    ) -> None:
+        """No routes of its own: ``mount_expose_process`` adds the default ``run()`` route
+        to a router that the caller gives. The kernel does not mount it."""
 
 
 def main() -> None:

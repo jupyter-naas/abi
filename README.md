@@ -56,7 +56,7 @@ abi dev up
 
 ### Web UI
 
-The main interface. Chat with Abi, switch agents, manage your workspace, and access your knowledge graph. Open [http://localhost:3042](http://localhost:3042) and log in as `admin@example.com` with the password generated into `.env` (`NEXUS_USER_ADMIN_EXAMPLE_COM_PASSWORD`).
+The main interface. Chat with Abi, switch agents, manage your workspace, and access your knowledge graph. Open [http://localhost:3042](http://localhost:3042) and sign in as the platform administrator (`NEXUS_USER_ADMIN_EMAIL` in `.env`, asked for at the first `abi dev up`) with the code the identity provider emails (no password; `abi dev code` prints it).
 
 <div align="center">
   <img src="https://docs.naas.ai/abi/Screenshot_Local_WebUI.png" alt="ABI web UI" width="800">
@@ -161,7 +161,7 @@ abi/
 
 This repository runs what a project from `abi new project` runs: NATS by default, with Dagster and the RabbitMQ bus as opt-in legacy, to be removed in the next major.
 
-`abi dev` is a no-docker dev runtime for hacking on the project itself. It spawns the API, Nexus web, a bundled Oxigraph SPARQL server and `nats-server` as native processes, sharing one terminal, then the remote modules listed under `dev.modules`: this repository's `config.yaml` has a `nats:` block, like a generated project's. `abi dev up --without-nats` runs the legacy in-process engine instead, with Dagster when the legacy `naas-abi-core[dagster]` extra is installed, and `--with-tracing` adds Jaeger. Parallel branches (git worktrees) get their own deterministic ports automatically — no collisions, no `docker compose` shuffling.
+`abi dev` is a no-docker dev runtime for hacking on the project itself. It spawns the API, Nexus web, a bundled Oxigraph SPARQL server and `nats-server` as native processes, sharing one terminal, then the remote modules listed under `dev.modules`: this repository's `config.yaml` has a `nats:` block, like a generated project's. `abi dev up --without-nats` runs the legacy in-process engine instead, with Dagster when the legacy `naas-abi-core[dagster]` extra is installed, and `--with-tracing` adds Jaeger, which keeps traces in `storage/jaeger` for 7 days, across restarts (`abi dev nuke` deletes them). Parallel branches (git worktrees) get their own deterministic ports automatically — no collisions, no `docker compose` shuffling.
 
 ### One-time setup
 
@@ -199,10 +199,10 @@ nats       http://127.0.0.1:13000  ● ready
 api        http://127.0.0.1:9879   ● ready
 nexus-web  http://127.0.0.1:12000  ● ready
 
-Login: admin@example.com / <generated password>
+Sign in: the platform administrator (`NEXUS_USER_ADMIN_EMAIL`), with the emailed code (`abi dev code`)
 ```
 
-The admin password is generated for this project and written to `.env` as `NEXUS_USER_ADMIN_EXAMPLE_COM_PASSWORD`; the Nexus seed picks it up on first boot. There is no default password. The broker's passwords (`NATS_ABI_PASSWORD`, `NATS_MODULE_PASSWORD`) and `NATS_JWT_SECRET` are generated into `.env` the same way.
+There is no admin password: the built-in identity provider emails a 8-digit code to the address, and in `abi dev` the mail is a file in `storage/email`.
 
 ### Hotkeys
 

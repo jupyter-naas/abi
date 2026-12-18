@@ -3,6 +3,7 @@ from __future__ import annotations
 # Standard library imports for type hints
 import atexit
 import concurrent.futures
+import inspect
 import json
 import os
 import re
@@ -19,6 +20,7 @@ from typing import (
     TYPE_CHECKING,
     Annotated,
     Any,
+    ClassVar,
     Literal,
     Union,
     cast,
@@ -65,13 +67,14 @@ from naas_abi_core.services.agent.context import (
     DOCUMENTS_RECURSION_LIMIT,
     SLIDES_RECURSION_LIMIT,
     agent_chat_id,
+    agent_container,
     agent_user_id,
-    agent_workspace_id,
     coder_workspace_base,
     documents_step_limit_message,
     documents_turn_active,
     slides_step_limit_message,
     slides_turn_active,
+    tool_scope_refused,
 )
 from naas_abi_core.services.agent.ontologies.modules.AgentEventOntology import (
     AgentAIMessageEmitted,
@@ -131,6 +134,35 @@ def _reset_shared_checkpointer_for_tests() -> None:
 atexit.register(_close_shared_checkpointer)
 
 
+_REFUSAL_MESSAGE = (
+    "The model declined this request (safety refusal). "
+    "Rephrase it or switch to another model."
+)
+
+
+def _surface_refusal(response: AIMessage) -> AIMessage:
+    """Turn an empty ``stop_reason: "refusal"`` answer into a visible message.
+
+    Anthropic safety classifiers can stop a response with HTTP 200 and
+    ``stop_reason: "refusal"``; without this the chat shows an empty bubble.
+    Partial text, if any, is kept as-is.
+    """
+    metadata = getattr(response, "response_metadata", None) or {}
+    if metadata.get("stop_reason") != "refusal":
+        return response
+    logger.warning(
+        "Model refused the request (stop_reason=refusal, stop_details=%s)",
+        metadata.get("stop_details"),
+    )
+    if response.text().strip() or response.tool_calls:
+        return response
+    return AIMessage(
+        content=_REFUSAL_MESSAGE,
+        id=response.id,
+        response_metadata=dict(metadata),
+    )
+
+
 def _friendly_model_invoke_error(exc: BaseException) -> str:
     """One-line human error. Never dump raw provider JSON into the chat bubble."""
     text = str(exc or "").strip()
@@ -150,9 +182,7 @@ def _friendly_model_invoke_error(exc: BaseException) -> str:
         or "rate limited" in lowered
         or "temporarily rate-limited" in lowered
     ):
-        return (
-            "This model is rate limited. Pick another model in the agent menu and try again."
-        )
+        return "This model is rate limited. Pick another model in the agent menu and try again."
     if (
         "contextwindowexceeded" in lowered.replace(" ", "")
         or "context window" in lowered
@@ -288,6 +318,41 @@ def _copy_tool_message(message: ToolMessage, content: Any) -> ToolMessage:
     return ToolMessage(**kwargs)
 
 
+_THINKING_BLOCK_TYPES = ("thinking", "redacted_thinking")
+
+
+def _has_thinking_blocks(messages: list[AnyMessage]) -> bool:
+    for message in messages:
+        if not isinstance(message, AIMessage) or not isinstance(message.content, list):
+            continue
+        for block in message.content:
+            if isinstance(block, dict) and block.get("type") in _THINKING_BLOCK_TYPES:
+                return True
+    return False
+
+
+def _cap_tool_messages(messages: list[AnyMessage]) -> list[AnyMessage]:
+    """Cap each ToolMessage on its own content only, so its view never changes."""
+    changed = False
+    out: list[AnyMessage] = []
+    for message in messages:
+        if (
+            isinstance(message, ToolMessage)
+            and not _tool_message_name(message).startswith("transfer_to_")
+            and _tool_content_chars(message.content) > _MAX_TOOL_RESULT_CHARS
+        ):
+            out.append(
+                _copy_tool_message(
+                    message,
+                    _truncate_tool_content(message.content, _MAX_TOOL_RESULT_CHARS),
+                )
+            )
+            changed = True
+            continue
+        out.append(message)
+    return out if changed else messages
+
+
 def compact_old_tool_messages(messages: list[AnyMessage]) -> list[AnyMessage]:
     """Stub prior-turn ToolMessages; keep last list + last write; cap current-turn size.
 
@@ -295,9 +360,18 @@ def compact_old_tool_messages(messages: list[AnyMessage]) -> list[AnyMessage]:
     and last ``write_*`` / ``replace_in_*`` stay so the model still sees the
     current outline and the last successful write. Those two, and any current-
     turn result, are truncated if they exceed ``_MAX_TOOL_RESULT_CHARS``.
+
+    Preserved thinking: once the history carries thinking blocks (Claude Opus
+    5.5, Sonnet 5.5, Haiku 5.5, Fable 5.1), a block is valid only if every
+    message before it is byte-identical to when it was produced; an edited
+    prefix is a 400 on enforced accounts. Stubbing prior-turn results would
+    rewrite that prefix on every new user turn, so in that case each result is
+    only capped on its own content, which yields the same view on every request.
     """
     if not messages:
         return messages
+    if _has_thinking_blocks(messages):
+        return _cap_tool_messages(messages)
 
     last_human = -1
     last_list = -1
@@ -444,7 +518,9 @@ def create_checkpointer() -> BaseCheckpointSaver:
                         "Hint: If running outside Docker, use 'localhost' instead of 'postgres' in POSTGRES_URL"
                     )
                 else:
-                    logger.error(f"Failed to initialize PostgreSQL checkpointer: {error_msg}")
+                    logger.error(
+                        f"Failed to initialize PostgreSQL checkpointer: {error_msg}"
+                    )
                 logger.error("Falling back to in-memory checkpointer")
 
         # Fallback to in-memory checkpointer
@@ -906,33 +982,7 @@ class Agent(Expose):
         if hasattr(base_chat_model, "output_version"):
             self._chat_model_output_version = base_chat_model.output_version
 
-        self._chat_model_with_tools = base_chat_model
-        # Variant bound WITHOUT context-gated tools (e.g. coding-workspace tools),
-        # used when the current request is not tied to a workspace so the model
-        # never sees tools it cannot use. Falls back to the full model when there
-        # are no gated tools to strip.
-        self._chat_model_without_workspace_tools = base_chat_model
-        if self._tools or self._native_tools:
-            tools_to_bind: list[Tool | BaseTool | dict] = []
-            tools_to_bind.extend(self._structured_tools)
-            tools_to_bind.extend(self._native_tools)
-
-            # Test if the chat model can bind tools by trying with a default tool first
-            if can_bind_tools(base_chat_model):
-                self._chat_model_with_tools = base_chat_model.bind_tools(tools_to_bind)
-                gated = [t for t in tools_to_bind if not Agent._requires_workspace(t)]
-                self._chat_model_without_workspace_tools = (
-                    base_chat_model.bind_tools(gated)
-                    if len(gated) != len(tools_to_bind)
-                    else self._chat_model_with_tools
-                )
-            else:
-                logger.warning(
-                    f"Chat model {type(base_chat_model).__name__} does not support tool calling. Tools will not be available for agent '{self._name}'."
-                )
-                # Keep the original model without tools
-                self._chat_model_with_tools = base_chat_model
-                self._chat_model_without_workspace_tools = base_chat_model
+        self._bind_chat_models()
 
         # Use provided memory or create based on environment
         if memory is None:
@@ -1024,11 +1074,11 @@ class Agent(Expose):
                 if t.name not in _agent_names:
                     _agents.append(t)
                     _agent_names.add(t.name)
-                    for tool in t.as_tools():
-                        tool = Agent.validate_tool_name(tool)
-                        if tool.name not in _tool_names:
-                            _tools.append(tool)
-                            _tool_names.add(tool.name)
+                    for agent_tool in t.as_tools():
+                        agent_tool = Agent.validate_tool_name(agent_tool)
+                        if agent_tool.name not in _tool_names:
+                            _tools.append(agent_tool)
+                            _tool_names.add(agent_tool.name)
             else:
                 # Accept both Tool and BaseTool
                 if hasattr(t, "name"):
@@ -1042,16 +1092,48 @@ class Agent(Expose):
             if agent.name not in _agent_names:
                 _agents.append(agent)
                 _agent_names.add(agent.name)
-                for tool in agent.as_tools():
-                    tool = Agent.validate_tool_name(tool)
-                    if tool.name not in _tool_names:
-                        _tools.append(tool)
-                        _tool_names.add(tool.name)
+                for agent_tool in agent.as_tools():
+                    agent_tool = Agent.validate_tool_name(agent_tool)
+                    if agent_tool.name not in _tool_names:
+                        _tools.append(agent_tool)
+                        _tool_names.add(agent_tool.name)
 
         return _tools, _agents
 
     def as_tools(self, parent_graph: bool = False) -> list[BaseTool]:
         return [make_handoff_tool(agent=self, parent_graph=parent_graph)]
+
+    def _bind_chat_models(self) -> None:
+        """Bind the chat model to this agent's tools (its structured tools, its
+        sub-agents' handoffs, its native tools), with and without the tools a
+        coding workspace gates."""
+        self._chat_model_with_tools = self._chat_model
+        # Variant bound WITHOUT context-gated tools (e.g. coding-workspace tools),
+        # used when the current request is not tied to a workspace so the model
+        # never sees tools it cannot use. Falls back to the full model when there
+        # are no gated tools to strip.
+        self._chat_model_without_workspace_tools = self._chat_model
+        if self._tools or self._native_tools:
+            tools_to_bind: list[Tool | BaseTool | dict] = []
+            tools_to_bind.extend(self._structured_tools)
+            tools_to_bind.extend(self._native_tools)
+
+            # Test if the chat model can bind tools by trying with a default tool first
+            if can_bind_tools(self._chat_model):
+                self._chat_model_with_tools = self._chat_model.bind_tools(tools_to_bind)
+                gated = [t for t in tools_to_bind if not Agent._requires_workspace(t)]
+                self._chat_model_without_workspace_tools = (
+                    self._chat_model.bind_tools(gated)
+                    if len(gated) != len(tools_to_bind)
+                    else self._chat_model_with_tools
+                )
+            else:
+                logger.warning(
+                    f"Chat model {type(self._chat_model).__name__} does not support tool calling. Tools will not be available for agent '{self._name}'."
+                )
+                # Keep the original model without tools
+                self._chat_model_with_tools = self._chat_model
+                self._chat_model_without_workspace_tools = self._chat_model
 
     def build_graph(self, patcher: Callable | None = None):
         graph = StateGraph(ABIAgentState)
@@ -1482,6 +1564,21 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
             return container, False
         return {**container, key: coerced}, True
 
+    # Chat models that write their tool calls as text (``<tool_call>{...}``,
+    # ``[tool_call: name]{...}``) instead of native calls, matched in the
+    # model's name. Only for these is such markup read, and only as a handoff.
+    text_tool_call_models: ClassVar[tuple[str, ...]] = ("qwen", "hermes")
+
+    @classmethod
+    def _writes_tool_calls_as_text(cls, chat_model: object) -> bool:
+        """Whether ``chat_model`` is one of ``text_tool_call_models``."""
+        for attribute in ("model_name", "model", "model_id"):
+            value = getattr(chat_model, attribute, None)
+            if isinstance(value, str) and value:
+                name = value.lower()
+                return any(marker in name for marker in cls.text_tool_call_models)
+        return False
+
     _TEXT_TOOL_NAME_ALIASES = {
         "documents_agent": "transfer_to_Documents",
         "documentsagent": "transfer_to_Documents",
@@ -1660,10 +1757,20 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
 
     @classmethod
     def _promote_text_tool_calls(cls, message: AIMessage) -> AIMessage:
-        """Turn Qwen/Hermes tool markup in content into ``tool_calls``."""
+        """Turn Qwen/Hermes handoff markup in content into ``tool_calls``.
+
+        Only when the answer is nothing but the markup, and only for handoffs
+        (``transfer_to_*``): markup quoted inside prose, as a summary of a page
+        or a tool result repeats it, stays text and is never run.
+        """
         text = cls._content_to_text(message.content)
         extracted, cleaned = cls._extract_text_tool_calls(text)
-        if not extracted and cleaned == text:
+        if not extracted or cleaned.strip():
+            return message
+        if not all(
+            str(call.get("name") or "").startswith("transfer_to_")
+            for call in extracted
+        ):
             return message
 
         existing = list(getattr(message, "tool_calls", None) or [])
@@ -1710,9 +1817,16 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         )
 
     @classmethod
-    def _normalize_ai_message_tool_inputs(cls, message: AIMessage) -> AIMessage:
-        """Rewrite an AIMessage so every tool input is a dict object."""
-        message = cls._promote_text_tool_calls(message)
+    def _normalize_ai_message_tool_inputs(
+        cls, message: AIMessage, promote_text_handoffs: bool = False
+    ) -> AIMessage:
+        """Rewrite an AIMessage so every tool input is a dict object.
+
+        ``promote_text_handoffs``: also read a handoff written as text markup
+        (``_promote_text_tool_calls``), for models that write their calls so.
+        """
+        if promote_text_handoffs:
+            message = cls._promote_text_tool_calls(message)
         tool_calls = list(getattr(message, "tool_calls", None) or [])
         normalized_calls: list[ToolCall] = []
         calls_changed = False
@@ -1839,14 +1953,16 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
 
     @classmethod
     def _normalize_tool_inputs_in_messages(
-        cls, messages: list[AnyMessage]
+        cls, messages: list[AnyMessage], promote_text_handoffs: bool = False
     ) -> list[AnyMessage]:
         """Normalize tool inputs across a message history before model invoke."""
         normalized: list[AnyMessage] = []
         changed = False
         for message in messages:
             if isinstance(message, AIMessage):
-                new_message = cls._normalize_ai_message_tool_inputs(message)
+                new_message = cls._normalize_ai_message_tool_inputs(
+                    message, promote_text_handoffs
+                )
                 if new_message is not message:
                     changed = True
                 normalized.append(new_message)
@@ -2010,7 +2126,10 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
             ] + messages
         # Bedrock (and some other providers) require toolUse.input to be a JSON
         # object. Normalize any prior assistant tool calls before re-sending.
-        messages = self._normalize_tool_inputs_in_messages(messages)
+        promote_text_handoffs = self._writes_tool_calls_as_text(self._chat_model)
+        messages = self._normalize_tool_inputs_in_messages(
+            messages, promote_text_handoffs
+        )
         messages = compact_old_tool_messages(messages)
         logger.debug(f"Messages before calling model: {messages}")
 
@@ -2033,11 +2152,7 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
                 goto="__end__",
                 update={
                     **routing_update,
-                    "messages": [
-                        AIMessage(
-                            content=_friendly_model_invoke_error(e)
-                        )
-                    ],
+                    "messages": [AIMessage(content=_friendly_model_invoke_error(e))],
                 },
             )
         logger.debug(f"Model response: {response}")
@@ -2045,7 +2160,10 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         # Normalize freshly returned tool inputs so the next turn (and Bedrock
         # re-serialization) always sees a JSON object for toolUse.input.
         if isinstance(response, AIMessage):
-            response = self._normalize_ai_message_tool_inputs(response)
+            response = self._normalize_ai_message_tool_inputs(
+                response, promote_text_handoffs
+            )
+            response = _surface_refusal(response)
 
         # Handle tool calls if present
         if (
@@ -2253,9 +2371,7 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
                             update={
                                 "messages": [
                                     ToolMessage(
-                                        content=(
-                                            f"__handoff_duplicate__:{tool_name}"
-                                        ),
+                                        content=(f"__handoff_duplicate__:{tool_name}"),
                                         name=tool_name,
                                         tool_call_id=tool_call["id"],
                                         additional_kwargs={"internal": True},
@@ -2266,6 +2382,47 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
                     )
                     continue
                 args = {"state": state, "tool_call": {**tool_call, "role": "tool_call"}}
+
+            # A handoff to an agent that is not (or no longer) a sub-agent of this
+            # one: the agents a caller may not use are left out of its turn.
+            if tool_name.startswith("transfer_to_") and tool_name.removeprefix(
+                "transfer_to_"
+            ) not in {Agent.validate_name(a.name) for a in self._agents}:
+                had_tool_error = True
+                results.append(
+                    Command(
+                        update={
+                            "messages": [
+                                ToolMessage(
+                                    content=f"Tool '{tool_name}' is not available to agent '{self._name}'.",
+                                    name=tool_name,
+                                    tool_call_id=tool_call["id"],
+                                )
+                            ]
+                        },
+                    )
+                )
+                continue
+
+            # A module's workflow or pipeline the caller may not run here.
+            refused = tool_scope_refused(tool_)
+            if refused is not None:
+                kind, module, name = refused
+                had_tool_error = True
+                results.append(
+                    Command(
+                        update={
+                            "messages": [
+                                ToolMessage(
+                                    content=f"You may not run the {kind} {name} of {module} here.",
+                                    name=tool_name,
+                                    tool_call_id=tool_call["id"],
+                                )
+                            ]
+                        },
+                    )
+                )
+                continue
 
             # Try to invoke the tool.
             try:
@@ -2440,7 +2597,7 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         return {
             "user_id": agent_user_id.get(),
             "chat_id": agent_chat_id.get() or self._state.thread_id,
-            "workspace_id": agent_workspace_id.get(),
+            "container": agent_container.get(),
         }
 
     def _publish_agent_event(self, event: Any) -> None:
@@ -2936,8 +3093,13 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         queue: Queue,
         shared_state: AgentSharedState,
         duplicated_children: list[Agent],
+        *,
+        narrowed: bool = False,
     ) -> Agent:
-        """Fast per-request clone: reuse wired tools/models, only rebuild graphs."""
+        """Fast per-request clone: reuse wired tools/models, only rebuild graphs.
+
+        ``narrowed``: some sub-agents were left out, so the template's models,
+        bound with their handoff tools, are rebound to the clone's own tools."""
         clone = object.__new__(type(self))
 
         clone._name = self._name
@@ -2957,7 +3119,9 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         clone._chat_model_without_workspace_tools = (
             self._chat_model_without_workspace_tools
         )
-        clone._chat_model_output_version = getattr(self, "_chat_model_output_version", None)
+        clone._chat_model_output_version = getattr(
+            self, "_chat_model_output_version", None
+        )
 
         clone._on_tool_usage = self._configuration.on_tool_usage
         clone._on_tool_response = self._configuration.on_tool_response
@@ -2974,6 +3138,8 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         clone._structured_tools = structured_tools
         clone._agents = runtime_agents
         clone._tools_by_name = {tool.name: tool for tool in structured_tools}
+        if narrowed:
+            clone._bind_chat_models()
 
         if getattr(clone, "sequential_supervisor", False):
             for sub_agent in clone._agents:
@@ -2989,12 +3155,18 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         self,
         queue: Queue | None = None,
         agent_shared_state: AgentSharedState | None = None,
+        *,
+        keep: Callable[[Agent], bool] | None = None,
     ) -> Agent:
         """Create a new instance of the agent with the same configuration.
 
         This method creates a deep copy of the agent with the same configuration
         but with its own independent state. This is useful when you need to run
         multiple instances of the same agent concurrently.
+
+        ``keep``: the sub-agents the copy may have, at every depth (the agents a
+        caller may use). A sub-agent it refuses is left out before the copy is
+        built: no handoff tool, no graph node, no intent routes to it.
 
         Returns:
             Agent: A new Agent instance with the same configuration
@@ -3004,11 +3176,17 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         if queue is None:
             queue = Queue()
 
+        children = [a for a in self._original_agents if keep is None or keep(a)]
         duplicated_children: list[Agent] = [
-            agent.duplicate(queue, shared_state) for agent in self._original_agents
+            duplicate_sub_agent(agent, queue, shared_state, keep) for agent in children
         ]
 
-        new_agent = self._duplicate_shell(queue, shared_state, duplicated_children)
+        new_agent = self._duplicate_shell(
+            queue,
+            shared_state,
+            duplicated_children,
+            narrowed=len(children) != len(self._original_agents),
+        )
 
         own_limit = getattr(self, "recursion_limit", None)
         if isinstance(own_limit, int) and own_limit > 0:
@@ -3026,6 +3204,10 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         tags: list[str | Enum] | None = None,
     ) -> None:
         """Adds API endpoints for this agent to the given router.
+
+        The kernel API does not call this: the engine serves no ``/agents``
+        routes. Callers use Nexus ``/api/v1/chat/completions`` with a personal
+        key (apps/api/AGENTS.md). It stays for an app with a router of its own.
 
         Args:
             router (APIRouter): The router to add endpoints to
@@ -3245,6 +3427,20 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
 
     def hello(self) -> str:
         return "Hello"
+
+
+def duplicate_sub_agent(
+    agent: Agent,
+    queue: Queue,
+    shared_state: AgentSharedState,
+    keep: Callable[[Agent], bool] | None,
+) -> Agent:
+    """``agent.duplicate``, handing ``keep`` down to a sub-agent whose
+    ``duplicate`` takes it (a subclass overriding it may not: its own sub-agents
+    are then left to the caller's pruning and the run-time checks)."""
+    if keep is not None and "keep" in inspect.signature(agent.duplicate).parameters:
+        return agent.duplicate(queue, shared_state, keep=keep)
+    return agent.duplicate(queue, shared_state)
 
 
 def make_handoff_tool(*, agent: Agent, parent_graph: bool = False) -> BaseTool:

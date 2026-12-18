@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { changedProfileFields, type MemberOrganizationProfile } from './member-details';
+import { describe, expect, it, vi } from 'vitest';
+import { changedProfileFields, saveMemberChanges, type MemberOrganizationProfile } from './member-details';
 
 const saved: MemberOrganizationProfile = {
   organization: null,
@@ -35,5 +35,36 @@ describe('changedProfileFields', () => {
         bio: '',
       })
     ).toEqual({ organization: 'Acme', service_line: 'Audit', bio: '' });
+  });
+});
+
+describe('saveMemberChanges', () => {
+  it('saves the profile then the access, and refreshes the members after an access change', async () => {
+    const calls: string[] = [];
+    const failed = await saveMemberChanges({
+      profile: async () => void calls.push('profile'),
+      access: async () => void calls.push('access'),
+      refreshed: async () => void calls.push('refreshed'),
+    });
+    expect(failed).toBeNull();
+    expect(calls).toEqual(['profile', 'access', 'refreshed']);
+  });
+
+  it('says the profile was saved when only the access is refused', async () => {
+    const refreshed = vi.fn();
+    const failed = await saveMemberChanges({
+      profile: async () => undefined,
+      access: () => Promise.reject(new Error('An organization keeps at least one admin')),
+      refreshed,
+    });
+    expect(failed).toBe('The profile was saved, but their access was not changed: An organization keeps at least one admin');
+    expect(refreshed).not.toHaveBeenCalled();
+  });
+
+  it('changes no access when the profile is refused', async () => {
+    const access = vi.fn();
+    const failed = await saveMemberChanges({ profile: () => Promise.reject(new Error('Too long')), access, refreshed: vi.fn() });
+    expect(failed).toBe('The profile was not saved: Too long');
+    expect(access).not.toHaveBeenCalled();
   });
 });

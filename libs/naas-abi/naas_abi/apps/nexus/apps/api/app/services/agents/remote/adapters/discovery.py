@@ -15,6 +15,7 @@ from typing import Any
 from naas_abi.apps.nexus.apps.api.app.services.agents.remote.port import (
     MAX_PROMPT_BYTES,
     RemoteAgent,
+    RemoteAgentSuggestion,
     RemoteAgentUnavailable,
     split_key,
 )
@@ -62,13 +63,29 @@ class DiscoveryRemoteAgentDirectory:
                         INVOKE_CAPABILITY in agent.capabilities
                         and agent.contract_major == CONTRACT_MAJOR
                     ):
-                        remote = RemoteAgent(instance.module_id, agent.name, agent.description)
+                        remote = RemoteAgent(
+                            instance.module_id,
+                            agent.name,
+                            agent.description,
+                            display_name=getattr(agent, "display_name", ""),
+                            avatar_url=getattr(agent, "avatar_url", ""),
+                            suggestions=tuple(
+                                RemoteAgentSuggestion(s.label, s.value, s.description)
+                                for s in getattr(agent, "suggestions", ())
+                            ),
+                        )
                         found.setdefault(remote.key, remote)  # replicas publish identical agents
             if not after:
                 return sorted(found.values(), key=lambda a: a.key)
 
     async def stream(
-        self, key: str, prompt: str, *, thread_id: str, invocation_id: str | None = None
+        self,
+        key: str,
+        prompt: str,
+        *,
+        thread_id: str,
+        invocation_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         from naas_abi_sdk.agent import AgentState, SubmissionUncertain
         from naas_abi_sdk.transport import RPCError
@@ -76,10 +93,25 @@ class DiscoveryRemoteAgentDirectory:
         module_id, name = split_key(key)
         if len(prompt.encode()) > MAX_PROMPT_BYTES:
             raise RemoteAgentUnavailable(key, "prompt exceeds 64 KiB")
+        from dataclasses import replace
+
+        from naas_abi_core.engine.call_context import current_call_context, use_call_context
+
+        current = current_call_context()
+        # The submit carries the turn's workspace, its container (the request's
+        # context): the module's run, and IAM for what it does there, place the
+        # call there. A workspace IAM does not know names no container.
+        container = None
+        if workspace_id:
+            from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+
+            container = await AUTHZ.container_of(workspace_id)
+        in_workspace = replace(current, container=container) if workspace_id else current
         try:
             proxy = await self._open_agent(self._client(), module_id, name)
             scoped = proxy.duplicate(agent_shared_state=AgentState(thread_id))
-            handle = await scoped.submit(prompt, invocation_id=invocation_id, stream=True)
+            with use_call_context(in_workspace):
+                handle = await scoped.submit(prompt, invocation_id=invocation_id, stream=True)
         except RPCError as exc:
             raise RemoteAgentUnavailable(key, exc.code) from exc
         except SubmissionUncertain as exc:

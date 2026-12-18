@@ -24,10 +24,31 @@ class RemoteAgentUnavailable(Exception):
 
 
 @dataclass(frozen=True)
+class RemoteAgentSuggestion:
+    """A starter prompt: ``label`` is shown, ``value`` sent as the message."""
+
+    label: str
+    value: str
+    description: str = ""
+
+    def as_dict(self) -> dict[str, str]:
+        entry = {"label": self.label, "value": self.value}
+        if self.description:
+            entry["description"] = self.description
+        return entry
+
+
+@dataclass(frozen=True)
 class RemoteAgent:
     module_id: str
     name: str
     description: str = ""
+    # Presentation, as the module declares it (naas_abi_sdk.AgentDescriptor):
+    # shown instead of the name; an https:// URL or a /modules/<path> asset;
+    # starter prompts.
+    display_name: str = ""
+    avatar_url: str = ""
+    suggestions: tuple[RemoteAgentSuggestion, ...] = ()
 
     @property
     def key(self) -> str:
@@ -48,10 +69,20 @@ class RemoteAgentDirectory(Protocol):
         ...
 
     def stream(
-        self, key: str, prompt: str, *, thread_id: str, invocation_id: str | None = None
+        self,
+        key: str,
+        prompt: str,
+        *,
+        thread_id: str,
+        invocation_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Run one turn; yields ``{"event", "data"}`` like core ``Agent.stream_invoke``,
         with ``"chat_source": False`` on a tool response whose tool opted out.
+
+        ``workspace_id``: where the run is placed, its agent row's workspace (the
+        one the agent was cleared in, never a request's): what the module does
+        there for the user is decided there (a declared action).
 
         Raises RemoteAgentUnavailable when the agent cannot be reached or its run fails.
         """

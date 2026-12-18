@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from datetime import datetime
 
 SKILL_SCOPES = ("user", "workspace", "organization")
+# The longest prompt a skill keeps: it is part of every chat turn where it applies.
+MAX_PROMPT_CHARS = 8000
 
 
 @dataclass
@@ -56,6 +58,10 @@ class SkillPersistencePort(ABC):
     @abstractmethod
     async def get_by_id(self, skill_id: str) -> SkillRecord | None:
         pass
+
+    @abstractmethod
+    async def organization_of(self, workspace_id: str) -> str | None:
+        """The organization ``workspace_id`` is in, None for one in none."""
 
     @abstractmethod
     async def get_visible_by_slug(

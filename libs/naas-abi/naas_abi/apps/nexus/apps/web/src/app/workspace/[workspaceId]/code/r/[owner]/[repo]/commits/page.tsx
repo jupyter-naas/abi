@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { Copy, GitBranch, GitCommit, Loader2 } from 'lucide-react';
 import { authFetch } from '@/stores/auth';
+import { readCodeRepos } from '@/lib/code-repos';
 
 interface Branch {
   name: string;
@@ -52,7 +53,8 @@ export default function RepoCommitsPage() {
       try {
         const [bRes, rRes] = await Promise.all([
           authFetch(`/api/coding-environments/branches?${q}`),
-          authFetch(`/api/coding-environments/repos?workspace_id=${encodeURIComponent(workspaceId)}`),
+          // Live (a push changes `empty` and the default branch), shared with the layout's read.
+          readCodeRepos(workspaceId, { force: true }),
         ]);
         const bs = bRes.ok ? ((await bRes.json()) as Branch[]) : [];
         setBranches(bs);

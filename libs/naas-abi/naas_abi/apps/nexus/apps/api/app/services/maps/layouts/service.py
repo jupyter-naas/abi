@@ -58,6 +58,7 @@ from naas_abi.apps.nexus.apps.api.app.services.maps.permissions.permissions__sch
 from naas_abi.apps.nexus.apps.api.app.services.maps.permissions.service import (
     MapsAccess,
     MapsPolicy,
+    OfferedMaps,
 )
 from naas_abi.apps.nexus.apps.api.app.services.maps.settings.port import MapsSettingsStorePort
 from naas_abi.apps.nexus.apps.api.app.services.maps.settings.settings__schema import (
@@ -315,7 +316,7 @@ class MapsLayoutService:
                 user_id=None,
             )
 
-    async def _own(self, workspace_id: str, policy: MapsPolicy) -> list[MapsLayout]:
+    async def _own(self, workspace_id: str, policy: MapsPolicy | OfferedMaps) -> list[MapsLayout]:
         """The workspace's records, minus deployment items it may no longer use."""
         return [
             layout
@@ -323,7 +324,9 @@ class MapsLayoutService:
             if not layout.system or policy.allows(layout.id, DEPLOYMENT, workspace_id)
         ]
 
-    async def _visible(self, workspace_id: str, policy: MapsPolicy) -> list[MapsLayout]:
+    async def _visible(
+        self, workspace_id: str, policy: MapsPolicy | OfferedMaps
+    ) -> list[MapsLayout]:
         own = await self._own(workspace_id, policy)
         taken = {layout.id for layout in own}
         by_owner: dict[str, list[MapsLayout]] = {}
@@ -347,19 +350,21 @@ class MapsLayoutService:
         revisions: Mapping[str, int] | None = None,
         enabled_feeds: frozenset[str] | None = None,
         extra_feed_ids: Iterable[str] = (),
+        seed: bool = True,
     ) -> MapsLayoutList:
         """The workspace's feeds, after applying pending seeds.
 
         ``enabled_feeds`` is the workspace config's feed list (``None``: decide
         nothing). Feeds without a record (built-in, and ``extra_feed_ids`` such
-        as graph layers) are decided with the records.
+        as graph layers) are decided with the records. ``seed=False`` writes none of
+        that: the list is what is stored (a view of someone else changes nothing).
         """
-        policy = await self._access.policy(KIND_LAYOUT)
+        policy = await self._access.in_workspace(KIND_LAYOUT, workspace_id)
         allowed = [s for s in seeds if policy.allows(s.id, DEPLOYMENT, workspace_id)]
-        if allowed:
+        if allowed and seed:
             await self.ensure_seeded(workspace_id, allowed, revisions)
         visible = await self._visible(workspace_id, policy)
-        if enabled_feeds is not None:
+        if enabled_feeds is not None and seed:
             feed_ids = {layout.id for layout in visible} | (BUILTIN_LAYOUT_IDS - {"all"})
             await self.ensure_initial_feeds(
                 workspace_id, feed_ids | set(extra_feed_ids), enabled_feeds
@@ -383,11 +388,12 @@ class MapsLayoutService:
 
     async def visible(self, workspace_id: str) -> builtins.list[MapsLayout]:
         """Feeds the workspace may use: its own and those shared with it (no seeding)."""
-        return await self._visible(workspace_id, await self._access.policy(KIND_LAYOUT))
+        policy = await self._access.in_workspace(KIND_LAYOUT, workspace_id)
+        return await self._visible(workspace_id, policy)
 
     async def get(self, workspace_id: str, layout_id: str) -> MapsLayout:
         """A record the workspace may use: its own, or one shared with it."""
-        policy = await self._access.policy(KIND_LAYOUT)
+        policy = await self._access.in_workspace(KIND_LAYOUT, workspace_id)
         for layout in await self._visible(workspace_id, policy):
             if layout.id == layout_id:
                 return layout
@@ -437,6 +443,9 @@ class MapsLayoutService:
             )
         if layout.feed_type in (FEED_GEOJSON_URL, FEED_OBJECT_STORAGE):
             layout = replace(layout, query="", graphs=())
+        if existing is not None and existing.system:
+            # The workspace's copy of a seed keeps its seed's id.
+            reserved = frozenset(reserved) - {layout.id}
         errors = validate_layout(layout, reserved=reserved)
         if errors:
             raise MapsLayoutValidationError(errors)

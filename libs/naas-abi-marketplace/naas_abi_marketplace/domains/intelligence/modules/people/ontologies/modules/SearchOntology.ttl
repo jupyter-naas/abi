@@ -69,7 +69,8 @@ abi:isSearchResultOf a owl:ObjectProperty ;
     owl:inverseOf abi:hasSearchResult ;
     rdfs:label "is search result of"@en ;
     rdfs:domain abi:Person ;
-    rdfs:range abi:ActOfSearching .
+    rdfs:range abi:ActOfSearching ;
+    skos:definition "Relates a person to an act of searching that returned them. Inverse of has search result."@en .
 
 abi:matchesIn a owl:ObjectProperty ;
     rdfs:subPropertyOf cco:ont00001808 ; # is about
@@ -81,7 +82,8 @@ abi:matchesIn a owl:ObjectProperty ;
 abi:isMatchedBy a owl:ObjectProperty ;
     owl:inverseOf abi:matchesIn ;
     rdfs:label "is matched by"@en ;
-    rdfs:range abi:SearchMatch .
+    rdfs:range abi:SearchMatch ;
+    skos:definition "Relates what the words of an act of searching were found in (an act of working, an act of studying or a person) to the search match that records it. Inverse of matches in."@en .
 
 #################################################################
 #    Data Properties

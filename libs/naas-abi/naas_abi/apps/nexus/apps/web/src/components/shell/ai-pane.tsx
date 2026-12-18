@@ -9,14 +9,18 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import { useAgentsStore } from '@/stores/agents';
 import { useFeaturePaneStore } from '@/stores/feature-pane';
 import { useSlidesStore } from '@/stores/slides';
-import { bindFeaturePaneAgent, pickPaneAgentForSurface } from '@/lib/feature-agent-pane';
+import {
+  bindFeaturePaneAgent,
+  currentWorkspaceAgents,
+  pickPaneAgentForSurface,
+} from '@/lib/feature-agent-pane';
 import {
   appAgentRefForPane,
   featureOpenResource,
   routeWithSearch,
   getPaneSurfaceForPath,
 } from '@/lib/feature-office-agents';
-import { ColumnResizeHandle } from './column-resize-handle';
+import { ColumnResizeHandle } from '@/components/ui/split-pane';
 import dynamic from 'next/dynamic';
 
 const ChatInterface = dynamic(
@@ -130,7 +134,7 @@ export function AIPane() {
     // (history tabs must not count as an explicit pick).
     if (!ws.paneAgentExplicitlySelected) {
       const preferred = pickPaneAgentForSurface(
-        useAgentsStore.getState().agents,
+        currentWorkspaceAgents(),
         surface,
         appAgentRef,
       );

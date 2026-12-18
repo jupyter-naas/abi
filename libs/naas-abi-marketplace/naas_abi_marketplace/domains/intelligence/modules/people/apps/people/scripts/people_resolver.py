@@ -21,12 +21,16 @@ import asyncio
 import threading
 import time
 from collections import OrderedDict
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from naas_abi_core import logger
+from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts import (
+    curation as cur,
+)
 from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts import (
     graph_datasets,
 )
@@ -51,6 +55,8 @@ _dataset_cache: OrderedDict[str, MemoryPeopleStore] = OrderedDict()
 # share its rows instead of each reading them again.
 _namespace_cache: OrderedDict[str, dict[str, list[dict[str, Any]]]] = OrderedDict()
 _graph_cache: OrderedDict[str, Graph] = OrderedDict()
+# The instance's registry of dataset names, per version of its namespace.
+_registry_cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
 # A thread lock, not an asyncio one: the dataset refresher fills the same
 # caches from its own thread. Held only around dict operations.
 _cache_lock = threading.Lock()
@@ -233,29 +239,78 @@ def _build_snapshot_sync(
     return _build_snapshot_from_graph(graph, config)
 
 
+# The access scopes asked for while serving one request. Loading the directory
+# and deciding whether its viewer may edit it ask Nexus the same question: one
+# request asks it once. Unset (None) outside a request: nothing is kept.
+_request_scopes: ContextVar[dict[tuple[str, str], Any] | None] = ContextVar(
+    "people_request_scopes", default=None
+)
+
+
+def begin_request() -> None:
+    """Keep the access scopes this request asks for, for the rest of it."""
+    _request_scopes.set({})
+
+
+async def access_scope(user_id: str, workspace_id: str) -> Any:
+    """``workspace_access_scope``, asked once per request."""
+    kept = _request_scopes.get()
+    key = (user_id, workspace_id)
+    if kept is not None and key in kept:
+        return kept[key]
+    scope = await workspace_access_scope(user_id, workspace_id)
+    if kept is not None:
+        kept[key] = scope
+    return scope
+
+
 async def workspace_readable_iris(user_id: str, workspace_id: str) -> frozenset[str]:
-    from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
-    from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (
-        require_workspace_access,
-    )
-    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
-        load_workspace_scope,
-    )
-    from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
-        GraphAccessError,
+    return (await access_scope(user_id, workspace_id)).readable
+
+
+async def may_curate(
+    config: dict[str, Any], *, workspace_id: str | None, user_id: str | None
+) -> bool:
+    """Whether *user_id* may edit labels and merge people in this directory.
+
+    They may when they may write one of the workspace's people graphs. A
+    graph that only supplements them (a user's own LinkedIn connections) does
+    not count: writing one's own network is not curating everyone's directory.
+    Outside a workspace the directory is read-only.
+    """
+    if (
+        config["data"].get("backend") not in WORKSPACE_BACKENDS
+        or not workspace_id
+        or not user_id
+    ):
+        return False
+    scope = await access_scope(user_id, workspace_id)
+    people = {
+        iri
+        for iri in filter_graph_iris(scope.readable, config)
+        if not is_supplementary_graph(config, iri)
+    }
+    return bool(people & set(scope.writable))
+
+
+async def workspace_access_scope(user_id: str, workspace_id: str) -> Any:
+    """The graphs *user_id* may read and write in *workspace_id* (Nexus)."""
+    from fastapi import HTTPException
+    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.primary.graph__primary_adapter__dependencies import (
+        workspace_graph_service,
     )
     from naas_abi.apps.nexus.apps.api.app.services.registry import (
         ServiceRegistry,
     )
 
     try:
-        role = await require_workspace_access(user_id, workspace_id)
-        store = ServiceRegistry.instance().graph._get_catalog_store()
-        async with AsyncSessionLocal() as session:
-            scope = await load_workspace_scope(session, store, workspace_id, role)
-        return scope.readable
-    except GraphAccessError as exc:
-        raise PermissionError(str(exc)) from exc
+        graph = await workspace_graph_service(
+            ServiceRegistry.instance().graph, user_id, workspace_id, feature=None
+        )
+    except HTTPException as exc:
+        raise PermissionError(str(exc.detail)) from exc
+    assert graph.access_scope is not None
+    return graph.access_scope
 
 
 async def resolve_sparql_snapshot(
@@ -312,13 +367,18 @@ async def resolve_workspace_dataset(
     """
     graph_iris = await workspace_people_iris(config, workspace_id, user_id)
     service = _dataset_service()
-    namespaces = [graph_datasets.graph_namespace(config, iri) for iri in graph_iris]
-    versions = await asyncio.to_thread(
-        lambda: [
-            graph_datasets.dataset_version(service, config, namespace)
-            for namespace in namespaces
+
+    def namespaces_and_versions() -> tuple[list[str], list[int | None]]:
+        registry = dataset_registry(service, config)
+        names = [
+            graph_datasets.graph_namespace(config, iri, registry) for iri in graph_iris
         ]
-    )
+        return names, [
+            graph_datasets.dataset_version(service, config, namespace)
+            for namespace in names
+        ]
+
+    namespaces, versions = await asyncio.to_thread(namespaces_and_versions)
     written = [
         f"{namespace}@{version}"
         for namespace, version in zip(namespaces, versions)
@@ -341,6 +401,23 @@ async def resolve_workspace_dataset(
         )
         _cache_put(_dataset_cache, key, store, _DATASET_CACHE_MAX)
     return store, graph_iris
+
+
+def dataset_registry(service: Any, config: dict[str, Any]) -> dict[str, Any]:
+    """The instance's registry (``graph_datasets.read_registry``), read once per
+    version of its namespace: a request costs one version check."""
+    namespace = graph_datasets.registry_namespace(config)
+    if namespace is None:
+        return {}
+    version = graph_datasets.dataset_version(service, config, namespace)
+    if version is None:
+        return {}
+    key = f"{namespace}@{version}"
+    registry = _cache_get(_registry_cache, key)
+    if registry is None:
+        registry = graph_datasets.read_registry(service, config)
+        _cache_put(_registry_cache, key, registry, _CACHE_MAX)
+    return registry
 
 
 def _namespace_tables(
@@ -368,8 +445,14 @@ def refresh_workspace_datasets(config: dict[str, Any]) -> int:
     """
     service = _dataset_service()
     prefix = f"{config['data']['namespace']}__"
+    # Named by the rule, or by the instance (its registry).
+    chosen = {entry.namespace for entry in dataset_registry(service, config).values()}
     namespaces = sorted(
-        {info.namespace for info in service.list() if info.namespace.startswith(prefix)}
+        {
+            info.namespace
+            for info in service.list()
+            if info.namespace.startswith(prefix) or info.namespace in chosen
+        }
     )
     read = 0
     for namespace in namespaces:
@@ -441,6 +524,35 @@ def _uses_workspace_dataset(
     )
 
 
+async def find_person_iri(graph_iris: tuple[str, ...], slug: str) -> str | None:
+    """The IRI of *slug* in *graph_iris*, asked of the triple store in one query."""
+    if not graph_iris:
+        return None
+    return await asyncio.to_thread(
+        lambda: cur.find_person_iri(_triple_store(), graph_iris, slug)
+    )
+
+
+async def curate_store(
+    store: PeopleStore, config: dict[str, Any], workspace_id: str | None
+) -> tuple[PeopleStore, cur.Curation, str | None]:
+    """*store* as the workspace's curators left it, with that curation and its graph.
+
+    A directory read outside a workspace has no curation. A curation graph
+    that cannot be read leaves the store uncurated rather than failing the
+    page: duplicates show again until it can be.
+    """
+    if config["data"].get("backend") not in WORKSPACE_BACKENDS or not workspace_id:
+        return store, cur.EMPTY, None
+    graph_iri = cur.curation_graph_iri(config, workspace_id)
+    try:
+        curation = await asyncio.to_thread(cur.load_curation, graph_iri)
+    except Exception as exc:  # noqa: BLE001 - the directory still reads
+        logger.warning(f"people curation: could not read {graph_iri}: {exc}")
+        return store, cur.EMPTY, graph_iri
+    return cur.curated_store(store, config, curation), curation, graph_iri
+
+
 async def resolve_people_store(
     config: dict[str, Any],
     *,
@@ -451,10 +563,12 @@ async def resolve_people_store(
         store, _iris = await resolve_workspace_dataset(
             config, workspace_id=str(workspace_id), user_id=str(user_id)
         )
-        return store
+        return (await curate_store(store, config, workspace_id))[0]
     snapshot = await resolve_sparql_snapshot(
         config, workspace_id=workspace_id, user_id=user_id
     )
+    if snapshot is not None and workspace_id and user_id:
+        return (await curate_store(snapshot.store, config, workspace_id))[0]
     if snapshot is None:
         from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.api.service import (
             dataset_service,

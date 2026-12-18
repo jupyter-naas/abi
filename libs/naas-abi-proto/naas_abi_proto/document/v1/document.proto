@@ -57,6 +57,16 @@ message PutRequest {
 }
 message PutResponse { abi.common.v1.CallError error = 1; Document document = 2; }
 
+// One write of a batch: a put, with the same if_version rules.
+message BatchWrite { string collection = 1; string id = 2; Data data = 3; optional int64 if_version = 4; }
+// Every write in one transaction, in order: all are applied or none is
+// (VERSION_CONFLICT when a write's if_version does not hold). At most 1000
+// writes; Put on each document. `versions` are the writes' new versions.
+message PutBatchRequest {
+  abi.common.v1.CallContext context = 1; string namespace = 2; repeated BatchWrite writes = 3;
+}
+message PutBatchResponse { abi.common.v1.CallError error = 1; repeated int64 versions = 2; }
+
 message GetRequest {
   abi.common.v1.CallContext context = 1; string namespace = 2; string collection = 3; string id = 4;
 }

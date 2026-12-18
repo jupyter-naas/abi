@@ -5,14 +5,15 @@ from collections.abc import Callable
 from naas_abi.apps.nexus.apps.api.app.models import (
     AgentConfigModel,
     ConversationModel,
-    InferenceServerModel,
     MessageModel,
     SecretModel,
+)
+from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.secondary.message_facts import (
+    write_message_facts,
 )
 from naas_abi.apps.nexus.apps.api.app.services.chat.port import (
     ChatAgentRecord,
     ChatConversationRecord,
-    ChatInferenceServerRecord,
     ChatMessageRecord,
     ChatPersistencePort,
     ChatSecretRecord,
@@ -187,9 +188,7 @@ class ChatSecondaryAdapterPostgres(ChatPersistencePort):
         )
         return [self._to_message_record(row) for row in result.scalars().all()]
 
-    async def count_messages_for_conversations(
-        self, conversation_ids: list[str]
-    ) -> dict[str, int]:
+    async def count_messages_for_conversations(self, conversation_ids: list[str]) -> dict[str, int]:
         if not conversation_ids:
             return {}
         result = await self.db.execute(
@@ -215,7 +214,9 @@ class ChatSecondaryAdapterPostgres(ChatPersistencePort):
         result = await self.db.execute(
             select(MessageModel)
             .where(MessageModel.conversation_id.in_(conversation_ids))
-            .order_by(MessageModel.conversation_id, MessageModel.created_at, role_order, MessageModel.id)
+            .order_by(
+                MessageModel.conversation_id, MessageModel.created_at, role_order, MessageModel.id
+            )
         )
         by_conv: dict[str, list[ChatMessageRecord]] = {cid: [] for cid in conversation_ids}
         for row in result.scalars().all():
@@ -263,18 +264,21 @@ class ChatSecondaryAdapterPostgres(ChatPersistencePort):
         agent: str | None = None,
         metadata_: str | None = None,
     ) -> None:
-        self.db.add(
-            MessageModel(
-                id=message_id,
-                conversation_id=conversation_id,
-                role=role,
-                content=content,
-                agent=agent,
-                created_at=created_at,
-                metadata_=metadata_,
-            )
+        message = MessageModel(
+            id=message_id,
+            conversation_id=conversation_id,
+            role=role,
+            content=content,
+            agent=agent,
+            created_at=created_at,
+            metadata_=metadata_,
         )
+        self.db.add(message)
         await self.db.flush()
+        # Feedback and tools, for analytics to count in SQL (``message_facts``).
+        if metadata_:
+            await write_message_facts(self.db, message, metadata_, replace=False)
+            await self.db.flush()
 
     async def delete_messages_by_conversation(self, conversation_id: str) -> None:
         await self.db.execute(
@@ -296,6 +300,7 @@ class ChatSecondaryAdapterPostgres(ChatPersistencePort):
         if row is None:
             return False
         row.metadata_ = metadata
+        await write_message_facts(self.db, row, metadata, replace=True)
         await self.db.flush()
         return True
 
@@ -322,27 +327,6 @@ class ChatSecondaryAdapterPostgres(ChatPersistencePort):
             select(AgentConfigModel).where(AgentConfigModel.id.in_(agent_ids))
         )
         return {row.id: row.name for row in result.scalars().all()}
-
-    async def get_enabled_workspace_abi_server(
-        self, workspace_id: str
-    ) -> ChatInferenceServerRecord | None:
-        result = await self.db.execute(
-            select(InferenceServerModel)
-            .where(InferenceServerModel.workspace_id == workspace_id)
-            .where(InferenceServerModel.type == "abi")
-            .where(InferenceServerModel.enabled)
-        )
-        row = result.scalar_one_or_none()
-        if row is None:
-            return None
-        return ChatInferenceServerRecord(
-            id=row.id,
-            workspace_id=row.workspace_id,
-            name=row.name,
-            type=row.type,
-            endpoint=row.endpoint,
-            api_key=row.api_key,
-        )
 
     async def get_workspace_secret(self, workspace_id: str, key: str) -> ChatSecretRecord | None:
         result = await self.db.execute(

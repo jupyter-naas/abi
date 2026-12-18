@@ -5,9 +5,9 @@ import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { markAppsSkipRestore } from '@/app/workspace/[workspaceId]/apps/lib/apps-route';
 import { getWorkspacePath } from '@/components/shell/sidebar/utils';
 import { useFeature } from '@/hooks/use-feature';
+import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
 import { getWorkspaceHomePath } from '@/lib/feature-access';
 import { TOPNAV_HEIGHT } from '@/lib/shell-columns';
 import {
@@ -22,11 +22,14 @@ import {
 } from '@/lib/quick-open';
 import { useAppsStore } from '@/stores/apps';
 import { useFilesStore } from '@/stores/files';
+import { filesNavigationQuery } from '@/app/workspace/[workspaceId]/files/lib/files-route';
 import { officeCreateKindFromHref, pushOfficeCreate } from '@/components/office/office-create-state';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
+import { useOpensWorkspaceSettings } from '@/hooks/use-workspace-settings-access';
 
 export function QuickOpen() {
   const router = useRouter();
+  const featureEntryPath = useFeatureEntryPath();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -55,6 +58,7 @@ export function QuickOpen() {
   const canChat = useFeature('chat');
   const canFiles = useFeature('files');
   const canDatasets = useFeature('datasets');
+  const canVectors = useFeature('vectors');
   const canAgents = useFeature('agents');
   const canApps = useFeature('apps');
   const canMarketplace = useFeature('marketplace');
@@ -64,7 +68,7 @@ export function QuickOpen() {
   const canCode = useFeature('code');
   const canSlides = useFeature('slides');
   const canDocuments = useFeature('documents');
-  const canSettingsWorkspace = useFeature('settings.workspace');
+  const canSettingsWorkspace = useOpensWorkspaceSettings();
 
   const featureOn: Record<string, boolean> = {
     apps: canApps,
@@ -76,6 +80,7 @@ export function QuickOpen() {
     ontology: canOntology,
     graph: canGraph,
     datasets: canDatasets,
+    vectors: canVectors,
     slides: canSlides,
     documents: canDocuments,
     code: canCode,
@@ -180,7 +185,7 @@ export function QuickOpen() {
       .slice(0, 20)
       .map((c) => ({ id: c.id, title: c.title }));
     const listedApps = apps
-      .filter((a) => a.enabled && a.installed && a.url)
+      .filter((a) => a.installed && a.url)
       .map((a) => ({ id: a.app_id, name: a.name }));
     const files = starredItems
       .filter((item) => item.workspaceId === currentWorkspaceId)
@@ -210,6 +215,7 @@ export function QuickOpen() {
     canChat,
     canFiles,
     canDatasets,
+    canVectors,
     canAgents,
     canApps,
     canMarketplace,
@@ -242,7 +248,6 @@ export function QuickOpen() {
       if (action.kind === 'workspace') {
         if (action.workspaceId !== currentWorkspaceId) {
           setActiveConversation(null);
-          markAppsSkipRestore();
           setCurrentWorkspace(action.workspaceId);
           router.push(getWorkspaceHomePath(action.workspaceId));
         }
@@ -250,21 +255,22 @@ export function QuickOpen() {
         return;
       }
       if (action.kind === 'file') {
-        if (action.type === 'folder') {
-          setStarredNavigation({ source: action.source, path: action.path });
-        } else {
-          const parentPath = action.path.includes('/')
+        // The URL of where it goes (a bare /files would open the default view once it lands).
+        const folderPath = action.type === 'folder'
+          ? action.path
+          : action.path.includes('/')
             ? action.path.substring(0, action.path.lastIndexOf('/'))
             : '';
-          setStarredNavigation({
-            source: action.source,
-            path: parentPath,
-            previewPath: action.path,
-          });
-        }
+        const url = filesNavigationQuery(useFilesStore.getState(), { source: action.source, path: folderPath });
+        setStarredNavigation({
+          source: action.source,
+          path: folderPath,
+          ...(action.type === 'folder' ? {} : { previewPath: action.path }),
+          url,
+        });
         setActiveSource(action.source);
         setActivePanelSection('files');
-        router.push(getWorkspacePath(currentWorkspaceId, '/files'));
+        router.push(`${getWorkspacePath(currentWorkspaceId, '/files')}?${url}`);
         close();
         return;
       }
@@ -276,11 +282,13 @@ export function QuickOpen() {
         close();
         return;
       }
-      router.push(action.href);
+      // A feature opens where it was left in this tab, else its top.
+      router.push(item.group === 'navigate' ? featureEntryPath(action.href) : action.href);
       close();
     },
     [
       currentWorkspaceId,
+      featureEntryPath,
       router,
       setActiveConversation,
       setCurrentWorkspace,

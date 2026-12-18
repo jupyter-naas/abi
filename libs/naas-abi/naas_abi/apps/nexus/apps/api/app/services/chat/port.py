@@ -40,16 +40,6 @@ class ChatAgentRecord:
 
 
 @dataclass
-class ChatInferenceServerRecord:
-    id: str
-    workspace_id: str
-    name: str
-    type: str
-    endpoint: str
-    api_key: str | None
-
-
-@dataclass
 class ChatSecretRecord:
     encrypted_value: str
 
@@ -74,9 +64,7 @@ class ChatPersistencePort(ABC):
         pass
 
     @abstractmethod
-    async def get_conversation_by_id(
-        self, conversation_id: str
-    ) -> ChatConversationRecord | None:
+    async def get_conversation_by_id(self, conversation_id: str) -> ChatConversationRecord | None:
         pass
 
     @abstractmethod
@@ -111,15 +99,11 @@ class ChatPersistencePort(ABC):
         pass
 
     @abstractmethod
-    async def list_messages_by_conversation(
-        self, conversation_id: str
-    ) -> list[ChatMessageRecord]:
+    async def list_messages_by_conversation(self, conversation_id: str) -> list[ChatMessageRecord]:
         pass
 
     @abstractmethod
-    async def count_messages_for_conversations(
-        self, conversation_ids: list[str]
-    ) -> dict[str, int]:
+    async def count_messages_for_conversations(self, conversation_ids: list[str]) -> dict[str, int]:
         """Return message count keyed by conversation id (single round-trip)."""
         pass
 
@@ -182,13 +166,5 @@ class ChatPersistencePort(ABC):
         pass
 
     @abstractmethod
-    async def get_enabled_workspace_abi_server(
-        self, workspace_id: str
-    ) -> ChatInferenceServerRecord | None:
-        pass
-
-    @abstractmethod
-    async def get_workspace_secret(
-        self, workspace_id: str, key: str
-    ) -> ChatSecretRecord | None:
+    async def get_workspace_secret(self, workspace_id: str, key: str) -> ChatSecretRecord | None:
         pass

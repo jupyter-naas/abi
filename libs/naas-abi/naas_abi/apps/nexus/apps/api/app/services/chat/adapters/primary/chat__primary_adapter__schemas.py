@@ -7,7 +7,7 @@ from typing import Any, Literal
 from naas_abi.apps.nexus.apps.api.app.services.providers.model_catalog import (
     list_catalog_providers,
 )
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 
 def _valid_provider_types() -> list[str]:
@@ -33,6 +33,16 @@ class MessageMetadataUpdate(BaseModel):
     steps: list[MessageStep] = Field(default_factory=list)
     sources: list[str] = Field(default_factory=list)
     llm_model: str | None = None
+
+
+class MessageFeedbackUpdate(BaseModel):
+    """The owner's like or dislike of an answer; ``feedback=None`` clears it. The
+    details are kept with a dislike only."""
+
+    feedback: Literal["like", "dislike"] | None = None
+    feedback_type: str | None = None
+    feedback_detail: str | None = None
+    feedback_severity: int | None = None
 
 
 class ExportMessageMetadata(BaseModel):
@@ -76,7 +86,34 @@ class ConversationCreate(BaseModel):
     agent: str = Field(default="aia", min_length=1, max_length=50)
 
 
+class ProviderSelectionRequest(BaseModel):
+    """What a chat request may say about its provider: which type and model.
+
+    Endpoints, keys and account ids are never taken from a request: the server
+    resolves them from the workspace's configuration (``resolve_provider``).
+    A client that still sends them has them ignored.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    id: str = Field(default="", max_length=200)
+    name: str = Field(default="", max_length=200)
+    type: str
+    enabled: bool = True
+    model: str = Field(default="", max_length=200)
+    llm_model: str | None = Field(default=None, max_length=200)
+
+    def model_post_init(self, __context: Any) -> None:
+        if self.type not in VALID_PROVIDER_TYPES:
+            raise ValueError(
+                f"Invalid provider type '{self.type}'. "
+                f"Must be one of: {', '.join(sorted(VALID_PROVIDER_TYPES))}"
+            )
+
+
 class ProviderConfigRequest(BaseModel):
+    """A provider as the server resolved it, endpoint and key included."""
+
     id: str
     name: str
     type: str
@@ -86,6 +123,17 @@ class ProviderConfigRequest(BaseModel):
     account_id: str | None = None
     model: str
     llm_model: str | None = None
+    # Set by ``resolve_provider`` from a remote agent's row, never read from a
+    # request: the workspace its run is placed in.
+    _run_workspace_id: str | None = PrivateAttr(default=None)
+
+    @property
+    def run_workspace_id(self) -> str | None:
+        return self._run_workspace_id
+
+    def placed_in(self, workspace_id: str | None) -> ProviderConfigRequest:
+        self._run_workspace_id = workspace_id
+        return self
 
     def model_post_init(self, __context: Any) -> None:
         if self.type not in VALID_PROVIDER_TYPES:
@@ -109,7 +157,7 @@ class ChatRequest(BaseModel):
     images: list[str] | None = Field(None, max_length=10)
     messages: list[MessageRequest] = Field(default_factory=list, max_length=200)
     agent: str = Field(default="aia", min_length=1, max_length=50)
-    provider: ProviderConfigRequest | None = None
+    provider: ProviderSelectionRequest | None = None
     llm_model: str | None = Field(None, max_length=200)
     context: dict[str, Any] | None = None
     system_prompt: str | None = Field(None, max_length=50_000)

@@ -44,6 +44,29 @@ def test_published_messages_above_the_limit_reach_subscribers(adapter):
     assert received.get(timeout=10) == big
 
 
+def test_a_published_batch_reaches_subscribers_in_order_claim_checks_included(adapter):
+    received: queue.Queue = queue.Queue()
+    adapter.subscribe("events", "batch.#", received.put)
+    for _ in range(50):
+        adapter.publish("events", "batch.ping", b"ping")
+        try:
+            if received.get(timeout=0.1) == b"ping":
+                break
+        except queue.Empty:
+            continue
+    while not received.empty():
+        received.get_nowait()
+    big = os.urandom(3 * LIMIT)
+    batch = [(f"batch.{index}", f"m{index}".encode()) for index in range(500)]
+    batch.insert(250, ("batch.big", big))
+
+    adapter.publish_many("events", batch)
+
+    assert [received.get(timeout=10) for _ in batch] == [
+        payload for _, payload in batch
+    ]
+
+
 def test_queued_messages_above_the_limit_and_at_its_edge_are_delivered(adapter):
     big = os.urandom(5 * LIMIT)
     edge = os.urandom(LIMIT - 20)  # fits alone, not with the stream header

@@ -18,10 +18,10 @@ Shared connection, token, timeout, and reply handling live in
 ``naas_abi_core.engine.nats_rpc.NatsRPCClient``. Calls are never replayed
 by the transport after failure; a timeout may hide a completed operation.
 
-Stage 1 auth model (see ``naas_abi_core.engine.nats_auth``): a JWT asserting
-``service_identity`` is issued once and attached on the ``Nats-Auth-Token``
-header of every request, reissued only when it is close to expiry rather
-than on every call. ``CachePrimaryAdapterNATS`` must read the token from
+Auth (see ``naas_abi_core.engine.nats_auth``): the client's credentials
+(the engine's own tokens, or a service key's) put an ES256 engine token on
+the ``Nats-Auth-Token`` header of every request, renewed at half its
+life. ``CachePrimaryAdapterNATS`` must read the token from
 that exact header -- both sides read ``AUTH_HEADER`` from
 ``cache_nats_contract``, a neutral module neither adapter owns, so this file
 never has to import from the primary adapter's module (or vice versa) just
@@ -30,6 +30,7 @@ to agree on a header name.
 
 from __future__ import annotations
 
+from naas_abi_core.engine.nats_auth import TokenSource
 from naas_abi_core.engine.nats_rpc import NatsRPCClient
 from naas_abi_core.proto.cache.v1 import cache_pb2
 from naas_abi_core.proto.common.v1 import common_pb2
@@ -46,12 +47,12 @@ from naas_abi_core.services.cache.CachePort import (
     ICacheAdapter,
     check_page_limit,
 )
+from naas_abi_core.services.iam.enforcement import raise_authorization_error
 
 _DATA_TYPE_TO_PB: dict[DataType, cache_pb2.DataType] = {
     DataType.TEXT: cache_pb2.DATA_TYPE_TEXT,
     DataType.JSON: cache_pb2.DATA_TYPE_JSON,
     DataType.BINARY: cache_pb2.DATA_TYPE_BINARY,
-    DataType.PICKLE: cache_pb2.DATA_TYPE_PICKLE,
 }
 _PB_TO_DATA_TYPE: dict[int, DataType] = {
     pb_value: data_type for data_type, pb_value in _DATA_TYPE_TO_PB.items()
@@ -59,19 +60,26 @@ _PB_TO_DATA_TYPE: dict[int, DataType] = {
 
 
 def _cached_data_to_pb(data: CachedData) -> cache_pb2.CachedData:
+    pb_type = _DATA_TYPE_TO_PB.get(data.data_type)
+    if pb_type is None:
+        raise ValueError("cache entries are text, json or binary")
     return cache_pb2.CachedData(
         key=data.key,
         data=data.data,
-        data_type=_DATA_TYPE_TO_PB[data.data_type],
+        data_type=pb_type,
         created_at=data.created_at,
     )
 
 
 def _pb_to_cached_data(pb: cache_pb2.CachedData) -> CachedData:
+    data_type = _PB_TO_DATA_TYPE.get(pb.data_type)
+    if data_type is None:
+        # A type this side never decodes: no entry it would read.
+        raise CacheNotFoundError(f"Cache not found: {pb.key}")
     return CachedData(
         key=pb.key,
         data=pb.data,
-        data_type=_PB_TO_DATA_TYPE[pb.data_type],
+        data_type=data_type,
         created_at=pb.created_at,
     )
 
@@ -83,6 +91,7 @@ def _raise_for_error(error: common_pb2.CallError) -> None:
     errors -- the integration test asserts on the real exception types, not
     on the wire code.
     """
+    raise_authorization_error(error.code, error.message)
     if error.code == "CACHE_NOT_FOUND":
         raise CacheNotFoundError(error.message)
     if error.code == "CACHE_EXPIRED":
@@ -98,8 +107,7 @@ class CacheSecondaryAdapterNATSClient(NatsRPCClient, ICacheAdapter):
     def __init__(
         self,
         nats_url: str,
-        jwt_secret: str,
-        service_identity: str,
+        credentials: TokenSource,
         timeout_seconds: float = 10.0,
         *,
         subject_prefix: str = SUBJECT_PREFIX,
@@ -107,8 +115,7 @@ class CacheSecondaryAdapterNATSClient(NatsRPCClient, ICacheAdapter):
         self._subject_prefix = subject_prefix
         super().__init__(
             nats_url,
-            jwt_secret,
-            service_identity,
+            credentials,
             timeout_seconds,
             auth_header=AUTH_HEADER,
         )

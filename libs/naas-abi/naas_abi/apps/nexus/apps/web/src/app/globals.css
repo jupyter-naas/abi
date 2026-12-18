@@ -279,6 +279,22 @@ html {
   @apply outline-none ring-2 ring-ring/30 ring-offset-0;
 }
 
+/* Fields and dropdowns: focus changes nothing. With the cursor in a field (or a list open
+   from a picker), no coloured or darker border, no halo: past the global ring above and the
+   features' own focus classes. */
+input:not([type='checkbox']):not([type='radio']):not([type='range']):focus,
+select:focus,
+textarea:focus,
+[role='combobox']:focus,
+.search-picker-trigger:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+  /* The border it has unfocused: focus changes nothing. */
+  border-color: hsl(var(--input)) !important;
+}
+
 /* Remove focus ring from inputs inside glass cards (the card itself shows focus) */
 .glass-card :focus-visible,
 .glass-card:focus-within {
@@ -704,24 +720,6 @@ aside.glass :focus-visible {
   line-height: 18px;
 }
 
-/* Slides sidebar tree only: same 12/18 density; Chat uses .chat-list-row in chat-components.css. */
-.slides-sidebar-list-row {
-  font-size: 12px;
-  line-height: 18px;
-}
-
-/* Documents sidebar tree: same 12/18; keep global shell listRow at 14/19. */
-.documents-sidebar-list-row {
-  font-size: 12px;
-  line-height: 18px;
-}
-
-/* Sheets sidebar tree: same 12/18; keep global shell listRow at 14/19. */
-.sheets-sidebar-list-row {
-  font-size: 12px;
-  line-height: 18px;
-}
-
 /* Feature section list rows that previously used text-sm / shell listRow.
    Workspaces stays on .shell-sidebar-list-row (14/19); it is a panel, not a dock section. */
 .apps-sidebar-list-row,
@@ -799,4 +797,14 @@ aside.glass :focus-visible {
   font-size: 14px;
   line-height: 19px;
   font-weight: 500;
+}
+
+/* A view ("View as") shows a banner above every shell: the page starts below it, and the shells,
+   which are as tall as the window, give it their height (`--view-banner-height`). */
+html[data-view-as] {
+  --view-banner-height: 2.25rem;
+}
+
+html[data-view-as] body {
+  padding-top: var(--view-banner-height);
 }

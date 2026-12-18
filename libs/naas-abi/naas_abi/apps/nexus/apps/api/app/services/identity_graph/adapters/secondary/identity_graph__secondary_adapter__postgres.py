@@ -1,18 +1,17 @@
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.models import (
     AgentConfigModel,
     AppConfigModel,
-    OrganizationMemberModel,
     OrganizationModel,
-    OrganizationRoleFeaturesModel,
     UserModel,
-    WorkspaceMemberModel,
     WorkspaceModel,
 )
+from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     IdentityAgentConfig,
     IdentityAppConfig,
@@ -24,7 +23,6 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     IdentityUser,
     IdentityWorkspace,
 )
-from naas_abi_core import logger
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -61,8 +59,6 @@ WORKSPACE_SETTING_COLUMNS = (
     "background_image_url",
     "sidebar_color",
     "font_family",
-    "platform_drive_enabled",
-    "system_drive_enabled",
     "coding_default_repo_id",
 )
 
@@ -84,32 +80,50 @@ class IdentitySourceSecondaryAdapterPostgres(IdentitySourcePort):
         organizations = await self._all(
             OrganizationModel, OrganizationModel.created_at, OrganizationModel.id
         )
-        organization_members = await self._all(
-            OrganizationMemberModel, OrganizationMemberModel.created_at, OrganizationMemberModel.id
-        )
-        role_features = await self._all(
-            OrganizationRoleFeaturesModel, OrganizationRoleFeaturesModel.organization_id
-        )
         workspaces = await self._all(WorkspaceModel, WorkspaceModel.created_at, WorkspaceModel.id)
-        members = await self._all(
-            WorkspaceMemberModel, WorkspaceMemberModel.created_at, WorkspaceMemberModel.id
-        )
         apps = await self._all(AppConfigModel, AppConfigModel.workspace_id, AppConfigModel.app_id)
-        agents = await self._all(
-            AgentConfigModel, AgentConfigModel.workspace_id, AgentConfigModel.id
+        # Each workspace's default agent only. Every workspace has a row per agent the
+        # engine knows (115 workspaces x 220 agents = 25k rows on one install), and who
+        # may use an agent is IAM's, not these rows': mirroring them all made the graph
+        # 100k+ triples, rewritten on every identity change.
+        agents = list(
+            (
+                await self.db.execute(
+                    select(AgentConfigModel)
+                    .where(AgentConfigModel.is_default != 0)
+                    .order_by(AgentConfigModel.workspace_id, AgentConfigModel.id)
+                )
+            )
+            .scalars()
+            .all()
         )
 
-        overlays: dict[str, dict[str, list[str]]] = {}
-        for row in role_features:
-            try:
-                baseline = json.loads(row.role_baseline or "{}")
-            except (TypeError, ValueError):
-                logger.warning(
-                    f"[identity-graph] unreadable role features for {row.organization_id}"
-                )
-                continue
-            if isinstance(baseline, dict):
-                overlays[row.organization_id] = {str(k): list(v or []) for k, v in baseline.items()}
+        # The rows are read: end the read before asking IAM, which takes a while on a
+        # large install, so the sync holds no pooled connection meanwhile. Detached
+        # first, the rows keep what they loaded whatever the session expires.
+        self.db.expunge_all()
+        await self.db.rollback()
+
+        # Roles are IAM's: the graph mirrors its attachments, never the old rows.
+        # The organization's directory: its members, and whoever holds a role only
+        # in one of its workspaces (linked to it, with no org role).
+        directories = await MEMBERSHIPS.org_directories()
+        organization_members = [
+            (org, member) for org in organizations for member in directories.get(org.id, [])
+        ]
+        # Every workspace's members in one pass over the roles' attachments (one per
+        # workspace was 115 passes on one install, each over every attachment).
+        containers = {
+            workspace.id: workspace_container(workspace.organization_id, workspace.id)
+            for workspace in workspaces
+        }
+        held = await MEMBERSHIPS.members_of(list(containers.values()))
+        members = [
+            (workspace, member)
+            for workspace in workspaces
+            for member in held.get(containers[workspace.id], [])
+        ]
+        platform_admins = {u.id for u in users if await AUTHZ.allowed("ManageSystem", user=u.id)}
 
         return IdentitySnapshot(
             users=[
@@ -122,7 +136,7 @@ class IdentitySourceSecondaryAdapterPostgres(IdentitySourcePort):
                     organization=u.organization,
                     job_title=u.job_title,
                     bio=u.bio,
-                    is_superadmin=bool(u.is_superadmin),
+                    is_superadmin=u.id in platform_admins,
                 )
                 for u in users
             ],
@@ -139,15 +153,14 @@ class IdentitySourceSecondaryAdapterPostgres(IdentitySourcePort):
             ],
             organization_memberships=[
                 IdentityOrganizationMembership(
-                    id=m.id,
-                    organization_id=m.organization_id,
+                    id=f"member-{org.id}-{m.user_id}",
+                    organization_id=org.id,
                     user_id=m.user_id,
                     role=m.role,
-                    created_at=m.created_at,
+                    created_at=m.since,
                 )
-                for m in organization_members
+                for org, m in organization_members
             ],
-            organization_role_features=overlays,
             workspaces=[
                 IdentityWorkspace(
                     id=w.id,
@@ -162,19 +175,16 @@ class IdentitySourceSecondaryAdapterPostgres(IdentitySourcePort):
             ],
             memberships=[
                 IdentityMembership(
-                    id=m.id,
-                    workspace_id=m.workspace_id,
+                    id=f"member-{w.id}-{m.user_id}",
+                    workspace_id=w.id,
                     user_id=m.user_id,
                     role=m.role,
-                    created_at=m.created_at,
+                    created_at=m.since,
                 )
-                for m in members
+                for w, m in members
             ],
             app_configs=[
-                IdentityAppConfig(
-                    workspace_id=a.workspace_id, app_id=a.app_id, enabled=bool(a.enabled)
-                )
-                for a in apps
+                IdentityAppConfig(workspace_id=a.workspace_id, app_id=a.app_id) for a in apps
             ],
             agent_configs=[
                 IdentityAgentConfig(
@@ -185,7 +195,6 @@ class IdentitySourceSecondaryAdapterPostgres(IdentitySourcePort):
                     module_path=a.module_path,
                     model_id=a.model_id,
                     provider=a.provider,
-                    enabled=bool(a.enabled),
                     is_default=bool(a.is_default),
                 )
                 for a in agents

@@ -35,7 +35,7 @@ def _document(id: str, **values) -> vectors.VectorDocument:
     )
 
 
-def test_metadata_payloads_and_filters_are_sent_as_exact_json():
+def test_metadata_and_filters_are_sent_as_exact_json():
     client = AsyncMock()
     client.list_collections.return_value = vectors.ListCollectionsResponse(
         collections=vectors.CollectionNames(names=["docs"])
@@ -47,7 +47,7 @@ def test_metadata_payloads_and_filters_are_sent_as_exact_json():
 
     asyncio.run(
         service.add_documents(
-            "docs", ["a", "b"], [[0.1], [0.2]], metadata=[METADATA, {}], payloads=None
+            "docs", ["a", "b"], [[0.1], [0.2]], metadata=[METADATA, {}]
         )
     )
     asyncio.run(service.search_similar("docs", [0.1], filter={"index": 3}))
@@ -62,11 +62,43 @@ def test_metadata_payloads_and_filters_are_sent_as_exact_json():
     assert not update.HasField("payload")
 
 
+def test_deprecated_payloads_warn_and_are_sent_as_metadata():
+    client = AsyncMock()
+    client.list_collections.return_value = vectors.ListCollectionsResponse(
+        collections=vectors.CollectionNames(names=["docs"])
+    )
+    service = VectorStoreService(client)
+
+    with pytest.warns(DeprecationWarning, match=r"add_documents\(payloads=\.\.\.\)"):
+        asyncio.run(
+            service.add_documents(
+                "docs",
+                ["a"],
+                [[0.1]],
+                metadata=[{"text": "root"}],
+                payloads=[{"text": "nested", "n": 1}],
+            )
+        )
+    with pytest.warns(DeprecationWarning, match="update_document"):
+        asyncio.run(
+            service.update_document("docs", "a", metadata={"a": 1}, payload={"b": 2})
+        )
+
+    (stored,) = client.store_vectors.call_args.args[0].documents
+    assert decode_object(stored.metadata) == {"text": "root", "n": 1}
+    assert not stored.HasField("payload")
+    update = client.update_vector.call_args.args[0]
+    assert decode_object(update.metadata) == {"a": 1, "b": 2}
+    assert not update.HasField("payload")
+
+
 def test_documents_and_results_come_back_with_exact_types():
     client = AsyncMock()
     client.get_vector.return_value = vectors.GetVectorResponse(
         found=vectors.VectorDocumentOrNone(
-            document=_document("a", metadata=METADATA, payload={"count": 7})
+            document=_document(
+                "a", metadata=METADATA, payload={"count": 7, "index": "nested"}
+            )
         )
     )
     client.search.return_value = vectors.SearchResponse(
@@ -84,10 +116,12 @@ def test_documents_and_results_come_back_with_exact_types():
     (result,) = asyncio.run(service.search_similar("docs", [0.1]))
 
     assert isinstance(document, VectorDocument)
-    assert document.metadata == METADATA and document.payload == {"count": 7}
+    # An older engine's nested payload joins the metadata; the metadata's keys win.
+    assert document.metadata == {**METADATA, "count": 7}
     assert type(document.metadata["nested"]["n"]) is int
+    assert not hasattr(document, "payload")
     assert isinstance(result, SearchResult)
-    assert result.metadata == METADATA and result.payload is None
+    assert result.metadata == METADATA and not hasattr(result, "payload")
 
 
 def test_list_documents_pages_and_collection_info():
@@ -145,3 +179,46 @@ def test_regenerated_proxies_expose_the_newer_calls():
     assert callable(CodingEnvironmentService.list_all_environments)
     assert callable(SourceControlService.delete_repo)
     assert callable(EmailService.delete_sent)
+
+
+def test_a_collections_embedding_model_is_recorded_read_and_set():
+    from naas_abi_sdk.services.errors import EmbeddingModelLocked
+    from naas_abi_sdk.transport import RPCError
+
+    client = AsyncMock()
+    client.list_collections.return_value = vectors.ListCollectionsResponse(
+        collections=vectors.CollectionNames(names=[])
+    )
+    client.create_collection.return_value = vectors.CreateCollectionResponse()
+    client.get_collection_info.side_effect = [
+        vectors.GetCollectionInfoResponse(
+            info=vectors.CollectionInfo(
+                name="docs", dimension=3, size=0, embedding_model="acme/embed-a"
+            )
+        ),
+        # An older engine: no model field, read as None.
+        vectors.GetCollectionInfoResponse(
+            info=vectors.CollectionInfo(name="docs", dimension=3, size=0)
+        ),
+    ]
+    client.set_collection_embedding_model.side_effect = [
+        vectors.SetCollectionEmbeddingModelResponse(),
+        # The transport raises an error reply; the code names the domain error.
+        RPCError("EMBEDDING_MODEL_LOCKED", "docs holds 2 vectors"),
+    ]
+    service = VectorStoreService(client)
+
+    asyncio.run(service.ensure_collection("docs", 3, embedding_model="acme/embed-a"))
+    recorded = asyncio.run(service.get_collection_info("docs"))
+    older = asyncio.run(service.get_collection_info("docs"))
+    asyncio.run(service.set_collection_embedding_model("docs", None))
+    with pytest.raises(EmbeddingModelLocked, match="docs holds 2 vectors"):
+        asyncio.run(service.set_collection_embedding_model("docs", "acme/embed-b"))
+
+    created = client.create_collection.call_args.args[0]
+    assert created.embedding_model == "acme/embed-a"
+    assert recorded.embedding_model == "acme/embed-a"
+    assert older.embedding_model is None
+    cleared = client.set_collection_embedding_model.call_args_list[0].args[0]
+    assert cleared.collection_name == "docs"
+    assert not cleared.HasField("embedding_model")

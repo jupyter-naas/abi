@@ -1,10 +1,12 @@
 'use client';
 
 import dynamic from 'next/dynamic';
+import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { useFeature } from '@/hooks/use-feature';
-import { ColumnResizeHandle, useColumnResize } from '../column-resize-handle';
+import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
+import { panelSectionOnPage } from '../home-route';
 
 const sectionLoading = () => (
   <div className="px-2 py-3 text-xs text-muted-foreground">Loading…</div>
@@ -27,6 +29,10 @@ const FilesSection = dynamic(() => import('./files-section').then((m) => m.Files
   loading: sectionLoading,
 });
 const DatasetsSection = dynamic(() => import('./datasets-section').then((m) => m.DatasetsSection), {
+  ssr: false,
+  loading: sectionLoading,
+});
+const VectorsSection = dynamic(() => import('./vectors-section').then((m) => m.VectorsSection), {
   ssr: false,
   loading: sectionLoading,
 });
@@ -58,20 +64,15 @@ const TasksSection = dynamic(() => import('./tasks-section').then((m) => m.Tasks
   ssr: false,
   loading: sectionLoading,
 });
+const OrchestrationsSection = dynamic(
+  () => import('./orchestrations-section').then((m) => m.OrchestrationsSection),
+  { ssr: false, loading: sectionLoading },
+);
 const MarketplaceSection = dynamic(
   () => import('./marketplace-section').then((m) => m.MarketplaceSection),
   { ssr: false, loading: sectionLoading },
 );
 const AppsSection = dynamic(() => import('./apps-section').then((m) => m.AppsSection), {
-  ssr: false,
-  loading: sectionLoading,
-});
-const InfrastructureSection = dynamic(() => import('@/app/workspace/[workspaceId]/settings/infrastructure/infrastructure-section').then(m => m.InfrastructureSection), { ssr: false, loading: sectionLoading });
-const SettingsSection = dynamic(() => import('./settings-section').then((m) => m.SettingsSection), {
-  ssr: false,
-  loading: sectionLoading,
-});
-const EventsSection = dynamic(() => import('./events-section').then((m) => m.EventsSection), {
   ssr: false,
   loading: sectionLoading,
 });
@@ -87,6 +88,7 @@ const SECTION_CHUNK: Partial<Record<SidebarSection, () => Promise<unknown>>> = {
   search: () => import('./search-section'),
   files: () => import('./files-section'),
   datasets: () => import('./datasets-section'),
+  vectors: () => import('./vectors-section'),
   ontology: () => import('./ontology-section'),
   graph: () => import('./knowledge-graph-section'),
   code: () => import('./code-section'),
@@ -94,11 +96,9 @@ const SECTION_CHUNK: Partial<Record<SidebarSection, () => Promise<unknown>>> = {
   documents: () => import('./documents-section'),
   sheets: () => import('./sheets-section'),
   tasks: () => import('./tasks-section'),
+  orchestrations: () => import('./orchestrations-section'),
   marketplace: () => import('./marketplace-section'),
   apps: () => import('./apps-section'),
-  infrastructure: () => import('@/app/workspace/[workspaceId]/settings/infrastructure/infrastructure-section'),
-  settings: () => import('./settings-section'),
-  events: () => import('./events-section'),
   workspaces: () => import('./workspaces-section'),
 };
 
@@ -107,12 +107,11 @@ export function prefetchSectionPanel(section: SidebarSection) {
 }
 
 function SectionContent({ section }: { section: SidebarSection }) {
-  const canSettings = useFeature('settings.workspace');
   const canMaps = useFeature('maps');
   const canChat = useFeature('chat');
   const canFiles = useFeature('files');
   const canDatasets = useFeature('datasets');
-  const canApps = useFeature('apps');
+  const canVectors = useFeature('vectors');
   const canMarketplace = useFeature('marketplace');
   const canSearch = useFeature('search');
   const canOntology = useFeature('ontology');
@@ -121,6 +120,7 @@ function SectionContent({ section }: { section: SidebarSection }) {
   const canDocuments = useFeature('documents');
   const canSheets = useFeature('sheets');
   const canTasks = useFeature('tasks');
+  const canOrchestrations = useFeature('orchestrations');
 
   if (section === 'maps' && canMaps) return <MapsSection collapsed={false} detailOnly />;
   if (section === 'search' && canSearch) return <SearchSection collapsed={false} detailOnly />;
@@ -129,17 +129,15 @@ function SectionContent({ section }: { section: SidebarSection }) {
   if (section === 'graph' && canGraph) return <KnowledgeGraphSection collapsed={false} detailOnly />;
   if (section === 'files' && canFiles) return <FilesSection collapsed={false} detailOnly />;
   if (section === 'datasets' && canDatasets) return <DatasetsSection collapsed={false} detailOnly />;
+  if (section === 'vectors' && canVectors) return <VectorsSection collapsed={false} detailOnly />;
   if (section === 'code') return <CodeSection collapsed={false} detailOnly />;
   if (section === 'slides' && canSlides) return <SlidesSection collapsed={false} detailOnly />;
   if (section === 'documents' && canDocuments) return <DocumentsSection collapsed={false} detailOnly />;
   if (section === 'sheets' && canSheets) return <SheetsSection collapsed={false} detailOnly />;
   if (section === 'tasks' && canTasks) return <TasksSection collapsed={false} detailOnly />;
-  if (section === 'apps' && canApps) return <AppsSection collapsed={false} detailOnly />;
+  if (section === 'orchestrations' && canOrchestrations) return <OrchestrationsSection collapsed={false} detailOnly />;
+  if (section === 'apps') return <AppsSection collapsed={false} detailOnly />;
   if (section === 'marketplace' && canMarketplace) return <MarketplaceSection collapsed={false} detailOnly />;
-  if (section === 'infrastructure' && canSettings) return <InfrastructureSection />;
-  if (section === 'settings') return <SettingsSection collapsed={false} detailOnly />;
-  // Superadmin-only route; the dock only offers it to superadmins.
-  if (section === 'events') return <EventsSection collapsed={false} detailOnly />;
   // Opened by the workspace mark (workspace-switcher.tsx).
   if (section === 'workspaces') return <WorkspacesSection />;
   return null;
@@ -151,7 +149,11 @@ function SectionContent({ section }: { section: SidebarSection }) {
  * workspace mark instead of duplicating a header per column. See topnav.tsx.
  */
 export function SectionPanel() {
-  const activePanelSection = useWorkspaceStore((s) => s.activePanelSection);
+  const storedPanelSection = useWorkspaceStore((s) => s.activePanelSection);
+  const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
+  const pathname = usePathname();
+  // Home is a desk: no column there, whatever the store still holds.
+  const activePanelSection = panelSectionOnPage(storedPanelSection, pathname, currentWorkspaceId);
   const sectionPanelWidth = useWorkspaceStore((s) => s.sectionPanelWidth);
   const setSectionPanelWidth = useWorkspaceStore((s) => s.setSectionPanelWidth);
   const isOpen = activePanelSection !== null;

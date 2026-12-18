@@ -37,7 +37,7 @@ class FakeDiscovery:
 
 
 def _directory(discovery, calls, answers, now=None):
-    async def call_app(transport, project, instance_id, request):
+    async def call_app(transport, project, instance_id, request, *, service_account=""):
         calls.append((instance_id, request))
         answer = answers.pop(0) if answers else pb.HttpResponse(status=200, body=b"ok")
         if isinstance(answer, Exception):
@@ -315,7 +315,7 @@ def test_an_upload_the_browser_drops_frees_its_slot_at_once(broker):
     seen: dict = {}
     apps: list[asyncio.Task] = []
 
-    async def module(transport, project, instance_id, request):
+    async def module(transport, project, instance_id, request, *, service_account=""):
         nc = await transport.connect()
 
         async def app():  # runs in the module's process, apart from this call
@@ -363,7 +363,7 @@ def test_a_response_that_breaks_off_raises_and_closing_tells_the_module(broker):
     async def scenario():
         held: list = []
 
-        async def module(transport, project, instance_id, request):
+        async def module(transport, project, instance_id, request, *, service_account=""):
             source = BodySource(await transport.connect())
             await source.start()
             held.append(source)
@@ -404,6 +404,25 @@ def test_the_workspace_reaches_the_module():
     )
 
     assert (calls[0][1].user_id, calls[0][1].workspace_id) == ("u-1", "ws-1")
+
+
+def test_the_drives_nexus_decided_reach_the_module():
+    """#1988: what the user may do with Platform Files and Organization Files in the
+    workspace travels with the request; nothing said reads as empty."""
+    calls: list = []
+    directory = _directory(FakeDiscovery([_instance("acme.research", "i-1", CONSOLE)]), calls, [])
+    drives = {"platform_files": "read", "org_files": "write"}
+
+    async def forward(**fields) -> None:
+        await directory.forward(
+            "acme.research", "console", AppRequest("GET", "/", user_id="u-1", **fields)
+        )
+
+    asyncio.run(forward(workspace_id="ws-1", drives=drives))
+    asyncio.run(forward())
+
+    assert (calls[0][1].platform_files, calls[0][1].org_files) == ("read", "write")
+    assert (calls[1][1].platform_files, calls[1][1].org_files) == ("", "")
 
 
 @pytest.mark.parametrize("code", ["APP_ERROR", "DEADLINE_EXCEEDED"])

@@ -1,4 +1,7 @@
 import type { DictionaryTerm } from './ontology-dictionary-tree';
+import { featureReturnPath } from '@/lib/feature-return-path';
+import { dictionaryFilesRoute } from './ontology-file-filter';
+import { systemFilterRoute } from './ontology-system-filter';
 
 export const termViews = {
   entity: 'classes', relationship: 'relations', attribute: 'attributes',
@@ -58,7 +61,7 @@ export function viewRoute(current: string, view: string) {
   if (view === 'system') return systemRoute(current);
   const params = new URLSearchParams(current);
   const filters = dictionaryFilters(current);
-  const canvasView = ['details', 'network', 'overview'].includes(view);
+  const canvasView = ['details', 'network', 'overview', 'hierarchy'].includes(view);
   if (view === 'details') {
     const selectedKind = params.get('termType');
     const selectedView = selectedKind && Object.prototype.hasOwnProperty.call(termViews, selectedKind) ? termViews[selectedKind as DictionaryTerm['type']] : undefined;
@@ -104,20 +107,13 @@ export function normalizeOntologyRoute(current: string): URLSearchParams {
   return params;
 }
 
-/** Store navigation only, separately for each workspace and browser tab. */
-export function rememberOntologyRoute(workspaceId: string, current: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.sessionStorage.setItem(`ontology-route:${workspaceId}`, normalizeOntologyRoute(current).toString());
-  } catch { /* Navigation still works when browser storage is unavailable. */ }
-}
-
+/**
+ * The last Ontology route of ``workspaceId`` in this tab (`feature-return-path`, written by
+ * the workspace shell), normalized; the dashboard when there is none.
+ */
 export function lastOntologyRoute(workspaceId: string | null): URLSearchParams {
-  let saved = '';
-  if (workspaceId && typeof window !== 'undefined') {
-    try { saved = window.sessionStorage.getItem(`ontology-route:${workspaceId}`) || ''; } catch { /* Use the default. */ }
-  }
-  return normalizeOntologyRoute(saved);
+  const saved = workspaceId ? featureReturnPath(workspaceId, 'ontology', '') : '';
+  return normalizeOntologyRoute(saved.split('?')[1] ?? '');
 }
 
 /** System navigation preserves file scope and the user's dictionary type filter. */
@@ -129,4 +125,10 @@ export function systemRoute(current: string, systemId?: string, subsystemId?: st
   if (subsystemId) params.set('subsystem', subsystemId);
   if (processId) params.set('process', processId);
   return params;
+}
+
+/** Systems, ontology files and OWL type filters on the dictionary sidebar. */
+export function clearDictionarySidebarFilters(query: string): URLSearchParams {
+  const files = dictionaryFilesRoute(systemFilterRoute(query, []).toString(), []);
+  return dictionaryFiltersRoute(files.toString(), []);
 }

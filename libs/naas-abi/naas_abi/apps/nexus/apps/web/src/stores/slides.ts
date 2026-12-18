@@ -2,6 +2,7 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { invalidateOfficeProjects } from '@/lib/office-lists';
 
 export interface SlidesProject {
   slug: string;
@@ -194,6 +195,8 @@ export function isSlidesWriteTool(
 
 export function dispatchSlidesDeckUpdated(detail: SlidesDeckUpdatedDetail = {}) {
   if (typeof window === 'undefined') return;
+  // The write happened elsewhere (Abi's tool, another client): the gallery lists are read again.
+  invalidateOfficeProjects('slides');
   window.dispatchEvent(
     new CustomEvent<SlidesDeckUpdatedDetail>(SLIDES_DECK_UPDATED_EVENT, { detail }),
   );

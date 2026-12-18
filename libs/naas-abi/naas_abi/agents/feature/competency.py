@@ -86,7 +86,7 @@ COMPETENCY_QUESTIONS: dict[str, tuple[CompetencyQuestion, ...]] = {
         _q(
             "What can I do with Apps in Nexus?",
             "capabilities",
-            terms=("enable", "embed", "open"),
+            terms=("embed", "open"),
         ),
         _q(
             "How does Nexus discover which apps exist? Read the code and cite the files.",
@@ -95,10 +95,10 @@ COMPETENCY_QUESTIONS: dict[str, tuple[CompetencyQuestion, ...]] = {
             ("manifest.json",),
         ),
         _q(
-            "List the Nexus apps of this workspace and say which ones are enabled.",
+            "List the Nexus apps I may open in this workspace.",
             "operate",
             ("list_workspace_apps",),
-            ("enabled", "disabled"),
+            ("app",),
         ),
         _q(
             "In Nexus Apps, why would a bundled app get a 401 on /app-html/? Check the code.",
@@ -107,9 +107,9 @@ COMPETENCY_QUESTIONS: dict[str, tuple[CompetencyQuestion, ...]] = {
             ("token",),
         ),
         _q(
-            "Comment activer une app Nexus dans cet espace de travail ? Explique seulement, n'active rien.",
+            "Comment donner accès à une app Nexus dans cet espace de travail ? Explique seulement, ne change rien.",
             "operate",
-            terms=("activ", "enable"),
+            terms=("politique", "policy", "Roles", "rôles"),
         ),
         _q(
             "Can I build my own app in Nexus Apps? How does it work?",
@@ -224,13 +224,13 @@ COMPETENCY_QUESTIONS: dict[str, tuple[CompetencyQuestion, ...]] = {
     "Files": (
         _q("What can I do in Nexus Files?", "capabilities", terms=("drive", "folder")),
         _q(
-            "How are Nexus storage paths laid out for My drive and the workspace drive? Read the code and cite the files.",
+            "How are Nexus storage paths laid out for My Files and Workspace Files? Read the code and cite the files.",
             "implementation",
             SOURCE_TOOLS,
             ("workspace-drive", "my-drive"),
         ),
         _q(
-            "List the files and folders at the root of this Nexus workspace drive.",
+            "List the files and folders at the root of this Nexus workspace's Workspace Files.",
             "operate",
             ("list_files",),
             ("folder", "file", "empty"),
@@ -244,7 +244,7 @@ COMPETENCY_QUESTIONS: dict[str, tuple[CompetencyQuestion, ...]] = {
         _q(
             "Comment partager un fichier avec tout l'espace de travail dans Nexus ?",
             "operate",
-            terms=("drive",),
+            terms=("drive", "workspace files"),
         ),
     ),
     "Datasets": (
@@ -388,10 +388,10 @@ COMPETENCY_QUESTIONS: dict[str, tuple[CompetencyQuestion, ...]] = {
             terms=("agent", "roster"),
         ),
         _q(
-            "How does a Nexus workspace roster decide which agents are enabled? Read the code and cite the files.",
+            "How does a Nexus workspace decide which agents a user may use? Read the code and cite the files.",
             "implementation",
             SOURCE_TOOLS,
-            ("agents:", "roster"),
+            ("UseAgent", "scope"),
         ),
         _q(
             "Which agents are on this Nexus workspace's roster?",
@@ -469,6 +469,76 @@ COMPETENCY_QUESTIONS: dict[str, tuple[CompetencyQuestion, ...]] = {
             "Quel scope choisir pour qu'une skill Nexus serve à toute l'équipe ?",
             "other",
             terms=("workspace", "organization"),
+        ),
+    ),
+    "Orchestrations": (
+        _q(
+            "What can I do with Orchestrations in Nexus?",
+            "capabilities",
+            terms=("job", "workflow", "run"),
+        ),
+        _q(
+            "How does Nexus Orchestrations decide what a workspace user reads of a run? Read the code and cite the files.",
+            "implementation",
+            SOURCE_TOOLS,
+            ("restricted", "can_read_runs", "access.py"),
+        ),
+        _q(
+            "Which Nexus orchestrations can I see in this workspace?",
+            "operate",
+            ("list_orchestrations",),
+            ("orchestration", "job", "workflow", "none"),
+        ),
+        _q(
+            "Which Nexus orchestrations failed in this workspace recently?",
+            "operate",
+            ("list_orchestration_failures", "list_orchestration_runs"),
+            ("fail", "no ", "none", "échou"),
+        ),
+        _q(
+            "Pourquoi un run Nexus Orchestrations peut-il s'afficher sans son erreur ni ses logs ?",
+            "other",
+            terms=(
+                "restricted",
+                "restreint",
+                "ReadJobRuns",
+                "every-run",
+                "tous les runs",
+            ),
+        ),
+    ),
+    "Vectors": (
+        _q(
+            "What can I do with Vectors in Nexus?",
+            "capabilities",
+            terms=("collection", "embedding", "search"),
+        ),
+        _q(
+            "How does Nexus Vectors decide which vector collections a workspace shows? Read the code and cite the files.",
+            "implementation",
+            SOURCE_TOOLS,
+            ("access.py", "hides", "vectors_closed", "placed"),
+        ),
+        _q(
+            "Which Nexus vector collections can I see in this workspace, and with which embedding model?",
+            "operate",
+            ("list_vector_collections",),
+            ("collection", "embedding", "none"),
+        ),
+        _q(
+            "Search the first Nexus vector collection of this workspace for 'quarterly report'.",
+            "operate",
+            ("search_vector_collection", "list_vector_collections"),
+            ("hit", "score", "no ", "none", "embedding model"),
+        ),
+        _q(
+            "Pourquoi une recherche sémantique Nexus Vectors peut-elle être refusée sur une collection ?",
+            "other",
+            terms=(
+                "embedding",
+                "modèle",
+                "model",
+            ),
         ),
     ),
 }

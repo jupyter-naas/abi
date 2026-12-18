@@ -24,6 +24,7 @@ def _bare_engine(primaries: list) -> Engine:
     engine._Engine__nats_primary_adapters = primaries  # type: ignore[attr-defined]
     engine._Engine__nats_runtime_started = bool(primaries)  # type: ignore[attr-defined]
     engine._Engine__job_loader = None  # type: ignore[attr-defined]
+    engine._Engine__action_log = None  # type: ignore[attr-defined]
     engine._Engine__ownership = None  # type: ignore[attr-defined]
     engine._Engine__serving_lock = threading.RLock()  # type: ignore[attr-defined]
     engine._Engine__job_loader_lock = threading.Lock()  # type: ignore[attr-defined]

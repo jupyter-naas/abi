@@ -1,0 +1,99 @@
+/* The rows grid of a table's data (dataset previews, query results, any tabular view). */
+
+.data-grid {
+  /* The data browser's colours when inside it, the same defaults elsewhere. */
+  --data-grid-hover: var(--data-row-hover, var(--surface-subtle-hex, var(--muted-bg-hex)));
+  --data-grid-number: var(--data-json-number, #1D4ED8);
+  --data-grid-boolean: var(--data-json-boolean, #7E22CE);
+  --data-grid-null: var(--data-json-null, #64748B);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dark .data-grid {
+  --data-grid-number: var(--data-json-number, #93C5FD);
+  --data-grid-boolean: var(--data-json-boolean, #D8B4FE);
+  --data-grid-null: var(--data-json-null, #94A3B8);
+}
+
+.data-grid-scroll {
+  max-height: 560px;
+  overflow: auto;
+  border: 1px solid var(--border-hex);
+  border-radius: var(--org-border-radius, 0px);
+}
+
+.data-grid-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.data-grid-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-hex);
+  font-family: inherit;
+  font-weight: var(--font-weight-semibold);
+  text-align: left;
+  white-space: nowrap;
+  background-color: var(--muted-bg-hex);
+}
+
+.data-grid-col-name {
+  display: block;
+}
+
+.data-grid-col-type {
+  display: block;
+  font-size: 10px;
+  font-weight: var(--font-weight-normal);
+  color: var(--muted-foreground-hex);
+}
+
+.data-grid-table td {
+  max-width: 320px;
+  padding: 5px 10px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--border-hex);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.data-grid-table tbody tr:hover td {
+  background-color: var(--data-grid-hover);
+}
+
+.data-grid-rownum {
+  width: 1%;
+  text-align: right !important;
+  color: var(--muted-foreground-hex);
+}
+
+.data-grid-cell-number {
+  text-align: right;
+}
+
+.data-grid-number {
+  font-variant-numeric: tabular-nums;
+  color: var(--data-grid-number);
+}
+
+.data-grid-boolean {
+  color: var(--data-grid-boolean);
+}
+
+.data-grid-null {
+  font-style: italic;
+  color: var(--data-grid-null);
+}
+
+.data-grid-footer {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}

@@ -18,28 +18,34 @@ from uuid import uuid4
 
 import jinja2
 import yaml
+from naas_abi_core.engine.nats_nkeys import PREFIX_ACCOUNT, KeyPair
 from rich.prompt import Prompt
 
 import naas_abi_cli
 
 from ..admin_credentials import (
     ADMIN_EMAIL,
-    ADMIN_EMAIL_KEY,
-    ADMIN_PASSWORD_KEY,
+    IDP_CLIENT_SECRET,
+    NATS_CALLOUT_ISSUER,
+    NATS_CALLOUT_SEED,
     NATS_PASSWORDS,
-    ensure_admin_credentials,
+    ensure_idp_client_secret,
+    ensure_idp_service_key,
+    ensure_nats_callout_seed,
     ensure_nats_passwords,
-    ensure_nats_secret,
-    generate_admin_password,
+    generate_data_service_secret,
     generate_nats_password,
 )
+from ..private_dir import is_secret_file, private_directory, private_file
 from .local import (
     DEFAULT_ENV_VALUES,
     _build_hosts_from_domain,
     _build_nexus_api_url,
+    _discovery_project,
     _read_env_vars,
     compose_project_name,
     project_uses_nats,
+    upgrade_data_service_config,
 )
 
 COMPOSE_FILE = "docker-compose.dokploy.yml"
@@ -70,6 +76,7 @@ _LOCAL_FILES = (
     "docker/postgres/initdb/005-create-ducklake-db.sql",
     "docker/nats/nats.conf",
     "docker/dagster/dagster.yaml",
+    "docker/jaeger/jaeger.yaml",
 )
 _CODING_FILES = (
     "docker/postgres/initdb/003-create-coder-db.sql",
@@ -96,7 +103,11 @@ def _stack_name(project_path: str) -> str:
 
 
 def _render_compose(
-    nats: bool, include_coding: bool, wildcard_cert: bool, seed_keys: list[str]
+    nats: bool,
+    include_coding: bool,
+    wildcard_cert: bool,
+    seed_keys: list[str],
+    discovery_project: str,
 ) -> str:
     with open(
         os.path.join(_templates("dokploy"), COMPOSE_FILE), "r", encoding="utf-8"
@@ -109,6 +120,7 @@ def _render_compose(
         trim_blocks=True,
     ).render(
         NATS=nats,
+        DISCOVERY_PROJECT=discovery_project,
         INCLUDE_CODING=include_coding,
         CODER_WILDCARD_CERT=wildcard_cert,
         SECRETS_DIR=SECRETS_DIR,
@@ -249,17 +261,22 @@ def _secret_adapters_block(lines: list[str]) -> _AdaptersBlock:
     return _AdaptersBlock(start, end, items, item_indent)
 
 
-def _rendered_adapters(config: str, project_path: str) -> list:
-    """The secret adapters the engine reads from ``config``, rendered with
-    empty secrets (Jinja tags and includes resolved)."""
+def _rendered(config: str, project_path: str) -> object:
+    """``config`` as the engine reads it, rendered with empty secrets (Jinja
+    tags and includes resolved)."""
     from naas_abi_core.engine.engine_configuration.EngineConfiguration import (
         EngineConfiguration,
     )
 
     try:
-        data = EngineConfiguration.render_without_secrets(config, base_dir=project_path)
+        return EngineConfiguration.render_without_secrets(config, base_dir=project_path)
     except (jinja2.TemplateError, yaml.YAMLError) as error:
         raise DokployDeployError(f"Cannot read config.local.yaml: {error!r}") from error
+
+
+def _rendered_adapters(config: str, project_path: str) -> list:
+    """The secret adapters the engine reads from ``config``."""
+    data = _rendered(config, project_path)
     services = data.get("services") if isinstance(data, dict) else None
     secret = services.get("secret") if isinstance(services, dict) else None
     if not isinstance(secret, dict) or "secret_adapters" not in secret:
@@ -316,8 +333,104 @@ def _check_dotenv_paths(adapters: list) -> None:
                 )
 
 
+_TELEMETRY_KEY = re.compile(r"telemetry[ \t]*:")
+_KEY_LINE = re.compile(r"(?P<indent>[ \t]+)(?P<key>[A-Za-z_][A-Za-z0-9_-]*)[ \t]*:")
+_INDENTED_COMMENT = re.compile(r"[ \t]+#")
+# A commented-out key (`# sample_ratio: 0.1`) is the user's: it stays.
+_COMMENTED_KEY = re.compile(r"[ \t]+#[ \t]*[A-Za-z_][A-Za-z0-9_-]*[ \t]*:")
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" \t"))
+
+
+def _value_end(lines: list[str], index: int, key_indent: int) -> int:
+    """The index of the first line after a value that starts at ``index``:
+    the lines indented deeper than its key, blank lines among them."""
+    while index < len(lines):
+        if lines[index].strip():
+            if _indent(lines[index]) <= key_indent:
+                return index
+            index += 1
+            continue
+        after = index
+        while after < len(lines) and not lines[after].strip():
+            after += 1
+        if after == len(lines) or _indent(lines[after]) <= key_indent:
+            return index  # blank lines after the value are not part of it
+        index = after
+    return index
+
+
+def _without_trace_ui(config: str, project_path: str) -> str:
+    """``config`` without ``telemetry.ui_url``: its line, the lines of its
+    value, and the comment lines right above it (not a commented-out key).
+
+    The Jaeger UI has no host port and no route on Dokploy, so no link to it:
+    the Nexus System app reads traces through the API at ``query_url``. Nexus
+    reads them at ``ui_url`` when ``query_url`` is not set, so a config with
+    ``ui_url`` and no ``query_url`` is refused rather than left with no
+    traces. The other lines of the file are kept as they are.
+    """
+    data = _rendered(config, project_path)
+    telemetry = data.get("telemetry") if isinstance(data, dict) else None
+    if not isinstance(telemetry, dict) or not telemetry.get("ui_url"):
+        return config
+    if not telemetry.get("query_url"):
+        raise DokployDeployError(
+            "config.local.yaml sets telemetry.ui_url but not telemetry.query_url. "
+            "Nexus reads traces at ui_url when query_url is not set, and on "
+            "Dokploy the Jaeger UI is not reachable. Add "
+            '`query_url: "http://jaeger:16686"` to the telemetry block of '
+            "config.local.yaml and rerun."
+        )
+
+    lines = config.splitlines(keepends=True)
+    kept: list[str] = []
+    in_telemetry = False
+    block_indent: int | None = None
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
+        # A top-level key starts or ends the telemetry block.
+        if line[:1] not in ("", " ", "\t", "#", "\n", "{"):
+            in_telemetry = bool(_TELEMETRY_KEY.match(line))
+            block_indent = None
+        key = _KEY_LINE.match(line) if in_telemetry else None
+        if key is not None:
+            if block_indent is None:
+                block_indent = len(key.group("indent"))
+            if (
+                key.group("key") == "ui_url"
+                and len(key.group("indent")) == block_indent
+            ):
+                while (
+                    kept
+                    and _INDENTED_COMMENT.match(kept[-1])
+                    and not _COMMENTED_KEY.match(kept[-1])
+                ):
+                    kept.pop()
+                index = _value_end(lines, index, block_indent)
+                continue
+        kept.append(line)
+    result = "".join(kept)
+
+    data = _rendered(result, project_path)
+    telemetry = data.get("telemetry") if isinstance(data, dict) else None
+    if isinstance(telemetry, dict) and telemetry.get("ui_url"):
+        raise DokployDeployError(
+            "Cannot remove telemetry.ui_url for Dokploy, where the Jaeger UI is "
+            "not reachable: write `ui_url:` on its own line of the telemetry "
+            "block in config.local.yaml itself (not in a flow mapping `{...}`, "
+            "an included file or under a quoted key), or remove it, and rerun."
+        )
+    return result
+
+
 def _dokploy_config(local_config: str, include_coding: bool, project_path: str) -> str:
-    """config.dokploy.yaml: config.local.yaml with Dokploy's secret adapters.
+    """config.dokploy.yaml: config.local.yaml with Dokploy's secret adapters,
+    and without ``telemetry.ui_url``.
 
     The project's adapters are kept line for line. A dotenv on the abi_secrets
     volume goes where the project's `.env` dotenv is (or after its first
@@ -330,9 +443,12 @@ def _dokploy_config(local_config: str, include_coding: bool, project_path: str) 
         "# stack sets ENV=dokploy, so the engine reads this file.\n"
     )
     crlf = "\r\n" in local_config
-    local_config = local_config.replace("\r\n", "\n")
+    # An older project reaches Redis, Qdrant and the broker's monitoring port
+    # as before they took credentials.
+    local_config = upgrade_data_service_config(local_config.replace("\r\n", "\n"))
     if not local_config.endswith("\n"):
         local_config += "\n"
+    local_config = _without_trace_ui(local_config, project_path)
     adapters = _rendered_adapters(local_config, project_path)
     _check_dotenv_paths(adapters)
 
@@ -423,6 +539,13 @@ def _fixed(value: str) -> Callable[[], str]:
     return factory
 
 
+def _new_idp_service_key() -> str:
+    """A service key (``abi_sk_...``) for module/<project>/idp."""
+    from naas_abi_core.services.iam import keys
+
+    return keys.generate_key("service").value
+
+
 def _env_layout(
     *,
     stack_name: str,
@@ -454,12 +577,7 @@ def _env_layout(
         ("NEXUS_WEB_IMAGE", fixed(DEFAULT_ENV_VALUES["NEXUS_WEB_IMAGE"])),
         ("NEXUS_WEB_TAG", fixed(DEFAULT_ENV_VALUES["NEXUS_WEB_TAG"])),
     ]
-    admin: list[tuple[str, Callable[[], str]]] = [
-        (ADMIN_EMAIL_KEY, fixed(ADMIN_EMAIL)),
-        (ADMIN_PASSWORD_KEY, generate_admin_password),
-    ]
     infrastructure: list[tuple[str, Callable[[], str]]] = [
-        ("ABI_API_KEY", uuid),
         ("POSTGRES_USER", fixed(DEFAULT_ENV_VALUES["POSTGRES_USER"])),
         ("POSTGRES_PASSWORD", uuid),
         ("POSTGRES_DB", fixed(DEFAULT_ENV_VALUES["POSTGRES_DB"])),
@@ -470,14 +588,32 @@ def _env_layout(
         ("MINIO_ROOT_USER", fixed(DEFAULT_ENV_VALUES["MINIO_ROOT_USER"])),
         ("MINIO_ROOT_PASSWORD", uuid),
         ("FUSEKI_ADMIN_PASSWORD", uuid),
+        # Fuseki, Redis and Qdrant refuse to start without these.
+        ("FUSEKI_ENGINE_PASSWORD", generate_data_service_secret),
+        ("REDIS_PASSWORD", generate_data_service_secret),
+        ("QDRANT_API_KEY", generate_data_service_secret),
         (
             "FUSEKI_COMPACT_INTERVAL_SECONDS",
             fixed(DEFAULT_ENV_VALUES["FUSEKI_COMPACT_INTERVAL_SECONDS"]),
         ),
     ]
+    sign_in: list[tuple[str, Callable[[], str]]] = []
     if nats:
         infrastructure += [(key, generate_nats_password) for key in NATS_PASSWORDS]
-        infrastructure.append(("NATS_JWT_SECRET", lambda: secrets.token_urlsafe(48)))
+        # The account key the broker's auth callout is signed with: the seed
+        # stays with the engine, nats.conf trusts its public key.
+        callout = KeyPair.create(PREFIX_ACCOUNT)
+        infrastructure += [
+            (NATS_CALLOUT_SEED, lambda: callout.seed),
+            (NATS_CALLOUT_ISSUER, lambda: callout.public_key),
+        ]
+        sign_in = [
+            # Nexus signs in to the built-in identity provider as this client.
+            (IDP_CLIENT_SECRET, lambda: secrets.token_urlsafe(32)),
+            # The service key of module/<project>/idp: the engine registers it
+            # at boot and approves the IdP's own manifest.
+            ("IDP_SERVICE_KEY", _new_idp_service_key),
+        ]
     else:
         infrastructure += [
             ("RABBITMQ_USER", fixed(DEFAULT_ENV_VALUES["RABBITMQ_USER"])),
@@ -486,9 +622,18 @@ def _env_layout(
 
     sections = [
         ("Stack: hosts and routing", stack),
-        ("Nexus admin login (generated for this stack)", admin),
         ("Infrastructure (generated)", infrastructure),
     ]
+    if sign_in:
+        sections.append(
+            (
+                (
+                    "Sign-in: the built-in identity provider. There is no admin "
+                    f"password: {ADMIN_EMAIL} signs in with the code it emails."
+                ),
+                sign_in,
+            )
+        )
     if include_coding:
         coding: list[tuple[str, Callable[[], str]]] = []
         if wildcard_resolver:
@@ -619,8 +764,12 @@ def _backup_env(project_path: str, env_path: Path) -> str | None:
         return None
     timestamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     backup_path = os.path.join(project_path, BACKUP_DIRECTORY, timestamp)
-    os.makedirs(backup_path, exist_ok=True)
-    shutil.copy2(env_path, os.path.join(backup_path, ENV_FILE))
+    # A copy of the secrets: every level its owner's only.
+    private_directory(os.path.join(project_path, os.path.dirname(BACKUP_DIRECTORY)))
+    private_directory(backup_path)
+    backup_file = os.path.join(backup_path, ENV_FILE)
+    private_file(backup_file)
+    shutil.copyfile(env_path, backup_file)
     return backup_path
 
 
@@ -655,7 +804,12 @@ def _print_next_steps(
             "--wildcard-cert-resolver <name>."
         )
     print(
-        f"5. Deploy, then sign in at https://{web} with the admin login in {ENV_FILE}."
+        f"5. Deploy, then sign in at https://{web} as {ADMIN_EMAIL}: the built-in "
+        "identity provider emails a code (there is no password). It starts once "
+        'its service key exists: see "Sign-in" in the guide.'
+    )
+    print(
+        "Guide: https://github.com/jupyter-naas/abi/blob/main/docs/site/docs/user-guide/deploy/dokploy.md\n"
     )
     print("Guide: https://docs.naas.ai/user-guide/deploy/dokploy.md\n")
 
@@ -755,6 +909,7 @@ def setup_dokploy_deploy(
             include_coding=include_coding,
             wildcard_cert=wildcard_cert,
             seed_keys=seed_keys,
+            discovery_project=_discovery_project(project_path),
         ),
         CONFIG_FILE: dokploy_config,
         **_render_deploy_files(
@@ -767,9 +922,7 @@ def setup_dokploy_deploy(
             },
         ),
     }
-    files[ENV_FILE], empty = _render_env(
-        sections, existing, overrides, regenerate
-    )
+    files[ENV_FILE], empty = _render_env(sections, existing, overrides, regenerate)
     # Dokploy writes the Environment tab to .env in the build context: keep it
     # out of the image.
     for name, entries in (
@@ -787,15 +940,18 @@ def setup_dokploy_deploy(
     for name, content in files.items():
         target = os.path.join(project_path, name)
         os.makedirs(os.path.dirname(target), exist_ok=True)
+        if is_secret_file(name):
+            private_file(target)
         with open(target, "w", encoding="utf-8", newline="") as out:
             out.write(content)
 
     # Validators: they keep valid values and replace a shipped default or a
     # value too short to be safe.
-    ensure_admin_credentials(env_path)
     if nats:
         ensure_nats_passwords(env_path)
-        ensure_nats_secret(env_path)
+        ensure_nats_callout_seed(env_path)
+        ensure_idp_client_secret(env_path)
+        ensure_idp_service_key(env_path)
 
     _print_next_steps(
         hosts, include_coding=include_coding, wildcard_cert=wildcard_cert, empty=empty

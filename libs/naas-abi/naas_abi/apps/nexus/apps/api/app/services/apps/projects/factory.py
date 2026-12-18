@@ -9,6 +9,9 @@ from __future__ import annotations
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
+from naas_abi.apps.nexus.apps.api.app.services.apps.projects.adapters.secondary.event_log import (
+    AppSubmissionLogEvents,
+)
 from naas_abi.apps.nexus.apps.api.app.services.apps.projects.adapters.secondary.github import (
     GitHubAppRepoPublisher,
 )
@@ -27,6 +30,10 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.projects.port import (
 from naas_abi.apps.nexus.apps.api.app.services.apps.projects.service import (
     AppProjectsService,
 )
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
+    ensure_shared_repo,
+)
+from naas_abi_core.engine.call_context import as_service_account
 
 
 class AppProjectsUnavailableError(AppProjectError):
@@ -41,6 +48,14 @@ def _engine_services() -> Any:
     from naas_abi import ABIModule
 
     return ABIModule.get_instance().engine.services
+
+
+def _engine_events() -> Any | None:
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (
+        engine_events,
+    )
+
+    return engine_events()
 
 
 def _module_source() -> ModuleAppSourceDisk:
@@ -83,7 +98,9 @@ def build_app_projects_service(
     owner, _, name = repo_id.partition("/")
     if (id(sc), repo_id) not in _ENSURED_REPOS:
         try:
-            sc.ensure_repo(owner=owner, name=name)
+            # The shared repository is the platform's: Nexus ensures it as itself.
+            with as_service_account("api"):
+                ensure_shared_repo(sc, owner=owner, name=name)
         except Exception as exc:  # noqa: BLE001
             raise AppProjectsUnavailableError("Git storage (Forgejo) is not reachable.") from exc
         _ENSURED_REPOS.add((id(sc), repo_id))
@@ -92,4 +109,5 @@ def build_app_projects_service(
         drafts=AppDraftStoreObjectStorage(storage),
         module_source=_module_source(),
         publisher=_publisher(),
+        submissions=AppSubmissionLogEvents(_engine_events),
     )

@@ -16,6 +16,7 @@ the registry knows which provider's factory to route through.
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any, Literal
 
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -28,8 +29,17 @@ from naas_abi_core.models.Model import (
     ModelProviderLike,
 )
 
+# What a caller does with a model (the model_registry catalog's actions).
+UseAction = Literal["Chat", "ChatStream", "Embed"]
+ModelAction = Literal["Resolve", "Chat", "ChatStream", "Embed"]
+
 ChatProviderFactory = Callable[[str], BaseChatModel]
 EmbeddingProviderFactory = Callable[[str], Embeddings]
+
+
+# A host's answer to "which chat model does this container use instead of this one":
+# ``(container, canonical_id) -> canonical_id`` (``register_model_substitute``).
+ModelSubstitute = Callable[[str | None, str], str]
 
 
 class ModelNotFoundError(Exception):
@@ -85,6 +95,19 @@ class IModelRegistry:
         factory: EmbeddingProviderFactory,
     ) -> None:
         """Register a generic embedding-model constructor for a provider."""
+        raise NotImplementedError
+
+    def register_model_substitute(self, substitute: ModelSubstitute) -> None:
+        """Let a host say which chat model a container uses instead of the one asked
+        (``substitute(container, canonical_id) -> canonical_id``, or raise
+        ``PermissionDeniedError`` to refuse it there). One substitute; a later
+        registration replaces it. Core does not know why (Nexus: a workspace's
+        offer)."""
+        raise NotImplementedError
+
+    def substitute_chat_model(self, canonical_id: str, container: str | None) -> str:
+        """The chat model used for ``canonical_id`` in ``container``: itself without a
+        substitute. Never for an embedding model."""
         raise NotImplementedError
 
     # ------------------------------------------------------------------ lookup
@@ -178,4 +201,25 @@ class IModelRegistry:
 
     def list_registered_models(self) -> list[tuple[str, Model]]:
         """Return catalog entries with their canonical identifiers."""
+        raise NotImplementedError
+
+    # ------------------------------------------------------------------ authorization
+
+    def authorize_use(self, canonical_id: str, action: UseAction) -> dict[str, Any]:
+        """Require ``model_registry:<action>`` (``Chat``, ``ChatStream`` or
+        ``Embed``) on the model for the current caller. Returns the run
+        configuration to invoke the model with, marking it authorized."""
+        raise NotImplementedError
+
+    def resolve_ref(
+        self,
+        canonical_id: str,
+        *,
+        kind: str = "",
+        provider: str | None = None,
+        model_id: str = "",
+        action: ModelAction = "Resolve",
+    ) -> tuple[Model, dict[str, Any] | None]:
+        """A model reference as a remote caller names it, checked with the
+        operation's action; for a use, the run configuration to invoke it with."""
         raise NotImplementedError

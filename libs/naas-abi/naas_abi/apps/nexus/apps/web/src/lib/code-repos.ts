@@ -1,0 +1,43 @@
+import {
+  FEATURE_LIST_TTL_MS,
+  defineWorkspaceList,
+  peekList,
+  prefetchList,
+  readList,
+} from '@/lib/feature-list-cache';
+import { pathUnder, type ReadOptions } from '@/lib/resource-cache';
+import { authFetch } from '@/stores/auth';
+
+/**
+ * A workspace's code repositories (`GET /api/coding-environments/repos?workspace_id=`), read
+ * by the Code panel, the repositories page and each repository's pages: one answer per
+ * workspace on the resource cache (`lib/feature-list-cache.ts`).
+ *
+ * Dropped by a repository created (or deleted) under `/api/coding-environments/repos` and by
+ * the default repository changing. A push from a sandbox changes a repository's `empty` and
+ * branches without going through this tab: a repository's own pages read with `force`
+ * (callers at the same time still share one request), the lists do not.
+ */
+export const CODE_REPOS = defineWorkspaceList(
+  'code-repos',
+  FEATURE_LIST_TTL_MS.codeRepos,
+  (path) => pathUnder(path, '/api/coding-environments/repos') || path === '/api/coding-environments/default-repo',
+);
+
+const reposUrl = (workspaceId: string) => `/api/coding-environments/repos?workspace_id=${encodeURIComponent(workspaceId)}`;
+const asRows = <T,>(body: unknown): T[] => (Array.isArray(body) ? (body as T[]) : []);
+
+/** The repositories held for the workspace (any age, no request); null when none is held. */
+export function peekCodeRepos<T>(workspaceId: string): { data: T[]; fresh: boolean } | null {
+  return workspaceId ? peekList(CODE_REPOS, { workspaceId }, asRows<T>) : null;
+}
+
+/** `GET /api/coding-environments/repos`, shared by every caller. */
+export function readCodeRepos(workspaceId: string, options?: ReadOptions): Promise<Response> {
+  return readList(CODE_REPOS, { workspaceId }, () => authFetch(reposUrl(workspaceId)), options);
+}
+
+/** Warm the repositories (rail hover on Code). */
+export function prefetchCodeRepos(workspaceId: string): void {
+  if (workspaceId) prefetchList(CODE_REPOS, { workspaceId }, () => authFetch(reposUrl(workspaceId)));
+}

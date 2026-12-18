@@ -54,7 +54,86 @@ def test_a_generated_stack_runs_on_nats_by_default(tmp_path: Path) -> None:
     for name, service in services.items():
         if name != "nats" and not service.get("profiles"):
             assert service.get("image") or service.get("build"), name
-    assert len(_env_values(tmp_path / ".env")["NATS_JWT_SECRET"]) >= 32
+    env = _env_values(tmp_path / ".env")
+    assert env["NATS_AUTH_CALLOUT_SEED"].startswith("SA")
+    assert "NATS_JWT_SECRET" not in env
+
+
+def test_a_generated_nats_stack_runs_the_idp_in_its_own_container(
+    tmp_path: Path,
+) -> None:
+    setup_local_deploy(str(tmp_path), base_domain="localhost", nats=True)
+    compose = (tmp_path / "docker-compose.yml").read_text()
+    idp = _services(tmp_path / "docker-compose.yml")["idp"]
+
+    # SDK-only: built from the provider's folder with the proto and SDK contexts.
+    assert idp["build"] == {
+        "context": "./.abi/libs/naas-abi-idp",
+        "additional_contexts": {
+            "abi_proto": "./.abi/libs/naas-abi-proto",
+            "abi_sdk": "./.abi/libs/naas-abi-sdk",
+        },
+    }
+    # Nothing of the engine's is mounted: not the project, not .env, not storage.
+    assert "volumes" not in idp and "env_file" not in idp
+    assert idp["networks"] == ["abi-network"] and idp["restart"] == "unless-stopped"
+    environment = dict(e.split("=", 1) for e in idp["environment"])
+    assert environment["ABI_NATS_URL"] == "nats://nats:4222"  # no login in the URL
+    assert environment["ABI_SERVICE_KEY"] == "${IDP_SERVICE_KEY:-}"
+    assert re.fullmatch(r"[A-Za-z0-9_-]{1,64}", environment["ABI_DISCOVERY_PROJECT"])
+    assert environment["ABI_IDP_ISSUER"] == "${NEXUS_API_URL}/idp"
+    assert (
+        environment["ABI_IDP_REDIRECT_URIS"]
+        == "${NEXUS_API_URL}/api/auth/oidc/callback"
+    )
+    assert environment["ABI_IDP_CLIENT_SECRET"].startswith("${ABI_IDP_CLIENT_SECRET")
+    # No broker password or signing secret is handed to it.
+    assert not any(
+        "NATS_ENGINE_PASSWORD" in e or "NATS_AUTH" in e for e in idp["environment"]
+    )
+    assert idp["depends_on"] == {"abi": {"condition": "service_healthy"}}
+    assert "module/" in compose  # the comment says which account to create
+    env = _env_values(tmp_path / ".env")
+    assert len(env["ABI_IDP_CLIENT_SECRET"]) >= 24
+    # Generated like the client secret; the engine registers it at boot (#1643).
+    assert env["IDP_SERVICE_KEY"].startswith("abi_sk_")
+
+
+def test_the_engine_signs_in_through_the_redirect_uri_the_idp_registers(
+    tmp_path: Path,
+) -> None:
+    # Without API_URL the Nexus API fell back to http://localhost:8000 and sent
+    # that redirect URI, which the idp client refused (invalid_request, #1643).
+    setup_local_deploy(str(tmp_path), base_domain="example.com", nats=True)
+    services = _services(tmp_path / "docker-compose.yml")
+    abi = dict(e.split("=", 1) for e in services["abi"]["environment"])
+    idp = dict(e.split("=", 1) for e in services["idp"]["environment"])
+
+    assert abi["API_URL"] == "${NEXUS_API_URL}"
+    assert idp["ABI_IDP_REDIRECT_URIS"] == abi["API_URL"] + "/api/auth/oidc/callback"
+    assert _env_values(tmp_path / ".env")["NEXUS_API_URL"].startswith("https://")
+
+
+def test_deploy_local_moves_the_engine_keys_out_of_env(tmp_path: Path) -> None:
+    # An engine before the sidecar wrote IAM's keys into .env, and docker
+    # compose refused it ("unexpected character "/" in variable name").
+    from dotenv import dotenv_values, set_key
+
+    env = tmp_path / ".env"
+    env.write_text("MY_OWN_KEY=kept\n")
+    pem = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"
+    set_key(str(env), "iam/signing-keys/k1", pem)
+
+    setup_local_deploy(str(tmp_path), base_domain="localhost", nats=True)
+
+    assert not any("/" in key for key in dotenv_values(env))
+    assert dotenv_values(env)["MY_OWN_KEY"] == "kept"
+    assert dotenv_values(tmp_path / ".env.sidecar") == {"iam/signing-keys/k1": pem}
+
+
+def test_a_classic_stack_has_no_idp(tmp_path: Path) -> None:
+    setup_local_deploy(str(tmp_path), base_domain="localhost", nats=False)
+    assert "idp" not in _services(tmp_path / "docker-compose.yml")
 
 
 def _seconds(duration: str) -> int:
@@ -87,6 +166,8 @@ def test_a_classic_stack_keeps_nats_opt_in(tmp_path: Path) -> None:
     assert "profiles" not in services["rabbitmq"]
     assert services["abi"]["depends_on"]["rabbitmq"] == {"condition": "service_healthy"}
     assert "NATS_JWT_SECRET" not in _env_values(tmp_path / ".env")
+    # The broker's users exist even with the nats profile off.
+    assert _env_values(tmp_path / ".env")["NATS_ENGINE_PASSWORD"]
 
 
 def _write_config(project: Path, *, nats: bool) -> None:
@@ -187,12 +268,14 @@ def test_ensure_legacy_extras_without_uv_prints_the_command(
 
     ensure_legacy_extras(str(tmp_path))
 
-    assert "run `uv add 'naas-abi-core[all,dagster,rabbitmq]'`" in capsys.readouterr().out
+    assert (
+        "run `uv add 'naas-abi-core[all,dagster,rabbitmq]'`" in capsys.readouterr().out
+    )
 
 
 def test_project_mode_is_read_from_the_compose_config_first(tmp_path: Path) -> None:
     assert project_uses_nats(str(tmp_path)) is None
-    (tmp_path / "config.yaml").write_text("nats:\n  jwt_secret: x\n")
+    (tmp_path / "config.yaml").write_text("nats:\n  nats_url: x\n")
     assert project_uses_nats(str(tmp_path)) is True
     # docker-compose runs config.local.yaml, so it decides.
     _write_config(tmp_path, nats=False)
@@ -325,7 +408,7 @@ def test_setup_local_deploy_can_include_coding(tmp_path: Path) -> None:
     assert runner_cfg.exists()
     runner_content = runner_cfg.read_text(encoding="utf-8")
     assert "{{" not in runner_content
-    assert "_abi-network" in runner_content
+    assert "_ci" in runner_content
     # one-shot bootstrap wiring: coding-init service + script, abi/act-runner wait
     assert "\n  coding-init:" in compose_content
     assert compose_content.count("condition: service_completed_successfully") >= 2
@@ -337,7 +420,7 @@ def test_setup_local_deploy_can_include_coding(tmp_path: Path) -> None:
     # .env scaffolding
     assert "CODER_ACCESS_URL=" in env_content
     assert "CODING_WORKSPACE_DOCKER_NETWORK=" in env_content
-    assert "_abi-network" in env_content
+    assert "_coding" in env_content
     # admin passwords generated (complexity-safe); runner secret is 40-hex;
     # the two admin *tokens* start blank (minted by coding-init on first up)
     assert re.search(r"^CODER_ADMIN_PASSWORD=Abi1!\S+", env_content, re.MULTILINE)
@@ -439,11 +522,10 @@ def test_setup_local_deploy_hardens_fuseki_for_reliability(tmp_path: Path) -> No
     fuseki = _service_block(compose_text, "fuseki", "fuseki-compact")
     lines = [line.strip() for line in fuseki.splitlines()]
 
-    # Image intentionally unchanged for now (staying on the community image;
-    # migrating off it is a separate backup + dump-and-reload job).
-    assert [line for line in lines if line.startswith("image:")] == [
-        "image: stain/jena-fuseki:latest"
-    ]
+    # Built from .deploy/docker/fuseki, never pulled: stain/jena-fuseki is
+    # Fuseki 5.1.0, which fails every request after 65535 queries.
+    assert not any(line.startswith("image:") for line in lines)
+    assert "context: ./.deploy/docker/fuseki" in lines
 
     # Heap + memory caps so an OOM can't Docker-kill the JVM mid-write (the
     # unclean kill that corrupts TDB2).
@@ -465,6 +547,37 @@ def test_setup_local_deploy_hardens_fuseki_for_reliability(tmp_path: Path) -> No
     assert "--compact" in backup_script.read_text(encoding="utf-8")
 
 
+def test_setup_local_deploy_builds_a_fuseki_without_the_read_lock_leak(
+    tmp_path: Path,
+) -> None:
+    # Fuseki 5.1.0 leaks one TDB2 read lock per query (apache/jena#2755, fixed
+    # in 5.2.0); the deployment builds 5.6.0 from a checked download.
+    setup_local_deploy(str(tmp_path), base_domain="localhost")
+    fuseki_dir = tmp_path / ".deploy" / "docker" / "fuseki"
+
+    dockerfile = (fuseki_dir / "Dockerfile").read_text(encoding="utf-8")
+    version = re.search(
+        r"^ARG FUSEKI_VERSION=(\d+)\.(\d+)\.(\d+)$", dockerfile, re.MULTILINE
+    )
+    assert version is not None
+    assert tuple(int(part) for part in version.groups()) >= (5, 2, 0)
+    assert re.search(r"^ARG FUSEKI_SHA512=[0-9a-f]{128}$", dockerfile, re.MULTILINE)
+    assert "sha512sum -c -" in dockerfile
+    assert "COPY --chmod=755 fuseki-server-launcher.sh /jena-fuseki/fuseki-server" in (
+        dockerfile
+    )
+
+    # The launcher turns off Shiro session storage, which a 5.1-era shiro.ini
+    # enables and Fuseki 5.6 (no session manager) answers with HTTP 500.
+    launcher = (fuseki_dir / "fuseki-server-launcher.sh").read_text(encoding="utf-8")
+    assert launcher.startswith("#!/bin/bash\n")
+    assert (
+        "securityManager.subjectDAO.sessionStorageEvaluator.sessionStorageEnabled = false"
+        in launcher
+    )
+    assert 'exec /jena-fuseki/fuseki-server.dist "$@"' in launcher
+
+
 def test_setup_local_deploy_ships_a_nats_config_raising_max_payload_to_8mb(
     tmp_path: Path,
 ) -> None:
@@ -484,6 +597,32 @@ def test_setup_local_deploy_ships_a_nats_config_raising_max_payload_to_8mb(
     assert "./.deploy/docker/nats/nats.conf:/etc/nats/nats.conf:ro" in nats_block
 
 
+def test_setup_local_deploy_ships_the_jaeger_config_of_the_repository(
+    tmp_path: Path,
+) -> None:
+    """The local stack's Jaeger reads the same config as the repository's:
+    Badger on the jaeger_data volume, spans kept 7 days."""
+    setup_local_deploy(str(tmp_path), base_domain="localhost")
+    repo_root = Path(__file__).resolve().parents[5]
+
+    shipped = tmp_path / ".deploy/docker/jaeger/jaeger.yaml"
+    assert shipped.read_text(encoding="utf-8") == (
+        repo_root / ".deploy/docker/jaeger/jaeger.yaml"
+    ).read_text(encoding="utf-8")
+    compose = yaml.safe_load((tmp_path / "docker-compose.yml").read_text())
+    jaeger = compose["services"]["jaeger"]
+    assert (
+        "./.deploy/docker/jaeger/jaeger.yaml:/etc/jaeger/jaeger.yaml:ro"
+        in (jaeger["volumes"])
+    )
+    assert "jaeger_data" in compose["volumes"]
+
+
+# The retired shared deployment key, spelled in two parts so that
+# `git grep -i` for its name finds only the decision text (libs/naas-abi-cli/AGENTS.md).
+RETIRED_KEY = "ABI_API" + "_KEY"
+
+
 def _env_values(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -493,30 +632,40 @@ def _env_values(path: Path) -> dict[str, str]:
     return values
 
 
-def test_setup_local_deploy_generates_a_per_project_admin_password(
-    tmp_path: Path,
-) -> None:
-    first, second = tmp_path / "a", tmp_path / "b"
-    setup_local_deploy(str(first), base_domain="localhost")
-    setup_local_deploy(str(second), base_domain="localhost")
+def test_setup_local_deploy_makes_no_admin_password(tmp_path: Path) -> None:
+    setup_local_deploy(str(tmp_path), base_domain="localhost")
 
-    a = _env_values(first / ".env")["NEXUS_USER_ADMIN_EXAMPLE_COM_PASSWORD"]
-    b = _env_values(second / ".env")["NEXUS_USER_ADMIN_EXAMPLE_COM_PASSWORD"]
-
-    assert a != b
-    assert len(a) >= 24
+    values = _env_values(tmp_path / ".env")
+    # No config.local.yaml here to read the administrator from.
+    assert values["NEXUS_USER_ADMIN_EMAIL"] == ""
+    # The admin signs in at the identity provider with a mailed code.
+    assert not [
+        key for key in values if key.startswith("NEXUS_USER_") and "PASSWORD" in key
+    ]
     for content in (
-        (first / ".env").read_text(),
-        (first / "docker-compose.yml").read_text(),
+        (tmp_path / ".env").read_text(),
+        (tmp_path / "docker-compose.yml").read_text(),
     ):
         assert "Admin1234!" not in content
-        assert "ABI_API_KEY=abi\n" not in content
-    assert "NEXUS_USER_ADMIN_PASSWORD" not in _env_values(first / ".env")
+        assert RETIRED_KEY not in content
 
 
-def test_setup_local_deploy_replaces_a_shipped_default_admin_password(
-    tmp_path: Path,
+@pytest.mark.parametrize("regenerate", [False, True])
+def test_an_existing_line_of_the_retired_key_is_kept(
+    tmp_path: Path, regenerate: bool
 ) -> None:
+    """`abi deploy local` generates no shared deployment key, and does not
+    delete the line a person wrote."""
+    (tmp_path / ".env").write_text(f"{RETIRED_KEY}=keep-me\n", encoding="utf-8")
+
+    setup_local_deploy(str(tmp_path), base_domain="localhost", regenerate=regenerate)
+
+    text = (tmp_path / ".env").read_text(encoding="utf-8")
+    assert text.count(f"{RETIRED_KEY}=") == 1
+    assert _env_values(tmp_path / ".env")[RETIRED_KEY] == "keep-me"
+
+
+def test_regenerating_does_not_bring_a_password_back(tmp_path: Path) -> None:
     (tmp_path / ".env").write_text(
         "NEXUS_USER_ADMIN_PASSWORD=Admin1234!\n"
         "NEXUS_USER_ADMIN_EXAMPLE_COM_PASSWORD=Admin1234!\n",
@@ -527,15 +676,22 @@ def test_setup_local_deploy_replaces_a_shipped_default_admin_password(
         str(tmp_path), base_domain="localhost", regenerate=True, backup=False
     )
 
-    content = (tmp_path / ".env").read_text(encoding="utf-8")
-    assert "Admin1234!" not in content
-    assert (
-        len(_env_values(tmp_path / ".env")["NEXUS_USER_ADMIN_EXAMPLE_COM_PASSWORD"])
-        >= 24
-    )
+    values = _env_values(tmp_path / ".env")
+    # No config.local.yaml here to read the administrator from.
+    assert values["NEXUS_USER_ADMIN_EMAIL"] == ""
+    assert "NEXUS_USER_ADMIN_PASSWORD" not in values
+    assert "NEXUS_USER_ADMIN_EXAMPLE_COM_PASSWORD" not in values
 
 
-NATS_USERS = {"abi": "NATS_ABI_PASSWORD", "module": "NATS_MODULE_PASSWORD"}
+NATS_USERS = {
+    "engine": "NATS_ENGINE_PASSWORD",
+    "auth": "NATS_AUTH_PASSWORD",
+    "sys": "NATS_SYSTEM_PASSWORD",
+}
+# What the broker container needs from .env: the passwords and the callout's
+# trusted key.
+BROKER_ENV = (*NATS_USERS.values(), "NATS_AUTH_CALLOUT_ISSUER")
+MONITORING_LINE = 'http: "nats-monitor:8222"\n'
 
 
 def _nats_service(compose: Path) -> dict:
@@ -556,6 +712,7 @@ def test_setup_local_deploy_generates_the_broker_passwords(tmp_path: Path) -> No
 
     for key in NATS_USERS.values():
         assert len(env[key]) >= 32
+    assert env["NATS_AUTH_CALLOUT_ISSUER"].startswith("A")
 
 
 def test_the_broker_requires_a_password_and_listens_on_localhost(
@@ -567,46 +724,27 @@ def test_the_broker_requires_a_password_and_listens_on_localhost(
     for root in (repo_root, tmp_path):
         service = _nats_service(root / "docker-compose.yml")
         conf = (root / ".deploy/docker/nats/nats.conf").read_text(encoding="utf-8")
-        assert "{ user: abi, password: $NATS_ABI_PASSWORD }" in conf
-        assert (
-            "{ user: module, password: $NATS_MODULE_PASSWORD, "
-            "permissions: $MODULE_PERMISSIONS }" in conf
-        )
-        for key in NATS_USERS.values():
+        for user, key in NATS_USERS.items():
+            assert f"{{ user: {user}, password: ${key}" in conf
+        assert "issuer: $NATS_AUTH_CALLOUT_ISSUER" in conf
+        # The warden's user is in the system account, exempt from the callout.
+        assert "auth_users: [ engine, auth, sys ]" in conf
+        assert "system_account: SYS" in conf
+        for key in BROKER_ENV:
             assert f"{key}=${{{key}:-}}" in service["environment"]
         assert all(port.startswith("127.0.0.1:") for port in service["ports"])
         assert (
             _nats_guard(service)
             .rstrip()
-            .endswith("exec nats-server -c /etc/nats/nats.conf -js -sd /data -m 8222")
+            .endswith("exec nats-server -c /etc/nats/nats.conf -js -sd /data")
         )
 
 
-def test_the_docker_broker_gives_modules_the_engines_module_permissions(
-    tmp_path: Path,
-) -> None:
-    """The nats.conf lists are the ones nats_permissions defines (and abi dev uses)."""
-    from naas_abi_core.engine.nats_permissions import MODULE_PERMISSIONS
-
-    setup_local_deploy(str(tmp_path), base_domain="localhost")
-    repo_root = Path(__file__).resolve().parents[5]
-
-    for root in (repo_root, tmp_path):
-        conf = (root / ".deploy/docker/nats/nats.conf").read_text(encoding="utf-8")
-        block = conf[conf.index("MODULE_PERMISSIONS = {") : conf.index("authorization {")]
-        publish = block[block.index("publish:") : block.index("subscribe:")]
-        subscribe = block[block.index("subscribe:") :]
-        assert re.findall(r'"([^"]+)"', publish) == MODULE_PERMISSIONS["publish"]["deny"]
-        assert (
-            re.findall(r'"([^"]+)"', subscribe) == MODULE_PERMISSIONS["subscribe"]["deny"]
-        )
-
-
-@pytest.mark.parametrize("missing", list(NATS_USERS.values()))
+@pytest.mark.parametrize("missing", BROKER_ENV)
 def test_the_broker_does_not_start_without_a_password(tmp_path: Path, missing) -> None:
     """nats-server takes an empty $VAR as an empty password: anyone could log in."""
     setup_local_deploy(str(tmp_path), base_domain="localhost")
-    env = {key: "p" * 32 for key in NATS_USERS.values()} | {missing: ""}
+    env = {key: "p" * 32 for key in BROKER_ENV} | {missing: ""}
 
     result = subprocess.run(
         ["sh", "-c", _nats_guard(_nats_service(tmp_path / "docker-compose.yml"))],
@@ -630,6 +768,15 @@ def test_the_generated_broker_admits_only_its_users(tmp_path: Path) -> None:
 
     setup_local_deploy(str(tmp_path), base_domain="localhost")
     env = _env_values(tmp_path / ".env")
+    # The monitoring address is a compose network alias, which this host does
+    # not resolve: the rest of the file runs as generated.
+    conf = tmp_path / "nats.conf"
+    conf.write_text(
+        (tmp_path / ".deploy/docker/nats/nats.conf")
+        .read_text(encoding="utf-8")
+        .replace(MONITORING_LINE, ""),
+        encoding="utf-8",
+    )
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -637,7 +784,7 @@ def test_the_generated_broker_admits_only_its_users(tmp_path: Path) -> None:
         [
             str(shutil.which("nats-server")),
             "-c",
-            str(tmp_path / ".deploy/docker/nats/nats.conf"),
+            str(conf),
             "-a",
             "127.0.0.1",
             "-p",
@@ -646,7 +793,7 @@ def test_the_generated_broker_admits_only_its_users(tmp_path: Path) -> None:
             "-sd",
             str(tmp_path / "jetstream"),
         ],
-        env={**os.environ, **{key: env[key] for key in NATS_USERS.values()}},
+        env={**os.environ, **{key: env[key] for key in BROKER_ENV}},
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -659,20 +806,20 @@ def test_the_generated_broker_admits_only_its_users(tmp_path: Path) -> None:
         )
 
     async def scenario() -> None:
-        for credentials in ("", "abi:wrong@", f"intruder:{env['NATS_ABI_PASSWORD']}@"):
-            with pytest.raises(NATSError, match="Authorization Violation"):
+        # Nobody answers the callout here: only the static users get in.
+        for credentials in (
+            "",
+            "engine:wrong@",
+            f"intruder:{env['NATS_ENGINE_PASSWORD']}@",
+        ):
+            with pytest.raises((NATSError, TimeoutError)):
                 await connect(credentials)
         for user, key in NATS_USERS.items():
-            # Modules read replies on their own inbox prefix (_INBOX.> is the engine's).
-            options = {"inbox_prefix": "_INBOX_MODULES"} if user == "module" else {}
-            nc = await nats.connect(
-                f"nats://{user}:{env[key]}@127.0.0.1:{port}",
-                allow_reconnect=False,
-                connect_timeout=2,
-                **options,
-            )
-            # Both users share the default account, so its JetStream too.
-            await nc.jetstream().account_info()
+            nc = await connect(f"{user}:{env[key]}@")
+            if (
+                user == "engine"
+            ):  # the engine reaches JetStream; auth answers callouts only
+                await nc.jetstream().account_info()
             await nc.close()
 
     try:
@@ -703,3 +850,19 @@ def test_a_root_owned_env_stops_the_deploy_before_it_writes(tmp_path: Path) -> N
         setup_local_deploy(str(tmp_path), base_domain="localhost", nats=False)
 
     assert not (tmp_path / "docker-compose.yml").exists()
+
+
+def _assert_mcp_server_is_opt_in_and_keyless(service: dict) -> None:
+    """Started only with the ``mcp`` profile; each caller brings their own key."""
+    assert service["profiles"] == ["mcp"]
+    names = [str(item).split("=", 1)[0] for item in service["environment"]]
+    assert RETIRED_KEY not in names
+    assert "MCP_HOST" in names
+
+
+def test_the_mcp_server_keeps_off_by_default_and_holds_no_key(tmp_path: Path) -> None:
+    setup_local_deploy(str(tmp_path), base_domain="localhost", nats=True)
+    service = _services(tmp_path / "docker-compose.yml")["mcp-server"]
+
+    _assert_mcp_server_is_opt_in_and_keyless(service)
+    assert "MCP_ALLOWED_HOSTS=127.0.0.1:*,localhost:*" in service["environment"]

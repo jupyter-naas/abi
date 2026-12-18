@@ -19,24 +19,29 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/health"): "liveness probe",
     ("GET", "/api/tenant"): "branding for the login page",
     ("GET", "/api/organizations/slug/{slug}/branding"): "org login page branding",
-    ("GET", "/api/auth/config"): "tells the login page which methods exist",
-    ("POST", "/api/auth/register"): "sign-up (off unless auth_signup_enabled)",
-    ("POST", "/api/auth/login"): "sign-in",
-    ("POST", "/api/auth/token"): "OAuth2 password sign-in",
-    ("POST", "/api/auth/refresh"): "exchanges a refresh token",
-    ("POST", "/api/auth/forgot-password"): "password reset request",
-    ("POST", "/api/auth/reset-password"): "password reset with a token",
-    ("POST", "/api/auth/magic-link/request"): "sign-in code request",
-    ("POST", "/api/auth/magic-link/verify"): "sign-in with a link token",
-    ("POST", "/api/auth/otp/verify"): "sign-in with a code",
+    ("POST", "/api/iam/token"): "OAuth2 token endpoint: a personal API key is the credential",
     ("GET", "/api/auth/avatar/{filename}"): "avatar images used in <img> tags",
-    ("GET", "/api/auth/avatar/user/{user_id}"): "account pictures (personal drive) in <img> tags",
-    ("GET", "/api/auth/avatar/user/{user_id}/org"): "organization member pictures (personal drive)",
+    ("GET", "/api/auth/oidc/providers"): "the identity providers a login page offers",
+    ("POST", "/api/auth/oidc/route"): "which identity provider an email signs in with",
+    ("GET", "/api/auth/oidc/login"): "starts a sign-in at an identity provider",
+    ("GET", "/api/auth/oidc/callback"): "the identity provider's redirect back",
+    ("GET", "/api/auth/oidc/session"): "the session cookie's user, checked by the route",
+    ("POST", "/api/auth/oidc/logout"): "ends the session cookie's session, CSRF-checked",
+    ("POST", "/api/auth/oidc/web-pass"): (
+        "a pass for the web app's server routes, for the session cookie's user, CSRF-checked"
+    ),
+    ("GET", "/api/auth/oidc/web-pass"): "whose web pass this is: the pass is the credential",
+    ("GET", "/api/auth/avatar/user/{user_id}"): "account pictures (My Files) in <img> tags",
+    ("GET", "/api/auth/avatar/user/{user_id}/org"): "organization member pictures (My Files)",
     ("GET", "/api/auth/avatar/user/{user_id}/org/{org_id}"): "per-org member pictures",
     (
         "GET",
         "/api/workspaces/{workspace_id}/logo",
-    ): "workspace logos (workspace drive) in <img> tags",
+    ): "workspace logos (Workspace Files) in <img> tags",
+    (
+        "GET",
+        "/api/organizations/{org_id}/logo/{kind}",
+    ): "organization logos (Organization Files) in <img> tags and the login page",
     ("GET", "/app-preview/{token}"): "capability URL (signed preview token)",
     ("GET", "/app-preview/{token}/{path:path}"): "capability URL (signed preview token)",
     **{
@@ -47,7 +52,28 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
     },
     ("GET", "/app-remote/{grant}/{module_id}/{app}"): "capability URL (signed remote app grant)",
     ("HEAD", "/app-remote/{grant}/{module_id}/{app}"): "capability URL (signed remote app grant)",
+    **{
+        (method, path): (
+            "capability URL (signed app-html access token, checked by its middleware); "
+            "every method: the user's request is redirected to a grant link, a request "
+            "with no user is refused"
+        )
+        for method in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+        for path in (
+            "/app-html/remote/{module_id}/{app}/{path:path}",
+            "/app-html/remote/{module_id}/{app}",
+        )
+    },
+    ("GET", "/app-html/{path:path}"): (
+        "capability URL (signed app-html access token, checked by its middleware)"
+    ),
     ("GET", "/provider-logos/{provider_id}"): "static provider logos",
+    **{
+        (method, "/idp/{path:path}"): (
+            "the built-in identity provider's pages and endpoints (a login has no user yet)"
+        )
+        for method in ("GET", "POST")
+    },
 }
 
 SUPERADMIN_ONLY = {
@@ -83,18 +109,11 @@ def _auth_guards() -> set:
     from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (
         get_current_user_released,
         get_current_user_required,
-        require_superadmin_or_api_key,
     )
-    from naas_abi_core.apps.api.abi_api_key_auth import require_abi_api_token
+    from naas_abi_core.apps.api.app_html_auth import require_app_html_token
 
-    # get_current_user_released checks the same token on its own session;
-    # require_superadmin_or_api_key accepts a super admin's session or the API key.
-    return {
-        get_current_user_required,
-        get_current_user_released,
-        require_abi_api_token,
-        require_superadmin_or_api_key,
-    }
+    # get_current_user_released checks the same token on its own session.
+    return {get_current_user_required, get_current_user_released, require_app_html_token}
 
 
 def test_every_route_requires_a_signed_in_caller_unless_listed(routes) -> None:
@@ -130,9 +149,9 @@ def test_sysadmin_routes_are_superadmin_only(routes) -> None:
         assert require_superadmin in routes[key], key
 
 
-def test_workflow_routes_are_superadmin_or_api_key_only(routes) -> None:
+def test_workflow_routes_are_superadmin_only(routes) -> None:
     from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (
-        require_superadmin_or_api_key,
+        require_superadmin,
     )
 
     workflows = [key for key in routes if key[1].startswith("/api/workflows")]
@@ -143,9 +162,57 @@ def test_workflow_routes_are_superadmin_or_api_key_only(routes) -> None:
         ("POST", "/api/workflows/{module_id}/{name}/runs"),
     ]
     for key in workflows:
-        assert require_superadmin_or_api_key in routes[key], key
+        assert require_superadmin in routes[key], key
 
 
 def test_the_trace_viewer_is_mounted_under_sysadmin(routes) -> None:
     for path in ("", "/services", "/operations", "/{trace_id}"):
         assert ("GET", f"/api/admin/system/traces{path}") in routes, path
+
+
+@pytest.mark.asyncio
+async def test_the_abi_server_routes_are_gone(routes) -> None:
+    """``/api/abi/.../abi-servers`` is removed (#1458): nothing is mounted there."""
+    from httpx import ASGITransport, AsyncClient
+
+    assert [key for key in routes if key[1].startswith("/api/abi/")] == []
+    config = SimpleNamespace(configuration=SimpleNamespace(nexus_config=NexusConfig()))
+    with patch.object(ABIModule, "get_instance", return_value=config):
+        from naas_abi.apps.nexus.apps.api.app import main
+
+        app = FastAPI()
+        main._register_routes(app)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as http:
+        for method in ("GET", "POST"):
+            answer = await http.request(method, "/api/abi/workspaces/ws-1/abi-servers")
+            assert answer.status_code == 404, method
+
+
+@pytest.mark.asyncio
+async def test_the_old_shared_key_gets_401_on_nexus_app_html(monkeypatch) -> None:
+    """Nexus ``/app-html/{path}`` and ``/app-html/remote/...`` take links only:
+    the old shared key gets 401, also when its variable is still set."""
+    from httpx import ASGITransport, AsyncClient
+    from naas_abi_core.apps.api import app_html_auth
+
+    old_key = "an-old-deployment-key"
+    # Spelled in two parts: nothing reads the variable now.
+    monkeypatch.setenv("ABI_API" + "_KEY", old_key)
+    monkeypatch.setattr(
+        app_html_auth,
+        "_EXTRA_APP_HTML_TOKEN_VALIDATORS",
+        [lambda token, request: token == "abi_gk_link"],
+    )
+    config = SimpleNamespace(configuration=SimpleNamespace(nexus_config=NexusConfig()))
+    with patch.object(ABIModule, "get_instance", return_value=config):
+        from naas_abi.apps.nexus.apps.api.app import main
+
+        app = FastAPI()
+        main._register_routes(app)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as http:
+        for path in ("/app-html/acme/report/index.html", "/app-html/remote/acme/console/"):
+            by_header = await http.get(path, headers={"Authorization": f"Bearer {old_key}"})
+            assert by_header.status_code == 401, path
+            by_query = await http.get(f"{path}?token={old_key}")
+            assert by_query.status_code == 401, path
+            assert (await http.get(path)).status_code == 401, path

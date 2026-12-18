@@ -1,0 +1,18 @@
+.vectors-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--background-hex);
+  color: var(--foreground-hex);
+}
+
+.vectors-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  overflow: auto;
+  padding: var(--space-4) var(--space-6) var(--space-8);
+}

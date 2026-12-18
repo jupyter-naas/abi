@@ -121,6 +121,65 @@ class ObjectStorageSecondaryAdapterContract(ABC):
             drained.append(queue.get())
         assert sorted(drained) == sorted(found)
 
+    # -- recursive listing with sizes --------------------------------------
+
+    def test_summaries_list_the_recursive_objects_with_their_sizes(
+        self, adapter: IObjectStorageAdapter
+    ):
+        self._seed_tree(adapter)
+
+        listing = adapter.list_objects_recursive_summaries("papers")
+
+        assert listing.truncated is False
+        assert sorted(o.path for o in listing.objects) == sorted(
+            adapter.list_objects_recursive("papers")
+        )
+        sizes = {o.path.rsplit("/", 1)[-1]: o.size_bytes for o in listing.objects}
+        assert sizes == {
+            "root.pdf": 4,
+            "spring.pdf": 6,
+            "january.pdf": 7,
+            "february.pdf": 8,
+            "summer.pdf": 6,
+        }
+
+    def test_summaries_of_a_missing_prefix_raise_object_not_found(
+        self, adapter: IObjectStorageAdapter
+    ):
+        with pytest.raises(Exceptions.ObjectNotFound):
+            adapter.list_objects_recursive_summaries("no/such/prefix")
+
+    def test_summaries_stop_past_max_objects(self, adapter: IObjectStorageAdapter):
+        for index in range(30):
+            adapter.put_object("many", f"d{index % 3}/o-{index:02}.txt", b"x")
+
+        listing = adapter.list_objects_recursive_summaries("many", max_objects=10)
+
+        assert listing.truncated is True
+        assert len(listing.objects) == 11  # the one past the limit says "more than"
+
+    def test_summaries_stop_past_max_bytes(self, adapter: IObjectStorageAdapter):
+        for index in range(10):
+            adapter.put_object("heavy", f"o-{index}.bin", b"x" * 100)
+
+        listing = adapter.list_objects_recursive_summaries("heavy", max_bytes=250)
+
+        assert listing.truncated is True
+        assert len(listing.objects) == 3
+        assert sum(o.size_bytes for o in listing.objects) == 300
+
+    def test_summaries_within_the_limits_are_whole(
+        self, adapter: IObjectStorageAdapter
+    ):
+        self._seed_tree(adapter)
+
+        listing = adapter.list_objects_recursive_summaries(
+            "papers", max_objects=5, max_bytes=31
+        )
+
+        assert listing.truncated is False
+        assert len(listing.objects) == 5
+
     # -- the existing depth-1 listing must not change ---------------------
 
     def test_non_recursive_listing_still_returns_direct_children_only(

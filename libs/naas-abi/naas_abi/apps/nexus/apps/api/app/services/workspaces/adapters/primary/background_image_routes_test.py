@@ -20,9 +20,13 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
 
 class _FakeWorkspaces:
-    def __init__(self) -> None:
+    def __init__(self, role: str = "member") -> None:
         self.updates: list[str | None] = []
         self.url: str | None = None
+        self.role = role
+
+    async def get_workspace_role(self, user_id, workspace_id):
+        return self.role
 
     async def get_workspace(self, workspace_id):
         return WorkspaceRecord(
@@ -51,27 +55,21 @@ class _FakeWorkspaces:
 
 
 @pytest.fixture
-def client_for(tmp_path, monkeypatch):
+def client_for(tmp_path, monkeypatch, team):
     files = FilesService(
         storage=ObjectStorageService(
             adapter=ObjectStorageSecondaryAdapterFS(base_path=str(tmp_path))
         )
     )
-    workspaces = _FakeWorkspaces()
 
     def make(role: str) -> tuple[TestClient, _FakeWorkspaces]:
-        async def access(user_id, workspace_id):
-            return role
+        # The user holds ``role`` in ws-1 through IAM (the ``team`` fixture).
+        workspaces = _FakeWorkspaces(role)
 
-        async def no_override(org_id, org_service):
-            return None
-
-        monkeypatch.setattr(ws_api, "require_workspace_access", access)
-        monkeypatch.setattr(ws_api, "_load_org_role_override", no_override)
         app = FastAPI()
         app.include_router(ws_api.router, prefix="/api/workspaces")
         app.dependency_overrides[ws_api.get_current_user_required] = lambda: SimpleNamespace(
-            id="user-1"
+            id=role
         )
         app.dependency_overrides[ws_api.get_files_service] = lambda: files
         app.dependency_overrides[ws_api.get_workspace_service] = lambda: workspaces
@@ -140,7 +138,9 @@ def test_stage_requires_exactly_one_source_and_a_real_image(client_for) -> None:
     assert private.status_code == 400
 
 
-def test_current_restores_the_pointer_when_the_file_is_still_in_home(client_for) -> None:
+def test_current_answers_from_the_file_still_in_home_and_writes_nothing(client_for) -> None:
+    """A GET writes nothing (#1956): with the pointer cleared, the wallpaper still in
+    ``.home`` is answered from the file, and the workspace row is left as it is."""
     client, workspaces = client_for("admin")
     # No wallpaper is a normal state, not an error: 200 with a null URL.
     missing = client.get("/api/workspaces/ws-1/background-image/current")
@@ -153,12 +153,14 @@ def test_current_restores_the_pointer_when_the_file_is_still_in_home(client_for)
     client.post("/api/workspaces/ws-1/background-image", json={"draft": draft})
     # The file stays in .home; the column is what a restart used to clear.
     workspaces.url = None
+    writes = len(workspaces.updates)
 
     current = client.get("/api/workspaces/ws-1/background-image/current")
     assert current.status_code == 200
     expected = f"/api/workspaces/ws-1/background-image?v={draft}"
-    assert current.json()["background_image_url"] == expected
-    assert workspaces.url == expected
+    assert current.json() == {"background_image_url": expected}
+    assert len(workspaces.updates) == writes
+    assert workspaces.url is None
 
 
 def test_discard_removes_the_draft(client_for) -> None:
@@ -179,6 +181,10 @@ def test_commit_stores_framing_and_rejects_out_of_range_zoom(client_for) -> None
 
     too_far = client.post("/api/workspaces/ws-1/background-image", json={"draft": draft, "zoom": 9})
     assert too_far.status_code == 422
+    too_small = client.post(
+        "/api/workspaces/ws-1/background-image", json={"draft": draft, "zoom": 0.4}
+    )
+    assert too_small.status_code == 422
 
     ok = client.post(
         "/api/workspaces/ws-1/background-image",
@@ -188,6 +194,30 @@ def test_commit_stores_framing_and_rejects_out_of_range_zoom(client_for) -> None
     assert (
         workspaces.updates[-1] == f"/api/workspaces/ws-1/background-image?v={draft}&x=30&y=70&z=2"
     )
+
+
+def test_commit_zooms_out_down_to_half(client_for) -> None:
+    client, workspaces = client_for("admin")
+    draft = client.post(
+        "/api/workspaces/ws-1/background-image/draft", files={"file": ("a.png", PNG, "image/png")}
+    ).json()["draft"]
+
+    ok = client.post("/api/workspaces/ws-1/background-image", json={"draft": draft, "zoom": 0.5})
+    assert ok.status_code == 200
+    assert (
+        workspaces.updates[-1] == f"/api/workspaces/ws-1/background-image?v={draft}&x=50&y=50&z=0.5"
+    )
+
+
+def test_commit_with_no_zoom_keeps_the_image_unzoomed(client_for) -> None:
+    client, workspaces = client_for("admin")
+    draft = client.post(
+        "/api/workspaces/ws-1/background-image/draft", files={"file": ("a.png", PNG, "image/png")}
+    ).json()["draft"]
+
+    ok = client.post("/api/workspaces/ws-1/background-image", json={"draft": draft})
+    assert ok.status_code == 200
+    assert workspaces.updates[-1] == f"/api/workspaces/ws-1/background-image?v={draft}"
 
 
 def test_commit_can_reframe_the_current_image_without_a_draft(client_for) -> None:

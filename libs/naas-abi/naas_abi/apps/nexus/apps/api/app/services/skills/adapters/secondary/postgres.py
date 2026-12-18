@@ -4,7 +4,10 @@ from collections.abc import Callable
 from datetime import datetime
 from uuid import uuid4
 
-from naas_abi.apps.nexus.apps.api.app.models import SkillModel, WorkspaceModel
+from naas_abi.apps.nexus.apps.api.app.models import (
+    SkillModel,
+    WorkspaceModel,
+)
 from naas_abi.apps.nexus.apps.api.app.services.skills.port import (
     SkillCreateInput,
     SkillPersistencePort,
@@ -86,6 +89,13 @@ class SkillSecondaryAdapterPostgres(SkillPersistencePort):
             .order_by(SkillModel.last_used_at.desc().nulls_last(), SkillModel.updated_at.desc())
         )
         return [self._to_record(row) for row in result.scalars().all()]
+
+    async def organization_of(self, workspace_id: str) -> str | None:
+        found = await self.db.execute(
+            select(WorkspaceModel.organization_id).where(WorkspaceModel.id == workspace_id)
+        )
+        org_id = found.scalar_one_or_none()
+        return str(org_id) if org_id else None
 
     async def get_by_id(self, skill_id: str) -> SkillRecord | None:
         result = await self.db.execute(select(SkillModel).where(SkillModel.id == skill_id))

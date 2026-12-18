@@ -1,6 +1,6 @@
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
-import { resolveInstanceDisplayTitle, uriLocalName } from './instance-display-title';
+import { INSTANCE_TITLE_MAX, resolveInstanceDisplayTitle, shortenInstanceTitle, uriLocalName } from './instance-display-title';
 
 const URI = 'http://example.org/onto/Person-AdaLovelace';
 const LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
@@ -71,5 +71,21 @@ describe('resolveInstanceDisplayTitle', () => {
       }),
       'Person-AdaLovelace',
     );
+  });
+});
+
+describe('shortenInstanceTitle', () => {
+  it('keeps a short title as it is', () => {
+    assert.equal(shortenInstanceTitle('Ada Lovelace'), 'Ada Lovelace');
+  });
+
+  it('cuts a paragraph-long label at a word, with an ellipsis', () => {
+    const label =
+      "74Software's operating margin experienced a noticeable increase, reaching 12.0% in the first half of 2025, which represents a significant rise from the 6.1% reported in the first half of 2024.";
+    const short = shortenInstanceTitle(label);
+    assert.ok(short.length <= INSTANCE_TITLE_MAX);
+    assert.ok(short.endsWith('…'));
+    assert.ok(label.startsWith(short.slice(0, -1)));
+    assert.equal(short, "74Software's operating margin experienced a noticeable increase, reaching…");
   });
 });

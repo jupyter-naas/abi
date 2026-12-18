@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  FEATURE_KEYS,
   getFeatureForWorkspacePath,
+  getGatingFeatureForWorkspacePath,
   getFirstAllowedWorkspacePath,
   getWorkspaceHomePath,
   getWorkspaceSwitchPath,
-  isWorkspaceAdminEventsPath,
   isWorkspacePathAllowed,
   mergeFeatureFlags,
   pathNeedsAgentCatalog,
@@ -20,6 +21,9 @@ describe('mergeFeatureFlags', () => {
     expect(flags.chat).toBe(true);
     expect(flags.files).toBe(true);
     expect(flags.datasets).toBe(true);
+    expect(flags.vectors).toBe(true);
+    expect(mergeFeatureFlags('viewer').vectors).toBe(true);
+    expect(mergeFeatureFlags('member', { vectors: false }).vectors).toBe(false);
     expect(flags.slides).toBe(true);
     expect(flags.documents).toBe(true);
     expect(flags.agents).toBe(false);
@@ -60,14 +64,42 @@ describe('getFeatureForWorkspacePath', () => {
     expect(getFeatureForWorkspacePath('/workspace/ws1/datasets/clockify/hours')).toBe(
       'datasets',
     );
+    expect(getFeatureForWorkspacePath('/workspace/ws1/vectors')).toBe('vectors');
+    expect(getFeatureForWorkspacePath('/workspace/ws1/vectors/notes?tab=search')).toBe('vectors');
     expect(getFeatureForWorkspacePath('/workspace/ws1/settings/agents')).toBe('agents');
     expect(getFeatureForWorkspacePath('/workspace/ws1/settings/general')).toBe('settings.workspace');
-    expect(getFeatureForWorkspacePath('/workspace/ws1/settings/infrastructure')).toBe('settings.workspace');
     expect(getFeatureForWorkspacePath('/workspace/ws1/organization')).toBe('settings.organization');
     expect(getFeatureForWorkspacePath('/workspace/ws1/organization/billing')).toBe('settings.organization');
     expect(getFeatureForWorkspacePath('/workspace/ws1/apps')).toBe('apps');
+    expect(getGatingFeatureForWorkspacePath('/workspace/ws1/apps')).toBe(null);
+    expect(getGatingFeatureForWorkspacePath('/workspace/ws1/apps?open=x')).toBe(null);
+    expect(getGatingFeatureForWorkspacePath('/workspace/ws1/apps/p/my-app')).toBe('apps');
+    expect(getGatingFeatureForWorkspacePath('/workspace/ws1/chat')).toBe('chat');
+    // Roles & permissions is IAM's to open (GET /access), not a feature's: a member
+    // holding only iam:ListPolicies there opens it without the settings feature.
+    expect(getGatingFeatureForWorkspacePath('/workspace/ws1/settings/permissions')).toBe(null);
+    // The settings layout decides every settings page (role, then IAM).
+    expect(getGatingFeatureForWorkspacePath('/workspace/ws1/settings/general')).toBe(null);
     expect(getFeatureForWorkspacePath('/workspace/ws1/marketplace')).toBe('marketplace');
     expect(getFeatureForWorkspacePath('/workspace/ws1/help')).toBe('settings');
+    expect(getGatingFeatureForWorkspacePath('/workspace/ws1/help')).toBe(null);
+  });
+
+  it('opens Help to a member holding only chat and files', () => {
+    const onlyChatAndFiles = Object.fromEntries(
+      FEATURE_KEYS.map((feature) => [feature, feature === 'chat' || feature === 'files']),
+    );
+    const member = { role: 'member', workspaceFlags: onlyChatAndFiles };
+    expect(isWorkspacePathAllowed({ pathname: '/workspace/ws1/help', ...member })).toBe(true);
+    expect(isWorkspacePathAllowed({ pathname: '/org/acme/workspace/ws1/help', ...member })).toBe(true);
+    expect(isWorkspacePathAllowed({ pathname: '/workspace/ws1/settings', ...member })).toBe(true);
+    expect(isWorkspacePathAllowed({ pathname: '/workspace/ws1/organization', ...member })).toBe(false);
+    // The Apps page lists the module apps the caller may open; app projects need "apps".
+    expect(isWorkspacePathAllowed({ pathname: '/workspace/ws1/apps', ...member })).toBe(true);
+    expect(isWorkspacePathAllowed({ pathname: '/workspace/ws1/apps/p/my-app', ...member })).toBe(false);
+    expect(
+      getWorkspaceSwitchPath({ pathname: '/workspace/ws1/help', targetWorkspaceId: 'ws2', ...member }),
+    ).toBe('/workspace/ws2/help');
   });
 
   it('supports org-scoped rewritten routes', () => {
@@ -198,7 +230,7 @@ describe('getWorkspaceSwitchPath', () => {
   it('falls back when the target workspace lacks the section', () => {
     expect(
       getWorkspaceSwitchPath({
-        pathname: '/workspace/ws-next-gen/apps',
+        pathname: '/workspace/ws-next-gen/marketplace',
         targetWorkspaceId: 'ws-member',
         role: 'member',
       }),
@@ -247,14 +279,5 @@ describe('pathNeedsGraphExport', () => {
   it('is true only on graph routes', () => {
     expect(pathNeedsGraphExport('/workspace/ws1/graph/network')).toBe(true);
     expect(pathNeedsGraphExport('/workspace/ws1/apps')).toBe(false);
-  });
-});
-
-describe('isWorkspaceAdminEventsPath', () => {
-  it('matches only the Events admin route', () => {
-    expect(isWorkspaceAdminEventsPath('/workspace/ws1/admin/events')).toBe(true);
-    expect(isWorkspaceAdminEventsPath('/org/acme/workspace/ws1/admin/events')).toBe(true);
-    expect(isWorkspaceAdminEventsPath('/workspace/ws1/admin/services')).toBe(false);
-    expect(isWorkspaceAdminEventsPath('/workspace/ws1/chat')).toBe(false);
   });
 });

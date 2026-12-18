@@ -5,6 +5,7 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration_DatasetServic
     DatasetAdapterNATSConfiguration,
     DatasetServiceConfiguration,
 )
+from naas_abi_core.engine.nats_test_tokens import TEST_SERVICE_KEY
 from naas_abi_core.services.dataset.adapters.secondary.DatasetSecondaryAdapterDuckLake import (
     DatasetSecondaryAdapterDuckLake,
 )
@@ -43,8 +44,7 @@ def test_dataset_service_configuration_nats_rpc_is_lazy():
             adapter="nats_rpc",
             config=DatasetAdapterNATSConfiguration(
                 nats_url="nats://127.0.0.1:4222",
-                jwt_secret="test-shared-secret",
-                service_identity="api",
+                service_key=TEST_SERVICE_KEY,
             ).model_dump(),
         )
     )
@@ -107,3 +107,18 @@ def test_dataset_inlining_configuration(tmp_path):
         },
     )
     assert configuration.load()._data_inlining_row_limit == 2000
+
+
+def test_dataset_list_cache_configuration(tmp_path):
+    assert DatasetAdapterDuckLakeConfiguration().list_cache_seconds == 1.0
+    with pytest.raises(ValueError):
+        DatasetAdapterDuckLakeConfiguration(list_cache_seconds=-1)
+    configuration = DatasetAdapterConfiguration(
+        adapter="ducklake",
+        config={
+            "catalog": f"sqlite:{tmp_path / 'catalog.sqlite'}",
+            "data_path": str(tmp_path / "data"),
+            "list_cache_seconds": 0.25,
+        },
+    )
+    assert configuration.load()._list_cache_seconds == 0.25

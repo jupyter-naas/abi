@@ -14,7 +14,7 @@ import {
   SlidesPreviewFrame,
   type SlidesPreviewFrameHandle,
 } from '@/components/slides/slides-preview-frame';
-import { downloadSlidesHtml, resolveSlidesPreviewAssets } from '@/components/slides/slides-assets';
+import { downloadOfficeHtml as downloadSlidesHtml, resolveSlidesPreviewAssets } from '@/components/office/office-assets';
 import {
   applySlidesTextEdits,
   collectSlidesTextEdits,
@@ -32,14 +32,17 @@ import {
   type SlideLayout,
   type SlideMutationResult,
 } from '@/components/slides/slides-outline';
-import { SlidesStatusBar } from '@/components/slides/slides-status-bar';
+import { SlidesStatusBar } from '@/components/office/office-status-bar';
+import { OfficeCreateLoader } from '@/components/office/office-create-loader';
 import {
-  openSlidesAgentPane,
-  slidesApiErrorMessage,
-  startNewPresentation,
-} from '@/lib/create-slides-project';
+  clearOfficeCreate,
+  pushOfficeCreate,
+  useOfficeCreateStore,
+} from '@/components/office/office-create-state';
+import { openSlidesAgentPane, slidesApiErrorMessage } from '@/lib/create-slides-project';
 import { copyDeckToMyDrive } from '@/lib/slides-my-drive';
 import { createOfficeSaveQueue, type OfficeSaveQueue } from '@/lib/office-save-queue';
+import { useConfirm } from '@/components/ui/dialogs';
 import { authFetch } from '@/stores/auth';
 import {
   SLIDES_DECK_UPDATED_EVENT,
@@ -177,6 +180,7 @@ async function ensureSlidesRuntime(
 }
 
 export default function SlidesEditorPage() {
+  const { confirm, dialog: confirmDialog } = useConfirm();
   const params = useParams();
   const router = useRouter();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
@@ -212,6 +216,7 @@ export default function SlidesEditorPage() {
   const [manualEdit, setManualEdit] = useState(false);
   const [holdPreview, setHoldPreview] = useState(false);
   const [mutating, setMutating] = useState(false);
+  const creating = useOfficeCreateStore((s) => s.kind === 'deck');
   const previewRef = useRef<SlidesPreviewFrameHandle>(null);
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [previewHtml, setPreviewHtml] = useState('');
@@ -348,9 +353,12 @@ export default function SlidesEditorPage() {
         }
         setLoading(false);
         setRefreshing(false);
+        // A quiet refresh of the page File → New left must not end that create.
+        if (!quiet) clearOfficeCreate();
         if (ensureRuntime) {
           // Fire-and-forget: Preview already has Forgejo HTML. Coder ensure is
           // optional (deployed sidecar) and must not block or alarm locally.
+          // Overlay and editor wait only on HTML.
           void ensureSlidesRuntime(workspaceId, slug, quiet ? 2 : 6)
             .then((runtime) => {
               if (gen !== loadGenRef.current) return;
@@ -365,6 +373,8 @@ export default function SlidesEditorPage() {
         }
       } catch (e) {
         if (gen !== loadGenRef.current) return;
+        // A quiet refresh of the page File → New left must not end that create.
+        if (!quiet) clearOfficeCreate();
         const message = (e as Error).message;
         // Deck load Forgejo races are not a Coder outage; keep banners separate.
         setError(
@@ -400,13 +410,15 @@ export default function SlidesEditorPage() {
 
   const refresh = useCallback(async () => {
     if (dirtyRef.current) {
-      const ok = window.confirm(
-        'You have unsaved local edits. Refresh from the live workspace (Coder when ready; Forgejo snapshot otherwise) and discard them?',
-      );
+      const ok = await confirm({
+        title: 'Discard your unsaved edits?',
+        description: 'Refresh loads the live workspace (Coder when ready; Forgejo snapshot otherwise) in place of your unsaved local edits.',
+        confirmLabel: 'Refresh',
+      });
       if (!ok) return;
     }
     await loadDeck({ quiet: true, ensureRuntime: true });
-  }, [loadDeck]);
+  }, [loadDeck, confirm]);
 
   useEffect(() => {
     void loadDeck({ quiet: false, ensureRuntime: true });
@@ -507,7 +519,7 @@ export default function SlidesEditorPage() {
         title,
         workspaceId,
       });
-      setStatus(`Copied to My Drive: ${relativePath}`);
+      setStatus(`Copied to My Files: ${relativePath}`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -607,9 +619,11 @@ export default function SlidesEditorPage() {
     async (run: () => Promise<SlideMutationResult>, label: string) => {
       if (!workspaceId || !slug) return;
       if (dirtyRef.current) {
-        const ok = window.confirm(
-          'Unsaved code edits will be replaced by this slide change. Continue?',
-        );
+        const ok = await confirm({
+          title: 'Replace your unsaved code edits?',
+          description: 'Unsaved code edits will be replaced by this slide change.',
+          confirmLabel: 'Continue',
+        });
         if (!ok) return;
       }
       setMutating(true);
@@ -632,7 +646,7 @@ export default function SlidesEditorPage() {
         setMutating(false);
       }
     },
-    [workspaceId, slug, setSelectedIndex],
+    [workspaceId, slug, setSelectedIndex, confirm],
   );
 
   useEffect(() => {
@@ -740,9 +754,9 @@ export default function SlidesEditorPage() {
     );
   };
 
-  const deleteSelectedSlide = () => {
+  const deleteSelectedSlide = async () => {
     if (slides.length <= 1) return;
-    if (!window.confirm('Delete the selected slide?')) return;
+    if (!(await confirm({ title: 'Delete the selected slide?' }))) return;
     void applyMutation(
       () => deleteSlide(workspaceId, slug, currentIndex),
       'Deleted slide',
@@ -753,11 +767,9 @@ export default function SlidesEditorPage() {
   const menuBar = (
     <SlidesMenuBar
       onNewPresentation={() => {
-        if (!workspaceId) return;
-        void startNewPresentation(workspaceId, (href) => router.push(href)).catch((e) => {
-          setError(slidesApiErrorMessage((e as Error).message, 'Could not create the deck.'));
-        });
+        pushOfficeCreate(router, 'deck', workspaceId);
       }}
+      newDisabled={creating}
       onCommit={() => void save()}
       commitDisabled={saving || !dirty || loading}
       onSaveToMyDrive={() => void saveToMyDrive()}
@@ -800,6 +812,17 @@ export default function SlidesEditorPage() {
     />
   );
 
+  if (creating) {
+    return (
+      <div className="flex h-full flex-col">
+        <Header title="New presentation" nav={menuBar} />
+        {confirmDialog}
+        <OfficeCreateLoader kind="deck" phase="creating" />
+        <SlidesStatusBar />
+      </div>
+    );
+  }
+
   if (loading) {
     return (
       <div className="flex h-full flex-col">
@@ -808,10 +831,8 @@ export default function SlidesEditorPage() {
           subtitle={slug ? `slides/${slug}/deck.html` : undefined}
           nav={menuBar}
         />
-        <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
-          <Loader2 size={16} className="animate-spin" />
-          Loading deck…
-        </div>
+        {confirmDialog}
+        <OfficeCreateLoader kind="deck" phase="opening" />
         <SlidesStatusBar />
       </div>
     );
@@ -824,6 +845,7 @@ export default function SlidesEditorPage() {
         subtitle={`HTML source · PPTX is a 1280x720 reconstruction (closest fit)`}
         nav={menuBar}
       />
+      {confirmDialog}
 
       {error && (
         <div className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-600">

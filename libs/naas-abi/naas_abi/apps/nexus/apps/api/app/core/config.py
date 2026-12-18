@@ -2,13 +2,23 @@
 Application configuration using pydantic-settings.
 """
 
-import sys
+import os
+from collections.abc import Mapping
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Literal
 
-from naas_abi.apps.nexus.apps.api.app.core.secret_key import INSECURE_SECRET_KEYS
+from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
+from naas_abi.apps.nexus.apps.api.app.services.relying_apps.registry import (
+    RelyingAppConfig,
+    validate_relying_apps,
+)
+from naas_abi.apps.nexus.files_config import FilesConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
+from naas_abi.apps.nexus.ontology_iri import normalize_domain
+from naas_abi.apps.nexus.ontology_iri import ontology_namespace as resolve_ontology_namespace
+from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -18,15 +28,17 @@ ABI_SLIDES_TEMPLATE_NAMESPACE = "abi"
 ABI_DOCUMENTS_TEMPLATE_NAMESPACE = "abi"
 ABI_SHEETS_TEMPLATE_NAMESPACE = "abi"
 
-# Known-insecure secret keys that must be rejected
-_INSECURE_SECRETS = INSECURE_SECRET_KEYS
-
 
 class TenantConfig(BaseModel):
     """Tenant branding surfaced to the browser (tab title, favicon, etc.)."""
 
     model_config = ConfigDict(extra="forbid")
 
+    # The site's name (Platform Settings > General); the tab title stands in without one.
+    name: str | None = None
+    # The platform's domain (a host name, ``example.org``): the ontology namespace
+    # is ``https://ontology.<domain>/`` unless ``ontology_base_uri`` names one.
+    domain: str | None = None
     tab_title: str = "ABI Nexus | naas.ai"
     favicon_url: str | None = None
     logo_url: str | None = None
@@ -53,7 +65,16 @@ class TenantConfig(BaseModel):
     show_terms_footer: bool = False
     show_powered_by: bool = False
     login_footer_text: str | None = None
+    # The theme of a browser that has none yet, on the pages outside a workspace
+    # (sign-in landing, account, organization): a workspace applies its
+    # organization's. Unset keeps the web app's own default (dark).
+    default_theme: Literal["light", "dark", "system"] | None = None
     apps: list["ExternalAppConfig"] = Field(default_factory=list)
+
+    @field_validator("domain")
+    @classmethod
+    def _domain_is_a_host_name(cls, value: str | None) -> str | None:
+        return normalize_domain(value)
 
 
 class ExternalAppConfig(BaseModel):
@@ -266,6 +287,8 @@ FeatureKey = Literal[
     "documents",
     "sheets",
     "tasks",
+    "orchestrations",
+    "vectors",
 ]
 
 
@@ -292,8 +315,26 @@ class FeatureFlagsConfig(BaseModel):
             "documents",
             "sheets",
             "tasks",
+            "orchestrations",
+            "vectors",
         ]
     )
+    # The features each level uses, within each workspace's offer
+    # (services/iam/levels.py): a level left out keeps its default
+    # (``levels.VIEWER_FEATURES``, ``levels.MEMBER_FEATURES``,
+    # ``levels.EXTERNAL_VIEWER_FEATURES``). A workspace admin uses every feature. Its
+    # level policy is rewritten at the next start.
+    level_features: dict[Literal["viewer", "member", "external_viewer"], list[FeatureKey]] = Field(
+        default_factory=dict
+    )
+    # Whether a Viewer reads their My Files (and their platform storage). Off: the
+    # level policy "Viewer access" denies it (services/iam/levels.py), rewritten at
+    # the next start. A Member and a workspace admin always write theirs.
+    viewer_my_files: bool = True
+    # Deprecated: no role brings a feature, a policy does. Read once, when Nexus
+    # moves what each role had in each workspace into that workspace's policy
+    # "Features of <role>" (services/iam/role_features.py); a configuration
+    # that still sets it gets a warning at start, and it does nothing.
     role_baseline: dict[str, list[FeatureKey]] = Field(
         default_factory=lambda: {
             "owner": [
@@ -313,6 +354,8 @@ class FeatureFlagsConfig(BaseModel):
                 "documents",
                 "sheets",
                 "tasks",
+                "orchestrations",
+                "vectors",
             ],
             "admin": [
                 "maps",
@@ -331,6 +374,8 @@ class FeatureFlagsConfig(BaseModel):
                 "documents",
                 "sheets",
                 "tasks",
+                "orchestrations",
+                "vectors",
             ],
             "member": [
                 "maps",
@@ -341,6 +386,7 @@ class FeatureFlagsConfig(BaseModel):
                 "slides",
                 "documents",
                 "sheets",
+                "vectors",
             ],
             "viewer": [
                 "maps",
@@ -351,31 +397,18 @@ class FeatureFlagsConfig(BaseModel):
                 "slides",
                 "documents",
                 "sheets",
+                "vectors",
             ],
         }
     )
-    # Deprecated: workspace feature overrides are managed in Organization
-    # Settings > Workspaces (workspaces.feature_overrides). Still read as a
-    # fallback for workspaces that never saved any.
+    # Deprecated: read once, when Nexus moves the per-workspace overrides
+    # (services/iam/feature_overrides.py, then policy_tree.py). A feature turned
+    # off leaves the workspace's access policy; one turned on is kept for whoever
+    # held a role there then. Edit policies in Roles & permissions.
     workspace_overrides: dict[str, dict[FeatureKey, bool]] = Field(default_factory=dict)
-    # Per-organization role_baseline overlays. Does not replace deployment
-    # role_baseline; keyed by organization id.
+    # Deprecated, with role_baseline: per-organization role_baseline overlays,
+    # keyed by organization id. Read once, by the move of the role features.
     organization_overrides: dict[str, dict[str, list[FeatureKey]]] = Field(default_factory=dict)
-
-
-class UserSeedConfig(BaseModel):
-    """User definition applied on startup (create by email if missing)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    email: EmailStr
-    name: str
-    avatar: str | None = None
-    organization: str | None = None
-    job_title: str | None = None
-    bio: str | None = None
-    is_superadmin: bool = False
-    store_credentials_in_secrets: bool = True
 
 
 class OrganizationMemberSeedConfig(BaseModel):
@@ -384,7 +417,10 @@ class OrganizationMemberSeedConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: EmailStr
+    # Deprecated (#1589): ``org_admin`` and ``level``.
     role: Literal["owner", "admin", "member"] = "member"
+    org_admin: bool = False
+    level: Literal["viewer", "member"] | None = None
 
 
 class WorkspaceMemberSeedConfig(BaseModel):
@@ -393,7 +429,10 @@ class WorkspaceMemberSeedConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: EmailStr
+    # Deprecated (#1589): ``admin`` and ``level``.
     role: Literal["owner", "admin", "member", "viewer"] = "member"
+    admin: bool = False
+    level: Literal["viewer", "member"] | None = None
 
 
 class WorkspaceSeedConfig(BaseModel):
@@ -428,6 +467,9 @@ class WorkspaceSeedConfig(BaseModel):
     default_agent: str | None = None
     agents: list[str] | None = None
     apps: list[str] | None = None
+    # Shared modules offered whole (every agent, app, workflow and pipeline of
+    # each, by module id), listed in "<W> access" beside the agents and apps.
+    modules: list[str] | None = None
     # Initial assignments only; saved workspace resource policies take precedence.
     # Ontology catalog ids (``module:filename.ttl``). Exclusive when a list
     # is set: listed on, others off. Missing, null and empty lists show none.
@@ -485,8 +527,12 @@ class Settings(BaseSettings):
         extra="ignore",  # Ignore extra environment variables
     )
 
-    # Tenant branding (tab title, favicon)
+    # Tenant branding (tab title, favicon) and the platform's domain
     tenant: TenantConfig = Field(default_factory=TenantConfig)
+
+    # The ontology namespace, as ``naas_abi``'s ``NexusConfig`` resolved it; unset,
+    # ``ontology_namespace()`` derives it from ``tenant.domain`` the same way.
+    ontology_base_uri: str | None = None
 
     # Feature access policy consumed by workspace bootstrap responses
     feature_flags: FeatureFlagsConfig = Field(default_factory=FeatureFlagsConfig)
@@ -515,6 +561,16 @@ class Settings(BaseSettings):
     # Organization seed configs (upserted by slug on startup)
     organizations: list[OrganizationSeedConfig] = Field(default_factory=list)
 
+    # Every user may create a personal workspace (in no organization) only when
+    # on; organizations are the platform admins' to create either way.
+    personal_workspaces: bool = False
+    # The levels' model sets: ``models.member_set`` is the Member default set
+    # (canonical model ids; empty by default, a deployment names its own).
+    models: NexusModelsConfig = Field(default_factory=NexusModelsConfig)
+    # The access move's choices: ``migration.default_workspace_admin`` (an email)
+    # is made admin of every workspace the move leaves with none.
+    migration: NexusMigrationConfig = Field(default_factory=NexusMigrationConfig)
+
     # App
     app_name: str = "NEXUS API"
     debug: bool = False
@@ -530,6 +586,33 @@ class Settings(BaseSettings):
     # Graph (Composer) query cache: TTL for cached page rows / count / column discovery.
     # Env: GRAPH_QUERY_CACHE_TTL_SECONDS. 0 disables caching (always live).
     graph_query_cache_ttl_seconds: int = 300
+
+    # Where the graph read model (lists, KPIs, search of the Knowledge graph and Ontology
+    # pages; ``services/graph_read_model``) is kept: Nexus's tables (``sql``), or memory
+    # (``memory``: local development, rebuilt at each start). Env: GRAPH_READ_MODEL.
+    graph_read_model: Literal["sql", "memory"] = "sql"
+
+    # The engine's dataset namespaces every workspace's viewers and members read (the
+    # platform's modules' shared data). None by default: a namespace is shared only
+    # by naming it here, so the engine's own (the event archive, what a kernel job
+    # writes) are never. Names only, no patterns.
+    shared_dataset_namespaces: list[str] = Field(default_factory=list)
+
+    @field_validator("shared_dataset_namespaces")
+    @classmethod
+    def _dataset_namespaces_are_names(cls, value: list[str]) -> list[str]:
+        import re
+
+        from naas_abi_core.services.dataset.DatasetPort import IDENTIFIER_PATTERN
+
+        for name in value:
+            if not re.match(IDENTIFIER_PATTERN, name):
+                raise ValueError(f"shared_dataset_namespaces: {name!r} is not a namespace name")
+        return list(dict.fromkeys(value))
+
+    def ontology_namespace(self) -> str:
+        """The platform's ontology namespace (``ontology_iri.ontology_namespace``)."""
+        return resolve_ontology_namespace(self.tenant.domain, self.ontology_base_uri)
 
     # Coding workspaces (Coder editor + Forgejo monorepo auto-clone). clone
     # host/scheme are what a *workspace container* uses to reach Forgejo (not the
@@ -551,21 +634,43 @@ class Settings(BaseSettings):
 
     # Database
     database_url: str = "postgresql+asyncpg://nexus:nexus@localhost:5432/nexus"  # PostgreSQL only
+    # The API process's connection pool (PostgreSQL; ``DATABASE_POOL_SIZE`` ...). A
+    # request holds a connection only while a statement or a write transaction runs
+    # (``core/released_session.py``), so a few connections serve many requests.
+    database_pool_size: int = Field(default=10, ge=1)
+    database_max_overflow: int = Field(default=20, ge=0)
+    # Seconds a request waits for a free connection before it fails.
+    database_pool_timeout: float = Field(default=30.0, gt=0)
+    # PostgreSQL ends a session left idle inside a transaction this long (ms): a
+    # safety net against a connection held across a wait. 0 leaves the server's.
+    database_idle_in_transaction_timeout_ms: int = Field(default=0, ge=0)
 
-    # Authentication
-    secret_key: str = "change-me-in-production"
-    auth_password_enabled: bool = False
-    # Self-service sign-up via /api/auth/register. Off: accounts come from
-    # invitations or the config seed.
-    auth_signup_enabled: bool = False
-    magic_link_allow_signup: bool = False
-    access_token_expire_minutes: int = 30  # 30 minutes (short-lived)
-    refresh_token_expire_days: int = 30  # 30 days (long-lived)
-    # Short-lived JWT for opening /app-html apps (Bearer or ?token=).
+    # Nexus has no login of its own: people sign in at an identity provider
+    # (``identity.providers``, ``oidc_*`` below). Nothing here signs a token.
+    #
+    # Encrypts workspace secrets and the provider tokens of sessions (Fernet). Its
+    # own key, never ``secret_key``: empty, it is generated and kept in the engine's
+    # secret store as ``NEXUS_SECRETS_KEY`` (``core/secret_key.py``).
+    secrets_encryption_key: str = ""
+    # This key used to sign Nexus's tokens and encrypt the secrets. It
+    # signs nothing now, and is read at start only to move what it encrypted under
+    # ``secrets_encryption_key``; unset it once Nexus logged that it had.
+    secret_key: str = ""
+    # Lifetime of a link for opening /app-html apps (Bearer or ?token=): an IAM
+    # grant: a longer setting is accepted and clamped to eight hours.
     app_html_access_token_expire_minutes: int = Field(default=60, ge=1, le=24 * 60)
-    # HMAC secret for opening Cloudflare Pages portals from Nexus (empty = off).
-    pages_sso_secret: str = ""
+    # Portal sign-in (``services/apps/AGENTS.md``, "Portal SSO"): an app id
+    # (``<module_path>:<app_dir>``) to the HMAC secret its portal alone shares
+    # (env PAGES_SSO_SECRETS, as JSON). An app that is not listed gets no token.
+    # The old single ``pages_sso_secret`` / PAGES_SSO_SECRET signs nothing.
+    # ``| str``: a value that is not JSON reaches the validator instead of failing
+    # the settings source; it is read as no secrets, with an error logged.
+    pages_sso_secrets: dict[str, str] | str = Field(default_factory=dict)
     pages_sso_expire_seconds: int = Field(default=300, ge=30, le=15 * 60)
+    # Local development: `id=url` pairs, comma-separated (NEXUS_DEV_APP_URLS). The
+    # SSO route takes the host of an app's entry as an audience only on a local
+    # Nexus on loopback (`services/apps/pages_sso.dev_app_url`); `next dev` frames it.
+    nexus_dev_app_urls: str = ""
     # Apps builder: "Submit" sends an app project to its source repository
     # (GitHub owner/name) as a review branch. Off unless both the repo and
     # APPS_SUBMIT_TOKEN (env only, never in config files) are set.
@@ -579,56 +684,8 @@ class Settings(BaseSettings):
     app_preview_token_expire_minutes: int = Field(default=60, ge=1, le=24 * 60)
     # Lifetime of an /app-remote/ grant (a remote module's app, reopened to renew).
     remote_app_grant_expire_minutes: int = Field(default=8 * 60, ge=1, le=24 * 60)
-    magic_link_expire_minutes: int = 15
-    magic_link_max_active: int = 5
-    magic_link_path: str = "/auth/magic-link"
-    otp_code_length: int = Field(default=6, ge=4, le=10)
-    otp_max_attempts: int = Field(default=5, ge=1)
-    log_otp_codes_when_email_unavailable: bool = False
-    magic_link_email_app_name: str = "NEXUS"
-    magic_link_email_subject_template: str = "Your {app_name} sign-in code"
-    magic_link_email_text_template: str = (
-        "Your {app_name} sign-in code is: {otp_code}\n\n"
-        "Enter this code in the app to continue.\n\n"
-        "Or use this magic link:\n{magic_link_url}\n\n"
-        "This code and link expire in {expire_minutes} minutes."
-    )
-    # Placeholders: app_name, otp_code, magic_link_url, expire_minutes,
-    # primary_color, accent_color, background_color, login_card_color,
-    # login_border_radius, logo_html, logo_url, login_footer_text, tab_title.
-    # Use only inline styles (no CSS {{ }} blocks) — templates use str.format_map.
-    magic_link_email_html_template: str = (
-        '<!DOCTYPE html><html><body style="margin:0;padding:0;'
-        "background-color:{background_color};"
-        'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">'
-        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        'style="background-color:{background_color};padding:48px 16px;">'
-        '<tr><td align="center">'
-        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        'style="max-width:440px;background-color:{login_card_color};'
-        'padding:40px 48px;border-radius:{login_border_radius}px;">'
-        '<tr><td align="center" style="padding-bottom:24px;">{logo_html}</td></tr>'
-        '<tr><td align="center" style="padding-bottom:24px;">'
-        '<p style="margin:0;font-size:28px;font-weight:600;color:#1a1a1a;">Welcome</p>'
-        '<p style="margin:8px 0 0;font-size:14px;color:#737373;">Sign in to continue</p>'
-        "</td></tr>"
-        '<tr><td align="center" style="padding-bottom:8px;">'
-        '<p style="margin:0;font-size:14px;color:#737373;">Your sign-in code</p>'
-        '<p style="margin:12px 0 0;font-size:28px;letter-spacing:6px;'
-        'font-weight:700;color:#1a1a1a;">{otp_code}</p>'
-        "</td></tr>"
-        '<tr><td align="center" style="padding:24px 0;">'
-        '<a href="{magic_link_url}" style="display:inline-block;background-color:{primary_color};'
-        "color:#ffffff;text-decoration:none;padding:12px 24px;font-size:14px;"
-        'font-weight:500;border-radius:{login_border_radius}px;">Sign in</a>'
-        "</td></tr>"
-        '<tr><td align="center">'
-        '<p style="margin:0;font-size:12px;color:#737373;">'
-        "This code and link expire in {expire_minutes} minutes.</p>"
-        "</td></tr></table>"
-        '<p style="margin:24px 0 0;font-size:12px;color:#737373;">{login_footer_text}</p>'
-        "</td></tr></table></body></html>"
-    )
+    # The name an email Nexus sends (an invitation) calls the application.
+    email_app_name: str = "NEXUS"
 
     # Outgoing email "From" metadata. Transport details (host, credentials,
     # adapter type) live in the engine config under `services.email`.
@@ -637,9 +694,42 @@ class Settings(BaseSettings):
 
     # Rate Limiting
     rate_limit_enabled: bool = True
-    rate_limit_login_attempts: int = 5  # Max failed attempts per account per window
+    rate_limit_attempts: int = 5  # Max attempts per account (or inviting user) per window
     rate_limit_ip_attempts: int = 20  # Max attempts per client IP per window
     rate_limit_window_seconds: int = 300  # 5-minute window
+    # Invitation emails one organization (or a workspace in none) may send a day.
+    invitation_mails_per_day: int = 200
+
+    # Sign-in through the engine's identity providers (``identity.providers``).
+    # The session is an httpOnly, Secure cookie the API holds; "none" is for a
+    # web app on another site than the API (it then needs HTTPS on both).
+    oidc_session_cookie: str = Field(default="nexus_session", pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    oidc_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+    oidc_session_max_age_hours: int = Field(default=7 * 24, ge=1, le=90 * 24)
+    # Where providers send the browser back; default {api_url}/api/auth/oidc/callback.
+    oidc_redirect_uri: str | None = None
+    # Origins of other relying parties of the built-in IdP (/idp); Nexus's own
+    # (the redirect URI's and the web app's) are implied.
+    idp_client_origins: list[str] = Field(default_factory=list)
+    # Third-party web apps (a client portal) that sign a person in at one of the
+    # engine's identity providers and call the OpenAI gateway as that person, with
+    # a token their service key buys at /api/iam/token (#2046). Their redirect URIs'
+    # origins may sign in at /idp. ``services/relying_apps/registry.py``.
+    relying_apps: list[RelyingAppConfig] = Field(default_factory=list)
+
+    @field_validator("relying_apps", mode="after")
+    @classmethod
+    def _check_relying_apps(cls, value: list[RelyingAppConfig]) -> list[RelyingAppConfig]:
+        return validate_relying_apps(value)
+
+    @field_validator("pages_sso_secrets", mode="before")
+    @classmethod
+    def _read_portal_secrets(cls, value: Any) -> dict[str, str]:
+        from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import (
+            read_portal_secrets,
+        )
+
+        return read_portal_secrets(value)
 
     def model_post_init(self, __context: Any) -> None:
         """Adjust settings based on environment after initialization (pydantic v2 hook)."""
@@ -649,13 +739,26 @@ class Settings(BaseSettings):
         if not (self.environment == "development" or self.nexus_env == "local"):
             self.enable_ollama_autostart = False
 
+    # Files: the limits of a folder archive (``files.archive``; the ``FILES``
+    # environment variable as JSON, ``{"archive": {"max_files": 5000}}``).
+    files: FilesConfig = Field(default_factory=FilesConfig)
+
+    # The largest request body /api/ reads (413 past it). Upload routes keep
+    # their own, smaller caps; remote apps (/app-remote/) set theirs.
+    max_request_body_bytes: int = 64 * 1024 * 1024
+
     # Security Headers
     enable_security_headers: bool = True
     content_security_policy: str | None = None  # Set in production
 
     # ABI Engine
     abi_api_url: str = "http://localhost:8001"
-    abi_api_key: str | None = None
+
+    # Origins (``host:port`` or a URL) of model servers on the deployment's own
+    # network: an inference server, a model gateway. Chat providers reach
+    # public addresses only, plus these origins and, for Ollama calls, the
+    # platform Ollama's origin.
+    provider_allowed_origins: list[str] = Field(default_factory=list)
 
     # OpenAI (for embeddings/fallback)
     openai_api_key: str | None = None
@@ -672,6 +775,22 @@ class Settings(BaseSettings):
     enable_ollama_autostart: bool = False
 
 
+def settings_environment(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """What ``Settings`` reads its values from: its ``env_file`` (``.env``),
+    overridden by the process environment, as pydantic-settings orders them."""
+    from dotenv import dotenv_values
+
+    env_file = Settings.model_config.get("env_file")
+    files = env_file if isinstance(env_file, (list, tuple)) else [env_file] if env_file else []
+    merged: dict[str, str] = {}
+    for path in files:
+        if Path(path).is_file():
+            values = dotenv_values(path, encoding=Settings.model_config.get("env_file_encoding"))
+            merged.update({k: v for k, v in values.items() if v is not None})
+    merged.update(os.environ if environ is None else environ)
+    return merged
+
+
 @lru_cache
 def get_settings() -> Settings:
     """Get cached settings instance."""
@@ -681,43 +800,16 @@ def get_settings() -> Settings:
 settings = get_settings()
 
 
-def current_secret_key() -> str:
-    """The signing/encryption key, read at call time.
+def current_secrets_key() -> str:
+    """The key that encrypts workspace secrets, read at call time.
 
     ``naas_abi`` replaces ``settings`` after this module is imported, so a
-    module-level ``from ... import settings`` can hold a stale object.
+    module-level ``from ... import settings`` can hold a stale object. Empty only
+    before the API resolved it at start: nothing is encrypted under no key.
     """
-    return settings.secret_key
-
-
-def validate_settings_on_startup() -> None:
-    """Validate critical settings before the app starts serving requests.
-
-    Called during app lifespan startup. Refuses to start if SECRET_KEY
-    is a known-insecure value in non-development environments.
-    """
-    if settings.secret_key in _INSECURE_SECRETS:
-        if settings.environment != "development":
-            print(
-                "\n"
-                "=" * 60 + "\n"
-                "FATAL: SECRET_KEY is insecure.\n"
-                "\n"
-                "You are running in a non-development environment with a\n"
-                "default or empty SECRET_KEY. This allows anyone to forge\n"
-                "authentication tokens.\n"
-                "\n"
-                "Generate a secure key:\n"
-                '  python -c "import secrets; print(secrets.token_urlsafe(64))"\n'
-                "\n"
-                "Set it in your .env file:\n"
-                "  SECRET_KEY=<your-generated-key>\n"
-                "=" * 60 + "\n"
-            )
-            sys.exit(1)
-        else:
-            print(
-                "WARNING: Using insecure default SECRET_KEY. "
-                "This is acceptable for local development only. "
-                "Set SECRET_KEY in .env before deploying."
-            )
+    key = settings.secrets_encryption_key
+    if not key:
+        raise RuntimeError(
+            "No secrets encryption key is loaded: the API resolves it at start (core/secret_key.py)"
+        )
+    return key

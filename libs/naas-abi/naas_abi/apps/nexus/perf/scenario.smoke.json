@@ -1,0 +1,20 @@
+{
+  "description": "Smoke check of the tool itself: anonymous, read-only, public routes only. Proves the runner, the report and the server probes on a stack someone is using.",
+  "auth": false,
+  "boot": [],
+  "every_page": [],
+  "features": {
+    "health": {
+      "weight": 1,
+      "list": [{ "name": "health", "path": "/health" }]
+    },
+    "login": {
+      "weight": 1,
+      "page": "/auth/login",
+      "list": [{ "name": "auth.providers", "path": "/api/auth/oidc/providers" }]
+    }
+  },
+  "search_terms": ["none"],
+  "detail_ratio": 0,
+  "search_ratio": 0
+}

@@ -10,7 +10,7 @@ import asyncio
 from typing import Any
 
 import pytest
-from naas_abi_core.engine.nats_auth import issue_service_token
+from naas_abi_core.engine.nats_test_tokens import OTHER_TOKENS, TEST_TOKENS
 from naas_abi_core.proto.cache.v1 import cache_pb2
 from naas_abi_core.services.cache.adapters.primary.cache__primary_adapter__NATS import (
     AUTH_HEADER,
@@ -25,8 +25,12 @@ from naas_abi_core.services.cache.CachePort import (
     ICacheAdapter,
     paginate_keys,
 )
+from naas_abi_core.services.cache.CacheService import (
+    CacheService,
+    SingleTierCacheService,
+)
 
-SECRET = "test-shared-secret"
+SECRET = TEST_TOKENS.verifier
 
 
 class _FakeRequest:
@@ -88,7 +92,7 @@ class _StubAdapter(ICacheAdapter):
 
 
 def _valid_token() -> str:
-    return issue_service_token("api", SECRET)
+    return TEST_TOKENS.token("api")
 
 
 def _get_request(key: str = "k") -> bytes:
@@ -137,7 +141,7 @@ def test_malformed_token_returns_unauthenticated():
 
 def test_token_signed_with_wrong_secret_returns_unauthenticated():
     adapter = CachePrimaryAdapterNATS(_StubAdapter(), SECRET)
-    wrong_secret_token = issue_service_token("api", "a-different-secret")
+    wrong_secret_token = OTHER_TOKENS.token("api")
     request = _FakeRequest(
         data=_get_request(), headers={AUTH_HEADER: wrong_secret_token}
     )
@@ -372,11 +376,10 @@ _EXPECTED_PB_DATA_TYPE = {
     DataType.TEXT: cache_pb2.DATA_TYPE_TEXT,
     DataType.JSON: cache_pb2.DATA_TYPE_JSON,
     DataType.BINARY: cache_pb2.DATA_TYPE_BINARY,
-    DataType.PICKLE: cache_pb2.DATA_TYPE_PICKLE,
 }
 
 
-@pytest.mark.parametrize("data_type", list(DataType))
+@pytest.mark.parametrize("data_type", sorted(_EXPECTED_PB_DATA_TYPE))
 def test_data_type_round_trips_through_pb_for_every_value(data_type):
     stub = _StubAdapter()
     stub.entries["k"] = CachedData(key="k", data="payload", data_type=data_type)
@@ -393,15 +396,66 @@ def test_data_type_round_trips_through_pb_for_every_value(data_type):
     assert response.value.data_type == _EXPECTED_PB_DATA_TYPE[data_type]
 
 
+@pytest.mark.parametrize("pb_type", [cache_pb2.DATA_TYPE_PICKLE, 99])
+@pytest.mark.parametrize("endpoint", ["set", "set_if_absent"])
+def test_cache_set_over_nats_keeps_to_text_json_and_binary(endpoint, pb_type):
+    stub = _StubAdapter()
+    adapter = CachePrimaryAdapterNATS(stub, SECRET)
+    request_cls, response_cls, handle = {
+        "set": (cache_pb2.SetRequest, cache_pb2.SetResponse, adapter._handle_set),
+        "set_if_absent": (
+            cache_pb2.SetIfAbsentRequest,
+            cache_pb2.SetIfAbsentResponse,
+            adapter._handle_set_if_absent,
+        ),
+    }[endpoint]
+    request = _FakeRequest(
+        data=request_cls(
+            key="k",
+            value=cache_pb2.CachedData(key="k", data="gASVAAAA", data_type=pb_type),
+        ).SerializeToString(),
+        headers={AUTH_HEADER: _valid_token()},
+        subject=f"abi.svc.cache.v1.{endpoint}",
+    )
+
+    asyncio.run(handle(request))
+
+    response = response_cls()
+    response.ParseFromString(request.responses[0])
+    assert response.error.code == "INVALID_ARGUMENT"
+    assert stub.entries == {}
+
+
+def test_cache_get_over_nats_keeps_a_stored_pickle_unserved():
+    stub = _StubAdapter()
+    stub.entries["k"] = CachedData(
+        key="k", data="gASVAAAA", data_type=DataType.PICKLE
+    )
+    adapter = CachePrimaryAdapterNATS(stub, SECRET)
+    request = _FakeRequest(
+        data=_get_request("k"), headers={AUTH_HEADER: _valid_token()}
+    )
+
+    asyncio.run(adapter._handle_get(request))
+
+    response = cache_pb2.GetResponse()
+    response.ParseFromString(request.responses[0])
+    assert response.error.code == "CACHE_NOT_FOUND"
+    assert not response.HasField("value")
+
+
 def test_owner_emits_mutation_events_once_and_only_when_written():
     from naas_abi_core.services.cache.ontologies.modules.CacheEventOntology import (
         CacheDeleted,
         CacheSet,
     )
 
-    events = []
+    events: list = []
     primary = CachePrimaryAdapterNATS(
-        _StubAdapter(), SECRET, event_publisher=events.append, tier_name="hot"
+        SingleTierCacheService(
+            _StubAdapter(), tier_name="hot", event_publisher=events.append
+        ),
+        SECRET,
     )
     req = cache_pb2.SetIfAbsentRequest(
         key="key",
@@ -414,6 +468,54 @@ def test_owner_emits_mutation_events_once_and_only_when_written():
     primary._call_delete(cache_pb2.DeleteRequest(key="key"))
     assert [type(event) for event in events] == [CacheSet, CacheDeleted]
     assert all(event.tier == "hot" for event in events)
+
+
+def test_remote_calls_reach_the_cache_service_and_audit_once():
+    """Each tier endpoint goes through the CacheService's view of that tier:
+    its events reach the engine's EventService once, a failure once."""
+    from types import SimpleNamespace
+
+    from naas_abi_core.services.cache.ontologies.modules.CacheEventOntology import (
+        CacheDeleted,
+        CacheError,
+        CacheSet,
+    )
+
+    class _FailingDelete(_StubAdapter):
+        def delete(self, key: str) -> None:
+            raise RuntimeError("disk gone")
+
+    events: list = []
+    cache = CacheService([("hot", _FailingDelete())])
+    cache.set_services(
+        SimpleNamespace(
+            events_available=lambda: True,
+            events=SimpleNamespace(publish=events.append, emit=events.append),
+        )
+    )
+    primary = CachePrimaryAdapterNATS(cache.tier("hot"), SECRET)
+    value = cache_pb2.CachedData(key="k", data="v", data_type=cache_pb2.DATA_TYPE_TEXT)
+
+    def call(handler, message) -> bytes:
+        request = _FakeRequest(
+            data=message.SerializeToString(), headers={AUTH_HEADER: _valid_token()}
+        )
+        asyncio.run(handler(request))
+        return request.responses[0]
+
+    call(primary._handle_set, cache_pb2.SetRequest(key="k", value=value))
+    got = cache_pb2.GetResponse.FromString(
+        call(primary._handle_get, cache_pb2.GetRequest(key="k"))
+    )
+    failed = cache_pb2.DeleteResponse.FromString(
+        call(primary._handle_delete, cache_pb2.DeleteRequest(key="k"))
+    )
+
+    assert got.value.data == "v"
+    assert failed.error.code == "INTERNAL"
+    assert [type(event) for event in events] == [CacheSet, CacheError]
+    assert all(event.tier == "hot" for event in events)
+    assert not any(isinstance(event, CacheDeleted) for event in events)
 
 
 def _list_keys(

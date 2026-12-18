@@ -1,10 +1,16 @@
-import { test } from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import {
   browserRoute, dictionaryFilterRoute, lastOntologyRoute, normalizeOntologyRoute,
-  ontologyBrowser, rememberOntologyRoute, termNetworkRoute, termRoute, viewRoute,
-  dictionaryFilters, dictionaryFiltersRoute, systemRoute,
+  ontologyBrowser, termNetworkRoute, termRoute, viewRoute,
+  clearDictionarySidebarFilters, dictionaryFilters, dictionaryFiltersRoute, systemRoute,
 } from './ontology-navigation';
+import { rememberFeatureRoute } from './feature-return-path';
+
+/** What the workspace shell writes on an Ontology page. */
+function rememberOntologyRoute(workspaceId: string, query: string): void {
+  rememberFeatureRoute(`/workspace/${workspaceId}/ontology?${query}`);
+}
 
 test('first visit opens the dashboard with the dictionary and no invented file scope', () => {
   assert.equal(ontologyBrowser(''), 'dictionary');
@@ -112,6 +118,17 @@ test('accumulated types survive term selection, canvas switches and system overv
   route=termRoute(route.toString(),{id:'p',type:'relationship'});
   assert.deepEqual(route.getAll('termFilter'),['entity','attribute','relationship']);
   assert.equal(route.get('view'),'relations');
+});
+
+test('clear dictionary sidebar filters resets systems, files and OWL types', () => {
+  const query =
+    'browser=dictionary&view=overview&systemFilter=sys-1&systemFilter=sys-2&dictionaryFile=%2Fa.ttl&termFilter=entity&termFilter=attribute';
+  const cleared = clearDictionarySidebarFilters(query);
+  assert.deepEqual(cleared.getAll('systemFilter'), []);
+  assert.equal(cleared.has('system'), false);
+  assert.deepEqual(cleared.getAll('dictionaryFile'), []);
+  assert.equal(cleared.get('termFilter'), 'all');
+  assert.deepEqual(dictionaryFilters(cleared.toString()), []);
 });
 
 test('term network route keeps the same term on the Network tab', () => {

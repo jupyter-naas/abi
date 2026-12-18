@@ -99,7 +99,7 @@ def _cut(text: str, limit: int) -> str:
 
 def _leaf(value: Any) -> Any:
     """One value that is not a container, as JSON types: the conversions FastAPI's
-    ``jsonable_encoder`` makes (what core's REST route sends), else pydantic's."""
+    ``jsonable_encoder`` makes (what core's removed REST route sent), else pydantic's."""
     if isinstance(value, Enum):
         return _plain(value.value)
     if isinstance(value, Decimal):
@@ -320,6 +320,7 @@ def declare_process_workflows(
                 max_concurrency=settings.max_concurrency,
                 timeout=settings.timeout,
                 max_attempts=settings.max_attempts,
+                skip_if_running=settings.skip_if_running,
             )
             declared.append(workflow_name)
     return declared

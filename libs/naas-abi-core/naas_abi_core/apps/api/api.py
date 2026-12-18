@@ -10,20 +10,18 @@ print(
 
 import asyncio
 import html
+import inspect
 import os
 import subprocess
 from contextlib import asynccontextmanager
 from importlib.resources import files
+from typing import Any
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import FileResponse, HTMLResponse
-
-# Authentication
-from fastapi.security import HTTPBearer
-from fastapi.security.utils import get_authorization_scheme_param
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 print(
@@ -40,24 +38,37 @@ print(
 )
 
 # Docs
-from naas_abi_core.apps.api.openapi_doc import API_LANDING_HTML
+from naas_abi_core.apps.api.openapi_doc import API_LANDING_DOCS_LINK, API_LANDING_HTML
+from naas_abi_core.apps.api.readiness import Readiness
+from naas_abi_core.apps.api.workers import worker_start_failed
+from naas_abi_core.engine.api_workers import (
+    ApiWorkersError,
+    api_workers_of,
+    check_api_workers,
+    publish_api_workers,
+)
 from naas_abi_core.engine.Engine import Engine
 from naas_abi_core.engine.engine_configuration.EngineConfiguration import (
     ApiConfiguration,
     EngineConfiguration,
 )
+from naas_abi_core.engine.process_mode import (
+    ProcessMode,
+    apply_process_mode,
+    process_mode_of,
+)
 
 
-def _load_api_runtime_configuration() -> tuple[ApiConfiguration, bool]:
-    """The API's settings, and whether the engine runs in NATS mode."""
+def _load_api_runtime_configuration() -> tuple[ApiConfiguration, Any]:
+    """The API's settings, and the engine's ``nats:`` block (None without NATS)."""
     try:
         configuration = EngineConfiguration.load_configuration()
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             f"Failed to load API runtime configuration from engine configuration: {exc}"
         )
-        return ApiConfiguration(), False
-    return configuration.api, configuration.nats is not None
+        return ApiConfiguration(), None
+    return configuration.api, configuration.nats
 
 
 class LazyEngine:
@@ -76,7 +87,13 @@ class LazyEngine:
 
 
 engine = LazyEngine()
-api_runtime_configuration, _nats_mode = _load_api_runtime_configuration()
+api_runtime_configuration, _nats_configuration = _load_api_runtime_configuration()
+_nats_mode = _nats_configuration is not None
+
+
+def _process_mode() -> ProcessMode:
+    """``ABI_PROCESS_MODE``, else ``api.process_mode`` (#1796)."""
+    return process_mode_of(api_runtime_configuration, os.environ)
 
 
 async def _shutdown_engine() -> None:
@@ -108,29 +125,45 @@ def _abandon_engine() -> None:
     try:
         runtime_engine.shutdown()
     except Exception as exc:  # noqa: BLE001 - the start failure is what to report
-        logger.warning(f"api: shutting down the engine of a failed start failed: {exc!r}")
+        logger.warning(
+            f"api: shutting down the engine of a failed start failed: {exc!r}"
+        )
+
+
+async def _run_handlers(handlers: list) -> None:
+    for handler in list(handlers):
+        result = handler()
+        if inspect.isawaitable(result):
+            await result
 
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
-    # Modules attach to this app with ``app.add_event_handler("startup"|
-    # "shutdown", ...)`` -- Nexus does, to run its migrations and seeds (see
+    # Modules attach start and stop hooks to this app's router
+    # (``app.router.on_startup`` / ``app.router.on_shutdown``) -- Nexus does, to
+    # run its migrations and seeds (see
     # naas_abi/apps/nexus/apps/api/app/main.py::_register_startup_handlers).
-    # Passing ``lifespan=`` to FastAPI replaces Starlette's ``_DefaultLifespan``,
-    # which is the ONLY thing that would otherwise run those handlers (and it
-    # does so silently: no warning is raised for handlers added after
-    # construction). So drive them explicitly here, and tear the engine down
-    # last: it is the dependency the modules' shutdown hooks may still need.
+    # Passing ``lifespan=`` to FastAPI replaces its default lifespan, which is
+    # the ONLY thing that would otherwise run those hooks (and it does so
+    # silently: no warning is raised for hooks added after construction). So
+    # run them explicitly here, and tear the engine down last: it is the
+    # dependency the modules' shutdown hooks may still need.
     try:
-        await app.router.startup()
-    except BaseException:
+        await _run_handlers(app.router.on_startup)
+    except BaseException as exc:
         await asyncio.to_thread(_abandon_engine)
+        if not isinstance(exc, (KeyboardInterrupt, asyncio.CancelledError)):
+            # One worker of several: stop them all rather than be restarted
+            # into the same failure (``workers.py``).
+            worker_start_failed(f"start-up failed: {exc!r}")
         raise
+    app.state.started = True
     try:
         yield
     finally:
+        app.state.started = False
         try:
-            await app.router.shutdown()
+            await _run_handlers(app.router.on_shutdown)
         finally:
             await _shutdown_engine()
 
@@ -138,7 +171,15 @@ async def _lifespan(app: FastAPI):
 # Init API
 TITLE = api_runtime_configuration.title
 DESCRIPTION = api_runtime_configuration.description
-app = FastAPI(title=TITLE, docs_url=None, redoc_url=None, lifespan=_lifespan)
+# /openapi.json, /docs and /redoc are mounted below, according to
+# api_docs_enabled.
+app = FastAPI(
+    title=TITLE,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+    lifespan=_lifespan,
+)
 
 
 def resolve_branding_asset(configured: str) -> tuple[str, str | None]:
@@ -195,6 +236,41 @@ static_dir = os.path.join(os.path.dirname(str(files("naas_abi_core"))), "assets"
 app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
 
+_readiness: Readiness | None = None
+
+
+def _readiness_probe() -> Any:
+    """In ``api`` mode, how ``/readyz`` asks the serving engine whether it answers."""
+    from naas_abi_core.engine.serving_engine import jwks_probe
+
+    if _nats_configuration is None:
+        return None
+    return jwks_probe(_nats_configuration.nats_url)
+
+
+def _current_readiness() -> Readiness:
+    global _readiness
+    mode = _process_mode()
+    if _readiness is None or _readiness.mode != mode:
+        _readiness = Readiness(mode, _readiness_probe() if mode == "api" else None)
+    return _readiness
+
+
+@app.get("/healthz", include_in_schema=False)
+def healthz() -> dict[str, str]:
+    """The process is alive: whatever it is doing, it answers."""
+    return {"status": "alive"}
+
+
+@app.get("/readyz", include_in_schema=False)
+def readyz() -> JSONResponse:
+    """Ready to serve: start-up done, and in ``api`` mode the serving engine answers."""
+    code, body = _current_readiness().check(
+        started=bool(getattr(app.state, "started", False))
+    )
+    return JSONResponse(body, status_code=code)
+
+
 @app.get("/branding/{name}", include_in_schema=False)
 def branding_asset(name: str):
     """Serve the logo/favicon configured under ``api.logo_path`` / ``api.favicon_path``."""
@@ -216,83 +292,32 @@ def trusted_proxy_ips() -> str:
     return os.environ.get("FORWARDED_ALLOW_IPS") or _DEFAULT_TRUSTED_PROXIES
 
 
-# Bearer scheme that also accepts the API key as a ``?token=`` query parameter.
-# The key is configured out of band (``ABI_API_KEY``); no route ever issues it.
-class QueryOrHeaderBearer(HTTPBearer):
-    async def __call__(self, request: Request) -> str | None:  # type: ignore[override]
-        authorization = request.headers.get("Authorization")
-        # Check header first
-        if authorization:
-            scheme, header_token = get_authorization_scheme_param(authorization)
-            if scheme.lower() == "bearer" and header_token:
-                return header_token
+# The engine serves no invocation routes (``/agents``, ``/pipelines``,
+# ``/workflows``, ``/tools``) and has no shared key. Agents, workflows and
+# pipelines are called through Nexus, where IAM decides each call. ``as_api``
+# stays on agents, workflows and pipelines, but the kernel does not mount it.
+# See AGENTS.md, "Decision: the engine HTTP API has no shared key".
 
-        # Then check query parameter
-        query_token = request.query_params.get("token")
-        if query_token:
-            return query_token
-
-        # No token found in either place
-        if self.auto_error:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Not authenticated",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        return None
+# The variable of the shared key of earlier releases. Its value is never read.
+RETIRED_KEY_VARIABLE = "ABI_API_KEY"
 
 
-api_key_scheme = QueryOrHeaderBearer(scheme_name="ABI API key")
+def warn_if_retired_key_is_set(environ: Any = None) -> bool:
+    """Log one warning when ``ABI_API_KEY`` is set: the API ignores it.
 
-# Former name, kept so modules that import ``oauth2_scheme`` keep loading.
-oauth2_scheme = api_key_scheme
-
-
-# Update the token validation dependency
-async def is_token_valid(token: str = Depends(api_key_scheme)):
-    from naas_abi_core.apps.api.abi_api_key_auth import is_abi_api_token_valid
-
-    if not is_abi_api_token_valid(token):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    The CLI keeps an existing ``.env`` line, and Dokploy loads ``.env`` into
+    the engine, so the variable can still arrive. The API starts all the same.
+    The warning names the variable only, never its value."""
+    environ = os.environ if environ is None else environ
+    if RETIRED_KEY_VARIABLE not in environ:
+        return False
+    logger.warning(
+        f"api: {RETIRED_KEY_VARIABLE} is set, and the API ignores it: the engine has "
+        "no shared key. Remove it from .env. Each caller uses its own credential: "
+        "a personal key (abi_pk_) through Nexus for agents, workflows and "
+        "pipelines, an app link (abi_gk_) for /app-html/."
+    )
     return True
-
-
-# Create Agents API Router
-agents_router = APIRouter(
-    prefix="/agents",
-    tags=["Agents"],
-    responses={401: {"description": "Unauthorized"}},
-    dependencies=[Depends(is_token_valid)],  # Apply token verification
-)
-
-# Create Pipelines API Router
-pipelines_router = APIRouter(
-    prefix="/pipelines",
-    tags=["Pipelines"],
-    responses={401: {"description": "Unauthorized"}},
-    dependencies=[Depends(is_token_valid)],  # Apply token verification
-)
-
-# Create Workflows API Router
-workflows_router = APIRouter(
-    prefix="/workflows",
-    tags=["Workflows"],
-    responses={401: {"description": "Unauthorized"}},
-    dependencies=[Depends(is_token_valid)],  # Apply token verification
-)
-
-# Create Tools API Router. Only Expose tools that register routes are mounted.
-# LangChain BaseTool instances stay agent-internal.
-tools_router = APIRouter(
-    prefix="/tools",
-    tags=["Tools"],
-    responses={401: {"description": "Unauthorized"}},
-    dependencies=[Depends(is_token_valid)],
-)
 
 
 def get_git_tag():
@@ -329,28 +354,76 @@ def custom_openapi():
 app.openapi = custom_openapi  # type: ignore[method-assign]
 
 
-@app.get("/docs", include_in_schema=False)
-def overridden_swagger():
-    return get_swagger_ui_html(
-        openapi_url="/openapi.json",
-        title=TITLE,
-        swagger_favicon_url=favicon_url,
-    )
+# ENV values of local development: the compose templates set ``local``, the
+# local image ``dev``, and a bare ``uv run`` or the test suite sets none.
+_LOCAL_DEVELOPMENT_ENVS = frozenset({"", "local", "dev"})
 
 
-@app.get("/redoc", include_in_schema=False)
-def overridden_redoc():
-    return get_redoc_html(
-        openapi_url="/openapi.json",
-        title=TITLE,
-        redoc_favicon_url=favicon_url,
-    )
+def api_docs_enabled(configuration: ApiConfiguration, env: str | None) -> bool:
+    """Whether the API serves ``/openapi.json``, ``/docs`` and ``/redoc``.
+
+    ``api.docs_enabled`` decides when it is set. Unset, the pages are served
+    for local development only: ENV unset, ``local`` or ``dev``.
+    """
+    if configuration.docs_enabled is not None:
+        return configuration.docs_enabled
+    return (env or "").strip().lower() in _LOCAL_DEVELOPMENT_ENVS
 
 
-def render_landing_html(title: str, description: str, logo: str, favicon: str) -> str:
-    """Fill the landing template. Config values are escaped; URLs are attribute-escaped."""
+def mount_openapi_schema(target: FastAPI) -> None:
+    """Serve ``target``'s OpenAPI schema at ``/openapi.json``."""
+
+    @target.get("/openapi.json", include_in_schema=False)
+    def openapi_schema():
+        return JSONResponse(target.openapi())
+
+
+def mount_api_docs(target: FastAPI, *, title: str, favicon_url: str) -> None:
+    """Serve the OpenAPI schema and its Swagger UI and ReDoc pages on ``target``."""
+    mount_openapi_schema(target)
+
+    @target.get("/docs", include_in_schema=False)
+    def overridden_swagger():
+        return get_swagger_ui_html(
+            openapi_url="/openapi.json",
+            title=title,
+            swagger_favicon_url=favicon_url,
+        )
+
+    @target.get("/redoc", include_in_schema=False)
+    def overridden_redoc():
+        return get_redoc_html(
+            openapi_url="/openapi.json",
+            title=title,
+            redoc_favicon_url=favicon_url,
+        )
+
+
+def mount_api_docs_if_enabled(
+    target: FastAPI, *, enabled: bool, title: str, favicon_url: str
+) -> None:
+    """Mount the schema and its pages when ``enabled``. Off, ``/openapi.json``,
+    ``/docs`` and ``/redoc`` are not mounted (404): no key reads the schema."""
+    if enabled:
+        mount_api_docs(target, title=title, favicon_url=favicon_url)
+
+
+DOCS_ENABLED = api_docs_enabled(api_runtime_configuration, os.getenv("ENV"))
+mount_api_docs_if_enabled(
+    app, enabled=DOCS_ENABLED, title=TITLE, favicon_url=favicon_url
+)
+
+
+def render_landing_html(
+    title: str, description: str, logo: str, favicon: str, *, docs: bool = True
+) -> str:
+    """Fill the landing template. Config values are escaped; URLs are attribute-escaped.
+
+    ``docs``: whether the API serves ``/redoc``; without it the page links no documentation.
+    """
     return (
-        API_LANDING_HTML.replace("[TITLE]", html.escape(title))
+        API_LANDING_HTML.replace("[DOCS_LINK]", API_LANDING_DOCS_LINK if docs else "")
+        .replace("[TITLE]", html.escape(title))
         .replace("[DESCRIPTION]", html.escape(description))
         .replace("[LOGO_URL]", html.escape(logo, quote=True))
         .replace("[FAVICON_URL]", html.escape(favicon, quote=True))
@@ -359,7 +432,29 @@ def render_landing_html(title: str, description: str, logo: str, favicon: str) -
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def root():
-    return render_landing_html(TITLE, DESCRIPTION, logo_url, favicon_url)
+    return render_landing_html(
+        TITLE, DESCRIPTION, logo_url, favicon_url, docs=DOCS_ENABLED
+    )
+
+
+def build_boot_agents(modules: Any) -> list:
+    """Build each module's agents once at start, with no route.
+
+    The kernel mounts no ``/agents`` route, but the boot still builds every
+    agent: an agent that cannot be built (a tool that fails to import, a model
+    it cannot resolve) stops the start, as before, instead of failing at its
+    first chat; and its intent mapper is alive when the warmup starts, so the
+    index is normally ready before the first chat request. The caller keeps the
+    instances (``app.state.boot_agents``): the warmup holds the mappers weakly.
+    """
+    agents: list = []
+    for module in modules:
+        for agent in getattr(module, "agents", None) or []:
+            if agent is None:
+                logger.warning("Skipping agent (missing API key)")
+                continue
+            agents.append(agent.New())
+    return agents
 
 
 def _load_runtime_routes():
@@ -368,38 +463,10 @@ def _load_runtime_routes():
 
     runtime_engine = engine.get()
 
-    # Add agents to the API
-    all_agents: list = []
-    for module in runtime_engine.modules.values():
-        for agent in module.agents:
-            if agent is not None:
-                all_agents.append(agent.New())
-            else:
-                logger.warning("Skipping agent (missing API key)")
-
-    # Sort agents by name and add to router
-    for runtime_agent in sorted(all_agents, key=lambda item: item.name):
-        logger.debug(f"Adding agent to API: {runtime_agent.name}")
-        runtime_agent.as_api(agents_router)
-
-    from naas_abi_core.utils.process_api import mount_module_processes
-
-    mount_module_processes(
-        runtime_engine.modules.values(),
-        workflows_router=workflows_router,
-        pipelines_router=pipelines_router,
-        tools_router=tools_router,
-    )
-
-    # Include routers only once. Process routers stay out of OpenAPI when
-    # empty so Workflows / Pipelines / Tools tags are not advertised as live.
-    app.include_router(agents_router)
-    if pipelines_router.routes:
-        app.include_router(pipelines_router)
-    if workflows_router.routes:
-        app.include_router(workflows_router)
-    if tools_router.routes:
-        app.include_router(tools_router)
+    # No invocation routes: the kernel does not mount ``as_api`` (agents,
+    # workflows, pipelines, tools). Callers go through Nexus. The agents are
+    # still built once, and kept: see build_boot_agents.
+    app.state.boot_agents = build_boot_agents(runtime_engine.modules.values())
 
     for module in runtime_engine.modules.values():
         public_dir = os.path.join(module.module_root_path, "assets", "public")
@@ -413,19 +480,23 @@ def _load_runtime_routes():
                 name=f"module-{module_url_path.replace('/', '-')}-public",
             )
 
-    for module in runtime_engine.modules.values():
-        module.api(app)
+    # What each module mounts answers only a request with a credential a
+    # registered validator accepts (an abi_gk_ link), unless the module opts
+    # out (api_checks_its_callers, unguarded_api_paths).
+    from naas_abi_core.apps.api.module_routes import mount_module_apis
 
-    # Protect /app-html/ with ABI_API_KEY (same channels as /agents). Added last
-    # so it runs outermost — before per-app object-storage middlewares.
-    from naas_abi_core.apps.api.abi_api_key_auth import AppHtmlAbiKeyMiddleware
+    mount_module_apis(app, runtime_engine.modules.values())
 
-    app.add_middleware(AppHtmlAbiKeyMiddleware)
+    # Protect /app-html/: links (abi_gk_) and their cookie only. Added last so
+    # it runs outermost — before per-app object-storage middlewares.
+    from naas_abi_core.apps.api.app_html_auth import AppHtmlAuthMiddleware
 
-    # Kick off background warmup of every IntentMapper's vector index. We
-    # deferred this work out of agent __init__ to keep boot fast; doing it
-    # now in the background means the index is normally ready before the
-    # first chat request arrives. If a request does race it, the request's
+    app.add_middleware(AppHtmlAuthMiddleware)
+
+    # Kick off background warmup of every IntentMapper's vector index (the
+    # mappers of the agents build_boot_agents keeps). We deferred this work
+    # out of agent __init__ to keep boot fast; doing it now in the background
+    # means the index is normally ready before the first chat request arrives. If a request does race it, the request's
     # `_ensure_index` call will block briefly on the same lock and reuse
     # whatever the warmup has already built.
     try:
@@ -439,15 +510,192 @@ def _load_runtime_routes():
 
 
 def get_app() -> FastAPI:
+    from naas_abi_core.engine.call_context import as_service_account
+
+    # Before the engine loads: the API apart from the engine (``api``) loads an
+    # engine of role api, and a mode that cannot run stops the start.
+    apply_process_mode(
+        _process_mode(),
+        nats_configured=_nats_mode,
+        environ=os.environ,
+        configured_role=_nats_configuration.engine.role
+        if _nats_configuration is not None
+        else "serve",
+    )
+    # The shared key of earlier releases: one warning, and the start goes on.
+    warn_if_retired_key_is_set()
     try:
-        _load_runtime_routes()
+        # Still boot: agents resolve their models, modules seed data, and the
+        # warmup thread starts here. The engine's own work, for no caller.
+        with as_service_account("engine"):
+            _load_runtime_routes()
     except BaseException:
         _abandon_engine()
         raise
+    _report_database_pools()
     return app
 
 
+def _report_database_pools() -> None:
+    """Log the PostgreSQL connections the deployment can open: the kernel
+    services' pools and each module's (``database_pools``), per process, for
+    this API's worker count; warn above ``ABI_DB_MAX_CONNECTIONS`` (#1797)."""
+    from naas_abi_core.engine.api_workers import current_api_workers
+    from naas_abi_core.engine.pool_budget import (
+        kernel_pool_shares,
+        max_connections_budget,
+        report_pool_budget,
+    )
+
+    try:
+        runtime_engine = engine.get()
+        workers = current_api_workers(os.environ)
+        shares = kernel_pool_shares(
+            runtime_engine.configuration.services,
+            mode=_process_mode(),
+            workers=workers,
+            environ=os.environ,
+        )
+        for module in runtime_engine.modules.values():
+            shares.extend(module.database_pools(workers))
+        report_pool_budget(shares, max_connections_budget(os.environ, logger), logger)
+    except Exception as exc:  # noqa: BLE001 - a log line never stops the start
+        logger.warning(f"api: the PostgreSQL pools could not be counted: {exc!r}")
+
+
+def get_worker_app() -> FastAPI:
+    """The app of one worker of several (``ABI_API_WORKERS`` > 1, #1797).
+
+    Each worker is its own process: it stops when NATS is gone for good (its
+    supervisor, uvicorn, starts another), and a worker that cannot start stops
+    every worker (``workers.worker_start_failed``) instead of being restarted
+    into the same error.
+    """
+    if _nats_mode:
+        from naas_abi_sdk.lifeline import exit_on_connection_loss
+
+        exit_on_connection_loss()
+    try:
+        return get_app()
+    except KeyboardInterrupt:
+        raise
+    except BaseException as exc:
+        worker_start_failed(f"{type(exc).__name__}: {exc}")
+        raise
+
+
+# Uvicorn's levels (uvicorn.config.LOG_LEVELS), and loguru's names for them.
+_UVICORN_LOG_LEVELS = ("critical", "error", "warning", "info", "debug", "trace")
+_LOG_LEVEL_ALIASES = {"warn": "warning", "success": "info", "fatal": "critical"}
+
+
+def _uvicorn_log_level(configured: str | None) -> str:
+    """Uvicorn's log level: ``api.log_level``, else info.
+
+    Neither tied to reload nor to LOG_LEVEL (DEBUG in the local stacks): at
+    debug, uvicorn logs the WebSocket handshake's request headers, session
+    cookies included. Only an explicit ``api.log_level: debug`` does that.
+    """
+    if not configured or not configured.strip():
+        return "info"
+    level = configured.strip().lower()
+    level = _LOG_LEVEL_ALIASES.get(level, level)
+    if level in _UVICORN_LOG_LEVELS:
+        return level
+    logger.warning(
+        f"api: api.log_level={configured!r} is not a uvicorn log level "
+        f"({', '.join(_UVICORN_LOG_LEVELS)}); using info"
+    )
+    return "info"
+
+
+def _reload_enabled(configured: bool) -> bool:
+    """``ABI_API_RELOAD`` when set (``abi dev up`` sets it), else ``api.reload``."""
+    value = os.environ.get("ABI_API_RELOAD", "").strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    if value:
+        logger.warning(
+            f"api: ABI_API_RELOAD={value!r} is neither true nor false; "
+            f"using api.reload ({configured})"
+        )
+    return configured
+
+
+def _api_workers(reload_enabled: bool) -> int:
+    """The worker count (``ABI_API_WORKERS``, else ``api.workers``), checked
+    against the mode: several workers need ``ABI_PROCESS_MODE=api``."""
+    try:
+        workers = api_workers_of(api_runtime_configuration, os.environ)
+        check_api_workers(workers, mode=_process_mode(), reload=reload_enabled)
+    except ApiWorkersError as exc:
+        logger.error(f"api: {exc}")
+        raise SystemExit(f"api: {exc}") from None
+    return workers
+
+
+def _accepts(uvicorn: Any, option: str) -> bool:
+    """Whether this uvicorn's ``Config`` takes ``option`` (older ones lack some)."""
+    config = getattr(uvicorn, "Config", None)
+    if config is None:
+        return True
+    try:
+        return option in inspect.signature(config).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _serve_workers(uvicorn: Any, run_kwargs: dict, workers: int) -> None:
+    """Serve with ``workers`` uvicorn workers, each loading its own app.
+
+    This process loads no engine: it checks the mode, hands the count to the
+    workers (``ABI_API_WORKERS``, which sizes their pools) and supervises them.
+    A worker that cannot start stops them all; this process then exits 1 with
+    the worker's reason.
+    """
+    from naas_abi_core.apps.api.workers import (
+        WORKER_APP,
+        WORKER_HEALTHCHECK_SECONDS,
+        WorkerStartFailed,
+        start_failure,
+        start_failure_record,
+    )
+
+    # The checks each worker repeats, once here before any of them starts.
+    apply_process_mode(
+        _process_mode(),
+        nats_configured=_nats_mode,
+        environ=os.environ,
+        configured_role=_nats_configuration.engine.role
+        if _nats_configuration is not None
+        else "serve",
+    )
+    publish_api_workers(workers, os.environ)
+    logger.info(
+        f"api: {workers} workers on {run_kwargs['host']}:{run_kwargs['port']}, "
+        "each with its own engine of role api"
+    )
+    worker_kwargs: dict = {"app": WORKER_APP, "factory": True, "workers": workers}
+    if _accepts(uvicorn, "timeout_worker_healthcheck"):
+        # Uvicorn 0.30 and later: it pings and replaces its workers.
+        worker_kwargs["timeout_worker_healthcheck"] = WORKER_HEALTHCHECK_SECONDS
+    with start_failure_record() as record:
+        uvicorn.run(**run_kwargs, **worker_kwargs)
+        failure = start_failure(record)
+    if failure:
+        logger.error(f"api: a worker could not start, the API stops:\n{failure}")
+        raise WorkerStartFailed(f"api: a worker could not start: {failure}")
+
+
 def api():
+    if _process_mode() == "engine":
+        # The engine alone: no API app, only its health endpoints.
+        from naas_abi_core.apps.engine import engine_process
+
+        engine_process.main()
+        return
     print(
         f"[abi-boot] api() entered, starting uvicorn (+{time.monotonic() - _BOOT_T0:.2f}s)",
         file=sys.stderr,
@@ -455,8 +703,9 @@ def api():
     )
     import uvicorn
 
-    reload_enabled = api_runtime_configuration.reload
-    if _nats_mode and not reload_enabled:
+    reload_enabled = _reload_enabled(api_runtime_configuration.reload)
+    workers = _api_workers(reload_enabled)
+    if _nats_mode and not reload_enabled and workers == 1:
         # NATS gone for good stops this process, so its supervisor restarts it,
         # instead of an engine that serves nothing (naas_abi_sdk.lifeline). Not
         # with reload: the reloader would not restart a worker that exits.
@@ -472,10 +721,17 @@ def api():
         "reload": reload_enabled,
         "proxy_headers": True,
         "forwarded_allow_ips": trusted_proxy_ips(),
-        "log_level": "debug" if reload_enabled else "info",
+        "log_level": _uvicorn_log_level(api_runtime_configuration.log_level),
     }
 
+    if workers > 1:
+        _serve_workers(uvicorn, run_kwargs, workers)
+        return
     if reload_enabled:
+        logger.warning(
+            "api: auto-reload is on (api.reload or ABI_API_RELOAD): uvicorn watches "
+            "src/ and restarts the engine on every change. For local development only."
+        )
         run_kwargs["app"] = "naas_abi_core.apps.api.api:get_app"
         run_kwargs["factory"] = True
         # Watch application Python under src only. `libs/naas-abi` is a symlink

@@ -415,15 +415,15 @@ class AdminAuditLogContract:
         assert [e.phase for e in secrets] == ["succeeded", "requested"]
         assert [(e.resource_id, e.error) for e in one] == [("a/b.txt", "RuntimeError")]
 
-    def test_an_api_key_actor_has_no_user_and_is_named_in_history(self, audit, recorded):
-        action = AdminAction("", "jobs", "trigger", "acme.flows/ingest", via="api_key")
+    def test_a_personal_key_caller_is_named_like_any_user(self, audit, recorded):
+        action = AdminAction("u1", "jobs", "trigger", "acme.flows/ingest", via="api_key")
 
         asyncio.run(audit.record(AuditRecord(action, "requested")))
         asyncio.run(audit.record(AuditRecord(action, "succeeded")))
 
         assert recorded() == [AuditRecord(action, "requested"), AuditRecord(action, "succeeded")]
         (newest, _) = asyncio.run(audit.history(service="jobs"))
-        assert (newest.actor_id, newest.actor) == ("", "ABI API key")
+        assert newest.actor_id == "u1" and newest.actor
 
     def test_a_record_that_cannot_be_written_raises(self, broken_audit):
         action = AdminAction("u1", "object_storage", "delete", "a/b.txt")
@@ -481,6 +481,22 @@ class JobRunStoreContract:
         assert self._ids(asyncio.run(store.running("acme.jobs"))) == ["sync:9"]
         assert asyncio.run(store.running("acme.other")) == []
         assert asyncio.run(store.recent("no.such.module", "nightly")) == []
+
+    def test_module_runs_per_job_and_running(self, store):
+        found = asyncio.run(store.module_runs("acme.jobs", ["nightly", "sync", "ghost"], recent=1))
+
+        assert set(found.jobs) == {"nightly", "sync", "ghost"}
+        assert self._ids(found.jobs["nightly"].recent) == ["nightly:3"]
+        assert self._ids(found.jobs["sync"].recent) == ["sync:9"]
+        assert found.jobs["ghost"].recent == ()
+        assert all(j.last_skipped is None for j in found.jobs.values())
+        assert self._ids(found.running) == ["sync:9"]
+        assert self._ids(
+            asyncio.run(store.module_runs("acme.jobs", ["nightly"])).jobs["nightly"].recent
+        ) == ["nightly:3", "nightly:2"]
+
+        nothing = asyncio.run(store.module_runs("no.such.module", ["nightly"]))
+        assert nothing.jobs["nightly"].recent == () and nothing.running == ()
 
     def test_gets_a_run_with_its_details(self, store):
         run = asyncio.run(store.get_run("acme.jobs", "nightly:3"))

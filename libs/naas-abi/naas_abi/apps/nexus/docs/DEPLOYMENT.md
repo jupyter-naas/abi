@@ -319,7 +319,9 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         
-        # WebSocket support
+        # WebSocket support: Socket.IO runs on WebSocket only (no long-polling),
+        # so the upgrade must pass; no sticky sessions are needed, even with
+        # several API workers.
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";

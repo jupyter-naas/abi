@@ -9,10 +9,10 @@ Shared connection, token, timeout, and reply handling live in
 ``naas_abi_core.engine.nats_rpc.NatsRPCClient``. Calls are never replayed
 by the transport after failure; a timeout may hide a completed operation.
 
-Stage 1 auth model (see ``naas_abi_core.engine.nats_auth``): a JWT asserting
-``service_identity`` is issued once and attached on the ``Nats-Auth-Token``
-header of every request, reissued only when it is close to expiry rather than
-on every call. ``TripleStorePrimaryAdapterNATS`` must read the token from
+Auth (see ``naas_abi_core.engine.nats_auth``): the client's credentials
+(the engine's own tokens, or a service key's) put an ES256 engine token on
+the ``Nats-Auth-Token`` header of every request, renewed at half its
+life. ``TripleStorePrimaryAdapterNATS`` must read the token from
 that exact header -- both sides read ``AUTH_HEADER`` from
 ``triple_store_nats_contract``, a neutral module neither adapter owns, so
 this file never has to import from the primary adapter's module (or vice
@@ -30,14 +30,19 @@ whatever ``CallError.code`` comes back.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 
 import rdflib
 from google.protobuf.message import Message
+from naas_abi_core.engine.nats_auth import TokenSource
 from naas_abi_core.engine.nats_rpc import NatsRPCClient, NatsRPCError
 from naas_abi_core.proto.common.v1 import common_pb2
 from naas_abi_core.proto.triple_store.v1 import triple_store_pb2
+from naas_abi_core.services.iam.enforcement import raise_authorization_error
+from naas_abi_core.services.triple_store.adapters.triple_store_n3_terms import (
+    term_from_n3,
+)
 from naas_abi_core.services.triple_store.adapters.triple_store_nats_contract import (
     AUTH_HEADER,
     SUBJECT_PREFIX,
@@ -57,7 +62,6 @@ from naas_abi_core.services.triple_store.TripleStorePorts import (
 )
 from rdflib import Graph, URIRef, Variable
 from rdflib.term import Identifier
-from rdflib.util import from_n3
 
 _EVENT_TO_PB = {
     OntologyEvent.INSERT: triple_store_pb2.ONTOLOGY_EVENT_TYPE_INSERT,
@@ -100,9 +104,13 @@ def _pb_to_query_result(pb: triple_store_pb2.QueryResult) -> rdflib.query.Result
     instances (several existing callers, e.g.
     ``naas_abi_core.utils.SPARQL`` and ``TripleStoreService`` itself, do
     ``assert isinstance(row, rdflib.query.ResultRow)``), and each bound
-    value round-trips through ``rdflib.util.from_n3`` back into a properly
-    typed ``URIRef``/``Literal``/``BNode`` -- see the ``.proto`` file's
-    header comment for why that matters.
+    value round-trips back into a properly typed ``URIRef``/``Literal``/
+    ``BNode``, exactly as ``rdflib.util.from_n3`` reads it -- see the
+    ``.proto`` file's header comment for why that matters.
+
+    Terms are immutable: a value repeated in the result (a type, a role, a
+    predicate) is decoded once and its term shared by the rows, and so is each
+    ``Variable``.
     """
     result = rdflib.query.Result(pb.result_type)
     if pb.result_type == "ASK":
@@ -110,28 +118,38 @@ def _pb_to_query_result(pb: triple_store_pb2.QueryResult) -> rdflib.query.Result
     elif pb.result_type in ("CONSTRUCT", "DESCRIBE"):
         result.graph = _nt_to_graph(pb.construct_triples_nt)
     else:
-        result.vars = [Variable(v) for v in pb.select.vars]
-        result.bindings = [
-            {
-                Variable(name): _term_from_n3(value)
-                for name, value in row.bindings.items()
-            }
-            for row in pb.select.rows
-        ]
+        variables = {name: Variable(name) for name in pb.select.vars}
+        result.vars = [variables[name] for name in pb.select.vars]
+        terms: dict[str, Identifier] = {}
+        bindings: list[Mapping[Variable, Identifier]] = []
+        for row in pb.select.rows:
+            binding: dict[Variable, Identifier] = {}
+            for name, value in row.bindings.items():
+                variable = variables.get(name)
+                if variable is None:
+                    variable = variables[name] = Variable(name)
+                term = terms.get(value)
+                if term is None:
+                    term = terms[value] = _term_from_n3(value)
+                binding[variable] = term
+            bindings.append(binding)
+        result.bindings = bindings
     return result
 
 
 def _term_from_n3(value: str) -> Identifier:
     """Parse one wire-encoded N3 term back into a real rdflib term.
 
-    ``rdflib.util.from_n3`` is typed as ``Node | str | None`` for the
-    general case (it also accepts bare, non-N3 strings), but every value
-    this client ever receives was written by the primary adapter via
-    ``Term.n3()`` -- always a well-formed term -- so this narrows that back
-    down to ``Identifier`` (the common base of URIRef/Literal/BNode) rather
-    than propagating the wider type into every binding.
+    ``term_from_n3`` returns what ``rdflib.util.from_n3`` returns (without
+    its decoding cost for the forms ``Term.n3()`` writes), typed as
+    ``Node | str | None`` for the general case (it also accepts bare, non-N3
+    strings), but every value this client ever receives was written by the
+    primary adapter via ``Term.n3()`` -- always a well-formed term -- so this
+    narrows that back down to ``Identifier`` (the common base of
+    URIRef/Literal/BNode) rather than propagating the wider type into every
+    binding.
     """
-    term = from_n3(value)
+    term = term_from_n3(value)
     if not isinstance(term, Identifier):
         raise TypeError(f"Unexpected non-term N3 value on the wire: {value!r}")
     return term
@@ -147,6 +165,7 @@ def _raise_for_error(
     encodes errors -- the generic adapter contract test asserts on the real
     exception types, not on the wire code.
     """
+    raise_authorization_error(error.code, error.message)
     if error.code == "SUBJECT_NOT_FOUND":
         raise Exceptions.SubjectNotFoundError(error.message)
     if error.code == "SUBSCRIPTION_NOT_FOUND":
@@ -157,6 +176,8 @@ def _raise_for_error(
         raise Exceptions.GraphNotFoundError(error.message)
     if error.code == "GRAPH_ALREADY_EXISTS":
         raise Exceptions.GraphAlreadyExistsError(error.message)
+    if error.code == "INVALID_ARGUMENT":
+        raise Exceptions.InvalidRequest(error.message)
     if error.code == "REQUEST_ERROR":
         if detail is not None:
             raise Exceptions.RequestError(
@@ -181,14 +202,12 @@ class TripleStoreSecondaryAdapterNATSClient(NatsRPCClient, ITripleStorePort):
     def __init__(
         self,
         nats_url: str,
-        jwt_secret: str,
-        service_identity: str,
+        credentials: TokenSource,
         timeout_seconds: float = 10.0,
     ) -> None:
         super().__init__(
             nats_url,
-            jwt_secret,
-            service_identity,
+            credentials,
             timeout_seconds,
             auth_header=AUTH_HEADER,
         )
@@ -290,8 +309,8 @@ class TripleStoreSecondaryAdapterNATSClient(NatsRPCClient, ITripleStorePort):
         return _pb_to_query_result(response.success)
 
     # ------------------------------------------------------------------
-    # Streamed reads over transfer frames (triple_store_stream_codec.py,
-    # docs/adr/20261003_nats-streamed-results.md). Frames are fetched as the
+    # Streamed reads over transfer frames (triple_store_stream_codec.py).
+    # Frames are fetched as the
     # caller iterates; leaving the ``with`` closes the session.
     # ------------------------------------------------------------------
 

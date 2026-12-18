@@ -12,8 +12,9 @@ import {
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { viewFlagActive } from '@/lib/view-flag';
 import { authFetch } from '@/stores/auth';
-import '@/components/shell/sidebar/ontology-picker.css';
+import '@/components/shell/sidebar/search-picker.css';
 
 export type OrgMemberOption = {
   userId: string;
@@ -29,17 +30,35 @@ function memberDetail(member: OrgMemberOption): string | undefined {
   return member.name ? member.email : undefined;
 }
 
+/**
+ * Where the owners to pick from are read: the organization's members, except in a view, where the
+ * organization's people are outside it (``view_as/AGENTS.md``) and the workspace's own members are
+ * read instead, so the current owner is still named.
+ */
+export function ownerMembersUrl(orgId: string, workspaceId?: string): string {
+  return viewFlagActive() && workspaceId
+    ? `/api/workspaces/${encodeURIComponent(workspaceId)}/members`
+    : `/api/organizations/${orgId}/members`;
+}
+
 export function WorkspaceOwnerSelect({
   orgId,
+  workspaceId,
   value,
   onChange,
   disabled,
+  role = 'owner',
 }: {
   orgId: string;
+  /** The workspace whose owner is picked: what a view reads the members of. */
+  workspaceId?: string;
   value: string;
   onChange: (userId: string) => void;
   disabled?: boolean;
+  /** Who is picked: the workspace's owner (General), or its workspace admin (creation). */
+  role?: 'owner' | 'admin';
 }) {
+  const noun = role === 'admin' ? 'Workspace admin' : 'Workspace owner';
   const [members, setMembers] = useState<OrgMemberOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
@@ -61,7 +80,7 @@ export function WorkspaceOwnerSelect({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    void authFetch(`/api/organizations/${orgId}/members`)
+    void authFetch(ownerMembersUrl(orgId, workspaceId))
       .then(async (res) => {
         if (!res.ok || cancelled) return;
         const rows: { user_id: string; email?: string; name?: string }[] = await res.json();
@@ -79,7 +98,7 @@ export function WorkspaceOwnerSelect({
     return () => {
       cancelled = true;
     };
-  }, [orgId]);
+  }, [orgId, workspaceId]);
 
   const options = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -97,7 +116,9 @@ export function WorkspaceOwnerSelect({
     ? 'Loading members…'
     : selected
       ? memberLabel(selected)
-      : 'Select owner…';
+      : role === 'admin'
+        ? 'Select the workspace admin…'
+        : 'Select owner…';
 
   const optionCount = options.length;
   const active = optionCount ? Math.min(activeIndex, optionCount - 1) : 0;
@@ -181,7 +202,7 @@ export function WorkspaceOwnerSelect({
   const triggerDisabled = disabled || loading;
 
   return (
-    <div ref={wrapRef} className="ontology-picker">
+    <div ref={wrapRef} className="search-picker">
       <button
         ref={triggerRef}
         type="button"
@@ -196,16 +217,16 @@ export function WorkspaceOwnerSelect({
           }
         }}
         className={cn(
-          'ontology-picker-trigger account-profile-field-input min-h-9 justify-between text-sm text-foreground',
+          'search-picker-trigger account-profile-field-input min-h-9 justify-between text-sm text-foreground',
           value && 'is-filtered'
         )}
-        aria-label={`Workspace owner: ${triggerLabel}`}
+        aria-label={`${noun}: ${triggerLabel}`}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={open ? listId : undefined}
         title={triggerLabel}
       >
-        <span className="ontology-picker-label">{triggerLabel}</span>
+        <span className="search-picker-label">{triggerLabel}</span>
         <ChevronDown size={14} className="shrink-0 opacity-70" />
       </button>
       {open &&
@@ -253,7 +274,7 @@ export function WorkspaceOwnerSelect({
               />
             </div>
             <div className="min-h-0 overflow-y-auto">
-              <div id={listId} role="listbox" aria-label="Workspace owner">
+              <div id={listId} role="listbox" aria-label={noun}>
                 {options.map((member, index) => {
                   const checked = member.userId === value;
                   return (

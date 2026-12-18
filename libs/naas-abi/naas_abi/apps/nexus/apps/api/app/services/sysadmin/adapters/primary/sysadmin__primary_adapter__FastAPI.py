@@ -55,6 +55,42 @@ async def _or_503(call: Any) -> Any:
         ) from exc
 
 
+@router.get("/workflows")
+async def workflows() -> Any:
+    """Platform settings › Resources › Workflows: every workflow and pipeline the modules
+    bring (the jobs catalogs', and the processes engine modules declare), read only;
+    ``orchestration``: the jobs runtime runs it (it shows in Orchestrations). Which
+    workspaces may run each is their offer's (Settings › Modules, Orchestrations)."""
+    from naas_abi.apps.nexus.apps.api.app.services.modules.scopes import (
+        workflows as module_workflows,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.factory import get_jobs_admin
+
+    try:
+        found = await module_workflows()
+    except Exception as exc:  # noqa: BLE001 - nothing listed: a 503 naming the source
+        raise HTTPException(
+            status_code=503, detail={"source": "workflows", "reason": str(exc)}
+        ) from exc
+    try:
+        definitions, _sources = await get_jobs_admin().definitions()
+        runtime = {(d.module_id, d.name) for d in definitions}
+    except Exception:  # noqa: BLE001 - the jobs catalogs down: none said to be one
+        runtime = set()
+    rows = {
+        (item.type, item.module, item.name): {
+            "type": item.type,
+            "module_id": item.module,
+            "name": item.name,
+            "display_name": item.display_name or item.name,
+            "description": item.description,
+            "orchestration": (item.module, item.name) in runtime,
+        }
+        for item in found
+    }
+    return {"workflows": sorted(rows.values(), key=lambda r: (r["module_id"], r["name"].lower()))}
+
+
 @router.get("/overview")
 async def overview(service: SysAdminService = Depends(get_sysadmin_service)) -> Any:
     return to_json(await service.overview())

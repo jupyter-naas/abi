@@ -1,17 +1,18 @@
 """Publish ``Workflow`` and ``Pipeline`` instances as one-step durable workflows.
 
 In NATS mode (``nats.workflows.bridge``, on by default) every instance in an engine
-module's ``workflows`` and ``pipelines`` with a live typed ``run()``, the ones that
-get a ``POST /workflows|/pipelines/<slug>`` route (``process_api.process_parameters_type``),
-is declared at runtime as a workflow named ``workflow.<slug>`` or ``pipeline.<slug>``.
-It then rides the jobs runtime: launched by name, awaited, listed in
+module's ``workflows`` and ``pipelines`` with a live typed ``run()``
+(``process_api.process_parameters_type``) is declared at runtime as a workflow named
+``workflow.<slug>`` or ``pipeline.<slug>``. It then rides the jobs runtime: launched by name, awaited, listed in
 ``Engine.job_owners`` with its input schema, and visible in the Jobs tab.
 
-The classes are unchanged: agent tools and REST routes still call ``run()`` in-process.
+The classes are unchanged: agent tools still call ``run()`` in-process. The engine
+serves no ``/workflows`` or ``/pipelines`` routes: over HTTP, callers start the bridged
+workflow through Nexus (``/api/workflows``, ``/api/workspaces/{id}/workflows``).
 The workflow runs one step, ``run``, in the worker thread; ``max_attempts=1``, because
 pipelines write to the triple store and a retry would write twice, and
-``max_concurrency=1``, so two durable runs of one class never overlap (a REST call or
-an agent tool still runs ``run()`` at the same time). See
+``max_concurrency=1``, so two durable runs of one class never overlap (an agent tool
+still runs ``run()`` at the same time). See
 naas_abi_core/module/AGENTS.md (Decision: durable workflows).
 """
 
@@ -26,6 +27,7 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration import (
     NATSConfiguration,
 )
 from naas_abi_core.utils.process_api import (
+    process_class_slug,
     process_parameters_type,
     process_route_slug,
 )
@@ -41,7 +43,7 @@ PROCESS_KINDS = (("workflow", "workflows"), ("pipeline", "pipelines"))
 
 
 def process_workflow_name(kind: str, instance: Any) -> str:
-    """``workflow.<slug>`` or ``pipeline.<slug>``: the slug of its REST route."""
+    """``workflow.<slug>`` or ``pipeline.<slug>``: its class name in snake_case."""
     return f"{kind}.{process_route_slug(instance)}"
 
 
@@ -108,6 +110,34 @@ def declare_process_workflow(module: Any, kind: str, instance: Any) -> str | Non
         return None
     bridged[name] = instance
     return name
+
+
+def tag_process_scopes(modules: Mapping[str, Any]) -> int:
+    """Register the module scope (``(type, module id, workflow name)``, IAM
+    ``module_scopes``) of every ``Workflow`` and ``Pipeline`` class of every
+    module, found or instantiated, so a tool any instance of it exposes is
+    bounded by the caller's scopes (``agent.context.tool_scope_refused``),
+    including an instance an agent builds itself. In every engine, NATS or not:
+    the tools run in process. Returns how many classes were registered."""
+    from naas_abi_core.services.agent.context import register_process_scope
+
+    registered = 0
+    for module_id, module in modules.items():
+        for kind, attribute in PROCESS_KINDS:
+            classes = {
+                *(getattr(module, f"{kind}_classes", None) or ()),
+                *(type(i) for i in getattr(module, attribute, None) or ()),
+            }
+            for cls in sorted(classes, key=lambda c: c.__qualname__):
+                scope = (kind, module_id, f"{kind}.{process_class_slug(cls)}")
+                if register_process_scope(cls, scope):
+                    registered += 1
+                else:
+                    logger.warning(
+                        f"{cls.__qualname__} of {module_id}: another module declares "
+                        "it; its scope is that module's"
+                    )
+    return registered
 
 
 def bridge_processes(

@@ -10,10 +10,9 @@ from naas_abi_marketplace.domains.operations.modules.document.agents.DocumentAge
 
 
 class FakeSearchResult:
-    def __init__(self, score: float, metadata: dict, payload: dict):
+    def __init__(self, score: float, metadata: dict):
         self.score = score
         self.metadata = metadata
-        self.payload = payload
 
 
 class FakeVectorStore:
@@ -34,13 +33,19 @@ class TestBuildSearchTool:
         fake_results = [
             FakeSearchResult(
                 score=0.95,
-                metadata={"file_path": "docs/guide.md", "chunk_index": 0},
-                payload={"content": "This is the installation guide."},
+                metadata={
+                    "file_path": "docs/guide.md",
+                    "chunk_index": 0,
+                    "content": "This is the installation guide.",
+                },
             ),
             FakeSearchResult(
                 score=0.88,
-                metadata={"file_path": "docs/faq.md", "chunk_index": 2},
-                payload={"content": "Frequently asked questions."},
+                metadata={
+                    "file_path": "docs/faq.md",
+                    "chunk_index": 2,
+                    "content": "Frequently asked questions.",
+                },
             ),
         ]
         tool = _build_search_tool(FakeEmbeddingsModel(), FakeVectorStore(fake_results))
@@ -62,8 +67,11 @@ class TestBuildSearchTool:
         fake_results = [
             FakeSearchResult(
                 score=0.9 - i * 0.1,
-                metadata={"file_path": f"doc{i}.md", "chunk_index": 0},
-                payload={"content": f"Content {i}"},
+                metadata={
+                    "file_path": f"doc{i}.md",
+                    "chunk_index": 0,
+                    "content": f"Content {i}",
+                },
             )
             for i in range(10)
         ]

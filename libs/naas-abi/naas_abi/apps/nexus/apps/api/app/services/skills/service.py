@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import datetime
 
-from naas_abi.apps.nexus.apps.api.app.services.iam.authorization import (
-    ensure_scope,
-    ensure_workspace_access,
-)
-from naas_abi.apps.nexus.apps.api.app.services.iam.port import RequestContext
-from naas_abi.apps.nexus.apps.api.app.services.iam.service import IAMService
 from naas_abi.apps.nexus.apps.api.app.services.skills.port import (
+    MAX_PROMPT_CHARS,
     SKILL_SCOPES,
     SkillCreateInput,
     SkillPersistencePort,
@@ -46,35 +43,61 @@ class SkillPermissionError(PermissionError):
     pass
 
 
+@dataclass(frozen=True)
+class RequestContext:
+    """Who is asking: a user-scoped skill is private to its user. Authorization is
+    IAM's, decided by the router."""
+
+    actor_user_id: str
+
+
+# ``await may_manage(user_id, org_id)``: whether the user administers the organization.
+OrganizationGate = Callable[[str, str], Awaitable[bool]]
+
+ORGANIZATION = "organization"
+
+
+async def _organization_admin(user_id: str, org_id: str) -> bool:
+    """An organization skill is part of every chat of the organization: making,
+    changing or deleting one is the organization's administrators' to do."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+
+    return await AUTHZ.allowed("UpdateOrganization", user=user_id, org=org_id)
+
+
 class SkillService:
-    def __init__(self, adapter: SkillPersistencePort, iam_service: IAMService | None = None):
+    """Skills of a workspace.
+
+    Who may do what in a workspace is decided by IAM at the route
+    (``UpdateSkill``...). The context only names the caller: a user-scoped skill is
+    private to its creator, whatever role anyone holds. An organization skill
+    reaches every workspace of the organization, so creating one, widening a skill
+    to it, and changing or deleting one also need the organization's
+    administration (``may_manage``).
+    """
+
+    def __init__(self, adapter: SkillPersistencePort, may_manage: OrganizationGate | None = None):
         self.adapter = adapter
-        self.iam_service = iam_service
+        self._may_manage = may_manage or _organization_admin
 
-    def _ensure_scope(
-        self, context: RequestContext, required_scope: str, denied_message: str
-    ) -> None:
-        ensure_scope(
-            context=context,
-            required_scope=required_scope,
-            denied_message=denied_message,
-            iam_service=self.iam_service,
-        )
+    async def _require_organization(self, user_id: str, org_id: str | None) -> None:
+        if not org_id:
+            raise SkillValidationError("This workspace belongs to no organization")
+        if not await self._may_manage(user_id, org_id):
+            raise SkillPermissionError(
+                "Only the organization's admins and owners manage its skills"
+            )
 
-    async def _ensure_workspace_access(self, context: RequestContext, workspace_id: str) -> None:
-        await ensure_workspace_access(
-            context=context,
-            workspace_id=workspace_id,
-            denied_message="Workspace access denied",
-            required_scope="workspace.read",
-            iam_service=self.iam_service,
-            workspace_service=None,
-        )
+    @staticmethod
+    def _validate_prompt(prompt: str) -> None:
+        if not prompt.strip():
+            raise SkillValidationError("Prompt cannot be empty")
+        if len(prompt) > MAX_PROMPT_CHARS:
+            raise SkillValidationError(f"Prompt is longer than {MAX_PROMPT_CHARS} characters")
 
     def _ensure_can_modify(self, context: RequestContext, skill: SkillRecord) -> None:
         # User-scoped skills are private to their creator; wider scopes are
-        # editable by anyone with access to the skill's workspace (checked by
-        # the caller via _ensure_workspace_access).
+        # editable by anyone IAM lets update skills in the skill's workspace.
         if skill.scope == "user" and skill.user_id != context.actor_user_id:
             raise SkillPermissionError("Only the creator can modify this skill")
 
@@ -107,27 +130,23 @@ class SkillService:
         context: RequestContext,
         workspace_id: str,
     ) -> list[SkillRecord]:
-        self._ensure_scope(context, "skill.read", "Skill access denied")
-        await self._ensure_workspace_access(context, workspace_id)
         return await self.adapter.list_visible(workspace_id, context.actor_user_id)
 
     async def get_skill(self, context: RequestContext, skill_id: str) -> SkillRecord | None:
-        self._ensure_scope(context, "skill.read", "Skill access denied")
         skill = await self.adapter.get_by_id(skill_id)
-        if skill:
-            await self._ensure_workspace_access(context, skill.workspace_id)
-            if skill.scope == "user" and skill.user_id != context.actor_user_id:
-                raise SkillPermissionError("Skill access denied")
+        if skill and skill.scope == "user" and skill.user_id != context.actor_user_id:
+            raise SkillPermissionError("Skill access denied")
         return skill
 
-    async def create_skill(self, context: RequestContext, data: SkillCreateInput) -> SkillRecord:
-        self._ensure_scope(context, "skill.create", "Skill access denied")
-        await self._ensure_workspace_access(context, data.workspace_id)
+    async def create_skill(self, data: SkillCreateInput) -> SkillRecord:
         self._validate_scope(data.scope)
         if not data.name.strip():
             raise SkillValidationError("Name cannot be empty")
-        if not data.prompt.strip():
-            raise SkillValidationError("Prompt cannot be empty")
+        self._validate_prompt(data.prompt)
+        if data.scope == ORGANIZATION:
+            await self._require_organization(
+                data.user_id, await self.adapter.organization_of(data.workspace_id)
+            )
         # Models often set slug to "create-skill" because that was the slash
         # command that started the draft. Remap before validation.
         data.slug = await self._validate_slug(
@@ -143,14 +162,19 @@ class SkillService:
         skill_id: str,
         updates: SkillUpdateInput,
     ) -> SkillRecord | None:
-        self._ensure_scope(context, "skill.update", "Skill access denied")
         existing = await self.adapter.get_by_id(skill_id)
         if not existing:
             return None
-        await self._ensure_workspace_access(context, existing.workspace_id)
         self._ensure_can_modify(context, existing)
         if updates.scope is not None:
             self._validate_scope(updates.scope)
+        if updates.prompt is not None:
+            self._validate_prompt(updates.prompt)
+        if ORGANIZATION in (existing.scope, updates.scope):
+            org_id = existing.organization_id or await self.adapter.organization_of(
+                existing.workspace_id
+            )
+            await self._require_organization(context.actor_user_id, org_id)
         if updates.slug is not None:
             updates.slug = await self._validate_slug(
                 existing.workspace_id,
@@ -166,18 +190,23 @@ class SkillService:
         skill_id: str,
         now: datetime,
     ) -> SkillRecord | None:
-        self._ensure_scope(context, "skill.read", "Skill access denied")
         existing = await self.adapter.get_by_id(skill_id)
         if not existing:
             return None
-        await self._ensure_workspace_access(context, existing.workspace_id)
+        if existing.scope == "user" and existing.user_id != context.actor_user_id:
+            raise SkillPermissionError("Skill access denied")
         return await self.adapter.mark_used(skill_id, now)
 
     async def delete_skill(self, context: RequestContext, skill_id: str) -> bool:
-        self._ensure_scope(context, "skill.delete", "Skill access denied")
         existing = await self.adapter.get_by_id(skill_id)
         if not existing:
             return False
-        await self._ensure_workspace_access(context, existing.workspace_id)
         self._ensure_can_modify(context, existing)
+        # Its creator may take an organization skill back; anyone else administers
+        # the organization.
+        if existing.scope == ORGANIZATION and existing.user_id != context.actor_user_id:
+            org_id = existing.organization_id or await self.adapter.organization_of(
+                existing.workspace_id
+            )
+            await self._require_organization(context.actor_user_id, org_id)
         return await self.adapter.delete(skill_id)

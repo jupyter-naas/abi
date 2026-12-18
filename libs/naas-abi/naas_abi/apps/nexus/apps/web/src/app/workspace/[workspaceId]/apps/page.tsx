@@ -3,29 +3,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams, useRouter, useParams } from 'next/navigation';
 import { Header } from '@/components/shell/header';
-import {
-  appsLastOpenKey, appsPath, forgetAppsLastOpen, nextAppsRestoreUrl, shouldSkipAppsRestore,
-} from './lib/apps-route';
+import { PageHeader } from '@/components/ui/page-header';
+import { appsPath } from './lib/apps-route';
 import {
   AppWindow, ExternalLink, RefreshCw, AlertTriangle, Info,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { appIframeSandbox, isBundledAppHtmlUrl, remoteAppGrantUrl, remoteAppParts, resolveAppEmbedUrl, resolveAppExternalUrl, appHtmlPathPrefix, pagesSsoAudience, withAppHtmlAccessToken, withPagesSsoToken, withRemoteAppWorkspace, remoteGrantRenewDelayMs } from '@/lib/app-html';
-import { getApiUrl } from '@/lib/config';
+import { appIframeSandbox, applyDevAppUrl, isBundledAppHtmlUrl, portalPagesSsoEmbedUrl, remoteAppGrantUrl, remoteAppParts, resolveAppEmbedUrl, resolveAppExternalUrl, portalSsoTokenRequest, withAppHtmlAccessToken, withPagesSsoToken, withRemoteAppWorkspace, remoteGrantRenewDelayMs } from '@/lib/app-html';
+import { getApiUrl, getDevAppUrlOverrides, getEnvironment } from '@/lib/config';
 import { authFetch } from '@/stores/auth';
+import { useAppsStore } from '@/stores/apps';
 import { useTenant } from '@/contexts/tenant-context';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { usePublishFeatureResource } from '@/stores/feature-pane';
 import { usePrompt } from '@/components/ui/dialogs';
 import { useDocumentTitleDetail } from '@/contexts/tenant-context';
 import { appEditorPath, appProjectsApi, type AppProject } from '@/lib/app-projects';
-import { AppsMenuBar, type AppsMenuEntry } from '@/components/apps-builder/apps-menu-bar';
+import { AppsMenuBar } from '@/components/apps-builder/apps-menu-bar';
+import type { MenuEntry } from '@/components/ui/menu';
 import { ViewBar } from './components/view-bar';
+import { parseAppsFacets, withAppsFacets } from './lib/apps-facets';
+import { appsBadge, visibleAppCount, visibleAppGroups } from './lib/apps-count';
 import { DatabaseBody } from './components/views';
 import { useAppViews } from './components/use-app-views';
 import {
-  applyFilters, applySearch, applySort, groupRecords, recordToOpenModule, toRecord, toTenantRecord,
-  type AppRecord, type AppsResponse,
+  recordToOpenModule, toRecord, toTenantRecord,
+  type AppInfo, type AppRecord,
 } from './components/types';
 
 // Editing an app (duplicate a module app into an app project, then open the
@@ -59,24 +62,84 @@ function EmbedView({
 }) {
   const url = record.url;
   const workspaceId = (useParams().workspaceId as string | undefined) ?? '';
-  const baseEmbedUrl = useMemo(() => resolveAppEmbedUrl(url), [url]);
+  // Local `next dev` can frame a Vite origin while the manifest keeps the public URL.
+  const catalogUrl = applyDevAppUrl(record.id, url, {
+    env: getEnvironment(),
+    overrides: getDevAppUrlOverrides(),
+  });
+  const baseEmbedUrl = useMemo(() => {
+    const resolved = resolveAppEmbedUrl(catalogUrl);
+    if (portalSsoTokenRequest(record.id, resolved, workspaceId)) {
+      return portalPagesSsoEmbedUrl(resolved);
+    }
+    return resolved;
+  }, [catalogUrl, record.id, workspaceId]);
   const [embedUrl, setEmbedUrl] = useState<string | null>(
-    isBundledAppHtmlUrl(url) ? null : baseEmbedUrl,
+    isBundledAppHtmlUrl(catalogUrl) ? null : baseEmbedUrl,
   );
   const [embedError, setEmbedError] = useState<string | null>(null);
   const [blocked, setBlocked] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const ssoChildMinting = useRef(false);
+  const ssoChildMintAt = useRef(0);
   const { activePanelSection, setActivePanelSection, appDetailOpen, setAppDetailOpen } =
     useWorkspaceStore();
+
+  // Portal login without ?sso=: child asks for a token; deliver in-frame (no iframe remount).
+  useEffect(() => {
+    let portalOrigin: string | null = null;
+    try {
+      portalOrigin = new URL(baseEmbedUrl).origin;
+    } catch {
+      return undefined;
+    }
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== portalOrigin) return;
+      const data = event.data as { type?: string };
+      if (data?.type !== 'nexus:pages-sso-request') return;
+      const now = Date.now();
+      if (ssoChildMinting.current || now - ssoChildMintAt.current < 2500) return;
+      const ssoRequest = portalSsoTokenRequest(record.id, baseEmbedUrl, workspaceId);
+      if (!ssoRequest) return;
+      ssoChildMinting.current = true;
+      (async () => {
+        try {
+          const res = await authFetch('/api/apps/sso-token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(ssoRequest),
+          });
+          if (!res.ok) return;
+          const body = (await res.json()) as { token?: string };
+          const minted = String(body.token || '').trim();
+          if (!minted) return;
+          const framed = withPagesSsoToken(baseEmbedUrl, minted);
+          setEmbedUrl((prev) => (prev?.includes('sso=') ? prev : framed));
+          iframeRef.current?.contentWindow?.postMessage(
+            { type: 'nexus:pages-sso-token', version: 1, token: minted },
+            portalOrigin,
+          );
+        } catch {
+          /* child keeps OTP form */
+        } finally {
+          ssoChildMinting.current = false;
+          ssoChildMintAt.current = Date.now();
+        }
+      })();
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [baseEmbedUrl, workspaceId, record.id]);
 
   useEffect(() => {
     let cancelled = false;
     setEmbedError(null);
 
-    if (!isBundledAppHtmlUrl(url)) {
-      const audience = pagesSsoAudience(baseEmbedUrl);
-      if (!audience) {
+    if (!isBundledAppHtmlUrl(catalogUrl)) {
+      // The proof is for the origin actually framed. OpenApp on this app is enough.
+      const ssoRequest = portalSsoTokenRequest(record.id, baseEmbedUrl, workspaceId);
+      if (!ssoRequest) {
         setEmbedUrl(baseEmbedUrl);
         return () => {
           cancelled = true;
@@ -88,7 +151,7 @@ function EmbedView({
           const res = await authFetch('/api/apps/sso-token', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ audience }),
+            body: JSON.stringify(ssoRequest),
           });
           if (!res.ok) {
             if (!cancelled) setEmbedUrl(baseEmbedUrl);
@@ -149,15 +212,16 @@ function EmbedView({
       };
     }
 
-    const prefix = appHtmlPathPrefix(url);
     (async () => {
       try {
         const res = await authFetch('/api/apps/access-token', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            workspace_id: workspaceId,
             expires_minutes: 60,
-            path_prefix: prefix,
+            // The API locks the link to the app's own folder.
+            app_id: record.id,
           }),
         });
         if (!res.ok) {
@@ -181,11 +245,11 @@ function EmbedView({
     return () => {
       cancelled = true;
     };
-  }, [url, baseEmbedUrl, reloadKey, workspaceId]);
+  }, [url, catalogUrl, baseEmbedUrl, reloadKey, workspaceId, record.id]);
 
   const handleLoad = useCallback(() => {
     // Same-origin bundled apps are proxied via /app-html/ — never flag them blocked.
-    if (isBundledAppHtmlUrl(url)) {
+    if (isBundledAppHtmlUrl(catalogUrl)) {
       setBlocked(false);
       return;
     }
@@ -199,7 +263,7 @@ function EmbedView({
       // SecurityError = cross-origin page loaded successfully.
     }
     setBlocked(false);
-  }, [url]);
+  }, [catalogUrl]);
 
   const handleReload = () => {
     setBlocked(false);
@@ -217,7 +281,7 @@ function EmbedView({
     setActivePanelSection('apps');
   };
 
-  const externalHref = embedUrl || withRemoteAppWorkspace(resolveAppExternalUrl(url), workspaceId);
+  const externalHref = embedUrl || withRemoteAppWorkspace(resolveAppExternalUrl(catalogUrl), workspaceId);
 
   useDocumentTitleDetail(record.name);
 
@@ -232,8 +296,8 @@ function EmbedView({
   // app in the workspace, current one ticked, plus the app projects that open
   // straight in the editor. Apps that cannot be edited stay visible but greyed,
   // so the menu reads as the whole catalogue rather than a filtered remnant.
-  const editItems: AppsMenuEntry[] = [
-    { id: 'apps-heading', label: 'Apps', heading: true },
+  const editItems: MenuEntry[] = [
+    { id: 'apps-heading', kind: 'heading', label: 'Apps' },
     ...records.map((candidate) => ({
       id: `app-${candidate.id}`,
       label: candidate.name,
@@ -246,16 +310,16 @@ function EmbedView({
       onSelect: () => onEdit?.(candidate),
     })),
     ...(projects.length
-      ? [
-          { id: 'sep-projects', separator: true },
-          { id: 'projects-heading', label: 'App projects', heading: true },
+      ? ([
+          { id: 'sep-projects', kind: 'separator' },
+          { id: 'projects-heading', kind: 'heading', label: 'App projects' },
           ...projects.map((project) => ({
             id: `project-${project.slug}`,
             label: `${project.icon_emoji ? `${project.icon_emoji} ` : ''}${project.title}`,
             title: `Open ${project.title} in the Apps editor`,
             onSelect: () => onOpenProject(project),
           })),
-        ]
+        ] satisfies MenuEntry[])
       : []),
   ];
 
@@ -441,13 +505,23 @@ export default function AppsPage() {
   const tenant = useTenant();
   const params = useParams();
   const urlWorkspaceId = params.workspaceId as string;
-  const { currentWorkspaceId, setOpenAppModule, setAppDetailOpen } = useWorkspaceStore();
+  const { setOpenAppModule, setAppDetailOpen } = useWorkspaceStore();
   const searchParams = useSearchParams();
   const router = useRouter();
 
-  const [apps, setApps] = useState<AppRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // The workspace's apps, shared with the panel, Home and quick open: the list held shows at once.
+  const listedFor = useAppsStore((s) => s.workspaceId);
+  const listed = useAppsStore((s) => s.apps);
+  const listLoading = useAppsStore((s) => s.loading);
+  const listError = useAppsStore((s) => s.error);
+  const fetchApps = useAppsStore((s) => s.fetchApps);
+  const current = listedFor === urlWorkspaceId;
+  const apps = useMemo<AppRecord[]>(
+    () => (current ? listed.filter((a) => a.installed && a.url).map((a) => toRecord(a as AppInfo)) : []),
+    [current, listed],
+  );
+  const loading = !current || listLoading;
+  const error = current && apps.length === 0 ? listError : null;
   const [activeApp, setActiveApp] = useState<AppRecord | null>(null);
   const [search, setSearch] = useState('');
   const [projects, setProjects] = useState<AppProject[]>([]);
@@ -455,6 +529,8 @@ export default function AppsPage() {
   const { prompt, dialog: promptDialog } = usePrompt();
 
   const views = useAppViews(urlWorkspaceId);
+  // Category and module picked in the Apps sidebar (#1661), kept in the URL.
+  const facets = useMemo(() => parseAppsFacets(searchParams), [searchParams]);
 
   // App projects need git storage; without it the section stays hidden.
   useEffect(() => {
@@ -509,41 +585,9 @@ export default function AppsPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Restore last opened app when landing on the section without ?open=.
-  // Keyed on the URL workspace, not the store: the store lags a workspace
-  // switch and used to rewrite Valeo back to the previous workspace.
   useEffect(() => {
-    const key = appsLastOpenKey(urlWorkspaceId);
-    if (!urlWorkspaceId || !key) return;
-    try {
-      const saved = sessionStorage.getItem(key);
-      const next = nextAppsRestoreUrl({
-        urlWorkspaceId,
-        storeWorkspaceId: currentWorkspaceId,
-        searchOpen: searchParams?.get('open'),
-        savedOpen: saved,
-        skipRestore: shouldSkipAppsRestore(),
-      });
-      if (next) router.replace(next);
-    } catch {
-      // sessionStorage unavailable (e.g. private mode restrictions) — ignore
-    }
-  }, [urlWorkspaceId, currentWorkspaceId, searchParams, router]);
-
-  useEffect(() => {
-    const apiBase = getApiUrl();
-    if (!urlWorkspaceId) return;
-    setLoading(true);
-    authFetch(`${apiBase}/api/apps/?workspace_id=${encodeURIComponent(urlWorkspaceId)}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(r.statusText)))
-      .then((data: AppsResponse) => {
-        setApps(
-          data.apps.filter((a) => a.installed && a.url && a.enabled).map(toRecord),
-        );
-      })
-      .catch((e) => setError(String(e)))
-      .finally(() => setLoading(false));
-  }, [urlWorkspaceId]);
+    if (urlWorkspaceId) void fetchApps(urlWorkspaceId);
+  }, [urlWorkspaceId, fetchApps]);
 
   // Module apps and tenant-level external apps are one database. "Source" is a
   // property you can filter or group by — not a separate section.
@@ -571,39 +615,27 @@ export default function AppsPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, records]);
 
-  const lastOpenKey = appsLastOpenKey(urlWorkspaceId);
-
   const handleClose = () => {
     setActiveApp(null);
     setOpenAppModule(null);
     setAppDetailOpen(false);
-    forgetAppsLastOpen(urlWorkspaceId);
-    router.replace(appsPath(urlWorkspaceId));
+    router.replace(withAppsFacets(appsPath(urlWorkspaceId), facets));
   };
 
   // Opening an app never forces the metadata panel open — that stays opt-in.
   const handleOpen = (record: AppRecord) => {
     setActiveApp(record);
     setOpenAppModule(record.source === 'module' ? recordToOpenModule(record) : null);
-    if (lastOpenKey) sessionStorage.setItem(lastOpenKey, record.id);
-    router.replace(appsPath(urlWorkspaceId, record.id));
+    router.replace(withAppsFacets(appsPath(urlWorkspaceId, record.id), facets));
   };
 
   const view = views.activeView;
-  const groups = useMemo(() => {
-    const filtered = applySort(
-      applySearch(applyFilters(records, view.filters), search),
-      view.sort,
-    );
-    // A board always needs an axis; fall back to module when none is set.
-    const groupBy = view.type === 'board' ? view.groupBy ?? 'module' : view.groupBy;
-    return groupRecords(filtered, groupBy);
-  }, [records, view, search]);
-
-  const visibleCount = useMemo(
-    () => new Set(groups.flatMap((g) => g.records.map((r) => r.id))).size,
-    [groups],
+  const groups = useMemo(
+    () => visibleAppGroups(records, facets, view, search),
+    [records, facets, view, search],
   );
+
+  const visibleCount = useMemo(() => visibleAppCount(groups), [groups]);
 
   // Embed view: replaces the entire page body
   if (activeApp) {
@@ -643,16 +675,21 @@ export default function AppsPage() {
         </div>
       )}
 
-      <ViewBar
-        api={views}
-        records={records}
-        search={search}
-        onSearchChange={setSearch}
-        count={visibleCount}
-      />
-
       <div className="flex-1 overflow-auto">
-        <div className="p-6">
+        <div className="space-y-4 px-6 pb-6 pt-4">
+          <PageHeader
+            title="Apps"
+            description="Your installed and configured apps"
+            // What the database below holds, after the facets, the view's filters and the search.
+            badge={appsBadge(visibleCount, !(loading && records.length === 0))}
+          />
+          <ViewBar
+            api={views}
+            records={records}
+            search={search}
+            onSearchChange={setSearch}
+            count={visibleCount}
+          />
           {loading && (
             <div className="flex items-center justify-center py-20 text-sm text-muted-foreground">
               <AppWindow size={18} className="mr-2 animate-pulse" /> Loading apps...

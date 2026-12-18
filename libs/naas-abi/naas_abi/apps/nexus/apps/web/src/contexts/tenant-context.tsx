@@ -1,8 +1,19 @@
 'use client';
 
 import { usePathname } from 'next/navigation';
-import { createContext, useContext, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
 import { getApiUrl } from '@/lib/config';
+import { applyTenantShellBranding } from '@/lib/tenant-shell';
 
 interface TenantConfig {
   apps: {
@@ -11,6 +22,8 @@ interface TenantConfig {
     description?: string | null;
     icon_emoji?: string | null;
   }[];
+  /** The site's name (Platform Settings › General); the tab title stands in without one. */
+  name?: string | null;
   tab_title: string;
   favicon_url: string | null;
   logo_url?: string | null;
@@ -19,8 +32,12 @@ interface TenantConfig {
   og_image_url?: string | null;
   logo_rectangle_url?: string | null;
   logo_emoji?: string | null;
+  /** The platform's colors: a platform admin's (Platform Settings › General), else `tenant:`'s. */
   primary_color: string;
   accent_color: string;
+  configured_primary_color?: string | null;
+  configured_accent_color?: string | null;
+  colors_customized?: boolean;
   background_color: string;
   font_family?: string | null;
   font_url?: string | null;
@@ -38,6 +55,7 @@ interface TenantConfig {
 
 const DEFAULT_TENANT: TenantConfig = {
   apps: [],
+  name: null,
   tab_title: 'ABI Nexus | naas.ai',
   favicon_url: null,
   logo_url: null,
@@ -67,6 +85,19 @@ const TenantContext = createContext<TenantConfig>(DEFAULT_TENANT);
 
 export function useTenant() {
   return useContext(TenantContext);
+}
+
+export interface TenantStatus {
+  /** Whether `GET /api/tenant` answered: before, `useTenant` gives the built-in defaults. */
+  loaded: boolean;
+  /** Read the tenant again (after Platform Settings › General saved the colors). */
+  reload: () => Promise<void>;
+}
+
+const TenantStatusContext = createContext<TenantStatus>({ loaded: false, reload: async () => undefined });
+
+export function useTenantStatus(): TenantStatus {
+  return useContext(TenantStatusContext);
 }
 
 /** The page's own name ahead of the section, e.g. the open app in Apps. */
@@ -166,22 +197,32 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
   tenantTabTitleRef.current = tenant.tab_title;
   detailRef.current = detail;
 
-  useEffect(() => {
-    const apiBase = getApiUrl();
-    fetch(`${apiBase}/api/tenant`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: Partial<TenantConfig> | null) => {
-        if (!data) return;
-        setTenant({
-          ...DEFAULT_TENANT,
-          ...data,
-          apps: Array.isArray(data.apps) ? data.apps : [],
-        });
-      })
-      .catch(() => {
-        // Tenant endpoint unavailable — keep defaults
+  const [loaded, setLoaded] = useState(false);
+  const reload = useCallback(async () => {
+    try {
+      // Never a cached answer: a save in Platform Settings › General asks again.
+      const res = await fetch(`${getApiUrl()}/api/tenant`, { cache: 'no-store' });
+      const data = (res.ok ? await res.json() : null) as Partial<TenantConfig> | null;
+      if (!data) return;
+      setTenant({
+        ...DEFAULT_TENANT,
+        ...data,
+        apps: Array.isArray(data.apps) ? data.apps : [],
       });
+      setLoaded(true);
+    } catch {
+      // Tenant endpoint unavailable — keep defaults
+    }
   }, []);
+  const status = useMemo(() => ({ loaded, reload }), [loaded, reload]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  useEffect(() => {
+    applyTenantShellBranding(document.documentElement, tenant.login_border_radius);
+  }, [tenant.login_border_radius]);
 
   const applyTitleAndFavicon = () => {
     const title = getPageTitle(pathname, tenant.tab_title, detail);
@@ -243,7 +284,9 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <TenantContext.Provider value={tenant}>
-      <TitleDetailContext.Provider value={setTitleDetail}>{children}</TitleDetailContext.Provider>
+      <TenantStatusContext.Provider value={status}>
+        <TitleDetailContext.Provider value={setTitleDetail}>{children}</TitleDetailContext.Provider>
+      </TenantStatusContext.Provider>
     </TenantContext.Provider>
   );
 }

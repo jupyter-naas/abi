@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import glob
 import os
-from typing import Generic, Self, cast
+from typing import Any, Generic, Self, cast
 
 from fastapi import FastAPI
 from naas_abi_core import logger
@@ -19,6 +19,7 @@ from naas_abi_core.module.ModuleUtils import find_class_module_root_path
 from naas_abi_core.module.ModuleWorkflowLoader import ModuleWorkflowLoader
 from naas_abi_core.orchestrations.Orchestrations import Orchestrations
 from naas_abi_core.pipeline.pipeline import Pipeline
+from naas_abi_core.services.iam.catalog import ActionCatalog
 from naas_abi_core.utils.Expose import Expose
 from naas_abi_core.workflow.workflow import Workflow
 from pydantic import BaseModel, ConfigDict
@@ -75,6 +76,15 @@ class BaseModule(JobsMixin, Generic[TConfig]):
     logo_url: str = ""
     slug: str = ""
     tags: list[str] = []
+    # Paths below which what ``api(app)`` mounts is served without the
+    # engine's credential check (a credential a registered validator vouches
+    # for; there is no shared key): public files, or routes that check
+    # their caller themselves (a Nexus user dependency). Everything else a
+    # module mounts is checked.
+    unguarded_api_paths: tuple[str, ...] = ()
+    # True when every route ``api(app)`` mounts checks its caller itself (the
+    # Nexus API: its sessions, keys and public pages are its own decision).
+    api_checks_its_callers: bool = False
 
     _engine: EngineProxy
     _configuration: TConfig
@@ -111,6 +121,7 @@ class BaseModule(JobsMixin, Generic[TConfig]):
         self.__pipeline_classes = []
         self.__tool_classes = []
         self.__processes_loaded = False
+        self.__iam_catalog: ActionCatalog | None = None
 
         assert hasattr(self.__class__, "Configuration"), (
             "BaseModule must have a Configuration class"
@@ -163,6 +174,16 @@ class BaseModule(JobsMixin, Generic[TConfig]):
         return self.__pipelines
 
     @property
+    def workflow_classes(self) -> list[type[Workflow]]:
+        """The workflow classes ``on_load`` found, instantiated or not."""
+        return self.__workflow_classes
+
+    @property
+    def pipeline_classes(self) -> list[type[Pipeline]]:
+        """The pipeline classes ``on_load`` found, instantiated or not."""
+        return self.__pipeline_classes
+
+    @property
     def tools(self) -> list[object]:
         return self.__tools
 
@@ -170,11 +191,61 @@ class BaseModule(JobsMixin, Generic[TConfig]):
     def orchestrations(self) -> list[type[Orchestrations]]:
         return self.__orchestrations
 
+    @property
+    def module_key(self) -> str:
+        """The module's stable identifier: its configured path (``naas_abi``,
+        ``naas_abi_marketplace.applications.github``), the same in every install. Its
+        agents, apps, workflows and pipelines are module scopes under it."""
+        return self.__class__.__module__
+
+    @property
+    def iam_catalog(self) -> ActionCatalog | None:
+        """The actions this module declares (``iam_catalog.yaml`` beside its
+        module class), registered by the engine once the module is loaded."""
+        return self.__iam_catalog
+
+    def iam_listers(self) -> dict[tuple[str, str], Any]:
+        """The listers of this module's own types (its declared catalog), by
+        ``(service, type)``: ``listing.ResourceLister`` each, registered by the
+        engine once the module is loaded (``AGENTS.md`` of ``services/iam``,
+        "Publishers and listing"). None by default: its types are offered as
+        wildcards."""
+        return {}
+
+    def require_action(
+        self,
+        action: str,
+        type_name: str,
+        parts: str | list[str] | tuple[str, ...],
+        *,
+        container: str | None = None,
+    ) -> None:
+        """Enforce one of this module's declared actions for the caller.
+
+        The resource is ``<container>/<service>:<type>/<id>``, in the container
+        of the call (``CallContext.container``) unless ``container`` names one
+        (a declared container type's own resource is the container). Raises
+        ``PermissionDeniedError`` when IAM refuses it.
+        """
+        if self.__iam_catalog is None:
+            raise ValueError(f"Module {self.module_key} declares no catalog")
+        self._engine.services.iam.require_declared(
+            self.__iam_catalog.qualified(action),
+            type_name,
+            [parts] if isinstance(parts, str) else list(parts),
+            container=container,
+        )
+
     def on_load(self):
         logger.debug(f"on_load for module {self.__module__.split('.')[0]}")
         self.__load_ontologies()
+        from naas_abi_core.services.iam.module_scopes import declared_catalog
 
-        self.__agents = ModuleAgentLoader.load_agents(self.__class__)
+        self.__iam_catalog = declared_catalog(self.module_root_path, self.module_key)
+
+        self.__agents = ModuleAgentLoader.load_agents(
+            self.__class__, self._configuration
+        )
         self.__orchestrations = ModuleOrchestrationLoader.load_orchestrations(
             self.__class__
         )
@@ -236,6 +307,27 @@ class BaseModule(JobsMixin, Generic[TConfig]):
         Args:
             app (FastAPI): The FastAPI app instance to register the API endpoints on.
         """
+
+    def on_engine_process(self) -> None:
+        """Work this module does once per deployment, in the engine process.
+
+        Called as the engine, after the engine loaded, when the engine runs
+        apart from the HTTP API (``ABI_PROCESS_MODE=engine``, #1796): in that
+        layout ``api(app)`` runs only in the API processes, which may be many.
+        Put here what ``api(app)`` would otherwise do in every one of them and
+        that needs doing once (Nexus: its platform pipeline). In the default
+        single process (``all``) this is not called: ``api(app)`` does it. By
+        default, nothing.
+        """
+
+    def database_pools(self, workers: int) -> list[Any]:
+        """The PostgreSQL pools this module opens in each API process
+        (``naas_abi_core.engine.pool_budget.PoolShare``), when the API runs
+        ``workers`` processes (#1797). The API sums them with the kernel
+        services' pools at start and warns above ``ABI_DB_MAX_CONNECTIONS``.
+        Size the pools per process from ``workers``. By default, none.
+        """
+        return []
 
     def __load_ontologies(self):
         if os.path.exists(os.path.join(self.module_root_path, "ontologies")):

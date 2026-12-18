@@ -31,13 +31,18 @@ global_config:
 # Q: How do the engine, its kernel services and remote modules talk to each other?
 # A: Through the `nats` service (NATS + JetStream): kernel services, the bus, module
 #    jobs and discovery. Remote modules (`abi new module`) run in their own
-#    containers and register here. `abi stack start` generates both secrets into
+#    containers and register here. `abi stack start` generates their secrets into
 #    .env. `abi stack start --legacy` turns this block off and runs the legacy
 #    stack instead (RabbitMQ bus, Dagster).
 nats:
-  # The Compose service, logged in as the broker user `abi` (nats.conf).
-  nats_url: "nats://abi:{{ secret.NATS_ABI_PASSWORD }}@nats:4222"
-  jwt_secret: "{{ secret.NATS_JWT_SECRET }}"
+  # The Compose service, logged in as the broker user `engine` (nats.conf); the
+  # engine answers the broker's auth callout as `auth`, admitting each module with
+  # the subjects its approved permission manifest allows.
+  nats_url: "nats://engine:{{ secret.NATS_ENGINE_PASSWORD }}@nats:4222"
+  auth_callout:
+    nats_url: "nats://auth:{{ secret.NATS_AUTH_PASSWORD }}@nats:4222"
+    system_url: "nats://sys:{{ secret.NATS_SYSTEM_PASSWORD }}@nats:4222"
+    issuer_seed: "{{ secret.NATS_AUTH_CALLOUT_SEED }}"
   # One engine per project hosts the module registry: the `abi` service. The
   # default stack runs no second engine (Dagster is behind the `legacy` profile,
   # and joins as a client when started).
@@ -49,7 +54,19 @@ nats:
     lease_seconds: 180
   # The broker's HTTP monitoring port, read by the Nexus System app. No auth:
   # reachable on the Compose network and on 127.0.0.1 only.
-  monitoring_url: "http://nats:8222"
+  monitoring_url: "http://nats-monitor:8222"
+
+# Q: Where do the traces of a request go?
+# A: To the `jaeger` service of docker-compose.yml (OpenTelemetry over OTLP/HTTP).
+#    The engine and the Nexus API send their spans there; Jaeger keeps them on
+#    disk (jaeger_data volume) for 7 days. The Nexus System app (Traces tab)
+#    reads them through the API at query_url.
+telemetry:
+  enabled: true
+  otlp_endpoint: "http://jaeger:4318"
+  query_url: "http://jaeger:16686"
+  # The Jaeger UI, a secondary link: published on this machine only.
+  ui_url: "http://localhost:16686"
 
 # 2. MODULES: what the system does
 # Q: Which modules do you want to load at startup?
@@ -67,12 +84,15 @@ modules:
         database_url: "postgresql+asyncpg://{{ secret.POSTGRES_USER }}:{{ secret.POSTGRES_PASSWORD }}@postgres:5432/nexus"
 
         # Q: What URL namespace should the knowledge graph use?
-        # A: Every entity and relationship in the graph is prefixed with this URI.
-        ontology_base_uri: "http://ontology.naas.ai/"
+        # A: New graphs and ontologies are named under it. Leave it unset to derive it
+        #    from tenant.domain (https://ontology.<domain>/); with neither it is
+        #    "http://ontology.naas.ai/". A value here wins over the domain.
+        # ontology_base_uri: "https://ontology.example.org/"
 
         # Q: Which features are on, and who gets access to each?
-        # A: List active features, then set the default access per role.
-        #    owner/admin = everything | member = chat + files | viewer = chat + files
+        # A: List the features this deployment has. No role brings one: a policy
+        #    grants each (a workspace's "Features of member", say, which an
+        #    invitation can carry), in Settings > Access.
         feature_flags:
           enabled_features:
             - chat
@@ -84,30 +104,23 @@ modules:
             - ontology
             - graph
             - settings
-          role_baseline:
-            owner:  [chat, files, agents, apps, marketplace, search, ontology, graph, settings]
-            admin:  [chat, files, agents, apps, marketplace, search, ontology, graph, settings]
-            member: [chat, apps, marketplace]
-            viewer: [chat, apps, marketplace]
-          workspace_overrides: {}
 
         # Q: How do users sign in?
-        # A: Magic link login is on and restricted to pre-seeded users. Password login is off.
-        auth_password_enabled: false
-        magic_link_allow_signup: false
+        # A: At the engine's identity provider (`identity.providers`): the built-in one
+        #    mails a sign-in code. Nexus has no password, magic link or code login.
 
-        # Q: What do the passwordless sign-in emails say?
-        # A: Set the app name and templates -- {app_name}, {magic_link_url}, {expire_minutes} are auto-filled.
+        # Q: What do the emails Nexus sends (invitations) say?
+        # A: The sender, and the name they call the application.
         email_from_address: "no-reply@axi-ai-test.org"
         email_from_name: "AXI AI"
-        magic_link_email_app_name: "ABI Platform"
-        magic_link_email_subject_template: "Your {app_name} sign-in link"
-        magic_link_email_text_template: "Use this link to sign in to {app_name}:\n\n{magic_link_url}\n\nThis link expires in {expire_minutes} minutes."
-        magic_link_email_html_template: '<p>Use this link to sign in to {app_name}:</p><p><a href="{magic_link_url}">Sign in</a></p><p>This link expires in {expire_minutes} minutes.</p>'
+        email_app_name: "ABI Platform"
 
         # Q: What name, colors, and logo should the UI show?
         # A: Set the brand identity here -- workspaces can override these defaults.
         tenant:
+          # The platform's domain (a host name), shown in Platform Settings > General;
+          # it gives the ontology namespace https://ontology.<domain>/.
+          # domain: "example.org"
           tab_title: "ABI AI Platform | Naas.ai"
           favicon_url: "https://raw.githubusercontent.com/jupyter-naas/awesome-notebooks/refs/heads/master/.github/assets/logos/Naas.png"
           logo_url: "https://raw.githubusercontent.com/jupyter-naas/awesome-notebooks/refs/heads/master/.github/assets/logos/Naas.png"
@@ -127,9 +140,10 @@ modules:
           login_footer_text: "© ABI AI Platform (Beta) | Naas.ai"
 
         # Q: Who gets an account created automatically on first boot?
-        # A: List seed users here. Password comes from NEXUS_USER_ADMIN_EXAMPLE_COM_PASSWORD in .env (default: Admin1234!)
+        # A: List seed users here. They are made at the built-in identity provider, which
+        #    mails each a sign-in code; there is no password.
         users:
-          - email: "admin@example.com"
+          - email: "{{ secret.NEXUS_USER_ADMIN_EMAIL }}"
             name: "Local Admin"
           - email: "member@example.com"
             name: "Local Member"
@@ -141,18 +155,18 @@ modules:
         organizations:
           - name: "ABI"
             slug: "abi"
-            owner_email: "admin@example.com"
+            owner_email: "{{ secret.NEXUS_USER_ADMIN_EMAIL }}"
             primary_color: "#34D399"
             accent_color: "#34D399"
             workspaces:
               - name: "Primary"
                 slug: "primary"
-                owner_email: "admin@example.com"
+                owner_email: "{{ secret.NEXUS_USER_ADMIN_EMAIL }}"
                 primary_color: "#34D399"
                 accent_color: "#34D399"
               - name: "Secondary"
                 slug: "secondary"
-                owner_email: "admin@example.com"
+                owner_email: "{{ secret.NEXUS_USER_ADMIN_EMAIL }}"
                 primary_color: "#34D399"
                 accent_color: "#34D399"
 
@@ -244,6 +258,16 @@ services:
         secret_access_key: "{{ secret.MINIO_ROOT_PASSWORD }}"
         endpoint_url: "http://minio:9000"
 
+  # Who may do what. Policies are
+  # enforced: "authorizer: allow_all" is an explicit opt-out that warns at boot.
+  # Reuse the existing database, with a dedicated IAM schema.
+  iam:
+    store:
+      adapter: "postgres"
+      dsn: "postgresql://{{ secret.POSTGRES_USER }}:{{ secret.POSTGRES_PASSWORD }}@postgres:5432/{{ secret.POSTGRES_DB }}"
+      schema: "abi_iam"
+    authorizer: "policy"
+
   # Mutable module state; collections are provisioned on every boot.
   # Reuse the existing database, with a dedicated document-service schema.
   document:
@@ -268,12 +292,12 @@ services:
     triple_store_adapter:
       adapter: "apache_jena_tdb2"
       config:
-        jena_tdb2_url: "http://admin:{{ secret.FUSEKI_ADMIN_PASSWORD }}@fuseki:3030/ds"
+        jena_tdb2_url: "http://abi:{{ secret.FUSEKI_ENGINE_PASSWORD }}@fuseki:3030/ds"
         key_value_service:
           kv_adapter:
             adapter: "redis"
             config:
-              redis_url: "redis://redis:6379"
+              redis_url: "redis://:{{ secret.REDIS_PASSWORD }}@redis:6379"
 
   # Q: Where are the vectors stored that power semantic search?
   # A: Qdrant holds them. Swap to "python" for in-memory storage (lost on restart).
@@ -283,6 +307,7 @@ services:
       config:
         host: "qdrant"
         port: 6333
+        api_key: "{{ secret.QDRANT_API_KEY }}"
 
   # Q: How do background tasks get queued between services?
   # A: No `bus:` block: with the `nats:` block above, the bus is JetStream on the
@@ -304,7 +329,7 @@ services:
     kv_adapter:
       adapter: "redis"
       config:
-        redis_url: "redis://redis:6379"
+        redis_url: "redis://:{{ secret.REDIS_PASSWORD }}@redis:6379"
 
   # Q: How are emails sent (magic links, notifications)?
   # A: "filesystem" writes them as files to the path below -- no email server needed locally.
@@ -322,6 +347,11 @@ api:
   description: "API for ABI"
   logo_path: "assets/logo.png"
   favicon_path: "assets/favicon.ico"
+  # Auto-reload on changes under src/: this is the ABI repository's own
+  # development stack. It costs CPU (the reloader rescans src/ all the time)
+  # and keeps a NATS engine running after NATS is gone. Never set it on a
+  # deployed engine.
+  reload: true
   cors_origins:
     - "http://localhost:9879" # ABI core API (backend)
     - "http://localhost:3042" # Nexus web app (frontend)
@@ -353,4 +383,3 @@ deploy:
   env:
     NAAS_API_KEY: "{{ secret.NAAS_API_KEY }}"
     OPENAI_API_KEY: "{{ secret.OPENAI_API_KEY }}"
-    ABI_API_KEY: "{{ secret.ABI_API_KEY }}"

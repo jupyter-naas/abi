@@ -72,6 +72,10 @@ class _FailingAdapter(IActivityLogAdapter):
         self.recorded += 1
         raise RuntimeError("boom")
 
+    def record_many(self, events):
+        self.recorded += len(events)
+        raise RuntimeError("boom")
+
     def query(self, actor_id, query=None):
         return []
 
@@ -88,3 +92,33 @@ def test_record_swallows_adapter_failures():
     # Must not raise. Activity logging must never break the call site.
     service.record(ActivityEvent(actor_id="x", event_type="y"))
     assert adapter.recorded == 1
+
+
+def test_record_many_swallows_adapter_failures():
+    adapter = _FailingAdapter()
+    service = ActivityLogService(adapter=adapter)
+    service.record_many(
+        [
+            ActivityEvent(actor_id="x", event_type="y"),
+            ActivityEvent(actor_id="z", event_type="y"),
+        ]
+    )
+    assert adapter.recorded == 2
+
+
+def test_record_many_delegates_the_batch_in_order(service):
+    a, b = f"user:{uuid4()}", f"user:{uuid4()}"
+    service.record_many(
+        [
+            ActivityEvent(actor_id=actor, event_type="x", attributes={"i": i})
+            for i, actor in enumerate((a, b, a))
+        ]
+    )
+    assert [e.attributes["i"] for e in service.query(a)] == [0, 2]
+    assert [e.attributes["i"] for e in service.query(b)] == [1]
+
+
+def test_record_many_of_no_event_does_not_reach_the_adapter():
+    adapter = _FailingAdapter()
+    ActivityLogService(adapter=adapter).record_many([])
+    assert adapter.recorded == 0

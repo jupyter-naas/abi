@@ -1,15 +1,15 @@
 {$PUBLIC_WEB_HOST:localhost} {
     # A remote module's app link goes through nexus-web: the API redirects it
     # to the app's grant URL, which nexus-web points at the API host. A remote
-    # app never runs on this host (docs/adr/20261012_remote-module-apps.md).
+    # app never runs on this host.
     handle /app-html/remote/* {
         reverse_proxy nexus-web:3000 {
             header_up X-Forwarded-Proto {scheme}
             header_up X-Forwarded-Host {host}
         }
     }
-    # Same-origin /app-html/ → ABI without forging ABI_API_KEY (anonymous
-    # browsers must present a scoped JWT / cookie / user Bearer).
+    # Same-origin /app-html/ → ABI. Caddy adds no credential: a browser
+    # presents its app link (abi_gk_) or the cookie the link sets.
     handle /app-html/* {
         reverse_proxy abi:9879 {
             header_up X-Forwarded-Proto {scheme}
@@ -25,6 +25,12 @@
 }
 
 {$PUBLIC_API_HOST:api.localhost} {
+    # The API's own routes read bodies up to 64 MiB (the API refuses past it
+    # too); remote apps (/app-remote/) set their own limits.
+    @api_routes path /api/*
+    request_body @api_routes {
+        max_size 64MiB
+    }
     reverse_proxy abi:9879 {
         header_up X-Forwarded-Proto {scheme}
         header_up X-Forwarded-Host {host}
@@ -38,24 +44,6 @@
     }
 }
 {% endif %}
-
-graph-explorer.{$PUBLIC_WEB_HOST:localhost} {
-    @allowed remote_ip 127.0.0.1/32 ::1/128 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fd7a:115c:a1e0::/48
-    handle @allowed {
-        @root path /
-        redir @root /explorer 308
-
-        reverse_proxy https://graph-explorer:443 {
-            transport http {
-                tls_insecure_skip_verify
-            }
-            header_up X-Forwarded-Proto {scheme}
-        }
-    }
-    handle {
-        respond "Forbidden" 403
-    }
-}
 
 {% if INCLUDE_CODING %}
 # Coder control plane + per-workspace app subdomains (the browser IDE). Same

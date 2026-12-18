@@ -19,9 +19,11 @@ from naas_abi.apps.nexus.apps.api.app.services.chat.chat_file_embeddings import 
     embed_texts,
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import my_drive_root
+from naas_abi_core.services.cache.CachePort import CacheNotFoundError, DataType
 from naas_abi_core.services.cache.CacheService import CacheService
 from naas_abi_core.services.object_storage.ObjectStoragePort import Exceptions
 from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
+from naas_abi_core.services.vector_store.IVectorStorePort import EmbeddingModelLockedError
 from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreService
 
 # Callback type: (stage_name, overall_progress_pct 0-100) -> None
@@ -52,6 +54,16 @@ class ChatFileIngestionResult:
 
 
 class ChatFileIngestionService:
+    # What one file may cost the process that converts it: its own size, each
+    # archive member read (declared and actual), all of them together, the
+    # pages of a PDF and the text extracted.
+    max_source_bytes = 50 * 1024 * 1024
+    max_member_bytes = 16 * 1024 * 1024
+    max_archive_bytes = 64 * 1024 * 1024
+    max_archive_members = 10_000
+    max_pdf_pages = 500
+    max_text_chars = 4_000_000
+
     def __init__(
         self,
         object_storage: ObjectStorageService,
@@ -68,6 +80,7 @@ class ChatFileIngestionService:
 
     def upload_and_ingest(
         self,
+        workspace_id: str,
         user_id: str,
         conversation_id: str,
         filename: str,
@@ -84,6 +97,7 @@ class ChatFileIngestionService:
         self.object_storage.put_object(upload_prefix, safe_filename, content)
         source_path = PurePosixPath(upload_prefix, safe_filename).as_posix()
         return self.ingest_from_path(
+            workspace_id=workspace_id,
             user_id=user_id,
             conversation_id=conversation_id,
             source_path=source_path,
@@ -94,6 +108,7 @@ class ChatFileIngestionService:
 
     def ingest_from_path(
         self,
+        workspace_id: str,
         user_id: str,
         conversation_id: str,
         source_path: str,
@@ -106,13 +121,14 @@ class ChatFileIngestionService:
         # Normalise the path to resolve any ".." traversal attempts before
         # checking ownership (e.g. "naas_abi/my-drive/user/../../etc/passwd" must not pass).
         import posixpath
+
         normalized_source = posixpath.normpath(source_path.strip().strip("/"))
         expected_prefix = my_drive_root(user_id)
         if not (
             normalized_source == expected_prefix
             or normalized_source.startswith(f"{expected_prefix}/")
         ):
-            raise ChatFileIngestionError("Source path must belong to user's My Drive")
+            raise ChatFileIngestionError("Source path must belong to user's My Files")
 
         prefix, key = self._split_source(normalized_source)
         try:
@@ -120,9 +136,19 @@ class ChatFileIngestionService:
         except Exceptions.ObjectNotFound as exc:
             raise ChatFileIngestionError("File not found") from exc
 
+        if len(file_content) > self.max_source_bytes:
+            raise ChatFileIngestionError(
+                f"File is too large to ingest (limit {self.max_source_bytes // (1024 * 1024)}MB)"
+            )
         file_sha = hashlib.sha256(file_content).hexdigest()
-        cache_key = build_embedding_cache_key(file_sha, embedding_model, embedding_dimension)
+        cache_key = build_embedding_cache_key(
+            workspace_id, file_sha, embedding_model, embedding_dimension
+        )
         collection_name = build_chat_collection_name(conversation_id)
+        # An index of another model refuses the file before it is converted and
+        # embedded; the write checks again (another file may have come meanwhile).
+        if collection_name in self.vector_store.list_collections():
+            self._check_index_model(collection_name, embedding_model)
 
         cache_hit = False
         markdown = ""
@@ -130,7 +156,10 @@ class ChatFileIngestionService:
         vectors: list[np.ndarray] = []
 
         if self.cache_service.exists(cache_key):
-            cached = self.cache_service.get(cache_key)
+            try:
+                cached = self.cache_service.get(cache_key, data_type=DataType.JSON)
+            except CacheNotFoundError:
+                cached = None
             cached_chunks = cached.get("chunks") if isinstance(cached, dict) else None
             cached_vectors = cached.get("vectors") if isinstance(cached, dict) else None
             if isinstance(cached_chunks, list) and isinstance(cached_vectors, list):
@@ -249,7 +278,9 @@ class ChatFileIngestionService:
             collection_name=collection_name,
             dimension=embedding_dimension,
             distance_metric="cosine",
+            embedding_model=embedding_model,
         )
+        self._check_index_model(collection_name, embedding_model)
 
         # Qdrant has a default payload size limit of 32 MB per upsert request.
         # For large documents (hundreds of pages) a single batch of all chunks
@@ -261,10 +292,9 @@ class ChatFileIngestionService:
         now_iso = datetime.now(UTC).isoformat()
         filename = PurePosixPath(source_path).name
 
-        # Pre-build all IDs, metadata, and payloads.
+        # Pre-build all IDs and metadata.
         ids: list[str] = []
         metadata: list[dict] = []
-        payloads: list[dict] = []
 
         for index, chunk in enumerate(chunks):
             # Qdrant requires point IDs to be unsigned integers or UUIDs.
@@ -274,10 +304,10 @@ class ChatFileIngestionService:
             ).hexdigest()
             doc_id = str(uuid.UUID(hex=raw[:32]))
             ids.append(doc_id)
-            # NOTE: do NOT store chunk_text in metadata — it would duplicate the
-            # text that is already stored in the payload ({"text": chunk}) and
-            # double the request size.  The search service reads payload["text"]
-            # first and only falls back to metadata["chunk_text"] for legacy points.
+            # The chunk's text is its ``text`` key, once: the search service reads
+            # metadata["text"] (where older points' nested payload text is read
+            # back too), and only falls back to metadata["chunk_text"] for older
+            # points still.
             metadata.append(
                 {
                     "thread_id": conversation_id,
@@ -290,9 +320,9 @@ class ChatFileIngestionService:
                     "cache_hit": cache_hit,
                     "chunk_index": index,
                     "ingested_at": now_iso,
+                    "text": chunk,
                 }
             )
-            payloads.append({"text": chunk})
 
         # Upsert in batches to stay under Qdrant's payload size limit.
         # Report progress from 92 % → 99 % so the UI shows movement while
@@ -305,12 +335,41 @@ class ChatFileIngestionService:
                 ids=ids[start:end],
                 vectors=vectors[start:end],
                 metadata=metadata[start:end],
-                payloads=payloads[start:end],
             )
             if on_progress:
                 # Map batch completion (0-100) to 92-99 % overall.
                 batch_pct = int(end / total * 100)
                 on_progress("upserting", 92 + int(batch_pct * 0.07))
+
+    def _check_index_model(self, collection_name: str, embedding_model: str) -> None:
+        """One model per conversation index (docs/adr/20261203_vector_collection_model_in_core.md).
+
+        A new index was created with ``embedding_model``; an empty one records it;
+        one holding vectors of another model refuses the file: vectors of two models
+        are not comparable, and the index's other files would stop matching. An
+        index older than the recorded model is judged by its vectors' own
+        ``embedding_model``, and stays unrecorded here: the engine's backfill records
+        the model its vectors agree on (``CollectionModelBackfill``)."""
+        info = self.vector_store.get_collection_info(collection_name)
+        recorded = info.embedding_model
+        if recorded == embedding_model:
+            return
+        if recorded is None and info.size > 0:
+            recorded = self._model_of_first_vector(collection_name)
+            if recorded in (None, embedding_model):
+                return
+            raise _mixed_models(recorded, embedding_model)
+        try:
+            self.vector_store.set_collection_embedding_model(collection_name, embedding_model)
+        except EmbeddingModelLockedError as exc:
+            raise _mixed_models(exc.current or recorded, embedding_model) from exc
+
+    def _model_of_first_vector(self, collection_name: str) -> str | None:
+        page = self.vector_store.list_documents(collection_name, limit=1)
+        for document in page.documents:
+            model = (document.metadata or {}).get("embedding_model")
+            return model if isinstance(model, str) and model else None
+        return None
 
     def _to_markdown(
         self,
@@ -320,16 +379,18 @@ class ChatFileIngestionService:
     ) -> str:
         ext = PurePosixPath(source_path).suffix.lower()
         if ext in {".md", ".txt", ".py", ".json", ".yaml", ".yml", ".csv"}:
-            return content.decode("utf-8")
-        if ext == ".docx":
-            return self._docx_to_markdown(content)
-        if ext == ".pptx":
-            return self._pptx_to_markdown(content)
-        if ext == ".xlsx":
-            return self._xlsx_to_markdown(content)
-        if ext == ".pdf":
-            return self._pdf_to_markdown(content, on_progress=on_progress)
-        raise ChatFileIngestionError(f"Unsupported file type: {ext}")
+            text = content.decode("utf-8")
+        elif ext == ".docx":
+            text = self._docx_to_markdown(content)
+        elif ext == ".pptx":
+            text = self._pptx_to_markdown(content)
+        elif ext == ".xlsx":
+            text = self._xlsx_to_markdown(content)
+        elif ext == ".pdf":
+            text = self._pdf_to_markdown(content, on_progress=on_progress)
+        else:
+            raise ChatFileIngestionError(f"Unsupported file type: {ext}")
+        return _within_text_limit(text, self.max_text_chars)
 
     @staticmethod
     def _pdf_to_markdown(
@@ -354,14 +415,23 @@ class ChatFileIngestionService:
             tmp.write(content)
             tmp.flush()
 
+            try:
+                import fitz  # PyMuPDF, a pymupdf4llm dependency
+
+                with fitz.open(tmp.name) as doc:
+                    page_count = len(doc)
+            except Exception as exc:
+                raise ChatFileIngestionError("Invalid PDF content") from exc
+            if page_count > ChatFileIngestionService.max_pdf_pages:
+                raise ChatFileIngestionError(
+                    "PDF has too many pages to ingest "
+                    f"(limit {ChatFileIngestionService.max_pdf_pages})"
+                )
+
             if on_progress is not None:
                 # Try to count pages and process in batches for granular progress.
                 try:
-                    import fitz  # PyMuPDF — always available as a pymupdf4llm dep
-
-                    with fitz.open(tmp.name) as doc:
-                        total_pages = len(doc)
-
+                    total_pages = page_count
                     if total_pages > _PDF_PROGRESS_STEPS:
                         batch_size = max(1, total_pages // _PDF_PROGRESS_STEPS)
                         parts: list[str] = []
@@ -371,8 +441,7 @@ class ChatFileIngestionService:
                             part = str(pymupdf4llm.to_markdown(tmp.name, pages=pages))
                             parts.append(part)
                             pct = _PDF_PROGRESS_START + int(
-                                (end / total_pages)
-                                * (_PDF_PROGRESS_END - _PDF_PROGRESS_START)
+                                (end / total_pages) * (_PDF_PROGRESS_END - _PDF_PROGRESS_START)
                             )
                             on_progress("converting", pct)
                         return "\n\n".join(parts)
@@ -389,13 +458,14 @@ class ChatFileIngestionService:
         ns_map = {"w": namespace}
 
         try:
-            with zipfile.ZipFile(io.BytesIO(content)) as docx_file:
-                xml_content = docx_file.read("word/document.xml")
+            with _open_office_archive(content) as docx_file:
+                xml_content = _read_archive_member(docx_file, "word/document.xml")
         except (KeyError, zipfile.BadZipFile) as exc:
             raise ChatFileIngestionError("Invalid DOCX content: missing word/document.xml") from exc
 
         root = ET.fromstring(xml_content)  # nosec B314 — XML from a trusted DOCX zip, no external entity expansion
         lines: list[str] = []
+        extracted = 0
         for paragraph in root.findall(".//w:body/w:p", ns_map):
             style_elem = paragraph.find("./w:pPr/w:pStyle", ns_map)
             style = style_elem.get(f"{{{namespace}}}val", "") if style_elem is not None else ""
@@ -412,6 +482,8 @@ class ChatFileIngestionService:
             text = re.sub(r"[ \t]+", " ", "".join(text_parts)).strip()
             if not text:
                 continue
+            extracted += len(text)
+            _within_text_limit(extracted, ChatFileIngestionService.max_text_chars)
 
             heading_match = re.match(r"Heading([1-6])$", style)
             if heading_match:
@@ -431,21 +503,24 @@ class ChatFileIngestionService:
         ns_map = {"p": p_ns, "a": a_ns}
 
         try:
-            with zipfile.ZipFile(io.BytesIO(content)) as pptx_file:
+            with _open_office_archive(content) as pptx_file:
                 slide_paths = [
                     name
                     for name in pptx_file.namelist()
                     if name.startswith("ppt/slides/slide") and name.endswith(".xml")
                 ]
                 slide_paths.sort(
-                    key=lambda path: int(re.search(r"slide(\d+)\.xml$", path).group(1))
-                    if re.search(r"slide(\d+)\.xml$", path)
-                    else 0
+                    key=lambda path: (
+                        int(re.search(r"slide(\d+)\.xml$", path).group(1))
+                        if re.search(r"slide(\d+)\.xml$", path)
+                        else 0
+                    )
                 )
 
                 markdown_parts: list[str] = []
+                extracted = 0
                 for slide_index, slide_path in enumerate(slide_paths, start=1):
-                    slide_xml = pptx_file.read(slide_path)
+                    slide_xml = _read_archive_member(pptx_file, slide_path)
                     root = ET.fromstring(slide_xml)  # nosec B314 — XML from a trusted PPTX zip, no external entity expansion
                     lines: list[str] = []
                     for paragraph in root.findall(".//a:p", ns_map):
@@ -457,6 +532,8 @@ class ChatFileIngestionService:
                                 parts.append("\n")
                         text = re.sub(r"[ \t]+", " ", "".join(parts)).strip()
                         if text:
+                            extracted += len(text)
+                            _within_text_limit(extracted, ChatFileIngestionService.max_text_chars)
                             lines.append(text)
 
                     if lines:
@@ -474,14 +551,24 @@ class ChatFileIngestionService:
             raise ChatFileIngestionError("XLSX support requires openpyxl") from exc
 
         try:
+            # The members' declared sizes are checked before openpyxl reads any.
+            _open_office_archive(content).close()
             wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        except ChatFileIngestionError:
+            raise
         except Exception as exc:
             raise ChatFileIngestionError("Invalid XLSX content") from exc
+        extracted = 0
 
         parts: list[str] = []
         for sheet_name in wb.sheetnames:
             ws = wb[sheet_name]
-            rows = list(ws.iter_rows(values_only=True))
+            rows = []
+            for row in ws.iter_rows(values_only=True):
+                # The text of the cells, counted as they are read.
+                extracted += sum(len(str(value)) for value in row if value is not None)
+                _within_text_limit(extracted, ChatFileIngestionService.max_text_chars)
+                rows.append(row)
             # Drop trailing all-None rows
             while rows and all(cell is None for cell in rows[-1]):
                 rows.pop()
@@ -516,3 +603,58 @@ class ChatFileIngestionService:
         if not parts:
             raise ChatFileIngestionError("Empty content extracted from XLSX")
         return "\n\n".join(parts).strip()
+
+
+def _mixed_models(index_model: str | None, embedding_model: str) -> ChatFileIngestionError:
+    return ChatFileIngestionError(
+        f"This conversation's file index holds vectors of {index_model!r}; a file "
+        f"embedded with {embedding_model!r} cannot join it (vectors of two models are "
+        f"not comparable). Ingest it with {index_model!r}."
+    )
+
+
+def _within_text_limit(text_or_length: str | int, limit: int):
+    """The text (or its length) when within ``limit`` characters; else refuse."""
+    length = text_or_length if isinstance(text_or_length, int) else len(text_or_length)
+    if length > limit:
+        raise ChatFileIngestionError(
+            f"File holds too much text to ingest (limit {limit:,} characters)"
+        )
+    return text_or_length
+
+
+def _open_office_archive(content: bytes) -> zipfile.ZipFile:
+    """An office file's zip, once its member table is within the limits: how
+    many members, and what they declare they hold, each and together."""
+    archive = zipfile.ZipFile(io.BytesIO(content))
+    try:
+        infos = archive.infolist()
+        if len(infos) > ChatFileIngestionService.max_archive_members:
+            raise ChatFileIngestionError("Office file has too many parts to ingest")
+        total = sum(info.file_size for info in infos)
+        if total > ChatFileIngestionService.max_archive_bytes:
+            raise ChatFileIngestionError(
+                "Office file expands past the ingestion limit "
+                f"({ChatFileIngestionService.max_archive_bytes // (1024 * 1024)}MB)"
+            )
+    except BaseException:
+        archive.close()
+        raise
+    return archive
+
+
+def _read_archive_member(archive: zipfile.ZipFile, name: str) -> bytes:
+    """One member's bytes, refused past ``max_member_bytes`` whether its header
+    says so or the bytes read do."""
+    limit = ChatFileIngestionService.max_member_bytes
+    info = archive.getinfo(name)
+    too_large = ChatFileIngestionError(
+        f"Office file part is too large to ingest (limit {limit // (1024 * 1024)}MB)"
+    )
+    if info.file_size > limit:
+        raise too_large
+    with archive.open(info) as member:
+        data = member.read(limit + 1)
+    if len(data) > limit:
+        raise too_large
+    return data

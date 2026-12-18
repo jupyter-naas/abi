@@ -249,7 +249,8 @@ abi:remuneration_amount a owl:DatatypeProperty ;
 abi:remuneration_currency a owl:DatatypeProperty ;
     rdfs:label "remuneration currency"@en ;
     rdfs:domain abi:Remuneration ;
-    rdfs:range  xsd:string .
+    rdfs:range  xsd:string ;
+    skos:definition "Currency of the remuneration amount (for example EUR)."@en .
 
 abi:grade_value a owl:DatatypeProperty ;
     rdfs:label "grade value"@en ;

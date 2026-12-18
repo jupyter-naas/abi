@@ -13,6 +13,11 @@ class ActivityLogClient:
             "abi.svc.activity_log.v1.record", request, pb.RecordResponse
         )
 
+    async def record_many(self, request: pb.RecordManyRequest) -> pb.RecordManyResponse:
+        return await self._transport.call(
+            "abi.svc.activity_log.v1.record_many", request, pb.RecordManyResponse
+        )
+
     async def query(self, request: pb.QueryRequest) -> pb.QueryResponse:
         return await self._transport.call(
             "abi.svc.activity_log.v1.query", request, pb.QueryResponse

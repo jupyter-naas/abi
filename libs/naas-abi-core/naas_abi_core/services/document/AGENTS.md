@@ -3,8 +3,10 @@
 ## Purpose
 
 Portable mutable application state in namespace-bound collections. A document is
-the unit of atomicity: no joins, foreign keys, multi-document transactions, raw
-SQL, projection, or analytical snapshots. Dataset and key-value services retain
+the unit of atomicity: no joins, foreign keys, interactive multi-document
+transactions, raw SQL, projection, or analytical snapshots. The one exception is
+`put_batch`: a list of puts in one namespace applied together or not at all
+(ADR `docs/adr/20261207_document_put_batch.md`). Dataset and key-value services retain
 their existing responsibilities.
 
 ## Files
@@ -19,12 +21,14 @@ their existing responsibilities.
 | `adapters/secondary/document_sql.py` | Shared SQL compilation and storage operations |
 | `adapters/secondary/document_codec.py` | Tagged values, shared sort kinds, and SQLite equality/accessor functions |
 | `tests/document__secondary_adapter__generic_test.py` | Reusable adapter contract |
+| `iam_catalog.py` | IAM action catalog and the built-in IdP namespace seal |
+| `DocumentService_authorization_test.py` | Authorization contract; `api` and `engine` cannot read the IdP namespace |
 
 ## Port
 
 `IDocumentAdapter` is a runtime-checkable protocol with `ensure_collection`,
-`drop_collection`, `collections`, `namespaces`, `put`, `get`, `delete`, `find`, `count`,
-and `close`. Every storage operation takes an explicit namespace; `namespaces()` lists
+`drop_collection`, `collections`, `namespaces`, `put`, `put_batch`, `get`, `delete`,
+`find`, `count`, and `close`. Every storage operation takes an explicit namespace; `namespaces()` lists
 the namespaces holding at least one collection (sorted, platform administration);
 `close` releases resources. Custom adapters without `namespaces` fail the boot check.
 Every adapter must implement every
@@ -87,9 +91,11 @@ The engine root only binds namespaces and cannot perform storage operations.
 
 Platform administration (the Nexus System app) uses the engine root directly:
 `services.document_admin` on the unlocked engine proxy (the platform module only;
-any other proxy raises `PermissionError`) returns it, with `namespaces()` and the
-public `for_namespace(ns)`. `_for_namespace` remains as an alias. Bound views
-raise `PermissionError` for both.
+in process a module has no identity of its own, so any other proxy raises
+`PermissionError`) returns it, with `namespaces()` and the public
+`for_namespace(ns)`. IAM still authorizes every call for its caller (see
+Authorization). `_for_namespace` remains as an alias. Bound
+views raise `PermissionError` for both.
 Each module proxy retains its scoped handle, checking access on every retrieval
 and replacing the handle if the engine installs a different root service.
 
@@ -118,6 +124,18 @@ documents.ensure_collection(
   current version. New documents start at version 1. Updates increment it and
   preserve `created_at`. Versions reset after deleting and recreating an ID;
   avoid reusing IDs when stale references may still exist.
+- `put_batch(writes)` applies a list of `DocumentWrite(collection, id, data,
+  if_version=None)` in one transaction, in order: each write is a `put` with the
+  same `if_version` rules, a later write sees the earlier ones, and the first
+  that fails (`VersionConflict`, `UniqueViolation`, a value or declaration
+  refused, a missing collection) rolls them all back and is raised. It returns
+  each write's new version, in order. At most `MAX_BATCH_WRITES` (1,000) writes,
+  across the namespace's collections; an empty batch writes nothing. SQL
+  adapters write a run of create-only writes to one collection as one
+  multi-row `INSERT`, and PostgreSQL pipelines the batch's statements: one
+  round trip, not one per write. It is not a general transaction: nothing is
+  read inside it, so a caller that needs the current state reads it first and
+  guards the writes with `if_version`.
 - `get` raises `DocumentNotFound`. `exists` catches only that exception.
 - `delete` is idempotent without a version. With a version, absence or a mismatch
   raises `VersionConflict`, including `if_version=0`. Zero's create-only meaning
@@ -145,7 +163,7 @@ documents.ensure_collection(
   before the cursor does not shift the next page. Paging is not a snapshot;
   changing sort values during iteration can repeat or omit documents.
 - `put_many` and `delete_many` commit per document and stop on an error, leaving
-  an already committed prefix. `delete_many` checks each observed version so it
+  an already committed prefix (`put_batch` is the atomic one). `delete_many` checks each observed version so it
   cannot silently delete a concurrently changed document. `iterate(batch=500)`
   pages internally; `find(limit=100)` returns `Page(items, cursor)`.
   `limit` and `batch` must be between 1 and 1,000. Use `iterate` for larger result
@@ -184,9 +202,12 @@ accelerates containment candidates; exact equality still checks full values.
 prefix of the text/bytes sort key. `unique=True` instead indexes a fixed-width
 hash of the value, sparse via the same NULLIF exemption. Both keep optional
 and unique B-tree entries below PostgreSQL's size limit even for long
-incompressible values. Queries and cursors compare full values; sorting
-strings/bytes can require an explicit sort, while type/numeric ordering can
-use the leading index expressions. Equality candidates, including `in`,
+incompressible values. Queries and cursors compare full values, and repeat
+the prefix (`DocumentSQL.index_text`) so the index serves strings, datetimes
+and bytes too (#1916): a range adds its bound on the prefix (implied, since a
+prefix is monotonic), a sort orders by the prefix then the full text (the same
+order, read from the index), and a page's cursor bounds the index columns, so
+each page starts its index scan where the last one stopped. Equality candidates, including `in`,
 continue to use the GIN index; `ne`/`nin` cannot, since containment only
 narrows a positive match.
 Collection locks coordinate writes with declaration changes and teardown; CAS
@@ -266,6 +287,71 @@ SQLite-aware backup or stop writers and capture the file with its WAL; copying
 only an active main file can lose committed writes. PostgreSQL uses ordinary
 database backup/restore. Switching adapter configuration does not migrate data.
 
+## Authorization
+
+Every operation is checked in the domain service against IAM
+(`ResourceGuard`, see "Enforcing in a data service" in
+[`../iam/AGENTS.md`](../iam/AGENTS.md)),
+for the caller of the current `CallContext`, so in process and over NATS answer
+the same. The catalog is `iam_catalog.py`, registered by the serving engine at
+boot. A caller who cannot see a resource gets `CollectionNotFound` / `DocumentNotFound`; one who can see it but not
+act gets `PermissionDeniedError` (`PERMISSION_DENIED`). A service not wired into
+an engine with IAM (a library use, a NATS facade whose server checks) does not
+check. The contract test is `DocumentService_authorization_test.py`: no policy, granted and denied
+principals, in process and over NATS.
+
+Resource types (`path`): `namespace/<ns>` and `collection/<ns>/<c>` (placed
+containers) and `document/<ns>/<c>/<id>`.
+
+| Action | Level | Resource | Subject (`abi.svc.document.v1.`) |
+|---|---|---|---|
+| `Namespaces` | list | each `namespace/<ns>` | `namespaces` |
+| `Collections` | list | each `collection/<ns>/<c>` | `collections` |
+| `CollectionSpec` | read | `collection/<ns>/<c>` | `collection_spec` |
+| `EnsureCollection` | admin | `collection/<ns>/<c>` (creates) | `ensure_collection` |
+| `DropCollection` | admin | `collection/<ns>/<c>` | `drop_collection` |
+| `Get` | read | `document/<ns>/<c>/<id>` | `get` |
+| `Find` | read | `collection/<ns>/<c>`, checked once | `find` |
+| `Count` | read | `collection/<ns>/<c>` | `count` |
+| `Put` | write | `document/<ns>/<c>/<id>`; for a batch, each write's | `put`, `put_batch` |
+| `Delete` | write | `document/<ns>/<c>/<id>` | `delete` |
+
+* The namespace a view is bound to (`for_namespace`, the SDK's module binding)
+  or a NATS request names is authorized like any other name; the request's
+  namespace is never trusted. A remote module reaches its own namespace, its
+  `module_id`, and no other module's, through its approved manifest, which
+  names each type so a policy on `collection/<module_id>/*` cannot match
+  another namespace's collection of the same name:
+
+  ```yaml
+  resources:
+    - "abi:document:namespace/<module_id>"
+    - "abi:document:collection/<module_id>/*"
+    - "abi:document:document/<module_id>/*"
+  ```
+* Namespace administration is `Namespaces`, `EnsureCollection` and
+  `DropCollection`, granted by policy. No identity holds it by name (there is no
+  `api`/`engine` admin identity, and the unlocked proxy's `document_admin`
+  only hands out the root: IAM authorizes each call for its caller).
+* `ensure_collection` is a create (the create rule of "Enforcing in a data
+  service" in [`../iam/AGENTS.md`](../iam/AGENTS.md)): the first collection of a new
+  namespace places the namespace (exact and `<ns>/*`) in the call's target
+  workspace, or on the platform; an existing namespace nothing placed is the
+  platform's.
+* `namespaces()` and `collections()` list only what the caller may list;
+  `collections()` of a namespace it cannot see is empty. `find`, `iterate`
+  and `count` are checked once, on the collection (`Find`, `Count`); results
+  are not filtered per item. A Deny on `document/ns/c/secret-*` still
+  lets a query return those documents while `get` refuses them: Deny the
+  collection to hide it from queries.
+* `put_batch` is authorized as that many `put`: `Put` on each document, in
+  one IAM filter (`require_all`); the first document refused fails the batch
+  with its outcome before anything is written.
+* Seals (`SEALS`): the built-in IdP's namespace `idp` is its own, wherever a
+  placement puts it; `api` and `engine` cannot read it either.
+* The activity log and the engine's agent memory use their own namespaces as
+  the engine (`own_storage`).
+
 ## Tests
 
 From the repository root:
@@ -298,17 +384,23 @@ backend-specific methods into the module-facing port.
 `adapters/secondary/DocumentSecondaryAdapterNATSClient.py` implements the complete
 storage port, with close disposing only its own transport. Top-level NATS wiring
 injects a remote root into engine module proxies. `adapter: nats_rpc` also accepts
-nats_url, jwt_secret, service_identity and timeout_seconds (default 10), preserving
+nats_url, service_key (a key of the owning engine's IAM) and timeout_seconds (default 10), preserving
 an explicit upstream route without re-exposing it.
 
 The canonical contract is `naas-abi-proto/naas_abi_proto/document/v1/document.proto`.
-Namespaces are explicit on the wire and convention-bound in module proxies, not
-per-module authorization under Stage 1 shared JWT trust. Cross-namespace operations
-(`namespaces`) are authorized explicitly: only the primary's `admin_identities`
-(`api` and `engine` by default) may call them, others get `PERMISSION_DENIED`
-(`PermissionError` on the client). Server domain validation
-is authoritative. Never silently replay storage failures. Engine-owned backend
-resources must not be closed by a remote client.
+The primary builds each call's `CallContext` with `engine/nats_identity.py` and
+runs the domain call under it (`engine/call_context.py`).
+Namespaces are explicit on the wire and convention-bound in module proxies; the
+domain service authorizes the caller on the namespace a request names, like any
+other name (see Authorization). `namespaces` lists what the caller's policies
+cover; no identity is an administrator by name. Outcomes travel as
+`PERMISSION_DENIED` (`PermissionDeniedError` on the client) or the service's own
+`COLLECTION_NOT_FOUND`/`DOCUMENT_NOT_FOUND`. Server domain validation is
+authoritative. Never silently replay storage failures. Engine-owned backend
+resources must not be closed by a remote client. A `put_batch` is one request
+(`PutBatchRequest`, writes as `BatchWrite`, replies the versions only); past the
+broker limit it overflows like any RPC, so a caller writing large batches cuts
+them to fit (the activity log keeps each under about 1 MiB of JSON).
 
 The adapter's tests reuse the full portable contract through a native nats-server.
 `examples/standalone_module/checkpoint_integration_test.py` verifies the optional

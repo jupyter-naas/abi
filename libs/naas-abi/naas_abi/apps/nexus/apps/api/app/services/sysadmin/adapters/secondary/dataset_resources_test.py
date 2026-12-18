@@ -333,3 +333,22 @@ def test_read_carries_a_typed_table_view(commits):
 
 def test_the_write_format_says_rows_are_replaced(service):
     assert "replaces every row" in DatasetResources(service).capabilities.write_format
+
+
+def test_a_namespace_lists_each_table_with_its_size_and_last_change(commits):
+    (entry,) = run(DatasetResources(commits).list("acme")).entries
+
+    assert entry.size is not None and entry.size >= 0
+    assert entry.modified is not None and entry.modified.endswith("+00:00")
+
+
+def test_a_backend_without_stats_lists_tables_without_them(commits, monkeypatch):
+    def no_stats(*_args, **_kwargs):
+        raise NotImplementedError
+
+    monkeypatch.setattr(commits, "stats", no_stats)
+
+    (entry,) = run(DatasetResources(commits).list("acme")).entries
+
+    assert (entry.size, entry.modified) == (None, None)
+    assert entry.attributes["rows"] == "2"

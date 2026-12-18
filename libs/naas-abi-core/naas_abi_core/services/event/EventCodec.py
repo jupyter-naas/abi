@@ -149,7 +149,8 @@ def _resolve_class_by_uri(class_uri: str | None) -> type | None:
         seen.add(cls)
         if str(getattr(cls, "_class_uri", "")) == class_uri:
             return cls
-        for sub in cls.__subclasses__():
+        subclasses: list[type] = cls.__subclasses__()
+        for sub in subclasses:
             found = walk(sub)
             if found is not None:
                 return found

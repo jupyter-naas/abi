@@ -133,6 +133,39 @@ def test_engine_proxy_services_denies_dataset_service_when_not_allowed():
         _ = proxy.services.dataset
 
 
+def test_engine_proxy_vector_store_available_follows_the_module_and_the_engine():
+    from unittest.mock import MagicMock
+
+    from naas_abi_core.services.vector_store.VectorStoreService import (
+        VectorStoreService,
+    )
+
+    store = VectorStoreService(adapter=MagicMock())
+    allowed = ModuleDependencies(modules=[], services=[VectorStoreService])
+
+    with_store = EngineProxy(
+        engine=_DummyEngine(services=IEngine.Services(vector_store=store)),
+        module_name="test_module",
+        module_dependencies=allowed,
+    )
+    assert with_store.services.vector_store_available() is True
+    assert with_store.services.vector_store is store
+
+    without_store = EngineProxy(
+        engine=_DummyEngine(services=IEngine.Services()),
+        module_name="test_module",
+        module_dependencies=allowed,
+    )
+    assert without_store.services.vector_store_available() is False
+
+    not_declared = EngineProxy(
+        engine=_DummyEngine(services=IEngine.Services(vector_store=store)),
+        module_name="test_module",
+        module_dependencies=ModuleDependencies(modules=[], services=[]),
+    )
+    assert not_declared.services.vector_store_available() is False
+
+
 def test_engine_proxy_services_exposes_document_service_scoped_to_module():
     from unittest.mock import MagicMock
 
@@ -237,6 +270,57 @@ def test_locked_proxies_cannot_reach_the_document_root():
     backend.namespaces.assert_not_called()
 
 
+def test_the_document_root_answers_each_caller_with_what_iam_allows():
+    from unittest.mock import MagicMock
+
+    from naas_abi_core.engine.call_context import (
+        ANONYMOUS,
+        CallContext,
+        service_account,
+        use_call_context,
+    )
+    from naas_abi_core.services.document.DocumentPort import IDocumentAdapter
+    from naas_abi_core.services.document.DocumentService import DocumentService
+    from naas_abi_core.services.document.iam_catalog import CATALOG
+    from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import (
+        IAMStoreMemory,
+    )
+    from naas_abi_core.services.iam.enforcement import internal_call
+    from naas_abi_core.services.iam.IAMService import IAMService
+
+    iam = IAMService(IAMStoreMemory())
+    iam.bootstrap()
+    with internal_call():
+        iam.register_catalog(CATALOG)
+    backend = MagicMock(spec=IDocumentAdapter)
+    backend.namespaces.return_value = ["acme.module", "idp", "naas_abi"]
+    root = DocumentService._for_engine(backend)
+    root.set_services(IEngine.Services(document=root, iam=iam))
+    engine = _DummyEngine(services=IEngine.Services(document=root, iam=iam))
+    proxy = EngineProxy(
+        engine=engine,
+        module_name="naas_abi",
+        module_dependencies=ModuleDependencies(modules=[], services=[]),
+        unlocked=True,
+    )
+
+    # The platform proxy holds the root; IAM decides, for whoever calls.
+    with use_call_context(CallContext(principal=service_account("idp"))):
+        assert proxy.services.document_admin.namespaces() == ["idp"]
+    # Allowed everything else, the engine still never sees a sealed namespace.
+    with use_call_context(CallContext(principal=service_account("engine"))):
+        assert proxy.services.document_admin.namespaces() == [
+            "acme.module",
+            "naas_abi",
+        ]
+    with use_call_context(ANONYMOUS):
+        assert proxy.services.document_admin.namespaces() == []
+    # A caller IAM holds nothing for (a module without an approved manifest)
+    # sees no namespace at all.
+    with use_call_context(CallContext(principal=service_account("acme.module"))):
+        assert proxy.services.document_admin.namespaces() == []
+
+
 def test_engine_proxy_document_view_is_cached_and_rebound_when_root_changes():
     """The scoped per-module DocumentService view is expensive to recreate
     (it binds a namespace), so it must be cached across repeated access and
@@ -326,3 +410,100 @@ def test_engine_proxy_document_view_cache_is_thread_safe_under_contention():
     assert len({id(view) for view in results}) == 1
     assert call_count == 1
     assert results[0].namespace == "test_module"
+
+
+def test_engine_proxy_grants_identity_without_declared_dependency():
+    """Like IAM, identity is a kernel service that authorizes its own calls:
+    Nexus reads it through the proxy with no dependency declaration."""
+    identity = object()
+    engine = _DummyEngine(services=IEngine.Services(identity=identity))  # type: ignore[arg-type]
+
+    proxy = EngineProxy(
+        engine=engine,
+        module_name="test_module",
+        module_dependencies=ModuleDependencies(modules=[], services=[]),
+    )
+
+    assert proxy.services.identity_available()
+    assert proxy.services.identity is identity
+    assert not EngineProxy(
+        engine=_DummyEngine(services=IEngine.Services()),
+        module_name="test_module",
+        module_dependencies=ModuleDependencies(modules=[], services=[]),
+    ).services.identity_available()
+
+
+def test_only_the_unlocked_proxy_reaches_the_engines_service_credentials():
+    """Nexus signs its own NATS calls as ``api`` through the platform module's
+    proxy; any other module holds none of the engine's identities."""
+    engine = _DummyEngine(services=IEngine.Services())
+    asked: list = []
+    engine.service_credentials = lambda name, audience=None: (
+        asked.append(  # type: ignore[attr-defined]
+            (name, audience)
+        )
+        or "credentials"
+    )
+    deps = ModuleDependencies(modules=[], services=[])
+
+    unlocked = EngineProxy(
+        engine=engine, module_name="naas_abi", module_dependencies=deps, unlocked=True
+    )
+    assert unlocked.service_credentials("api", "abi:host:x") == "credentials"
+    assert asked == [("api", "abi:host:x")]
+    with pytest.raises(PermissionError):
+        EngineProxy(
+            engine=engine, module_name="other", module_dependencies=deps
+        ).service_credentials("api")
+
+
+def test_engine_proxy_reports_the_bus_and_the_key_value_store():
+    """#1888: Nexus's coordination asks a module's proxy whether the engine has a
+    bus and a key-value store before it shares caches and limits across processes."""
+    from unittest.mock import MagicMock
+
+    from naas_abi_core.services.bus.BusService import BusService
+    from naas_abi_core.services.keyvalue.KeyValueService import KeyValueService
+
+    bus = BusService(MagicMock())
+    kv = KeyValueService(MagicMock())
+    engine = _DummyEngine(services=IEngine.Services(bus=bus, kv=kv))
+
+    declared = EngineProxy(
+        engine=engine,
+        module_name="test_module",
+        module_dependencies=ModuleDependencies(
+            modules=[], services=[BusService, KeyValueService]
+        ),
+    )
+    assert declared.services.bus_available() is True
+    assert declared.services.kv_available() is True
+    assert declared.services.bus is bus
+    assert declared.services.kv is kv
+
+    undeclared = EngineProxy(
+        engine=engine,
+        module_name="test_module",
+        module_dependencies=ModuleDependencies(modules=[], services=[]),
+    )
+    assert undeclared.services.bus_available() is False
+    assert undeclared.services.kv_available() is False
+
+    unlocked = EngineProxy(
+        engine=engine,
+        module_name="test_module",
+        module_dependencies=ModuleDependencies(modules=[], services=[]),
+        unlocked=True,
+    )
+    assert unlocked.services.bus_available() is True
+    assert unlocked.services.kv_available() is True
+
+    absent = EngineProxy(
+        engine=_DummyEngine(services=IEngine.Services()),
+        module_name="test_module",
+        module_dependencies=ModuleDependencies(
+            modules=[], services=[BusService, KeyValueService]
+        ),
+    )
+    assert absent.services.bus_available() is False
+    assert absent.services.kv_available() is False

@@ -1,77 +1,124 @@
 from __future__ import annotations
 
 import os
-import secrets
+import re
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import User, get_current_user_required
-from naas_abi.apps.nexus.apps.api.app.core.config import FeatureKey, settings
+from naas_abi.apps.nexus.apps.api.app.core.accent_contrast import (
+    AccentTooLightError,
+    check_new_accent,
+)
+from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
-from naas_abi.apps.nexus.apps.api.app.core.feature_flags import (
-    BASELINE_ROLES,
-    KNOWN_FEATURE_KEYS,
-    PINNED_FEATURES,
-    InvalidFeatureOverridesError,
-    effective_workspace_overrides,
-    enabled_feature_catalog,
-    resolve_role_baseline,
-    validate_workspace_feature_overrides,
-    workspace_features,
-)
+from naas_abi.apps.nexus.apps.api.app.core.feature_flags import offered_features
+from naas_abi.apps.nexus.apps.api.app.core.timezones import valid_timezone
+from naas_abi.apps.nexus.apps.api.app.services.audit import audited_change
 from naas_abi.apps.nexus.apps.api.app.services.auth import avatar_store, user_drive_profile
-from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (
-    get_auth_service,
+from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
+    is_platform_admin,
 )
-from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__FastAPI import (
+from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__FastAPI import (  # noqa: E501
     ALLOWED_AVATAR_EXTENSIONS,
     MAX_AVATAR_SIZE,
     _delete_old_avatar,
     _get_object_storage,
 )
-from naas_abi.apps.nexus.apps.api.app.services.auth.service import (
-    AuthService,
+from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import (
+    is_safe_drive_id,
 )
-from naas_abi.apps.nexus.apps.api.app.services.invites.sign_in_email import (
-    issue_and_send_invite_sign_in,
+from naas_abi.apps.nexus.apps.api.app.services.iam import authz
+from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
+from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
+    MEMBERSHIPS,
+    LastOrgAdminError,
+    MembershipDenied,
+    UnknownUserError,
 )
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
+    PLATFORM,
+    org_container,
+    workspace_of,
+)
+from naas_abi.apps.nexus.apps.api.app.services.iam_admin.roles import (
+    KEEP,
+    ROLES_BATCH_MAX,
+    HeldRolesView,
+    MemberRolesInput,
+    RoleChange,
+    RoleOptionsView,
+    RoleOptionView,
+    RoleRefView,
+    change_roles,
+    held_roles,
+    role_groups_of,
+    role_options,
+    roles_of_batch,
+    roles_of_people,
+)
+from naas_abi.apps.nexus.apps.api.app.services.organizations import domain_proof, logo_store
 from naas_abi.apps.nexus.apps.api.app.services.organizations.adapters.secondary.postgres import (
     OrganizationSecondaryAdapterPostgres,
 )
 from naas_abi.apps.nexus.apps.api.app.services.organizations.port import (
-    OrganizationMemberRecord,
+    OrganizationDomainRecord,
     OrganizationRecord,
     OrganizationUpdateInput,
     OrganizationWorkspaceRecord,
 )
 from naas_abi.apps.nexus.apps.api.app.services.organizations.service import (
+    LastOwnerError,
     OrganizationDomainAlreadyExistsError,
-    OrganizationMemberAlreadyExistsError,
-    OrganizationPermissionError,
+    OrganizationDomainNotAllowedError,
+    OrganizationHasWorkspacesError,
+    OrganizationOfferSourceNotFoundError,
+    OrganizationOwnerRemovalError,
     OrganizationService,
     OrganizationSlugAlreadyExistsError,
+    new_org_id,
 )
 from naas_abi.apps.nexus.apps.api.app.services.rate_limit import (
+    RESEND_LIMIT,
+    check_invitation_mail_quota,
     check_rate_limit,
     get_rate_limit_identifier,
+)
+from naas_abi.apps.nexus.apps.api.app.services.view_as.confinement import (
+    outside_this_organization,
 )
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.secondary.postgres import (
     WorkspaceSecondaryAdapterPostgres,
 )
+from naas_abi.apps.nexus.apps.api.app.services.workspaces.people_port import (
+    LAST_ORG_ADMIN,
+    LEVEL_PATTERN,
+    Grant,
+    PeopleServicePort,
+    UserStatus,
+    WorkspaceAccess,
+    added_result,
+    capability_group_items,
+    get_people_service,
+    people_errors,
+    people_status,
+)
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.port import WorkspaceUpdateInput
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.service import (
-    WorkspaceMemberAlreadyExistsError,
     WorkspaceService,
 )
 from naas_abi.apps.nexus.apps.api.app.utils.public_urls import resolve_stored_asset_url
-from naas_abi_core.services.email.EmailService import EmailService
 from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
+# A domain added, verified, routed or removed is an administration change of the
+# organization, recorded first (``audited_change``, #1868); Activity's Administration filter lists it.
+DOMAIN_AUDIT = "organization."
 public_router = APIRouter()
 
 
@@ -85,18 +132,21 @@ def get_workspace_service_for_org_invite(
     return WorkspaceService(adapter=WorkspaceSecondaryAdapterPostgres(db=db))
 
 
-def _get_email_service(request: Request) -> EmailService | None:
-    service = getattr(request.app.state, "email_service", None)
-    if service is not None:
-        return service
-    try:
-        from naas_abi import ABIModule
-
-        service = ABIModule.get_instance().engine.services.email
-        request.app.state.email_service = service
-        return service
-    except Exception:
-        return None
+# The organization's identity: Organization Settings > General edits them, the
+# public branding (``OrganizationBranding``) never carries them.
+ORGANIZATION_IDENTITY_FIELDS = (
+    "legal_name",
+    "registration_number",
+    "vat_number",
+    "website",
+    "contact_email",
+    "address_line1",
+    "address_line2",
+    "postal_code",
+    "city",
+    "country",
+)
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 
 class OrganizationBranding(BaseModel):
@@ -152,12 +202,66 @@ class Organization(BaseModel):
     secondary_logo_url: str | None = None
     show_logo_separator: bool = False
     default_theme: str | None = None
+    legal_name: str | None = None
+    registration_number: str | None = None
+    vat_number: str | None = None
+    website: str | None = None
+    contact_email: str | None = None
+    address_line1: str | None = None
+    address_line2: str | None = None
+    postal_code: str | None = None
+    city: str | None = None
+    country: str | None = None
+    # IANA time zone the analytics periods follow (Organization Settings > General).
+    timezone: str = "UTC"
     created_at: datetime | None = None
     updated_at: datetime | None = None
     current_user_role: str | None = None
 
 
-class OrganizationCreate(BaseModel):
+class OrganizationIdentityFields(BaseModel):
+    """The organization's identity (Organization Settings > General), on create and
+    update alike. A blank value is no value: on update, it clears the field."""
+
+    legal_name: str | None = Field(default=None, max_length=200)
+    registration_number: str | None = Field(default=None, max_length=100)
+    vat_number: str | None = Field(default=None, max_length=100)
+    website: str | None = Field(default=None, max_length=2000)
+    contact_email: str | None = Field(default=None, max_length=254)
+    address_line1: str | None = Field(default=None, max_length=200)
+    address_line2: str | None = Field(default=None, max_length=200)
+    postal_code: str | None = Field(default=None, max_length=20)
+    city: str | None = Field(default=None, max_length=100)
+    country: str | None = Field(default=None, max_length=100)
+
+    @field_validator(*ORGANIZATION_IDENTITY_FIELDS)
+    @classmethod
+    def _blank_is_none(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip() or None
+
+    @field_validator("website")
+    @classmethod
+    def _website_is_http(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parts = urlsplit(value)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("website is an http(s) URL, such as https://example.com")
+        return value
+
+    @field_validator("contact_email")
+    @classmethod
+    def _contact_email_is_an_address(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not _EMAIL.fullmatch(value):
+            raise ValueError("contact_email is an email address")
+        return value.lower()
+
+
+class OrganizationCreate(OrganizationIdentityFields):
     name: str = Field(..., min_length=1, max_length=200)
     slug: str = Field(..., min_length=1, max_length=100, pattern=r"^[a-z0-9][a-z0-9\-]*[a-z0-9]$")
     logo_url: str | None = None
@@ -181,11 +285,16 @@ class OrganizationCreate(BaseModel):
     secondary_logo_url: str | None = None
     show_logo_separator: bool = False
     default_theme: str | None = None
+    # Another organization whose offer the new one copies (its admins may read it), rather
+    # than the platform's offer for new organizations (``default_org_offer``).
+    offer_from: str | None = Field(default=None, min_length=1, max_length=100)
 
 
-class OrganizationUpdate(BaseModel):
-    name: str | None = None
-    slug: str | None = None
+class OrganizationUpdate(OrganizationIdentityFields):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    slug: str | None = Field(
+        default=None, min_length=1, max_length=100, pattern=r"^[a-z0-9][a-z0-9\-]*[a-z0-9]$"
+    )
     logo_url: str | None = None
     logo_rectangle_url: str | None = None
     logo_emoji: str | None = None
@@ -207,13 +316,30 @@ class OrganizationUpdate(BaseModel):
     secondary_logo_url: str | None = None
     show_logo_separator: bool | None = None
     default_theme: str | None = None
+    # An IANA time zone (``Europe/Paris``): the organization's analytics periods
+    # (and its workspaces') start at midnight there.
+    timezone: str | None = Field(default=None, max_length=64)
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone_is_iana(cls, value: str | None) -> str:
+        if value is None or not valid_timezone(value):
+            raise ValueError("timezone is an IANA time zone, such as Europe/Paris or UTC")
+        return value
 
 
 class OrganizationMember(BaseModel):
+    """One person of the organization's directory."""
+
     id: str
     organization_id: str
     user_id: str
-    role: str
+    # Their organization role; null: workspace access only (no org permission).
+    role: str | None
+    # "organization" (a role in it) or "workspace" (only in one of its workspaces).
+    source: str = "organization"
+    # "invited" until their first sign-in, then "active".
+    status: str = "active"
     email: str | None = None
     name: str | None = None
     created_at: datetime | None = None
@@ -224,9 +350,23 @@ class OrganizationMember(BaseModel):
     service_line: str | None = None
     country: str | None = None
     interest: str | None = None
+    # Their IAM principal, which the access pages link to (an account linked from
+    # the old login has another id there).
+    principal_id: str | None = None
+    # Their level ("member", "viewer"; #1585), one choice for every workspace.
+    level: str | None = None
+    # They administer the organization ("<O> admins"; #1589).
+    org_admin: bool = False
     user_created: bool = False
     sign_in_email_sent: bool = False
     workspace_member_id: str | None = None
+    # Users › Role: their groups and policies at the organization.
+    roles: list[RoleRefView] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _org_admin_of_role(self) -> OrganizationMember:
+        self.org_admin = self.role in ("admin", "owner")
+        return self
 
 
 class OrganizationMemberAccount(BaseModel):
@@ -262,6 +402,19 @@ class OrganizationMemberWorkspace(BaseModel):
     slug: str
     role: str
     source: str
+    # They administer it ("<W> admins", or as an org admin; #1589).
+    admin: bool = False
+
+    @model_validator(mode="after")
+    def _admin_of_role(self) -> OrganizationMemberWorkspace:
+        self.admin = self.role in ("admin", "owner")
+        return self
+
+
+class CapabilityGroupRef(BaseModel):
+    id: str
+    name: str
+    owner_scope: str
 
 
 class OrganizationMemberDetails(BaseModel):
@@ -269,16 +422,46 @@ class OrganizationMemberDetails(BaseModel):
     account: OrganizationMemberAccount
     organization_profile: OrganizationMemberProfile
     workspaces: list[OrganizationMemberWorkspace]
+    # The capability groups they are in, of this organization or the platform.
+    capabilities: list[CapabilityGroupRef] = Field(default_factory=list)
+
+
+class WorkspaceGrantInput(BaseModel):
+    """A workspace of the organization the person works in, and whether they
+    administer it (#1589). ``role``, the body of before: ``admin`` is ``admin``."""
+
+    id: str = Field(..., min_length=1)
+    admin: bool | None = None
+    role: str | None = Field(default=None, pattern=r"^(admin|member|viewer)$")
+
+    def is_admin(self) -> bool:
+        return self.admin if self.admin is not None else self.role == "admin"
 
 
 class OrganizationMemberInvite(BaseModel):
     email: str = Field(..., min_length=1)
-    # Owners come from the config only (organizations[].owner_email).
-    role: str = Field(default="member", pattern=r"^(admin|member)$")
-    # Account name, used only when the invite creates the account (users.name).
     name: str | None = Field(default=None, min_length=1, max_length=120)
+    # Their level (None: keep theirs; someone with none who joins a workspace is a
+    # Member), whether they administer the organization, the workspaces they join
+    # (each with ``admin``) and capability groups (#1589). With no workspace and no
+    # org admin they join "<O> people" (Viewer access at the organization's level).
+    level: str | None = Field(default=None, pattern=LEVEL_PATTERN)
+    org_admin: bool = False
+    workspaces: list[WorkspaceGrantInput] = Field(default_factory=list, max_length=100)
+    capabilities: list[str] = Field(default_factory=list, max_length=20)
+    # The body of before (CLI, agent tools): ``role`` admin is ``org_admin``; owner
+    # is not assigned any more; the single ``workspace_id`` is ``workspaces``' first.
+    role: str | None = Field(default=None, pattern=r"^(owner|admin|member)$")
     workspace_id: str | None = Field(default=None, min_length=1)
-    workspace_role: str = Field(default="member", pattern=r"^(admin|member|viewer)$")
+    workspace_role: str | None = Field(default=None, pattern=r"^(admin|member|viewer)$")
+    # The identity provider to invite through; by default the one the email's
+    # domain routes to, else the default provider.
+    provider: str | None = Field(default=None, min_length=1, max_length=32)
+    # False: made (or linked) and given access with no mail at all; Resend sends the
+    # invitation later. No mail, so neither the address's limit nor the mail quota.
+    notify: bool = True
+    # Customer policies are no longer attached to a person (#1589): refused.
+    policy_ids: list[str] = Field(default_factory=list, max_length=20)
     # Member profile in this organization (Organization Settings > Users > Create user).
     organization: str | None = Field(default=None, max_length=200)
     job_title: str | None = Field(default=None, max_length=100)
@@ -287,9 +470,45 @@ class OrganizationMemberInvite(BaseModel):
     country: str | None = Field(default=None, max_length=100)
     interest: str | None = Field(default=None, max_length=1000)
 
+    def workspace_grants(self) -> list[WorkspaceGrantInput]:
+        """``workspaces``, with the legacy ``workspace_id`` among them, each once."""
+        named = list(self.workspaces)
+        if self.workspace_id:
+            named.insert(0, WorkspaceGrantInput(id=self.workspace_id, role=self.workspace_role))
+        unique: dict[str, WorkspaceGrantInput] = {}
+        for grant in named:
+            unique.setdefault(grant.id, grant)
+        return list(unique.values())
+
+    def grant(self, org_id: str) -> Grant:
+        """The people service's grant: ``ValueError`` (400) for what is not one."""
+        if self.policy_ids:
+            raise ValueError("Policies are no longer attached to a person: name capability groups")
+        if self.role == "owner":
+            raise ValueError("Owner is no longer assigned: make them an org admin")
+        workspaces = self.workspace_grants()
+        level = self.level
+        if level is None and workspaces and any(w.role for w in workspaces):
+            # The roles of before: the highest that is a level.
+            roles = {w.role for w in workspaces}
+            level = "member" if roles & {"admin", "member"} else "viewer"
+        return Grant(
+            org_id,
+            level=level,  # type: ignore[arg-type]
+            org_admin=self.org_admin or self.role == "admin",
+            workspaces=tuple(WorkspaceAccess(w.id, w.is_admin()) for w in workspaces),
+            capabilities=tuple(self.capabilities),
+        )
+
 
 class OrganizationMemberUpdate(BaseModel):
-    role: str | None = Field(default=None, pattern=r"^(admin|member)$")
+    # Whether they administer the organization, their level (everywhere) and the
+    # capability groups wanted (the full set, of the listed ones; #1589).
+    org_admin: bool | None = None
+    level: str | None = Field(default=None, pattern=LEVEL_PATTERN)
+    capabilities: list[str] | None = Field(default=None, max_length=50)
+    # The body of before: ``admin`` is ``org_admin``, ``member`` is not.
+    role: str | None = Field(default=None, pattern=r"^(owner|admin|member)$")
     # No name: a member's full name is always their account name (users.name).
     organization: str | None = Field(default=None, max_length=200)
     job_title: str | None = Field(default=None, max_length=100)
@@ -300,12 +519,19 @@ class OrganizationMemberUpdate(BaseModel):
 
 
 class OrganizationMemberWorkspacesUpdate(BaseModel):
+    """The workspaces of the organization the member works in, each with whether
+    they administer it: the full set (those left out are left). ``workspace_ids``
+    and ``workspace_role``, the body of before."""
+
+    workspaces: list[WorkspaceGrantInput] | None = Field(default=None, max_length=500)
     workspace_ids: list[str] = Field(default_factory=list)
     workspace_role: str = Field(default="member", pattern=r"^(admin|member|viewer)$")
 
-
-class OrganizationRoleFeaturesUpdate(BaseModel):
-    role_baseline: dict[str, list[FeatureKey]]
+    def wanted(self) -> list[WorkspaceAccess]:
+        if self.workspaces is not None:
+            return [WorkspaceAccess(w.id, w.is_admin()) for w in self.workspaces]
+        admin = self.workspace_role == "admin"
+        return [WorkspaceAccess(w, admin) for w in dict.fromkeys(self.workspace_ids)]
 
 
 class OrganizationWorkspacesBulkUpdate(BaseModel):
@@ -316,19 +542,23 @@ class OrganizationWorkspacesBulkUpdate(BaseModel):
     workspace_group: str = Field(..., max_length=100)
 
 
-class WorkspaceFeatureOverridesUpdate(BaseModel):
-    # None drops the saved overrides: the deployment config applies again.
-    overrides: dict[FeatureKey, bool] | None = None
-
-
 class OrganizationDomain(BaseModel):
     id: str
     organization_id: str
     domain: str
     is_verified: bool
+    # Until verified: publish ``verification_token`` as a TXT record at
+    # ``verification_record`` (``_nexus-verify.<domain>``), then verify.
     verification_token: str | None = None
+    verification_record: str | None = None
     created_at: datetime | None = None
     verified_at: datetime | None = None
+    # The identity provider logins of this domain go to; None: the default one.
+    provider: str | None = None
+
+
+class OrganizationDomainProviderUpdate(BaseModel):
+    provider: str | None = Field(default=None, pattern=r"^[a-z0-9-]{1,32}$")
 
 
 class OrganizationDomainCreate(BaseModel):
@@ -346,8 +576,15 @@ class BillingUpgrade(BaseModel):
     plan: str
 
 
-def _to_schema(row: OrganizationRecord) -> Organization:
-    return Organization(**row.__dict__)
+def _to_schema(row: OrganizationRecord, current_user_role: str | None = None) -> Organization:
+    return Organization(
+        **{
+            **row.__dict__,
+            "logo_url": logo_store.public_logo_url(row.logo_url),
+            "logo_rectangle_url": logo_store.public_logo_url(row.logo_rectangle_url),
+        },
+        current_user_role=current_user_role,
+    )
 
 
 def _to_branding(row: OrganizationRecord) -> OrganizationBranding:
@@ -355,8 +592,8 @@ def _to_branding(row: OrganizationRecord) -> OrganizationBranding:
         id=row.id,
         name=row.name,
         slug=row.slug,
-        logo_url=row.logo_url,
-        logo_rectangle_url=row.logo_rectangle_url,
+        logo_url=logo_store.public_logo_url(row.logo_url),
+        logo_rectangle_url=logo_store.public_logo_url(row.logo_rectangle_url),
         logo_emoji=row.logo_emoji,
         primary_color=row.primary_color or "#22c55e",
         accent_color=row.accent_color,
@@ -379,22 +616,18 @@ def _to_branding(row: OrganizationRecord) -> OrganizationBranding:
     )
 
 
-async def get_org_role(user_id: str, org_id: str, service: OrganizationService) -> str | None:
-    return await service.get_organization_role(user_id=user_id, org_id=org_id)
+def _member_denied(role: str) -> HTTPException:
+    """IAM refused a change of roles: the owner role is the owner's alone (bug c)."""
+    if role == "owner":
+        return HTTPException(
+            status_code=403, detail="Only owners can grant, change or remove an owner"
+        )
+    return HTTPException(status_code=403, detail="You do not have permission to change this member")
 
 
-async def require_org_access(user_id: str, org_id: str, service: OrganizationService) -> str:
-    try:
-        return await service.require_organization_access(user_id=user_id, org_id=org_id)
-    except OrganizationPermissionError as exc:
-        raise HTTPException(
-            status_code=403,
-            detail="You do not have access to this organization",
-        ) from exc
-
-
+# Organization logos uploaded before the drive layout (#1970): on the API's local
+# disk, relative to its working directory. Read (and archived) only.
 ORG_LOGO_UPLOAD_DIR = Path("uploads") / "org-logos"
-ORG_LOGO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_IMAGE_TYPES = {
     "image/png": ".png",
@@ -418,36 +651,57 @@ async def get_organization_branding(
     return _to_branding(row)
 
 
-@router.get("")
+@router.get("", dependencies=[declares("ListOrganizations")])
 async def list_organizations(
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
 ) -> list[Organization]:
     rows = await service.list_organizations(user_id=current_user.id)
-    return [_to_schema(row) for row in rows]
+    # Each organization with the caller's role there, read once from IAM: the account
+    # menu decides Organization Settings from this one answer.
+    roles = await service.organization_roles(current_user.id, [row.id for row in rows])
+    return [_to_schema(row, current_user_role=roles.get(row.id)) for row in rows]
 
 
-@router.get("/{org_id}")
+@router.get("/{org_id}", dependencies=[guard("GetOrganization", workspace=None, org="org_id")])
 async def get_organization(
     org_id: str,
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
 ) -> Organization:
-    role = await require_org_access(current_user.id, org_id, service)
+    if (outside := outside_this_organization(org_id)) is not None:
+        # In a view the shell reads the organization of the viewed workspace, and no other
+        # (``view_as/AGENTS.md``, "Confined to the workspace").
+        raise HTTPException(status_code=403, detail=outside)
+    role = await service.get_organization_role(current_user.id, org_id)
     row = await service.get_organization(org_id=org_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Organization not found")
-    return Organization(**row.__dict__, current_user_role=role)
+    return _to_schema(row, current_user_role=role)
 
 
-@router.post("")
+@router.post("", dependencies=[declares("CreateOrganization")])
 async def create_organization(
     org: OrganizationCreate,
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
 ) -> Organization:
+    # Checked on the new organization's own name.
+    org_id = new_org_id()
+    await authz.require("CreateOrganization", user=current_user, id=org_id)
+    # Copying another organization's offer reads it: whoever may not read it is told
+    # there is no such organization, as for one that does not exist.
+    if org.offer_from and not await authz.allowed(
+        "ListOrganizationCatalog", user=current_user, org=org.offer_from
+    ):
+        raise HTTPException(status_code=404, detail="No organization to copy the offer from")
+    try:
+        check_new_accent(org.accent_color)
+    except AccentTooLightError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
         row = await service.create_organization(
+            org_id=org_id,
             name=org.name,
             slug=org.slug,
             owner_id=current_user.id,
@@ -472,124 +726,233 @@ async def create_organization(
             secondary_logo_url=org.secondary_logo_url,
             show_logo_separator=org.show_logo_separator,
             default_theme=org.default_theme,
+            identity={field: getattr(org, field) for field in ORGANIZATION_IDENTITY_FIELDS},
             now=datetime.now(UTC).replace(tzinfo=None),
+            offer_from=org.offer_from,
         )
     except OrganizationSlugAlreadyExistsError as exc:
         raise HTTPException(status_code=400, detail="Slug already exists") from exc
+    except OrganizationOfferSourceNotFoundError as exc:
+        raise HTTPException(
+            status_code=404, detail="No organization to copy the offer from"
+        ) from exc
 
     return _to_schema(row)
 
 
-@router.patch("/{org_id}")
+@router.patch(
+    "/{org_id}",
+    dependencies=[
+        guard(
+            "UpdateOrganization",
+            workspace=None,
+            org="org_id",
+            denied="Only admins can update organization branding",
+        )
+    ],
+)
 async def update_organization(
     org_id: str,
     updates: OrganizationUpdate,
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
 ) -> Organization:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can update organization branding")
-
-    row = await service.update_organization(
-        org_id=org_id,
-        updates=OrganizationUpdateInput(
-            **updates.model_dump(exclude_unset=True),
-            updated_at=datetime.now(UTC).replace(tzinfo=None),
-            set_fields=set(updates.model_dump(exclude_unset=True).keys()) | {"updated_at"},
-        ),
-    )
+    if updates.accent_color is not None:
+        # A new accent must read on white; the stored one passes unchanged.
+        stored = await service.get_organization(org_id)
+        try:
+            check_new_accent(updates.accent_color, stored.accent_color if stored else None)
+        except AccentTooLightError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        row = await service.update_organization(
+            org_id=org_id,
+            updates=OrganizationUpdateInput(
+                **updates.model_dump(exclude_unset=True),
+                updated_at=datetime.now(UTC).replace(tzinfo=None),
+                set_fields=set(updates.model_dump(exclude_unset=True).keys()) | {"updated_at"},
+            ),
+        )
+    except OrganizationSlugAlreadyExistsError as exc:
+        raise HTTPException(status_code=400, detail="Slug already exists") from exc
     if row is None:
         raise HTTPException(status_code=404, detail="Organization not found")
     return _to_schema(row)
 
 
-@router.post("/{org_id}/upload-logo-square")
+@router.delete(
+    "/{org_id}",
+    dependencies=[
+        # The platform admin's (#1585): on the platform-level organization_record.
+        guard(
+            "DeletePlatformOrganization",
+            workspace=None,
+            id="org_id",
+            denied="Only the platform administrators can delete an organization",
+        )
+    ],
+)
+async def delete_organization(
+    org_id: str,
+    current_user: User = Depends(get_current_user_required),
+    service: OrganizationService = Depends(get_organization_service),
+) -> dict[str, str]:
+    """Delete an organization that has no workspace left (409 naming those it still
+    has): its row, its IAM container with what it owns, its access policy."""
+    try:
+        deleted = await service.delete_organization(org_id)
+    except OrganizationHasWorkspacesError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    return {"status": "deleted", "id": org_id}
+
+
+LOGO_MIME_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+}
+
+
+# The organization field each logo kind is stored in.
+LOGO_FIELDS = {"square": "logo_url", "rectangle": "logo_rectangle_url"}
+
+
+async def _upload_org_logo(
+    org_id: str,
+    kind: str,
+    file: UploadFile,
+    service: OrganizationService,
+    storage: ObjectStorageService,
+) -> dict:
+    """Store the logo in Organization Files (``logo_store``); the previous one is archived."""
+    if file.content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="Invalid file type")
+    contents = await file.read()
+    if len(contents) > MAX_IMAGE_SIZE:
+        raise HTTPException(status_code=400, detail="File too large (max 5MB)")
+
+    org = await service.get_organization(org_id=org_id)
+    if org is None or not is_safe_drive_id(org_id):
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    now = datetime.now(UTC)
+    saved = logo_store.save_logo(
+        storage, org_id, kind, contents, ALLOWED_IMAGE_TYPES[file.content_type], now
+    )
+    url = logo_store.logo_url(org_id, kind, saved.digest)
+    field = LOGO_FIELDS[kind]
+    previous = getattr(org, field)
+    if url != previous:
+        updated = await service.update_organization(
+            org_id=org_id,
+            updates=OrganizationUpdateInput(
+                logo_url=url if kind == "square" else None,
+                logo_rectangle_url=url if kind == "rectangle" else None,
+                updated_at=now.replace(tzinfo=None),
+                set_fields={field, "updated_at"},
+            ),
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Organization not found")
+        _archive_legacy_logo(storage, org_id, previous, now)
+    return {field: url, "filename": saved.key, "changed": saved.changed}
+
+
+def _archive_legacy_logo(
+    storage: ObjectStorageService, org_id: str, previous: str | None, now: datetime
+) -> None:
+    """A logo from before the drive layout: kept in the drive's archives, off the disk."""
+    filename = logo_store.legacy_logo_filename(previous)
+    if filename is None:
+        return
+    path = ORG_LOGO_UPLOAD_DIR / filename
+    if path.is_file():
+        logo_store.archive_legacy_logo(storage, org_id, filename, path.read_bytes(), now)
+        path.unlink(missing_ok=True)
+
+
+def _logo_response(content: bytes, extension: str) -> Response:
+    headers = {"Cache-Control": "private, max-age=86400"}
+    if extension == ".svg":
+        # An uploaded SVG must never run script on our origin.
+        headers["Content-Security-Policy"] = (
+            "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+        )
+        headers["X-Content-Type-Options"] = "nosniff"
+    return Response(
+        content=content,
+        media_type=LOGO_MIME_TYPES.get(extension, "application/octet-stream"),
+        headers=headers,
+    )
+
+
+@router.post(
+    "/{org_id}/upload-logo-square",
+    dependencies=[
+        guard(
+            "UpdateOrganization",
+            workspace=None,
+            org="org_id",
+            denied="Only admins can update organization branding",
+        )
+    ],
+)
 async def upload_org_logo_square(
     org_id: str,
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
+    object_storage: ObjectStorageService = Depends(_get_object_storage),
 ) -> dict:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can update organization branding")
-
-    if file.content_type not in ALLOWED_IMAGE_TYPES:
-        raise HTTPException(status_code=400, detail="Invalid file type")
-    contents = await file.read()
-    if len(contents) > MAX_IMAGE_SIZE:
-        raise HTTPException(status_code=400, detail="File too large (max 5MB)")
-
-    ext = ALLOWED_IMAGE_TYPES[file.content_type]
-    filename = f"org-{org_id}-square{ext}"
-    filepath = ORG_LOGO_UPLOAD_DIR / filename
-    with open(filepath, "wb") as file_handle:
-        file_handle.write(contents)
-
-    org = await service.get_organization(org_id=org_id)
-    if org is None:
-        raise HTTPException(status_code=404, detail="Organization not found")
-
-    if org.logo_url and org.logo_url.startswith("/uploads/org-logos/"):
-        old = ORG_LOGO_UPLOAD_DIR / os.path.basename(org.logo_url)
-        old.unlink(missing_ok=True)
-
-    updated = await service.update_organization(
-        org_id=org_id,
-        updates=OrganizationUpdateInput(
-            logo_url=f"/uploads/org-logos/{filename}",
-            updated_at=datetime.now(UTC).replace(tzinfo=None),
-            set_fields={"logo_url", "updated_at"},
-        ),
-    )
-    if updated is None:
-        raise HTTPException(status_code=404, detail="Organization not found")
-    return {"logo_url": updated.logo_url}
+    return await _upload_org_logo(org_id, "square", file, service, object_storage)
 
 
-@router.post("/{org_id}/upload-logo-rectangle")
+@router.post(
+    "/{org_id}/upload-logo-rectangle",
+    dependencies=[
+        guard(
+            "UpdateOrganization",
+            workspace=None,
+            org="org_id",
+            denied="Only admins can update organization branding",
+        )
+    ],
+)
 async def upload_org_logo_rectangle(
     org_id: str,
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
+    object_storage: ObjectStorageService = Depends(_get_object_storage),
 ) -> dict:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can update organization branding")
+    return await _upload_org_logo(org_id, "rectangle", file, service, object_storage)
 
-    if file.content_type not in ALLOWED_IMAGE_TYPES:
-        raise HTTPException(status_code=400, detail="Invalid file type")
-    contents = await file.read()
-    if len(contents) > MAX_IMAGE_SIZE:
-        raise HTTPException(status_code=400, detail="File too large (max 5MB)")
 
-    ext = ALLOWED_IMAGE_TYPES[file.content_type]
-    filename = f"org-{org_id}-rectangle{ext}"
-    filepath = ORG_LOGO_UPLOAD_DIR / filename
-    with open(filepath, "wb") as file_handle:
-        file_handle.write(contents)
+@public_router.get("/{org_id}/logo/{kind}")
+async def get_org_logo(
+    org_id: str,
+    kind: str,
+    object_storage: ObjectStorageService = Depends(_get_object_storage),
+) -> Response:
+    """The organization logo from its drive, else a legacy file on this API's disk.
 
-    org = await service.get_organization(org_id=org_id)
-    if org is None:
-        raise HTTPException(status_code=404, detail="Organization not found")
-
-    if org.logo_rectangle_url and org.logo_rectangle_url.startswith("/uploads/org-logos/"):
-        old = ORG_LOGO_UPLOAD_DIR / os.path.basename(org.logo_rectangle_url)
-        old.unlink(missing_ok=True)
-
-    updated = await service.update_organization(
-        org_id=org_id,
-        updates=OrganizationUpdateInput(
-            logo_rectangle_url=f"/uploads/org-logos/{filename}",
-            updated_at=datetime.now(UTC).replace(tzinfo=None),
-            set_fields={"logo_rectangle_url", "updated_at"},
-        ),
-    )
-    if updated is None:
-        raise HTTPException(status_code=404, detail="Organization not found")
-    return {"logo_rectangle_url": updated.logo_rectangle_url}
+    Public: ``<img>`` tags (sidebar, account menu, login page) cannot send a bearer token.
+    """
+    if not is_safe_drive_id(org_id) or kind not in logo_store.LOGO_KINDS:
+        raise HTTPException(status_code=404, detail="Logo not found")
+    stored = logo_store.read_logo(object_storage, org_id, kind)
+    if stored is not None:
+        return _logo_response(stored.content, stored.extension)
+    for filename in logo_store.legacy_logo_filenames(org_id, kind):
+        path = ORG_LOGO_UPLOAD_DIR / filename
+        if path.is_file():
+            return _logo_response(path.read_bytes(), path.suffix)
+    raise HTTPException(status_code=404, detail="Logo not found")
 
 
 def _workspace_payload(
@@ -597,15 +960,7 @@ def _workspace_payload(
     *,
     org_logo_url: str | None,
     org_logo_rect_url: str | None,
-    organization_override: dict[str, list[str]] | None = None,
 ) -> dict:
-    flags = settings.feature_flags
-    overrides, overrides_source = effective_workspace_overrides(
-        flags,
-        workspace_slug=ws.slug,
-        workspace_id=ws.id,
-        workspace_override=ws.feature_overrides,
-    )
     return {
         "id": ws.id,
         "name": ws.name,
@@ -617,28 +972,11 @@ def _workspace_payload(
         "logo_url": resolve_stored_asset_url(ws.logo_url),
         "logo_emoji": ws.logo_emoji,
         "workspace_group": ws.workspace_group,
-        "organization_logo_url": resolve_stored_asset_url(org_logo_url),
-        "organization_logo_rectangle_url": resolve_stored_asset_url(org_logo_rect_url),
-        # Features on for at least one role, after the overrides.
-        "features": workspace_features(
-            roles=BASELINE_ROLES,
-            feature_flags_config=flags,
-            workspace_slug=ws.slug,
-            workspace_id=ws.id,
-            organization_id=ws.organization_id,
-            organization_override=organization_override,
-            workspace_override=ws.feature_overrides,
-        ),
-        "feature_overrides": overrides,
-        "feature_overrides_source": overrides_source,
+        "organization_logo_url": logo_store.public_logo_url(org_logo_url),
+        "organization_logo_rectangle_url": logo_store.public_logo_url(org_logo_rect_url),
+        # The deployment's enabled features: a policy gives each.
+        "features": offered_features(settings.feature_flags),
     }
-
-
-async def _org_role_override(
-    org_id: str, service: OrganizationService
-) -> dict[str, list[str]] | None:
-    stored = await service.get_role_features(org_id=org_id)
-    return stored.role_baseline if stored is not None else None
 
 
 async def _org_workspace_payloads(
@@ -647,44 +985,45 @@ async def _org_workspace_payloads(
     workspaces: list[OrganizationWorkspaceRecord],
 ) -> list[dict]:
     org = await service.get_organization(org_id=org_id)
-    organization_override = await _org_role_override(org_id, service)
     return [
         _workspace_payload(
             ws,
             org_logo_url=org.logo_url if org else None,
             org_logo_rect_url=org.logo_rectangle_url if org else None,
-            organization_override=organization_override,
         )
         for ws in workspaces
     ]
 
 
-async def _require_org_admin(
-    user_id: str, org_id: str, service: OrganizationService, action: str
-) -> None:
-    role = await require_org_access(user_id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail=f"Only admins can {action}")
-
-
-@router.get("/{org_id}/workspaces")
+@router.get(
+    "/{org_id}/workspaces",
+    dependencies=[guard("GetOrganization", workspace=None, org="org_id")],
+)
 async def list_org_workspaces(
     org_id: str,
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
 ) -> list[dict]:
-    role = await require_org_access(current_user.id, org_id, service)
-
     # Org owners/admins manage the full org catalog; members only see workspaces
     # they already belong to.
-    if role in ("owner", "admin"):
+    if await authz.allowed("ListOrganizationCatalog", user=current_user, org=org_id):
         workspaces = await service.list_all_workspaces(org_id=org_id)
     else:
         workspaces = await service.list_workspaces(org_id=org_id, user_id=current_user.id)
     return await _org_workspace_payloads(org_id, service, workspaces)
 
 
-@router.post("/{org_id}/workspaces/bulk-update")
+@router.post(
+    "/{org_id}/workspaces/bulk-update",
+    dependencies=[
+        guard(
+            "UpdateOrganization",
+            workspace=None,
+            org="org_id",
+            denied="Only admins can edit workspaces",
+        )
+    ],
+)
 async def bulk_update_org_workspaces(
     org_id: str,
     body: OrganizationWorkspacesBulkUpdate,
@@ -693,7 +1032,6 @@ async def bulk_update_org_workspaces(
     workspace_service: WorkspaceService = Depends(get_workspace_service_for_org_invite),
 ) -> dict:
     """Set the group of several workspaces of this organization at once."""
-    await _require_org_admin(current_user.id, org_id, service, "edit workspaces")
     org_workspaces = {ws.id: ws for ws in await service.list_all_workspaces(org_id=org_id)}
     requested = list(dict.fromkeys(body.workspace_ids))
     unknown = sorted(set(requested) - set(org_workspaces))
@@ -716,14 +1054,19 @@ async def bulk_update_org_workspaces(
     }
 
 
-@router.get("/{org_id}/workspace-seed-catalog")
-async def get_org_workspace_seed_catalog(
-    org_id: str,
-    current_user: User = Depends(get_current_user_required),
-    service: OrganizationService = Depends(get_organization_service),
-) -> dict:
+@router.get(
+    "/{org_id}/workspace-seed-catalog",
+    dependencies=[
+        guard(
+            "ListOrganizationCatalog",
+            workspace=None,
+            org="org_id",
+            denied="Only admins can view the workspace seed catalog",
+        )
+    ],
+)
+async def get_org_workspace_seed_catalog() -> dict:
     """Instance catalog for the create-workspace picker (agents, apps, …)."""
-    await _require_org_admin(current_user.id, org_id, service, "view workspace seed catalog")
     from naas_abi.apps.nexus.apps.api.app.core.workspace_seed_catalog import (
         build_workspace_seed_catalog,
     )
@@ -735,70 +1078,22 @@ async def get_org_workspace_seed_catalog(
     }
 
 
-@router.get("/{org_id}/workspace-features")
-async def get_org_workspace_features(
-    org_id: str,
-    current_user: User = Depends(get_current_user_required),
-    service: OrganizationService = Depends(get_organization_service),
-) -> dict:
-    """What the workspace features modal needs: the catalog and the role defaults."""
-    await _require_org_admin(current_user.id, org_id, service, "view workspace features")
-    flags = settings.feature_flags
-    role_baseline = resolve_role_baseline(
-        flags,
-        organization_id=org_id,
-        organization_override=await _org_role_override(org_id, service),
-    )
-    catalog = enabled_feature_catalog(flags)
-    return {
-        "catalog": catalog,
-        "pinned": [key for key in PINNED_FEATURES if key in catalog],
-        "roles": list(BASELINE_ROLES),
-        "role_baseline": {
-            role_name: [key for key in role_baseline.get(role_name, []) if key in catalog]
-            for role_name in BASELINE_ROLES
-        },
-    }
-
-
-@router.put("/{org_id}/workspaces/{workspace_id}/features")
-async def update_org_workspace_features(
-    org_id: str,
-    workspace_id: str,
-    body: WorkspaceFeatureOverridesUpdate,
-    current_user: User = Depends(get_current_user_required),
-    service: OrganizationService = Depends(get_organization_service),
-    workspace_service: WorkspaceService = Depends(get_workspace_service_for_org_invite),
-) -> dict:
-    """Save a workspace's feature overrides; ``overrides: null`` restores the config ones."""
-    await _require_org_admin(current_user.id, org_id, service, "edit workspace features")
-    org_workspaces = {ws.id: ws for ws in await service.list_all_workspaces(org_id=org_id)}
-    if workspace_id not in org_workspaces:
-        raise HTTPException(status_code=404, detail="Workspace not found in this organization")
-    overrides = None
-    if body.overrides is not None:
-        try:
-            overrides = validate_workspace_feature_overrides(settings.feature_flags, body.overrides)
-        except InvalidFeatureOverridesError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-    await workspace_service.set_workspace_feature_overrides(
-        workspace_id=workspace_id, overrides=overrides
-    )
-    refreshed = [
-        ws for ws in await service.list_all_workspaces(org_id=org_id) if ws.id == workspace_id
-    ]
-    return (await _org_workspace_payloads(org_id, service, refreshed))[0]
-
-
-@router.get("/{org_id}/member-workspaces")
+@router.get(
+    "/{org_id}/member-workspaces",
+    dependencies=[
+        guard(
+            "ListOrganizationCatalog",
+            workspace=None,
+            org="org_id",
+            denied="Only admins can list member workspaces",
+        )
+    ],
+)
 async def list_org_member_workspaces(
     org_id: str,
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
 ) -> dict:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can list member workspaces")
     workspaces = await service.list_all_workspaces(org_id=org_id)
     memberships = await service.list_workspace_memberships(org_id=org_id)
     return {
@@ -814,63 +1109,54 @@ async def list_org_member_workspaces(
     }
 
 
-@router.put("/{org_id}/members/{user_id}/workspaces")
+@router.put(
+    "/{org_id}/members/{user_id}/workspaces",
+    dependencies=[
+        guard(
+            "UpdateOrganizationMember",
+            org="org_id",
+            id="user_id",
+            denied="Only admins can assign workspaces",
+        )
+    ],
+)
 async def sync_org_member_workspaces(
     org_id: str,
     user_id: str,
     body: OrganizationMemberWorkspacesUpdate,
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
-    workspace_service: WorkspaceService = Depends(get_workspace_service_for_org_invite),
+    people: PeopleServicePort = Depends(get_people_service),
 ) -> dict:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can assign workspaces")
-
-    member = await service.adapter.get_organization_member(org_id=org_id, user_id=user_id)
+    """Set the workspaces of the organization the member works in, each with whether
+    they administer it (#1589): they join "<W> workspace" (and "<W> admins") of each
+    named, and leave those of the others. All or nothing, each change checked as
+    the caller. Out of every workspace and not an org admin, they stay among the
+    organization's people ("<O> people")."""
+    member = await service.get_organization_member(org_id=org_id, user_id=user_id)
     if member is None:
         raise HTTPException(status_code=404, detail="Member not found")
-
-    org_workspaces = await service.list_all_workspaces(org_id=org_id)
-    org_workspace_by_id = {ws.id: ws for ws in org_workspaces}
-    desired_ids = set(body.workspace_ids)
-    unknown = sorted(desired_ids - set(org_workspace_by_id))
+    org_workspaces = [ws.id for ws in await service.list_all_workspaces(org_id=org_id)]
+    wanted = body.wanted()
+    unknown = sorted({w.id for w in wanted} - set(org_workspaces))
     if unknown:
         raise HTTPException(
             status_code=400,
             detail=f"Workspaces not in this organization: {', '.join(unknown)}",
         )
-
-    memberships = await service.list_workspace_memberships(org_id=org_id)
-    current_ids = {row.workspace_id for row in memberships if row.user_id == user_id}
-
-    added: list[str] = []
-    removed: list[str] = []
-    skipped_owner: list[str] = []
-
-    for workspace_id in sorted(desired_ids - current_ids):
-        if await workspace_service.adapter.is_workspace_member(
-            workspace_id=workspace_id, user_id=user_id
-        ):
-            continue
-        await workspace_service.adapter.add_workspace_member(
-            workspace_id=workspace_id,
+    before = {
+        row.workspace_id
+        for row in await service.list_workspace_memberships(org_id=org_id)
+        if row.user_id == user_id
+    }
+    with people_errors(_member_denied):
+        await people.change_access(
             user_id=user_id,
-            role=body.workspace_role,
+            organization_id=org_id,
+            by=current_user,
+            workspaces=wanted,
+            among=org_workspaces,
         )
-        added.append(workspace_id)
-
-    for workspace_id in sorted(current_ids - desired_ids):
-        workspace = org_workspace_by_id.get(workspace_id)
-        if workspace is not None and workspace.owner_id == user_id:
-            skipped_owner.append(workspace_id)
-            continue
-        removed_ok = await workspace_service.remove_workspace_member(
-            workspace_id=workspace_id, user_id=user_id
-        )
-        if removed_ok:
-            removed.append(workspace_id)
-
     refreshed = [
         {
             "user_id": row.user_id,
@@ -884,118 +1170,54 @@ async def sync_org_member_workspaces(
         "user_id": user_id,
         "workspace_ids": [row["workspace_id"] for row in refreshed],
         "memberships": refreshed,
-        "added": added,
-        "removed": removed,
-        "skipped_owner": skipped_owner,
+        "added": sorted({row["workspace_id"] for row in refreshed} - before),
+        "removed": sorted(before - {row["workspace_id"] for row in refreshed}),
+        "skipped_owner": [],
     }
 
 
-@router.get("/{org_id}/roles/features")
-async def get_org_role_features(
-    org_id: str,
-    current_user: User = Depends(get_current_user_required),
-    service: OrganizationService = Depends(get_organization_service),
-) -> dict:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can view role features")
-    flags = settings.feature_flags
-    stored = await service.get_role_features(org_id=org_id)
-    organization_override = stored.role_baseline if stored is not None else None
-    role_baseline = resolve_role_baseline(
-        flags,
-        organization_id=org_id,
-        organization_override=organization_override,
-    )
-    return {
-        "enabled_features": list(flags.enabled_features),
-        "role_baseline": {
-            role_name: list(role_baseline.get(role_name, [])) for role_name in BASELINE_ROLES
-        },
-        "known_features": list(KNOWN_FEATURE_KEYS),
-        "roles": list(BASELINE_ROLES),
-        "persistence": "database" if stored is not None else "deployment",
-        "updated_at": stored.updated_at.isoformat() if stored and stored.updated_at else None,
-        "updated_by": stored.updated_by if stored else None,
-        "note": (
-            "GET merges deployment nexus_config.feature_flags with a durable "
-            "per-organization overlay in organization_role_features. PUT upserts "
-            "that row for this organization only and never replaces the "
-            "deployment baseline."
-        ),
-    }
-
-
-@router.put("/{org_id}/roles/features")
-async def update_org_role_features(
-    org_id: str,
-    body: OrganizationRoleFeaturesUpdate,
-    current_user: User = Depends(get_current_user_required),
-    service: OrganizationService = Depends(get_organization_service),
-) -> dict:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can update role features")
-
-    allowed_roles = set(BASELINE_ROLES)
-    unknown_roles = sorted(set(body.role_baseline) - allowed_roles)
-    if unknown_roles:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unknown roles: {', '.join(unknown_roles)}",
+@router.get(
+    "/{org_id}/members",
+    dependencies=[
+        guard(
+            "ListOrganizationMembers",
+            org="org_id",
+            literal="-",
+            denied="Only admins can list organization members",
         )
-    missing_roles = sorted(allowed_roles - set(body.role_baseline))
-    if missing_roles:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "role_baseline must include all baseline roles "
-                f"({', '.join(BASELINE_ROLES)}); missing: {', '.join(missing_roles)}"
-            ),
-        )
-
-    known = set(KNOWN_FEATURE_KEYS)
-    enabled = set(settings.feature_flags.enabled_features) or known
-    cleaned: dict[str, list[FeatureKey]] = {}
-    for role_name in BASELINE_ROLES:
-        features = body.role_baseline[role_name]
-        invalid = sorted({f for f in features if f not in known})
-        if invalid:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Unknown features for {role_name}: {', '.join(invalid)}",
-            )
-        disabled = sorted({f for f in features if f not in enabled})
-        if disabled:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    f"Features not enabled in deployment catalog for {role_name}: "
-                    f"{', '.join(disabled)}"
-                ),
-            )
-        cleaned[role_name] = list(features)
-
-    await service.upsert_role_features(
-        org_id=org_id,
-        role_baseline={role_name: list(feats) for role_name, feats in cleaned.items()},
-        updated_by=current_user.id,
-        now=datetime.now(UTC).replace(tzinfo=None),
-    )
-    return await get_org_role_features(org_id, current_user, service)
-
-
-@router.get("/{org_id}/members")
+    ],
+)
 async def list_org_members(
     org_id: str,
+    roles: bool = Query(True, description="With each one's Role; false: the list alone."),
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
 ) -> list[OrganizationMember]:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can list organization members")
+    """The organization's people, with their Role in it (``roles=false``: without it,
+    read then a page at a time from ``GET …/members/roles``)."""
     rows = await service.list_members(org_id=org_id)
-    return [OrganizationMember(**row.__dict__) for row in rows]
+    if not roles:
+        return [OrganizationMember(**row.__dict__) for row in rows]
+    found = await roles_of_people(
+        org_container(org_id), [str(r.principal_id) for r in rows if r.principal_id]
+    )
+    return [
+        OrganizationMember(**row.__dict__, roles=found.get(str(row.principal_id), []))
+        for row in rows
+    ]
+
+
+def _invite_profile(invite: OrganizationMemberInvite) -> dict[str, str]:
+    """What the invite sets about the person in this organization."""
+    profile = {
+        "organization": invite.organization,
+        "job_title": invite.job_title,
+        "bio": invite.bio,
+        "service_line": invite.service_line,
+        "country": invite.country,
+        "interest": invite.interest,
+    }
+    return {key: value for key, value in profile.items() if value is not None}
 
 
 async def _sync_member_drive(
@@ -1008,7 +1230,176 @@ async def _sync_member_drive(
     )
 
 
-@router.get("/{org_id}/members/{user_id}")
+async def _org_workspace_groups(
+    service: OrganizationService, org_id: str
+) -> list[tuple[str, str | None, str | None, str, str]]:
+    workspaces = await service.list_all_workspaces(org_id=org_id)
+    return await MEMBERSHIPS.workspace_groups(org_id, [w.id for w in workspaces])
+
+
+@router.get(
+    "/{org_id}/members/role-options",
+    dependencies=[
+        guard(
+            "ListOrganizationMembers",
+            org="org_id",
+            literal="-",
+            denied="Only admins can list organization members",
+        )
+    ],
+)
+async def org_member_role_options(
+    org_id: str,
+    current_user: User = Depends(get_current_user_required),
+    service: OrganizationService = Depends(get_organization_service),
+) -> RoleOptionsView:
+    """What a member's Role in the organization may hold, as the caller may give it:
+    the levels, its people and admins groups, its workspaces' groups (to place them
+    there), its other groups the caller lists, and the policies the caller may attach
+    here."""
+    container = org_container(org_id)
+    groups = await role_groups_of(container)
+    more: list[RoleOptionView] = []
+    for ws, own, admins, own_name, admins_name in await _org_workspace_groups(service, org_id):
+        if own:
+            more.append(RoleOptionView(kind="group", id=own, name=own_name, workspace=ws))
+        if admins:
+            more.append(
+                RoleOptionView(
+                    kind="group", id=admins, name=admins_name, workspace=ws, administers=True
+                )
+            )
+    return await role_options(current_user, container, groups, listed_at=container, more=more)
+
+
+@router.get(
+    "/{org_id}/members/roles",
+    dependencies=[
+        guard(
+            "ListOrganizationMembers",
+            org="org_id",
+            literal="-",
+            denied="Only admins can list organization members",
+        )
+    ],
+)
+async def org_members_roles(
+    org_id: str,
+    principal: list[str] = Query(default_factory=list, max_length=ROLES_BATCH_MAX),
+) -> dict[str, list[RoleRefView]]:
+    """Organization › Users › Role of the people asked by their IAM id (a page of them)."""
+    return await roles_of_batch(org_container(org_id), principal)
+
+
+@router.get(
+    "/{org_id}/members/{user_id}/roles",
+    dependencies=[
+        guard(
+            "ListOrganizationMembers",
+            org="org_id",
+            literal="-",
+            denied="Only admins can view member details",
+        )
+    ],
+)
+async def org_member_roles(org_id: str, user_id: str) -> HeldRolesView:
+    """What a member holds in the organization (its groups and its workspaces'), as a
+    change of their Role starts from."""
+    try:
+        principal = await MEMBERSHIPS.principal_id(user_id)
+    except UnknownUserError as exc:
+        raise HTTPException(status_code=404, detail="Member not found") from exc
+    container = org_container(org_id)
+    return await held_roles(container, principal, await role_groups_of(container))
+
+
+@router.put(
+    "/{org_id}/members/{user_id}/roles",
+    dependencies=[
+        guard(
+            "UpdateOrganizationMember",
+            org="org_id",
+            id="user_id",
+            denied="Only admins can update member roles",
+        )
+    ],
+)
+async def set_org_member_roles(
+    org_id: str,
+    user_id: str,
+    body: MemberRolesInput,
+    current_user: User = Depends(get_current_user_required),
+    service: OrganizationService = Depends(get_organization_service),
+    people: PeopleServicePort = Depends(get_people_service),
+) -> MemberRolesInput:
+    """Make a member's Role in the organization the groups and policies asked: their
+    level, the org admin seat and their workspaces (each with its admins group) all or
+    nothing through the people service (the last org admin stays), the other groups
+    and the policies attached here as the caller."""
+    if user_id == current_user.id:
+        raise HTTPException(status_code=400, detail="Cannot change your own access")
+    try:
+        principal = await MEMBERSHIPS.principal_id(user_id)
+    except UnknownUserError as exc:
+        raise HTTPException(status_code=404, detail="Member not found") from exc
+    container = org_container(org_id)
+    groups = await role_groups_of(container)
+    ws_groups = await _org_workspace_groups(service, org_id)
+    wanted = set(body.groups)
+
+    def placed(source: set[str]) -> dict[str, bool]:
+        return {
+            ws: bool(admins and admins in source)
+            for ws, own, admins, _o, _a in ws_groups
+            if (own and own in source) or (admins and admins in source)
+        }
+
+    async def seats(change: RoleChange, held: set[str]) -> set[str]:
+        desired, current = placed(wanted), placed(held)
+        workspaces = (
+            None
+            if desired == current
+            else [WorkspaceAccess(id=ws, admin=admin) for ws, admin in sorted(desired.items())]
+        )
+        level = None if change.level in (KEEP, None) else str(change.level)
+        if level is not None or change.admin is not None or workspaces is not None:
+            with people_errors(_member_denied):
+                await people.change_access(
+                    user_id=user_id,
+                    organization_id=org_id,
+                    by=current_user,
+                    level=level,
+                    org_admin=change.admin,
+                    workspaces=workspaces,
+                    among=[ws for ws, *_rest in ws_groups],
+                )
+        return {g for _ws, own, admins, _o, _a in ws_groups for g in (own, admins) if g}
+
+    held, _ = await MEMBERSHIPS.held_at(container, principal)
+    await change_roles(
+        user=current_user,
+        scope=container,
+        principal_id=principal,
+        body=body,
+        groups=groups,
+        reaches_otherwise=bool(held & groups.elsewhere),
+        attach_at=container,
+        seats=seats,
+    )
+    return await held_roles(container, principal, groups)
+
+
+@router.get(
+    "/{org_id}/members/{user_id}",
+    dependencies=[
+        guard(
+            "ListOrganizationMembers",
+            org="org_id",
+            literal="-",
+            denied="Only admins can view member details",
+        )
+    ],
+)
 async def get_org_member_details(
     org_id: str,
     user_id: str,
@@ -1016,15 +1407,12 @@ async def get_org_member_details(
     service: OrganizationService = Depends(get_organization_service),
 ) -> OrganizationMemberDetails:
     """One member: their account, their profile in this org and their workspaces here."""
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can view member details")
     details = await service.get_member_details(org_id=org_id, user_id=user_id)
     if details is None:
         raise HTTPException(status_code=404, detail="Member not found")
-    workspaces = await service.get_member_workspace_access(
-        org_id=org_id, user_id=user_id, organization_role=details.member.role
-    )
+    workspaces = await service.get_member_workspace_access(org_id=org_id, user_id=user_id)
+    summary = await MEMBERSHIPS.access_of(user_id)
+    org_scope = org_container(org_id)
     return OrganizationMemberDetails(
         member=OrganizationMember(**details.member.__dict__),
         account=OrganizationMemberAccount(**details.account.__dict__),
@@ -1035,139 +1423,190 @@ async def get_org_member_details(
             )
             for w in workspaces
         ],
+        capabilities=[
+            CapabilityGroupRef(id=gid, name=name, owner_scope=owner)
+            for gid, name, owner in (summary.capabilities if summary else ())
+            if owner in (org_scope, PLATFORM)
+        ],
     )
 
 
-async def _find_org_member(
-    service: OrganizationService, *, org_id: str, user_id: str
-) -> OrganizationMemberRecord | None:
-    """Existing membership row, for resending an invite to a current member."""
-    members = await service.list_members(org_id=org_id)
-    return next((m for m in members if m.user_id == user_id), None)
+@router.get(
+    "/{org_id}/capability-groups",
+    dependencies=[
+        guard(
+            "InviteOrganizationMember",
+            org="org_id",
+            literal="-",
+            denied="Only admins can invite members",
+        )
+    ],
+)
+async def list_org_capability_groups(
+    org_id: str, current_user: User = Depends(get_current_user_required)
+) -> dict[str, object]:
+    """The capability groups a person of the organization may join beside their
+    level: its own, then the platform's. The model's own groups (levels, workspace
+    and admin groups, "<O> people") are not listed."""
+    return {"items": await capability_group_items(org_id)}
 
 
-@router.post("/{org_id}/members/invite")
+@router.post(
+    "/{org_id}/members/invite",
+    dependencies=[
+        guard(
+            "InviteOrganizationMember",
+            org="org_id",
+            literal="-",
+            denied="Only admins can invite members",
+        )
+    ],
+)
 async def invite_org_member(
     org_id: str,
     invite: OrganizationMemberInvite,
     request: Request,
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
-    workspace_service: WorkspaceService = Depends(get_workspace_service_for_org_invite),
-    auth_service: AuthService = Depends(get_auth_service),
-    email_service: EmailService | None = Depends(_get_email_service),
+    people: PeopleServicePort = Depends(get_people_service),
     db: AsyncSession = Depends(get_db),
     object_storage: ObjectStorageService = Depends(_get_object_storage),
-) -> OrganizationMember:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can invite members")
-
+) -> dict[str, object]:
+    """Create the person's platform account, or link the one their email has, and
+    put them in the organization (#1589): their level, org admin, each workspace
+    named (with whether they administer it) and capability groups; with no
+    workspace and no org admin, among the organization's people. The answer is the
+    same either way. IAM decided who may invite (the guard) and decides what each
+    group may be given by the caller (``by``). With ``notify`` False nobody is
+    mailed (the inviting user's limit still counts: an account is made)."""
+    try:
+        grant = invite.grant(org_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     email = invite.email.lower().strip()
     await check_rate_limit(
         get_rate_limit_identifier(request, current_user.id),
         "/api/organizations/members/invite",
     )
-    await check_rate_limit(f"email:{email}", "/api/organizations/members/invite")
+    if invite.notify:
+        await check_rate_limit(f"email:{email}", "/api/organizations/members/invite")
 
-    workspace_member_id: str | None = None
-    if invite.workspace_id:
-        org_workspaces = await service.list_all_workspaces(org_id=org_id)
-        if invite.workspace_id not in {ws.id for ws in org_workspaces}:
+    workspaces = invite.workspace_grants()
+    if workspaces:
+        org_workspaces = {ws.id for ws in await service.list_all_workspaces(org_id=org_id)}
+        if any(w.id not in org_workspaces for w in workspaces):
             raise HTTPException(
                 status_code=400,
                 detail="workspace_id must belong to this organization",
             )
-
-    _user, user_created = await auth_service.ensure_user_for_invite(email, name=invite.name)
-
-    try:
-        member = await service.invite_member(
-            org_id=org_id,
+    if invite.notify:
+        await check_invitation_mail_quota(org_id, workspaces[0].id if workspaces else None)
+    with people_errors(_member_denied):
+        result = await people.create_or_link(
             email=email,
-            role=invite.role,
-            now=datetime.now(UTC).replace(tzinfo=None),
+            name=invite.name,
+            provider=invite.provider,
+            grant=grant,
+            by=current_user,
+            profile=_invite_profile(invite),
+            organization_id=org_id,
+            notify=invite.notify,
         )
-    except OrganizationMemberAlreadyExistsError as exc:
-        # Re-inviting is how an admin resends an invite that never arrived, so
-        # keep the membership as-is and fall through to issue a fresh challenge
-        # rather than rejecting the only retry path they have.
-        member = await _find_org_member(service, org_id=org_id, user_id=exc.user_id)
-        if member is None:
-            raise HTTPException(status_code=400, detail="User is already a member") from exc
+    member = await service.get_organization_member(org_id=org_id, user_id=result.user.id)
+    await _sync_member_drive(db, object_storage, result.user.id)
+    return added_result(result, OrganizationMember(**member.__dict__) if member else None)
 
-    if member is None:
-        raise HTTPException(status_code=500, detail="Failed to create or find user for invite")
 
-    profile = {
-        "organization": invite.organization,
-        "job_title": invite.job_title,
-        "bio": invite.bio,
-        "service_line": invite.service_line,
-        "country": invite.country,
-        "interest": invite.interest,
-    }
-    if any(value is not None for value in profile.values()):
-        member = (
-            await service.update_member_profile(
-                org_id=org_id, user_id=member.user_id, name=None, **profile
-            )
-            or member
+@router.post(
+    "/{org_id}/members/{user_id}/resend",
+    dependencies=[
+        guard(
+            "InviteOrganizationMember",
+            org="org_id",
+            literal="-",
+            denied="Only admins can invite members",
         )
-
-    if invite.workspace_id:
-        try:
-            ws_member = await workspace_service.invite_workspace_member(
-                workspace_id=invite.workspace_id,
-                email=email,
-                role=invite.workspace_role,
-            )
-        except WorkspaceMemberAlreadyExistsError:
-            ws_member = None
-        if ws_member is not None:
-            workspace_member_id = ws_member.id
-
-    sign_in_email_sent = await issue_and_send_invite_sign_in(
-        auth_service,
-        email,
-        email_service=email_service or _get_email_service(request),
+    ],
+)
+async def resend_org_member_invite(
+    org_id: str,
+    user_id: str,
+    request: Request,
+    current_user: User = Depends(get_current_user_required),
+    service: OrganizationService = Depends(get_organization_service),
+    people: PeopleServicePort = Depends(get_people_service),
+) -> dict[str, bool]:
+    """Send an invited member of the directory their sign-in mail again; 409 once
+    they signed in. Once a window for one person, then the invite limits
+    (inviting user, address, the organization's day of mail)."""
+    if not await service.in_directory(org_id, user_id):
+        raise HTTPException(status_code=404, detail="Member not found")
+    user = await people.get(user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="Member not found")
+    if people_status(user.status) != UserStatus.INVITED:
+        raise HTTPException(status_code=409, detail="This member has already signed in")
+    # The person's own limit first: a refused resend spends nothing else.
+    await check_rate_limit(f"invitation:{user_id}", RESEND_LIMIT, limit=1)
+    await check_rate_limit(
+        get_rate_limit_identifier(request, current_user.id),
+        "/api/organizations/members/invite",
     )
-
-    await _sync_member_drive(db, object_storage, member.user_id)
-    return OrganizationMember(
-        **member.__dict__,
-        user_created=user_created,
-        sign_in_email_sent=sign_in_email_sent,
-        workspace_member_id=workspace_member_id,
-    )
+    await check_rate_limit(f"email:{user.email.lower()}", "/api/organizations/members/invite")
+    await check_invitation_mail_quota(org_id, None)
+    with people_errors(_member_denied):
+        sent = await people.resend(user_id=user_id, by=current_user)
+    return {"sign_in_email_sent": sent}
 
 
-@router.patch("/{org_id}/members/{user_id}")
+@router.patch(
+    "/{org_id}/members/{user_id}",
+    dependencies=[
+        guard(
+            "UpdateOrganizationMember",
+            org="org_id",
+            id="user_id",
+            denied="Only admins can update member roles",
+        )
+    ],
+)
 async def update_org_member(
     org_id: str,
     user_id: str,
     updates: OrganizationMemberUpdate,
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
+    people: PeopleServicePort = Depends(get_people_service),
     db: AsyncSession = Depends(get_db),
     object_storage: ObjectStorageService = Depends(_get_object_storage),
 ) -> OrganizationMember:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can update members")
-
+    """Change a member's access in the organization (#1589: org admin, level, the
+    capability groups wanted), all or nothing, and their profile here. 409 when the
+    last org admin would stop being one."""
     member = await service.get_organization_member(org_id=org_id, user_id=user_id)
     if member is None:
         raise HTTPException(status_code=404, detail="Member not found")
 
-    if updates.role is not None:
-        if user_id == current_user.id:
-            raise HTTPException(status_code=400, detail="Cannot change your own role")
-        if member.role == "owner":
-            raise HTTPException(status_code=400, detail="Cannot change the organization owner role")
-        member = await service.update_member_role(
-            org_id=org_id, user_id=user_id, role=updates.role
+    if updates.role == "owner":
+        raise HTTPException(
+            status_code=400, detail="Owner is no longer assigned: make them an org admin"
         )
+    org_admin = updates.org_admin
+    if org_admin is None and updates.role is not None:
+        org_admin = updates.role == "admin"
+    if org_admin is not None or updates.level is not None or updates.capabilities is not None:
+        if user_id == current_user.id and (org_admin is not None or updates.level is not None):
+            raise HTTPException(status_code=400, detail="Cannot change your own role")
+        with people_errors(_member_denied):
+            await people.change_access(
+                user_id=user_id,
+                organization_id=org_id,
+                by=current_user,
+                level=updates.level,
+                org_admin=org_admin,
+                capabilities=updates.capabilities,
+            )
+        member = await service.get_organization_member(org_id=org_id, user_id=user_id)
         if member is None:
             raise HTTPException(status_code=404, detail="Member not found")
 
@@ -1203,7 +1642,17 @@ async def update_org_member(
     return OrganizationMember(**member.__dict__)
 
 
-@router.post("/{org_id}/members/{user_id}/avatar")
+@router.post(
+    "/{org_id}/members/{user_id}/avatar",
+    dependencies=[
+        guard(
+            "UpdateOrganizationMember",
+            org="org_id",
+            id="user_id",
+            denied="Only admins can update members",
+        )
+    ],
+)
 async def upload_org_member_avatar(
     org_id: str,
     user_id: str,
@@ -1213,10 +1662,6 @@ async def upload_org_member_avatar(
     object_storage: ObjectStorageService = Depends(_get_object_storage),
     db: AsyncSession = Depends(get_db),
 ) -> OrganizationMember:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can update members")
-
     member = await service.get_organization_member(org_id=org_id, user_id=user_id)
     if member is None:
         raise HTTPException(status_code=404, detail="Member not found")
@@ -1258,7 +1703,17 @@ async def upload_org_member_avatar(
     return OrganizationMember(**member.__dict__)
 
 
-@router.delete("/{org_id}/members/{user_id}/avatar")
+@router.delete(
+    "/{org_id}/members/{user_id}/avatar",
+    dependencies=[
+        guard(
+            "UpdateOrganizationMember",
+            org="org_id",
+            id="user_id",
+            denied="Only admins can update members",
+        )
+    ],
+)
 async def remove_org_member_avatar(
     org_id: str,
     user_id: str,
@@ -1267,10 +1722,6 @@ async def remove_org_member_avatar(
     object_storage: ObjectStorageService = Depends(_get_object_storage),
     db: AsyncSession = Depends(get_db),
 ) -> OrganizationMember:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can update members")
-
     member = await service.get_organization_member(org_id=org_id, user_id=user_id)
     if member is None:
         raise HTTPException(status_code=404, detail="Member not found")
@@ -1290,7 +1741,17 @@ async def remove_org_member_avatar(
     return OrganizationMember(**member.__dict__)
 
 
-@router.delete("/{org_id}/members/{user_id}")
+@router.delete(
+    "/{org_id}/members/{user_id}",
+    dependencies=[
+        guard(
+            "RemoveOrganizationMember",
+            org="org_id",
+            id="user_id",
+            denied="Only admins can remove members",
+        )
+    ],
+)
 async def remove_org_member(
     org_id: str,
     user_id: str,
@@ -1299,92 +1760,192 @@ async def remove_org_member(
     db: AsyncSession = Depends(get_db),
     object_storage: ObjectStorageService = Depends(_get_object_storage),
 ) -> dict:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can remove members")
     if user_id == current_user.id:
         raise HTTPException(status_code=400, detail="Cannot remove yourself from the organization")
 
     member = await service.get_organization_role(user_id=user_id, org_id=org_id)
     if member == "owner":
+        # An owner is demoted first (``PATCH``): only an owner may do that.
         raise HTTPException(status_code=400, detail="Cannot remove the organization owner")
 
-    removed = await service.remove_member(org_id=org_id, user_id=user_id)
+    try:
+        removed = await service.remove_member(org_id=org_id, user_id=user_id, by=current_user)
+    except MembershipDenied as exc:
+        raise _member_denied(str(exc)) from exc
     if not removed:
         raise HTTPException(status_code=404, detail="Member not found")
     await _sync_member_drive(db, object_storage, user_id)
     return {"message": "Member removed successfully"}
 
 
-@router.get("/{org_id}/domains")
+@router.delete(
+    "/{org_id}/members/{user_id}/access",
+    dependencies=[
+        guard(
+            "RemoveOrganizationMember",
+            org="org_id",
+            id="user_id",
+            denied="Only admins can remove members",
+        )
+    ],
+)
+async def remove_org_member_access(
+    org_id: str,
+    user_id: str,
+    current_user: User = Depends(get_current_user_required),
+    service: OrganizationService = Depends(get_organization_service),
+    db: AsyncSession = Depends(get_db),
+    object_storage: ObjectStorageService = Depends(_get_object_storage),
+) -> dict:
+    """Remove someone from the organization in one step: every group of it they are
+    in, its workspaces' included (Org settings › Users › Remove from organization;
+    ``OrganizationService.remove_from_organization``). Their platform account and
+    level stay. The last org admin is a 409. ``DELETE /members/{user_id}`` takes
+    the org role alone."""
+    if user_id == current_user.id:
+        raise HTTPException(status_code=400, detail="Cannot remove yourself from the organization")
+    try:
+        left = await service.remove_from_organization(
+            org_id=org_id, user_id=user_id, by=current_user
+        )
+    except OrganizationOwnerRemovalError as exc:
+        raise HTTPException(status_code=400, detail="Cannot remove the organization owner") from exc
+    except LastOrgAdminError as exc:
+        raise HTTPException(status_code=409, detail=LAST_ORG_ADMIN) from exc
+    except LastOwnerError as exc:
+        names = {ws.id: ws.name for ws in await service.list_all_workspaces(org_id=org_id)}
+        workspace = workspace_of(exc.scope) or ""
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"They are the last owner of {names.get(workspace, workspace)}: "
+                "give it another owner first"
+            ),
+        ) from exc
+    except MembershipDenied as exc:
+        raise _member_denied(str(exc)) from exc
+    if left is None:
+        raise HTTPException(status_code=404, detail="Member not found")
+    await _sync_member_drive(db, object_storage, user_id)
+    return {"message": "Removed from the organization", "workspace_ids": left}
+
+
+@router.get(
+    "/{org_id}/domains",
+    dependencies=[
+        guard(
+            "ListOrganizationDomains",
+            org="org_id",
+            literal="-",
+            denied="Only admins can list organization domains",
+        )
+    ],
+)
 async def list_org_domains(
     org_id: str,
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
 ) -> list[OrganizationDomain]:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can list organization domains")
     rows = await service.list_domains(org_id=org_id)
-    return [
-        OrganizationDomain(
-            id=row.id,
-            organization_id=row.organization_id,
-            domain=row.domain,
-            is_verified=row.is_verified,
-            verification_token=row.verification_token if not row.is_verified else None,
-            created_at=row.created_at,
-            verified_at=row.verified_at,
+    return [_domain_view(row) for row in rows]
+
+
+@router.post(
+    "/{org_id}/domains",
+    dependencies=[
+        guard(
+            "AddOrganizationDomain",
+            org="org_id",
+            literal="-",
+            denied="Only admins can add domains",
         )
-        for row in rows
-    ]
-
-
-@router.post("/{org_id}/domains")
+    ],
+)
 async def add_org_domain(
     org_id: str,
     domain_data: OrganizationDomainCreate,
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
 ) -> OrganizationDomain:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can add domains")
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+
+    async def add() -> OrganizationDomainRecord:
+        row = await service.add_domain(org_id=org_id, domain=domain_data.domain, now=now)
+        # Its record already published: verified at once.
+        if not row.is_verified and await domain_proof.proven(row.domain, row.verification_token):
+            row = (
+                await service.verify_domain(org_id=org_id, domain_id=row.id, verified_at=now) or row
+            )
+        return row
 
     try:
-        row = await service.add_domain(
-            org_id=org_id,
-            domain=domain_data.domain,
-            now=datetime.now(UTC).replace(tzinfo=None),
-            verification_token=secrets.token_urlsafe(32),
+        row = await audited_change(
+            DOMAIN_AUDIT,
+            "organizations",
+            "add_domain",
+            org_id,
+            add,
+            user=current_user,
+            detail=domain_data.domain,
         )
+    except OrganizationDomainNotAllowedError as exc:
+        raise HTTPException(
+            status_code=400, detail="A public mail domain belongs to no organization"
+        ) from exc
     except OrganizationDomainAlreadyExistsError as exc:
         raise HTTPException(status_code=400, detail="Domain already registered") from exc
+    return _domain_view(row)
 
-    return OrganizationDomain(**row.__dict__)
 
-
-@router.post("/{org_id}/domains/{domain_id}/verify")
+@router.post(
+    "/{org_id}/domains/{domain_id}/verify",
+    dependencies=[
+        guard(
+            "VerifyOrganizationDomain",
+            org="org_id",
+            id="domain_id",
+            denied="Only admins can verify domains",
+        )
+    ],
+)
 async def verify_org_domain(
     org_id: str,
     domain_id: str,
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
 ) -> OrganizationDomain:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can verify domains")
 
     domain = await service.get_domain(org_id=org_id, domain_id=domain_id)
     if domain is None:
         raise HTTPException(status_code=404, detail="Domain not found")
     if domain.is_verified:
         raise HTTPException(status_code=400, detail="Domain already verified")
+    # The organization proves it controls the domain (its TXT record); a platform
+    # administrator may vouch for it instead.
+    if not await domain_proof.proven(
+        domain.domain, domain.verification_token
+    ) and not await is_platform_admin(current_user.id):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Publish a TXT record {domain_proof.proof_name(domain.domain)} with the "
+                "value of verification_token, then verify again"
+            ),
+        )
 
-    verified = await service.verify_domain(
-        org_id=org_id,
-        domain_id=domain_id,
-        verified_at=datetime.now(UTC).replace(tzinfo=None),
+    verified = await audited_change(
+        DOMAIN_AUDIT,
+        "organizations",
+        "verify_domain",
+        domain_id,
+        lambda: service.verify_domain(
+            org_id=org_id,
+            domain_id=domain_id,
+            verified_at=datetime.now(UTC).replace(tzinfo=None),
+        ),
+        user=current_user,
+        detail=f"{domain.domain} of {org_id}",
     )
     if verified is None:
         raise HTTPException(status_code=404, detail="Domain not found")
@@ -1397,51 +1958,132 @@ async def verify_org_domain(
         verification_token=None,
         created_at=verified.created_at,
         verified_at=verified.verified_at,
+        provider=verified.provider,
     )
 
 
-@router.delete("/{org_id}/domains/{domain_id}")
+def _domain_view(row: OrganizationDomainRecord) -> OrganizationDomain:
+    pending = not row.is_verified
+    return OrganizationDomain(
+        **{
+            **row.__dict__,
+            "verification_token": row.verification_token if pending else None,
+            "verification_record": domain_proof.proof_name(row.domain) if pending else None,
+        }
+    )
+
+
+@router.put(
+    "/{org_id}/domains/{domain_id}/provider",
+    dependencies=[
+        guard(
+            "UpdateOrganizationDomain",
+            org="org_id",
+            id="domain_id",
+            denied="Only admins can route domains",
+        )
+    ],
+)
+async def set_org_domain_provider(
+    org_id: str,
+    domain_id: str,
+    update: OrganizationDomainProviderUpdate,
+    current_user: User = Depends(get_current_user_required),
+    service: OrganizationService = Depends(get_organization_service),
+) -> OrganizationDomain:
+    """Route logins of the domain to one of the engine's identity providers.
+    Routing applies once the domain is verified."""
+    if update.provider is not None:
+        from naas_abi.apps.nexus.apps.api.app.services.oidc import runtime as oidc_runtime
+
+        providers, _ = await oidc_runtime.RUNTIME.identity.providers()
+        if update.provider not in {p.name for p in providers}:
+            raise HTTPException(status_code=400, detail="Unknown identity provider")
+    row = await audited_change(
+        DOMAIN_AUDIT,
+        "organizations",
+        "update_domain",
+        domain_id,
+        lambda: service.set_domain_provider(
+            org_id=org_id, domain_id=domain_id, provider=update.provider
+        ),
+        user=current_user,
+        detail=f"of {org_id}: sign-ins to {update.provider or 'the default provider'}",
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Domain not found")
+    return _domain_view(row)
+
+
+@router.delete(
+    "/{org_id}/domains/{domain_id}",
+    dependencies=[
+        guard(
+            "RemoveOrganizationDomain",
+            org="org_id",
+            id="domain_id",
+            denied="Only admins can delete domains",
+        )
+    ],
+)
 async def delete_org_domain(
     org_id: str,
     domain_id: str,
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
 ) -> dict:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can delete domains")
 
-    deleted = await service.delete_domain(org_id=org_id, domain_id=domain_id)
+    deleted = await audited_change(
+        DOMAIN_AUDIT,
+        "organizations",
+        "remove_domain",
+        domain_id,
+        lambda: service.delete_domain(org_id=org_id, domain_id=domain_id),
+        user=current_user,
+        detail=f"of {org_id}",
+    )
     if not deleted:
         raise HTTPException(status_code=404, detail="Domain not found")
     return {"message": "Domain removed successfully"}
 
 
-@router.get("/{org_id}/billing")
+@router.get(
+    "/{org_id}/billing",
+    dependencies=[
+        guard(
+            "GetBilling",
+            org="org_id",
+            denied="Only admins can manage billing",
+        )
+    ],
+)
 async def get_org_billing(
     org_id: str,
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
 ) -> BillingInfo:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can manage billing")
     raise HTTPException(
         status_code=501,
         detail="Billing functionality is not yet implemented. This feature will be available in a future release.",
     )
 
 
-@router.post("/{org_id}/billing/upgrade")
+@router.post(
+    "/{org_id}/billing/upgrade",
+    dependencies=[
+        guard(
+            "UpdateBilling",
+            org="org_id",
+            denied="Only admins can manage billing",
+        )
+    ],
+)
 async def upgrade_org_plan(
     org_id: str,
     upgrade: BillingUpgrade,
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
 ) -> dict:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can manage billing")
 
     raise HTTPException(
         status_code=501,
@@ -1449,15 +2091,21 @@ async def upgrade_org_plan(
     )
 
 
-@router.post("/{org_id}/billing/payment-method")
+@router.post(
+    "/{org_id}/billing/payment-method",
+    dependencies=[
+        guard(
+            "UpdateBilling",
+            org="org_id",
+            denied="Only admins can manage billing",
+        )
+    ],
+)
 async def add_payment_method(
     org_id: str,
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
 ) -> dict:
-    role = await require_org_access(current_user.id, org_id, service)
-    if role not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can manage billing")
 
     raise HTTPException(
         status_code=501,

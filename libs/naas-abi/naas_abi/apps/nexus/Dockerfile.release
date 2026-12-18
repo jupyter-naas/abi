@@ -1,8 +1,11 @@
-FROM node:20-alpine
+# A Node LTS, pinned by digest: bump the tag and the digest together. pnpm is
+# the version package.json names, installed with npm (Node 25 and later ship
+# without Corepack).
+FROM node:24.22.3-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
 
 WORKDIR /app
 
-RUN corepack enable && corepack prepare pnpm@8.15.0 --activate
+RUN npm install -g pnpm@8.15.0
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./
 COPY apps/web ./apps/web
@@ -29,6 +32,12 @@ ENV NEXT_PUBLIC_WS_PATH=$NEXT_PUBLIC_WS_PATH
 RUN pnpm install --frozen-lockfile
 RUN pnpm build
 RUN chmod +x /app/docker-entrypoint.sh
+# The server runs as `node`. It writes only the runtime config (the entrypoint)
+# and Next's cache; the rest of the image stays root's.
+RUN touch public/runtime-config.js \
+    && mkdir -p .next/cache \
+    && chown node:node public/runtime-config.js .next/cache
+USER node
 
 ENV NODE_ENV=production
 ENV PORT=3000
@@ -37,4 +46,6 @@ ENV NEXT_TELEMETRY_DISABLED=1
 EXPOSE 3000
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
-CMD ["pnpm", "start", "--hostname", "0.0.0.0", "--port", "3000"]
+# `next start` itself (the `start` script): pnpm is installed at build
+# time, and the server needs nothing fetched at start.
+CMD ["node_modules/.bin/next", "start", "--hostname", "0.0.0.0", "--port", "3000"]

@@ -2,9 +2,21 @@
 
 import { create } from 'zustand';
 import {
+  FEATURE_LIST_TTL_MS,
+  defineWorkspaceList,
+  peekList,
+  prefetchList,
+  readList,
+  type WorkspaceListParams,
+} from '@/lib/feature-list-cache';
+import { onResourceSessionChange, pathUnder, useResourceCache, type ResourcePolicy } from '@/lib/resource-cache';
+import {
   DEFAULT_TASKS_SETTINGS,
   NO_FILTERS,
+  tasksAnswer,
   tasksApi,
+  tasksReadUrls,
+  tasksRequest,
   iterationContaining,
   toIsoDate,
   type TaskActivity,
@@ -65,6 +77,89 @@ const byStart = (a: TaskIteration, b: TaskIteration) => a.start_date.localeCompa
 
 let inflight: { workspaceId: string; promise: Promise<void> } | null = null;
 
+type TasksPart = keyof typeof tasksReadUrls;
+type TasksParts = {
+  settings: TasksSettings;
+  iterations: TaskIteration[];
+  members: TasksMember[];
+  tasks: Task[];
+  feed: TaskActivity[];
+};
+
+/**
+ * The five reads of a workspace's Tasks on the resource cache (`lib/feature-list-cache.ts`),
+ * each dropped by the changes that concern it: a task, a comment or an iteration change
+ * drops the tasks and the feed; the settings drop the settings and iterations (a new
+ * length starts new weeks); the members follow the workspace's members (and IAM).
+ */
+const TASKS_PARTS: { [K in TasksPart]: ResourcePolicy<WorkspaceListParams> } = {
+  settings: defineWorkspaceList('tasks-settings', FEATURE_LIST_TTL_MS.tasksSettings, (path) =>
+    pathUnder(path, '/api/tasks/settings'),
+  ),
+  iterations: defineWorkspaceList(
+    'tasks-iterations',
+    FEATURE_LIST_TTL_MS.tasks,
+    (path) => pathUnder(path, '/api/tasks/iterations') || pathUnder(path, '/api/tasks/settings'),
+  ),
+  members: defineWorkspaceList('tasks-members', FEATURE_LIST_TTL_MS.tasksSettings, (path, { workspaceId }) =>
+    pathUnder(path, `/api/workspaces/${encodeURIComponent(workspaceId)}/members`),
+  ),
+  tasks: defineWorkspaceList(
+    'tasks-all',
+    FEATURE_LIST_TTL_MS.tasks,
+    (path) => pathUnder(path, '/api/tasks') && !pathUnder(path, '/api/tasks/settings'),
+  ),
+  feed: defineWorkspaceList('tasks-feed', FEATURE_LIST_TTL_MS.tasks, (path) => pathUnder(path, '/api/tasks')),
+};
+const PART_NAMES = Object.keys(TASKS_PARTS) as TasksPart[];
+
+/** One part as held (any age), parsed; null when none is held. */
+function peekPart<K extends TasksPart>(part: K, workspaceId: string): { data: TasksParts[K]; fresh: boolean } | null {
+  return peekList(TASKS_PARTS[part], { workspaceId }, (body) => body as TasksParts[K]);
+}
+
+/** One part through the cache (fresh from memory, else one request for every caller). */
+async function readPart<K extends TasksPart>(part: K, workspaceId: string, force: boolean): Promise<TasksParts[K]> {
+  const response = await readList(
+    TASKS_PARTS[part],
+    { workspaceId },
+    () => tasksRequest(tasksReadUrls[part](workspaceId)),
+    { force },
+  );
+  return tasksAnswer<TasksParts[K]>(response);
+}
+
+/**
+ * The board held for the workspace: null when the settings, iterations or tasks are not held.
+ * The members and the feed are side data (a refusal or a failure reads as none): missing,
+ * they show empty and only make the board not fresh.
+ */
+function heldParts(workspaceId: string): { parts: TasksParts; fresh: boolean } | null {
+  const settings = peekPart('settings', workspaceId);
+  const iterations = peekPart('iterations', workspaceId);
+  const tasks = peekPart('tasks', workspaceId);
+  if (!settings || !iterations || !tasks) return null;
+  const members = peekPart('members', workspaceId);
+  const feed = peekPart('feed', workspaceId);
+  return {
+    parts: {
+      settings: settings.data,
+      iterations: iterations.data,
+      tasks: tasks.data,
+      members: members?.data ?? [],
+      feed: feed?.data ?? [],
+    },
+    fresh: [settings, iterations, tasks, members, feed].every((entry) => entry?.fresh),
+  };
+}
+
+/** Warm a workspace's Tasks (rail hover): the five reads the page makes. */
+export function prefetchTasks(workspaceId: string): void {
+  for (const part of PART_NAMES) {
+    prefetchList(TASKS_PARTS[part], { workspaceId }, () => tasksRequest(tasksReadUrls[part](workspaceId)));
+  }
+}
+
 export const useTasksStore = create<TasksState>()((set, get) => {
   const workspace = (): string => {
     const id = get().workspaceId;
@@ -100,38 +195,48 @@ export const useTasksStore = create<TasksState>()((set, get) => {
     load: async (workspaceId, options) => {
       // A load already running for this workspace is fresh enough, forced or not.
       if (inflight?.workspaceId === workspaceId) return inflight.promise;
+      const force = !!options?.force;
       const switching = get().workspaceId !== workspaceId;
-      if (!switching && !options?.force && get().loaded) return;
+      const held = heldParts(workspaceId);
       if (switching) {
+        // What is held for the workspace shows at once; else its first load runs.
         set({
           workspaceId,
-          settings: DEFAULT_TASKS_SETTINGS,
-          iterations: [],
-          members: [],
-          tasks: [],
-          feed: [],
-          loaded: false,
+          settings: held?.parts.settings ?? DEFAULT_TASKS_SETTINGS,
+          iterations: held ? [...held.parts.iterations].sort(byStart) : [],
+          members: held?.parts.members ?? [],
+          tasks: held?.parts.tasks ?? [],
+          feed: held?.parts.feed ?? [],
+          loaded: !!held,
           error: null,
           filters: NO_FILTERS,
         });
       }
+      // Loaded and nothing old or dropped (or no confirmed session, which keeps nothing): nothing
+      // to ask. Else only what is old or dropped is read, in the background (the board stays).
+      const unkept = useResourceCache.getState().session === null;
+      if (!force && get().loaded && (held?.fresh || (unkept && !switching))) return;
+      const read = <K extends TasksPart>(part: K): Promise<TasksParts[K]> => {
+        const kept = peekPart(part, workspaceId);
+        return kept?.fresh && !force ? Promise.resolve(kept.data) : readPart(part, workspaceId, force);
+      };
       const promise = (async () => {
         try {
           const today = toIsoDate(new Date());
           const [settings, iterations, members, tasks, feed] = await Promise.all([
-            tasksApi.getSettings(workspaceId),
-            tasksApi.listIterations(workspaceId),
-            tasksApi.listMembers(workspaceId).catch(() => [] as TasksMember[]),
-            tasksApi.listAllTasks(workspaceId, true),
+            read('settings'),
+            read('iterations'),
+            read('members').catch(() => [] as TasksMember[]),
+            read('tasks'),
             // The feed is a side panel: the rest of Tasks works without it.
-            tasksApi.listFeed(workspaceId).catch(() => [] as TaskActivity[]),
+            read('feed').catch(() => [] as TaskActivity[]),
           ]);
           let all = iterations;
           if (!iterationContaining(iterations, today)) {
             all = [...iterations, await tasksApi.ensureIteration(workspaceId, today)];
           }
           if (get().workspaceId !== workspaceId) return;
-          set({ settings, iterations: all.sort(byStart), members, tasks, feed, loaded: true, error: null });
+          set({ settings, iterations: [...all].sort(byStart), members, tasks, feed, loaded: true, error: null });
         } catch (e) {
           if (get().workspaceId === workspaceId) set({ error: (e as Error).message, loaded: true });
         } finally {
@@ -155,7 +260,8 @@ export const useTasksStore = create<TasksState>()((set, get) => {
       const workspaceId = get().workspaceId;
       if (!workspaceId) return;
       try {
-        const feed = await tasksApi.listFeed(workspaceId);
+        // A change made here dropped the feed held: this reads the new one (once for every caller).
+        const feed = await readPart('feed', workspaceId, false);
         if (get().workspaceId === workspaceId) set({ feed });
       } catch {
         // Keeps the last feed; the next change or refresh tries again.
@@ -257,6 +363,22 @@ export const useTasksStore = create<TasksState>()((set, get) => {
       }
     },
   };
+});
+
+// Another identity: nothing of the previous one is shown.
+onResourceSessionChange(() => {
+  inflight = null;
+  useTasksStore.setState({
+    workspaceId: null,
+    settings: DEFAULT_TASKS_SETTINGS,
+    iterations: [],
+    members: [],
+    tasks: [],
+    feed: [],
+    loaded: false,
+    error: null,
+    filters: NO_FILTERS,
+  });
 });
 
 /**

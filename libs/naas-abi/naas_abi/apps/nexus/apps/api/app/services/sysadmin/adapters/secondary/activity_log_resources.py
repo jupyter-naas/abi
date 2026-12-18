@@ -9,9 +9,15 @@ Ids: an actor is its id, percent-encoded (``/`` and all); an event is
 
 For a request log: an actor carries its kind (``user``, ``service``,
 ``anonymous``), its last activity (one newest-event query per actor on the page)
-and, for ``user:<id>`` actors, a display name and email from ``actor_names`` (one
-query for the page). An HTTP request is named by its path and carries method,
-status, duration and client as attributes.
+and, for user actors, a display name and email from ``actor_names`` (one query
+for the page). An actor is the principal id of the call that recorded it: a
+Nexus user id (``user-…``), an IAM user id (``usr_…``) or a service account's
+name. Logs written before IAM name users ``user:<id>`` and anonymous requests
+``anonymous``; both still read. An HTTP request is named by its path and carries method,
+status, duration and client as attributes. Its attributes are read back as the
+request log records them now (``redact_recorded``): what an older version kept of a
+credential route's body, a plain-text or form body, or a key naming a credential
+is not shown.
 """
 
 from __future__ import annotations
@@ -23,6 +29,13 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 from urllib.parse import quote, unquote
 
+from naas_abi.apps.nexus.apps.api.app.services.activity_log.actors import (
+    actor_kind,
+    actor_user_id,
+)
+from naas_abi.apps.nexus.apps.api.app.services.activity_log.HttpActivityLogMiddleware import (
+    redact_recorded,
+)
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     Action,
     InvalidResource,
@@ -40,7 +53,6 @@ from naas_abi_core.services.activity_log.ActivityLogPort import ActivityLogQuery
 
 SERVICE = "activity_log"
 EVENT_ACTIONS: tuple[Action, ...] = ("read", "download")
-USER_PREFIX = "user:"
 
 # ``{user id: (name, email)}`` for the ``user:<id>`` actors on a page.
 ActorNames = Callable[[list[str]], Awaitable[Mapping[str, tuple[str, str]]]]
@@ -50,11 +62,11 @@ def _actor_id(actor: str) -> str:
     return quote(actor, safe="")
 
 
-def actor_kind(actor: str) -> str:
-    if actor == "anonymous":
-        return "anonymous"
-    head, sep, _ = actor.partition(":")
-    return head if sep and head else "other"
+def _attributes(event: Any) -> dict[str, Any]:
+    attributes = dict(event.attributes or {})
+    if event.event_type == "http.request":
+        return redact_recorded(attributes)
+    return attributes
 
 
 def _request_summary(attributes: Mapping[str, Any]) -> str:
@@ -119,7 +131,7 @@ class ActivityLogResources:
 
     @staticmethod
     def _event_entry(event: Any) -> ResourceEntry:
-        attrs = event.attributes or {}
+        attrs = _attributes(event)
         attributes = {"event_type": event.event_type, "seq": str(event.seq)}
         if event.correlation_id:
             attributes["correlation_id"] = event.correlation_id
@@ -212,7 +224,7 @@ class ActivityLogResources:
             "event_type": event.event_type,
             "timestamp": event.timestamp.isoformat(),
             "correlation_id": event.correlation_id,
-            "attributes": event.attributes,
+            "attributes": _attributes(event),
         }
         return json.dumps(body, indent=2, ensure_ascii=False, default=str).encode()
 
@@ -241,9 +253,9 @@ class ActivityLogResources:
     async def _named(self, entries: tuple[ResourceEntry, ...]) -> tuple[ResourceEntry, ...]:
         """Users shown by name, their id and email underneath. Best effort."""
         users = [
-            e.attributes["actor"][len(USER_PREFIX) :]
+            user_id
             for e in entries
-            if e.attributes["actor"].startswith(USER_PREFIX)
+            if (user_id := actor_user_id(e.attributes["actor"])) is not None
         ]
         try:
             names = await self._actor_names(users) if users and self._actor_names else {}
@@ -252,7 +264,7 @@ class ActivityLogResources:
         out = []
         for entry in entries:
             actor = entry.attributes["actor"]
-            name, email = names.get(actor[len(USER_PREFIX) :], ("", ""))
+            name, email = names.get(actor_user_id(actor) or "", ("", ""))
             if not (name or email):
                 out.append(entry)
                 continue

@@ -8,8 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from naas_abi_core.services.agent.context import (
+    agent_container,
     agent_user_id,
-    agent_workspace_id,
     slides_active_slug,
     slides_active_title,
     slides_brief,
@@ -24,6 +24,7 @@ from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
 )
 
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
 from naas_abi.tools.slides_tools import (
     _DATA_URL_RE,
     _READ_SECTION_BUDGET,
@@ -100,29 +101,24 @@ def test_redact_data_urls_shrinks_payload_and_counts():
     assert len(redacted) < len(html)
 
 
+def _fetched(url: str, content_type: str, body: bytes):
+    from naas_abi_core.utils.outbound import FetchedResponse
+
+    return FetchedResponse(
+        url=url,
+        status_code=200,
+        headers={"content-type": content_type},
+        content=body,
+        truncated=False,
+    )
+
+
 def test_download_remote_image_rejects_html_returned_with_http_200(monkeypatch):
-    class Headers:
-        def get_content_type(self):
-            return "text/html"
-
-    class Response:
-        headers = Headers()
-
-        def geturl(self):
-            return "https://images.example/photo"
-
-        def read(self, _limit):
-            return b"<html>blocked</html>"
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
     monkeypatch.setattr(
-        "naas_abi.tools.slides_tools.urlopen",
-        lambda *_args, **_kwargs: Response(),
+        "naas_abi_core.utils.outbound.fetch",
+        lambda *_args, **_kwargs: _fetched(
+            "https://images.example/photo", "text/html", b"<html>blocked</html>"
+        ),
     )
     result = _download_remote_image("https://images.example/photo")
     assert "error" in result
@@ -131,29 +127,11 @@ def test_download_remote_image_rejects_html_returned_with_http_200(monkeypatch):
 
 def test_download_remote_image_returns_stable_local_asset_name(monkeypatch):
     payload = b"\x89PNG\r\n\x1a\nvalid-png"
-
-    class Headers:
-        def get_content_type(self):
-            return "image/png"
-
-    class Response:
-        headers = Headers()
-
-        def geturl(self):
-            return "https://images.example/photo.png"
-
-        def read(self, _limit):
-            return payload
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
     monkeypatch.setattr(
-        "naas_abi.tools.slides_tools.urlopen",
-        lambda *_args, **_kwargs: Response(),
+        "naas_abi_core.utils.outbound.fetch",
+        lambda *_args, **_kwargs: _fetched(
+            "https://images.example/photo.png", "image/png", payload
+        ),
     )
     result = _download_remote_image("https://images.example/photo.png")
     assert result["bytes"] == payload
@@ -756,12 +734,8 @@ def test_apply_replacements_real_template_cover_title():
 
 def _bind_in_memory_git(monkeypatch):
     sc = SourceControlService(InMemoryAdapter())
-    monkeypatch.setattr(
-        "naas_abi.tools.slides_tools._get_source_control", lambda: sc
-    )
-    monkeypatch.setattr(
-        "naas_abi.tools.slides_tools._repo_id", lambda: "abi/monorepo"
-    )
+    monkeypatch.setattr("naas_abi.tools.slides_tools._get_source_control", lambda: sc)
+    monkeypatch.setattr("naas_abi.tools.slides_tools._repo_id", lambda: "abi/monorepo")
     return sc
 
 
@@ -785,7 +759,7 @@ def _seed_in_memory_deck(sc, html: str, *, slug: str = "untitled-local"):
 def _slides_context(*, workspace: str = "ws-test", slug: str = "untitled-local"):
     _forget_active_slugs()
     tokens = [
-        agent_workspace_id.set(workspace),
+        agent_container.set(workspace_container(None, workspace)),
         slides_active_slug.set(slug),
         agent_user_id.set("user-1"),
         slides_research_required.set(False),
@@ -795,7 +769,7 @@ def _slides_context(*, workspace: str = "ws-test", slug: str = "untitled-local")
 
 
 def _reset_tokens(tokens) -> None:
-    agent_workspace_id.reset(tokens[0])
+    agent_container.reset(tokens[0])
     slides_active_slug.reset(tokens[1])
     agent_user_id.reset(tokens[2])
     slides_research_required.reset(tokens[3])
@@ -949,9 +923,7 @@ def test_missing_repo_error_is_wipe_message(monkeypatch):
         "naas_abi.tools.slides_tools._get_source_control",
         lambda: _MissingRepo(),
     )
-    monkeypatch.setattr(
-        "naas_abi.tools.slides_tools._repo_id", lambda: "abi/monorepo"
-    )
+    monkeypatch.setattr("naas_abi.tools.slides_tools._repo_id", lambda: "abi/monorepo")
     tokens = _slides_context()
     try:
         result = _persist_deck(
@@ -969,7 +941,7 @@ def _main_chat_context(*, workspace: str = "ws-test"):
     """Main chat surface: authenticated, but no deck open."""
     _forget_active_slugs()
     return [
-        agent_workspace_id.set(workspace),
+        agent_container.set(workspace_container(None, workspace)),
         slides_active_slug.set(None),
         agent_user_id.set("user-1"),
         slides_research_required.set(False),

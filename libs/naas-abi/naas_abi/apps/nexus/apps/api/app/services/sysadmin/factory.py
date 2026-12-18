@@ -48,8 +48,6 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.service import SysAdminS
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.traces import TraceStore
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.traffic import TrafficHub
 
-# Same service identity as the API's other NATS calls (remote agents).
-CALLER_IDENTITY = "api"
 CONNECTION_NAME = "nexus-api-sysadmin"
 TAP_CONNECTION_NAME = "nexus-api-traffic-tap"
 DATA_CONNECTION_NAME = "nexus-api-sysadmin-data"
@@ -94,16 +92,22 @@ class _UnavailableTap:
         return None
 
 
-def _transport(nats: Any, name: str) -> Any:
-    from naas_abi_core.engine.nats_auth import ServiceTokenSource
+def _transport(nats: Any, name: str, *, delegate_user: bool = False) -> Any:
+    from naas_abi.apps.nexus.apps.api.app.services.engine_credentials import (
+        api_delegate,
+        api_host_token,
+        api_token,
+    )
     from naas_abi_sdk.transport import Transport
 
     return Transport(
         nats.nats_url,
-        ServiceTokenSource(CALLER_IDENTITY, nats.jwt_secret),
+        api_token(),
+        host_token=api_host_token(),
         timeout=10,
         name=name,
         connect_timeout=2,
+        delegate=api_delegate() if delegate_user else None,
     )
 
 
@@ -232,6 +236,20 @@ def _adapter(module: str, name: str) -> Any:
     return getattr(importlib.import_module(f"{_ADAPTERS}.{module}"), name)
 
 
+def _audit_log(engine: Any, audit_engine: Callable[[], Any]) -> Any:
+    """The System app's changes (``sysadmin.``), in the engine's event log (#1866),
+    the administrators named from Nexus's database (``audit_engine``). Without an
+    event log, every change is refused."""
+
+    def events() -> Any:
+        services = engine.services
+        return services.events if services.events_available() else None
+
+    return _adapter("event_audit_log", "EventAdminAuditLog")(
+        events, names=_adapter("activity_log_resources", "sql_actor_names")(audit_engine)
+    )
+
+
 def build_resource_admin(engine: Any, audit_engine: Callable[[], Any]) -> ResourceAdminService:
     """Data browsers for every kernel service this API reaches through the engine.
 
@@ -274,7 +292,7 @@ def build_resource_admin(engine: Any, audit_engine: Callable[[], Any]) -> Resour
     }
     sources = {name: _resource_source(name, build) for name, build in builders.items()}
     sources.update(_nats_resource_sources(engine.configuration))
-    audit = _adapter("sql_audit_log", "SqlAdminAuditLog")(audit_engine)
+    audit = _audit_log(engine, audit_engine)
     return ResourceAdminService(sources, audit)
 
 
@@ -390,8 +408,12 @@ def build_jobs_admin(engine: Any, audit_engine: Callable[[], Any]) -> Any:
         steps: Any = SourceUnavailable("steps", off)
         control: Any = SourceUnavailable("jobs", off)
         queue: Any = SourceUnavailable("queue", off)
+        pauses: Any = SourceUnavailable("pauses", off)
     else:
-        transports = _PerLoop(lambda: _transport(nats, JOBS_CONNECTION_NAME))
+        # For the signed-in admin: a manual trigger or cancel carries a delegation
+        # that names the user, whose policy the job's host checks
+        # (discovery:TriggerJob).
+        transports = _PerLoop(lambda: _transport(nats, JOBS_CONNECTION_NAME, delegate_user=True))
 
         async def connect() -> Any:
             return await transports.get().connect()
@@ -429,16 +451,23 @@ def build_jobs_admin(engine: Any, audit_engine: Callable[[], Any]) -> Any:
         queue = _resource_source(
             "queue", lambda: _adapter("nats_job_queue", "NatsJobQueue")(connect, project)
         )
+        pauses = _resource_source(
+            "pauses",
+            lambda: _adapter("document_job_pauses", "DocumentJobPauses")(
+                lambda: engine.services.document_admin, project
+            ),
+        )
     return JobsAdminService(
         catalogs=catalogs,
         runs=runs,
         control=control,
         queue=queue,
-        audit=_adapter("sql_audit_log", "SqlAdminAuditLog")(audit_engine),
+        audit=_audit_log(engine, audit_engine),
         project=project,
         trace_ui_url=telemetry_info(configuration).ui_url,
         steps=steps,
         validator=_adapter("json_schema_validator", "JsonSchemaValidator")(),
+        pauses=pauses,
     )
 
 
@@ -497,7 +526,7 @@ def build_agents_admin(engine: Any, audit_engine: Callable[[], Any]) -> Any:
         registry=registry,
         runs=runs,
         control=control,
-        audit=_adapter("sql_audit_log", "SqlAdminAuditLog")(audit_engine),
+        audit=_audit_log(engine, audit_engine),
         trace_ui_url=telemetry_info(configuration).ui_url,
     )
 

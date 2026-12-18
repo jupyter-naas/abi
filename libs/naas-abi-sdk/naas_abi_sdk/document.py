@@ -57,6 +57,11 @@ class DocumentClient:
             "abi.svc.document.v1.put", self._scoped(request), pb.PutResponse
         )
 
+    async def put_batch(self, request: pb.PutBatchRequest) -> pb.PutBatchResponse:
+        return await self._transport.call(
+            "abi.svc.document.v1.put_batch", self._scoped(request), pb.PutBatchResponse
+        )
+
     async def get(self, request: pb.GetRequest) -> pb.GetResponse:
         return await self._transport.call(
             "abi.svc.document.v1.get", self._scoped(request), pb.GetResponse

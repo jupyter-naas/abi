@@ -7,13 +7,14 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration_GenericLoader
 from naas_abi_core.engine.engine_configuration.utils.PydanticModelValidator import (
     pydantic_model_validator,
 )
+from naas_abi_core.engine.nats_credentials import rpc_client
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     ICodingEnvironmentAdapter,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
     CodingEnvironmentService,
 )
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class CodingEnvironmentAdapterCoderConfiguration(BaseModel):
@@ -40,9 +41,17 @@ class CodingEnvironmentAdapterInMemoryConfiguration(BaseModel):
 
 
 class CodingEnvironmentAdapterLocalDirectoryConfiguration(BaseModel):
+    """Workspaces on the engine host, as the engine's OS user: single-user
+    development only, turned on explicitly with ``single_user_development``.
+    Repositories are cloned from the local git root (``repos_root``, the
+    ``local_git`` source control root) or from ``forge_url`` only."""
+
     model_config = ConfigDict(extra="forbid")
 
     workspaces_root: str
+    single_user_development: bool = False
+    repos_root: str | None = None
+    forge_url: str | None = None
     sidecar_port_start: int = 18000
     sidecar_port_end: int = 18100
     harness: Literal["none", "opencode"] = "none"
@@ -57,21 +66,20 @@ class CodingEnvironmentAdapterNATSConfiguration(BaseModel):
     """Coding environment adapter NATS RPC client configuration.
 
     Talks to a remote ``CodingEnvironmentPrimaryAdapterNATS`` over NATS
-    request/reply -- see docs/specs/rfcs/20260910_distributed-modules-nats-jetstream.md
-    (Stage 1) and naas_abi_core/proto/coding_environment/v1/coding_environment.proto.
+    request/reply -- see naas_abi_core/proto/coding_environment/v1/coding_environment.proto.
 
     coding_environment_adapter:
       adapter: "nats_rpc"
       config:
         nats_url: "nats://127.0.0.1:4222"
-        jwt_secret: "{{ secret.NATS_SERVICE_JWT_SECRET }}"
-        service_identity: "api"
+        service_key: "{{ secret.ABI_UPSTREAM_SERVICE_KEY }}"
     """
+
     model_config = ConfigDict(extra="forbid")
 
     nats_url: str = "nats://127.0.0.1:4222"
-    jwt_secret: str
-    service_identity: str = "api"
+    # A key of the upstream engine (abi_sk_...), exchanged for its tokens.
+    service_key: str = Field(repr=False)
 
 
 class CodingEnvironmentAdapterConfiguration(GenericLoader):
@@ -115,6 +123,12 @@ class CodingEnvironmentAdapterConfiguration(GenericLoader):
                 "Invalid configuration for services.coding_environment."
                 "coding_environment_adapter 'local_directory' adapter",
             )
+            if (self.config or {}).get("single_user_development") is not True:
+                from naas_abi_core.services.coding_environment.adapters.secondary.LocalDirectoryAdapter import (
+                    SINGLE_USER_ONLY,
+                )
+
+                raise ValueError(SINGLE_USER_ONLY)
         elif self.adapter == "nats_rpc":
             pydantic_model_validator(
                 CodingEnvironmentAdapterNATSConfiguration,
@@ -161,7 +175,9 @@ class CodingEnvironmentAdapterConfiguration(GenericLoader):
                 CodingEnvironmentSecondaryAdapterNATSClient,
             )
 
-            return CodingEnvironmentSecondaryAdapterNATSClient(**self.config)
+            return rpc_client(
+                CodingEnvironmentSecondaryAdapterNATSClient, **self.config
+            )
         elif self.adapter == "custom":
             return super().load()
         else:

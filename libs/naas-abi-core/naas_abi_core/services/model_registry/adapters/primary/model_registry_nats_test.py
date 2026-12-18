@@ -6,6 +6,7 @@ import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
 from naas_abi_core.services.model_registry.adapters.primary.model_registry_nats import (
     ModelRegistryNATS,
     _Stream,
@@ -35,6 +36,37 @@ def test_waiting_stream_wakes_on_producer_completion():
         assert (await asyncio.wait_for(waiting, 1)).done
         assert not stream.reading
         await primary._close("id")
+
+    asyncio.run(scenario())
+
+
+def test_a_stream_belongs_to_its_actor_and_the_user_it_acts_for():
+    from naas_abi_core.engine.call_context import CallContext, service_account, user
+
+    ada = CallContext(principal=service_account("api"), on_behalf_of=user("usr-ada"))
+    bob = CallContext(principal=service_account("api"), on_behalf_of=user("usr-bob"))
+
+    async def scenario():
+        primary = ModelRegistryNATS(Mock(), "test")
+        stream = _Stream("api", context=ada)
+        stream.task = asyncio.create_task(asyncio.sleep(0))
+        await stream.task
+        primary.streams["id"] = stream
+        for operation, request in (
+            ("stream_next", pb.StreamNextRequest(stream_id="id")),
+            ("stream_close", pb.StreamCloseRequest(stream_id="id")),
+        ):
+            with pytest.raises(PermissionError):
+                await primary._execute(operation, request, "api", bob)
+        assert "id" in primary.streams  # bob closed nothing
+        read = await primary._execute(
+            "stream_next", pb.StreamNextRequest(stream_id="id"), "api", ada
+        )
+        assert read.done
+        await primary._execute(
+            "stream_close", pb.StreamCloseRequest(stream_id="id"), "api", ada
+        )
+        assert "id" not in primary.streams
 
     asyncio.run(scenario())
 
@@ -77,13 +109,12 @@ def test_provider_errors_are_sanitized_and_mapped():
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    from naas_abi_core.engine.nats_auth import issue_service_token
     from naas_abi_core.services.model_registry.ModelRegistryPort import (
         ModelNotFoundError,
     )
 
     async def scenario():
-        secret = "model-unit-test-secret-at-least-32-bytes"
+        secret = TEST_TOKENS.verifier
         primary = ModelRegistryNATS(Mock(), secret)
         for error, code in [
             (RuntimeError("private provider details"), "MODEL_ERROR"),
@@ -97,8 +128,8 @@ def test_provider_errors_are_sanitized_and_mapped():
             request.context.timeout_ms = 1000
             msg = SimpleNamespace(
                 data=request.SerializeToString(),
-                headers={"Nats-Auth-Token": issue_service_token("caller", secret)},
-                reply="reply",
+                headers={"Nats-Auth-Token": TEST_TOKENS.token("caller")},
+                reply="_INBOX.reply.1",
                 respond=AsyncMock(),
                 _client=SimpleNamespace(max_payload=1024 * 1024, publish=AsyncMock()),
             )
@@ -180,7 +211,11 @@ def _registry_primary(fail=False):
         ),
     }
     primary = ModelRegistryNATS(Mock(), "test")
-    primary._resolve = lambda ref: (ref.canonical_id, models[ref.canonical_id])
+    primary._resolve = lambda ref, action="Resolve": (
+        ref.canonical_id,
+        models[ref.canonical_id],
+        None,
+    )
     return primary
 
 
@@ -262,15 +297,13 @@ def _one_shot(primary, secret, headers):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    from naas_abi_core.engine.nats_auth import issue_service_token
-
     request = _chat_request()
     request.context.timeout_ms = 5000
     msg = SimpleNamespace(
         subject="abi.svc.model_registry.v1.chat",
         data=request.SerializeToString(),
-        headers={"Nats-Auth-Token": issue_service_token("caller", secret), **headers},
-        reply="reply",
+        headers={"Nats-Auth-Token": TEST_TOKENS.token("caller"), **headers},
+        reply="_INBOX.reply.1",
         respond=AsyncMock(),
         _client=SimpleNamespace(max_payload=1024 * 1024, publish=AsyncMock()),
     )
@@ -294,9 +327,9 @@ def _caller_headers():
 def test_a_one_shot_model_call_continues_the_callers_trace(spans):
     from opentelemetry.trace import SpanKind
 
-    secret = "model-unit-test-secret-at-least-32-bytes"
+    secret = TEST_TOKENS.verifier
     primary = _registry_primary()
-    primary.secret = secret
+    primary.verifier = secret
 
     assert not _one_shot(primary, secret, _caller_headers()).HasField("error")
 
@@ -310,9 +343,9 @@ def test_a_one_shot_model_call_continues_the_callers_trace(spans):
 def test_a_failed_one_shot_call_marks_its_server_span(spans):
     from opentelemetry.trace import SpanKind, StatusCode
 
-    secret = "model-unit-test-secret-at-least-32-bytes"
+    secret = TEST_TOKENS.verifier
     primary = _registry_primary(fail=True)
-    primary.secret = secret
+    primary.verifier = secret
 
     assert _one_shot(primary, secret, _caller_headers()).error.code == "MODEL_ERROR"
 
@@ -320,3 +353,205 @@ def test_a_failed_one_shot_call_marks_its_server_span(spans):
     assert server.status.status_code is StatusCode.ERROR
     assert "MODEL_ERROR" in server.status.description
     assert "sk-private" not in server.status.description
+
+
+class RecordingModel(BaseChatModel):
+    """Records what reaches the provider: invocation kwargs and tool binding."""
+
+    seen: list[dict] = []
+
+    @property
+    def _llm_type(self) -> str:
+        return "recording-test"
+
+    def bind_tools(self, tools, **kwargs):
+        self.seen.append({"bind_tools": kwargs})
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        self.seen.append(kwargs)
+        return ChatResult(generations=[ChatGeneration(message=AIMessage("ok"))])
+
+
+def _recording_primary():
+    from naas_abi_core.models.Model import ChatModel
+
+    model = RecordingModel(seen=[])
+    primary = ModelRegistryNATS(Mock(), "test")
+    primary._resolve = lambda ref, action="Resolve": (
+        ref.canonical_id,
+        ChatModel(model_id="cheap-2026", provider="openai", model=model),
+        None,
+    )
+    return primary, model
+
+
+def _chat(primary, options=None, tool_options=None, tools=False):
+    from naas_abi_sdk.model_codec import encode_json
+
+    request = _chat_request()
+    request.options_json = encode_json(options or {})
+    request.tool_options_json = encode_json(tool_options or {})
+    if tools:
+        request.tools_json.append(
+            encode_json({"type": "function", "function": {"name": "add"}})
+        )
+    return asyncio.run(primary._execute("chat", request, "caller"))
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"model": "premium-2026"},
+        {"n": 8},
+        {"base_url": "http://127.0.0.1:9"},
+        {"extra_body": {"model": "premium-2026"}},
+        {"extra_headers": {"X-Other": "1"}},
+        {"extra_query": {"a": "b"}},
+        {"timeout": 9999},
+        {"stop": ["x"]},
+        {"config": {}},
+        {"_private": 1},
+        {"max_tokens": 10**7},
+        {"temperature": "hot"},
+        {"top_p": 2},
+        {"seed": True},
+    ],
+)
+def test_chat_options_keep_to_listed_generation_options(options):
+    primary, model = _recording_primary()
+
+    with pytest.raises(ValueError):
+        _chat(primary, options)
+
+    assert model.seen == []
+
+
+@pytest.mark.parametrize(
+    "tool_options",
+    [{"model": "premium-2026"}, {"n": 8}, {"extra_body": {}}, {"tool_choice": 3}],
+)
+def test_tool_options_keep_to_listed_tool_options(tool_options):
+    primary, model = _recording_primary()
+
+    with pytest.raises(ValueError):
+        _chat(primary, tool_options=tool_options, tools=True)
+
+    assert model.seen == []
+
+
+def test_listed_generation_and_tool_options_reach_the_provider():
+    primary, model = _recording_primary()
+    options = {
+        "temperature": 0.2,
+        "top_p": 0.9,
+        "max_tokens": 256,
+        "seed": 7,
+        "response_format": {"type": "json_object"},
+    }
+    tool_options = {"tool_choice": "add", "parallel_tool_calls": False, "strict": True}
+
+    _chat(primary, options, tool_options, tools=True)
+
+    bound, invoked = model.seen
+    assert bound == {"bind_tools": tool_options}
+    assert {key: invoked[key] for key in options} == options
+    assert "model" not in invoked and "n" not in invoked
+
+
+# -- a host's substitute (a workspace's models) -----------------------------------------
+
+
+def _substituting_primary(substitute):
+    """A primary over a real registry holding two chat models, with ``substitute``."""
+    from naas_abi_core.models.Model import ChatModel
+    from naas_abi_core.services.model_registry.ModelRegistryService import (
+        ModelRegistryService,
+    )
+
+    registry = ModelRegistryService()
+    for cid, model_id in (("gpt-x", "gpt-x-2026"), ("qwen-3.8", "qwen-3.8-int4")):
+        registry.register(
+            cid, ChatModel(model_id=model_id, provider="openai", model=UsageModel())
+        )
+    registry.register_model_substitute(substitute)
+    primary = ModelRegistryNATS(registry, "test")
+    resolved: list[str] = []
+
+    def resolve(ref, action="Resolve"):
+        resolved.append(ref.canonical_id)
+        model = registry._get_chat_model(ref.canonical_id, ref.provider or None)
+        if ref.model_id and model.model_id != ref.model_id:
+            raise AssertionError("a pinned variant of another model")
+        return ref.canonical_id, model, None
+
+    primary._resolve = resolve
+    return primary, resolved
+
+
+def _in(container):
+    from dataclasses import replace
+
+    from naas_abi_core.engine.call_context import current_call_context, use_call_context
+
+    return use_call_context(replace(current_call_context(), container=container))
+
+
+def test_a_remote_chat_uses_the_model_its_container_is_given():
+    """The module's own model is swapped, pinned provider and variant dropped, before
+    the registry resolves it: the descriptor names the substitute."""
+    primary, resolved = _substituting_primary(
+        lambda container, cid: "qwen-3.8" if container == "ws-a" else cid
+    )
+    request = _chat_request()
+    request.ref.provider, request.ref.model_id = "openai", "gpt-x-2026"
+    with _in("ws-a"):
+        asyncio.run(primary._execute("chat", request, "caller"))
+    with _in("ws-b"):
+        asyncio.run(primary._execute("chat", _chat_request(), "caller"))
+    assert resolved == ["qwen-3.8", "gpt-x"]
+
+
+def test_a_remote_resolve_names_the_substitute():
+    primary, _resolved = _substituting_primary(lambda container, cid: "qwen-3.8")
+    with _in("ws-a"):
+        response = asyncio.run(
+            primary._execute(
+                "resolve",
+                pb.ResolveRequest(ref=pb.ModelRef(canonical_id="gpt-x", kind="chat")),
+                "caller",
+            )
+        )
+    assert response.model.ref.canonical_id == "qwen-3.8"
+
+
+def test_an_embedding_is_never_substituted():
+    primary, _resolved = _substituting_primary(lambda container, cid: "qwen-3.8")
+    request = pb.EmbedRequest(
+        ref=pb.ModelRef(canonical_id="embed-x", kind="embedding"), texts=["a"]
+    )
+    ref = asyncio.run(primary._substituted(request.ref))
+    assert ref.canonical_id == "embed-x"
+
+
+def test_a_described_embedding_model_carries_its_query_template():
+    import json
+
+    from langchain_core.embeddings import DeterministicFakeEmbedding
+    from naas_abi_core.models.Model import EmbeddingModel
+
+    model = EmbeddingModel(
+        model_id="qwen3-embedding-0.6b",
+        provider="local",
+        model=DeterministicFakeEmbedding(size=4),
+        dimensions=4,
+        query_template="Instruct: {task}\nQuery:{text}",
+        query_task="Find the person",
+    )
+    descriptor = ModelRegistryNATS(Mock(), "test")._descriptor(
+        "qwen3-embedding-0.6b", model
+    )
+    metadata = json.loads(descriptor.metadata_json)
+    assert metadata["dimensions"] == 4
+    assert metadata["query_template"] == "Instruct: {task}\nQuery:{text}"
+    assert metadata["query_task"] == "Find the person"

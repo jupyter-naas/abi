@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import datetime
+from dataclasses import replace
 
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.iris import (
     deployment_site_iri,
     feature_iri,
-    feature_override_iri,
-    feature_policy_iri,
     organization_iri,
     organization_membership_iri,
     organization_profile_iri,
@@ -76,7 +75,7 @@ ACME = IdentityWorkspace(
     owner_id="usr-1",
     organization_id="org-1",
     created_at=T0,
-    settings={"primary_color": "#0057B8", "platform_drive_enabled": True},
+    settings={"primary_color": "#0057B8", "font_family": "Inter"},
 )
 BOB_IN_ACME = IdentityMembership(
     id="mem-1", workspace_id="ws-1", user_id="usr-2", role="member", created_at=T0
@@ -91,12 +90,8 @@ PLATFORM = PlatformSnapshot(
     host=HOST,
     applied_at=BOOT,
     enabled_features=["chat", "files", "slides"],
-    role_baseline={"owner": ["chat", "files", "slides"], "viewer": ["chat"]},
-    workspace_overrides={"acme": {"files": False}},
-    organization_overrides={"org-1": {"member": ["chat", "slides"]}},
     tenant={"tab_title": "Bob AI Platform", "primary_color": "#0057B8", "show_powered_by": False},
     settings={"abi_agent_model": "qwen-3.8", "nexus_config.magic_link_allow_signup": "false"},
-    credential_storage_by_email={"alice@example.com": False},
     workspace_seeds={
         "acme": IdentityWorkspaceSeed(
             default_agent="bob BobAgent",
@@ -115,9 +110,7 @@ def _snapshot(**overrides) -> IdentitySnapshot:
         "memberships": [BOB_IN_ACME, ALICE_OWNS_ACME],
         "organizations": [ORG],
         "organization_memberships": [BOB_IN_ORG],
-        "app_configs": [
-            IdentityAppConfig(workspace_id="ws-1", app_id="external.acme:web", enabled=True)
-        ],
+        "app_configs": [IdentityAppConfig(workspace_id="ws-1", app_id="external.acme:web")],
         "agent_configs": [
             IdentityAgentConfig(
                 id="agc-1",
@@ -125,11 +118,9 @@ def _snapshot(**overrides) -> IdentitySnapshot:
                 name="Bob",
                 class_name="BobAgent",
                 module_path="bob",
-                enabled=True,
                 is_default=True,
             )
         ],
-        "organization_role_features": {},
         "platform": PLATFORM,
     }
     values.update(overrides)
@@ -165,7 +156,6 @@ def test_person_carries_the_user_account_with_its_profile() -> None:
     assert (account, NEXUS.user_id, Literal("usr-1")) in graph
     assert (account, NEXUS.company, Literal("Acme")) in graph
     assert (account, NEXUS.job_title, Literal("CTO")) in graph
-    assert (account, NEXUS.store_credentials_in_secrets, Literal(False)) in graph
 
 
 def test_user_id_in_an_event_resolves_to_the_person() -> None:
@@ -263,7 +253,7 @@ def test_workspace_records_its_settings_and_configured_seeds() -> None:
     ws = workspace_iri("ws-1")
     assert (ws, NEXUS.slug, Literal("acme")) in graph
     assert (ws, NEXUS.primary_color, Literal("#0057B8")) in graph
-    assert (ws, NEXUS.platform_drive_enabled, Literal(True)) in graph
+    assert (ws, NEXUS.font_family, Literal("Inter")) in graph
     assert (ws, NEXUS.default_agent, Literal("bob BobAgent")) in graph
     assert (ws, NEXUS.seeded_agent, Literal("naas_abi SlidesAgent")) in graph
     assert (ws, NEXUS.seeded_app, Literal("external.acme:web")) in graph
@@ -275,41 +265,22 @@ def test_app_and_agent_configurations_are_parts_of_the_workspace() -> None:
 
     app, agent = workspace_app_iri("ws-1", "external.acme:web"), workspace_agent_iri("agc-1")
     assert (app, NEXUS.isPartOf, workspace_iri("ws-1")) in graph
-    assert (app, NEXUS.app_enabled, Literal(True)) in graph
+    # The old on/off is no fact of the graph: policies decide who uses it.
+    assert not list(graph.triples((app, NEXUS.app_enabled, None)))
     assert (agent, NEXUS.isPartOf, workspace_iri("ws-1")) in graph
     assert (agent, NEXUS.class_name, Literal("BobAgent")) in graph
     assert (agent, NEXUS.is_default_agent, Literal(True)) in graph
 
 
-def test_platform_configuration_enables_features_and_holds_policies() -> None:
+def test_platform_configuration_enables_features_and_holds_no_role_policy() -> None:
     graph = build_identity_graph(_snapshot())
 
     config = platform_configuration_iri(HOST)
     assert {str(f) for f in graph.objects(config, NEXUS.enablesFeature)} == {
         str(feature_iri(k)) for k in ("chat", "files", "slides")
     }
-    viewer = feature_policy_iri("viewer")
-    assert (viewer, NEXUS.policy_role, Literal("viewer")) in graph
-    assert set(graph.objects(viewer, NEXUS.grantsFeature)) == {feature_iri("chat")}
-    overlay = feature_policy_iri("member", "org-1")
-    assert (overlay, NEXUS.appliesToOrganization, organization_iri("org-1")) in graph
-    override = feature_override_iri("ws-1", "files")
-    assert (override, NEXUS.overridesWorkspace, workspace_iri("ws-1")) in graph
-    assert (override, NEXUS.feature_enabled, Literal(False)) in graph
-    for part in (viewer, overlay, override):
-        assert (config, NEXUS.hasPart, part) in graph
-
-
-def test_organization_role_feature_rows_overlay_the_baseline() -> None:
-    graph = build_identity_graph(
-        _snapshot(organization_role_features={"org-1": {"viewer": ["chat", "files"]}})
-    )
-
-    overlay = feature_policy_iri("viewer", "org-1")
-    assert set(graph.objects(overlay, NEXUS.grantsFeature)) == {
-        feature_iri("chat"),
-        feature_iri("files"),
-    }
+    # No role brings a feature: the configuration holds no feature policy.
+    assert not list(graph.subjects(NEXUS.grantsFeature, None))
 
 
 def test_settings_and_tenant_branding_are_parts_of_the_configuration() -> None:
@@ -371,6 +342,27 @@ def test_workspace_access_process_writes_the_membership_for_the_member() -> None
     _process(
         graph, NEXUS.AddUserToOrganization, creates=organization_membership_iri("org-1", "usr-2")
     )
+
+
+def test_a_membership_held_through_groups_has_no_when() -> None:
+    # Since the access move (#1587) people belong through groups, which do not say
+    # since when: the membership is still written, with no instant.
+    through_groups = replace(BOB_IN_ORG, created_at=None)
+    graph = build_identity_graph(
+        _snapshot(
+            organization_memberships=[through_groups],
+            memberships=[replace(BOB_IN_ACME, created_at=None), ALICE_OWNS_ACME],
+        )
+    )
+
+    org_process = _process(
+        graph, NEXUS.AddUserToOrganization, creates=organization_membership_iri("org-1", "usr-2")
+    )
+    ws_process = _process(
+        graph, NEXUS.AddUserToWorkspace, creates=workspace_membership_iri("ws-1", "usr-2")
+    )
+    assert (org_process, NEXUS.createdAt, None) not in graph
+    assert (ws_process, NEXUS.createdAt, None) not in graph
 
 
 def test_every_setup_process_has_a_when_and_a_where() -> None:
@@ -472,3 +464,28 @@ def test_account_carries_the_hash_terminal_events_use() -> None:
 
     digest = hashlib.sha256(b"alice@example.com").hexdigest()
     assert (user_account_iri("usr-1"), NEXUS.user_email_sha256, Literal(digest)) in graph
+
+
+def test_a_workspace_only_link_makes_a_user_of_the_organization_with_no_role() -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
+        IdentityOrganizationMembership,
+    )
+
+    linked = IdentityOrganizationMembership(
+        id="member-org-1-usr-3", organization_id="org-1", user_id="usr-3", role=None, created_at=T0
+    )
+    graph = build_identity_graph(_snapshot(organization_memberships=[BOB_IN_ORG, linked]))
+
+    assert (organization_iri("org-1"), NEXUS.hasUser, person_iri("usr-3")) in graph
+    assert not list(graph.triples((organization_membership_iri("org-1", "usr-3"), None, None)))
+    assert not list(graph.triples((organization_role_iri("org-1", "usr-3"), None, None)))
+
+
+def test_the_workspace_settings_mirrored_carry_no_drive_flag() -> None:
+    """Platform Files and System Files are IAM's: no workspace flag is mirrored."""
+    from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__postgres import (  # noqa: E501
+        WORKSPACE_SETTING_COLUMNS,
+    )
+
+    assert "platform_drive_enabled" not in WORKSPACE_SETTING_COLUMNS
+    assert "system_drive_enabled" not in WORKSPACE_SETTING_COLUMNS

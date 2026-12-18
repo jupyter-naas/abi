@@ -3,8 +3,7 @@
 One ``OverflowHost`` per process, on ``abi.rpc.overflow``, started with the NATS
 primaries. ``respond_protobuf`` parks a reply that does not fit (``park``);
 ``request_payload`` reads a request the client uploaded first (``fetch``). The
-client side and the headers are in ``naas_abi_sdk.overflow``. See
-docs/adr/20261003_nats-rpc-overflow.md.
+client side and the headers are in ``naas_abi_sdk.overflow``.
 """
 
 from __future__ import annotations
@@ -16,8 +15,14 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
-from naas_abi_core.engine.nats_auth import verify_service_token
+from naas_abi_core.engine.nats_auth import (
+    HOST_AUDIENCE_PREFIX,
+    NATS_AUDIENCE,
+    TokenVerifier,
+)
+from naas_abi_core.engine.nats_identity import caller_context
 from naas_abi_core.engine.nats_transfer import (
+    CALLER_SHARE,
     TransferError,
     TransferHost,
     TransferSession,
@@ -52,7 +57,7 @@ async def _echo(operation: str, metadata: bytes, source: Any):
 class OverflowHost(TransferHost):
     def __init__(
         self,
-        secret: str,
+        verifier: TokenVerifier,
         *,
         max_value_bytes: int = overflow.MAX_VALUE_BYTES,
         max_parked_bytes: int = 1024 * 1024 * 1024,
@@ -60,20 +65,35 @@ class OverflowHost(TransferHost):
         chunk_bytes: int = overflow.CHUNK_BYTES,
         idle_seconds: float = 60.0,
         max_sessions: int = 64,
+        max_caller_sessions: int | None = None,
     ) -> None:
+        # An upload or a parked reply belongs to the caller (its identity binds
+        # the session); a module host reading or parking one for its caller
+        # presents the caller's host token (``abi:host:<host>``), the caller
+        # itself its own ``abi:nats`` one.
+        verifier = verifier.for_audiences(
+            (NATS_AUDIENCE,), prefixes=(HOST_AUDIENCE_PREFIX,)
+        )
         super().__init__(
             overflow.PREFIX,
-            secret,
+            verifier,
             _echo,
             operations=(overflow.UPLOAD_OPERATION,),
+            # The upload is the request itself: its RPC authorizes it.
+            uploads=(overflow.UPLOAD_OPERATION,),
             chunk_bytes=chunk_bytes,
             idle_seconds=idle_seconds,
             max_sessions=max_sessions,
+            max_caller_sessions=max_caller_sessions,
             max_upload_bytes=max_value_bytes,
             max_buffered_upload_bytes=max_buffered_upload_bytes,
         )
         self.max_value_bytes = max_value_bytes
         self.max_parked_bytes = max_parked_bytes
+        # A caller's share of the parked replies: at least one whole value.
+        self.max_caller_parked_bytes = max(
+            max_value_bytes, max_parked_bytes // CALLER_SHARE
+        )
         self.parked_bytes = 0
         self._nc: Any = None
 
@@ -90,20 +110,21 @@ class OverflowHost(TransferHost):
 
     async def park(self, headers: Mapping[str, str], data: bytes) -> str:
         """Hold a reply for the request's caller; return its transfer id."""
-        caller = verify_service_token(headers.get(AUTH_HEADER, ""), self.secret)
+        context = caller_context(headers, self.verifier)
+        caller = context.principal.id
         if len(data) > self.max_value_bytes:
             raise TransferError(
                 "PAYLOAD_TOO_LARGE", "Reply exceeds the overflow value limit"
             )
         if self.parked_bytes + len(data) > self.max_parked_bytes:
             raise TransferError("RESOURCE_EXHAUSTED", "Overflow reply budget exhausted")
-        if (
-            len(self.sessions) >= self.max_sessions
-            or len(self.retiring) >= self.max_sessions
-        ):
+        held = sum(getattr(s, "parked", 0) for s in self._of_caller(context))
+        if held + len(data) > self.max_caller_parked_bytes:
             raise TransferError(
-                "RESOURCE_EXHAUSTED", "Transfer session capacity reached"
+                "RESOURCE_EXHAUSTED", "Overflow reply budget of this caller exhausted"
             )
+        # A parked reply counts against the caller it is parked for.
+        self._admit(context)
         key = f"{self.owner}:{uuid4().hex}"
         trace = serve_transfer(
             self.prefix, "reply", dict(headers), attributes={"abi.caller": caller}
@@ -117,6 +138,7 @@ class OverflowHost(TransferHost):
             touched=asyncio.get_running_loop().time(),
             trace=trace,
             parked=len(data),
+            context=context,
         )
         self.parked_bytes += len(data)
         self.sessions[key] = session
@@ -136,6 +158,8 @@ class OverflowHost(TransferHost):
         through a queue group. The caller's token keeps the session binding.
         """
         forwarded = {AUTH_HEADER: headers.get(AUTH_HEADER, "")}
+        # The caller's user is in its token (a delegation): the upload belongs
+        # to the actor and its user.
         forwarded.update({k: headers[k] for k in _TRACE_HEADERS if k in headers})
 
         async def call(subject: str, request: Any, response_type: Any) -> Any:

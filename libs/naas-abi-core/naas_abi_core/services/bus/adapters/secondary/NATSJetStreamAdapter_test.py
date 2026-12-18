@@ -64,6 +64,83 @@ def test_failed_send_is_not_replayed(method, error, monkeypatch):
         assert operation.await_count == 1
 
 
+@pytest.mark.parametrize(
+    "error", [NatsTimeoutError(), ConnectionClosedError(), MaxPayloadError()]
+)
+def test_failed_batch_is_not_replayed(error, monkeypatch):
+    with NATSJetStreamAdapter() as adapter:
+        operation = AsyncMock(side_effect=error)
+        monkeypatch.setattr(adapter, "_do_publish_many_async", operation)
+        with pytest.raises(type(error)):
+            adapter.publish_many("topic", [("a", b"1"), ("b", b"2")])
+        assert operation.await_count == 1
+
+
+# ---------------------------------------------------------------------------
+# publish_many: a bulk producer (a triple-store insert publishes one message
+# per triple) pays one broker round-trip per batch, not one per message.
+# ---------------------------------------------------------------------------
+
+
+class _RecordingConnection:
+    """Records what is published and how many times the broker is flushed."""
+
+    max_payload = 1024 * 1024
+
+    def __init__(self):
+        self.is_closed = False
+        self.sent: list[tuple[str, bytes]] = []
+        self.flushes = 0
+
+    def jetstream(self):
+        return MagicMock()
+
+    async def publish(self, subject, payload, headers=None):
+        self.sent.append((subject, payload))
+
+    async def flush(self, timeout=None):
+        self.flushes += 1
+
+    async def close(self):
+        self.is_closed = True
+
+
+def _recording_adapter(
+    monkeypatch,
+) -> tuple[NATSJetStreamAdapter, _RecordingConnection]:
+    connection = _RecordingConnection()
+
+    async def connect(url, **options):
+        return connection
+
+    monkeypatch.setattr(nats, "connect", connect)
+    return NATSJetStreamAdapter("nats://127.0.0.1:4222"), connection
+
+
+def test_publish_many_sends_every_message_in_order_and_flushes_once(monkeypatch):
+    adapter, connection = _recording_adapter(monkeypatch)
+    messages = [
+        (f"ts.insert.k{index}", f"triple {index}".encode()) for index in range(2000)
+    ]
+    try:
+        adapter.publish_many("triple_store", messages)
+    finally:
+        adapter.close()
+
+    assert connection.sent == [
+        (f"triple_store.{key}", payload) for key, payload in messages
+    ]
+    assert connection.flushes == 1
+
+
+def test_publish_many_of_nothing_does_not_connect(monkeypatch):
+    connect = AsyncMock()
+    monkeypatch.setattr(nats, "connect", connect)
+    with NATSJetStreamAdapter("nats://127.0.0.1:4222") as adapter:
+        adapter.publish_many("triple_store", [])
+    connect.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
 # Pure helpers -- routing-key translation and deterministic naming. These are
 # plain functions with no broker interaction, so unlike the bridging itself

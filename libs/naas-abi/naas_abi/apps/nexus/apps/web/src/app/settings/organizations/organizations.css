@@ -1,0 +1,47 @@
+/* platform settings / organizations (the table is the Users page's, shared styles) */
+
+.platform-orgs-logo {
+  object-fit: contain;
+}
+
+.platform-orgs-website {
+  color: var(--foreground-hex);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+
+/* The new organization page */
+
+.platform-orgs-new-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.platform-orgs-new-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.platform-orgs-new-cancel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 36px;
+  padding: 0 var(--space-4);
+  border: 1px solid hsl(var(--input));
+  background-color: var(--background-hex);
+  color: var(--foreground-hex);
+  font-size: var(--font-size-sm);
+  text-decoration: none;
+}
+
+.platform-orgs-new-cancel:hover {
+  background-color: var(--muted-bg-hex);
+}
+
+.platform-orgs-slug-hint code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+}

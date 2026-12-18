@@ -8,6 +8,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     REVIEW_APPROVED,
     REVIEW_CHANGES_REQUESTED,
     REVIEW_COMMENT,
+    AccessDeniedError,
     Branch,
     BranchNameConflictError,
     BranchNotFoundError,
@@ -24,6 +25,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     Proposal,
     ProposalNotFoundError,
     Repo,
+    RepoExistsError,
     RepoNotFoundError,
     Review,
     SourceControlError,
@@ -50,12 +52,19 @@ class InMemoryAdapter(ISourceControlAdapter):
 
     def __init__(self) -> None:
         self._users: dict[str, str] = {}  # username -> user id
+        self._owners: dict[str, str] = {}  # username -> external id
+        self._forge_users: dict[str, str] = {}  # external id -> username
         self._repos: dict[str, dict] = {}  # repo_id -> record
         self._counter = 0
 
     def _next_id(self, prefix: str) -> str:
         self._counter += 1
         return f"{prefix}-{self._counter}"
+
+    def _next_sha(self) -> str:
+        """A commit id shaped like git's (40 hexadecimal digits)."""
+        self._counter += 1
+        return f"{self._counter:040x}"
 
     def _repo(self, repo_id: str) -> dict:
         if repo_id not in self._repos:
@@ -71,10 +80,27 @@ class InMemoryAdapter(ISourceControlAdapter):
 
     # -- Port implementation ------------------------------------------------
 
-    def ensure_user(self, *, external_id: str, email: str, username: str) -> str:
+    def ensure_user(
+        self,
+        *,
+        external_id: str,
+        email: str,
+        username: str,
+        vouched_email: bool = False,
+    ) -> str:
+        bound = self._owners.get(username)
+        if bound is not None and bound != external_id:
+            raise AccessDeniedError(
+                f"Forge user {username} belongs to another principal"
+            )
         if username not in self._users:
             self._users[username] = self._next_id("user")
+        self._owners[username] = external_id
+        self._forge_users[external_id] = username
         return self._users[username]
+
+    def find_user(self, *, external_id: str) -> str | None:
+        return self._forge_users.get(external_id)
 
     def ensure_repo(
         self, *, owner: str, name: str, private: bool = True, auto_init: bool = True
@@ -82,7 +108,7 @@ class InMemoryAdapter(ISourceControlAdapter):
         repo_id = f"{owner}/{name}"
         if repo_id not in self._repos:
             branches = (
-                {"main": {"name": "main", "commit_sha": self._next_id("sha")}}
+                {"main": {"name": "main", "commit_sha": self._next_sha()}}
                 if auto_init
                 else {}
             )
@@ -99,6 +125,16 @@ class InMemoryAdapter(ISourceControlAdapter):
                 "files": {"README.md": f"# {name}\n"} if auto_init else {},
             }
         return self._to_repo(self._repos[repo_id])
+
+    def create_repo(
+        self, *, owner: str, name: str, private: bool = True, auto_init: bool = True
+    ) -> Repo:
+        repo_id = f"{owner}/{name}"
+        if any(existing.lower() == repo_id.lower() for existing in self._repos):
+            raise RepoExistsError(f"Repository {repo_id} exists")
+        return self.ensure_repo(
+            owner=owner, name=name, private=private, auto_init=auto_init
+        )
 
     def list_contents(
         self, *, repo_id: str, path: str = "", ref: str | None = None
@@ -155,7 +191,7 @@ class InMemoryAdapter(ISourceControlAdapter):
             raise BranchNotFoundError(f"{repo_id}@{branch}")
         repo.setdefault("files", {})[path] = content
         repo["empty"] = False
-        sha = self._next_id("sha")
+        sha = self._next_sha()
         if branch in repo["branches"]:
             repo["branches"][branch]["commit_sha"] = sha
         commits = repo.setdefault("commits", [])
@@ -191,7 +227,7 @@ class InMemoryAdapter(ISourceControlAdapter):
             else:
                 store[item.path] = item.content
         repo["empty"] = False
-        sha = self._next_id("sha")
+        sha = self._next_sha()
         if branch in repo["branches"]:
             repo["branches"][branch]["commit_sha"] = sha
         commits = repo.setdefault("commits", [])
@@ -261,7 +297,7 @@ class InMemoryAdapter(ISourceControlAdapter):
         repo = self._repo(repo_id)
         if name in repo["branches"]:
             raise BranchNameConflictError(f"branch '{name}' already exists")
-        sha = self._next_id("sha")
+        sha = self._next_sha()
         repo["branches"][name] = {"name": name, "commit_sha": sha}
         return Branch(name=name, commit_sha=sha, protected=name in repo["protection"])
 
@@ -455,10 +491,10 @@ class InMemoryAdapter(ISourceControlAdapter):
                 raise MergeBlockedError(
                     f"merge blocked: {approvals}/{required} required approvals"
                 )
-        sha = self._next_id("sha")
+        sha = self._next_sha()
         record["state"] = PROPOSAL_MERGED
         record["merge_sha"] = sha
         return MergeResult(merged=True, sha=sha, message="merged")
 
-    def mint_git_token(self, *, user_id: str) -> str:
+    def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
         return self._next_id("git-token")

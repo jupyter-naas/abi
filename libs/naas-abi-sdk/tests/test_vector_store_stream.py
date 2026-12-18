@@ -73,9 +73,9 @@ def test_list_documents_stream_reads_documents_frame_by_frame():
     assert [d.id for d in documents] == ["doc_1", "doc_2", "doc_3"]
     assert all(isinstance(d, VectorDocument) for d in documents)
     assert documents[0].vector == [1.0, 0.5]
-    assert documents[0].metadata == {"n": 1}
+    # An older engine's nested payload is read merged into the metadata.
+    assert documents[0].metadata == {"n": 1, "text": "row 1"}
     assert type(documents[0].metadata["n"]) is int
-    assert documents[0].payload == {"text": "row 1"}
     ((subject, operation, metadata),) = transport.opened
     assert subject == "abi.svc.vector_store.v1.transfer.open"
     request = pb.ListVectorsRequest.FromString(metadata)

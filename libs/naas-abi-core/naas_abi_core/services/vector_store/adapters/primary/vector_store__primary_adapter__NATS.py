@@ -1,29 +1,27 @@
 """NATS RPC primary adapter for the vector_store kernel domain.
 
-Exposes a real ``IVectorStorePort`` as a NATS micro-service (see
+Exposes the ``VectorStoreService`` as a NATS micro-service (see
 ``naas_abi_core/proto/vector_store/v1/vector_store.proto`` for the wire
 contract and ``naas_abi_core/proto/README.md`` for why it lives there). This
 is the server side; the matching client is
 ``VectorStoreSecondaryAdapterNATSClient``.
 
-Stage 1 auth model (see ``naas_abi_core.engine.nats_auth``): one shared
-secret, one claim -- which known first-party process holds the token. Every
-incoming request must carry a valid token in the ``Nats-Auth-Token`` header
+Auth (see ``naas_abi_core.engine.nats_auth``): every incoming request
+must carry an engine token, verified against the JWKS, in the ``Nats-Auth-Token`` header
 (``AUTH_HEADER``, imported from ``vector_store_nats_contract`` below -- that's
 a neutral module neither adapter owns, so this file and the client's don't
 depend on each other; see that module's docstring for why).
 
-Unlike ``ObjectStoragePrimaryAdapterNATS``, this adapter wraps a raw
-``IVectorStorePort`` implementation directly, not the ``VectorStoreService``
-domain wrapper: ``VectorStoreService`` composes an ``IVectorStorePort``
-adapter (it does not subclass the port) and layers on richer, event-publishing
-methods (``ensure_collection``, ``add_documents``, ``search_similar``, ...)
-that are NOT part of ``IVectorStorePort`` and so have no endpoint here at all.
-Those richer methods stay entirely local to whichever process holds the
-domain service, composed from calls to the (possibly now-remote) port
-methods below -- exactly like every other concrete ``IVectorStorePort``
-adapter (Qdrant, QdrantInMemory, SqliteVec) is wrapped by
-``VectorStoreService(adapter=...)`` today.
+The wire contract is the port's (``IVectorStorePort``): a remote
+``VectorStoreService`` backed by ``VectorStoreSecondaryAdapterNATSClient``
+composes its richer methods (``ensure_collection``, ``add_documents``, ...)
+from these calls. Every endpoint goes through this engine's
+``VectorStoreService`` through its port-shaped methods (``create_collection``,
+``store_documents``, ``search``, ``search_text``, ``update_vector``,
+``delete_vectors``, ``list_vectors``, ...), which take the port's arguments as given, so the wire
+contract is the port's while a check in the domain service covers remote
+callers too. The service emits the mutation audit events, once: a
+remote facade stays unwired for events.
 
 ``create_collection``'s ``**kwargs`` is deliberately not part of this
 contract -- see the ``.proto`` file's header comment -- so the endpoint below
@@ -41,13 +39,11 @@ import nats.micro
 import numpy as np
 from google.protobuf.message import DecodeError, Message
 from naas_abi_core import logger
-from naas_abi_core.engine.nats_auth import (
-    InvalidServiceTokenError,
-    verify_service_token,
-)
+from naas_abi_core.engine.nats_auth import TokenVerifier
 from naas_abi_core.engine.nats_dispatch import DomainRPCDispatcher
 from naas_abi_core.engine.nats_rpc import (
     RequestPayloadError,
+    authenticate_request,
     request_payload,
     respond_protobuf,
 )
@@ -59,8 +55,15 @@ from naas_abi_core.engine.nats_transfer import (
 )
 from naas_abi_core.proto.common.v1 import common_pb2
 from naas_abi_core.proto.vector_store.v1 import vector_store_pb2
+from naas_abi_core.services.iam.enforcement import authorization_error_code
+from naas_abi_core.services.iam.IAMPorts import (
+    PermissionDeniedError,
+    ResourceNotFoundError,
+)
 from naas_abi_core.services.vector_store.adapters.vector_store_nats_codec import (
     document_to_pb,
+    pb_to_document,
+    pb_to_metadata,
     pb_to_object,
     pb_to_vector,
     search_result_to_pb,
@@ -76,18 +79,13 @@ from naas_abi_core.services.vector_store.adapters.vector_store_stream_codec impo
     document_frames,
 )
 from naas_abi_core.services.vector_store.IVectorStorePort import (
+    CollectionNotFoundError,
+    EmbeddingModelLockedError,
+    InvalidCollectionNameError,
+    InvalidEmbeddingModelError,
     IVectorStorePort,
-    VectorDocument,
 )
-from naas_abi_core.services.vector_store.ontologies.modules.VectorStoreEventOntology import (
-    CollectionDeleted,
-    CollectionEnsured,
-    DocumentsAdded,
-    DocumentsDeleted,
-    DocumentUpdated,
-    VectorStoreError,
-)
-from naas_abi_proto.vector_store.values import decode_object
+from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreService
 from nats.micro.request import Request
 
 __all__ = [
@@ -103,76 +101,52 @@ _ResponseT = TypeVar("_ResponseT", bound=Message)
 
 
 class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
-    """Serves a raw ``IVectorStorePort`` over NATS RPC (request/reply).
+    """Serves the ``VectorStoreService`` over NATS RPC (request/reply).
 
     Registers one NATS micro-service endpoint per ``IVectorStorePort``
     method. Each endpoint authenticates the caller via ``Nats-Auth-Token``
-    before doing anything else, then decodes the Protobuf request, calls
-    straight through to the wrapped adapter, and encodes a Protobuf
+    before doing anything else, then decodes the Protobuf request, calls the
+    service as that caller (its ``CallContext``), and encodes a Protobuf
     response. Errors -- auth failures, anything unexpected -- are always
     reported as a normal response carrying a populated ``CallError``, never
     as a crashed handler or a raw NATS-level error.
 
-    ``IVectorStorePort`` declares no typed exceptions of its own (see
-    ``VectorStoreService`` -- every adapter call it makes is wrapped in a
-    bare ``except Exception`` that republishes a ``VectorStoreError`` event
-    and reraises), so unlike ``ObjectStoragePrimaryAdapterNATS`` there is no
-    known-exception branch to map here: every failure maps to ``INTERNAL``.
+    Besides authorization, a missing collection and an invalid name or
+    embedding model (``INVALID_ARGUMENT``), a refused change of a filled
+    collection's embedding model maps to ``EMBEDDING_MODEL_LOCKED``, a store
+    that cannot do what is asked (``NotImplementedError``, e.g. ``search_text``
+    on a backend without keyword search) to ``UNIMPLEMENTED``; every
+    other failure maps to ``INTERNAL``.
     """
 
     def __init__(
         self,
-        adapter: IVectorStorePort,
-        jwt_secret: str,
-        *,
-        event_publisher: Callable[[object], None] | None = None,
-        prepare: Callable[[], None] | None = None,
+        service: VectorStoreService | IVectorStorePort,
+        verifier: TokenVerifier,
     ) -> None:
-        self._event_publisher = event_publisher
-        # Run before each call: an engine's adapter may need initialize(),
-        # which in-process callers trigger lazily through the service.
-        self._prepare = prepare
-        self._adapter = adapter
-        self._jwt_secret = jwt_secret
+        # A bare port (tests) is served through a VectorStoreService of its own.
+        self._adapter = (
+            service
+            if isinstance(service, VectorStoreService)
+            else VectorStoreService(service)
+        )
+        self._verifier = verifier
         self._dispatch = DomainRPCDispatcher(SERVICE_NAME)
         self._service: TracedService | None = None
         self._transfer = TransferHost(
             TRANSFER_PREFIX,
-            jwt_secret,
+            verifier,
             self._transfer_frames,
             operations=("list_vectors",),
             chunk_bytes=1024 * 1024,
+            error_mapper=self._transfer_error,
         )
 
-    def _invoke(self, call, request):
-        try:
-            if self._prepare is not None:
-                self._prepare()
-            return call(request)
-        except Exception as exc:
-            operation = {
-                "_call_create_collection": "ensure_collection",
-                "_call_store_vectors": "add_documents",
-                "_call_update_vector": "update_document",
-                "_call_delete_vectors": "delete_documents",
-                "_call_delete_collection": "delete_collection",
-            }.get(call.__name__)
-            if operation:
-                self._emit(
-                    VectorStoreError(
-                        collection_name=request.collection_name,
-                        operation=operation,
-                        message=str(exc),
-                    )
-                )
-            raise
-
-    def _emit(self, event: object) -> None:
-        if self._event_publisher is not None:
-            try:
-                self._event_publisher(event)
-            except Exception as exc:  # noqa: BLE001 - audit is fail-open
-                logger.warning("NATS mutation audit failed: {}", type(exc).__name__)
+    @staticmethod
+    def _transfer_error(exc: Exception) -> tuple[str, str] | None:
+        if isinstance(exc, CollectionNotFoundError):
+            return "COLLECTION_NOT_FOUND", str(exc)
+        return None
 
     async def start(self, nc: nats.NATS) -> None:
         """Register the ``vector_store`` NATS service on ``nc``.
@@ -201,6 +175,11 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
             handler=self._handle_create_collection,
         )
         await service.add_endpoint(
+            name="set_collection_embedding_model",
+            subject=f"{SUBJECT_PREFIX}.set_collection_embedding_model",
+            handler=self._handle_set_collection_embedding_model,
+        )
+        await service.add_endpoint(
             name="delete_collection",
             subject=f"{SUBJECT_PREFIX}.delete_collection",
             handler=self._handle_delete_collection,
@@ -219,6 +198,16 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
             name="search",
             subject=f"{SUBJECT_PREFIX}.search",
             handler=self._handle_search,
+        )
+        await service.add_endpoint(
+            name="search_text",
+            subject=f"{SUBJECT_PREFIX}.search_text",
+            handler=self._handle_search_text,
+        )
+        await service.add_endpoint(
+            name="supports_text_search",
+            subject=f"{SUBJECT_PREFIX}.supports_text_search",
+            handler=self._handle_supports_text_search,
         )
         await service.add_endpoint(
             name="get_vector",
@@ -274,9 +263,7 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
         request: vector_store_pb2.ListVectorsRequest,
         emit: Callable[[bytes], bool],
     ) -> None:
-        if self._prepare is not None:
-            self._prepare()
-        with self._adapter.list_vectors_stream(
+        with self._adapter.list_documents_stream(
             request.collection_name, include_vectors=request.include_vectors
         ) as documents:
             for frame in document_frames(
@@ -296,14 +283,8 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
         response_cls: Callable[..., _ResponseT],
         call: Callable[[_RequestT], _ResponseT],
     ) -> None:
-        if not self._is_authenticated(request):
-            await self._respond_error(
-                request,
-                response_cls,
-                "UNAUTHENTICATED",
-                "missing or invalid auth token",
-                retryable=False,
-            )
+        caller = await authenticate_request(request, self._verifier, response_cls)
+        if caller is None:
             return
 
         parsed_request = request_cls()
@@ -330,9 +311,50 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
             # ONE connection (nats_runtime), so run the call on a worker thread:
             # inline it would stall every other endpoint of every service in the
             # process, plus nats-py's own PING/PONG handling.
-            response = await self._dispatch.call(
-                lambda req: self._invoke(call, req), parsed_request
+            response = await self._dispatch.call(call, parsed_request, caller)
+        except (PermissionDeniedError, ResourceNotFoundError) as exc:
+            # The caller's authorization outcome, decided by the domain.
+            await self._respond_error(
+                request,
+                response_cls,
+                authorization_error_code(exc) or "PERMISSION_DENIED",
+                str(exc),
+                retryable=False,
             )
+            return
+        except CollectionNotFoundError as exc:
+            await self._respond_error(
+                request,
+                response_cls,
+                "COLLECTION_NOT_FOUND",
+                str(exc),
+                retryable=False,
+            )
+            return
+        except (InvalidCollectionNameError, InvalidEmbeddingModelError) as exc:
+            await self._respond_error(
+                request, response_cls, "INVALID_ARGUMENT", str(exc), retryable=False
+            )
+            return
+        except EmbeddingModelLockedError as exc:
+            await self._respond_error(
+                request,
+                response_cls,
+                "EMBEDDING_MODEL_LOCKED",
+                str(exc),
+                retryable=False,
+            )
+            return
+        except NotImplementedError as exc:
+            # The engine's store cannot do it (e.g. keyword search): say so.
+            await self._respond_error(
+                request,
+                response_cls,
+                "UNIMPLEMENTED",
+                str(exc) or "not supported by this vector store",
+                retryable=False,
+            )
+            return
         except Exception:  # noqa: BLE001 - a handler must never crash the service
             logger.opt(exception=True).error(
                 f"VectorStorePrimaryAdapterNATS: unexpected error handling {request.subject!r}"
@@ -343,17 +365,6 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
             return
 
         await respond_protobuf(request, response, response_cls)
-
-    def _is_authenticated(self, request: Request) -> bool:
-        headers = request.headers or {}
-        token = headers.get(AUTH_HEADER)
-        if not token:
-            return False
-        try:
-            verify_service_token(token, self._jwt_secret)
-        except InvalidServiceTokenError:
-            return False
-        return True
 
     @staticmethod
     async def _respond_error(
@@ -399,10 +410,33 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
         self, req: vector_store_pb2.CreateCollectionRequest
     ) -> vector_store_pb2.CreateCollectionResponse:
         self._adapter.create_collection(
-            req.collection_name, req.dimension, req.distance_metric
+            req.collection_name,
+            req.dimension,
+            req.distance_metric,
+            embedding_model=req.embedding_model
+            if req.HasField("embedding_model")
+            else None,
         )
-        self._emit(CollectionEnsured(collection_name=req.collection_name))
         return vector_store_pb2.CreateCollectionResponse()
+
+    async def _handle_set_collection_embedding_model(self, request: Request) -> None:
+        await self._handle(
+            request,
+            vector_store_pb2.SetCollectionEmbeddingModelRequest,
+            vector_store_pb2.SetCollectionEmbeddingModelResponse,
+            self._call_set_collection_embedding_model,
+        )
+
+    def _call_set_collection_embedding_model(
+        self, req: vector_store_pb2.SetCollectionEmbeddingModelRequest
+    ) -> vector_store_pb2.SetCollectionEmbeddingModelResponse:
+        # Checked as ``CreateCollection`` on the collection by the service.
+        self._adapter.set_collection_embedding_model(
+            req.collection_name,
+            req.embedding_model if req.HasField("embedding_model") else None,
+            req.correct,
+        )
+        return vector_store_pb2.SetCollectionEmbeddingModelResponse()
 
     async def _handle_delete_collection(self, request: Request) -> None:
         await self._handle(
@@ -416,7 +450,6 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
         self, req: vector_store_pb2.DeleteCollectionRequest
     ) -> vector_store_pb2.DeleteCollectionResponse:
         self._adapter.delete_collection(req.collection_name)
-        self._emit(CollectionDeleted(collection_name=req.collection_name))
         return vector_store_pb2.DeleteCollectionResponse()
 
     async def _handle_list_collections(self, request: Request) -> None:
@@ -446,23 +479,8 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
     def _call_store_vectors(
         self, req: vector_store_pb2.StoreVectorsRequest
     ) -> vector_store_pb2.StoreVectorsResponse:
-        documents = [
-            VectorDocument(
-                id=doc.id,
-                vector=pb_to_vector(doc.vector)
-                if doc.HasField("vector")
-                else np.array([]),
-                metadata=decode_object(doc.metadata),
-                payload=pb_to_object(doc, "payload"),
-            )
-            for doc in req.documents
-        ]
-        self._adapter.store_vectors(req.collection_name, documents)
-        self._emit(
-            DocumentsAdded(
-                collection_name=req.collection_name, document_count=len(documents)
-            )
-        )
+        documents = [pb_to_document(doc) for doc in req.documents]
+        self._adapter.store_documents(req.collection_name, documents)
         return vector_store_pb2.StoreVectorsResponse()
 
     async def _handle_search(self, request: Request) -> None:
@@ -491,6 +509,48 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
             )
         )
 
+    async def _handle_search_text(self, request: Request) -> None:
+        await self._handle(
+            request,
+            vector_store_pb2.SearchTextRequest,
+            vector_store_pb2.SearchTextResponse,
+            self._call_search_text,
+        )
+
+    def _call_search_text(
+        self, req: vector_store_pb2.SearchTextRequest
+    ) -> vector_store_pb2.SearchTextResponse:
+        # Checked as ``search`` (``Search`` on the collection) by the service.
+        results = self._adapter.search_text(
+            req.collection_name,
+            req.query,
+            fields=list(req.fields) or None,
+            k=req.k,
+            filter=pb_to_object(req, "filter"),
+            include_vectors=req.include_vectors,
+        )
+        return vector_store_pb2.SearchTextResponse(
+            results=vector_store_pb2.SearchResultList(
+                results=[search_result_to_pb(result) for result in results]
+            )
+        )
+
+    async def _handle_supports_text_search(self, request: Request) -> None:
+        await self._handle(
+            request,
+            vector_store_pb2.SupportsTextSearchRequest,
+            vector_store_pb2.SupportsTextSearchResponse,
+            self._call_supports_text_search,
+        )
+
+    def _call_supports_text_search(
+        self, req: vector_store_pb2.SupportsTextSearchRequest
+    ) -> vector_store_pb2.SupportsTextSearchResponse:
+        # The engine's own store answers: a capability, no resource to check.
+        return vector_store_pb2.SupportsTextSearchResponse(
+            supported=bool(self._adapter.supports_text_search())
+        )
+
     async def _handle_get_vector(self, request: Request) -> None:
         await self._handle(
             request,
@@ -502,7 +562,7 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
     def _call_get_vector(
         self, req: vector_store_pb2.GetVectorRequest
     ) -> vector_store_pb2.GetVectorResponse:
-        document = self._adapter.get_vector(
+        document = self._adapter.get_document(
             req.collection_name, req.vector_id, req.include_vector
         )
         return vector_store_pb2.GetVectorResponse(
@@ -526,13 +586,7 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
             req.collection_name,
             req.vector_id,
             vector=pb_to_vector(req.vector) if req.HasField("vector") else None,
-            metadata=pb_to_object(req, "metadata"),
-            payload=pb_to_object(req, "payload"),
-        )
-        self._emit(
-            DocumentUpdated(
-                collection_name=req.collection_name, document_id=req.vector_id
-            )
+            metadata=pb_to_metadata(req),
         )
         return vector_store_pb2.UpdateVectorResponse()
 
@@ -548,11 +602,6 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
         self, req: vector_store_pb2.DeleteVectorsRequest
     ) -> vector_store_pb2.DeleteVectorsResponse:
         self._adapter.delete_vectors(req.collection_name, list(req.vector_ids))
-        self._emit(
-            DocumentsDeleted(
-                collection_name=req.collection_name, document_count=len(req.vector_ids)
-            )
-        )
         return vector_store_pb2.DeleteVectorsResponse()
 
     async def _handle_count_vectors(self, request: Request) -> None:
@@ -566,7 +615,7 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
     def _call_count_vectors(
         self, req: vector_store_pb2.CountVectorsRequest
     ) -> vector_store_pb2.CountVectorsResponse:
-        count = self._adapter.count_vectors(req.collection_name)
+        count = self._adapter.get_collection_size(req.collection_name)
         return vector_store_pb2.CountVectorsResponse(count=count)
 
     async def _handle_list_vectors(self, request: Request) -> None:
@@ -611,6 +660,7 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
                 dimension=info.dimension,
                 distance_metric=info.distance_metric,
                 size=info.size,
+                embedding_model=info.embedding_model,
             )
         )
 

@@ -2,6 +2,272 @@
 
 <!-- version list -->
 
+## v6.1.1 (2026-12-16)
+
+### Performance Improvements
+
+- **people**: No request waits for the curation graph
+  ([`6f09e79`](https://github.com/jupyter-naas/abi/commit/6f09e79ea3d924c3217f9e19cac3d237d1d86046))
+
+- **people**: Search a directory in memory through a word index
+  ([`e319efe`](https://github.com/jupyter-naas/abi/commit/e319efec0e49579d778be0ee28af3cf90b8fcac5))
+
+
+## v6.1.0 (2026-12-16)
+
+### Bug Fixes
+
+- **people**: A chosen source name finds the person kept, and only them
+  ([`3c41ddc`](https://github.com/jupyter-naas/abi/commit/3c41ddce41fb186a1c48510b7601ea5780962861))
+
+### Features
+
+- **people**: Keep LinkedIn names apart from edited labels, merge duplicates
+  ([`62d9fdc`](https://github.com/jupyter-naas/abi/commit/62d9fdc6b0c3bc1f22f9d7b5d6cabfead330a3a1))
+
+
+## v6.0.0 (2026-12-16)
+
+### Documentation
+
+- **core, sdk, marketplace**: Remove the engine invocation routes from the text
+  ([`b022054`](https://github.com/jupyter-naas/abi/commit/b0220540ee2af3d9e50f1ed54e8d54f5b1d2eb57))
+
+### Features
+
+- **core, nexus**: Remove the engine invocation routes and ABI_API_KEY
+  ([`c742e75`](https://github.com/jupyter-naas/abi/commit/c742e75321dff7da03c594da489cc8da6d19723f))
+
+- **nexus, marketplace**: Stop reading and accepting ABI_API_KEY
+  ([`df3e2e8`](https://github.com/jupyter-naas/abi/commit/df3e2e860535bff1f2f8176570e71055903c1d99))
+
+### Breaking Changes
+
+- **core, nexus**: The engine routes /agents, /pipelines, /workflows and /tools are removed (404),
+  and the engine ignores ABI_API_KEY (one warning at start). Replacements: for /agents, Nexus
+  /api/v1/chat/completions with a personal key abi_pk_ (module:UseAgent in a workspace); for
+  /workflows and /pipelines, Nexus /api/workflows (platform admins) or
+  /api/workspaces/{id}/workflows (module:RunWorkflow, module:RunPipeline) with a personal key,
+  through the workflow.<slug> / pipeline.<slug> bridge (NATS mode only); for /tools, none until the
+  rework (follow-up proposal 259). Guarded module routes and /app-html/ accept only a registered
+  validator (an abi_gk_ link and its cookie on /app-html/); the old key gets 401. /openapi.json is
+  not mounted when the docs are off. Code that imports naas_abi_core.apps.api.abi_api_key_auth,
+  oauth2_scheme, api_key_scheme or is_token_valid must change: app_html_auth has routed_path,
+  extract_app_html_token, require_app_html_token, AppHtmlAuthMiddleware and
+  register_app_html_token_validator.
+
+
+## v5.2.0 (2026-12-09)
+
+### Bug Fixes
+
+- **people**: Guard chosen names, drops and renames against other graphs' datasets
+  ([#1940](https://github.com/jupyter-naas/abi/pull/1940),
+  [`6954d99`](https://github.com/jupyter-naas/abi/commit/6954d994142a32a9b697659e49566529e063f44c))
+
+- **people**: Keep the registry's rows, re-run a failed switch, lower-case registry
+  ([#1940](https://github.com/jupyter-naas/abi/pull/1940),
+  [`2a3db9a`](https://github.com/jupyter-naas/abi/commit/2a3db9ad4bba3742cc8e5e3b7a5e615aa7eedb7f))
+
+### Features
+
+- **people**: Dataset names chosen by the instance, with a description
+  ([#1940](https://github.com/jupyter-naas/abi/pull/1940),
+  [`e650d75`](https://github.com/jupyter-naas/abi/commit/e650d759a6a568154ca7e8df44d740715fbe5b2e))
+
+### Testing
+
+- **people**: Neutral names in the registry resolver tests
+  ([#1940](https://github.com/jupyter-naas/abi/pull/1940),
+  [`e31e06a`](https://github.com/jupyter-naas/abi/commit/e31e06a9bf38680ad320969dbc98e350fa5b314f))
+
+
+## v5.1.1 (2026-12-09)
+
+### Bug Fixes
+
+- **marketplace**: Give as_api overrides Expose's signature and load the document pipelines again
+  ([#1930](https://github.com/jupyter-naas/abi/pull/1930),
+  [`cd56fbe`](https://github.com/jupyter-naas/abi/commit/cd56fbec3c62bfdad067dae05045105267320503))
+
+### Documentation
+
+- **ontology**: Add missing definitions and fix circular ones
+  ([`bdf7351`](https://github.com/jupyter-naas/abi/commit/bdf73519e4fdc1e07ae16a99886f463b8b8b882d))
+
+
+## v5.1.0 (2026-12-03)
+
+### Features
+
+- **document**: The vector pipelines record their collection's embedding model
+  ([`d4e4862`](https://github.com/jupyter-naas/abi/commit/d4e4862100c066809a259df7f2e2a3c52d132996))
+
+### Refactoring
+
+- Callers write and read the vector's metadata, no nested payload
+  ([#1749](https://github.com/jupyter-naas/abi/pull/1749),
+  [`dd16631`](https://github.com/jupyter-naas/abi/commit/dd166314af21947869462279c09cb61ab57c943d))
+
+
+## v5.0.0 (2026-11-19)
+
+### Bug Fixes
+
+- **x**: Spend caps, ledger, app upgrade path and threads (audit of #1423)
+  ([`ea62f98`](https://github.com/jupyter-naas/abi/commit/ea62f986e0a6dab35fe7179e1377bc2dfbf5898f))
+
+### Chores
+
+- Maintenance across core, nexus, marketplace and deploy templates
+  ([`232291c`](https://github.com/jupyter-naas/abi/commit/232291c110f3961bfeabc00fbcc3db6c1dc72537))
+
+### Features
+
+- **marketplace**: X as a remote module, in-engine x removed (#1423, #1425-#1428)
+  ([`113b1e9`](https://github.com/jupyter-naas/abi/commit/113b1e9d232e4fd35960e15c69e91278cef8ac25))
+
+### Breaking Changes
+
+- **marketplace**: Naas_abi_marketplace.applications.x is removed. Run the remote module with
+  X_CONFIG_FILE (the old config: block, without bearer_token), and run reprocess_tweet_envelopes
+  once with force: true to rebuild the dataset in the module's namespace.
+
+
+## v4.0.0 (2026-11-16)
+
+### Bug Fixes
+
+- **marketplace**: Correct copy-pasted application dependencies
+  ([`6d3354a`](https://github.com/jupyter-naas/abi/commit/6d3354a283f9300ac90f0b2f967b44e8f104771a))
+
+- **marketplace**: Remote modules read their secrets under their module id
+  ([`c9bb752`](https://github.com/jupyter-naas/abi/commit/c9bb7525fab81bb7e094060d3f485d924e66d6d0))
+
+### Chores
+
+- **marketplace**: Refresh uv.lock after the application extras cleanup
+  ([`799693e`](https://github.com/jupyter-naas/abi/commit/799693e707f07aa8dca0e88b222840f7db9b0fd6))
+
+### Documentation
+
+- **marketplace**: Drop the removed application modules from the README and reference
+  ([`e94a91d`](https://github.com/jupyter-naas/abi/commit/e94a91d77c1e0e3641d2ee93ac48dbbd2c4630c3))
+
+- **marketplace**: Keep git in-engine, leave openrouter to ai.openrouter
+  ([`b27fc8e`](https://github.com/jupyter-naas/abi/commit/b27fc8e0efec7ab9a28362306b7e3ed91812c145))
+
+### Features
+
+- **marketplace**: Port arxiv to a remote module
+  ([`4dfdce1`](https://github.com/jupyter-naas/abi/commit/4dfdce1938fca719f6a2a7f1b94dcf0612f977ab))
+
+- **marketplace**: Port github to a remote module
+  ([`376cf5e`](https://github.com/jupyter-naas/abi/commit/376cf5eac171ded06cd9bee809042ded75407878))
+
+- **marketplace**: Port google_search to a remote module
+  ([`962f741`](https://github.com/jupyter-naas/abi/commit/962f741046db2367d4bca76b4671941b8d761550))
+
+- **marketplace**: Port linkedin to a remote module; connections import moves to people
+  ([`52fa1e4`](https://github.com/jupyter-naas/abi/commit/52fa1e4b1f6dba256a5f9b5adc85adc1c15bf042))
+
+- **marketplace**: Port powerpoint to a remote module, with a bundled template
+  ([`b00f529`](https://github.com/jupyter-naas/abi/commit/b00f52939f0fbea5a1e04ee3e4030a8c5d55d27b))
+
+- **marketplace**: Port pubmed to a remote module
+  ([`6108ada`](https://github.com/jupyter-naas/abi/commit/6108ada82a98fe3713a5e2cc37d8d5c95ed6fb1f))
+
+- **marketplace**: Port sanax to a remote module
+  ([`d87f5c1`](https://github.com/jupyter-naas/abi/commit/d87f5c186d7088658368ca5136cced5acab2c812))
+
+- **marketplace**: Port the naas agent and integration to a remote module
+  ([`9d13d20`](https://github.com/jupyter-naas/abi/commit/9d13d207f77430640aaa0a974ae17181dfe98972))
+
+- **marketplace**: Port yahoofinance, postgres, sec_gov and nebari to remote modules
+  ([`477ce6e`](https://github.com/jupyter-naas/abi/commit/477ce6ef3aa7cf2172a39707dfe8ffbb41b51762))
+
+- **marketplace**: Remote application modules package with Pennylane pilot
+  ([`1f6b35e`](https://github.com/jupyter-naas/abi/commit/1f6b35e3a795803e5d805fd6e87e4d845a281d93))
+
+### Refactoring
+
+- **marketplace**: Remove the 27 placeholder application agents
+  ([`18f7c65`](https://github.com/jupyter-naas/abi/commit/18f7c6540775c0212607a758ba4d99547de0d20c))
+
+- **marketplace**: Remove the in-engine applications that run as remote modules
+  ([`575677b`](https://github.com/jupyter-naas/abi/commit/575677b498ac191b68fbd5b4538046ebbd2bbe17))
+
+### Breaking Changes
+
+- **marketplace**: A configuration that loads one of the removed modules fails at load. Remove the
+  entry and run the remote module instead; credentials become engine secrets. See
+  naas_abi_marketplace/applications/AGENTS.md.
+
+
+## v3.66.0 (2026-11-16)
+
+### Bug Fixes
+
+- **anthropic**: Type the dummy engine passed to EngineProxy in on_load_test
+  ([`423eaec`](https://github.com/jupyter-naas/abi/commit/423eaec3fc0ca2b040ed992789c254cecaca0b3b))
+
+### Features
+
+- **anthropic**: Add the Claude 5.5 generation models (Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.1)
+  ([`9c4b22d`](https://github.com/jupyter-naas/abi/commit/9c4b22da0f55866add94eb764b73b7588310679e))
+
+### Testing
+
+- **x_proxy**: The first-request migration test registers containers, as main's IAM names them
+  ([`8fd86cf`](https://github.com/jupyter-naas/abi/commit/8fd86cf9068b7f00a82ef65dd4d2547f9090e97f))
+
+
+## v3.65.0 (2026-11-07)
+
+### Bug Fixes
+
+- **agent**: PowerPointAgent's copy takes keep too; the sub-agent copy helper is public
+  ([`5a6f7c0`](https://github.com/jupyter-naas/abi/commit/5a6f7c022a3ddae7cf9f3949ef765338ec19a56f))
+
+- **iam**: An old-grammar owner holds only old-grammar scopes, by the old rules
+  ([`1e1fbaf`](https://github.com/jupyter-naas/abi/commit/1e1fbaf4d8ba1cf1d42edb7d89fabfd97097d583))
+
+- **marketplace**: Dagster bodies and the matched-tweets backfill have an identity
+  ([`c395a87`](https://github.com/jupyter-naas/abi/commit/c395a871f49728d32559fbbfd389490c55d54483))
+
+### Documentation
+
+- Module scopes, declared catalogs and the upgrade note
+  ([`d739301`](https://github.com/jupyter-naas/abi/commit/d73930148c9312a6624717408c80305fce3f0a20))
+
+### Features
+
+- **core**: Engine tokens, service keys, module manifests and broker confinement
+  ([`5427041`](https://github.com/jupyter-naas/abi/commit/54270410aee2bcba731e258f8008492060e50140))
+
+- **core**: Identity service verifies OIDC providers' tokens
+  ([`a973f51`](https://github.com/jupyter-naas/abi/commit/a973f51f97a4657221c420963c175e177e3353af))
+
+- **core**: The data services enforce IAM in their domain services
+  ([`1de96d7`](https://github.com/jupyter-naas/abi/commit/1de96d776ab46fa45b4cb10f4ddf1dd96d0806a8))
+
+- **nexus**: Every authorization decision goes through IAM
+  ([`6eeb927`](https://github.com/jupyter-naas/abi/commit/6eeb9275d0748bf16f3837c081bfbc3ab5eb2804))
+
+
+## v3.64.1 (2026-11-05)
+
+### Bug Fixes
+
+- **marketplace**: Install CPU-only torch for docling
+  ([`384aeab`](https://github.com/jupyter-naas/abi/commit/384aeab7b2189bd23246b0a874d926b210686327))
+
+### Documentation
+
+- Point workflow documentation at durable workflows and remote classes
+  ([`029846a`](https://github.com/jupyter-naas/abi/commit/029846a2c7340f39e561be0de8e40d8b386f0021))
+
+
 ## v3.64.0 (2026-11-02)
 
 ### Bug Fixes

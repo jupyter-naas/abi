@@ -15,6 +15,8 @@ secret/
 ├── SecretPorts.py     # ISecretService, ISecretAdapter, SecretAuthenticationError
 ├── Secret.py          # public service
 ├── Secret_test.py
+├── iam_catalog.py     # IAM action catalog and seals (idp/, iam/ keys)
+├── Secret_authorization_test.py  # authorization contract
 ├── adaptors/secondary/
 │   ├── Base64Secret.py
 │   ├── NaasSecret.py
@@ -52,9 +54,9 @@ list() -> Dict[str, str | None]                     # merged view (earlier overr
 
 | Adapter | Backend / Notes |
 |---|---|
-| `DotenvSecretSecondaryAdaptor(path=".env", read_only=False, environment_first=False)` | Reads / writes `.env` files with thread-safe locking; reads fall back to the process environment. `read_only=True` serves a file another process owns (e.g. a volume mounted `:ro`): `set` / `remove` skip it, so the fan-out still writes to the other adapters, and a `remove` leaves the key served from the file. `environment_first=True` reads the environment before the file, matching how `{{ secret.X }}` is rendered |
-| `NaasSecret(naas_api_key, naas_api_url=None)` | Naas API over HTTPS (Bearer token) |
-| `Base64Secret(secret_adapter, base64_secret_key)` | **Decorator** — wraps another adapter; encodes / decodes a base64 dotenv blob under a single key |
+| `DotenvSecretSecondaryAdaptor(path=".env", read_only=False, environment_first=False)` | Reads / writes `.env` files with thread-safe locking; reads fall back to the process environment. The file keeps only names docker compose reads (`[A-Za-z0-9_.[\]-]+`, `COMPOSE_NAME`, checked against compose v5.6); other keys, such as the engine's own `iam/...` and `idp/...` keys, go to the sidecar `<path>.sidecar` (mode 0600, not set in `os.environ`), since compose reads the project's `.env` too and refuses the whole file over one `/`. Reads cover both files. Opening the adapter never writes: `move_keys_to_sidecar(path)` moves such keys an earlier version wrote into the file (each file rewritten once, the lines as they are). `SecretAdapterConfiguration.load` runs it before opening a dotenv adapter that is not `read_only`, and `abi deploy local` before compose reads `.env`; the bootstrap adapter the config loader opens to resolve `ENV` only reads. `read_only=True` serves a file another process owns (e.g. a volume mounted `:ro`): `set` / `remove` skip it, so the fan-out still writes to the other adapters, and a `remove` leaves the key served from the file. `environment_first=True` reads the environment before the file, matching how `{{ secret.X }}` is rendered |
+| `NaasSecret(naas_api_key, naas_api_url=None)` | Naas API over HTTPS (Bearer token); a 401 raises `SecretAuthenticationError` naming the URL, never the key |
+| `Base64Secret(secret_adapter, base64_secret_key)` | **Decorator** — wraps another adapter; keeps every secret in one base64 JSON object under a single key. Values are literal (no interpolation, no line syntax); an older dotenv blob is read without interpolation and rewritten as JSON on the next write |
 
 ## Instantiation
 
@@ -72,6 +74,48 @@ secret = Secret(adapters=[
     NaasSecret(naas_api_key=os.environ["NAAS_API_KEY"]),
 ])
 ```
+
+## Authorization
+
+Every operation is checked in the domain service against IAM
+(`ResourceGuard`, see "Enforcing in a data service" in
+[`../iam/AGENTS.md`](../iam/AGENTS.md)),
+for the caller of the current `CallContext`, so in process and over NATS answer
+the same. The catalog is `iam_catalog.py`, registered by the serving engine at
+boot. A caller who cannot see a resource gets the default, as for a missing key; one who can see it but not
+act gets `PermissionDeniedError` (`PERMISSION_DENIED`). A service not wired into
+an engine with IAM (a library use, a NATS facade whose server checks) does not
+check. The contract test is `Secret_authorization_test.py`: no policy, granted and denied
+principals, in process and over NATS.
+
+Resource type: `secret/<key>` (`opaque`, so `/` is `%2F`), placed by key prefix.
+
+| Action | Level | Resource | Subject (`abi.svc.secret.v1.`) |
+|---|---|---|---|
+| `List` | list | each `secret/<key>` | `list` |
+| `Get` | read | `secret/<key>` | `get` |
+| `Set` | write | `secret/<key>` | `set` |
+| `Remove` | write | `secret/<key>` | `remove` |
+
+* **Keys are validated before the check.** IAM percent-encodes an id, so any
+  string matches a prefix pattern whatever follows the prefix; a store that
+  interpolated the raw string would run something else (a newline is `%0A` for
+  the check and a second line in `.env`). A key must match
+  `[A-Za-z0-9_./:-]+` (`checked_key` in `SecretPorts.py`): `set` and `remove`
+  raise `InvalidSecretKey` (`INVALID_ARGUMENT` over NATS) with no denied or
+  not-found oracle, the dotenv adapter checks again, and `get` of any other key
+  returns the default, since no such key exists.
+* `get` of a key the caller may not see returns `default`; `set` and `remove`
+  raise `ResourceNotFoundError` (`NOT_FOUND`).
+* `list` returns the keys the caller may `List`, with a value only where it may
+  also `Get`.
+* Seals (`SEALS`): `idp/` keys belong to the built-in IdP and `iam/` keys to
+  the engine (the sealed `iam/` secrets hold IAM's signing keys), wherever a
+  placement puts them (`abi:secret:secret/idp%2F*` and `abi:*/secret:secret/idp%2F*`,
+  `names.anywhere`); no policy opens them to
+  anyone else.
+* The endpoint's allowlist (`NATS RPC adapters` below) is checked first, so
+  a module granted `secret:*` still reaches only its own prefix.
 
 ## Tests
 
@@ -95,11 +139,32 @@ uv run pytest libs/naas-abi-core/naas_abi_core/services/secret/adaptors/secondar
 protobuf endpoints. `adaptors/secondary/SecretSecondaryAdapterNATSClient.py` implements the outbound
 port. Wire contracts live under `naas_abi_core/proto/secret/v1/`.
 
+Every primary runs its domain call as the verified caller: it authenticates the
+request with `nats_rpc.authenticate_request` (built on `engine/nats_identity.py`,
+it answers a refusal itself) and hands that `CallContext`
+(`engine/call_context.py`) to its dispatcher. The actor is the
+token's identity; the user it acts for is named by the token itself: a
+delegated token (`abi:delegated:agent`, `act` the acting service, `sub` the user)
+made by IAM's token exchange, never a header (the old `Abi-On-Behalf-Of` header is
+refused); trace and container come from the request's `context`. Never read identity from request fields
+(`principal_id` and `tenant_id` are reserved). Clients of `api` and `engine` send a
+delegation for the current call's user, and the call's trace and container. The domain service then authorizes per key (see
+"Authorization"), and the endpoint stays an allowlist, a layer before IAM
+(`secret_nats_contract.may_use`, answered `PERMISSION_DENIED`): `engine` reaches every name but `idp/...`, `idp` its own,
+any other service account only the names under its own prefix (`<module id>/...`
+for a module), a user nothing; in `get`, `set`, `remove` and `list`. IAM's
+signing keys, the broker's passwords and the callout seed live in this store, so
+a module granted `secret:*` must never reach them.
+
+A backend's refusal of its own credential (`SecretAuthenticationError`) is answered
+`SECRET_AUTH_FAILED` with a fixed message: what the adapter put in its error never
+reaches a caller.
+
 Clients inherit connection, JWT renewal, deadlines, and error handling from
 `naas_abi_core.engine.nats_rpc.NatsRPCClient`; keep domain conversion and exception
 mapping in the adapter. Primaries use `respond_protobuf` for bounded replies.
 Requests and replies above the broker limit (8 MiB, or lower) overflow as
-transfer frames up to 256 MiB (docs/adr/20261003_nats-rpc-overflow.md); above
+transfer frames up to 256 MiB (`naas_abi_core/engine/nats_rpc.py`); above
 that, at the overflow host's capacity, or with an older peer, the call fails
 with non-retryable `PAYLOAD_TOO_LARGE`. Micro-service error headers raise
 instead of becoming an empty success. Overflowed values are held whole in

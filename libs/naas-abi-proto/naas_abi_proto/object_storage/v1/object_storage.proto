@@ -1,6 +1,6 @@
 // NATS-RPC contract for the object_storage kernel domain.
 // Mirrors naas_abi_core/services/object_storage/ObjectStoragePort.py 1:1 for
-// the non-streaming methods. See docs/specs/rfcs/20260910_distributed-modules-nats-jetstream.md.
+// the non-streaming methods.
 //
 // Scope of this v1 contract, deliberately: `get_object_stream`/`put_object_stream`
 // are NOT included. Streaming multi-gigabyte binary content through a single
@@ -10,7 +10,7 @@
 // this contract MUST reject those two operations explicitly rather than
 // silently buffering a stream into memory.
 //
-// Subjects (see "Protobuf contract shapes" in the RFC):
+// Subjects:
 //   abi.svc.object_storage.v1.get_object
 //   abi.svc.object_storage.v1.put_object
 //   abi.svc.object_storage.v1.delete_object
@@ -82,12 +82,31 @@ message ListObjectsResponse {
 message ListObjectsRecursiveRequest {
   abi.common.v1.CallContext context = 1;
   string prefix = 2;
+  // Answer `summaries` (each object's size) instead of `keys`. A server that
+  // predates the field answers `keys`: the client then knows it cannot.
+  bool with_sizes = 3;
+  // With `with_sizes`: stop listing past this many objects, or past this many
+  // bytes in total, and say so (`ObjectSummaries.truncated`).
+  optional int64 max_objects = 4;
+  optional int64 max_bytes = 5;
 }
 message ListObjectsRecursiveResponse {
   oneof result {
     Keys keys = 1;
     abi.common.v1.CallError error = 2;
+    ObjectSummaries summaries = 3;
   }
+}
+
+message ObjectSummary {
+  string path = 1;
+  int64 size_bytes = 2;
+  optional google.protobuf.Timestamp modified_time = 3;
+}
+message ObjectSummaries {
+  repeated ObjectSummary objects = 1;
+  // The listing stopped at a limit of the request: more objects lie under the prefix.
+  bool truncated = 2;
 }
 
 message Keys {

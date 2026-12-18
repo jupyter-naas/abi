@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { toast } from '@/components/ui/toast';
 import { createDeferredStorage } from '@/lib/deferred-storage';
 import type { WorkspaceFeatureFlags } from '@/lib/feature-access';
 import { DEFAULT_NAV_ORDER, mergeNavOrder } from '@/lib/sidebar-nav';
@@ -15,7 +16,7 @@ import {
 } from '@/lib/slides-pane-conversation';
 import { sheetsPaneConversationKey, dropSheetsPaneConversationKeys } from '@/lib/sheets-pane-conversation';
 import { conversationTitleFromPrompt } from '@/lib/office-auto-title';
-import { useAuthStore } from './auth';
+import { hasSession, useAuthStore } from './auth';
 import { useDocumentsStore } from './documents';
 import { useSlidesStore } from './slides';
 import { getApiUrl } from '@/lib/config';
@@ -151,6 +152,21 @@ export const PRESET_COLORS = [
   { name: 'Yellow', value: '#eab308' },
 ];
 
+/**
+ * The accent presets: the same hues, dark enough to read on white (WCAG AA 4.5:1), which
+ * the API asks of a new accent (`lib/accent-contrast.ts`).
+ */
+export const ACCENT_PRESET_COLORS = [
+  { name: 'Green', value: '#15803d' },
+  { name: 'Blue', value: '#2563eb' },
+  { name: 'Purple', value: '#9333ea' },
+  { name: 'Pink', value: '#db2777' },
+  { name: 'Orange', value: '#c2410c' },
+  { name: 'Red', value: '#dc2626' },
+  { name: 'Cyan', value: '#0e7490' },
+  { name: 'Yellow', value: '#a16207' },
+];
+
 export interface Workspace {
   id: string;
   name: string;
@@ -161,6 +177,11 @@ export interface Workspace {
   group?: string;
   /** Organization the workspace belongs to (Organization Settings links). */
   organizationId?: string;
+  /** Its organization's name and slug: the Workspaces list groups by them. */
+  organizationName?: string;
+  organizationSlug?: string;
+  /** The organization's own square logo (the Workspaces list's headings). */
+  organizationLogoUrl?: string;
   ownerId?: string;
   icon?: string;
   color?: string;
@@ -171,8 +192,6 @@ export interface Workspace {
   updatedAt: Date;
   currentUserRole?: string;
   featureFlags?: WorkspaceFeatureFlags;
-  platformDriveEnabled?: boolean;
-  systemDriveEnabled?: boolean;
   isDemo?: boolean;
 }
 
@@ -186,14 +205,46 @@ export interface GitCommit {
 }
 
 // Sidebar expandable sections
-export type SidebarSection = 'home' | 'workspaces' | 'maps' | 'chat' | 'search' | 'files' | 'datasets' | 'code' | 'slides' | 'documents' | 'sheets' | 'tasks' | 'ontology' | 'graph' | 'apps' | 'marketplace' | 'settings' | 'events' | 'infrastructure';
+export type SidebarSection = 'home' | 'workspaces' | 'maps' | 'chat' | 'search' | 'files' | 'datasets' | 'vectors' | 'code' | 'slides' | 'documents' | 'sheets' | 'tasks' | 'orchestrations' | 'ontology' | 'graph' | 'apps' | 'marketplace' | 'settings';
 
+// Lab left the dock; Events moved to Platform Settings › System › Events.
 // `board` is the panel id Tasks had before its rename.
-const RETIRED_PANEL_SECTIONS = new Set<string>(['lab', 'board']);
+// Infrastructure is in Settings › Platform › System now; Settings is a full-screen shell with its own column.
+const RETIRED_PANEL_SECTIONS = new Set<string>(['lab', 'events', 'board', 'infrastructure', 'settings']);
 
 /** Home is a full-bleed desk. Workspaces is a mark-owned directory. Neither is a last-panel restore target. */
 export function isTransientPanelSection(section: SidebarSection | null): boolean {
   return section === 'home' || section === 'workspaces';
+}
+
+type PersistedPanelSections = {
+  expandedSections?: unknown;
+  activePanelSection: SidebarSection | null;
+  lastActivePanelSection: SidebarSection | null;
+};
+
+/**
+ * Drops, from a stored state, the sections the dock no longer has (a column that
+ * would open empty) and the transient ones, which are never restored.
+ */
+export function dropRetiredPanelSections<T extends PersistedPanelSections>(state: T): void {
+  if (Array.isArray(state.expandedSections)) {
+    state.expandedSections = state.expandedSections.filter(
+      (section) => !RETIRED_PANEL_SECTIONS.has(section),
+    );
+  }
+  if (
+    isTransientPanelSection(state.activePanelSection)
+    || RETIRED_PANEL_SECTIONS.has(state.activePanelSection ?? '')
+  ) {
+    state.activePanelSection = null;
+  }
+  if (
+    isTransientPanelSection(state.lastActivePanelSection)
+    || RETIRED_PANEL_SECTIONS.has(state.lastActivePanelSection ?? '')
+  ) {
+    state.lastActivePanelSection = null;
+  }
 }
 
 export interface OpenAppModule {
@@ -252,6 +303,10 @@ interface WorkspaceState {
   contextPanelOpen: boolean;
   toggleContextPanel: () => void;
   setContextPanelOpen: (open: boolean) => void;
+  /** The Activity panel (recent changes), beside the Abi pane. Not persisted. */
+  activityPanelOpen: boolean;
+  toggleActivityPanel: () => void;
+  setActivityPanelOpen: (open: boolean) => void;
   /** Width of the dock (icon nav). Persisted. Same default as the feature column. */
   dockWidth: number;
   setDockWidth: (width: number) => void;
@@ -379,6 +434,10 @@ interface WorkspaceState {
   applyWorkspaceTheme: (workspaceId: string, updates: Partial<WorkspaceTheme>) => void;
   getCurrentWorkspace: () => Workspace | null;
   fetchWorkspaces: () => Promise<void>;
+  /** Whether the API answered the workspaces once since the page loaded (never persisted):
+   *  until then the app waits (`useWorkspacesReady`), rather than showing no client workspace,
+   *  no colors, or "no workspace" while the API starts. */
+  workspacesReady: boolean;
 
   // Branch actions
   createBranch: (name: string, description?: string, baseBranchId?: string) => WorkspaceBranch;
@@ -533,6 +592,27 @@ const mapApiConversation = (conversation: ApiConversation): Conversation => ({
   archived: Boolean(conversation.archived),
 });
 
+/** What a workspace change drops from the Abi pane: it closes, and forgets the
+ *  previous workspace's threads and agent. It reopens on an agent of the new
+ *  workspace (agents sync binds its default, or Abi), never one kept in memory:
+ *  messages sent from it ran with the old workspace's agent (#1967). */
+function paneResetOnWorkspaceChange(): Pick<
+  WorkspaceState,
+  | 'contextPanelOpen'
+  | 'paneConversationId'
+  | 'paneOpenTabIds'
+  | 'paneAgent'
+  | 'paneAgentExplicitlySelected'
+> {
+  return {
+    contextPanelOpen: false,
+    paneConversationId: null,
+    paneOpenTabIds: [],
+    paneAgent: '',
+    paneAgentExplicitlySelected: false,
+  };
+}
+
 /** In-flight GET /api/workspaces, shared by concurrent fetchWorkspaces() callers. */
 let inFlightWorkspacesFetch: Promise<void> | null = null;
 
@@ -587,6 +667,9 @@ export const useWorkspaceStore = create<WorkspaceState>()(
   contextPanelOpen: false,
   toggleContextPanel: () => set((state) => ({ contextPanelOpen: !state.contextPanelOpen })),
   setContextPanelOpen: (open) => set({ contextPanelOpen: open }),
+  activityPanelOpen: false,
+  toggleActivityPanel: () => set((state) => ({ activityPanelOpen: !state.activityPanelOpen })),
+  setActivityPanelOpen: (open) => set({ activityPanelOpen: open }),
   dockWidth: DOCK_WIDTH_DEFAULT,
   setDockWidth: (width) => set({ dockWidth: clampDockWidth(width) }),
   sectionPanelWidth: 256,
@@ -1073,12 +1156,11 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         id,
       ),
       activeConversationId: null,
-      // Pane tabs are workspace-scoped. Leaving paneConversationId on a thread
-      // from the previous workspace made send update a hidden conversation while
-      // the right pane stayed empty (composer cleared, nothing visible).
-      ...(state.currentWorkspaceId !== id
-        ? { paneConversationId: null, paneOpenTabIds: [] as string[] }
-        : {}),
+      // The pane is workspace-scoped: its tabs, and its agent. Leaving
+      // paneConversationId on a thread from the previous workspace made send
+      // update a hidden conversation while the right pane stayed empty; leaving
+      // paneAgent sent with the previous workspace's agent.
+      ...(state.currentWorkspaceId !== id ? paneResetOnWorkspaceChange() : {}),
     }));
     if (previousId !== id) {
       // Selected slugs are not workspace-keyed. A leftover deck/doc from the
@@ -1106,7 +1188,9 @@ export const useWorkspaceStore = create<WorkspaceState>()(
     if (!targetWorkspaceId) return;
 
     try {
-      const { authFetch } = await import('./auth');
+      const { authFetch, useAuthStore } = await import('./auth');
+      // The person's conversations are private: in a view they are not asked for.
+      if (useAuthStore.getState().view) return;
       const response = await authFetch(
         `/api/chat/conversations?workspace_id=${encodeURIComponent(targetWorkspaceId)}`
       );
@@ -1246,6 +1330,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
   // GIT-BASED WORKSPACE SYSTEM
   // ============================================
   workspaces: [],
+  workspacesReady: false,
   currentWorkspaceId: null,
   recentWorkspaceIds: [],
   recentCommits: [],
@@ -1283,6 +1368,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         state.currentWorkspaceId,
         workspace.id,
       ),
+      ...paneResetOnWorkspaceChange(),
     }));
 
     return workspace;
@@ -1293,6 +1379,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       workspaces: state.workspaces.filter((w) => w.id !== id),
       currentWorkspaceId: state.currentWorkspaceId === id ? null : state.currentWorkspaceId,
       recentWorkspaceIds: state.recentWorkspaceIds.filter((recentId) => recentId !== id),
+      ...(state.currentWorkspaceId === id ? paneResetOnWorkspaceChange() : {}),
     }));
   },
 
@@ -1304,6 +1391,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         state.currentWorkspaceId,
         id,
       ),
+      ...(state.currentWorkspaceId !== id ? paneResetOnWorkspaceChange() : {}),
     }));
   },
 
@@ -1355,7 +1443,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       
       if (!response.ok) {
         if (response.status === 403) {
-          alert('⚠️ Permission denied: Only workspace admins can change theme settings.');
+          toast.error('Permission denied', 'Only workspace admins can change theme settings.');
         } else {
           console.error('Failed to update workspace theme:', response.status);
         }
@@ -1364,7 +1452,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       }
     } catch (error) {
       console.error('Failed to update workspace theme:', error);
-      alert('❌ Failed to save theme changes. Please try again.');
+      toast.error('Failed to save theme changes', 'Please try again.');
       // Revert optimistic update on error
       await get().fetchWorkspaces();
     }
@@ -1376,7 +1464,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
   },
 
   fetchWorkspaces: async () => {
-    if (!useAuthStore.getState().token) return;
+    if (!hasSession()) return;
     // Concurrent callers share one request. Three components fetch the workspace
     // list on mount on every page load (the workspace layout, the shell layout
     // and the platform status footer), which used to mean three identical
@@ -1405,6 +1493,9 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         description: ws.description,
         group: ws.workspace_group || undefined,
         organizationId: ws.organization_id || undefined,
+        organizationName: ws.organization_name || undefined,
+        organizationSlug: ws.organization_slug || undefined,
+        organizationLogoUrl: normalize(ws.organization_logo_url),
         ownerId: ws.owner_id || undefined,
         icon: ws.icon || ws.logo_emoji,
         color: ws.color,
@@ -1438,17 +1529,18 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         updatedAt: new Date(ws.updated_at || Date.now()),
         currentUserRole: ws.current_user_role,
         featureFlags: ws.feature_flags,
-        platformDriveEnabled: Boolean(ws.platform_drive_enabled),
-        systemDriveEnabled: Boolean(ws.system_drive_enabled),
       }));
 
-      set({ workspaces });
+      set({ workspaces, workspacesReady: true });
       
       // If no current workspace or current one not in list, select first
       const { currentWorkspaceId } = get();
       if (!currentWorkspaceId || !workspaces.find(w => w.id === currentWorkspaceId)) {
         if (workspaces.length > 0) {
-          set({ currentWorkspaceId: workspaces[0].id });
+          set({
+            currentWorkspaceId: workspaces[0].id,
+            ...(currentWorkspaceId ? paneResetOnWorkspaceChange() : {}),
+          });
         }
       }
     } catch (error) {
@@ -1872,23 +1964,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           // re-defaults the right pane to the workspace default (agents sync).
           state.paneAgentExplicitlySelected = false;
           state.sidebarNavOrder = mergeNavOrder(state.sidebarNavOrder);
-          if (Array.isArray(state.expandedSections)) {
-            state.expandedSections = state.expandedSections.filter(
-              (section) => !RETIRED_PANEL_SECTIONS.has(section),
-            );
-          }
-          if (
-            isTransientPanelSection(state.activePanelSection)
-            || RETIRED_PANEL_SECTIONS.has(state.activePanelSection ?? '')
-          ) {
-            state.activePanelSection = null;
-          }
-          if (
-            isTransientPanelSection(state.lastActivePanelSection)
-            || RETIRED_PANEL_SECTIONS.has(state.lastActivePanelSection ?? '')
-          ) {
-            state.lastActivePanelSection = null;
-          }
+          dropRetiredPanelSections(state);
           state.recentWorkspaceIds = Array.isArray(state.recentWorkspaceIds)
             ? state.recentWorkspaceIds.filter((id) => typeof id === 'string')
             : [];

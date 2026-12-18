@@ -1,4 +1,4 @@
-"""A workspace's Maps settings: hidden layers and feeds, layer colors, which seeds were applied."""
+"""A workspace's Maps settings: hidden layers and feeds, layer colors, default basemap, seeds applied."""
 
 from __future__ import annotations
 
@@ -36,6 +36,9 @@ class MapsWorkspaceSettings:
     # Revision applied per seed ("layout:<id>", "layer:<id>"); a higher seed
     # revision re-applies the seed to its system record (deployment migration).
     seed_revisions: dict[str, int] = field(default_factory=dict)
+    # Basemap the workspace's map opens on (Settings → Maps); None: the deployment's.
+    # Applied only while it is in the catalog and not hidden (``MapsBasemapService.list``).
+    default_basemap: str | None = None
 
     def to_json(self) -> str:
         return json.dumps(
@@ -47,6 +50,7 @@ class MapsWorkspaceSettings:
                 "seeded_layouts": sorted(self.seeded_layouts),
                 "seeded_basemaps": sorted(self.seeded_basemaps),
                 "seed_revisions": dict(sorted(self.seed_revisions.items())),
+                "default_basemap": self.default_basemap,
             }
         )
 
@@ -60,6 +64,7 @@ class MapsWorkspaceSettings:
             data = {}
         colors = data.get("layer_colors")
         revisions = data.get("seed_revisions")
+        default_basemap = data.get("default_basemap")
         return cls(
             hidden_layouts=_ids(data.get("hidden_layouts")),
             hidden_feeds=_ids(data.get("hidden_feeds")),
@@ -73,6 +78,9 @@ class MapsWorkspaceSettings:
                 {str(k): int(v) for k, v in revisions.items() if isinstance(v, int)}
                 if isinstance(revisions, dict)
                 else {}
+            ),
+            default_basemap=(
+                default_basemap if isinstance(default_basemap, str) and default_basemap else None
             ),
         )
 

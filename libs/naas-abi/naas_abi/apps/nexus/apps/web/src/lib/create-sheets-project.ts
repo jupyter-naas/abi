@@ -3,7 +3,7 @@ import { authFetch } from '@/stores/auth';
 import { useAgentsStore } from '@/stores/agents';
 import { dispatchSheetsWorkbookUpdated, useSheetsStore } from '@/stores/sheets';
 import { useWorkspaceStore } from '@/stores/workspace';
-import { pickSheetsOfficeAgent } from '@/lib/pick-workspace-default-agent';
+import { pickFeaturePaneAgent } from '@/lib/pick-workspace-default-agent';
 
 export const DEFAULT_SHEETS_TEMPLATE_ID = 'abi/grid-light-v1';
 export const DEFAULT_SHEETS_TITLE = 'Untitled workbook';
@@ -57,12 +57,12 @@ export type CreatedSheetsProject = {
 };
 
 function pickSheetsPaneAgentId(): string | null {
-  return pickSheetsOfficeAgent(useAgentsStore.getState().agents)?.id ?? null;
+  return pickFeaturePaneAgent(useAgentsStore.getState().agents, 'sheets')?.id ?? null;
 }
 
 /** Open the Sheets pane beside the workbook so the next message can edit it.
  *
- * Binds Nexus Sheets when that agent is enabled in this workspace. Falls
+ * Binds Nexus Sheets when the caller may use that agent in this workspace. Falls
  * back to the workspace default only when Sheets is not on the roster.
  * A new workbook always resets so a leftover picker choice cannot ride in.
  *
@@ -93,7 +93,7 @@ export function openSheetsAgentPane(opts?: {
   if (!defaultId) return;
   const agents = useAgentsStore.getState().agents;
   const currentStillValid = Boolean(
-    ws.paneAgent && agents.some((a) => a.enabled && a.id === ws.paneAgent),
+    ws.paneAgent && agents.some((a) => a.id === ws.paneAgent),
   );
   // An open workbook always binds Sheets. The workspace default has no
   // write_sheets_* tools; keeping an explicit pick burns the step budget

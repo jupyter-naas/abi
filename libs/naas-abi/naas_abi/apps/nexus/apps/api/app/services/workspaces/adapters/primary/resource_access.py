@@ -1,9 +1,24 @@
-"""Admin assignment editor. Normal data APIs consume the same saved policies."""
+"""Admin assignment editor. A workspace's graphs and ontologies are parts of its offer
+("<W> access"), written as the caller through the offer service: the graphs it is given
+(``iam/given_graphs``), which IAM gives its people and the graph APIs (through the
+kernel) enforce, and the ontologies it offers, read by the ontology APIs. Each editor
+offers only what the caller may assign, plus what the workspace already holds: a graph
+they may drop, an ontology they may assign there (``AssignOntology`` in the workspace's
+organization, ``services/ontology/ontology_access.py``). IAM refuses a graph given that
+the caller does not hold (grant only what you hold).
+
+The graphs the workspace's organization shares with all its workspaces
+(``organization``, ``GivenGraphsOrg``) show here and stay as they are: an organization
+admin shares them, when a graph is created (``graph/sharing.py``).
+
+``GET .../resource-access/{kind}/targets`` answers what a create form's Access section
+offers the caller (``workspaces/access_targets``)."""
 
 from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Literal
@@ -16,15 +31,32 @@ from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (
     get_current_user_required,
-    require_workspace_admin,
+)
+from naas_abi.apps.nexus.apps.api.app.services.feature_access.runtime import (
+    get_feature_access_service,
+)
+from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary import graph_iam
+from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.nexus_catalog import (
+    NexusCatalogStore,
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
     catalog_graphs,
-    owned_graphs,
 )
+from naas_abi.apps.nexus.apps.api.app.services.iam import given_graphs
+from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ as authz
+from naas_abi.apps.nexus.apps.api.app.services.iam.authz import feature_exists
+from naas_abi.apps.nexus.apps.api.app.services.iam.guards import guard
+from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_access import (
+    FEATURE as ONTOLOGY_FEATURE,
+)
+from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_access import assignable_paths
 from naas_abi.apps.nexus.apps.api.app.services.registry import (
     ServiceRegistry,
     get_service_registry,
+)
+from naas_abi.apps.nexus.apps.api.app.services.workspaces.access_targets import (
+    Candidate,
+    offered_targets,
 )
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.secondary.resource_access_postgres import (
     ResourcePolicyPostgres,
@@ -33,9 +65,21 @@ from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.secondary.res
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.resource_access import (
     PolicyConflictError,
     ResourceAccessService,
+    ResourcePolicy,
     validate_policy,
 )
-from naas_abi.apps.nexus.graph_policy_config import NEXUS_GRAPH, SCHEMA_GRAPH
+from naas_abi.apps.nexus.graph_policy_config import (
+    NEXUS_GRAPH,
+    SCHEMA_GRAPH,
+    WorkspaceGraphPolicyConfig,
+)
+from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.services.iam.IAMPorts import (
+    IAMConflictError,
+    IAMNotFoundError,
+    PermissionDeniedError,
+    RevisionConflictError,
+)
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -59,18 +103,19 @@ class AssignmentUpdate(BaseModel):
     policy: dict
 
 
-async def authorize_editor(workspace_id: str, user=Depends(get_current_user_required)):
-    await require_workspace_admin(user.id, workspace_id)
-    return user
-
-
-def _graph_catalog(service: Any, workspace_id: str) -> list[dict]:
+def _graph_catalog(service: Any, workspace_id: str, user_id: str, held: set[str]) -> list[dict]:
+    """The graphs ``user_id`` may assign to the workspace: the ones they administer
+    (the level that may drop a graph: their workspace's own, or all for a platform
+    administrator), plus what the workspace already holds. Sharing a graph is a
+    right over the graph, so an administrator cannot hand their workspace another
+    tenant's data by naming it."""
     store = service._get_catalog_store()
     uris = catalog_graphs(store)
-    owned = owned_graphs(store, workspace_id)
+    uris = uris & (graph_iam.allowed("DropGraph", uris, user=user_id) | held)
+    owned = graph_iam.owned_by(workspace_id)
     labels = {
         str(row.g): str(row.label)
-        for row in store.query(
+        for row in NexusCatalogStore(store).query(
             f"SELECT ?g ?label WHERE {{ GRAPH <{NEXUS_GRAPH}> {{ "
             "?g <http://www.w3.org/2000/01/rdf-schema#label> ?label . FILTER(isIRI(?g)) } }"
         )
@@ -88,15 +133,11 @@ def _graph_catalog(service: Any, workspace_id: str) -> list[dict]:
     ]
 
 
-async def assignment_catalog(
-    kind: Kind, workspace_id: str, ontologies: Any, graphs: Any
-) -> list[dict]:
-    if kind == "graphs":
-        return await asyncio.to_thread(_graph_catalog, graphs, workspace_id)
+async def _ontology_entries(ontologies: Any) -> list[dict]:
+    """Every ontology file of the deployment, as the editor names it."""
     items = await ontologies.list_ontology_files()
     identifiers = [
-        normalize_ontology_ref(f"{item.module_name}:{Path(item.path).name}")
-        for item in items
+        normalize_ontology_ref(f"{item.module_name}:{Path(item.path).name}") for item in items
     ]
     counts = Counter(identifiers)
     return [
@@ -113,6 +154,110 @@ async def assignment_catalog(
     ]
 
 
+async def assignment_catalog(
+    kind: Kind,
+    workspace_id: str,
+    ontologies: Any,
+    graphs: Any,
+    *,
+    user_id: str,
+    held: set[str],
+    enabled: list[str] | None = None,
+    entries: list[dict] | None = None,
+) -> list[dict]:
+    """What ``user_id`` may assign to the workspace, plus what it holds already:
+    ``held`` graphs, the ``enabled`` ontology refs. ``entries``: every ontology file,
+    when the caller listed them already (``_ontology_entries``)."""
+    if kind == "graphs":
+        return await asyncio.to_thread(_graph_catalog, graphs, workspace_id, user_id, held)
+    if entries is None:
+        entries = await _ontology_entries(ontologies)
+    assignable = await assignable_paths(user_id, workspace_id, [e["path"] for e in entries])
+    return [
+        entry
+        for entry in entries
+        if entry["path"] in assignable
+        or ontology_matches_seed(entry["path"], entry["module"], enabled or [])
+    ]
+
+
+def offer_ontology_catalog(
+    ontologies_of: Callable[[], Any],
+) -> Callable[[Any, str], Awaitable[tuple[list[dict], set[str]] | None]]:
+    """The catalog the offer's Configuration shows (``FeatureAccessService``'s
+    ``ontology_catalog``): every ontology file, as this editor names them, and the ids
+    the caller may assign to the workspace; None where the deployment has no ontology."""
+
+    async def listing(user: Any, workspace_id: str) -> tuple[list[dict], set[str]] | None:
+        if not feature_exists(ONTOLOGY_FEATURE):
+            return None
+        entries = await _ontology_entries(ontologies_of())
+        user_id = getattr(user, "id", user)
+        paths = await assignable_paths(user_id, workspace_id, [e["path"] for e in entries])
+        return entries, {entry["id"] for entry in entries if entry["path"] in paths}
+
+    return listing
+
+
+async def _offered_ontologies(workspace_id: str) -> ResourcePolicy | None:
+    """The workspace's ontologies as its offer names them ("<W> access",
+    ``OfferOntologies``); None when its access policy is no allow-list yet (the stored
+    list is still the one)."""
+    container = await authz.container_of(workspace_id)
+    offer = await authz.offer_of(container) if container else None
+    if offer is None:
+        return None
+    return ResourcePolicy({"enabled": sorted(offer.ontologies)}, 1, None)
+
+
+async def _offered_graphs(workspace_id: str) -> ResourcePolicy | None:
+    """The workspace's graphs as its offer gives them ("<W> access", ``given_graphs``);
+    None when its access policy is no allow-list yet (the stored assignments are still
+    the ones)."""
+    container = await authz.container_of(workspace_id)
+    offer = await authz.offer_of(container) if container else None
+    if offer is None:
+        return None
+    return ResourcePolicy(given_graphs.config_of(offer).model_dump(), 1, None)
+
+
+async def _offered(workspace_id: str, kind: Kind) -> ResourcePolicy | None:
+    if kind == "ontologies":
+        return await _offered_ontologies(workspace_id)
+    return await _offered_graphs(workspace_id)
+
+
+async def _load(db: AsyncSession, workspace_id: str, kind: Kind) -> ResourcePolicy:
+    if offered := await _offered(workspace_id, kind):
+        return offered
+    return await load_resource_policy(db, workspace_id, kind)
+
+
+async def _save_graphs(user: Any, workspace_id: str, data: dict) -> ResourcePolicy:
+    """Write the graphs ``data`` says into the workspace's offer, as the caller. A graph
+    newly given is named as IAM placed it, which the caller must hold; the ones that stay
+    keep their names; its own graphs are read for the ones it excludes."""
+    config = WorkspaceGraphPolicyConfig.model_validate(data)
+
+    def resolve() -> tuple[set[str], dict[str, list[str]]]:
+        with as_service_account("api"):
+            owned = graph_iam.owned_by(workspace_id)
+            names = {
+                iri: [graph_iam.graph_name(iri)] for iri in set(config.read) | set(config.write)
+            }
+        return owned, names
+
+    owned, names = await asyncio.to_thread(resolve)
+    offer = await get_feature_access_service().set_graphs(
+        user,
+        workspace_id,
+        config,
+        owned=owned,
+        name_of=lambda iri: names.get(iri) or given_graphs.anywhere_names(iri),
+    )
+    return ResourcePolicy(given_graphs.config_of(offer).model_dump(), 1, None)
+
+
 def editor_payload(kind: Kind, saved, catalog: list[dict]) -> dict:
     data = dict(saved.data)
     if kind == "ontologies":
@@ -126,9 +271,7 @@ def editor_payload(kind: Kind, saved, catalog: list[dict]) -> dict:
             ref
             for ref in refs
             if not any(
-                ontology_matches_seed(
-                    item.get("path", item["id"]), item["module"], [ref]
-                )
+                ontology_matches_seed(item.get("path", item["id"]), item["module"], [ref])
                 for item in catalog
             )
         ]
@@ -149,53 +292,162 @@ def editor_payload(kind: Kind, saved, catalog: list[dict]) -> dict:
     return {**asdict(saved), "data": data, "catalog": catalog}
 
 
-@router.get("/{workspace_id}/resource-access/{kind}")
+async def _require_graph_rights(user: Any, current: dict, data: dict) -> None:
+    """What IAM's held check does not see in a graph assignment: ``read_all`` gives
+    every graph of the workspace's organization, the ones made later included, to all
+    its people, so turning it on is for platform administrators. (Giving a graph to
+    read or to write, IAM refuses to whoever does not hold it so: grant only what you
+    hold; the catalog still offers only graphs the caller may drop.)"""
+    if data["read_all"] and not current["read_all"]:
+        if not await authz.allowed("ManageSystem", user=user):
+            raise HTTPException(403, "Sharing every graph is for platform administrators.")
+    if data.get("write_all") and not current.get("write_all"):
+        if not await authz.allowed("ManageSystem", user=user):
+            raise HTTPException(403, "Writing every graph is for platform administrators.")
+
+
+def _held(kind: Kind, data: dict) -> set[str]:
+    if kind != "graphs":
+        return set()
+    return set(data["read"]) | set(data["write"]) | set(data.get("organization") or ())
+
+
+def _enabled(kind: Kind, data: dict) -> list[str]:
+    return list(data["enabled"]) if kind == "ontologies" else []
+
+
+# The editor payload carries the assignments and the catalog they are chosen
+# from, so reading it is as much the administrators' as saving it is.
+@router.get(
+    "/{workspace_id}/resource-access/{kind}",
+    dependencies=[guard("UpdateResourceAccess", id="kind")],
+)
 async def get_assignments(
     workspace_id: str,
     kind: Kind,
-    _user=Depends(authorize_editor),
+    user=Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
     ontologies: Any = Depends(get_ontology_service),
     graphs: Any = Depends(get_graph_service),
 ):
-    saved = await load_resource_policy(db, workspace_id, kind)
-    catalog = await assignment_catalog(kind, workspace_id, ontologies, graphs)
+    saved = await _load(db, workspace_id, kind)
+    catalog = await assignment_catalog(
+        kind,
+        workspace_id,
+        ontologies,
+        graphs,
+        user_id=user.id,
+        held=_held(kind, saved.data),
+        enabled=_enabled(kind, saved.data),
+    )
     return editor_payload(kind, saved, catalog)
 
 
-@router.put("/{workspace_id}/resource-access/{kind}")
+@router.put(
+    "/{workspace_id}/resource-access/{kind}",
+    dependencies=[guard("UpdateResourceAccess", id="kind")],
+)
 async def save_assignments(
     workspace_id: str,
     kind: Kind,
     body: AssignmentUpdate,
-    user=Depends(authorize_editor),
+    user=Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
     ontologies: Any = Depends(get_ontology_service),
     graphs: Any = Depends(get_graph_service),
 ):
-    current = await load_resource_policy(db, workspace_id, kind)
-    catalog = await assignment_catalog(kind, workspace_id, ontologies, graphs)
+    offered = await _offered(workspace_id, kind)
+    current = offered or await load_resource_policy(db, workspace_id, kind)
+    # Every ontology file, listed once: the catalog, and the words of a refusal.
+    entries = await _ontology_entries(ontologies) if kind == "ontologies" else None
+    catalog = await assignment_catalog(
+        kind,
+        workspace_id,
+        ontologies,
+        graphs,
+        user_id=user.id,
+        held=_held(kind, current.data),
+        enabled=_enabled(kind, current.data),
+        entries=entries,
+    )
     try:
         data = validate_policy(kind, body.policy)
+        if kind == "graphs":
+            # The organization's grants are its admins', changed when they share a graph.
+            data["organization"] = list(current.data.get("organization") or [])
         known = {item["id"] for item in catalog}
         if kind == "ontologies":
             added = set(data["enabled"]) - set(current.data["enabled"])
         else:
-            added = (set(data["read"]) | set(data["write"])) - (
-                set(current.data["read"]) | set(current.data["write"])
-            )
+            added = _held(kind, data) - _held(kind, current.data)
+        if kind == "ontologies" and added - known:
+            # An ontology of the deployment the caller may not assign here.
+            existing = {entry["id"] for entry in entries or []}
+            refused = sorted((added - known) & existing)
+            if refused:
+                raise HTTPException(
+                    403,
+                    f"You may not assign {', '.join(refused)} to this workspace: "
+                    "an administrator of its organization may (nexus:AssignOntology).",
+                )
         if added - known:
             raise ValueError("Select resources from the available catalog.")
-        saved = await ResourceAccessService(ResourcePolicyPostgres(db)).save(
-            workspace_id,
-            kind,
-            data,
-            body.revision,
-            user.id,
-            "admin",
-        )
-    except PolicyConflictError as exc:
+        if kind == "graphs":
+            await _require_graph_rights(user, current.data, data)
+        if offered is not None and kind == "graphs":
+            # The workspace's offer: written as the caller, IAM's rules applying.
+            saved = await _save_graphs(user, workspace_id, data)
+        elif offered is not None:
+            offer = await get_feature_access_service().set_ontologies(
+                user, workspace_id, data["enabled"]
+            )
+            saved = ResourcePolicy({"enabled": sorted(offer.ontologies)}, 1, None)
+        elif kind == "graphs":
+            raise HTTPException(
+                409,
+                "This workspace's access policy is not an allow-list yet: its graphs are "
+                "given there once the access migration has converted it.",
+            )
+        else:
+            saved = await ResourceAccessService(ResourcePolicyPostgres(db)).save(
+                workspace_id,
+                kind,
+                data,
+                body.revision,
+                user.id,
+            )
+    except PermissionDeniedError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except IAMNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (PolicyConflictError, RevisionConflictError, IAMConflictError) as exc:
         raise HTTPException(409, str(exc)) from exc
     except (ValueError, ValidationError) as exc:
         raise HTTPException(422, str(exc)) from exc
     return editor_payload(kind, saved, catalog)
+
+
+# The Access section of a create form (a graph; an ontology next): what the caller may
+# give a new resource to. Whoever works in the workspace asks it; each answer is the
+# decision the create route makes again (``authorize_targets``).
+@router.get(
+    "/{workspace_id}/resource-access/{kind}/targets",
+    dependencies=[guard("GetWorkspace")],
+)
+async def get_access_targets(
+    workspace_id: str,
+    kind: Kind,
+    user=Depends(get_current_user_required),
+    registry: ServiceRegistry = Depends(get_service_registry),
+):
+    workspaces = await registry.workspaces.list_workspaces(user.id)
+    candidates = [
+        Candidate(
+            id=w.id,
+            name=w.name,
+            organization_id=w.organization_id,
+            organization_name=w.organization_name,
+        )
+        for w in workspaces
+    ]
+    return await offered_targets(user, workspace_id, kind, candidates)

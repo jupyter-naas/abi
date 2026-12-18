@@ -233,6 +233,14 @@ class DatasetSnapshotInfo:
 
 
 @dataclass
+class DatasetStats:
+    name: str = ""
+    namespace: str = "default"
+    updated_at: datetime | None = None
+    size_bytes: int = 0
+
+
+@dataclass
 class QueryResult:
     columns: list[str] = field(default_factory=list)
     rows: list[dict[str, Any]] = field(default_factory=list)
@@ -269,7 +277,6 @@ class VectorDocument:
     id: str = ""
     vector: list[float] | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
-    payload: dict[str, Any] | None = None
 
 
 @dataclass
@@ -278,7 +285,6 @@ class SearchResult:
     score: float = 0.0
     vector: list[float] | None = None
     metadata: dict[str, Any] | None = None
-    payload: dict[str, Any] | None = None
 
 
 @dataclass
@@ -293,6 +299,9 @@ class CollectionInfo:
     dimension: int | None = None
     distance_metric: str | None = None
     size: int = 0
+    # The model its vectors come from; None when nothing is recorded (or an
+    # engine older than the field answers).
+    embedding_model: str | None = None
 
 
 @dataclass
@@ -365,6 +374,7 @@ DTO_TYPES = {
     "abi.dataset.v1.DatasetSpec": DatasetSpec,
     "abi.dataset.v1.DatasetInfo": DatasetInfo,
     "abi.dataset.v1.DatasetSnapshotInfo": DatasetSnapshotInfo,
+    "abi.dataset.v1.DatasetStats": DatasetStats,
     "abi.dataset.v1.QueryResult": QueryResult,
     "abi.email.v1.EmailAttachment": EmailAttachment,
     "abi.email.v1.SentEmailSummary": SentEmailSummary,

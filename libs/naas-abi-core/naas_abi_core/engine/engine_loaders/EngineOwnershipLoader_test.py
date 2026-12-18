@@ -28,7 +28,6 @@ from naas_abi_sdk import lifeline
 
 def nats_config(**engine) -> NATSConfiguration:
     return NATSConfiguration(
-        jwt_secret="test-only",
         engine=NATSEngineConfiguration(**{"lease_seconds": 1, **engine}),
     )
 
@@ -77,6 +76,23 @@ def test_the_environment_can_make_an_engine_a_client():
     )
 
     assert loader.claim() is None
+    loader.close()
+
+
+@pytest.mark.parametrize(
+    "role, environ",
+    [("api", {}), ("serve", {"ABI_ENGINE_ROLE": "api"})],
+)
+def test_the_api_apart_from_the_engine_never_touches_the_lease(role, environ):
+    store = Store()
+    loader = EngineOwnershipLoader(
+        nats_config(role=role), environ=environ, ownership_factory=store
+    )
+
+    assert loader.claim() is None
+    assert loader.settings.role == "api"
+    assert store.ownership is None
+    loader.release()
     loader.close()
 
 

@@ -1,0 +1,118 @@
+// @vitest-environment jsdom
+/**
+ * The bar's filter menu: by default it offers every property and the values of the rows it is
+ * given; with `serverFilters` (opt-in) only what the server reads, with the server's values.
+ */
+import { createElement, useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { Table2 } from 'lucide-react';
+import { mount, type Mounted } from '@/lib/testing/mount';
+import { createSchema, type ViewConfig } from './model';
+import { useDatabaseViews, type DatabaseViewsOptions } from './use-database-views';
+import { ViewBar, type ServerFilters } from './view-bar';
+
+interface Row {
+  name: string;
+  team: string;
+  owner: string;
+}
+type Key = 'name' | 'team' | 'owner';
+
+const SCHEMA = createSchema<Row, Key>([
+  { key: 'name', label: 'Name', type: 'title', values: (r) => [r.name] },
+  { key: 'team', label: 'Team', type: 'select', values: (r) => [r.team] },
+  { key: 'owner', label: 'Owner', type: 'select', values: (r) => [r.owner] },
+]);
+
+const VIEWS: DatabaseViewsOptions<Key, 'table'> = {
+  storagePrefix: 'test.view-bar',
+  viewTypeLabels: { table: 'Table' },
+  propertyKeys: ['name', 'team', 'owner'],
+  titleKey: 'name',
+  createView: (type, name) => ({ name, type, visible: ['team', 'owner'], filters: [], sort: null, groupBy: null }),
+  defaultViews: () => [VIEWS.createView('table', 'Table')],
+};
+
+const ROWS: Row[] = [
+  { name: 'a', team: 'core', owner: 'usr_1' },
+  { name: 'b', team: 'web', owner: 'usr_2' },
+];
+
+let seen: ViewConfig<Key, 'table'> | null = null;
+
+function Bar({ server }: { server?: ServerFilters<Key> }) {
+  const api = useDatabaseViews<Key, 'table'>('scope', VIEWS);
+  const [search, setSearch] = useState('');
+  seen = api.activeView;
+  return createElement(ViewBar<Row, Key, 'table'>, {
+    api,
+    schema: SCHEMA,
+    viewTypes: [{ type: 'table', label: 'Table', icon: Table2 }],
+    records: ROWS,
+    search,
+    onSearchChange: setSearch,
+    defaultFilterProperty: server ? 'owner' : 'team',
+    serverFilters: server,
+  });
+}
+
+let mounted: Mounted | null = null;
+beforeEach(() => {
+  localStorage.clear();
+  seen = null;
+});
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+});
+
+async function addFilter(server?: ServerFilters<Key>) {
+  mounted = await mount(Bar, { server });
+  await mounted.flush();
+  await mounted.click(document.querySelector('[aria-label="Filter"]'));
+  const add = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Add filter'));
+  await mounted.click(add ?? null);
+  return [...document.querySelectorAll('select')] as HTMLSelectElement[];
+}
+
+const options = (select: HTMLSelectElement) => [...select.options].map((o) => [o.value, o.textContent]);
+
+describe('ViewBar filters', () => {
+  it('offers every property, its operators and the values of the rows given, by default', async () => {
+    const [property, operator, value] = await addFilter();
+
+    expect(options(property).map(([v]) => v)).toEqual(['team', 'owner']);
+    expect(options(operator).map(([v]) => v)).toEqual(['is', 'is_not', 'is_empty', 'is_not_empty']);
+    expect(options(value)).toEqual([
+      ['', 'Select a value…'],
+      ['core', 'core'],
+      ['web', 'web'],
+    ]);
+  });
+
+  it("offers only the server's properties, operators and values when the server filters", async () => {
+    const server: ServerFilters<Key> = {
+      properties: ['owner', 'name'],
+      operators: ['is', 'is_not'],
+      choices: { owner: [{ value: 'usr_9', label: 'Ada' }] },
+    };
+    const [property, operator, value] = await addFilter(server);
+
+    expect(options(property).map(([v]) => v)).toEqual(['owner', 'name']);
+    expect(options(operator).map(([v]) => v)).toEqual(['is', 'is_not']);
+    // Not the rows' owners: the server's, by name.
+    expect(options(value)).toEqual([
+      ['', 'Select a value…'],
+      ['usr_9', 'Ada'],
+    ]);
+
+    await mounted!.select(value, 'usr_9');
+    expect(seen?.filters.map((f) => [f.property, f.operator, f.value])).toEqual([['owner', 'is', 'usr_9']]);
+
+    // A property without choices takes a typed value, with the server's operators only.
+    await mounted!.select(property, 'name');
+    const [, nameOperator, typed] = [...document.querySelectorAll('[class*="space-y-1"] select, [class*="space-y-1"] input')];
+    expect(options(nameOperator as HTMLSelectElement).map(([v]) => v)).toEqual(['is', 'is_not']);
+    expect(typed.tagName).toBe('INPUT');
+  });
+});

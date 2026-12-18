@@ -1,6 +1,10 @@
+from datetime import timedelta
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI
+from naas_abi_core import logger
+from naas_abi_core.module.jobs import JobContext, job
 from naas_abi_core.module.Module import (
     BaseModule,
     ModuleConfiguration,
@@ -12,6 +16,7 @@ from naas_abi_core.services.cache.CacheService import CacheService
 from naas_abi_core.services.dataset.DatasetService import DatasetService
 from naas_abi_core.services.email.EmailService import EmailService
 from naas_abi_core.services.event.EventService import EventService
+from naas_abi_core.services.keyvalue.KeyValueService import KeyValueService
 from naas_abi_core.services.model_registry.ModelRegistryService import (
     ModelRegistryService,
 )
@@ -21,10 +26,43 @@ from naas_abi_core.services.object_storage.ObjectStorageService import (
 from naas_abi_core.services.secret.Secret import Secret
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
 from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreService
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+)
 
+from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
+from naas_abi.apps.nexus.files_config import FilesConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
+from naas_abi.apps.nexus.ontology_iri import normalize_domain, ontology_namespace
+from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
+
+# Generated from the nexus catalog (``...services/iam/action_types.py``); named here,
+# not imported, so loading the module does not load the Nexus API.
+NEXUS_ACTION_TYPES_FILE = (
+    Path(__file__).resolve().parent
+    / "apps/nexus/apps/api/app/services/iam/ontologies/modules/NexusActionTypes.ttl"
+)
+# The event types of Nexus's own administration changes (#1866) and its other events
+# (#1868: identity events, settings, organizations, app projects), which realize nexus
+# actions, and the links of the engine's event types to the nexus actions they record.
+NEXUS_EVENT_ONTOLOGY_FILES = tuple(
+    Path(__file__).resolve().parent / f"apps/nexus/apps/api/app/services/{path}"
+    for path in (
+        "accounts/ontologies/modules/AccountEventOntology.ttl",
+        "apps/ontologies/modules/AppProjectEventOntology.ttl",
+        "iam/ontologies/modules/NexusActionEventOntology.ttl",
+        "identity_events/ontologies/modules/IdentityEventOntology.ttl",
+        "organizations/ontologies/modules/OrganizationEventOntology.ttl",
+        "settings/ontologies/modules/SettingsEventOntology.ttl",
+        "sysadmin/ontologies/modules/SysadminEventOntology.ttl",
+    )
+)
 
 
 def _initialize_nexus_service_registry() -> None:
@@ -144,6 +182,11 @@ class TenantConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    # The site's name (Nexus Platform Settings > General); the tab title stands in.
+    name: str | None = None
+    # The platform's domain (a host name, ``example.org``). The ontology namespace
+    # is ``https://ontology.<domain>/`` unless ``ontology_base_uri`` names one.
+    domain: str | None = None
     tab_title: str = "ABI Nexus | naas.ai"
     favicon_url: str | None = None
     logo_url: str | None = None
@@ -167,7 +210,16 @@ class TenantConfig(BaseModel):
     show_terms_footer: bool = False
     show_powered_by: bool = True
     login_footer_text: str | None = None
+    # The theme of a browser that has none yet, on the pages outside a workspace
+    # (sign-in landing, account, organization): a workspace applies its
+    # organization's. Unset keeps the web app's own default (dark).
+    default_theme: Literal["light", "dark", "system"] | None = None
     apps: list["ExternalAppConfig"] = Field(default_factory=list)
+
+    @field_validator("domain")
+    @classmethod
+    def _domain_is_a_host_name(cls, value: str | None) -> str | None:
+        return normalize_domain(value)
 
 
 class ExternalAppConfig(BaseModel):
@@ -194,7 +246,7 @@ FeatureKey = Literal[
     "graph",
     "datasets",
     "settings",
-    # Opt-in: only when listed in enabled_features + role_baseline.
+    # Opt-in: only when listed in enabled_features.
     "code",
     # Business slides (Forgejo decks + Monaco). On for members by default.
     "slides",
@@ -204,6 +256,9 @@ FeatureKey = Literal[
     "sheets",
     # Workspace tasks (weekly iterations, board view). Owners and admins by default.
     "tasks",
+    "orchestrations",
+    # The workspace's vector collections (the engine's vector store).
+    "vectors",
 ]
 
 # Default catalog (excludes opt-in features like "code").
@@ -224,20 +279,13 @@ _ALL_FEATURES: list[FeatureKey] = [
     "documents",
     "sheets",
     "tasks",
+    "orchestrations",
+    "vectors",
 ]
 
 
 def _default_enabled_features() -> list[FeatureKey]:
     return list(_ALL_FEATURES)
-
-
-def _default_role_baseline() -> dict[str, list[FeatureKey]]:
-    return {
-        "owner": list(_ALL_FEATURES),
-        "admin": list(_ALL_FEATURES),
-        "member": ["maps", "chat", "files", "datasets", "skills", "slides", "documents", "sheets"],
-        "viewer": ["maps", "chat", "files", "datasets", "skills", "slides", "documents", "sheets"],
-    }
 
 
 class FeatureFlagsConfig(BaseModel):
@@ -248,13 +296,16 @@ class FeatureFlagsConfig(BaseModel):
     enabled_features: list[FeatureKey] = Field(
         default_factory=_default_enabled_features
     )
-    role_baseline: dict[str, list[FeatureKey]] = Field(
-        default_factory=_default_role_baseline
-    )
-    # Deprecated: workspace feature overrides are managed in Organization
-    # Settings > Workspaces (workspaces.feature_overrides). Still read as a
-    # fallback for workspaces that never saved any.
-    workspace_overrides: dict[str, dict[FeatureKey, bool]] = Field(default_factory=dict)
+    # The features each level uses, within each workspace's offer (the Nexus
+    # Settings' feature_flags.level_features): unset, every level its default.
+    level_features: dict[Literal["viewer", "member"], list[FeatureKey]] | None = None
+    # Deprecated: no role brings a feature, a policy does. Nexus reads these once,
+    # when it moves what each role had into each workspace's policies, then
+    # warns while a configuration still sets them. Left unset (None), Nexus
+    # uses the defaults the role features had.
+    role_baseline: dict[str, list[FeatureKey]] | None = None
+    organization_overrides: dict[str, dict[str, list[FeatureKey]]] | None = None
+    workspace_overrides: dict[str, dict[FeatureKey, bool]] | None = None
 
 
 class SlidesTemplateSourceConfig(BaseModel):
@@ -292,28 +343,16 @@ class SheetsTemplateSourceConfig(BaseModel):
     path: str = Field(min_length=1)
 
 
-class UserSeedConfig(BaseModel):
-    """User definition applied on startup (create by email if missing)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    email: EmailStr
-    name: str
-    avatar: str | None = None
-    company: str | None = None
-    role: str | None = None
-    bio: str | None = None
-    is_superadmin: bool = False
-    store_credentials_in_secrets: bool = True
-
-
 class OrganizationMemberSeedConfig(BaseModel):
     """Organization member assignment."""
 
     model_config = ConfigDict(extra="forbid")
 
     email: EmailStr
+    # Deprecated (#1589): ``org_admin`` and ``level``.
     role: Literal["owner", "admin", "member"] = "member"
+    org_admin: bool = False
+    level: Literal["viewer", "member"] | None = None
 
 
 class WorkspaceMemberSeedConfig(BaseModel):
@@ -322,7 +361,10 @@ class WorkspaceMemberSeedConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: EmailStr
+    # Deprecated (#1589): ``admin`` and ``level``.
     role: Literal["owner", "admin", "member", "viewer"] = "member"
+    admin: bool = False
+    level: Literal["viewer", "member"] | None = None
 
 
 class WorkspaceSeedConfig(BaseModel):
@@ -358,12 +400,18 @@ class WorkspaceSeedConfig(BaseModel):
     # Catalog ``app_id`` values (``module.path:folder``) to enable at boot.
     # ``None`` means no seed; missing app-config rows default to off.
     apps: list[str] | None = None
+    # Shared modules the workspace offers whole (every agent, app, workflow and
+    # pipeline of each, by module id): listed in its access policy, "<W> access",
+    # beside the agents and apps above. A module listed nowhere is offered nowhere.
+    modules: list[str] | None = None
     # Ontology catalog ids (``module:filename.ttl``). Exclusive when a list
     # is set: listed on, others off. Missing, null and empty lists show none.
     # owl:imports are not implied; explicitly list shared dependency files too.
     ontologies: list[str] | None = Field(default_factory=list)
     # Exact data graph grants. Missing policy exposes owned graphs only.
-    graphs: WorkspaceGraphPolicyConfig = Field(default_factory=WorkspaceGraphPolicyConfig)
+    graphs: WorkspaceGraphPolicyConfig = Field(
+        default_factory=WorkspaceGraphPolicyConfig
+    )
     # Initial Maps feeds and custom basemaps (see WorkspaceMapsSeedConfig).
     maps: WorkspaceMapsSeedConfig | None = None
 
@@ -410,10 +458,81 @@ class OrganizationSeedConfig(BaseModel):
     default_theme: str | None = None
 
 
+# Settings of the login Nexus used to have: password, magic link, one-time
+# code and refresh tokens. Accepted and ignored so an older configuration loads.
+NEXUS_REMOVED_LOGIN_SETTINGS = frozenset(
+    {
+        "auth_password_enabled",
+        "auth_signup_enabled",
+        "magic_link_allow_signup",
+        "access_token_expire_minutes",
+        "refresh_token_expire_days",
+        "magic_link_expire_minutes",
+        "magic_link_max_active",
+        "magic_link_path",
+        "magic_link_email_subject_template",
+        "magic_link_email_text_template",
+        "magic_link_email_html_template",
+        "otp_code_length",
+        "otp_max_attempts",
+        "log_otp_codes_when_email_unavailable",
+    }
+)
+NEXUS_RENAMED_SETTINGS = {
+    "magic_link_email_app_name": "email_app_name",
+    "rate_limit_login_attempts": "rate_limit_attempts",
+}
+
+
 class NexusConfig(BaseModel):
     """Nexus runtime settings wired into app.core.config.Settings."""
 
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_the_login_settings_nexus_dropped(cls, data: Any) -> Any:
+        """A project that configured the login Nexus used to have still
+        loads: those keys are ignored, with a note saying why; ``secret_key`` and
+        two renamed settings keep their value. ``pages_sso_secret``, the secret
+        every portal shared, is ignored too: each portal app has its own in
+        ``pages_sso_secrets``. So is ``abi_api_key``, the shared deployment key:
+        each caller has its own credential."""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        for old, new in NEXUS_RENAMED_SETTINGS.items():
+            if old in data:
+                data.setdefault(new, data.pop(old))
+        if (
+            "pages_sso_secret" in data
+            and str(data.pop("pages_sso_secret") or "").strip()
+        ):
+            # An empty key (old templates) is dropped without a word: no portal used it.
+            logger.warning(
+                "nexus_config: pages_sso_secret is ignored. No portal gets a token from it "
+                "any more: move the secret under the portal's app id in pages_sso_secrets "
+                '({"<module_path>:<app_dir>": "{{ secret.X }}"}, or the PAGES_SSO_SECRETS '
+                "JSON), and give each portal its own secret."
+            )
+        if "abi_api_key" in data and str(data.pop("abi_api_key") or "").strip():
+            # The shared deployment key (#1354). Empty (old templates): dropped silently.
+            logger.warning(
+                "nexus_config: abi_api_key is ignored. Nexus has no shared deployment "
+                "key any more: each caller uses its own credential (a personal API key "
+                "abi_pk_, an app link abi_gk_). Remove it from the configuration."
+            )
+        dropped = sorted(k for k in NEXUS_REMOVED_LOGIN_SETTINGS if k in data)
+        for key in dropped:
+            data.pop(key)
+        if dropped:
+            logger.warning(
+                "nexus_config: %s are ignored: Nexus has no login of its own any more "
+                "(people sign in at the identity provider, `abi user migrate` moves the "
+                "old accounts). Remove them from the configuration.",
+                ", ".join(dropped),
+            )
+        return data
 
     app_name: str = "NEXUS API"
     debug: bool = False
@@ -427,71 +546,60 @@ class NexusConfig(BaseModel):
 
     database_url: str = "postgresql+asyncpg://nexus:nexus@localhost:5432/nexus"
 
+    # The ontology namespace new graphs and ontologies are named in. Unset, it is
+    # ``https://ontology.<tenant.domain>/``, or ``http://ontology.naas.ai/`` without
+    # a domain (``_resolve_the_ontology_namespace``). Existing IRIs never move.
     ontology_base_uri: str = "http://ontology.naas.ai/"
 
-    secret_key: str = "change-me-in-production"
-    auth_password_enabled: bool = False
-    auth_signup_enabled: bool = False
-    pages_sso_secret: str = ""
+    # Where the graph read model is kept: Nexus's tables (``sql``) or memory
+    # (``memory``, local development). The triple store stays the source of truth.
+    graph_read_model: Literal["sql", "memory"] = "sql"
+
+    # Nexus has no login of its own: people sign in at an identity provider
+    # (``identity.providers``). ``secrets_encryption_key`` encrypts workspace
+    # secrets (generated into the secret store as NEXUS_SECRETS_KEY when empty).
+    # ``secret_key`` signs nothing; it is read at start only to move what it once
+    # encrypted under ``secrets_encryption_key``.
+    secrets_encryption_key: str = ""
+    secret_key: str = ""
+    # App id (``<module_path>:<app_dir>``) to its portal's own sign-in secret.
+    pages_sso_secrets: dict[str, str] = Field(default_factory=dict)
     pages_sso_expire_seconds: int = 300
-    magic_link_allow_signup: bool = False
-    access_token_expire_minutes: int = 1440
-    refresh_token_expire_days: int = 30
-    magic_link_expire_minutes: int = 15
-    magic_link_path: str = "/auth/magic-link"
-    magic_link_email_app_name: str = "NEXUS"
-    magic_link_email_subject_template: str = "Your {app_name} sign-in code"
-    magic_link_email_text_template: str = (
-        "Your {app_name} sign-in code is: {otp_code}\n\n"
-        "Enter this code in the app to continue.\n\n"
-        "Or use this magic link:\n{magic_link_url}\n\n"
-        "This code and link expire in {expire_minutes} minutes."
-    )
-    magic_link_email_html_template: str = (
-        '<!DOCTYPE html><html><body style="margin:0;padding:0;'
-        'background-color:{background_color};'
-        'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">'
-        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        'style="background-color:{background_color};padding:48px 16px;">'
-        '<tr><td align="center">'
-        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        'style="max-width:440px;background-color:{login_card_color};'
-        'padding:40px 48px;border-radius:{login_border_radius}px;">'
-        '<tr><td align="center" style="padding-bottom:24px;">{logo_html}</td></tr>'
-        '<tr><td align="center" style="padding-bottom:24px;">'
-        '<p style="margin:0;font-size:28px;font-weight:600;color:#1a1a1a;">Welcome</p>'
-        '<p style="margin:8px 0 0;font-size:14px;color:#737373;">Sign in to continue</p>'
-        "</td></tr>"
-        '<tr><td align="center" style="padding-bottom:8px;">'
-        '<p style="margin:0;font-size:14px;color:#737373;">Your sign-in code</p>'
-        '<p style="margin:12px 0 0;font-size:28px;letter-spacing:6px;'
-        'font-weight:700;color:#1a1a1a;">{otp_code}</p>'
-        "</td></tr>"
-        '<tr><td align="center" style="padding:24px 0;">'
-        '<a href="{magic_link_url}" style="display:inline-block;background-color:{primary_color};'
-        "color:#ffffff;text-decoration:none;padding:12px 24px;font-size:14px;"
-        'font-weight:500;border-radius:{login_border_radius}px;">Sign in</a>'
-        "</td></tr>"
-        '<tr><td align="center">'
-        '<p style="margin:0;font-size:12px;color:#737373;">'
-        "This code and link expire in {expire_minutes} minutes.</p>"
-        "</td></tr></table>"
-        '<p style="margin:24px 0 0;font-size:12px;color:#737373;">{login_footer_text}</p>'
-        "</td></tr></table></body></html>"
-    )
+    email_app_name: str = "NEXUS"
     email_from_address: EmailStr = "no-reply@nexus.example.com"
     email_from_name: str = "NEXUS"
 
     rate_limit_enabled: bool = True
-    rate_limit_login_attempts: int = 5
+    rate_limit_attempts: int = 5
     rate_limit_ip_attempts: int = 20
     rate_limit_window_seconds: int = 300
+
+    # Sign-in through the engine's identity providers (identity.providers).
+    oidc_session_cookie: str = Field(
+        default="nexus_session", pattern=r"^[A-Za-z0-9_-]{1,64}$"
+    )
+    oidc_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+    oidc_session_max_age_hours: int = Field(default=7 * 24, ge=1, le=90 * 24)
+    oidc_redirect_uri: str | None = None
+    # Origins of relying parties other than Nexus that sign in at the built-in
+    # IdP (/idp): a login page's forms may redirect there, and /idp/authorize
+    # refuses any redirect_uri on another origin. Nexus's own are implied.
+    idp_client_origins: list[str] = Field(default_factory=list)
+    # Third-party web apps that sign a person in at an identity provider and call
+    # the OpenAI gateway as them (#2046): id, provider, client_id, redirect_uris,
+    # service_account, scope, admits. Checked when Nexus's settings load
+    # (services/relying_apps/registry.py).
+    relying_apps: list[dict[str, Any]] = Field(default_factory=list)
 
     enable_security_headers: bool = True
     content_security_policy: str | None = None
 
     abi_api_url: str = "http://localhost:9879"
-    abi_api_key: str | None = None
+    # Origins (``host:port`` or a URL) of model servers on the deployment's own
+    # network: a workspace's ABI server, a model gateway. Chat providers reach
+    # public addresses only, plus these origins and, for Ollama calls, the
+    # platform Ollama's origin.
+    provider_allowed_origins: list[str] = Field(default_factory=list)
     openai_api_key: str | None = None
     anthropic_api_key: str | None = None
     cloudflare_api_token: str | None = None
@@ -514,12 +622,50 @@ class NexusConfig(BaseModel):
     )
     users: list[UserSeedConfig] = Field(default_factory=list)
     organizations: list[OrganizationSeedConfig] = Field(default_factory=list)
+    # Off: only organization admins create workspaces (in their organization) and
+    # only the platform admins create organizations. On: every user may also
+    # create a personal workspace, in no organization.
+    personal_workspaces: bool = False
+    # The model sets of the levels (``NexusModelsConfig``).
+    models: NexusModelsConfig = Field(default_factory=NexusModelsConfig)
+    # The access move's choices (``NexusMigrationConfig``).
+    migration: NexusMigrationConfig = Field(default_factory=NexusMigrationConfig)
+    # Files: the limits of a folder archive (``files.archive``: max_files,
+    # max_bytes, max_concurrent, max_per_user).
+    files: FilesConfig = Field(default_factory=FilesConfig)
+
+    @model_validator(mode="after")
+    def _resolve_the_ontology_namespace(self) -> "NexusConfig":
+        """The one place the namespace is decided: an explicit ``ontology_base_uri``
+        wins, else the tenant's domain gives ``https://ontology.<domain>/``, else the
+        default stays. The Nexus settings get the resolved value."""
+        explicit = (
+            self.ontology_base_uri
+            if "ontology_base_uri" in self.model_fields_set
+            else None
+        )
+        self.ontology_base_uri = ontology_namespace(self.tenant.domain, explicit)
+        return self
 
 
 # Settings the Nexus ``Settings`` also reads from the environment. Passing
 # NexusConfig's defaults for them as init kwargs would shadow ``SECRET_KEY`` /
+# ``SECRETS_ENCRYPTION_KEY`` /
 # ``ENVIRONMENT`` / ``NEXUS_ENV``, so they are forwarded only when set in yaml.
-_ENV_OVERRIDABLE_NEXUS_FIELDS = ("secret_key", "environment", "nexus_env")
+# ``api_url`` and ``frontend_url`` too: ``abi dev up`` binds each worktree's own
+# ports and tells the API through ``API_URL`` / ``FRONTEND_URL``, which the
+# sign-in redirect URI (``<api_url>/api/auth/oidc/callback``) must follow.
+# ``files`` too: the archive limits may come from ``FILES`` (JSON) when the yaml
+# has no ``files:``.
+_ENV_OVERRIDABLE_NEXUS_FIELDS = (
+    "files",
+    "secret_key",
+    "secrets_encryption_key",
+    "environment",
+    "nexus_env",
+    "api_url",
+    "frontend_url",
+)
 
 
 def nexus_settings_kwargs(nexus_config: NexusConfig) -> dict[str, Any]:
@@ -528,13 +674,23 @@ def nexus_settings_kwargs(nexus_config: NexusConfig) -> dict[str, Any]:
     for field in _ENV_OVERRIDABLE_NEXUS_FIELDS:
         if field not in nexus_config.model_fields_set:
             settings_kwargs.pop(field, None)
-    # Empty yaml (``pages_sso_secret: ""``) would override ``PAGES_SSO_SECRET``.
-    if not str(settings_kwargs.get("pages_sso_secret") or "").strip():
-        settings_kwargs.pop("pages_sso_secret", None)
+    # An empty yaml map (``pages_sso_secrets: {}``, or only empty secrets) would
+    # override ``PAGES_SSO_SECRETS``.
+    from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import portal_secrets
+
+    secrets = portal_secrets(settings_kwargs.get("pages_sso_secrets"))
+    if secrets:
+        settings_kwargs["pages_sso_secrets"] = secrets
+    else:
+        settings_kwargs.pop("pages_sso_secrets", None)
     return settings_kwargs
 
 
 class ABIModule(BaseModule):
+    # ``api(app)`` mounts the Nexus API, which checks every caller itself
+    # (sessions, personal keys, its public sign-in and branding pages).
+    api_checks_its_callers = True
+
     dependencies: ModuleDependencies = ModuleDependencies(
         modules=[
             "naas_abi_core.modules.templatablesparqlquery",
@@ -548,52 +704,9 @@ class ABIModule(BaseModule):
             "naas_abi_marketplace.ai.mistral#soft",
             "naas_abi_marketplace.ai.perplexity#soft",
             "naas_abi_marketplace.ai.qwen#soft",
-            "naas_abi_marketplace.applications.agicap#soft",
-            "naas_abi_marketplace.applications.airtable#soft",
-            "naas_abi_marketplace.applications.algolia#soft",
-            "naas_abi_marketplace.applications.arxiv#soft",
-            "naas_abi_marketplace.applications.aws#soft",
             "naas_abi_marketplace.applications.bodo#soft",
-            "naas_abi_marketplace.applications.datagouv#soft",
-            "naas_abi_marketplace.applications.exchangeratesapi#soft",
             "naas_abi_marketplace.applications.git#soft",
-            "naas_abi_marketplace.applications.github#soft",
-            "naas_abi_marketplace.applications.gmail#soft",
-            "naas_abi_marketplace.applications.google_analytics#soft",
-            "naas_abi_marketplace.applications.google_calendar#soft",
-            "naas_abi_marketplace.applications.google_drive#soft",
-            "naas_abi_marketplace.applications.google_maps#soft",
-            "naas_abi_marketplace.applications.google_search#soft",
-            "naas_abi_marketplace.applications.google_sheets#soft",
-            "naas_abi_marketplace.applications.hubspot#soft",
-            "naas_abi_marketplace.applications.instagram#soft",
-            "naas_abi_marketplace.applications.linkedin#soft",
-            "naas_abi_marketplace.applications.mercury#soft",
             "naas_abi_marketplace.applications.naas#soft",
-            "naas_abi_marketplace.applications.nebari#soft",
-            "naas_abi_marketplace.applications.newsapi#soft",
-            "naas_abi_marketplace.applications.notion#soft",
-            "naas_abi_marketplace.applications.openalex#soft",
-            "naas_abi_marketplace.applications.openrouter#soft",
-            "naas_abi_marketplace.applications.openweathermap#soft",
-            "naas_abi_marketplace.applications.pennylane#soft",
-            "naas_abi_marketplace.applications.postgres#soft",
-            "naas_abi_marketplace.applications.powerpoint#soft",
-            "naas_abi_marketplace.applications.pubmed#soft",
-            "naas_abi_marketplace.applications.qonto#soft",
-            "naas_abi_marketplace.applications.salesforce#soft",
-            "naas_abi_marketplace.applications.sanax#soft",
-            "naas_abi_marketplace.applications.sendgrid#soft",
-            "naas_abi_marketplace.applications.sharepoint#soft",
-            "naas_abi_marketplace.applications.slack#soft",
-            "naas_abi_marketplace.applications.spotify#soft",
-            "naas_abi_marketplace.applications.stripe#soft",
-            "naas_abi_marketplace.applications.twilio#soft",
-            "naas_abi_marketplace.applications.whatsapp_business#soft",
-            "naas_abi_marketplace.applications.worldbank#soft",
-            "naas_abi_marketplace.applications.yahoofinance#soft",
-            "naas_abi_marketplace.applications.youtube#soft",
-            "naas_abi_marketplace.applications.zoho#soft",
             "naas_abi_marketplace.domains.external#soft",
             "naas_abi_marketplace.domains.finance#soft",
             "naas_abi_marketplace.domains.intelligence#soft",
@@ -617,6 +730,8 @@ class ABIModule(BaseModule):
             DatasetService,
             VectorStoreService,
             BusService,
+            # Nexus's limits shared by its API processes (coordination, #1795).
+            KeyValueService,
             CacheService,
             EmailService,
             ActivityLogService,
@@ -641,9 +756,17 @@ class ABIModule(BaseModule):
                 api_url: "http://localhost:9879"
                 frontend_url: "http://localhost:3042"
                 websocket_path: "/ws/socket.io"
+                # Where new graphs and ontologies are named. Leave it unset to
+                # derive it from tenant.domain (https://ontology.<domain>/); with
+                # neither it is "http://ontology.naas.ai/". Existing IRIs never move.
+                # ontology_base_uri: "https://ontology.example.com/"
                 tenant:
                     tab_title: "My Portal"
                     favicon_url: "https://example.com/favicon.ico"
+                    # The platform's domain (a host name): shown in Platform
+                    # Settings > General, and the ontology namespace
+                    # https://ontology.example.com/ unless ontology_base_uri is set.
+                    domain: "example.com"
                 # Extra Slides seed trees. Additive: ABI's own seeds are
                 # always served, under the reserved "abi" namespace.
                 slides_template_sources:
@@ -652,7 +775,6 @@ class ABIModule(BaseModule):
                 users:
                     - email: "owner@example.com"
                       name: "Owner User"
-                      store_credentials_in_secrets: true
                 organizations:
                     - name: "My Company"
                       slug: "my-company"
@@ -679,6 +801,8 @@ class ABIModule(BaseModule):
                           agents:
                             - "naas_abi AbiAgent"
                             - "naas_abi SlidesAgent"
+                            - "naas_abi DocumentsAgent"
+                            - "naas_abi SheetsAgent"
                             - "naas_abi AppsAgent"
                             - "naas_abi MarketplaceAgent"
                             - "naas_abi OntologyAgent"
@@ -690,6 +814,7 @@ class ABIModule(BaseModule):
                             - "naas_abi CodeAgent"
                             - "naas_abi SettingsAgent"
                             - "naas_abi AgentCatalogAgent"
+                            - "naas_abi TasksAgent"
                             - "naas_abi SkillsAgent"
                           apps:
                             - example.module:dashboard
@@ -737,6 +862,11 @@ class ABIModule(BaseModule):
         # When False, skip NexusPlatformPipeline on API boot and DROP the
         # leftover named graph so a reload does not keep stale catalog triples.
         run_nexus_platform_pipeline: bool = True
+
+        # The OpenCode Coding agent (agents/CodingAgent.py) is a module agent
+        # only when this is set. It runs in the caller's own coding sandbox,
+        # never on the API host.
+        opencode_coding_agent: bool = False
 
         # Canonical nexus runtime settings (passed to app.core.config.Settings).
         nexus_config: NexusConfig = Field(default_factory=NexusConfig)
@@ -828,8 +958,33 @@ class ABIModule(BaseModule):
         #             f"Failed to convert {ttl_file} to Python: {e}", exc_info=True
         #         )
 
+    @job(
+        "graph_read_model_rebuild",
+        timeout=timedelta(hours=2),
+        skip_if_running=True,
+    )
+    async def graph_read_model_rebuild(self, ctx: JobContext) -> dict[str, Any]:
+        """Reconcile Nexus's graph read model with the triple store (#1737): the
+        catalog of knowledge graphs and ontologies, their stats and the term index.
+        On no schedule: a write through the triple store counts its graph itself
+        (#2023); Platform Settings' Rebuild starts this. ``{"full": true}`` counts
+        every graph again, not only those with no stats."""
+        from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.jobs import (
+            run_rebuild_job,
+        )
+
+        return await run_rebuild_job(
+            ctx.payload if isinstance(ctx.payload, dict) else None
+        )
+
     def on_load(self):
         super().on_load()
+        # The nexus catalog's actions as process types (NexusActionTypes, #1863):
+        # loaded into the schema graph beside the engine's own (#1865).
+        # Its own event types (#1866), named by those actions' events.
+        for path in (NEXUS_ACTION_TYPES_FILE, *NEXUS_EVENT_ONTOLOGY_FILES):
+            if str(path) not in self.ontologies:
+                self.ontologies.append(str(path))
         # from naas_abi_core.services.triple_store.TripleStorePorts import OntologyEvent
         # from rdflib import URIRef
 
@@ -839,10 +994,8 @@ class ABIModule(BaseModule):
         #     OntologyEvent.INSERT,
         # )
 
-    def api(self, app: FastAPI) -> None:
-        # Initialize Nexus platform (graphs + agent metadata in the triple
-        # store). Deferred from on_initialized so non-API entry points
-        # (Dagster run workers, CLI commands, tests) don't pay this cost.
+    def _apply_platform_pipeline(self) -> None:
+        """The Nexus platform (graphs + agent metadata in the triple store)."""
         from naas_abi.scripts.apply_nexus_platform_pipeline import (
             apply_nexus_platform_pipeline,
         )
@@ -853,32 +1006,94 @@ class ABIModule(BaseModule):
             object_storage=self.engine.services.object_storage,
         )
 
+    def _resolve_secrets_key(self, *, may_generate: bool = True) -> None:
+        """The workspace secrets' key: configured, else the stored one, else (when
+        ``may_generate``) one generated and stored: a first start."""
+        from naas_abi.apps.nexus.apps.api.app.core import config as nexus_config
+        from naas_abi.apps.nexus.apps.api.app.core.secret_key import (
+            read_secrets_key,
+            resolve_secrets_key,
+        )
+
+        resolve = resolve_secrets_key if may_generate else read_secrets_key
+        nexus_config.settings.secrets_encryption_key = resolve(
+            nexus_config.settings.secrets_encryption_key, self.engine.services.secret
+        )
+
+    @staticmethod
+    def _api_may_generate_secrets_key() -> bool:
+        """Whether this API process may make the secrets key (#1797): only as the
+        one process of ``all``. The API apart from the engine (``api``), with one
+        worker or several, reads the key the engine process made, or refuses to
+        start: workers starting together would each store a different key."""
+        import os
+
+        from naas_abi_core.engine.api_workers import current_api_workers
+        from naas_abi_core.engine.process_mode import current_process_mode
+
+        return (
+            current_process_mode(os.environ) != "api"
+            and current_api_workers(os.environ) == 1
+        )
+
+    def database_pools(self, workers: int) -> list[Any]:
+        """Nexus's PostgreSQL pool, in each of the API's ``workers`` processes
+        (#1797): the engine process opens none. None on SQLite."""
+        from naas_abi.apps.nexus.apps.api.app.core.config import settings
+        from naas_abi.apps.nexus.apps.api.app.core.database import nexus_pool_share
+
+        share = nexus_pool_share(settings, workers=workers)
+        return [] if share is None else [share]
+
+    def on_engine_process(self) -> None:
+        """The engine apart from the API (``ABI_PROCESS_MODE=engine``, #1796):
+        the platform pipeline runs here, once, instead of in every API process;
+        and a first start's secrets key is made here, before the API processes
+        read it."""
+        self._apply_platform_pipeline()
+        self._resolve_secrets_key()
+
+    def api(self, app: FastAPI) -> None:
+        # Initialize Nexus platform (graphs + agent metadata in the triple
+        # store). Deferred from on_initialized so non-API entry points
+        # (Dagster run workers, CLI commands, tests) don't pay this cost. The
+        # API apart from the engine (``api`` mode) leaves it to the engine
+        # process (``on_engine_process``).
+        import os
+
+        from naas_abi_core.engine.process_mode import current_process_mode
+
+        if current_process_mode(os.environ) != "api":
+            self._apply_platform_pipeline()
+
         # Keep API and Nexus CORS aligned from a single source of truth.
         app.state.abi_cors_origins = self.engine.api_configuration.cors_origins
 
         # Expose ABI object storage to Nexus routes.
         app.state.object_storage = self.engine.services.object_storage
-        # Expose Secret service to Nexus startup provisioning.
         app.state.secret_service = self.engine.services.secret
         # Expose ABI triple store to Nexus graph routes.
         app.state.triple_store = self.engine.services.triple_store
-        # Expose the configured email adapter so Nexus magic-link sends use
-        # whichever transport the engine config picked (e.g. `filesystem`
-        # in dev, `smtp` in prod) instead of always constructing an SMTP
-        # client inline.
+        # Expose the configured email adapter so the mail Nexus sends
+        # (invitations) uses whichever transport the engine config picked (e.g.
+        # `filesystem` in dev, `smtp` in prod) instead of always constructing an
+        # SMTP client inline.
         app.state.email_service = self.engine.services.email
         # Expose ABI activity-log service so the Nexus middleware can
         # record one event per HTTP request.
         if self.engine.services.activity_log_available():
             app.state.activity_log_service = self.engine.services.activity_log
 
-        # Only the API process resolves the key: generating it here rather than
+        # Only the API process resolves the key (and the engine process before
+        # it, when apart: ``on_engine_process``): generating it here rather than
         # in ``on_initialized`` keeps Dagster and CLI engines from racing the
-        # API to write a different one.
+        # API to write a different one. The API apart only reads it (#1797).
+        self._resolve_secrets_key(may_generate=self._api_may_generate_secrets_key())
         from naas_abi.apps.nexus.apps.api.app.core import config as nexus_config
-        from naas_abi.apps.nexus.apps.api.app.core.secret_key import resolve_secret_key
+        from naas_abi.apps.nexus.apps.api.app.core.secret_key import legacy_secret_keys
 
-        nexus_config.settings.secret_key = resolve_secret_key(
+        # What the old signing key encrypted moves under the new key at start.
+        app.state.legacy_secret_keys = legacy_secret_keys(
             nexus_config.settings.secret_key, self.engine.services.secret
         )
 

@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import ExitStack
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from naas_abi.apps.nexus.apps.api.app.core.config import FeatureFlagsConfig
-from naas_abi.apps.nexus.apps.api.app.core.feature_flags import build_feature_flags
+from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary import (
+    auth__primary_adapter__dependencies as auth_dependencies,
+)
+from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.tasks.adapters.primary import (
     tasks__primary_adapter__FastAPI as api,
 )
@@ -23,38 +26,36 @@ USER = "u-1"
 
 
 @pytest.fixture
-def client_for(monkeypatch):
+def client_for():
     service = TasksService(
         InMemoryTasksStore(), InMemoryTasksMemberDirectory({WS: {USER, "u-2"}, OTHER_WS: {USER}})
     )
+    stack = ExitStack()
 
-    def make(role: str | None, *, overrides: dict[str, bool] | None = None) -> TestClient:
-        async def access(user_id, workspace_id):
-            if role is None:
-                raise HTTPException(status_code=403, detail="no access")
-            return role
-
-        async def flags(workspace_id, caller_role):
-            # The deployment defaults, as resolved for the workspace listing.
-            return build_feature_flags(
-                role=caller_role,
-                feature_flags_config=FeatureFlagsConfig(),
-                workspace_slug=None,
-                workspace_id=workspace_id,
-                workspace_override=overrides,
-            )
-
-        monkeypatch.setattr(api, "require_workspace_access", access)
-        monkeypatch.setattr(api, "_caller_flags", flags)
+    def make(role: str | None, *, tasks: bool = True) -> TestClient:
+        """The caller holds ``role`` in both workspaces (None: no role there)
+        and, with ``tasks``, a policy granting the feature: no role brings it."""
+        nexus = NexusIam(features_with_roles=False)
+        nexus.user(USER)
+        for workspace in (WS, OTHER_WS):
+            scope = nexus.workspace("org-1", workspace)
+            if role is not None:
+                nexus.grant(USER, role, scope)
+                if tasks:
+                    nexus.give_features(nexus.principal(USER), ["tasks"], scope)
+        stack.enter_context(nexus.installed())  # the latest client's world is the module's
         app = FastAPI()
         app.include_router(api.router, prefix="/api/tasks")
-        app.dependency_overrides[api.get_current_user_required] = lambda: SimpleNamespace(id=USER)
+        caller = SimpleNamespace(id=USER)
+        app.dependency_overrides[api.get_current_user_required] = lambda: caller
+        app.dependency_overrides[auth_dependencies.get_current_user_required] = lambda: caller
         app.dependency_overrides[api.get_tasks_service] = lambda: service
         return TestClient(app)
 
     # Lets a test add records as another user than the caller.
     make.service = service  # type: ignore[attr-defined]
-    return make
+    with stack:
+        yield make
 
 
 @pytest.mark.parametrize("role", ["owner", "admin"])
@@ -69,18 +70,25 @@ def test_owners_and_admins_use_tasks(client_for, role):
     assert res.json()["iso_week"] == "2026-W43"
 
 
-@pytest.mark.parametrize("role", ["member", "viewer"])
-def test_members_and_viewers_are_refused_by_default(client_for, role):
-    client = client_for(role)
+@pytest.mark.parametrize("role", ["owner", "admin", "member", "viewer"])
+def test_no_role_brings_tasks(client_for, role):
+    client = client_for(role, tasks=False)
 
     assert client.get(f"/api/tasks/iterations?workspace_id={WS}").status_code == 403
     assert client.post(f"/api/tasks?workspace_id={WS}", json={"title": "T"}).status_code == 403
 
 
-def test_workspace_override_opens_tasks_to_members(client_for):
-    client = client_for("member", overrides={"tasks": True})
+def test_a_policy_granting_tasks_opens_them_to_a_member(client_for):
+    client = client_for("member")
 
     assert client.get(f"/api/tasks/iterations?workspace_id={WS}").status_code == 200
+
+
+def test_a_viewer_granted_tasks_reads_and_changes_nothing(client_for):
+    client = client_for("viewer")
+
+    assert client.get(f"/api/tasks/iterations?workspace_id={WS}").status_code == 200
+    assert client.post(f"/api/tasks?workspace_id={WS}", json={"title": "T"}).status_code == 403
 
 
 def test_outsiders_are_refused(client_for):
@@ -165,7 +173,7 @@ def test_comment_replies_and_removal_over_http(client_for):
 
     # A member (Tasks opened to members) cannot remove someone else's comment.
     other = asyncio.run(client_for.service.add_comment(WS, task["id"], "Theirs", user_id="u-2"))
-    member = client_for("member", overrides={"tasks": True})
+    member = client_for("member")
     one = f"/api/tasks/{task['id']}/comments/{other.id}?workspace_id={WS}"
     assert member.delete(one).status_code == 403
     # Owners and admins moderate; removing a comment removes its replies.
@@ -306,7 +314,7 @@ def test_settings_are_read_by_tasks_users_and_saved_by_owners_and_admins(client_
     assert admin.put(f"/api/tasks/settings?workspace_id={WS}", json=payload).status_code == 422
 
     # A member Tasks was opened to can read but not change the settings.
-    member = client_for("member", overrides={"tasks": True})
+    member = client_for("member")
     read = member.get(f"/api/tasks/settings?workspace_id={WS}")
     assert read.status_code == 200 and read.json()["can_edit"] is False
     assert member.put(f"/api/tasks/settings?workspace_id={WS}", json=payload).status_code == 403
@@ -330,3 +338,49 @@ def test_created_tasks_carry_the_route_workspace(client_for):
         f"/api/tasks/{task['id']}?workspace_id={WS}", json={"title": "Still mine"}
     )
     assert patched.json()["workspace_id"] == WS
+
+
+def test_task_changes_are_the_workspaces_activity(client_for, workspace_activity):
+    client = client_for("admin")
+    task = client.post(f"/api/tasks?workspace_id={WS}", json={"title": "Write spec"}).json()
+    client.patch(f"/api/tasks/{task['id']}?workspace_id={WS}", json={"stage": "review"})
+    client.post(f"/api/tasks/{task['id']}/archive?workspace_id={WS}")
+    client.delete(f"/api/tasks/{task['id']}?workspace_id={WS}")
+    client_for("viewer").post(f"/api/tasks?workspace_id={WS}", json={"title": "T"})  # refused
+
+    assert [
+        (e.workspace_id, e.action, e.resource_type, e.resource_id, e.summary)
+        for e in workspace_activity.entries
+    ] == [
+        (WS, "created", "task", task["id"], "Write spec"),
+        # The edit and the archive, a moment apart: one change, the latest summary.
+        (WS, "updated", "task", task["id"], "Archived Write spec"),
+        (WS, "deleted", "task", task["id"], ""),
+    ]
+
+
+def test_a_comment_is_a_change_of_its_task(client_for, workspace_activity):
+    client = client_for("admin")
+    task = client.post(f"/api/tasks?workspace_id={WS}", json={"title": "Write spec"}).json()
+    client.post(f"/api/tasks/{task['id']}/comments?workspace_id={WS}", json={"body": "Ok"})
+
+    assert [(e.action, e.summary) for e in workspace_activity.entries] == [
+        ("created", "Write spec"),
+        ("updated", "Commented"),
+    ]
+
+
+def test_every_change_of_a_task_is_labelled_with_its_title(client_for, workspace_activity):
+    client = client_for("admin")
+    task = client.post(f"/api/tasks?workspace_id={WS}", json={"title": "Write spec"}).json()
+    client.post(f"/api/tasks/{task['id']}/comments?workspace_id={WS}", json={"body": "Ok"})
+    client.patch(f"/api/tasks/{task['id']}?workspace_id={WS}", json={"title": "Final spec"})
+    client.delete(f"/api/tasks/{task['id']}?workspace_id={WS}")
+
+    assert [(e.action, e.label) for e in workspace_activity.entries] == [
+        ("created", "Write spec"),
+        # The comment and the rename, a moment apart: one change, the new title.
+        ("updated", "Final spec"),
+        # A deleted task's title is the one its last change knew.
+        ("deleted", "Final spec"),
+    ]

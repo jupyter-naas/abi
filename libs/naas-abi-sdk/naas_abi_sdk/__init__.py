@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from naas_abi_sdk.client import ABIClient
     from naas_abi_sdk.discovery import (
         AgentDescriptor,
+        AgentSuggestion,
         DiscoveryConfiguration,
         ModelDescriptor,
     )
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
         IntegrationConfiguration,
         IntegrationConnectionError,
     )
+    from naas_abi_sdk.maps import MapsManifest
     from naas_abi_sdk.module import (
         BaseModule,
         ModuleConfiguration,
@@ -60,9 +62,11 @@ _EXPORTS = {
     "WorkflowConfiguration": "naas_abi_sdk.workflow",
     "WorkflowParameters": "naas_abi_sdk.workflow",
     "AgentDescriptor": "naas_abi_sdk.discovery",
+    "AgentSuggestion": "naas_abi_sdk.discovery",
     "AgentProxy": "naas_abi_sdk.agent",
     "AgentState": "naas_abi_sdk.agent",
     "AppDescriptor": "naas_abi_sdk.apps",
+    "MapsManifest": "naas_abi_sdk.maps",
     "BaseModule": "naas_abi_sdk.module",
     "DiscoveryConfiguration": "naas_abi_sdk.discovery",
     "FlowContext": "naas_abi_sdk.workflows",
@@ -84,6 +88,7 @@ __all__ = [
     "AgentDescriptor",
     "AgentProxy",
     "AgentState",
+    "AgentSuggestion",
     "AppDescriptor",
     "BaseModule",
     "DiscoveryConfiguration",
@@ -92,6 +97,7 @@ __all__ = [
     "IntegrationConfiguration",
     "IntegrationConnectionError",
     "InvocationHandle",
+    "MapsManifest",
     "ModelDescriptor",
     "ModuleConfiguration",
     "ModuleDependencies",

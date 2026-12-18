@@ -8,7 +8,14 @@ import { GraphHeader as Header } from '@/components/graph/graph-header';
 import { cn } from '@/lib/utils';
 import { getApiUrl } from '@/lib/config';
 import { authFetch } from '@/stores/auth';
+import { toast } from '@/components/ui/toast';
 import { useKnowledgeGraphStore } from '@/stores/knowledge-graph';
+import {
+  ResourceAccessPicker,
+  useAccessOptions,
+  type AccessTarget,
+} from '@/components/resource-access/access-picker';
+import { offeredTargets } from '@/components/resource-access/access-picker-model';
 
 interface CreatedGraph {
   id: string;
@@ -225,7 +232,16 @@ export default function CreateGraphPage() {
   const [rolesLoading, setRolesLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A name refused by the server (taken: 409, or no letter or digit: 400), said on the field.
+  const [nameError, setNameError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedGraph | null>(null);
+  // Who else the new graph is given to; this workspace always holds it.
+  const [access, setAccess] = useState<AccessTarget[]>([]);
+  const { options: accessOptions, loading: accessLoading } = useAccessOptions(
+    workspaceId,
+    'graphs',
+    !isEditing,
+  );
 
   const selectableRoles = useMemo(
     () => roles.filter((role) => role.trim().toLowerCase() !== 'admin'),
@@ -329,6 +345,7 @@ export default function CreateGraphPage() {
 
     setCreating(true);
     setError(null);
+    setNameError(null);
     try {
       const endpoint = isEditing ? '/api/graph/update' : '/api/graph/create';
       const body = isEditing
@@ -344,6 +361,7 @@ export default function CreateGraphPage() {
             label: trimmedLabel,
             description: description.trim() || null,
             role_label: roleLabel,
+            access: offeredTargets(access, accessOptions),
           };
       const res = await authFetch(`${getApiUrl()}${endpoint}`, {
         method: 'POST',
@@ -356,10 +374,16 @@ export default function CreateGraphPage() {
           ? `Failed to update graph (${res.status})`
           : `Failed to create graph (${res.status})`;
         const message = typeof payload?.detail === 'string' ? payload.detail : fallback;
+        if (!isEditing && (res.status === 409 || res.status === 400)) {
+          setNameError(message);
+          return;
+        }
         throw new Error(message);
       }
       const data = (await res.json()) as CreatedGraph;
       setCreated(data);
+      // Said in the app's one toast stack, as an import of triples is.
+      toast.success(isEditing ? 'Graph updated' : 'Graph created', `"${trimmedLabel}"`);
       selectGraph(data.id);
       setVisibleGraphs([data.id]);
       window.dispatchEvent(new CustomEvent('graph-list-update'));
@@ -386,6 +410,8 @@ export default function CreateGraphPage() {
     setLabel('');
     setDescription('');
     setRoleLabel(selectableRoles[0] ?? 'unknown');
+    setAccess([]);
+    setNameError(null);
   };
 
   return (
@@ -448,10 +474,22 @@ export default function CreateGraphPage() {
                 <input
                   type="text"
                   value={label}
-                  onChange={(e) => setLabel(e.target.value)}
+                  onChange={(e) => {
+                    setLabel(e.target.value);
+                    setNameError(null);
+                  }}
                   placeholder="e.g., Customer Knowledge Graph"
-                  className="w-full rounded-lg border bg-background px-4 py-2 text-sm outline-none focus:ring-2 focus:ring-primary"
+                  aria-invalid={nameError ? true : undefined}
+                  className={cn(
+                    'w-full rounded-lg border bg-background px-4 py-2 text-sm outline-none focus:ring-2 focus:ring-primary',
+                    nameError && 'border-destructive',
+                  )}
                 />
+                {nameError && (
+                  <p role="alert" className="mt-1.5 text-xs text-destructive" data-name-error="">
+                    {nameError}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -504,6 +542,17 @@ export default function CreateGraphPage() {
                   className="w-full resize-none rounded-lg border bg-background px-4 py-2 text-sm outline-none focus:ring-2 focus:ring-primary"
                 />
               </div>
+
+              {!isEditing && (
+                <ResourceAccessPicker
+                  options={accessOptions}
+                  loading={accessLoading}
+                  value={access}
+                  onChange={setAccess}
+                  noun="graph"
+                  disabled={creating}
+                />
+              )}
 
               {error && (
                 <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">

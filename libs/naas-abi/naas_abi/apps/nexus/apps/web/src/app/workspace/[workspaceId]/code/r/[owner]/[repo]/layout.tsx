@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, usePathname } from 'next/navigation';
 import { Code, GitBranch, GitPullRequest, Lock, MonitorPlay, Play, Unlock } from 'lucide-react';
-import { authFetch } from '@/stores/auth';
+import { readCodeRepos } from '@/lib/code-repos';
 import { cn } from '@/lib/utils';
 import { useCodeStore } from '@/stores/code';
 
@@ -29,9 +29,8 @@ export default function RepoLayout({ children }: { children: React.ReactNode }) 
     if (!workspaceId || !repoId) return;
     void (async () => {
       try {
-        const res = await authFetch(
-          `/api/coding-environments/repos?workspace_id=${encodeURIComponent(workspaceId)}`,
-        );
+        // Live (a push changes a repository), shared with the page's read at the same time.
+        const res = await readCodeRepos(workspaceId, { force: true });
         if (!res.ok) return;
         const repos = (await res.json()) as Array<{ repo_id: string; private: boolean }>;
         const found = repos.find((r) => r.repo_id === repoId);

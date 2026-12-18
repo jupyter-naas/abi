@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { buildFileNetwork, type ProcessSlice } from './ontology-file-network';
 import { dashboardRestrictions } from './ontology-dashboard';
@@ -34,6 +34,19 @@ test('the whole file: every declared class, and the classes its restrictions rea
   assert.equal(types['geospatial region'], 'Site');
   assert.equal(types.Person, 'Material Entity');
   assert.ok(network.edges.every(edge => edge.properties?.relation_kind === 'restriction'));
+});
+
+test('object properties draw a domain class toward its range, without the restrictions', () => {
+  const knows: DictionaryTerm = {
+    id: 'abi:knows', name: 'knows', type: 'relationship', sources: [file],
+    domain: [{ id: person.id, name: person.name }], range: [{ id: skill.id, name: skill.name }],
+  };
+  const network = buildFileNetwork([...fileTerms, knows], restrictions, all, [], new Set(), { restrictions: false, properties: true });
+  assert.deepEqual(network.edges.map(edge => edge.label), ['knows']);
+  assert.equal(network.edges[0].properties?.relation_kind, 'object_property');
+  const name = (id: string) => network.nodes.find(node => node.id === id)?.label;
+  assert.equal(name(network.edges[0].source), 'Person');
+  assert.equal(name(network.edges[0].target), 'Skill');
 });
 
 test('selected processes keep only what their slices state', () => {

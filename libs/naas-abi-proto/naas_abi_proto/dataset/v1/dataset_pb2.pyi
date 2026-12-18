@@ -124,6 +124,24 @@ class DatasetSnapshotInfoList(_message.Message):
     items: _containers.RepeatedCompositeFieldContainer[DatasetSnapshotInfo]
     def __init__(self, items: _Optional[_Iterable[_Union[DatasetSnapshotInfo, _Mapping]]] = ...) -> None: ...
 
+class DatasetStats(_message.Message):
+    __slots__ = ("name", "namespace", "updated_at", "size_bytes")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    NAMESPACE_FIELD_NUMBER: _ClassVar[int]
+    UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    SIZE_BYTES_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    namespace: str
+    updated_at: _timestamp_pb2.Timestamp
+    size_bytes: int
+    def __init__(self, name: _Optional[str] = ..., namespace: _Optional[str] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., size_bytes: _Optional[int] = ...) -> None: ...
+
+class DatasetStatsList(_message.Message):
+    __slots__ = ("items",)
+    ITEMS_FIELD_NUMBER: _ClassVar[int]
+    items: _containers.RepeatedCompositeFieldContainer[DatasetStats]
+    def __init__(self, items: _Optional[_Iterable[_Union[DatasetStats, _Mapping]]] = ...) -> None: ...
+
 class QueryResult(_message.Message):
     __slots__ = ("columns", "rows")
     COLUMNS_FIELD_NUMBER: _ClassVar[int]
@@ -353,6 +371,40 @@ class NamespaceVersionResponse(_message.Message):
     version: int
     error: DatasetError
     def __init__(self, version: _Optional[int] = ..., error: _Optional[_Union[DatasetError, _Mapping]] = ...) -> None: ...
+
+class HistoryRequest(_message.Message):
+    __slots__ = ("context", "name", "namespace")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    NAMESPACE_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    name: str
+    namespace: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., name: _Optional[str] = ..., namespace: _Optional[str] = ...) -> None: ...
+
+class HistoryResponse(_message.Message):
+    __slots__ = ("snapshots", "error")
+    SNAPSHOTS_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    snapshots: DatasetSnapshotInfoList
+    error: DatasetError
+    def __init__(self, snapshots: _Optional[_Union[DatasetSnapshotInfoList, _Mapping]] = ..., error: _Optional[_Union[DatasetError, _Mapping]] = ...) -> None: ...
+
+class StatsRequest(_message.Message):
+    __slots__ = ("context", "namespace")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    NAMESPACE_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    namespace: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., namespace: _Optional[str] = ...) -> None: ...
+
+class StatsResponse(_message.Message):
+    __slots__ = ("stats", "error")
+    STATS_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    stats: DatasetStatsList
+    error: DatasetError
+    def __init__(self, stats: _Optional[_Union[DatasetStatsList, _Mapping]] = ..., error: _Optional[_Union[DatasetError, _Mapping]] = ...) -> None: ...
 
 class DropRequest(_message.Message):
     __slots__ = ("context", "name", "namespace")

@@ -11,7 +11,7 @@ to SQLAlchemy ORM sessions rather than instrumenting each endpoint:
 - ``after_rollback``: they are dropped, so nothing that did not happen is logged.
 
 The actor (``created_by``) comes from the request-scoped identity ContextVars;
-``EventService.publish()`` stamps ``actor_user_id`` / ``actor_workspace_id`` /
+``EventService.publish()`` stamps ``actor_user_id`` / ``actor_container`` /
 ``triggered_via`` from the same ContextVars.
 
 Bulk ``update()`` / ``delete()`` statements bypass the ORM, so they cannot be
@@ -33,7 +33,6 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     AppConfigModel,
     OrganizationMemberModel,
     OrganizationModel,
-    OrganizationRoleFeaturesModel,
     UserModel,
     WorkspaceMemberModel,
     WorkspaceModel,
@@ -44,7 +43,7 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_events.events import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph import iris
 from naas_abi_core import logger
-from naas_abi_core.services.event.context import event_actor_user_id
+from naas_abi_core.services.event.context import event_actor_user_id, event_author_id
 from sqlalchemy import event as sa_event
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
@@ -54,7 +53,6 @@ _KINDS: dict[type, str] = {
     UserModel: "user",
     OrganizationModel: "organization",
     OrganizationMemberModel: "organization_member",
-    OrganizationRoleFeaturesModel: "role_features",
     WorkspaceModel: "workspace",
     WorkspaceMemberModel: "workspace_member",
     AppConfigModel: "app",
@@ -66,11 +64,32 @@ _OP_ORDER = {"create": 0, "update": 1, "delete": 2}
 _BOOKKEEPING = {"id", "created_at", "updated_at"}
 # Named in changed_fields, value never logged.
 _PERSONAL: dict[str, set[str]] = {
-    "user": {"name", "email", "avatar", "organization", "job_title", "bio", "hashed_password"},
+    "user": {"name", "email", "avatar", "organization", "job_title", "bio"},
+    # A member's profile in an organization: who they are, in their words.
+    "organization_member": {
+        "name",
+        "avatar",
+        "organization_name",
+        "service_line",
+        "country",
+        "interest",
+        "job_title",
+        "bio",
+    },
+    # How to reach the organization: its contact and postal address.
+    "organization": {
+        "contact_email",
+        "website",
+        "address_line1",
+        "address_line2",
+        "postal_code",
+        "city",
+        "country",
+    },
     "agent": {"system_prompt"},
 }
 _FIELD_ALIASES: dict[str, dict[str, str]] = {
-    "user": {"hashed_password": "password"},
+    "user": {},
 }
 
 Change = dict[str, tuple[Any, Any]]
@@ -146,6 +165,11 @@ def build_identity_event(
     if kind == "user":
         user_id = values["id"]
         name = verb(("CreateUser", "UpdateUser", "DeleteUser"))
+        # An account is deleted by retiring its row (``deleted_at`` set): its
+        # deletion, not an update of it (#1868).
+        retired = changes.get("deleted_at")
+        if op == "update" and retired is not None and retired[0] is None and retired[1]:
+            name, record_key = "DeleteUser", "deletes"
         return EVENT_CLASSES[name](
             label=EVENT_CLASSES[name]._name,
             target_user_id=user_id,
@@ -237,20 +261,6 @@ def build_identity_event(
             **common,
         )
 
-    if kind == "role_features":
-        organization_id = values["organization_id"]
-        try:
-            roles = sorted(json.loads(values.get("role_baseline") or "{}"))
-        except (TypeError, ValueError):
-            roles = []
-        return EVENT_CLASSES["ConfigureOrganizationRoleFeatures"](
-            label=EVENT_CLASSES["ConfigureOrganizationRoleFeatures"]._name,
-            target_organization_id=organization_id,
-            updates=[str(iris.feature_policy_iri(role, organization_id)) for role in roles]
-            or [str(iris.organization_profile_iri(organization_id))],
-            **common,
-        )
-
     return None
 
 
@@ -323,7 +333,7 @@ class IdentityEventCapture:
     def _after_flush(self, session: Session, _flush_context: Any) -> None:
         try:
             staged: list[tuple[int, int, NexusIdentityEvent]] = []
-            actor = event_actor_user_id.get()
+            actor = event_actor_user_id.get() or event_author_id.get()
             for op, objects in (
                 ("create", session.new),
                 ("update", session.dirty),

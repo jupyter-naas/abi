@@ -1,24 +1,35 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { authFetch, useAuthStore } from '@/stores/auth';
+import { authFetch, hasSession, useAuthStore } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import { GraphReadCache } from '@/lib/graph-request-cache';
 
 const cache = new GraphReadCache();
+const GRAPH_CACHE_REVALIDATE = 'graph-cache-revalidate';
 const requestKey = (endpoint: string, payload: string) =>
   JSON.stringify([getApiUrl(), useAuthStore.getState().user?.id, endpoint, payload]);
-const cacheable = (endpoint: string) => endpoint.startsWith('explorer/');
+const cacheable = (endpoint: string) => endpoint.startsWith('explorer/') || endpoint.startsWith('admin/explorer/');
 
 useAuthStore.subscribe((state, previous) => {
-  if (state.user?.id !== previous.user?.id || Boolean(state.token) !== Boolean(previous.token)) cache.clear();
+  if (state.user?.id !== previous.user?.id || hasSession(state) !== hasSession(previous)) cache.clear();
 });
 if (typeof window !== 'undefined') {
   window.addEventListener('graph-cache-refresh', () => cache.clear());
   window.addEventListener('graph-list-update', () => cache.clear());
+  window.addEventListener(GRAPH_CACHE_REVALIDATE, () => cache.clear());
 }
 
-/** Only Explorer reads are cached, with the full workspace/filter/page and current user in the key. */
+/**
+ * After an edit the page itself made (an instance saved): every read on screen is read again
+ * in the background, its current data kept until the new lands, so nothing flashes to a
+ * loader. `graph-cache-refresh` (Refresh, a recount) reloads them from scratch.
+ */
+export function revalidateGraphReads() {
+  window.dispatchEvent(new Event(GRAPH_CACHE_REVALIDATE));
+}
+
+/** Only Explorer reads (a workspace's or the platform's) are cached, with the full workspace/filter/page and current user in the key. */
 export async function readGraph<T>(endpoint: string, payload: string, signal: AbortSignal, force = false): Promise<T> {
   const key = requestKey(endpoint, payload);
   if (force) cache.delete(key);
@@ -84,11 +95,13 @@ export function useGraphRequest<T>(endpoint: string, body: object, enabled = tru
     if (!enabled || !cacheable(endpoint)) return;
     window.addEventListener('graph-cache-refresh', retry);
     window.addEventListener('graph-list-update', retry);
+    window.addEventListener(GRAPH_CACHE_REVALIDATE, refresh);
     return () => {
       window.removeEventListener('graph-cache-refresh', retry);
       window.removeEventListener('graph-list-update', retry);
+      window.removeEventListener(GRAPH_CACHE_REVALIDATE, refresh);
     };
-  }, [enabled, endpoint, retry]);
+  }, [enabled, endpoint, retry, refresh]);
   return {
     data: enabled ? saved ?? (result.key === key ? result.data : null) : null,
     error: enabled && saved === undefined && result.key === key ? result.error : null,

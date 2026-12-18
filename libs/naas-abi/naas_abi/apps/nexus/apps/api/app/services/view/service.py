@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 from uuid import uuid4
 
@@ -11,6 +11,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.access import GraphAccessSc
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import GraphAccessError
 from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import sparql_iri
 from naas_abi.apps.nexus.apps.api.app.services.graph.service import _list_individuals
+from naas_abi.apps.nexus.ontology_iri import DEFAULT_ONTOLOGY_NAMESPACE, graph_namespace
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
 from rdflib import OWL, RDF, RDFS, URIRef
 from rdflib.query import ResultRow
@@ -18,7 +19,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 NEXUS_GRAPH_URI = URIRef("http://ontology.naas.ai/graph/nexus")
-GRAPH_BASE_URI = "http://ontology.naas.ai/graph/"
+# Where the graphs made before the platform's namespace are: they keep their IRIs.
+LEGACY_GRAPH_BASE_URI = graph_namespace(DEFAULT_ONTOLOGY_NAMESPACE)
 
 
 class ViewServiceUnavailableError(Exception):
@@ -55,13 +57,30 @@ def _normalize_path(raw: str | None) -> str:
     return path
 
 
-def _resolve_graph_uri(graph_name: str) -> str:
+def _graph_bases() -> tuple[str, ...]:
+    """Where a graph named by its slug alone may be: under the platform's namespace
+    (``<namespace>graph/``, where new graphs are made), then the legacy base."""
+    try:
+        from naas_abi import ABIModule
+
+        namespace = ABIModule.get_instance().configuration.nexus_config.ontology_base_uri
+        current = graph_namespace(str(namespace))
+    except Exception:  # noqa: BLE001 - no module loaded (a test): the legacy base alone
+        current = LEGACY_GRAPH_BASE_URI
+    return tuple(dict.fromkeys((current, LEGACY_GRAPH_BASE_URI)))
+
+
+def _resolve_graph_uri(graph_name: str, readable: Iterable[str] = ()) -> str:
+    """A view's graph name as an IRI: an IRI as is; a slug under the platform's
+    namespace, or the legacy base when that is the one ``readable`` holds."""
     candidate = graph_name.strip()
     if not candidate:
         return ""
     if candidate.startswith(("http://", "https://", "urn:")):
         return candidate
-    return f"{GRAPH_BASE_URI}{candidate}"
+    names = [f"{base}{candidate}" for base in _graph_bases()]
+    known = set(readable)
+    return next((name for name in names if name in known), names[0])
 
 
 def _sparql_iri(value: str | None) -> str | None:
@@ -262,9 +281,7 @@ class ViewService:
                 assert isinstance(row, ResultRow)
 
                 filter_uri = (
-                    str(row.filter_uri)
-                    if hasattr(row, "filter_uri") and row.filter_uri
-                    else None
+                    str(row.filter_uri) if hasattr(row, "filter_uri") and row.filter_uri else None
                 )
                 label = str(row.label) if hasattr(row, "label") and row.label else None
                 s = _normalize_filter_part(str(row.s) if hasattr(row, "s") and row.s else None)
@@ -302,9 +319,12 @@ class ViewService:
         object_uri: str | None = None,
     ) -> dict[str, list[dict[str, str]]]:
         store = self._get_triple_store()
-        graph_uris = [_resolve_graph_uri(name) for name in (graph_names or []) if name.strip()]
         if self._access_scope is None:
             raise GraphAccessError("A workspace graph scope is required")
+        readable = self._access_scope.readable
+        graph_uris = [
+            _resolve_graph_uri(name, readable) for name in (graph_names or []) if name.strip()
+        ]
         if not graph_uris:
             graph_uris = sorted(self._access_scope.readable)
         self._access_scope.require(self._access_scope.workspace_id, graph_uris)
@@ -434,9 +454,10 @@ class ViewService:
     ) -> dict[str, Any]:
         store = self._get_triple_store()
 
-        graph_uris = [_resolve_graph_uri(name) for name in graph_names if name.strip()]
         if self._access_scope is None:
             raise GraphAccessError("A workspace graph scope is required")
+        readable = self._access_scope.readable
+        graph_uris = [_resolve_graph_uri(name, readable) for name in graph_names if name.strip()]
         if not graph_uris:
             graph_uris = sorted(self._access_scope.readable)
         self._access_scope.require(self._access_scope.workspace_id, graph_uris)
@@ -448,8 +469,7 @@ class ViewService:
     def _visibility_clause(self, query, user_id: str | None):
         if user_id:
             return query.where(
-                (GraphViewModel.visibility == "workspace")
-                | (GraphViewModel.creator_id == user_id)
+                (GraphViewModel.visibility == "workspace") | (GraphViewModel.creator_id == user_id)
             )
         return query.where(GraphViewModel.visibility == "workspace")
 
@@ -538,7 +558,9 @@ class ViewService:
         await self._db.refresh(model)
         return _model_to_dict(model, workspace_id)
 
-    async def list_folders(self, workspace_id: str, *, user_id: str | None = None) -> list[dict[str, Any]]:
+    async def list_folders(
+        self, workspace_id: str, *, user_id: str | None = None
+    ) -> list[dict[str, Any]]:
         """Folder tree derived from distinct ``path`` values (folders are implicit)."""
         if self._db is None:
             raise ViewServiceUnavailableError("Database session is not available")
@@ -558,7 +580,14 @@ class ViewService:
         folders = []
         for fp in sorted(all_folders):
             total = sum(c for pp, c in direct.items() if pp == fp or pp.startswith(fp + "/"))
-            folders.append({"path": fp, "name": fp.split("/")[-1], "view_count": direct.get(fp, 0), "total_count": total})
+            folders.append(
+                {
+                    "path": fp,
+                    "name": fp.split("/")[-1],
+                    "view_count": direct.get(fp, 0),
+                    "total_count": total,
+                }
+            )
         return folders
 
     async def rename_folder(
@@ -577,26 +606,52 @@ class ViewService:
             raise ValueError("Cannot move a folder into its own subtree")
 
         like = old.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        subtree = (GraphViewModel.path == old) | (GraphViewModel.path.like(f"{like}/%", escape="\\"))
-        moved = (await self._db.execute(
-            select(GraphViewModel).where(GraphViewModel.workspace_id == workspace_id, subtree)
-        )).scalars().all()
+        subtree = (GraphViewModel.path == old) | (
+            GraphViewModel.path.like(f"{like}/%", escape="\\")
+        )
+        moved = (
+            (
+                await self._db.execute(
+                    select(GraphViewModel).where(
+                        GraphViewModel.workspace_id == workspace_id, subtree
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
 
         if not merge:
-            dest_keys = {((new if m.path == old else f"{new}/{m.path[len(old) + 1:]}" if new else m.path[len(old) + 1:]), m.name) for m in moved}
-            existing = (await self._db.execute(
-                select(GraphViewModel.path, GraphViewModel.name).where(
-                    GraphViewModel.workspace_id == workspace_id, ~subtree
+            dest_keys = {
+                (
+                    (
+                        new
+                        if m.path == old
+                        else f"{new}/{m.path[len(old) + 1 :]}"
+                        if new
+                        else m.path[len(old) + 1 :]
+                    ),
+                    m.name,
                 )
-            )).all()
+                for m in moved
+            }
+            existing = (
+                await self._db.execute(
+                    select(GraphViewModel.path, GraphViewModel.name).where(
+                        GraphViewModel.workspace_id == workspace_id, ~subtree
+                    )
+                )
+            ).all()
             clash = {(p, n) for p, n in existing} & dest_keys
             if clash:
                 first = sorted(clash)[0]
-                raise ValueError(f"Destination already contains a view named '{first[1]}' at '{first[0]}'. Pass merge=true to combine.")
+                raise ValueError(
+                    f"Destination already contains a view named '{first[1]}' at '{first[0]}'. Pass merge=true to combine."
+                )
 
         # Per-row prefix rewrite (portable across Postgres/SQLite; subtree is small + workspace-scoped).
         for m in moved:
-            tail = "" if m.path == old else m.path[len(old) + 1:]
+            tail = "" if m.path == old else m.path[len(old) + 1 :]
             m.path = new if m.path == old else (f"{new}/{tail}" if new else tail)
         await self._db.commit()
         return {"status": "renamed", "from_path": old, "to_path": new, "updated_count": len(moved)}
@@ -706,9 +761,11 @@ class ViewService:
             raise ValueError("Network views do not support legacy network endpoint")
         if self._access_scope is None:
             raise GraphAccessError("A workspace graph scope is required")
-        self._access_scope.require(workspace_id, [
-            _resolve_graph_uri(g) for g in view_info.get("graph_names", [])
-        ])
+        readable = self._access_scope.readable
+        self._access_scope.require(
+            workspace_id,
+            [_resolve_graph_uri(g, readable) for g in view_info.get("graph_names", [])],
+        )
         graph_filters_resolved = self.get_graph_filters(view_info.get("graph_filters", []))
         return _list_individuals(
             triple_store=self._get_triple_store(),
@@ -746,6 +803,8 @@ class ViewService:
 
         instances_by_class = [
             {"type": node_type, "count": count}
-            for node_type, count in sorted(type_counts.items(), key=lambda item: (-item[1], item[0]))
+            for node_type, count in sorted(
+                type_counts.items(), key=lambda item: (-item[1], item[0])
+            )
         ]
         return {"kpis": kpis, "instances_by_class": instances_by_class}

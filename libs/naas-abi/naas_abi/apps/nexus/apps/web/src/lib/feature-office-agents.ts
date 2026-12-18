@@ -14,8 +14,8 @@ export type FeatureOfficeAgentSpec = {
  * Home and Chat have no row: they use the workspace default (Abi when the
  * workspace has none, see pickWorkspaceDefaultAgent). Keep in sync with
  * FEATURE_AGENTS in naas_abi/agents/feature/registry.py (a Python test checks
- * both sides). Sync also enables office agents when the workspace feature is on;
- * the pane binds one when that agent is enabled and the caller has the feature.
+ * both sides). The pane binds one when the API lists it for the caller (who holds
+ * the feature and the agent's module scope).
  */
 export const FEATURE_OFFICE_AGENTS: Partial<Record<FeatureKey, FeatureOfficeAgentSpec>> = {
   slides: { name: 'Slides', className: 'SlidesAgent' },
@@ -36,6 +36,8 @@ export const FEATURE_OFFICE_AGENTS: Partial<Record<FeatureKey, FeatureOfficeAgen
   agents: { name: 'Agent Catalog', className: 'AgentCatalogAgent' },
   skills: { name: 'Skills', className: 'SkillsAgent' },
   tasks: { name: 'Tasks', className: 'TasksAgent' },
+  orchestrations: { name: 'Orchestrations', className: 'OrchestrationsAgent' },
+  vectors: { name: 'Vectors', className: 'VectorsAgent' },
 };
 
 type OfficeAgentLike = { name?: string; class_name?: string | null };
@@ -125,6 +127,12 @@ export function resourceFromPath(pathname: string | null | undefined): FeatureRe
   const seg = workspaceSegments(path);
   if (feature === 'datasets' && seg[1] && seg[2]) {
     return { feature, kind: 'dataset', id: `${decode(seg[1])}/${decode(seg[2])}` };
+  }
+  if (feature === 'vectors') {
+    // `/vectors?collection={name}`; a first-version path, `/vectors/{name}`, until it redirects.
+    const named = new URLSearchParams(routeQuery(path)).get('collection')?.trim();
+    const id = named || (seg[1] ? decode(seg[1]) : '');
+    if (id) return { feature, kind: 'vector_collection', id };
   }
   if (feature === 'maps') {
     const layers = parseMapsLayerIds(routeQuery(path));

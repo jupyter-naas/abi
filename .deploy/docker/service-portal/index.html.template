@@ -290,7 +290,6 @@ const NODES_DEF = [
     links: [
       { label: 'Fuseki Admin',     port: 3030, path: '/' },
       { label: 'SPARQL Endpoint',  port: 3030, path: '/ds/query' },
-      { label: 'YasGUI',           port: 3000, path: '/' },
     ],
   },
   {
@@ -311,7 +310,6 @@ const NODES_DEF = [
     desc: 'In-memory cache and pub/sub message broker for real-time events and session state.',
     status: 'running',
     links: [
-      { label: 'Redis Commander', port: 8082, path: '/' },
       { label: () => `redis://${HOST}:6379`, badge: 'non-HTTP' },
     ],
   },
@@ -333,6 +331,14 @@ const NODES_DEF = [
     desc: 'Pipeline orchestration UI — schedule, monitor, and trigger data pipelines and asset materializations.',
     status: 'local',
     links: [{ label: 'Dagster UI', port: 3001, path: '/' }],
+  },
+
+  {
+    id: 'jaeger', label: 'Jaeger', group: 'ui',
+    type: 'Tracing',
+    desc: 'Jaeger v2 — traces of the engine and the Nexus API, kept on disk for 7 days. Also in Nexus, System > Traces.',
+    status: 'local',
+    links: [{ label: 'Jaeger UI', port: 16686, path: '/' }],
   },
 
   // ── CUSTOM MODULES ────────────────────────────────────────────────────────
@@ -361,6 +367,8 @@ const EDGES_DEF = [
   { from: 'abi-api', to: 'dagster' },
   { from: 'dagster', to: 'minio'   },
   { from: 'dagster', to: 'postgres' },
+  // core ↔ tracing
+  { from: 'abi-api', to: 'jaeger' },
   // nexus ↔ data
   { from: 'nexus', to: 'postgres' },
   { from: 'nexus', to: 'redis'    },

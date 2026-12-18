@@ -123,3 +123,8 @@ generic `board` view type of the database view keeps its name.
   other users within a minute (sidebar polling), not in real time.
 - GitHub Enterprise hosts are not accepted as issue links, and nothing is
   synced with GitHub: the link is a pointer only.
+
+## Amendment (2026-12-09, #1926)
+
+Tasks is no longer admin-only by default: the Member level uses it (`levels.MEMBER_FEATURES`). A Viewer
+does not. A deployment's `feature_flags.level_features` still decides when set.

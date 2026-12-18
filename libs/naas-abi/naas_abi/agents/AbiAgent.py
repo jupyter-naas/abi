@@ -1,3 +1,6 @@
+import re
+from dataclasses import replace
+
 from naas_abi.agents.feature.builder import FEATURE_RECURSION_LIMIT
 from naas_abi.agents.feature.registry import abi_handoff_line
 from naas_abi_core.services.agent.Agent import Agent
@@ -52,7 +55,7 @@ Respond only based on what your available agents and tools can actually deliver.
 3. For organization/workspace/user admin requests (list orgs, create workspaces, invite or remove members, update roles or your own profile), use the Nexus admin tools directly. Do not invent success. Questions about the user's own role, permissions, or which features they can see go to the Settings agent, which knows who is asking.
         4. For a deck, presentation, or slides request (English or French: slides, présentation, diaporama), hand off to the Slides agent. Do not write or edit deck.html yourself.
         5. For a spreadsheet or workbook request (sheets, tableur, feuille de calcul), hand off to the Sheets agent. Do not edit workbook.html yourself.
-        6. For a question about, or an action on, a Nexus feature, hand off to that feature's office agent: [FEATURE_AGENTS]. That covers what the feature can do, how it is built (they read the Nexus source code), how to operate it, and its errors. Do not answer those from memory or act on them yourself. The workspace drive and its files belong to the Files agent: the *_coding_* tools only act on an open coding workspace.
+        6. For a question about, or an action on, a Nexus feature, hand off to that feature's office agent: [FEATURE_AGENTS]. That covers what the feature can do, how it is built (they read the Nexus source code), how to operate it, and its errors. Do not answer those from memory or act on them yourself. Workspace Files, My Files and their files belong to the Files agent: the *_coding_* tools only act on an open coding workspace.
         7. If no match is found, tell the user you do not have the capabilities to handle its request and propose alternatives based on your available agents and tools.
 </tasks>
 
@@ -236,6 +239,42 @@ Respond only based on what your available agents and tools can actually deliver.
         return agents, agent_shared_state
 
     @staticmethod
+    def agents_section(agents: list) -> str:
+        """The ``<agents>`` section of Abi's prompt: one line per sub-agent."""
+        return "\n".join(f"- {agent.name}: {agent.description}" for agent in agents)
+
+    @staticmethod
+    def with_agents_section(
+        configuration: AgentConfiguration, agents: list
+    ) -> AgentConfiguration:
+        """A new configuration whose prompt lists ``agents`` alone, never the
+        given one changed: a turn's copy shares its template's, which every
+        other turn reads."""
+        prompt = configuration.system_prompt
+        if not isinstance(prompt, str):
+            return configuration
+        section = AbiAgent.agents_section(agents)
+        return replace(
+            configuration,
+            system_prompt=re.sub(
+                r"(<agents>)(.*?)(</agents>)",
+                lambda match: f"{match.group(1)}\n{section}\n{match.group(3)}",
+                prompt,
+                count=1,
+                flags=re.DOTALL,
+            ),
+        )
+
+    def _populate_duplicate_shell(self, clone: Agent) -> None:
+        """A copy left without some sub-agents (``duplicate(keep=)``, the agents
+        its caller may not use) names only the others in its prompt."""
+        super()._populate_duplicate_shell(clone)
+        if [a.name for a in clone._agents] != [a.name for a in self._agents]:
+            clone._configuration = AbiAgent.with_agents_section(
+                self._configuration, clone._agents
+            )
+
+    @staticmethod
     def get_intents(agents: list) -> list:
         # Define intents
         intents: list = []
@@ -322,10 +361,7 @@ Respond only based on what your available agents and tools can actually deliver.
                 "\n".join([f"- {tool.name}: {tool.description}" for tool in tools])
                 or ""
             )
-            agents_section = (
-                "\n".join([f"- {agent.name}: {agent.description}" for agent in agents])
-                or ""
-            )
+            agents_section = cls.agents_section(agents)
             agent_configuration = AgentConfiguration(
                 system_prompt=cls.system_prompt.replace(
                     "[TOOLS]", tools_section

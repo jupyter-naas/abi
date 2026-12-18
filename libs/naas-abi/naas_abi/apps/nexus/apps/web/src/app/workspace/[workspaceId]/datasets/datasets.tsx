@@ -1,88 +1,99 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
-import { useRouter } from 'next/navigation';
-import { Database, Table2 } from 'lucide-react';
+/**
+ * Datasets in a workspace: the shared dashboard (`components/datasets`) over the workspace's
+ * tables (the store) and the sidebar's filters. `/datasets` shows the namespaces,
+ * `/datasets/{namespace}` that namespace's tables. Platform Settings › Data › Datasets
+ * renders the same dashboard over every namespace. A namespace's gallery takes a dropped CSV
+ * from the workspace's owners and admins (`DatasetsDropZone`).
+ */
+import { useCallback, useEffect } from 'react';
+import { Plus } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { usePathname, useRouter } from 'next/navigation';
 import { Header } from '@/components/shell/header';
+import { DatasetsDashboard } from '@/components/datasets/datasets-dashboard';
+import { useFreshnessBadges } from '@/components/datasets/use-freshness-badges';
+import { useNamespaceJobs } from '@/components/datasets/use-namespace-jobs';
+import { useModuleBadges } from '@/components/datasets/dataset-module-badge';
 import { DatasetsMenuBar } from './components/datasets-menu-bar';
+import { DatasetsDropZone } from './components/datasets-drop-zone';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useDatasetsStore, type DatasetInfo } from '@/stores/datasets';
 import { useWorkspaceStore } from '@/stores/workspace';
-import { datasetsTablePath } from './lib/datasets-route';
+import { useCanWriteDatasets, useDatasetWrites } from './lib/dataset-writes';
+import { datasetsCatalogPath, datasetsNamespacePath, datasetsTablePath, parseDatasetsRoute } from './lib/datasets-route';
 import './datasets.css';
-
-function groupByNamespace(datasets: DatasetInfo[]): [string, DatasetInfo[]][] {
-  const grouped = new Map<string, DatasetInfo[]>();
-  for (const dataset of datasets) {
-    const list = grouped.get(dataset.namespace) ?? [];
-    list.push(dataset);
-    grouped.set(dataset.namespace, list);
-  }
-  return [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b));
-}
 
 export default function DatasetsCatalog() {
   const isMobile = useIsMobile();
   const router = useRouter();
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
-  const { datasets, loading, error, fetchDatasets } = useDatasetsStore();
+  const datasets = useDatasetsStore((s) => s.datasets);
+  const loading = useDatasetsStore((s) => s.loading);
+  const error = useDatasetsStore((s) => s.error);
+  const fetchDatasets = useDatasetsStore((s) => s.fetchDatasets);
+  const namespaces = useDatasetsStore((s) => s.namespaceFilter);
+  const query = useDatasetsStore((s) => s.searchQuery);
+  const clearFilters = useDatasetsStore((s) => s.clearFilters);
 
   useEffect(() => {
-    void fetchDatasets(currentWorkspaceId);
+    if (currentWorkspaceId) void fetchDatasets(currentWorkspaceId);
   }, [currentWorkspaceId, fetchDatasets]);
 
-  const groups = useMemo(() => groupByNamespace(datasets), [datasets]);
+  // `/datasets/<namespace>`: that namespace's gallery alone.
+  const { namespace } = parseDatasetsRoute(usePathname());
+  // The jobs behind the namespaces, read once for the page: Fresh / Stale badges.
+  const { lineageFor } = useNamespaceJobs({ scope: 'workspace', workspaceId: currentWorkspaceId });
+  const { namespaceBadges: freshnessBadges, namespaceFreshnessText, tableBadges } = useFreshnessBadges(lineageFor);
+  const namespaceBadges = useModuleBadges(freshnessBadges, lineageFor, { scope: 'workspace', workspaceId: currentWorkspaceId });
+  // The module badge alone: the database shows Freshness and Module as separate properties.
+  const moduleBadge = useModuleBadges(undefined, lineageFor, { scope: 'workspace', workspaceId: currentWorkspaceId });
+  const renderNamespaceBadge = useCallback(
+    (key: 'freshness' | 'module', ns: string, tables: DatasetInfo[]) =>
+      key === 'freshness' ? freshnessBadges(ns, tables) : moduleBadge(ns, tables),
+    [freshnessBadges, moduleBadge],
+  );
+  const moduleOf = useCallback((ns: string) => lineageFor(ns).moduleId, [lineageFor]);
+  const canWrite = useCanWriteDatasets();
+  const openWrite = useDatasetWrites((s) => s.open);
 
   if (isMobile) return null;
 
   return (
     <div className="datasets-root">
       <div className="datasets-header-gap">
-        <Header title="Datasets" subtitle="SQL tables published by modules" nav={<DatasetsMenuBar />} />
+        <Header title="Datasets" nav={<DatasetsMenuBar />} />
       </div>
       <div className="datasets-body">
-        {error ? <p className="datasets-banner datasets-banner--error">{error}</p> : null}
-        {loading && datasets.length === 0 ? (
-          <p className="datasets-empty">Loading tables…</p>
-        ) : groups.length === 0 ? (
-          <div className="datasets-empty">
-            <Database size={20} />
-            <h3>No datasets yet</h3>
-            <p>
-              Modules such as Clockify, Gmail, Calendar, and GitHub publish tables here
-              after their ingest jobs run.
-            </p>
-          </div>
-        ) : (
-          groups.map(([namespace, tables]) => (
-            <section key={namespace} className="datasets-group">
-              <h2 className="datasets-group__title">{namespace}</h2>
-              <div className="datasets-group__grid">
-                {tables.map((table) => (
-                  <button
-                    key={`${table.namespace}.${table.name}`}
-                    type="button"
-                    className="datasets-card"
-                    onClick={() =>
-                      router.push(
-                        datasetsTablePath(currentWorkspaceId, table.namespace, table.name),
-                      )
-                    }
-                  >
-                    <Table2 size={16} />
-                    <span className="datasets-card__name">{table.name}</span>
-                    <span className="datasets-card__meta">
-                      {table.columns.length} columns
-                      {table.partitions.length > 0
-                        ? ` · ${table.partitions.length} partitions`
-                        : ''}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          ))
-        )}
+        <DatasetsDropZone namespace={namespace}>
+          <DatasetsDashboard
+            scope="workspace"
+            tables={datasets}
+            loading={loading}
+            workspaceId={currentWorkspaceId}
+            onBack={() => router.push(datasetsCatalogPath(currentWorkspaceId))}
+            moduleOf={moduleOf}
+            freshnessOf={namespaceFreshnessText}
+            renderNamespaceBadge={renderNamespaceBadge}
+            actions={
+              canWrite ? (
+                <Button size="sm" onClick={() => openWrite({ kind: 'create', namespace: namespace ?? '' })}>
+                  <Plus size={14} aria-hidden="true" />
+                  New table
+                </Button>
+              ) : undefined
+            }
+            error={error}
+            namespace={namespace}
+            filters={{ namespaces, query }}
+            onClearFilters={clearFilters}
+            onOpenNamespace={(ns) => router.push(datasetsNamespacePath(currentWorkspaceId, ns))}
+            onOpenTable={(table) => router.push(datasetsTablePath(currentWorkspaceId, table.namespace, table.name))}
+            namespaceBadges={namespaceBadges}
+            tableBadges={tableBadges}
+          />
+        </DatasetsDropZone>
       </div>
     </div>
   );

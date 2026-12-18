@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { BookMarked, GitBranch, Loader2, Lock, Plus, Search, Unlock } from 'lucide-react';
-import { authFetch } from '@/stores/auth';
+import { peekCodeRepos, readCodeRepos } from '@/lib/code-repos';
 
 interface Repo {
   repo_id: string;
@@ -34,18 +34,21 @@ function timeAgo(iso: string | null): string {
 export default function ReposIndexPage() {
   const params = useParams();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
-  const wsQuery = `workspace_id=${encodeURIComponent(workspaceId)}`;
   const codeBase = `/workspace/${workspaceId}/code`;
 
-  const [repos, setRepos] = useState<Repo[]>([]);
-  const [loading, setLoading] = useState(true);
+  // The repositories held for the workspace show at once (no spinner); `refresh` reads them when old.
+  const [repos, setRepos] = useState<Repo[]>(() => peekCodeRepos<Repo>(workspaceId)?.data ?? []);
+  const [loading, setLoading] = useState(() => !peekCodeRepos(workspaceId));
   const [query, setQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    setLoading(true);
+    const held = peekCodeRepos<Repo>(workspaceId);
+    setRepos(held?.data ?? []);
+    setLoading(!held);
+    if (held?.fresh) return;
     try {
-      const res = await authFetch(`/api/coding-environments/repos?${wsQuery}`);
+      const res = await readCodeRepos(workspaceId);
       if (!res.ok) throw new Error(`Failed to load repositories (${res.status})`);
       setRepos((await res.json()) as Repo[]);
     } catch (e) {
@@ -53,7 +56,7 @@ export default function ReposIndexPage() {
     } finally {
       setLoading(false);
     }
-  }, [wsQuery]);
+  }, [workspaceId]);
 
   useEffect(() => {
     if (workspaceId) void refresh();

@@ -26,6 +26,7 @@ from naas_abi_core.services.document.DocumentPort import (
     CollectionSpec,
     Document,
     DocumentNotFound,
+    DocumentWrite,
     FieldSpec,
     OrderBy,
     Page,
@@ -38,11 +39,15 @@ from naas_abi_core.services.document.DocumentPort import (
     validate_query,
     validate_value,
     validate_version,
+    validate_writes,
 )
 
 # A document's estimated size is its stored JSON plus this, for its id,
 # timestamps and version on the wire.
 DOCUMENT_OVERHEAD = 64
+# PostgreSQL field indexes hold this many characters of a string, datetime or
+# bytes value: their B-tree entries stay bounded (``DocumentSQL.index_text``).
+INDEX_TEXT_PREFIX = 256
 
 
 class SortParts(NamedTuple):
@@ -142,6 +147,14 @@ class DocumentSQL(ABC):
         text = f"(CASE WHEN {kind} = {string_type} THEN {scalar} WHEN {tag} = 'datetime' THEN {value} WHEN {tag} = 'bytes' THEN {binary} ELSE '' END COLLATE {self.id_collation})"
         return SortParts(f"({rank})", f"({numeric})", text)
 
+    @staticmethod
+    def index_text(text: str) -> str:
+        """The text part of a PostgreSQL field index: its first
+        ``INDEX_TEXT_PREFIX`` characters (``index_statements``). A query
+        repeats this expression, word for word, for the planner to use the
+        index on a range or an order of strings, datetimes or bytes."""
+        return f"left({text}, {INDEX_TEXT_PREFIX})"
+
     def equal(self, expression: str, value: Value, params: list[Any]) -> str:
         # Appends to `params` in the exact left-to-right order its
         # placeholders appear in the returned fragment; callers append their
@@ -225,6 +238,15 @@ class DocumentSQL(ABC):
                     f"CAST({self.p} AS NUMERIC)" if numeric_comparison else self.p
                 )
                 clause = f"{rank} = {self.p} AND {numeric if is_numeric else text} {compare} {placeholder}"
+                if self.pg and not is_numeric:
+                    # The index holds the text's prefix (``index_text``), not
+                    # the text: bound the prefix too, so that the index scans
+                    # the range instead of every entry of the field. Implied
+                    # by the comparison above (a prefix is monotonic), and
+                    # ``numeric`` is 0 for every non-numeric rank.
+                    bound = {"lt": "<=", "lte": "<=", "gt": ">=", "gte": ">="}[operator]
+                    params.append(target)
+                    clause += f" AND {numeric} = 0 AND {self.index_text(text)} {bound} {self.index_text(self.p)}"
             clauses.append(f"({clause})")
         return " AND ".join(clauses) or "TRUE"
 
@@ -319,7 +341,7 @@ class DocumentSQL(ABC):
                     if self.pg:
                         # B-tree entries are bounded even for arbitrarily long
                         # strings/bytes. Queries still compare the full value.
-                        parts = parts._replace(text=f"left({parts.text}, 256)")
+                        parts = parts._replace(text=self.index_text(parts.text))
                     expressions.extend(parts)
             statements.append(
                 (
@@ -467,28 +489,132 @@ class DocumentSQL(ABC):
             # shape check, so a separate spec-less pass here would just
             # repeat that walk of the same document.
             validate_data(data, spec)
-            raw = dumps(encode(data))
-            now = datetime.now(UTC).isoformat(timespec="microseconds")
-            json_param = f"CAST({self.p} AS JSONB)" if self.pg else self.p
-            returning = " RETURNING id, data, created_at, updated_at, version"
-            params: tuple[Any, ...]
-            if if_version is not None and if_version > 0:
-                query = f"UPDATE {self.documents_table} SET data = {json_param}, updated_at = {self.p}, version = version + 1 WHERE namespace = {self.p} AND collection = {self.p} AND id = {self.p} AND version = {self.p}"
-                params = (raw, now, namespace, collection, id, if_version)
-            else:
-                query = f"INSERT INTO {self.documents_table} AS current (namespace, collection, id, data, created_at, updated_at, version) VALUES ({self.p}, {self.p}, {self.p}, {json_param}, {self.p}, {self.p}, 1) ON CONFLICT (namespace, collection, id) "
-                query += (
-                    "DO NOTHING"
-                    if if_version == 0
-                    else "DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, version = current.version + 1"
-                )
-                params = (namespace, collection, id, raw, now, now)
-            row = connection.execute(query + returning, params).fetchone()
+            query, params = self.put_statement(
+                namespace, collection, id, data, if_version
+            )
+            row = connection.execute(
+                query + " RETURNING id, data, created_at, updated_at, version", params
+            ).fetchone()
             if row is None:
                 raise VersionConflict(
                     f"Document {collection}/{id} does not have version {if_version}"
                 )
             return self.document(row)
+
+    def put_statement(
+        self,
+        namespace: str,
+        collection: str,
+        id: str,
+        data: dict[str, Value],
+        if_version: int | None,
+    ) -> tuple[str, tuple[Any, ...]]:
+        """The statement of one ``put``, without its RETURNING clause; it
+        changes no row when ``if_version`` does not hold."""
+        raw = dumps(encode(data))
+        now = datetime.now(UTC).isoformat(timespec="microseconds")
+        json_param = f"CAST({self.p} AS JSONB)" if self.pg else self.p
+        if if_version is not None and if_version > 0:
+            query = f"UPDATE {self.documents_table} SET data = {json_param}, updated_at = {self.p}, version = version + 1 WHERE namespace = {self.p} AND collection = {self.p} AND id = {self.p} AND version = {self.p}"  # nosec B608
+            return query, (raw, now, namespace, collection, id, if_version)
+        query = f"INSERT INTO {self.documents_table} AS current (namespace, collection, id, data, created_at, updated_at, version) VALUES ({self.p}, {self.p}, {self.p}, {json_param}, {self.p}, {self.p}, 1) ON CONFLICT (namespace, collection, id) "  # nosec B608
+        query += (
+            "DO NOTHING"
+            if if_version == 0
+            else "DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, version = current.version + 1"
+        )
+        return query, (namespace, collection, id, raw, now, now)
+
+    def put_batch(self, namespace: str, writes: Sequence[DocumentWrite]) -> list[int]:
+        """Every write in one write transaction, in order; the first write
+        whose ``if_version`` does not hold rolls them all back."""
+        validate_name(namespace)
+        # Values are checked below, against each collection's declarations.
+        writes = validate_writes(writes, data=False)
+        if not writes:
+            return []
+        with self.transaction(write=True) as connection:
+            specs: dict[str, CollectionSpec] = {}
+            for write in writes:
+                spec = specs.get(write.collection)
+                if spec is None:
+                    spec = specs[write.collection] = self.require_collection(
+                        connection, namespace, write.collection
+                    )
+                validate_data(write.data, spec)
+            # Consecutive create-only writes in one collection: one INSERT.
+            runs: list[list[DocumentWrite]] = []
+            for write in writes:
+                previous = runs[-1][-1] if runs else None
+                if (
+                    write.if_version == 0
+                    and previous is not None
+                    and previous.if_version == 0
+                    and previous.collection == write.collection
+                ):
+                    runs[-1].append(write)
+                else:
+                    runs.append([write])
+            statements = [self.batch_statement(namespace, run) for run in runs]
+            versions: list[int] = []
+            for run, rows in zip(
+                runs, self.execute_all(connection, statements), strict=True
+            ):
+                if len(rows) < len(run):
+                    # The first write without its row: taken before, or
+                    # earlier in the run (one id created twice).
+                    created = {row[0] for row in rows}
+                    write = run[-1]
+                    for candidate in run:
+                        if candidate.id not in created:
+                            write = candidate
+                            break
+                        created.discard(candidate.id)
+                    raise VersionConflict(
+                        f"Document {write.collection}/{write.id} does not have "
+                        f"version {write.if_version}"
+                    )
+                versions.extend(int(row[1]) for row in rows)
+            return versions
+
+    def batch_statement(
+        self, namespace: str, run: list[DocumentWrite]
+    ) -> tuple[str, tuple[Any, ...]]:
+        """One write, or a run of create-only writes in one collection as one
+        multi-row INSERT; it returns ``(id, version)`` per row written."""
+        returning = " RETURNING id, version"
+        first = run[0]
+        if len(run) == 1:
+            single, single_params = self.put_statement(
+                namespace, first.collection, first.id, first.data, first.if_version
+            )
+            return single + returning, single_params
+        now = datetime.now(UTC).isoformat(timespec="microseconds")
+        json_param = f"CAST({self.p} AS JSONB)" if self.pg else self.p
+        row = f"({self.p}, {self.p}, {self.p}, {json_param}, {self.p}, {self.p}, 1)"
+        params: list[Any] = []
+        for write in run:
+            params.extend(
+                (
+                    namespace,
+                    write.collection,
+                    write.id,
+                    dumps(encode(write.data)),
+                    now,
+                    now,
+                )
+            )
+        query = f"INSERT INTO {self.documents_table} (namespace, collection, id, data, created_at, updated_at, version) VALUES {', '.join([row] * len(run))} ON CONFLICT (namespace, collection, id) DO NOTHING"  # nosec B608
+        return query + returning, tuple(params)
+
+    def execute_all(
+        self, connection: Any, statements: list[tuple[str, tuple[Any, ...]]]
+    ) -> list[list[Any]]:
+        """Each statement's rows, in order, in the connection's transaction.
+        PostgreSQL sends them in one pipeline."""
+        return [
+            connection.execute(query, params).fetchall() for query, params in statements
+        ]
 
     def get(self, namespace: str, collection: str, id: str) -> Document:
         validate_name(id)
@@ -594,9 +720,28 @@ class DocumentSQL(ABC):
                 key[1] = str(key[1])
             condition += f" AND ({', '.join(parts)}) {'<' if descending else '>'} ({', '.join(placeholders)})"
             params.extend(key)
+            if order_by is not None and self.pg:
+                # The same bound on the field index's own columns (implied:
+                # the text's prefix is monotonic), so that a page starts its
+                # index scan at the cursor instead of the first entry.
+                indexed = f"{parts[0]}, {parts[1]}, {self.index_text(parts[2])}"
+                bound = (
+                    f"{self.p}, CAST({self.p} AS NUMERIC), {self.index_text(self.p)}"
+                )
+                condition += (
+                    f" AND ({indexed}) {'<=' if descending else '>='} ({bound})"
+                )
+                params.extend(key[:3])
         params.append(limit + 1)
+        # PostgreSQL orders by the field index's columns first, the text's
+        # prefix then the text: the same order, read from the index.
+        sort_keys = (
+            [parts[0], parts[1], self.index_text(parts[2]), *parts[2:]]
+            if order_by is not None and self.pg
+            else parts
+        )
         ordering = ", ".join(
-            part + (" DESC" if descending else " ASC") for part in parts
+            part + (" DESC" if descending else " ASC") for part in sort_keys
         )
         items: list[Document] = []
         more = False

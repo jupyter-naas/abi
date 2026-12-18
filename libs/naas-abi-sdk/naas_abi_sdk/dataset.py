@@ -64,6 +64,16 @@ class DatasetClient:
             "abi.svc.dataset.v1.namespace_version", request, pb.NamespaceVersionResponse
         )
 
+    async def history(self, request: pb.HistoryRequest) -> pb.HistoryResponse:
+        return await self._transport.call(
+            "abi.svc.dataset.v1.history", request, pb.HistoryResponse
+        )
+
+    async def stats(self, request: pb.StatsRequest) -> pb.StatsResponse:
+        return await self._transport.call(
+            "abi.svc.dataset.v1.stats", request, pb.StatsResponse
+        )
+
     async def drop(self, request: pb.DropRequest) -> pb.DropResponse:
         return await self._transport.call(
             "abi.svc.dataset.v1.drop", request, pb.DropResponse

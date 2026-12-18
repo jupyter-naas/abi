@@ -23,9 +23,10 @@
  * SSR) the call is a no-op.
  */
 
-import type { AnalyticsEvent, EventName } from '@/app/analytics/lib/types';
+import type { AnalyticsEvent, EventName } from '@/components/analytics/types';
 import { getApiUrl } from '@/lib/config';
-import { useAuthStore } from '@/stores/auth';
+import { viewFlagActive } from '@/lib/view-flag';
+import { authCredentials, getAuthHeader, useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 
 const SESSION_KEY = 'nexus.analytics.session_id';
@@ -133,8 +134,21 @@ function getCurrentUser(): { id?: string; email?: string } {
 export interface TrackContext {
   workspace_id?: string;
   workspace_name?: string;
+  organization_id?: string;
   page_path?: string;
   page_title?: string;
+}
+
+/**
+ * The scope of a page, from its path: a workspace page (`/workspace/<id>/...`) its
+ * workspace, an organization page (`/organizations/<id>/...`) its organization. The server
+ * keeps either only for someone who may see it.
+ */
+export function pageScope(pathname: string): Pick<TrackContext, 'workspace_id' | 'organization_id'> {
+  const workspace = pathname.match(/^\/workspace\/([^/]+)/);
+  if (workspace) return { workspace_id: workspace[1] };
+  const organization = pathname.match(/^\/organizations\/([^/]+)/);
+  return organization ? { organization_id: organization[1] } : {};
 }
 
 function resolveWorkspaceName(workspace_id?: string): string | undefined {
@@ -157,6 +171,8 @@ export function trackEvent(
   context: TrackContext & { properties?: Record<string, unknown> } = {},
 ): void {
   if (typeof window === 'undefined') return;
+  // A view is not the person's activity, and the server refuses every POST of one.
+  if (viewFlagActive()) return;
 
   const user = getCurrentUser();
   const page_path = context.page_path ?? window.location.pathname;
@@ -170,6 +186,7 @@ export function trackEvent(
     user_email: user.email,
     workspace_id: context.workspace_id,
     workspace_name: context.workspace_name ?? resolveWorkspaceName(context.workspace_id),
+    organization_id: context.workspace_id ? undefined : context.organization_id,
     page_path,
     page_title: decoratePageTitle(base_title, page_path),
     properties: context.properties,
@@ -188,6 +205,7 @@ export function trackEvent(
     fetch(`${getApiUrl()}/api/analytics/events`, {
       method: 'POST',
       headers: eventHeaders(),
+      credentials: authCredentials(),
       body: JSON.stringify(event),
       keepalive: true,
     }).catch(() => {
@@ -199,27 +217,8 @@ export function trackEvent(
 }
 
 function eventHeaders(): Record<string, string> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const token = sessionToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  return headers;
-}
-
-function sessionToken(): string | undefined {
-  try {
-    const fromStore = useAuthStore.getState().token;
-    if (fromStore) return fromStore;
-  } catch {
-    // Store not ready — fall through to the persisted snapshot.
-  }
-  try {
-    const raw = localStorage.getItem('nexus-auth');
-    if (!raw) return undefined;
-    const token = JSON.parse(raw)?.state?.token;
-    return typeof token === 'string' && token ? token : undefined;
-  } catch {
-    return undefined;
-  }
+  // The session's cookie travels with the request; its CSRF token goes in the header.
+  return { 'Content-Type': 'application/json', ...getAuthHeader('POST') };
 }
 
 /**

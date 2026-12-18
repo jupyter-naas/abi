@@ -8,7 +8,7 @@ out for this adapter.
 
 import asyncio
 
-from naas_abi_core.engine.nats_auth import issue_service_token
+from naas_abi_core.engine.nats_test_tokens import OTHER_TOKENS, TEST_TOKENS
 from naas_abi_core.proto.email.v1 import email_pb2
 from naas_abi_core.services.email.adapters.primary.email__primary_adapter__NATS import (
     AUTH_HEADER,
@@ -16,7 +16,7 @@ from naas_abi_core.services.email.adapters.primary.email__primary_adapter__NATS 
 )
 from naas_abi_core.services.email.EmailPorts import EmailAttachment, IEmailAdapter
 
-SECRET = "test-shared-secret"
+SECRET = TEST_TOKENS.verifier
 
 
 class _FakeRequest:
@@ -78,7 +78,7 @@ class _StubAdapter(IEmailAdapter):
 
 
 def _valid_token() -> str:
-    return issue_service_token("api", SECRET)
+    return TEST_TOKENS.token("api")
 
 
 def _send_request(
@@ -140,7 +140,7 @@ def test_malformed_token_returns_unauthenticated():
 
 def test_token_signed_with_wrong_secret_returns_unauthenticated():
     adapter = EmailPrimaryAdapterNATS(_StubAdapter(), SECRET)
-    wrong_secret_token = issue_service_token("api", "a-different-secret")
+    wrong_secret_token = OTHER_TOKENS.token("api")
     request = _FakeRequest(
         data=_send_request(), headers={AUTH_HEADER: wrong_secret_token}
     )
@@ -408,3 +408,26 @@ def test_list_get_and_delete_kept_mail(tmp_path):
     assert got.message.summary.message_id == message_id and b"Hello" in got.message.raw
     assert not deleted.HasField("error")
     assert missing.error.code == "SENT_EMAIL_NOT_FOUND"
+
+
+def test_a_delivery_error_reaches_the_caller_with_its_cause():
+    """No sender, or the provider's refusal: the caller (a module such as the
+    identity provider) is told why, not only INTERNAL (#1643)."""
+    from naas_abi_core.services.email.EmailPorts import EmailDeliveryError
+
+    class _RefusingAdapter(_StubAdapter):
+        def send(self, **kwargs) -> None:  # type: ignore[override]
+            raise EmailDeliveryError(
+                "Microsoft Graph API request failed (404): ErrorInvalidUser"
+            )
+
+    adapter = EmailPrimaryAdapterNATS(_RefusingAdapter(), SECRET)
+    request = _FakeRequest(data=_send_request(), headers={AUTH_HEADER: _valid_token()})
+
+    asyncio.run(adapter._handle_send(request))
+
+    response = email_pb2.SendResponse()
+    response.ParseFromString(request.responses[0])
+    assert response.error.code == "EMAIL_DELIVERY_FAILED"
+    assert response.error.retryable is False
+    assert "ErrorInvalidUser" in response.error.message

@@ -10,13 +10,16 @@ from datetime import datetime
 from naas_abi.apps.nexus.apps.api.app.core.database import Base
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Column,
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
+    PrimaryKeyConstraint,
     String,
     Text,
     UniqueConstraint,
@@ -80,6 +83,24 @@ class OrganizationModel(Base):
     )  # Vertical bar between primary and secondary logo
     default_theme = Column(String, nullable=True, default=None)  # "light", "dark", or null (system)
 
+    # Identity (Organization Settings > General), edited in the app: never seeded.
+    legal_name = Column(String(200), nullable=True)
+    registration_number = Column(String(100), nullable=True)
+    vat_number = Column(String(100), nullable=True)
+    website = Column(Text, nullable=True)
+    contact_email = Column(String(254), nullable=True)
+    address_line1 = Column(String(200), nullable=True)
+    address_line2 = Column(String(200), nullable=True)
+    postal_code = Column(String(20), nullable=True)
+    city = Column(String(100), nullable=True)
+    country = Column(String(100), nullable=True)
+    # IANA time zone (``Europe/Paris``) the organization's analytics periods follow
+    # (migration 0073); its workspaces use it too.
+    timezone = Column(String(64), nullable=False, default="UTC", server_default="UTC")
+    # Made by the configuration's seeding (core/org_seed.py): the only rows it updates.
+    # False for what people create; NULL for a row older than the flag.
+    seeded = Column(Boolean, nullable=True, default=False)
+
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
     updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
 
@@ -142,6 +163,9 @@ class OrganizationDomainModel(Base):
         String, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
     )
     domain = Column(String, nullable=False, unique=True, index=True)  # e.g. "login.company.com"
+    # The identity provider (``identity.providers[].name``) a login with an email
+    # of this domain goes to; None: the default provider.
+    provider = Column(String(64), nullable=True)
     is_verified = Column(Boolean, nullable=False, default=False)
     verification_token = Column(String, nullable=True)  # Token for DNS verification
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
@@ -162,7 +186,6 @@ class UserModel(Base):
     id = Column(String, primary_key=True)
     email = Column(String, unique=True, nullable=False, index=True)
     name = Column(String, nullable=False)
-    hashed_password = Column(String, nullable=False)
     avatar = Column(String, nullable=True)
     organization = Column(String, nullable=True)  # was company (migration 0053)
     job_title = Column(String, nullable=True)  # was role (migration 0054)
@@ -170,8 +193,26 @@ class UserModel(Base):
     linkedin_url = Column(String, nullable=True)  # migration 0063
     github_handle = Column(String, nullable=True)  # migration 0063
     is_superadmin = Column(Boolean, nullable=False, default=False, server_default="false")
+    # A user signed in through an identity provider: one row per (issuer, sub),
+    # whose id is its IAM principal id. The rows of the old built-in login keep
+    # their id (and every row that points at it) and get their identity at the
+    # first sign-in through the built-in provider (``services/oidc``).
+    principal_id = Column(String(255), nullable=True, unique=True)
+    idp_provider = Column(String(64), nullable=True)
+    idp_issuer = Column(String(1024), nullable=True)
+    idp_subject = Column(String(255), nullable=True)
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
     updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
+    # A deleted account (Platform Settings > Users): the row stays as the author of
+    # what the person wrote, its email released (migration 0067, services/accounts).
+    deleted_at = Column(DateTime(timezone=False), nullable=True)
+    # ``invited`` from the invitation that made the row (``services/people``) to the
+    # first sign-in, then ``active`` (migration 0074; older rows are ``active``).
+    status = Column(String(16), nullable=False, default="active", server_default="active")
+    # When the first sign-in activated an invited row.
+    activated_at = Column(DateTime(timezone=False), nullable=True)
+
+    __table_args__ = (UniqueConstraint("idp_issuer", "idp_subject", name="uq_users_idp_identity"),)
 
     # Relationships
     organizations_owned = relationship(
@@ -192,46 +233,48 @@ class UserModel(Base):
     conversations = relationship(
         "ConversationModel", back_populates="user", cascade="all, delete-orphan"
     )
-    password_reset_tokens = relationship(
-        "PasswordResetTokenModel", back_populates="user", cascade="all, delete-orphan"
-    )
-    magic_link_tokens = relationship(
-        "MagicLinkTokenModel", back_populates="user", cascade="all, delete-orphan"
-    )
 
 
 # ============================================
-# Password Reset Tokens
+# Sign-in through identity providers
 # ============================================
 
 
-class PasswordResetTokenModel(Base):
-    __tablename__ = "password_reset_tokens"
+class OidcLoginRequestModel(Base):
+    """A sign-in in flight: single use, ten minutes at most."""
 
-    id = Column(String, primary_key=True)
-    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    token = Column(String, nullable=False, unique=True, index=True)
-    expires_at = Column(DateTime(timezone=False), nullable=False)
-    used = Column(Boolean, nullable=False, default=False)
+    __tablename__ = "oidc_login_requests"
+
+    state_hash = Column(String(64), primary_key=True)
+    provider = Column(String(64), nullable=False)
+    nonce = Column(String(128), nullable=False)
+    code_verifier = Column(String(128), nullable=False)
+    binding_hash = Column(String(64), nullable=False)
+    next_path = Column(String(2048), nullable=True)
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
-
-    # Relationships
-    user = relationship("UserModel", back_populates="password_reset_tokens")
-
-
-class MagicLinkTokenModel(Base):
-    __tablename__ = "magic_link_tokens"
-
-    id = Column(String, primary_key=True)
-    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    token = Column(String, nullable=False, unique=True, index=True)
-    otp_code_hash = Column(String, nullable=True)
-    otp_attempts = Column(Integer, nullable=False, default=0)
     expires_at = Column(DateTime(timezone=False), nullable=False)
-    used = Column(Boolean, nullable=False, default=False)
-    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
 
-    user = relationship("UserModel", back_populates="magic_link_tokens")
+
+class AuthSessionModel(Base):
+    """A browser session the API holds; its id is the SHA-256 of the cookie's secret."""
+
+    __tablename__ = "auth_sessions"
+
+    id = Column(String(64), primary_key=True)
+    user_id = Column(
+        String(255), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    principal_id = Column(String(255), nullable=False)
+    provider = Column(String(64), nullable=False)
+    group_ids = Column(Text, nullable=False, default="[]")
+    refresh_token_enc = Column(Text, nullable=True)
+    id_token_enc = Column(Text, nullable=True)
+    refresh_at = Column(DateTime(timezone=False), nullable=False)
+    expires_at = Column(DateTime(timezone=False), nullable=False)
+    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+    last_seen_at = Column(DateTime(timezone=False), nullable=True)
+    revoked_at = Column(DateTime(timezone=False), nullable=True)
+    user_agent = Column(String(512), nullable=True)
 
 
 # ============================================
@@ -268,12 +311,11 @@ class WorkspaceModel(Base):
     # JSON catalog chosen at workspace create (agents, apps, ontologies, …).
     catalog_seed = Column(Text, nullable=True)
 
-    # Drive-scope feature flags
-    platform_drive_enabled = Column(Boolean, nullable=False, default=False)
-    system_drive_enabled = Column(Boolean, nullable=False, default=False)
-
     # Default git repo (owner/name) cloned for new coding workspaces here.
     coding_default_repo_id = Column(String, nullable=True)
+    # Made by the configuration's seeding (core/org_seed.py): the only rows it updates,
+    # and the only ones its graph assignments reach. NULL for a row older than the flag.
+    seeded = Column(Boolean, nullable=True, default=False)
 
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
     updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
@@ -294,12 +336,13 @@ class WorkspaceModel(Base):
         "GraphEdgeModel", back_populates="workspace", cascade="all, delete-orphan"
     )
     secrets = relationship("SecretModel", back_populates="workspace", cascade="all, delete-orphan")
-    abi_servers = relationship(
-        "ABIServerModel", back_populates="workspace", cascade="all, delete-orphan"
-    )
     inference_servers = relationship(
         "InferenceServerModel", back_populates="workspace", cascade="all, delete-orphan"
     )
+    # Deleted through the ORM with their workspace, not left to the foreign key's
+    # ON DELETE CASCADE, so the identity events log each one (#1956).
+    agent_configs = relationship("AgentConfigModel", cascade="all, delete-orphan")
+    app_configs = relationship("AppConfigModel", cascade="all, delete-orphan")
 
 
 # ============================================
@@ -328,31 +371,6 @@ class CodingEnvironmentModel(Base):
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
 
 
-# ============================================
-# ABI Servers (External AI Engines per Workspace)
-# ============================================
-
-
-class ABIServerModel(Base):
-    __tablename__ = "abi_servers"
-
-    id = Column(String, primary_key=True)
-    workspace_id = Column(
-        String, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    name = Column(String, nullable=False)
-    endpoint = Column(Text, nullable=False)
-    api_key = Column(Text, nullable=True)  # Encrypted
-    enabled = Column(Boolean, nullable=False, default=True)
-    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
-    updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
-
-    __table_args__ = (UniqueConstraint("workspace_id", "endpoint", name="uq_workspace_endpoint"),)
-
-    # Relationships
-    workspace = relationship("WorkspaceModel", back_populates="abi_servers")
-
-
 class InferenceServerModel(Base):
     """Generic inference server model (Ollama, vLLM, llama.cpp, custom, etc.)"""
 
@@ -363,7 +381,9 @@ class InferenceServerModel(Base):
         String, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True
     )
     name = Column(String, nullable=False)
-    type = Column(String, nullable=False)  # 'ollama', 'abi', 'vllm', 'llamacpp', 'custom'
+    # 'ollama', 'vllm', 'llamacpp' or 'custom'. 'abi' is on rows saved before the ABI
+    # server path was removed (#1458): they still list, and chat ignores them.
+    type = Column(String, nullable=False)
     endpoint = Column(Text, nullable=False)  # Base URL
     description = Column(Text, nullable=True)
     enabled = Column(Boolean, nullable=False, default=True)
@@ -448,9 +468,25 @@ class MessageModel(Base):
     agent = Column(String, nullable=True)
     metadata_ = Column("metadata", Text, nullable=True)  # JSON string
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+    # Read off ``metadata`` whenever the chat adapter writes it (migration 0073), so
+    # analytics count likes, dislikes and tools in SQL instead of parsing the JSON.
+    feedback = Column(String(16), nullable=True)  # "like" | "dislike"
+    feedback_type = Column(String(100), nullable=True)
 
     # Relationships
     conversation = relationship("ConversationModel", back_populates="messages")
+
+
+class MessageToolModel(Base):
+    """The tools an assistant message called (its ``metadata.steps``), one row per
+    tool with its number of calls: written with the message's metadata."""
+
+    __tablename__ = "message_tools"
+    __table_args__ = (PrimaryKeyConstraint("message_id", "tool_name"),)
+
+    message_id = Column(String, ForeignKey("messages.id", ondelete="CASCADE"), nullable=False)
+    tool_name = Column(String(200), nullable=False)
+    uses = Column(Integer, nullable=False, default=1)
 
 
 class ChatIngestionJobModel(Base):
@@ -489,18 +525,73 @@ class ChatIngestionJobModel(Base):
 # ============================================
 
 
-class OntologyModel(Base):
-    __tablename__ = "ontologies"
+# The graph read model (#1737, migration 0077): derived from the triple store, the only
+# source of truth, and rebuilt from it. Never written by hand: the read model's SQL
+# adapter (``services/graph_read_model``) writes them.
 
-    id = Column(String, primary_key=True)
-    workspace_id = Column(
-        String, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    name = Column(String, nullable=False)
+
+class KnowledgeGraphReadModel(Base):
+    __tablename__ = "knowledge_graphs"
+
+    iri = Column(String(2048), primary_key=True)
+    label = Column(String(1024), nullable=False)
     description = Column(Text, nullable=True)
-    schema_ = Column("schema", Text, nullable=False)  # JSON schema
-    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
-    updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
+    role = Column(String(255), nullable=False, default="unknown")
+    owner_workspace_id = Column(String(255), nullable=True)
+    creator = Column(String(255), nullable=True)
+    created_at = Column(DateTime(timezone=False), nullable=True)
+    updated_at = Column(DateTime(timezone=False), nullable=True)
+    projected_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+
+
+class OntologyCatalogReadModel(Base):
+    __tablename__ = "ontology_catalog"
+
+    path = Column(String(2048), primary_key=True)
+    iri = Column(String(2048), nullable=True)
+    name = Column(String(1024), nullable=False)
+    label = Column(String(1024), nullable=True)
+    description = Column(Text, nullable=True)
+    source = Column(String(16), nullable=False, default="module")
+    module_name = Column(String(255), nullable=False, default="")
+    module_key = Column(String(255), nullable=False, default="")
+    file_path = Column(String(2048), nullable=True)
+    workspace_id = Column(String(255), nullable=True)
+    creator = Column(String(255), nullable=True)
+    license = Column(String(1024), nullable=True)
+    contributors = Column(Text, nullable=False, default="[]")  # JSON list
+    imports = Column(Text, nullable=False, default="[]")  # JSON list
+    date = Column(String(64), nullable=True)
+    created_at = Column(DateTime(timezone=False), nullable=True)
+    updated_at = Column(DateTime(timezone=False), nullable=True)
+    projected_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+
+
+class GraphStatsReadModel(Base):
+    __tablename__ = "graph_stats"
+
+    subject = Column(String(2048), primary_key=True)
+    kind = Column(String(16), nullable=False, index=True)
+    triples = Column(BigInteger, nullable=True)
+    instances = Column(BigInteger, nullable=True)
+    classes = Column(BigInteger, nullable=True)
+    predicates = Column(BigInteger, nullable=True)
+    labeled = Column(BigInteger, nullable=True)
+    data = Column(Text, nullable=False, default="{}")  # JSON object
+    computed_at = Column(DateTime(timezone=False), nullable=False)
+
+
+class GraphTermReadModel(Base):
+    __tablename__ = "graph_terms"
+
+    graph = Column(String(2048), primary_key=True)
+    iri = Column(String(2048), primary_key=True)
+    kind = Column(String(16), primary_key=True)
+    label = Column(String(1024), nullable=False)
+    type = Column(String(2048), nullable=False, default="")
+    type_label = Column(String(1024), nullable=False, default="")
+    instances = Column(BigInteger, nullable=False, default=0)
+    search = Column(Text, nullable=False, default="")
 
 
 class OntologyIconModel(Base):
@@ -608,27 +699,6 @@ class GraphEdgeModel(Base):
 
 
 # ============================================
-# API Keys
-# ============================================
-
-
-class ApiKeyModel(Base):
-    __tablename__ = "api_keys"
-
-    id = Column(String, primary_key=True)
-    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    workspace_id = Column(
-        String, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True, index=True
-    )
-    name = Column(String, nullable=False)
-    key_hash = Column(String, nullable=False)
-    key_prefix = Column(String, nullable=False)
-    last_used_at = Column(String, nullable=True)
-    expires_at = Column(String, nullable=True)
-    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
-
-
-# ============================================
 # Provider Configurations
 # ============================================
 
@@ -685,9 +755,8 @@ class AgentConfigModel(Base):
         String, nullable=True, index=True
     )  # Provider name (xai, openai, anthropic, etc.)
     is_default = Column(Integer, nullable=False, default=0)
-    enabled = Column(Boolean, nullable=False, default=False)  # Whether agent is available for chat
-    # A user's explicit toggle; sync keeps it over the workspace roster. NULL = follow the roster.
-    enabled_override = Column(Boolean, nullable=True)
+    # The old on/off (``enabled``, ``enabled_override``) stays in the table, unread:
+    # the move of the toggles into policies reads it once (``services/iam/policy_tree``).
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
     updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
 
@@ -723,28 +792,16 @@ class SkillModel(Base):
     updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
 
 
-# ============================================
-# Organization role -> feature overlays
-# ============================================
+class SkillWorkspaceSwitchModel(Base):
+    """Unused: an organization skill is no longer switched per workspace (no route
+    reads or writes it). Kept until a migration drops the table."""
 
+    __tablename__ = "skill_workspace_switches"
 
-class OrganizationRoleFeaturesModel(Base):
-    """Durable per-organization role_baseline overlay.
-
-    ``role_baseline`` is a JSON object mapping role name to feature keys,
-    e.g. ``{"owner": ["chat", "files"], "admin": [...], ...}``.
-    """
-
-    __tablename__ = "organization_role_features"
-
-    organization_id = Column(
-        String,
-        ForeignKey("organizations.id", ondelete="CASCADE"),
-        primary_key=True,
-    )
-    role_baseline = Column(Text, nullable=False)  # JSON object
-    updated_by = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+    skill_id = Column(String, ForeignKey("skills.id", ondelete="CASCADE"), primary_key=True)
+    workspace_id = Column(String, ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    enabled = Column(Boolean, nullable=False)
+    updated_by = Column(String, nullable=True)
     updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
 
 
@@ -761,9 +818,10 @@ class AppConfigModel(Base):
         String, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True
     )
     # Marketplace app identifier: "<module_path>:<app_name>" (e.g.
-    # "naas_abi_marketplace.applications.openrouter:dashboard").
+    # "remote/applications.x:x_proxy").
     app_id = Column(String(512), nullable=False, index=True)
-    enabled = Column(Boolean, nullable=False, default=False)
+    # The old on/off (``enabled``) stays in the table, unread: the move of the
+    # toggles into policies reads it once (``services/iam/policy_tree``).
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
     updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
 
@@ -939,6 +997,120 @@ class MapsSettingsModel(Base):
 
 
 # ============================================
+# Platform
+# ============================================
+
+
+class PlatformSettingModel(Base):
+    """A setting of the platform a platform admin changed, one JSON document per key
+    (``colors``: Platform Settings › General's primary and accent, over ``tenant:``)."""
+
+    __tablename__ = "platform_settings"
+
+    key = Column(String(64), primary_key=True)
+    value = Column(Text, nullable=False)  # JSON
+    updated_by = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
+
+
+# ============================================
+# Invitations
+# ============================================
+
+
+class InvitationModel(Base):
+    """An email invited to an organization and/or a workspace through one identity
+    provider. IAM holds the roles as pending grants (``grant_ids``) until the
+    person signs in."""
+
+    __tablename__ = "invitations"
+
+    id = Column(String, primary_key=True)
+    email = Column(String(320), nullable=False)
+    provider = Column(String(64), nullable=False)
+    organization_id = Column(
+        String, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=True
+    )
+    org_role = Column(String(16), nullable=True)
+    workspace_id = Column(String, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    workspace_role = Column(String(16), nullable=True)
+    invited_by = Column(String, nullable=True)
+    grant_ids = Column(Text, nullable=False, default="[]")  # JSON list of IAM pending grant ids
+    status = Column(String(16), nullable=False, default="pending")  # pending, accepted, revoked
+    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+    updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
+    accepted_at = Column(DateTime(timezone=False), nullable=True)
+    accepted_user_id = Column(String, nullable=True)
+    # JSON object: the member profile set at invitation (see ``invites.port.PROFILE_FIELDS``).
+    profile = Column(Text, nullable=True)
+    # JSON list: the policies the invitation carries beside the roles, at its scope.
+    policy_ids = Column(Text, nullable=True)
+
+
+# ============================================
+# Each organization's and workspace's access policy and default groups
+# ============================================
+
+
+class ContainerDefaultModel(Base):
+    """The IAM access policy and default groups ("<X> members", "<X> admins") of
+    an organization or a workspace, by its IAM container name
+    (``services/iam/container_defaults.py``). IAM holds them; this says which."""
+
+    __tablename__ = "container_defaults"
+
+    container = Column(String(512), primary_key=True)
+    access_policy_id = Column(String(64), nullable=True)
+    members_group_id = Column(String(64), nullable=True)
+    admins_group_id = Column(String(64), nullable=True)
+    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+
+
+class WorkspaceFeaturePolicyModel(Base):
+    """The policy Workspace settings > General writes for a feature of a workspace
+    ("Feature · <name>", ``services/feature_access``). IAM holds it; this says which."""
+
+    __tablename__ = "workspace_feature_policies"
+
+    workspace_id = Column(String, ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    feature = Column(String(64), primary_key=True)
+    policy_id = Column(String(64), nullable=False)
+    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+
+
+class ProvisionedIdentityModel(Base):
+    """An account ABI made at an identity provider (an invitation's provisioning,
+    ``services/invites``): only those are changed or deleted there by Platform
+    Settings > Users (``services/accounts``)."""
+
+    __tablename__ = "provisioned_identities"
+
+    provider = Column(String(255), primary_key=True)
+    subject = Column(String(255), primary_key=True)
+    email = Column(String(255), nullable=False)
+    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+
+
+# ============================================
+# Workflow runs started from a workspace
+# ============================================
+
+
+class WorkflowRunOwnerModel(Base):
+    """Who started a workflow or pipeline run, and in which workspace: job runs
+    carry no owner of their own (``services/workflows``)."""
+
+    __tablename__ = "workflow_run_owners"
+
+    module_id = Column(String(255), primary_key=True)
+    run_id = Column(String(255), primary_key=True)
+    workflow = Column(String(255), nullable=False)
+    user_id = Column(String(255), nullable=False)
+    workspace_id = Column(String, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    started_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+
+
+# ============================================
 # Tasks
 # ============================================
 
@@ -1029,3 +1201,208 @@ class TaskActivityModel(Base):
     old_value = Column(Text, nullable=True)  # JSON
     new_value = Column(Text, nullable=True)  # JSON
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+
+
+# ============================================
+# Analytics (rollups of the tracker's events; migration 0073)
+# ============================================
+
+
+class AnalyticsEventModel(Base):
+    """A tracker event of the last 45 days (purged daily; the rollups stay).
+
+    ``organization_id`` is stamped from the workspace at ingest. Empty strings, not
+    NULL, stand for "none" in the key columns of the rollups below.
+    """
+
+    __tablename__ = "analytics_events"
+    __table_args__ = (
+        Index("idx_analytics_events_org_ts", "organization_id", "timestamp"),
+        Index("idx_analytics_events_ws_ts", "workspace_id", "timestamp"),
+        Index("idx_analytics_events_ts", "timestamp"),
+    )
+
+    # sha256 of (user_id, the tracker's event_id): a replay of the same event is
+    # stored and counted once, and no user's id can shadow another's event.
+    event_key = Column(String(64), primary_key=True)
+    timestamp = Column(DateTime(timezone=False), nullable=False)  # UTC
+    organization_id = Column(String, nullable=False, default="")
+    workspace_id = Column(String, nullable=False, default="")
+    user_id = Column(String, nullable=False, default="")
+    session_id = Column(String(64), nullable=False, default="")
+    event_name = Column(String(64), nullable=False)
+    page_path = Column(String(512), nullable=False, default="")
+    payload = Column(Text, nullable=False)  # the tracker payload, JSON, no email
+
+
+class AnalyticsHourlyModel(Base):
+    """Event counts per UTC hour, organization, workspace, user, event and page."""
+
+    __tablename__ = "analytics_hourly"
+    __table_args__ = (
+        PrimaryKeyConstraint(
+            "bucket_hour", "organization_id", "workspace_id", "user_id", "event_name", "page_path"
+        ),
+        Index("idx_analytics_hourly_org_hour", "organization_id", "bucket_hour"),
+        Index("idx_analytics_hourly_ws_hour", "workspace_id", "bucket_hour"),
+    )
+
+    bucket_hour = Column(DateTime(timezone=False), nullable=False)  # UTC, minute 0
+    organization_id = Column(String, nullable=False, default="")
+    workspace_id = Column(String, nullable=False, default="")
+    user_id = Column(String, nullable=False, default="")
+    event_name = Column(String(64), nullable=False)
+    page_path = Column(String(512), nullable=False, default="")
+    count = Column(Integer, nullable=False, default=0)
+
+
+class AnalyticsUserHourlyModel(Base):
+    """Events and page views per UTC hour, organization, workspace and user: the
+    hourly counts without the event and page keys, an order of magnitude fewer rows
+    for the figures that count users and workspaces."""
+
+    __tablename__ = "analytics_user_hourly"
+    __table_args__ = (
+        PrimaryKeyConstraint("bucket_hour", "organization_id", "workspace_id", "user_id"),
+        Index("idx_analytics_user_hourly_org_hour", "organization_id", "bucket_hour"),
+        Index("idx_analytics_user_hourly_ws_hour", "workspace_id", "bucket_hour"),
+    )
+
+    bucket_hour = Column(DateTime(timezone=False), nullable=False)  # UTC, minute 0
+    organization_id = Column(String, nullable=False, default="")
+    workspace_id = Column(String, nullable=False, default="")
+    user_id = Column(String, nullable=False, default="")
+    events = Column(Integer, nullable=False, default=0)
+    page_views = Column(Integer, nullable=False, default=0)
+
+
+class AnalyticsSessionModel(Base):
+    """A tracker session in one workspace: a session that crosses workspaces has
+    a row in each, so every scope counts the part it holds."""
+
+    __tablename__ = "analytics_session"
+    __table_args__ = (
+        PrimaryKeyConstraint("session_id", "workspace_id"),
+        Index("idx_analytics_session_org_started", "organization_id", "started_at"),
+        Index("idx_analytics_session_ws_started", "workspace_id", "started_at"),
+    )
+
+    session_id = Column(String(64), nullable=False)
+    workspace_id = Column(String, nullable=False, default="")
+    organization_id = Column(String, nullable=False, default="")
+    user_id = Column(String, nullable=False, default="")
+    started_at = Column(DateTime(timezone=False), nullable=False)
+    ended_at = Column(DateTime(timezone=False), nullable=False)
+    page_views = Column(Integer, nullable=False, default=0)
+    events = Column(Integer, nullable=False, default=0)
+    device = Column(String(64), nullable=True)
+    browser = Column(String(64), nullable=True)
+
+
+class AnalyticsPageModel(Base):
+    """The latest title seen for a page path in a workspace (keyed like the hourly
+    counts, so a title sent from one organization never shows in another's)."""
+
+    __tablename__ = "analytics_page_titles"
+    __table_args__ = (PrimaryKeyConstraint("organization_id", "workspace_id", "page_path"),)
+
+    organization_id = Column(String, nullable=False, default="")
+    workspace_id = Column(String, nullable=False, default="")
+    page_path = Column(String(512), nullable=False)
+    page_title = Column(String(512), nullable=False, default="")
+
+
+class AnalyticsLegacyReplayedModel(Base):
+    """The removed analytics app's events already counted by a legacy replay (by
+    ``analytics_events.event_key``): those past retention have no raw row to tell."""
+
+    __tablename__ = "analytics_legacy_replayed"
+
+    event_key = Column(String(64), primary_key=True)
+
+
+class AnalyticsJobModel(Base):
+    """When each analytics job last ran: the one-time backfills, the daily purge."""
+
+    __tablename__ = "analytics_jobs"
+
+    name = Column(String(64), primary_key=True)
+    last_run_at = Column(DateTime(timezone=False), nullable=False)
+
+
+# ============================================
+# Workspace activity (migration 0075, docs/adr/20261202_workspace_activity.md)
+# ============================================
+
+
+class WorkspaceActivityModel(Base):
+    """A change made in a workspace (a graph, a dataset, a deck, a task, ...): who did
+    what to which resource, and when. Members read the rows of what they may read."""
+
+    __tablename__ = "workspace_activity"
+    __table_args__ = (
+        Index("idx_workspace_activity_ws_at", "workspace_id", "created_at"),
+        Index(
+            "idx_workspace_activity_resource",
+            "workspace_id",
+            "resource_type",
+            "resource_id",
+            "created_at",
+        ),
+    )
+
+    id = Column(String(48), primary_key=True)
+    workspace_id = Column(String, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    # No foreign key: a removed account's changes stay on the record.
+    actor_id = Column(String(255), nullable=True)
+    # created, updated, deleted, run, paused, resumed
+    action = Column(String(32), nullable=False)
+    # graph, ontology, dataset, slides, documents, sheets, task, file, app, orchestration
+    resource_type = Column(String(32), nullable=False)
+    resource_id = Column(String(1024), nullable=False)
+    summary = Column(String(500), nullable=False, default="")
+    # What the resource is called when the change was made (migration 0076): a task's
+    # id is a uuid, its title is what a reader recognises.
+    resource_label = Column(String(255), nullable=False, default="", server_default="")
+    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+
+
+# ============================================
+# Folder archives prepared in the background (migration 0080, #1786 S2,
+# docs/adr/20261204_prepared_folder_archives.md)
+# ============================================
+
+
+class FileArchiveJobModel(Base):
+    """A folder archive a person asked for: built into object storage by a worker,
+    downloaded by them until ``expires_at``. Datetimes are naive UTC."""
+
+    __tablename__ = "file_archive_jobs"
+    __table_args__ = (
+        Index("idx_file_archive_jobs_user_status", "user_id", "status"),
+        Index("idx_file_archive_jobs_status_created", "status", "created_at"),
+        Index("idx_file_archive_jobs_expires_at", "expires_at"),
+    )
+
+    id = Column(String(64), primary_key=True)
+    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    # No foreign key: My Files, Platform Files and System Files belong to no workspace.
+    workspace_id = Column(String(255), nullable=True)
+    scope = Column(String(32), nullable=False)
+    # The folder's storage path, as authorized when the job was asked for.
+    path = Column(Text, nullable=False)
+    filename = Column(String(1024), nullable=False)
+    # pending, running, ready, failed, cancelled, expired
+    status = Column(String(16), nullable=False, default="pending")
+    file_count = Column(Integer, nullable=False, default=0)
+    total_bytes = Column(BigInteger, nullable=False, default=0)
+    done_files = Column(Integer, nullable=False, default=0)
+    done_bytes = Column(BigInteger, nullable=False, default=0)
+    archive_bytes = Column(BigInteger, nullable=True)
+    error_code = Column(String(64), nullable=True)
+    storage_key = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+    updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+    started_at = Column(DateTime(timezone=False), nullable=True)
+    finished_at = Column(DateTime(timezone=False), nullable=True)
+    expires_at = Column(DateTime(timezone=False), nullable=True)

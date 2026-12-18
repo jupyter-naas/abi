@@ -4,8 +4,13 @@ import Script from 'next/script';
 import { AnalyticsPageTracker } from '@/components/analytics-page-tracker';
 import { AuthSessionManager } from '@/components/auth-session-manager';
 import { ThemeProvider } from '@/components/theme-provider';
+import { Toaster } from '@/components/ui/toast';
+import { ViewBanner } from '@/components/view-as/view-banner';
 import { TenantProvider } from '@/contexts/tenant-context';
 import { WebSocketProvider } from '@/contexts/websocket-context';
+import { parseDevAppUrls } from '@/lib/app-html';
+import { VIEW_STORAGE_GUARD } from '@/lib/view-storage-guard';
+import { BRAND_COLOR_BOOT } from '@/lib/brand-color-cache';
 import './globals.css';
 
 const inter = localFont({
@@ -27,11 +32,18 @@ const DEFAULT_DESCRIPTION =
   'The coordination platform where AI agents, knowledge, and humans connect into actionable intelligence.';
 const DEFAULT_OG_IMAGE = '/abi-logo-rounded.png';
 
+const THEMES = new Set(['light', 'dark', 'system']);
+// The theme of a browser that has none stored yet, when the platform sets none.
+const DEFAULT_THEME = 'dark';
+// Past it, a page renders with the defaults (title, dark) rather than wait.
+const TENANT_FETCH_TIMEOUT_MS = 2000;
+
 async function fetchTenantBranding(): Promise<{
   title: string;
   description: string | null;
   ogImageUrl: string | null;
   faviconUrl: string | null;
+  defaultTheme: string | null;
 }> {
   const apiBase =
     process.env.NEXUS_INTERNAL_API_URL ||
@@ -40,9 +52,13 @@ async function fetchTenantBranding(): Promise<{
     'http://localhost:9879';
 
   try {
-    const res = await fetch(`${apiBase}/api/tenant`, { next: { revalidate: 60 } });
+    // The root layout waits on it: an API that hangs must not hold every page.
+    const res = await fetch(`${apiBase}/api/tenant`, {
+      next: { revalidate: 60 },
+      signal: AbortSignal.timeout(TENANT_FETCH_TIMEOUT_MS),
+    });
     if (!res.ok) {
-      return { title: DEFAULT_TITLE, description: null, ogImageUrl: null, faviconUrl: null };
+      return { title: DEFAULT_TITLE, description: null, ogImageUrl: null, faviconUrl: null, defaultTheme: null };
     }
     const data = await res.json();
     return {
@@ -50,9 +66,11 @@ async function fetchTenantBranding(): Promise<{
       description: (data.og_description ?? null) as string | null,
       ogImageUrl: (data.og_image_url ?? null) as string | null,
       faviconUrl: (data.favicon_url ?? null) as string | null,
+      // Platform Settings: the configuration's `tenant.default_theme`.
+      defaultTheme: THEMES.has(data.default_theme) ? (data.default_theme as string) : null,
     };
   } catch {
-    return { title: DEFAULT_TITLE, description: null, ogImageUrl: null, faviconUrl: null };
+    return { title: DEFAULT_TITLE, description: null, ogImageUrl: null, faviconUrl: null, defaultTheme: null };
   }
 }
 
@@ -107,10 +125,14 @@ function getServerRuntimeConfig() {
       process.env.NEXUS_FRONTEND_URL ||
       process.env.NEXT_PUBLIC_FRONTEND_URL ||
       '',
+    devAppUrls:
+      (process.env.NEXUS_ENV || process.env.NEXT_PUBLIC_NEXUS_ENV || 'local') === 'local'
+        ? parseDevAppUrls(process.env.NEXUS_DEV_APP_URLS)
+        : {},
   };
 }
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
@@ -118,10 +140,27 @@ export default function RootLayout({
   // Inline first so client modules never race an external /runtime-config.js
   // load (App Router can schedule async chunks before beforeInteractive src).
   const runtimeConfig = getServerRuntimeConfig();
+  // A browser with no theme stored yet starts in the platform's (the sign-in landing
+  // and the pages outside a workspace); a workspace then applies its organization's.
+  // Same cached request as generateMetadata.
+  const { defaultTheme } = await fetchTenantBranding();
 
   return (
     <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
+      <head>
+        {/* The workspace's or organization's colors this page last showed, before it paints: no
+            flash of the platform's colors on a hard refresh (lib/brand-color-cache.ts). A plain
+            inline script, run while the HTML is read: next/script's beforeInteractive waits for
+            Next's runtime, after the first paint. */}
+        <script id="nexus-brand-colors-boot" dangerouslySetInnerHTML={{ __html: BRAND_COLOR_BOOT }} />
+      </head>
       <body className={`${inter.className} antialiased`}>
+        {/* During a view ("View as") the browser keeps nothing: before any store exists. */}
+        <Script
+          id="nexus-view-storage-guard"
+          strategy="beforeInteractive"
+          dangerouslySetInnerHTML={{ __html: VIEW_STORAGE_GUARD }}
+        />
         <Script
           id="nexus-runtime-config-inline"
           strategy="beforeInteractive"
@@ -132,16 +171,19 @@ export default function RootLayout({
         <Script src="/runtime-config.js" strategy="beforeInteractive" />
         <ThemeProvider
           attribute="class"
-          defaultTheme="dark"
+          defaultTheme={defaultTheme ?? DEFAULT_THEME}
           enableSystem
           disableTransitionOnChange
         >
           <TenantProvider>
             <AuthSessionManager />
+            <ViewBanner />
             <WebSocketProvider>
               <AnalyticsPageTracker />
               {children}
             </WebSocketProvider>
+            {/* The app's one toast stack: any component calls toast() from components/ui/toast. */}
+            <Toaster />
           </TenantProvider>
         </ThemeProvider>
       </body>

@@ -7,9 +7,10 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration_GenericLoader
 from naas_abi_core.engine.engine_configuration.utils.PydanticModelValidator import (
     pydantic_model_validator,
 )
+from naas_abi_core.engine.nats_credentials import rpc_client
 from naas_abi_core.services.email.EmailPorts import IEmailAdapter
 from naas_abi_core.services.email.EmailService import EmailService
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class EmailAdapterSMTPConfiguration(BaseModel):
@@ -22,12 +23,17 @@ class EmailAdapterSMTPConfiguration(BaseModel):
     use_tls: bool = False
     use_ssl: bool = False
     timeout: int = 10
+    # The sender of a send that names none, the built-in IdP's sign-in codes
+    # included (its own from_email is empty unless ABI_IDP_FROM_EMAIL is set).
+    from_email: str | None = None
 
 
 class EmailAdapterFilesystemConfiguration(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     directory: str = "storage/email"
+    # The sender of a send that names none (kept, not sent).
+    from_email: str = "no-reply@localhost"
 
 
 class EmailAdapterSESConfiguration(BaseModel):
@@ -37,6 +43,9 @@ class EmailAdapterSESConfiguration(BaseModel):
     aws_access_key_id: str | None = None
     aws_secret_access_key: str | None = None
     aws_session_token: str | None = None
+    # The sender of a send that names none, the built-in IdP's sign-in codes
+    # included (its own from_email is empty unless ABI_IDP_FROM_EMAIL is set).
+    from_email: str | None = None
 
 
 class EmailAdapterSendGridConfiguration(BaseModel):
@@ -44,6 +53,9 @@ class EmailAdapterSendGridConfiguration(BaseModel):
 
     api_key: str
     base_url: str = "https://api.sendgrid.com/v3"
+    # The sender of a send that names none, the built-in IdP's sign-in codes
+    # included (its own from_email is empty unless ABI_IDP_FROM_EMAIL is set).
+    from_email: str | None = None
 
 
 class EmailAdapterMicrosoftOutlookConfiguration(BaseModel):
@@ -52,6 +64,8 @@ class EmailAdapterMicrosoftOutlookConfiguration(BaseModel):
     tenant_id: str
     client_id: str
     client_secret: str
+    # The sender of a send that names none (the built-in IdP's sign-in codes
+    # included): a mailbox the app registration may send as.
     user: str
 
 
@@ -59,26 +73,31 @@ class EmailAdapterNATSConfiguration(BaseModel):
     """Email adapter NATS RPC client configuration.
 
     Talks to a remote ``EmailPrimaryAdapterNATS`` over NATS request/reply --
-    see docs/specs/rfcs/20260910_distributed-modules-nats-jetstream.md
-    (Stage 1) and naas_abi_core/proto/email/v1/email.proto.
+    see naas_abi_core/proto/email/v1/email.proto.
 
     email_adapter:
       adapter: "nats_rpc"
       config:
         nats_url: "nats://127.0.0.1:4222"
-        jwt_secret: "{{ secret.NATS_SERVICE_JWT_SECRET }}"
-        service_identity: "api"
+        service_key: "{{ secret.ABI_UPSTREAM_SERVICE_KEY }}"
     """
+
     model_config = ConfigDict(extra="forbid")
 
     nats_url: str = "nats://127.0.0.1:4222"
-    jwt_secret: str
-    service_identity: str = "api"
+    # A key of the upstream engine (abi_sk_...), exchanged for its tokens.
+    service_key: str = Field(repr=False)
 
 
 class EmailAdapterConfiguration(GenericLoader):
     adapter: Literal[
-        "smtp", "filesystem", "ses", "sendgrid", "microsoft_outlook", "nats_rpc", "custom"
+        "smtp",
+        "filesystem",
+        "ses",
+        "sendgrid",
+        "microsoft_outlook",
+        "nats_rpc",
+        "custom",
     ]
     config: dict | None = None
 
@@ -137,9 +156,7 @@ class EmailAdapterConfiguration(GenericLoader):
 
             return SMTPAdapter(**self.config)
         elif self.adapter == "filesystem":
-            assert self.config is not None, (
-                "config is required for filesystem adapter"
-            )
+            assert self.config is not None, "config is required for filesystem adapter"
             from naas_abi_core.services.email.adapters.secondary.FilesystemAdapter import (
                 FilesystemAdapter,
             )
@@ -160,7 +177,9 @@ class EmailAdapterConfiguration(GenericLoader):
 
             return SendGridAdapter(**self.config)
         elif self.adapter == "microsoft_outlook":
-            assert self.config is not None, "config is required for microsoft_outlook adapter"
+            assert self.config is not None, (
+                "config is required for microsoft_outlook adapter"
+            )
             from naas_abi_core.services.email.adapters.secondary.MicrosoftOutlookAdapter import (
                 MicrosoftOutlookAdapter,
             )
@@ -172,7 +191,7 @@ class EmailAdapterConfiguration(GenericLoader):
                 EmailSecondaryAdapterNATSClient,
             )
 
-            return EmailSecondaryAdapterNATSClient(**self.config)
+            return rpc_client(EmailSecondaryAdapterNATSClient, **self.config)
         elif self.adapter == "custom":
             return super().load()
         else:
@@ -187,7 +206,9 @@ class EmailAdapterConfiguration(GenericLoader):
             return f"files under {directory}"
         if self.adapter == "custom":
             return self.custom_local_storage()
-        return None  # smtp, ses, sendgrid, microsoft_outlook; nats_rpc is another engine's
+        return (
+            None  # smtp, ses, sendgrid, microsoft_outlook; nats_rpc is another engine's
+        )
 
 
 class EmailServiceConfiguration(BaseModel):

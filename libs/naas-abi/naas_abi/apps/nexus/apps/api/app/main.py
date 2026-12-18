@@ -7,6 +7,7 @@ import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -14,22 +15,34 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from naas_abi.apps.nexus.apps.api.app.api.router import api_router
-from naas_abi.apps.nexus.apps.api.app.core.config import settings, validate_settings_on_startup
+from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import init_db
-from naas_abi.apps.nexus.apps.api.app.core.frame_headers import embed_csp, is_embeddable
+from naas_abi.apps.nexus.apps.api.app.core.frame_headers import (
+    embed_csp,
+    frame_ancestors,
+    ignored_frame_origins,
+    is_embeddable,
+)
 from naas_abi.apps.nexus.apps.api.app.core.logging import configure_logging
+from naas_abi.apps.nexus.apps.api.app.core.user_content import harden_active_content
 from naas_abi.apps.nexus.apps.api.app.services.chat.chat_ingestion_worker import (
     start_chat_ingestion_consumer,
+)
+from naas_abi.apps.nexus.apps.api.app.services.coordination.leader import (
+    periodically,
+    run_claimed,
 )
 from naas_abi.apps.nexus.apps.api.app.services.exceptions import (
     register_service_exception_handlers,
 )
+from naas_abi.apps.nexus.apps.api.app.services.idp.paths import is_idp_path
 from naas_abi.apps.nexus.apps.api.app.services.ollama import (
     DEFAULT_MODEL,
     ensure_ollama_ready,
     get_ollama_status,
 )
 from naas_abi.apps.nexus.apps.api.app.services.websocket import init_websocket
+from naas_abi_core.apps.api.app_html_auth import routed_path
 from starlette.middleware.base import BaseHTTPMiddleware
 
 
@@ -90,12 +103,35 @@ def _invalidate_settings_cache() -> None:
     invalidate_on_startup()
 
 
+_identity_graph_sync_lock: asyncio.Lock | None = None
+
+
 async def _sync_identity_graph() -> None:
     """Rebuild graph/nexus-identity from Postgres and the running configuration:
     users and persons, organizations, workspaces, memberships and access roles,
     features and policies, and their setup processes. Event payloads only hold
-    ids; this graph resolves them to people.
+    ids; this graph resolves them to people. One at a time: the boot's and one an
+    identity event scheduled would each read everything and rewrite the same graph,
+    in this process or another.
     """
+    global _identity_graph_sync_lock
+    from naas_abi.apps.nexus.apps.api.app.core import database
+    from naas_abi.apps.nexus.apps.api.app.services.coordination.adapters.secondary import (
+        advisory_lock,
+    )
+
+    if _identity_graph_sync_lock is None:
+        _identity_graph_sync_lock = asyncio.Lock()
+    async with _identity_graph_sync_lock:
+        # And one API process at a time (#1795): the others wait, then rebuild from
+        # what is committed by then.
+        async with advisory_lock.held(
+            database.async_engine, advisory_lock.IDENTITY_GRAPH_LOCK, what="Identity graph sync"
+        ):
+            await _sync_identity_graph_now()
+
+
+async def _sync_identity_graph_now() -> None:
     _log = logging.getLogger(__name__)
     try:
         from naas_abi import ABIModule
@@ -172,18 +208,26 @@ def _schedule_identity_graph_sync(_published: int = 0, delay_seconds: float = 2.
         return
 
     async def _later() -> None:
+        from naas_abi_core.engine.call_context import as_service_account
+
         await asyncio.sleep(delay_seconds)
-        await _sync_identity_graph()
+        # Housekeeping, whoever's commit scheduled it: Nexus's own account.
+        with as_service_account("api"):
+            await _sync_identity_graph()
 
     _identity_graph_sync_task = loop.create_task(_later())
 
 
 def _install_drive_writers() -> None:
-    """Keep .manifest.json and the default folders in every workspace drive and My Drive."""
+    """Keep .manifest.json and the default folders in every Workspace Files,
+    Organization Files and My Files folder."""
     _log = logging.getLogger(__name__)
     try:
         from naas_abi import ABIModule
         from naas_abi.apps.nexus.apps.api.app.services.files.drives.my_drive import MyDriveWriter
+        from naas_abi.apps.nexus.apps.api.app.services.files.drives.organization_drive import (
+            OrganizationDriveWriter,
+        )
         from naas_abi.apps.nexus.apps.api.app.services.files.drives.workspace_drive import (
             WorkspaceDriveWriter,
         )
@@ -192,6 +236,7 @@ def _install_drive_writers() -> None:
             return ABIModule.get_instance().engine.services.object_storage
 
         WorkspaceDriveWriter(get_storage=get_storage).install()
+        OrganizationDriveWriter(get_storage=get_storage).install()
         MyDriveWriter(get_storage=get_storage).install()
         _log.info("✓ Drive writers installed")
     except Exception:
@@ -199,13 +244,17 @@ def _install_drive_writers() -> None:
 
 
 async def _backfill_drives() -> None:
-    """Write missing workspace and My Drive defaults, and the platform drive's staff folders."""
+    """Write missing Workspace Files, Organization Files and My Files defaults, and
+    Platform Files' staff folders."""
     _log = logging.getLogger(__name__)
     try:
         from naas_abi import ABIModule
         from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
         from naas_abi.apps.nexus.apps.api.app.services.files.drives.my_drive import (
             backfill_my_drives,
+        )
+        from naas_abi.apps.nexus.apps.api.app.services.files.drives.organization_drive import (
+            backfill_organization_drives,
         )
         from naas_abi.apps.nexus.apps.api.app.services.files.drives.platform_drive import (
             backfill_platform_drive,
@@ -217,12 +266,14 @@ async def _backfill_drives() -> None:
         storage = ABIModule.get_instance().engine.services.object_storage
         async with AsyncSessionLocal() as session:
             workspaces = await backfill_workspace_drives(session, storage)
+            organizations = await backfill_organization_drives(session, storage)
             users = await backfill_my_drives(session, storage)
         platform = await backfill_platform_drive(storage)
-        if any(workspaces.values()) or any(users.values()) or any(platform.values()):
+        if any(any(counts.values()) for counts in (workspaces, organizations, users, platform)):
             _log.info(
-                "✓ Drives backfilled: workspaces %s, my drives %s, platform %s",
+                "✓ Drives backfilled: workspaces %s, organizations %s, my files %s, platform %s",
                 workspaces,
+                organizations,
                 users,
                 platform,
             )
@@ -285,29 +336,460 @@ async def _prefetch_agent_class_registry() -> None:
         _log.exception("Background agent registry pre-fetch failed (non-fatal)")
 
 
-async def _reencrypt_secrets_under_default_keys() -> None:
-    """Move workspace secrets encrypted under a published default key to the real key."""
-    from naas_abi.apps.nexus.apps.api.app.core.config import current_secret_key
+async def _move_secrets_to_the_secrets_key(app: FastAPI) -> None:
+    """Move what the old ``secret_key`` encrypted under the secrets key:
+    workspace secrets and the provider tokens of sessions. Idempotent, and cheap
+    once nothing is left under an old key."""
     from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
-    from naas_abi.apps.nexus.apps.api.app.core.secret_key import (
-        INSECURE_SECRET_KEYS,
-        is_insecure_secret_key,
+    from naas_abi.apps.nexus.apps.api.app.core.secret_key import legacy_secret_keys
+    from naas_abi.apps.nexus.apps.api.app.services.secrets.migration import (
+        move_to_secrets_key,
     )
-    from naas_abi.apps.nexus.apps.api.app.services.secrets.adapters.secondary.postgres import (
-        SecretsSecondaryAdapterPostgres,
-    )
-    from naas_abi.apps.nexus.apps.api.app.services.secrets.service import SecretsService
 
-    if is_insecure_secret_key(current_secret_key()):
-        return
+    log = logging.getLogger(__name__)
+    old_keys = getattr(app.state, "legacy_secret_keys", None)
+    if old_keys is None:
+        # No engine store to ask: the configured key and the published defaults.
+        old_keys = legacy_secret_keys(settings.secret_key, _NoStore())
     async with AsyncSessionLocal() as db:
-        service = SecretsService(adapter=SecretsSecondaryAdapterPostgres(db=db))
-        rewritten = await service.reencrypt_from_keys(sorted(INSECURE_SECRET_KEYS))
-    if rewritten:
-        logging.getLogger(__name__).warning(
-            "Re-encrypted %d workspace secret(s) that were stored under a default key.",
-            rewritten,
+        moved = await move_to_secrets_key(db, old_keys)
+        await db.commit()
+    if moved.secrets or moved.session_tokens:
+        log.warning(
+            "Re-encrypted %d workspace secret(s) and %d session token(s) under the secrets "
+            "key (NEXUS_SECRETS_KEY): the old SECRET_KEY encrypts nothing and signs nothing now.",
+            moved.secrets,
+            moved.session_tokens,
         )
+    if moved.unreadable:
+        log.warning(
+            "%d stored secret(s) or session token(s) are encrypted under a key that is "
+            "not known. If you had set SECRET_KEY, set it again to the old value: they move "
+            "at the next start.",
+            moved.unreadable,
+        )
+
+
+class _NoStore:
+    def get(self, key: str, default: object = None) -> object:
+        return default
+
+    def set(self, key: str, value: str) -> None:  # pragma: no cover - never written
+        raise RuntimeError("no secret store")
+
+
+async def _prepare_iam() -> None:
+    """Register the ``nexus`` catalog; once, move the workspace feature
+    overrides, the role features and the sets into policies, then rewrite IAM's
+    names to container paths (organizations and workspaces become containers);
+    move the role data Nexus kept itself into IAM and give org owners and admins
+    their role below their organization. Without an IAM service every Nexus
+    decision is a refusal, so the failure is logged loudly and boot goes on.
+    Until the sets are moved and the names rewritten, module scopes and features
+    are refused (``authz.upgrading``)."""
+    from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal, async_engine
+    from naas_abi.apps.nexus.apps.api.app.services.iam import (
+        access_model,
+        bootstrap,
+        container_defaults,
+        container_names,
+        module_moves,
+        policy_tree,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.iam import listers as iam_listers
+    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+
+    log = logging.getLogger(__name__)
+    MEMBERSHIPS.known_user = bootstrap.nexus_user_exists
+    from naas_abi.apps.nexus.apps.api.app.services.audit import audit_group_change
+
+    if audit_group_change not in MEMBERSHIPS.audit_sinks:
+        MEMBERSHIPS.audit_sinks.append(audit_group_change)
+    # A role changed in another process's organization or workspace: its default
+    # groups are read from the database.
+    container_defaults.CONTAINER_DEFAULTS.session_factory = AsyncSessionLocal
+    # Refused until the moves below say the sets are policies and the names
+    # container paths: never wider.
+    policy_tree.set_pending(True)
+    container_names.set_pending(True)
+    try:
+        async with AsyncSessionLocal() as db:
+            await bootstrap.register_catalog()
+            # What the policy builder lists of naas_abi's types and the modules'
+            # items; a type left out is offered as wildcards.
+            try:
+                await iam_listers.register()
+            except Exception:  # noqa: BLE001 - listing never stops the API
+                log.exception("naas_abi's listers are not registered")
+            # The moves of the grammar before container paths: they read and write
+            # it, so they run before the names are rewritten (IAM takes it from
+            # them, as the engine or the API acting for nobody). They read the
+            # roles IAM holds: while Nexus keeps memberships IAM does not, nothing
+            # moves, nothing is recorded, and every module scope and feature stays
+            # refused (logged).
+            # One API process moves at a time: the others wait, then find the
+            # moves recorded (PostgreSQL; on SQLite one process starts).
+            async with container_names.moves_lock(async_engine):
+                if not await container_names.before_names(
+                    db, lambda: _move_before_container_paths(db, log)
+                ):
+                    return
+                # IAM's names become container paths, once, organizations and
+                # workspaces registered as containers (after the moves above).
+                await container_names.migrate_names(db)
+                # Module scopes a remote module serves now (the X app), once.
+                await module_moves.migrate(db)
+                report = await bootstrap.migrate_role_data(db)
+                if report.applied:
+                    log.info("Role data moved into IAM: %s", report)
+                # Org owners and admins reach every workspace of their organization.
+                made = await MEMBERSHIPS.sync_org_wide_roles()
+                if made:
+                    log.info("Organization-wide roles given to %d owner(s) and admin(s)", made)
+                # Nothing left to move: say so to a start that skipped the moves.
+                await policy_tree.migrate_sets(db)
+                # Each organization and workspace has its access policy and its
+                # members and admins groups (made once for those that predate them).
+                await container_defaults.migrate(db)
+                # Features added since the offers were written, offered once by each
+                # offer that offers features (their levels decide who uses them).
+                try:
+                    from naas_abi.apps.nexus.apps.api.app.services.iam import (
+                        feature_introductions,
+                    )
+
+                    await feature_introductions.migrate(db)
+                except Exception:  # noqa: BLE001 - retried at the next start
+                    await db.rollback()
+                    log.exception(
+                        "The features introduced were not offered: the next start retries"
+                    )
+                # Once, after those: per-person attachments become groups (#1587).
+                # It stops with nothing recorded on a shape it does not know; one
+                # interrupted half way is finished next start. Who gains and loses
+                # what is compared after the start (``_complete_access_report``).
+                try:
+                    await access_model.migrate_access(db)
+                except Exception:  # noqa: BLE001 - retried at the next start
+                    await db.rollback()
+                    log.exception("The access move did not run: the next start retries it")
+                # The agents a workspace had turned off, of modules loaded since.
+                try:
+                    await policy_tree.deny_deferred_agents(db)
+                except Exception:  # noqa: BLE001 - they stay set aside for the next start
+                    await db.rollback()
+                    log.exception("The turned-off agents of modules loaded since were not denied")
+    except Exception:
+        log.exception("Nexus could not set up its authorization in IAM: every request is refused")
+
+
+async def _complete_access_report() -> None:
+    """The access move's decisions compared, after the start
+    (``access_model.complete_report``): the start that moves does not wait for
+    them (tens of minutes on a large deployment), and one restarted before they are
+    compared compares them again. One API process at a time; another goes on
+    without waiting."""
+    from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal, async_engine
+    from naas_abi.apps.nexus.apps.api.app.services.iam import access_model, container_names
+
+    try:
+        async with container_names.lock_if_free(async_engine, container_names.REPORT_LOCK) as held:
+            if held:
+                await access_model.complete_report(AsyncSessionLocal)
+    except Exception:  # noqa: BLE001 - compared again at the next start
+        logging.getLogger(__name__).exception(
+            "The access move's decisions were not compared: the next start compares them"
+        )
+
+
+async def _container_defaults_after_seeds() -> None:
+    """The seeds' organizations and workspaces get theirs, once the moves are
+    recorded (before, the move makes their access policies, which ``migrate``
+    adopts at the start that follows), under the moves' lock, so two API processes
+    never make the same container's twice."""
+    from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal, async_engine
+    from naas_abi.apps.nexus.apps.api.app.services.iam import container_defaults, container_names
+
+    if container_defaults.moves_pending():
+        return
+    try:
+        async with container_names.moves_lock(async_engine):
+            async with AsyncSessionLocal() as db:
+                await container_defaults.migrate(db)
+    except Exception:  # noqa: BLE001 - made at the next start; nobody gains anything meanwhile
+        logging.getLogger(__name__).exception(
+            "Access policies and default groups of the seeded organizations and workspaces"
+        )
+
+
+_upgrade_watch_task: asyncio.Task[None] | None = None
+# How often a process that still refuses module scopes and features re-reads
+# whether another API process has recorded the moves.
+UPGRADE_WATCH_SECONDS = 60.0
+
+
+def _watch_upgrade() -> None:
+    """While this process waits for a move (``authz.upgrading``), re-read
+    ``iam_migrations`` every ``UPGRADE_WATCH_SECONDS``: a replica whose start did
+    not make the moves stops refusing once another one has recorded them."""
+    global _upgrade_watch_task
+    from naas_abi.apps.nexus.apps.api.app.services.iam import authz
+
+    if not authz.upgrading() or (_upgrade_watch_task and not _upgrade_watch_task.done()):
+        return
+
+    async def watch() -> None:
+        from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
+        from naas_abi.apps.nexus.apps.api.app.services.iam import container_names
+
+        log = logging.getLogger(__name__)
+        while authz.upgrading():
+            await asyncio.sleep(UPGRADE_WATCH_SECONDS)
+            try:
+                async with AsyncSessionLocal() as db:
+                    if not await container_names.refresh_pending(db):
+                        log.info("The moves are recorded: module scopes and features are decided")
+            except Exception:  # noqa: BLE001 - read again at the next tick
+                log.warning("Could not read whether the moves are recorded", exc_info=True)
+
+    _upgrade_watch_task = asyncio.get_running_loop().create_task(watch())
+
+
+async def _move_before_container_paths(db: Any, log: logging.Logger) -> None:
+    """The start-up moves written for the grammar before container paths: the
+    per-workspace feature overrides, the role features and the sets. Each is
+    recorded once done; a failure is retried at the next start and never keeps
+    the rest of authorization from being set up."""
+    from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import live_settings
+    from naas_abi.apps.nexus.apps.api.app.services.iam import (
+        feature_overrides,
+        policy_tree,
+        role_features,
+    )
+
+    try:
+        await feature_overrides.migrate_feature_overrides(db, live_settings().feature_flags)
+    except Exception:
+        await db.rollback()
+        log.exception("The workspace feature overrides were not moved")
+    # No role brings a feature: what each role had in each workspace becomes that
+    # workspace's policy, once, for who holds the role there.
+    try:
+        await role_features.migrate_role_features(db, live_settings().feature_flags)
+    except Exception:
+        await db.rollback()
+        log.exception("The role features were not moved into workspace policies")
+    # The sets and the workspace toggles become a tree of policies, once, nobody
+    # gaining or losing access (after the moves above).
+    await policy_tree.migrate_sets(db)
+
+
+async def _hint_unlinked_users() -> None:
+    """Accounts of the old login that no identity provider signs in yet: they are
+    linked at the first sign-in through the built-in provider, once the provider
+    knows them (``abi user migrate``). Said once at start, beyond the people the
+    configuration lists (those are made at the provider by the seeds)."""
+    from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
+    from naas_abi.apps.nexus.apps.api.app.services.oidc.adapters.secondary.postgres import (
+        OidcSessionSecondaryAdapterPostgres,
+    )
+
+    try:
+        async with AsyncSessionLocal() as db:
+            unlinked = await OidcSessionSecondaryAdapterPostgres(db).list_legacy_users()
+    except Exception:  # noqa: BLE001 - a hint, never a reason not to start
+        return
+    configured = {str(u.email).strip().lower() for u in settings.users}
+    waiting = [u for u in unlinked if u.email.lower() not in configured]
+    if waiting:
+        logging.getLogger(__name__).warning(
+            "%d account(s) of the old login are not linked to an identity provider yet. "
+            "Run `abi user migrate` (then `--apply`): each person signs in with the code "
+            "the built-in provider mails them, and keeps their roles and data.",
+            len(waiting),
+        )
+
+
+def _warn_of_the_shared_pages_sso_secret() -> None:
+    """``PAGES_SSO_SECRET`` signed every portal's token; each app has its own now.
+    Read where ``Settings`` read it: the process environment and ``.env``."""
+    from naas_abi.apps.nexus.apps.api.app.core.config import settings_environment
+    from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import shared_secret_warning
+
+    message = shared_secret_warning(settings_environment())
+    if message:
+        logging.getLogger(__name__).warning(message)
+
+
+async def _migrate_pending_invitations() -> None:
+    """Pending invitations become invited people, once (``services/invites/migration.py``),
+    in the background: the identity provider they name may answer after the API
+    starts. Not while IAM's names wait to become container paths (the grants are
+    named in them): the next start does it."""
+    from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal, async_engine
+    from naas_abi.apps.nexus.apps.api.app.services.iam import authz
+    from naas_abi.apps.nexus.apps.api.app.services.invites.runtime import migrate_when_ready
+
+    if authz.upgrading():
+        logging.getLogger(__name__).info(
+            "Pending invitations are moved to the people directory once IAM's moves are recorded"
+        )
+        return
+    await migrate_when_ready(AsyncSessionLocal, async_engine)
+
+
+def _install_workspace_models() -> None:
+    """The engine asks Nexus which chat model a remote module's turn uses in the
+    workspace it runs in (its offer's Models section, ``iam/workspace_models``). Read on
+    this loop. With no engine (a test), nothing to register."""
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.iam import workspace_models
+
+    try:
+        from naas_abi import ABIModule
+
+        registry = ABIModule.get_instance().engine.services.model_registry
+    except Exception:  # noqa: BLE001 - no engine here: no remote module turns either
+        logging.getLogger(__name__).warning(
+            "No model registry: remote modules' turns keep their own models"
+        )
+        return
+    workspace_models.install_substitute(registry, asyncio.get_running_loop())
+
+
+async def _offer_moves() -> None:
+    """What moves into each access policy, once each (``search_sources_offer``,
+    ``ontologies_offer``, ``files_offer``, ``graphs_offer``, ``models_offer``,
+    ``maps_offer``), what each organization's people hold (``org_people_view``),
+    each organization's one access policy, its own (``organization_access``: a copy
+    of "<O> access", where IAM will not give it in place, carries what the moves above
+    wrote), and, last, what its organization's access denies taken out of each workspace's
+    offer (``organization_refusals``, issue #2052). Not while IAM's moves wait: the next start
+    does it."""
+    from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
+    from naas_abi.apps.nexus.apps.api.app.services.iam import (
+        authz,
+        files_offer,
+        graphs_offer,
+        maps_offer,
+        models_offer,
+        ontologies_offer,
+        org_people_view,
+        organization_access,
+        organization_refusals,
+        search_sources_offer,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.iam import runtime as iam_runtime
+
+    if authz.upgrading():
+        return
+    for move in (
+        search_sources_offer,
+        ontologies_offer,
+        files_offer,
+        graphs_offer,
+        org_people_view,
+        models_offer,
+        maps_offer,
+        organization_access,
+        organization_refusals,
+    ):
+        try:
+            async with AsyncSessionLocal() as db:
+                await move.migrate(db, iam_runtime.iam())
+        except Exception:  # noqa: BLE001 - retried at the next start
+            logging.getLogger(__name__).exception(f"{move.MIGRATION_NAME} could not run")
+
+
+async def _copy_audit_history() -> None:
+    """What ``audit_logs`` holds, copied once into the event log: the administration
+    changes as their change types (``audit_events_v1``, #1866), then the sign-ins,
+    sign-outs and token revocations (``auth_events_v1``, #1941). Each is written there
+    only now. Retried at the next start when it cannot run (no event log, a failure)."""
+    from naas_abi.apps.nexus.apps.api.app.core.database import async_engine
+    from naas_abi.apps.nexus.apps.api.app.services.oidc import auth_logs_migration
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary import (
+        audit_logs_migration,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
+        engine_events,
+    )
+
+    log = logging.getLogger(__name__)
+    for migration, what in (
+        (audit_logs_migration, "audit"),
+        (auth_logs_migration, "sign-in"),
+    ):
+        try:
+            report = await migration.migrate(lambda: async_engine, engine_events())
+        except Exception:  # noqa: BLE001 - retried at the next start
+            log.exception(
+                f"The {what} history was not copied into the event log: the next start retries"
+            )
+            continue
+        if report is not None:
+            log.info(f"The {what} history copied into the event log: {report.to_json()}")
+
+
+async def _place_workspace_resources() -> None:
+    from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
+    from naas_abi.apps.nexus.apps.api.app.services.iam import placements
+
+    try:
+        async with AsyncSessionLocal() as db:
+            await placements.place_existing(db)
+    except Exception:
+        logging.getLogger(__name__).exception("Nexus could not place its workspaces' resources")
+
+
+# A job every API process asks for at start, run by the one whose claim lands: the
+# others starting within this many seconds skip it (#1795).
+BOOT_JOB_SECONDS = 60.0
+RATE_LIMIT_CLEANUP_SECONDS = 24 * 3600.0
+# This process's own background tasks, cancelled at shutdown.
+_BACKGROUND: set[asyncio.Task[Any]] = set()
+
+
+def _start_coordination() -> None:
+    """Shared invalidation, limits and claims (``services/coordination``), and the
+    Socket.IO rooms on the same broadcast when it reaches other processes."""
+    log = logging.getLogger(__name__)
+    try:
+        from naas_abi.apps.nexus.apps.api.app.services.coordination import (
+            runtime as coordination,
+        )
+
+        coordination.start_coordination()
+        if coordination.shared():
+            from naas_abi.apps.nexus.apps.api.app.services.websocket.broadcast_manager import (
+                BroadcastSocketIOManager,
+                use_manager,
+            )
+            from naas_abi.apps.nexus.apps.api.app.services.websocket.runtime import sio
+
+            use_manager(sio, BroadcastSocketIOManager(coordination.broadcast()))
+            log.info("✓ Coordination with the other API processes on the engine's bus")
+    except Exception:  # noqa: BLE001 - one process still works alone
+        log.exception("Coordination could not start: this process works alone")
+
+
+def _stop_coordination() -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.coordination import runtime as coordination
+    from naas_abi.apps.nexus.apps.api.app.services.websocket.runtime import sio
+
+    listener = getattr(sio.manager, "thread", None)
+    if listener is not None and hasattr(listener, "cancel"):
+        listener.cancel()
+    coordination.stop_coordination()
+
+
+async def _cleanup_rate_limit_events() -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.rate_limit import (
+        cleanup_old_rate_limit_events,
+    )
+
+    await cleanup_old_rate_limit_events()
 
 
 async def _startup(app: FastAPI) -> None:
@@ -320,9 +802,41 @@ async def _startup(app: FastAPI) -> None:
 
     initialize_nexus_service_registry()
 
-    # Validate critical security settings
-    validate_settings_on_startup()
+    # How this process works with the other API processes (#1795): the engine's bus
+    # and key-value store when it has them, this process alone otherwise.
+    _start_coordination()
 
+    # What every start does once for all: one API process at a time (#1795).
+    from naas_abi.apps.nexus.apps.api.app.core import database
+    from naas_abi.apps.nexus.apps.api.app.services.coordination.adapters.secondary import (
+        advisory_lock,
+    )
+
+    async with advisory_lock.held(
+        database.async_engine, advisory_lock.BOOT_LOCK, what="The start-up section"
+    ):
+        await _boot_section(app)
+
+    await _after_boot(app)
+    _check_relying_apps()
+
+
+def _check_relying_apps() -> None:
+    """The registered relying apps against the engine's identity providers
+    (#2046): an app naming no provider, or whose client is Nexus's own there,
+    stops the start (``relying_apps.runtime.check_registered_apps``)."""
+    from naas_abi.apps.nexus.apps.api.app.services.relying_apps.runtime import (
+        check_registered_apps,
+    )
+
+    check_registered_apps()
+
+
+async def _boot_section(app: FastAPI) -> None:
+    """Migrations, the secrets' move, IAM's preparation, the seeds and what follows
+    them: idempotent, and run by one API process at a time (``_startup`` holds the
+    boot lock), so processes starting together never race on the schema or on a
+    find-or-create."""
     # Initialize database (run migrations) with retry logic
     try:
         await init_db()
@@ -332,7 +846,16 @@ async def _startup(app: FastAPI) -> None:
         print("  API will not start without database connection.")
         raise
 
-    await _reencrypt_secrets_under_default_keys()
+    await _move_secrets_to_the_secrets_key(app)
+
+    # Nexus's authorization lives in IAM: its action catalog and feature policies,
+    # and (once) the memberships and superadmin flags it kept itself before.
+    await _prepare_iam()
+    await _offer_moves()
+    _install_workspace_models()
+    _watch_upgrade()
+    await _hint_unlinked_users()
+    _warn_of_the_shared_pages_sso_secret()
 
     # Apply config-driven user/org/workspace seeds from config.yaml.
     from naas_abi.apps.nexus.apps.api.app.core.org_seed import apply_configuration_seeds
@@ -342,14 +865,28 @@ async def _startup(app: FastAPI) -> None:
     _install_identity_event_capture()
     # Also before seeds, so users and workspaces the configuration creates get their drives set up.
     _install_drive_writers()
+    from naas_abi_core.engine.call_context import as_service_account
     from naas_abi_core.services.event.context import event_triggered_via
 
-    via = event_triggered_via.set("configuration")
-    try:
-        await apply_configuration_seeds(getattr(app.state, "secret_service", None))
-    finally:
-        event_triggered_via.reset(via)
+    # Housekeeping for no user: Nexus's own service account.
+    with as_service_account("api"):
+        via = event_triggered_via.set("configuration")
+        try:
+            await apply_configuration_seeds()
+        finally:
+            event_triggered_via.reset(via)
 
+    # After seeds, so every workspace of the configuration exists: the kernel
+    # resources Nexus keeps for each are placed in it, which is what lets its
+    # members' roles reach them.
+    await _place_workspace_resources()
+    # The organizations and workspaces the seeds made get their access policy
+    # and default groups (those the routes create get them at once).
+    await _container_defaults_after_seeds()
+
+
+async def _after_boot(app: FastAPI) -> None:
+    """What each API process starts for itself once the boot section is done."""
     # Maps feeds, layers and basemaps declared by modules (artifacts/maps/{layers/**,basemaps/*}/manifest.json),
     # then config Maps ids (workspaces[].maps) that nothing provides. Both only
     # log errors, never fail the start.
@@ -371,32 +908,83 @@ async def _startup(app: FastAPI) -> None:
     except Exception:  # noqa: BLE001 - standalone Nexus: no ABI engine, no module manifests
         modules = []
     register_module_manifests(app, modules)
+    # Remote modules (their own worker, in NATS discovery) serve theirs: a first
+    # read, bounded, then a refresh in this process for those that start later or
+    # change (#1979).
+    from naas_abi.apps.nexus.apps.api.app.services.maps.remote.factory import (
+        get_remote_maps_source,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.maps.remote.sync import (
+        start_remote_maps_sync,
+    )
+    from naas_abi_core.engine.call_context import as_service_account
+
+    with as_service_account("api"):
+        await start_remote_maps_sync(app, get_remote_maps_source())
     report_unknown_workspace_map_ids(app)
 
     # An ABI restart clears the settings pages' 24h API cache (after seeds, which
     # may have changed users, workspaces and organizations).
     await asyncio.to_thread(_invalidate_settings_cache)
 
-    # After seeds, so seeded users/workspaces are in the graph on first boot.
-    asyncio.create_task(_sync_identity_graph())
-    # After seeds too: users and workspaces created before the drive writers get theirs.
-    asyncio.create_task(_backfill_drives())
+    # Tasks copy the context they are created in: Nexus's own housekeeping.
+    with as_service_account("api"):
+        # After seeds, so seeded users/workspaces are in the graph on first boot. By
+        # one of the API processes starting together (#1795).
+        asyncio.create_task(
+            run_claimed("identity_graph.start", BOOT_JOB_SECONDS, _sync_identity_graph)
+        )
+        # After seeds too: users and workspaces created before the drive writers get theirs.
+        asyncio.create_task(run_claimed("drives.backfill", BOOT_JOB_SECONDS, _backfill_drives))
+        # After seeds and the moves: pending invitations become invited people.
+        asyncio.create_task(_migrate_pending_invitations())
+        # The audit_logs history, copied once into the event log (#1866, #1941), by
+        # one of the API processes starting together.
+        asyncio.create_task(
+            run_claimed("audit_history.copy", BOOT_JOB_SECONDS, _copy_audit_history)
+        )
+        # The access move's report: who gains and loses what, compared from IAM as
+        # it was before the move, while the API serves.
+        asyncio.create_task(_complete_access_report())
+
+    # The graph read model (#1737): bound to this loop, reconciled once in the background.
+    try:
+        from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.jobs import (
+            start_graph_read_model,
+        )
+
+        start_graph_read_model()
+    except Exception:
+        logging.getLogger(__name__).exception("Unable to start the graph read model")
 
     try:
         start_chat_ingestion_consumer(app)
     except Exception:
         logging.getLogger(__name__).exception("Unable to start chat ingestion consumer")
 
-    # Relay platform LogProcess events to the Socket.IO admin_events room
-    # for the superadmin live event stream UI.
+    # Folder archives prepared in the background (#1786 S2): this process's worker
+    # (its own threads, never the event loop) and the hourly purge of expired zips.
     try:
-        from naas_abi.apps.nexus.apps.api.app.services.websocket.admin_events import (
-            start_admin_event_relay,
+        from naas_abi.apps.nexus.apps.api.app.services.files.archive_jobs.runtime import (
+            start_archive_jobs,
         )
 
-        start_admin_event_relay()
+        await start_archive_jobs()
     except Exception:
-        logging.getLogger(__name__).exception("Unable to start admin event relay")
+        logging.getLogger(__name__).exception("Unable to start the prepared archives")
+
+    # The analytics rollups: the log's consumer, the one-time backfill and the daily
+    # purge of raw events (services/analytics/jobs.py), after seeds so the
+    # backfill stamps seeded workspaces' organizations.
+    try:
+        from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
+        from naas_abi.apps.nexus.apps.api.app.services.analytics.jobs import (
+            start_analytics_jobs,
+        )
+
+        start_analytics_jobs(AsyncSessionLocal)
+    except Exception:
+        logging.getLogger(__name__).exception("Unable to start the analytics rollups")
 
     # Pre-populate the agent class registry in the background so the first
     # GET /agents/ request returns instantly from cache instead of waiting
@@ -407,8 +995,21 @@ async def _startup(app: FastAPI) -> None:
     asyncio.create_task(_prefetch_modules_catalog())
 
     # Reconcile the AI model catalog into Postgres (new models + source changes),
-    # preserving any frontend property overrides.
-    asyncio.create_task(_sync_model_catalog())
+    # preserving any frontend property overrides. By one of the processes starting.
+    asyncio.create_task(run_claimed("model_catalog.sync", BOOT_JOB_SECONDS, _sync_model_catalog))
+
+    # The rate limiter's old attempts, removed daily by one API process.
+    with as_service_account("api"):
+        _BACKGROUND.add(
+            asyncio.create_task(
+                periodically(
+                    "rate_limit.cleanup",
+                    RATE_LIMIT_CLEANUP_SECONDS,
+                    _cleanup_rate_limit_events,
+                    first_delay=60.0,
+                )
+            )
+        )
 
     # # Auto-start Ollama and pull the project's default chat model
     # print("Checking Ollama status...")
@@ -449,6 +1050,29 @@ async def _startup(app: FastAPI) -> None:
 
 async def _shutdown(app: FastAPI) -> None:
     """Application shutdown handler."""
+    from naas_abi.apps.nexus.apps.api.app.services.analytics.jobs import stop_analytics_jobs
+
+    stop_analytics_jobs()
+
+    maps_remote_sync = getattr(app.state, "maps_remote_sync", None)
+    if maps_remote_sync is not None:
+        maps_remote_sync.cancel()
+
+    from naas_abi.apps.nexus.apps.api.app.services.files.archive_jobs.runtime import (
+        stop_archive_jobs,
+    )
+
+    await stop_archive_jobs()
+
+    for task in list(_BACKGROUND):
+        task.cancel()
+    _BACKGROUND.clear()
+    _stop_coordination()
+
+    from naas_abi.apps.nexus.apps.api.app.services.oidc import sign_in_log
+
+    # The sign-ins and sign-outs still queued go to the event log (#1941).
+    sign_in_log.close(timeout=5.0)
 
 
 @asynccontextmanager
@@ -459,16 +1083,45 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await _shutdown(app)
 
 
+# FastAPI's own interactive docs (development only) are HTML with scripts.
+_DOCS_PATHS = frozenset({"/docs", "/redoc", "/docs/oauth2-redirect"})
+# The engine's landing page (``naas_abi_core.apps.api``): a fixed template with
+# its configured title and logo escaped in, no user bytes.
+_LANDING_PATH = "/"
+
+
+def _with_own_policy(own: str | None, global_policy: str) -> str:
+    own = (own or "").strip().rstrip(";").strip()
+    return f"{own}; {global_policy}" if own else global_policy
+
+
 # Security Headers Middleware
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     """Add security headers to all responses."""
 
     async def dispatch(self, request: Request, call_next):
         # Skip security headers for WebSocket upgrade requests
-        if request.url.path.startswith("/ws/") or request.headers.get("upgrade") == "websocket":
+        # The routed path, not ``request.url``: the URL is rebuilt from ``Host``.
+        path = routed_path(request)
+        if path.startswith("/ws/") or request.headers.get("upgrade") == "websocket":
             return await call_next(request)
 
         response: Response = await call_next(request)
+
+        # Not switchable: user bytes of an active type (SVG, HTML, script) never
+        # run on this origin, which holds the session cookie. Sandboxed apps
+        # (embeddable paths) and the dev docs carry policies of their own.
+        # The built-in IdP's login pages are the one active content this origin
+        # serves as itself: they are sandboxed by their own policy (no script),
+        # which the net would turn into a download.
+        trusted = is_idp_path(path)
+        if (
+            not trusted
+            and not is_embeddable(path)
+            and path not in _DOCS_PATHS
+            and path != _LANDING_PATH
+        ):
+            harden_active_content(response.headers)
 
         if settings.enable_security_headers:
             # Prevent MIME type sniffing
@@ -476,37 +1129,16 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
             # Prevent clickjacking — allow /app-html/ and /app-preview/ assets
             # to be embedded in iframes.
-            embeddable = is_embeddable(request.url.path)
+            embeddable = is_embeddable(path)
             if embeddable:
-                ancestors = ["'self'"]
-                frontend = str(getattr(settings, "frontend_url", "") or "").rstrip("/")
-                if frontend:
-                    ancestors.append(frontend)
-                for origin in getattr(request.app.state, "abi_cors_origins", ()):
-                    origin = str(origin).rstrip("/")
-                    if origin and origin not in ancestors:
-                        ancestors.append(origin)
-                # Allow the embedding page even when it is not listed in config
-                # (e.g. http://localhost:3042 during local dev). Never for a
-                # remote module's app: only Nexus may frame it.
-                presented = (
-                    ()
-                    if request.url.path.startswith("/app-remote/")
-                    else (request.headers.get("origin"), request.headers.get("referer"))
+                # Only configured origins may frame these paths, never the
+                # request's own Origin or Referer. Local dev origins arrive
+                # through the CORS origins (`abi dev up` sets
+                # ABI_CORS_EXTRA_ORIGINS).
+                ancestors = frame_ancestors(
+                    getattr(settings, "frontend_url", ""),
+                    getattr(request.app.state, "abi_cors_origins", ()),
                 )
-                for header in presented:
-                    if not header:
-                        continue
-                    try:
-                        from urllib.parse import urlparse
-
-                        parsed = urlparse(header)
-                        # "Origin: null" (a sandboxed page) names no origin.
-                        ref_origin = f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
-                        if parsed.netloc and ref_origin not in ancestors:
-                            ancestors.append(ref_origin)
-                    except Exception:
-                        pass
                 response.headers["Content-Security-Policy"] = embed_csp(
                     response.headers.get("Content-Security-Policy"), ancestors
                 )
@@ -526,9 +1158,13 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 )
 
             # CSP (if configured) — skip bundled and preview app HTML; embed CSP set above.
-            if not embeddable:
+            if not embeddable and not trusted:
+                # The route's own policy (a sandbox) stays in front of the global one.
+                own_policy = response.headers.get("Content-Security-Policy")
                 if settings.content_security_policy:
-                    response.headers["Content-Security-Policy"] = settings.content_security_policy
+                    response.headers["Content-Security-Policy"] = _with_own_policy(
+                        own_policy, settings.content_security_policy
+                    )
                 elif settings.environment == "production":
                     # Strict default CSP for production (no 'unsafe-*').
                     # Generate a per-response nonce in case any HTML is ever served via this app.
@@ -547,7 +1183,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                         "connect-src 'self' https:; "
                         "upgrade-insecure-requests"
                     )
-                    response.headers["Content-Security-Policy"] = csp
+                    response.headers["Content-Security-Policy"] = _with_own_policy(own_policy, csp)
                     # Expose nonce for any upstream that may render templates (informational only)
                     response.headers["X-CSP-Nonce"] = nonce
 
@@ -599,8 +1235,10 @@ def _register_startup_handlers(app: FastAPI) -> None:
     async def on_shutdown() -> None:
         await _shutdown(app)
 
-    app.add_event_handler("startup", on_startup)
-    app.add_event_handler("shutdown", on_shutdown)
+    # The router holds the hooks (FastAPI dropped them from the app with
+    # Starlette 1.0); the app's lifespan runs them.
+    app.router.on_startup.append(on_startup)
+    app.router.on_shutdown.append(on_shutdown)
 
 
 def _configure_middleware(app: FastAPI) -> None:
@@ -610,7 +1248,15 @@ def _configure_middleware(app: FastAPI) -> None:
         "allow_origins": cors_origins,
         "allow_credentials": True,
         "allow_methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        "allow_headers": ["Authorization", "Content-Type", "Accept", "X-Requested-With", "X-Nexus-Cache"],
+        # X-CSRF-Token: a cookie session's requests that change state (services/oidc).
+        "allow_headers": [
+            "Authorization",
+            "Content-Type",
+            "Accept",
+            "X-Requested-With",
+            "X-Nexus-Cache",
+            "X-CSRF-Token",
+        ],
         "expose_headers": ["Content-Length", "Content-Range", "X-Nexus-Cache"],
     }
     # In local development the web dev server can bind any free port (the allocator bumps
@@ -618,7 +1264,14 @@ def _configure_middleware(app: FastAPI) -> None:
     # localhost origin to avoid CORS breakage on every restart. Never enabled outside local/dev.
     if settings.nexus_env == "local" or settings.environment == "development":
         cors_kwargs["allow_origin_regex"] = r"https?://(localhost|127\.0\.0\.1)(:\d+)?"
-    logger.info(f"[CORS] Configured origins: {cors_origins} (regex: {cors_kwargs.get('allow_origin_regex')})")
+    logger.info(
+        f"[CORS] Configured origins: {cors_origins} (regex: {cors_kwargs.get('allow_origin_regex')})"
+    )
+    # The same entries make the embeddable paths' frame-ancestors, which keeps
+    # only real origins (core/frame_headers): name the rest once, here.
+    ignored = ignored_frame_origins(getattr(settings, "frontend_url", ""), cors_origins)
+    if ignored:
+        logger.warning(f"[frame-ancestors] ignored origins: {ignored}")
     # Settings pages' 24h API cache. Added before CORS so it sits inside it: cached
     # answers still go out through CORS and get its headers.
     from naas_abi.apps.nexus.apps.api.app.services.settings_cache.middleware import (
@@ -626,8 +1279,29 @@ def _configure_middleware(app: FastAPI) -> None:
     )
 
     app.add_middleware(SettingsCacheMiddleware)
+    # During a view (services/view_as): read-only and confined to one workspace. Right
+    # outside the cache, which it must refuse before the cache answers anything, and
+    # inside CORS, so its refusals carry the headers the web app needs to read them.
+    from naas_abi.apps.nexus.apps.api.app.services.view_as.adapters.primary.view_as__primary_adapter__ASGI import (  # noqa: E501
+        ViewGuardMiddleware,
+    )
+
+    app.add_middleware(ViewGuardMiddleware)
+    # Request bodies of /api/ stay under one limit (413 past it), read before any
+    # route or form parser spools them. Inside CORS, so the web app reads the 413.
+    from naas_abi.apps.nexus.apps.api.app.core.request_body import RequestBodyLimitMiddleware
+
+    app.add_middleware(RequestBodyLimitMiddleware, max_bytes=settings.max_request_body_bytes)
     app.add_middleware(CORSMiddleware, **cors_kwargs)
     app.add_middleware(SecurityHeadersMiddleware)
+
+    # Each request is the boundary of IAM's action log (#1865): the actions it was
+    # allowed are recorded once it succeeded.
+    from naas_abi.apps.nexus.apps.api.app.services.iam.action_scope import (
+        ActionScopeMiddleware,
+    )
+
+    app.add_middleware(ActionScopeMiddleware)
 
     # Per-actor HTTP activity log. Reads ActivityLogService from
     # app.state.activity_log_service (wired by the engine); if absent,
@@ -697,9 +1371,7 @@ async def serve_provider_logo(provider_id: str) -> FileResponse:
 
     file_path = resolve_provider_logo_for_id(provider_id)
     if file_path is None:
-        raise HTTPException(
-            status_code=404, detail=f"No logo for provider {provider_id!r}"
-        )
+        raise HTTPException(status_code=404, detail=f"No logo for provider {provider_id!r}")
     return FileResponse(file_path)
 
 
@@ -722,7 +1394,7 @@ def _register_routes(app: FastAPI) -> None:
         get_current_user_required,
         require_superadmin,
     )
-    from naas_abi_core.apps.api.abi_api_key_auth import require_abi_api_token
+    from naas_abi_core.apps.api.app_html_auth import require_app_html_token
 
     # Status reveals the internal Ollama URL and models: signed-in users only.
     # Pulling models and starting the server act on the host: superadmins only.
@@ -758,20 +1430,21 @@ def _register_routes(app: FastAPI) -> None:
         serve_remote_app,
     )
 
-    # Every method: a user's request is redirected with a 307, which keeps it,
-    # and an ABI_API_KEY caller's is answered directly.
+    # Every method: a user's request is redirected with a 307, which keeps it.
+    # A request with no user is refused: a script presents an ``abi_gk_`` link
+    # from POST /api/apps/access-token.
     app.add_api_route(
         "/app-html/remote/{module_id}/{app}/{path:path}",
         open_remote_app,
         methods=REMOTE_APP_METHODS,
-        dependencies=[Depends(require_abi_api_token)],
+        dependencies=[Depends(require_app_html_token)],
         include_in_schema=False,
     )
     app.add_api_route(
         "/app-html/remote/{module_id}/{app}",
         open_remote_app,
         methods=REMOTE_APP_METHODS,
-        dependencies=[Depends(require_abi_api_token)],
+        dependencies=[Depends(require_app_html_token)],
         include_in_schema=False,
     )
     app.add_api_route(
@@ -786,11 +1459,25 @@ def _register_routes(app: FastAPI) -> None:
         methods=["GET", "HEAD"],
         include_in_schema=False,
     )
+    # The built-in identity provider, at its issuer URL: public (a login page
+    # has nobody to authenticate yet), forwarded over NATS to the one module
+    # bound to it (services/idp).
+    from naas_abi.apps.nexus.apps.api.app.services.idp.http_routes import (
+        METHODS as IDP_METHODS,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.idp.http_routes import serve_idp
+
+    app.add_api_route(
+        "/idp/{path:path}",
+        serve_idp,
+        methods=IDP_METHODS,
+        include_in_schema=False,
+    )
     app.add_api_route(
         "/app-html/{path:path}",
         serve_app_html,
         methods=["GET"],
-        dependencies=[Depends(require_abi_api_token)],
+        dependencies=[Depends(require_app_html_token)],
     )
     from naas_abi.apps.nexus.apps.api.app.services.apps.projects.adapters.primary.app_projects__primary_adapter__FastAPI import (
         redirect_app_preview_root,
@@ -848,7 +1535,6 @@ def _mount_static_assets(app: FastAPI) -> None:
     uploads_path = Path(__file__).parent.parent / "uploads"
     uploads_path.mkdir(parents=True, exist_ok=True)
     app.mount("/uploads", StaticFiles(directory=str(uploads_path)), name="uploads")
-
 
 
 def create_app(app: FastAPI | None = None):

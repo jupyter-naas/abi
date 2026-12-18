@@ -1,5 +1,5 @@
 import {
-  AppWindow, BookOpen, Bot, Briefcase, Building2, Database, FileText, Folder, Globe, GraduationCap, Landmark,
+  AppWindow, BookOpen, Bot, Boxes, Briefcase, Building2, Database, FileText, Folder, Globe, GraduationCap, Landmark,
   MapPin, MessageSquare, Network, Package, Presentation, Search, Sheet, Tag, Users, type LucideIcon,
 } from 'lucide-react';
 
@@ -10,7 +10,7 @@ export const TOPIC_ICONS: Record<string, LucideIcon> = {
 
 /** Topic icons plus the ones feature scopes use. */
 const SCOPE_ICONS: Record<string, LucideIcon> = {
-  ...TOPIC_ICONS, AppWindow, MessageSquare, Folder, Presentation, Sheet, Database, Network, Bot,
+  ...TOPIC_ICONS, AppWindow, MessageSquare, Folder, Presentation, Sheet, Database, Boxes, Network, Bot,
 };
 
 export function TopicIcon({ name, size = 14, className }: { name: string; size?: number; className?: string }) {

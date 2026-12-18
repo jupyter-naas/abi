@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
-  appHtmlPathPrefix,
   appIframeSandbox,
+  applyDevAppUrl,
   isBundledAppHtmlUrl,
+  parseDevAppUrls,
   REMOTE_APP_SANDBOX,
   remoteAppGrantUrl,
   remoteAppParts,
   pagesSsoAudience,
+  portalSsoTokenRequest,
+  resolveDevAppUrl,
   withAppHtmlAccessToken,
   withPagesSsoToken,
   withRemoteAppWorkspace,
   remoteGrantRenewDelayMs,
+  portalPagesSsoEmbedUrl,
 } from './app-html';
 
 describe('app-html helpers', () => {
@@ -20,17 +24,6 @@ describe('app-html helpers', () => {
       true,
     );
     expect(isBundledAppHtmlUrl('/workspace/primary/apps')).toBe(false);
-  });
-
-  it('derives path_prefix locks for scoped JWTs', () => {
-    expect(appHtmlPathPrefix('/app-html/report/counter_uas/dashboard/')).toBe(
-      '/app-html/report/counter_uas/',
-    );
-    expect(
-      appHtmlPathPrefix(
-        'https://nexus.localhost/app-html/report/counter_uas/map/?report_date=2026-07-26',
-      ),
-    ).toBe('/app-html/report/counter_uas/');
   });
 
   it('appends token without dropping existing query params', () => {
@@ -52,6 +45,15 @@ describe('app-html helpers', () => {
       'portal.example.com',
     );
     expect(pagesSsoAudience('/app-html/example/web/')).toBe(null);
+  });
+
+  it('opens login.html when framing a portal root for SSO', () => {
+    expect(portalPagesSsoEmbedUrl('http://127.0.0.1:8813/')).toBe(
+      'http://127.0.0.1:8813/login.html',
+    );
+    expect(portalPagesSsoEmbedUrl('https://portal.example.com/app')).toBe(
+      'https://portal.example.com/app',
+    );
   });
 
   it('appends sso without dropping existing query params', () => {
@@ -107,6 +109,71 @@ describe('app-html helpers', () => {
     expect(appIframeSandbox('/app-html/report/counter_uas/dashboard/')).toContain(
       'allow-same-origin',
     );
+  });
+});
+
+describe('local dev catalog URLs', () => {
+  const appId = 'acme.portal:site';
+  const published = 'https://portal.example.com';
+
+  it('keeps the manifest URL when the env map has no entry', () => {
+    expect(resolveDevAppUrl(appId, published, { env: 'local' })).toBe(published);
+    expect(resolveDevAppUrl(appId, published, { env: 'local', overrides: {} })).toBe(published);
+  });
+
+  it('keeps the manifest URL outside local, even when an override is set', () => {
+    const overrides = { [appId]: 'http://localhost:9' };
+    expect(resolveDevAppUrl(appId, published, { env: 'cloudflare', overrides })).toBe(published);
+    expect(resolveDevAppUrl(appId, published, { env: 'staging', overrides })).toBe(published);
+  });
+
+  it('reads NEXUS_DEV_APP_URLS as catalog id to origin', () => {
+    const raw = 'acme.portal:site=http://localhost:9, other.app=http://127.0.0.1:8080';
+    expect(parseDevAppUrls(raw)).toEqual({
+      'acme.portal:site': 'http://localhost:9',
+      'other.app': 'http://127.0.0.1:8080',
+    });
+    expect(resolveDevAppUrl(appId, published, { env: 'local', overrides: parseDevAppUrls(raw) })).toBe(
+      'http://localhost:9',
+    );
+  });
+
+  it('drops the rewrite outside local nexus_env', () => {
+    expect(
+      applyDevAppUrl(appId, published, {
+        env: 'cloudflare',
+        overrides: { [appId]: 'http://localhost:9' },
+      }),
+    ).toBe(published);
+  });
+});
+
+describe('the portal SSO request of an opened app', () => {
+  const appId = 'acme.portal:site';
+
+  it('names the app and the host actually framed', () => {
+    expect(portalSsoTokenRequest(appId, 'https://Portal.Example.com/login?x=1', 'ws-1')).toEqual({
+      workspace_id: 'ws-1',
+      audience: 'portal.example.com',
+      app_id: appId,
+    });
+    const framed = resolveDevAppUrl(appId, 'https://portal.example.com', {
+      env: 'local',
+      overrides: { [appId]: 'http://localhost:9/' },
+    });
+    expect(portalSsoTokenRequest(appId, framed, 'ws-1')?.audience).toBe('localhost');
+  });
+
+  it('asks nothing for a bundled or remote app, or a URL that is no web origin', () => {
+    expect(portalSsoTokenRequest('acme.ops:map', '/app-html/acme/ops/map/index.html', 'ws-1')).toBeNull();
+    expect(
+      portalSsoTokenRequest('remote/acme.research:console', '/app-html/remote/acme.research/console/', 'ws-1'),
+    ).toBeNull();
+    expect(
+      portalSsoTokenRequest('remote/acme.research:console', 'https://nexus.example.com/app-html/remote/acme.research/console/', 'ws-1'),
+    ).toBeNull();
+    expect(portalSsoTokenRequest(appId, 'mailto:someone@example.com', 'ws-1')).toBeNull();
+    expect(portalSsoTokenRequest(appId, 'not a url', 'ws-1')).toBeNull();
   });
 });
 

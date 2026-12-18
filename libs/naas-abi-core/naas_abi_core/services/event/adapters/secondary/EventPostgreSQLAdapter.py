@@ -24,7 +24,7 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -34,10 +34,21 @@ import psycopg
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from naas_abi_core.services.event.EventFilter import FilterError, path_parts
+from naas_abi_core.services.event.EventFilter import (
+    AND,
+    NOT,
+    OR,
+    TYPE,
+    FilterError,
+    branches,
+    negated,
+    path_parts,
+    type_ops,
+)
 from naas_abi_core.services.event.EventPort import (
     EventTypeSummary,
     IEventAdapter,
+    NewEvent,
     StoredEvent,
 )
 
@@ -83,13 +94,50 @@ def _param(value: Any) -> Any:
     return None if value is None else str(value)
 
 
-def build_where(filter: dict[str, Any], column: str = "body") -> tuple[str, list]:
+def build_where(
+    filter: dict[str, Any], column: str = "body", type_column: str = "event_type"
+) -> tuple[str, list]:
     """An EventBridge-style filter as a PostgreSQL WHERE fragment over ``column``
     (JSONB), with the semantics of ``EventFilter.build_where`` for SQLite: values
-    compare as extracted text, ranges numerically."""
+    compare as extracted text, ranges numerically; ``$or``, ``$and``, ``$not`` and ``$type``
+    (over ``type_column``) as there."""
+    if not filter:
+        return "", []
+    return _where(filter, column, type_column)
+
+
+def _where(filter: dict[str, Any], column: str, type_column: str) -> tuple[str, list]:
+    if not filter:
+        return "TRUE", []
     clauses: list[str] = []
     params: list[Any] = []
-    for key, value in (filter or {}).items():
+    for key, value in filter.items():
+        if key == OR:
+            parts = []
+            for branch in branches(value):
+                sql, branch_params = _where(branch, column, type_column)
+                parts.append(f"({sql})")
+                params.extend(branch_params)
+            clauses.append("(" + " OR ".join(parts) + ")" if parts else "FALSE")
+            continue
+        if key == AND:
+            for branch in branches(value, AND):
+                sql, branch_params = _where(branch, column, type_column)
+                clauses.append(f"({sql})")
+                params.extend(branch_params)
+            continue
+        if key == NOT:
+            sql, inner = _where(negated(value), column, type_column)
+            # NULL (a missing value) reads as no match, so its negation matches;
+            # a payload that is not JSON still matches no filter.
+            clauses.append(f"({column} IS NOT NULL AND NOT COALESCE(({sql}), FALSE))")
+            params.extend(inner)
+            continue
+        if key == TYPE:
+            for op, operand in type_ops(value):
+                _type_clause(type_column, op, operand, clauses, params)
+            continue
+
         path = path_parts(key)
         text = f"({column} #>> %s)"
 
@@ -137,6 +185,29 @@ def build_where(filter: dict[str, Any], column: str = "body") -> tuple[str, list
         else:
             emit(f"{text} = %s", _param(value))
     return " AND ".join(clauses), params
+
+
+def _type_clause(
+    column: str, op: str, operand: Any, clauses: list[str], params: list[Any]
+) -> None:
+    """The type column, compared exactly (LIKE is case-sensitive here; its
+    wildcards are escaped)."""
+    if op == "eq":
+        clauses.append(f"{column} = %s")
+        params.append(str(operand))
+    elif op == "ne":
+        clauses.append(f"{column} <> %s")
+        params.append(str(operand))
+    elif op == "in":
+        if not isinstance(operand, list) or not operand:
+            clauses.append("FALSE")
+        else:
+            clauses.append(f"{column} = ANY(%s)")
+            params.append([str(v) for v in operand])
+    else:
+        pattern = {"prefix": "{}%", "suffix": "%{}", "contains": "%{}%"}[op]
+        clauses.append(f"{column} LIKE %s ESCAPE '\\'")
+        params.append(pattern.format(_like(operand)))
 
 
 def _stored(row: tuple) -> StoredEvent:
@@ -302,6 +373,50 @@ class EventPostgreSQLAdapter(IEventAdapter):
             timestamp=timestamp,
             payload=payload,
         )
+
+    def append_many(self, events: Sequence[NewEvent]) -> list[StoredEvent]:
+        """One transaction: the counter moves once, by the batch's size, and
+        the rows are inserted with the numbers it reserved, in order."""
+        if not events:
+            return []
+        with self._transaction() as conn:
+            row = conn.execute(
+                f"UPDATE {self._sequence} SET last_seq = last_seq + %s "  # nosec B608
+                "WHERE id = 1 RETURNING last_seq",
+                (len(events),),
+            ).fetchone()
+            assert row is not None
+            first = int(row[0]) - len(events) + 1
+            rows = []
+            for offset, event in enumerate(events):
+                body = _json_body(event.payload)
+                rows.append(
+                    (
+                        first + offset,
+                        event.event_id,
+                        event.event_type,
+                        event.timestamp,
+                        event.payload,
+                        None if body is None else Jsonb(body),
+                    )
+                )
+            with conn.cursor() as cursor:
+                cursor.executemany(
+                    f"INSERT INTO {self._events} "  # nosec B608
+                    "(seq, id, event_type, timestamp, payload, body) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)",
+                    rows,
+                )
+        return [
+            StoredEvent(
+                id=event.event_id,
+                event_type=event.event_type,
+                seq=first + offset,
+                timestamp=event.timestamp,
+                payload=event.payload,
+            )
+            for offset, event in enumerate(events)
+        ]
 
     # ------------------------------------------------------------------
     # query

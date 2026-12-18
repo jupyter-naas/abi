@@ -8,10 +8,10 @@ Provider runtime/service utilities for routing chat completion and streaming req
 - OpenAI-compatible HTTP APIs (XAI, Mistral, OpenRouter, etc.)
 - Ollama (local HTTP API; supports images; optional tool-calls loop)
 - Cloudflare Workers AI
-- ABI server (HTTP) and ABI in-process agents (`inprocess://...`)
+- ABI in-process agents (`inprocess://...`). There is no ABI server (HTTP) path: an `abi` agent always runs in process
 - Remote, module-published agents (`type="remote"`)
 
-Includes provider endpoint safety validation and URL query redaction for logs.
+Every provider HTTP call goes through `provider_client()`, the guarded outbound client of `naas_abi_core.utils.outbound`: each host is resolved once, non-public addresses are refused unless the origin (host and port) is listed in `provider_allowed_origins`, or, for Ollama calls only, is the platform Ollama's origin; the connection goes to the checked address. Keys come from the resolved configuration only, never from the platform's settings.
 
 ## Public API
 
@@ -34,11 +34,16 @@ Includes provider endpoint safety validation and URL query redaction for logs.
   - Raised when a provider endpoint URL fails safety checks.
 
 ### Endpoint/logging helpers
-- `redact_url_for_logs(url: str) -> str`
-  - Redacts sensitive query keys (e.g., `token`, `api_key`, `authorization`) for safe logging.
+- `provider_origin_entries(*, ollama=False) -> list[str]`
+  - `settings.provider_allowed_origins`, plus the platform Ollama's endpoint when `ollama`.
+- `provider_client(timeout: float, *, ollama=False) -> httpx.AsyncClient`
+  - The guarded client every provider call uses; `ollama=True` for the Ollama calls only.
+- `client_error_message(exc) -> str`
+  - What a chat client is told when a provider call fails; the exception text stays in the log.
 - `validated_provider_endpoint(config: ProviderConfig) -> str | None`
   - Validates/normalizes `config.endpoint` based on `config.type`.
   - Returns a sanitized endpoint (no trailing `/`) or `None`.
+  - For `abi`: `None` or an `inprocess://` endpoint only; any other endpoint raises `UnsafeProviderEndpointError`.
 - `is_multimodal_model(model_name: str) -> bool`
   - Returns `True` if `model_name` matches known multimodal/vision patterns.
 
@@ -53,7 +58,7 @@ Includes provider endpoint safety validation and URL query redaction for logs.
   - `complete_with_cloudflare(messages, config, system_prompt) -> str`
   - `complete_with_custom(messages, config, system_prompt) -> str` (POSTs to `.../v1/chat/completions`)
   - `complete_with_abi(messages, config, system_prompt, *, thread_id=None, injection_preamble) -> str`
-    - Supports `inprocess://` endpoints (local in-process agent) or remote ABI HTTP endpoint.
+    - Runs the in-process agent (`inprocess://` endpoint, or none); any other endpoint is refused before any request.
   - `complete_with_remote_agent(messages, config, *, thread_id, injection_preamble) -> str`
     - Joins streamed chunks from a remote agent, ignoring step events.
 
@@ -65,9 +70,6 @@ Includes provider endpoint safety validation and URL query redaction for logs.
   - Adds OpenRouter attribution headers when endpoint contains `"openrouter"`.
 - `stream_with_cloudflare(messages, config, system_prompt) -> AsyncGenerator[str, None]`
   - Streams SSE from Cloudflare Workers AI.
-- `stream_with_abi(messages, config, system_prompt=None) -> AsyncGenerator[str | dict[str, Any], None]`
-  - Streams SSE from ABI server `POST {endpoint}/agents/{agent}/stream-completion?token=...`.
-  - May also yield dict step events (tool usage/response, routing, model calls).
 - `stream_with_abi_inprocess(messages, config, thread_id, *, user_context_preamble) -> AsyncGenerator[str | dict[str, Any], None]`
   - Streams from an in-process ABI agent.
   - May yield text deltas (`str`) and structured UI/tool events (`dict`).
@@ -98,11 +100,8 @@ Includes provider endpoint safety validation and URL query redaction for logs.
 - Optional SDKs:
   - `anthropic` (required for `complete_with_anthropic`)
   - `openai` (required for `complete_with_openai`)
-- Settings fallback (from `naas_abi.apps.nexus.apps.api.app.core.config.settings`):
-  - `settings.anthropic_api_key`
-  - `settings.openai_api_key`
-  - `settings.cloudflare_api_token`
-  - `settings.cloudflare_account_id`
+- Settings (from `naas_abi.apps.nexus.apps.api.app.core.config.settings`):
+  - `settings.provider_allowed_origins` (see `provider_client`). There is no fallback to platform keys: `anthropic`, `openai` and `cloudflare` calls need the key (and account) of the resolved configuration.
 - Ollama endpoint resolution:
   - `naas_abi.apps.nexus.apps.api.app.services.ollama.resolve_endpoint()`
 
@@ -113,8 +112,8 @@ Includes provider endpoint safety validation and URL query redaction for logs.
 - Optional HTTPS requirement (e.g., official/custom endpoints require HTTPS).
 - No credentials in URL.
 - No query/fragment in endpoint URL.
-- Blocks metadata hosts (`169.254.169.254`, `metadata.google.internal`).
-- Blocks local/private IPs and `.local` hostnames unless explicitly allowed (Ollama allows localhost/private LAN; ABI allows localhost for non-`inprocess://`).
+- Blocks cloud metadata hosts always.
+- Blocks local and private hosts (`naas_abi_core.utils.outbound.host_refusal`) unless the endpoint's origin is listed in `provider_allowed_origins`, or, for the `ollama` type only, is the platform Ollama's origin.
 
 ## Usage
 
@@ -167,9 +166,9 @@ asyncio.run(main())
 
 ## Caveats
 - `complete_chat(...)` requires `injection_preamble` (no default); pass `None` explicitly if not used.
-- `stream_with_openai_compatible(...)` uses `config.api_key` directly (no settings fallback) and will fail if it is missing.
+- Every provider call uses `config.api_key` (and `config.account_id`) directly, with no settings fallback, and fails if it is missing.
 - Custom endpoint paths differ:
   - `complete_with_custom`: `POST {endpoint}/v1/chat/completions`
   - `stream_with_openai_compatible`: `POST {endpoint}/chat/completions`
-- `stream_with_abi(...)` and `stream_with_abi_inprocess(...)` may yield structured dict events in addition to text; consumers must handle both types.
+- `stream_with_abi_inprocess(...)` may yield structured dict events in addition to text; consumers must handle both types.
 - `execute_tool("search_web", ...)` calls a local Nexus API at `http://localhost:8000/...`; it will fail if that service is not available.

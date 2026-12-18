@@ -18,10 +18,10 @@ Shared connection, token, timeout, and reply handling live in
 ``naas_abi_core.engine.nats_rpc.NatsRPCClient``. Calls are never replayed
 by the transport after failure; a timeout may hide a completed operation.
 
-Stage 1 auth model (see ``naas_abi_core.engine.nats_auth``): a JWT asserting
-``service_identity`` is issued once and attached on the ``Nats-Auth-Token``
-header of every request, reissued only when it is close to expiry rather
-than on every call. ``EventPrimaryAdapterNATS`` must read the token from
+Auth (see ``naas_abi_core.engine.nats_auth``): the client's credentials
+(the engine's own tokens, or a service key's) put an ES256 engine token on
+the ``Nats-Auth-Token`` header of every request, renewed at half its
+life. ``EventPrimaryAdapterNATS`` must read the token from
 that exact header -- both sides read ``AUTH_HEADER`` from
 ``event_nats_contract``, a neutral module neither adapter owns, so this file
 never has to import from the primary adapter's module (or vice versa) just
@@ -30,11 +30,12 @@ to agree on a header name.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 
 from google.protobuf import struct_pb2
 
+from naas_abi_core.engine.nats_auth import TokenSource
 from naas_abi_core.engine.nats_rpc import NatsRPCClient
 from naas_abi_core.proto.common.v1 import common_pb2
 from naas_abi_core.proto.event.v1 import event_pb2
@@ -50,11 +51,14 @@ from naas_abi_core.services.event.adapters.event_stream_codec import (
 from naas_abi_core.services.event.EventFilter import FilterError
 from naas_abi_core.services.event.EventPort import (
     EventNotFoundError,
+    EventQueryTimeoutError,
     EventTypeSummary,
     IEventAdapter,
     InvalidEventError,
+    NewEvent,
     StoredEvent,
 )
+from naas_abi_core.services.iam.guard import raise_authorization_error
 
 
 # mypy --follow-untyped-imports can't resolve google.protobuf's
@@ -113,30 +117,40 @@ def _raise_for_error(error: common_pb2.CallError) -> None:
     ``INVALID_EVENT`` are mapped defensively -- unlikely to actually
     round-trip from a real adapter -- and everything else, including
     ``INTERNAL``/``UNAUTHENTICATED``, surfaces as a ``RuntimeError``.
+    ``PERMISSION_DENIED`` and ``NOT_FOUND`` map back to IAM's errors, and the
+    service's own not-found for a type the caller cannot see is
+    ``EVENT_NOT_FOUND``.
     """
+    raise_authorization_error(error.code, error.message)
     if error.code == "EVENT_NOT_FOUND":
         raise EventNotFoundError(error.message)
     if error.code == "INVALID_EVENT":
         raise InvalidEventError(error.message)
     if error.code == "INVALID_FILTER":
         raise FilterError(error.message)
+    if error.code == "QUERY_TIMEOUT":
+        raise EventQueryTimeoutError(error.message)
     raise RuntimeError(f"event NATS RPC failed ({error.code}): {error.message}")
 
 
 class EventSecondaryAdapterNATSClient(NatsRPCClient, IEventAdapter):
-    """Calls a remote ``EventPrimaryAdapterNATS`` over NATS RPC."""
+    """Calls a remote ``EventPrimaryAdapterNATS`` over NATS RPC.
+
+    The owner broadcasts what is appended through it (``owner_broadcasts``):
+    an ``EventService`` over this adapter does not broadcast again.
+    """
+
+    owner_broadcasts = True
 
     def __init__(
         self,
         nats_url: str,
-        jwt_secret: str,
-        service_identity: str,
+        credentials: TokenSource,
         timeout_seconds: float = 10.0,
     ) -> None:
         super().__init__(
             nats_url,
-            jwt_secret,
-            service_identity,
+            credentials,
             timeout_seconds,
             auth_header=AUTH_HEADER,
         )
@@ -161,6 +175,28 @@ class EventSecondaryAdapterNATSClient(NatsRPCClient, IEventAdapter):
         if response.HasField("error"):
             _raise_for_error(response.error)
         return pb_to_event(response.event)
+
+    def append_many(self, events: Sequence[NewEvent]) -> list[StoredEvent]:
+        if not events:
+            return []
+        request = event_pb2.AppendManyRequest(
+            context=self._context(),
+            events=[
+                event_pb2.NewEvent(
+                    event_id=event.event_id,
+                    event_type=event.event_type,
+                    timestamp=event.timestamp,
+                    payload=event.payload,
+                )
+                for event in events
+            ],
+        )
+        response = self._call(
+            f"{SUBJECT_PREFIX}.append_many", request, event_pb2.AppendManyResponse
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+        return [pb_to_event(event) for event in response.events.events]
 
     def query(
         self,
@@ -206,10 +242,9 @@ class EventSecondaryAdapterNATSClient(NatsRPCClient, IEventAdapter):
         newest_first: bool = False,
         search: str | None = None,
     ) -> Iterator[Iterator[StoredEvent]]:
-        """Events fetched as the caller iterates, over a transfer stream
-        (docs/adr/20261003_nats-streamed-results.md). The highest ``seq`` is
-        pinned here, before the stream opens, so an event appended after the
-        block opened is never included. Leaving the block closes the session."""
+        """Events fetched as the caller iterates, over a transfer stream. The
+        highest ``seq`` is pinned here, before the stream opens, so an event
+        appended after the block opened is never included. Leaving the block closes the session."""
         upper = self.max_seq(event_type=event_type)
         if until_seq is not None:
             upper = min(upper, until_seq)

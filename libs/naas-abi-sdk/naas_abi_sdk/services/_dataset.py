@@ -8,6 +8,7 @@ from naas_abi_sdk.services.models import (
     DatasetInfo,
     DatasetSnapshotInfo,
     DatasetSpec,
+    DatasetStats,
     QueryResult,
 )
 
@@ -65,6 +66,14 @@ class DatasetService(ServiceProxy):
 
     async def namespace_version(self, namespace: str) -> int | None:
         return await self._request("namespace_version", namespace=namespace)
+
+    async def history(
+        self, name: str, *, namespace: str = "default"
+    ) -> list[DatasetSnapshotInfo]:
+        return await self._request("history", name=name, namespace=namespace)
+
+    async def stats(self, *, namespace: str | None = None) -> list[DatasetStats]:
+        return await self._request("stats", namespace=namespace)
 
     async def drop(self, name: str, *, namespace: str = "default") -> None:
         return await self._request("drop", name=name, namespace=namespace)

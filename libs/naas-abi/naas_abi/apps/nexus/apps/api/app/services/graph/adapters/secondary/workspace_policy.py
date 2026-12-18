@@ -1,23 +1,31 @@
-"""Resolve workspace configuration and persisted ownership for each request."""
+"""A workspace's view of the knowledge graphs, for each request.
+
+Graph rights are IAM's (``graph_placements``, and the Graphs part of the workspace's
+offer, ``iam/given_graphs``). This module resolves which graphs a workspace offers its
+members: its own (IAM placed them in it), the ones its offer gives it (its organization's
+shared ones included), and, when it reads the whole catalog, every graph of the catalog; each narrowed to what the kernel lets the
+signed-in user read and write.
+"""
 
 from __future__ import annotations
 
 import asyncio
 from typing import Any
 
-from naas_abi.apps.nexus.apps.api.app.services.graph.access import (
-    OWNER_PREDICATE,
-    GraphAccessScope,
+from naas_abi.apps.nexus.apps.api.app.services.graph.access import GraphAccessScope
+from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary import graph_iam
+from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.nexus_catalog import (
+    NexusCatalogStore,
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
     GraphAccessError,
 )
-from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import (
-    sparql_string_literal,
-)
+from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 from naas_abi.apps.nexus.graph_policy_config import (
     NEXUS_GRAPH,
+    SCHEMA_GRAPH,
     WorkspaceGraphPolicyConfig,
+    without_system_graphs,
 )
 from naas_abi.ontologies.modules.NexusPlatformOntology import KnowledgeGraph
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,49 +52,91 @@ def config_for_workspace(
     )
 
 
-def owned_graphs(store: Any, workspace_id: str) -> set[str]:
-    # Ownership is server-written metadata, not inferred from a graph label,
-    # namespace, ontology visibility, or its creator's other memberships.
-    query = f"""
-        SELECT DISTINCT ?g WHERE {{ GRAPH <{NEXUS_GRAPH}> {{
-            ?g <{OWNER_PREDICATE}> {sparql_string_literal(workspace_id)} .
-        }} }}
-    """
-    return {str(row.g) for row in store.query(query)}
-
-
 def catalog_graphs(store: Any) -> set[str]:
-    """Include stored graphs and registered empty graphs; exclude application metadata."""
-    graphs = {str(uri) for uri in store.list_graphs()}
-    for row in store.query(
+    """Include stored graphs and registered empty graphs; exclude Nexus's own graphs
+    (the application catalog, the identity graph: ``is_nexus_system_graph``).
+
+    Read as Nexus: it is the whole catalog, whoever asks for it."""
+    catalog = NexusCatalogStore(store)
+    graphs = {str(uri) for uri in catalog.list_graphs()}
+    for row in catalog.query(
         f"SELECT DISTINCT ?g WHERE {{ GRAPH <{NEXUS_GRAPH}> {{ "
         f"?g a <{KnowledgeGraph._class_uri}> . FILTER(isIRI(?g)) }} }}"
     ):
         graphs.add(str(row.g))
-    return graphs - {NEXUS_GRAPH}
+    return without_system_graphs(graphs)
+
+
+# The scope Platform Settings reads the graphs in: no workspace's, the whole catalog's.
+PLATFORM_SCOPE = "platform"
+
+
+def platform_scope(store: Any) -> GraphAccessScope:
+    """Every graph of the catalog, read only. For platform administrators alone: the
+    caller authorizes them first (``require_superadmin``); the kernel still decides
+    every call as them."""
+    return GraphAccessScope(PLATFORM_SCOPE, frozenset(catalog_graphs(store)), frozenset())
+
+
+def build_scope(
+    workspace_id: str,
+    config: WorkspaceGraphPolicyConfig,
+    *,
+    user: Any,
+    owned: set[str],
+    catalog: set[str],
+    container: str | None,
+) -> GraphAccessScope:
+    """The workspace's view for ``user``: what it offers, narrowed to what IAM
+    lets the user read, and to write."""
+    owned = owned if config.include_owned else set()
+    offered = (catalog if config.read_all else set()) | set(config.read) | set(config.write) | owned
+    # What its organization shares with all its workspaces: read, never written here.
+    offered |= set(config.organization)
+    offered = without_system_graphs(offered)
+    readable = graph_iam.allowed("Query", offered, user=user)
+    # The schema graph is read-only whatever IAM would say; sharing never writes it.
+    every = catalog if config.read_all and config.write_all else set()
+    writing = without_system_graphs((every | set(config.write) | owned) - {SCHEMA_GRAPH}) & readable
+    writable = graph_iam.allowed("Insert", writing, user=user)
+    can_create = container is not None and graph_iam.may_create(container, user=user)
+    return GraphAccessScope(workspace_id, frozenset(readable), frozenset(writable), can_create)
+
+
+async def graph_config(
+    db: AsyncSession, workspace_id: str, container: str | None
+) -> WorkspaceGraphPolicyConfig:
+    """What the workspace's offer says of its graphs (``given_graphs.config_of``); for a
+    workspace whose access policy is no allow-list yet, its saved assignments."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import given_graphs
+    from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.secondary.resource_access_postgres import (
+        load_resource_policy,
+    )
+
+    offer = await AUTHZ.offer_of(container) if container else None
+    if offer is not None:
+        return given_graphs.config_of(offer)
+    saved = await load_resource_policy(db, workspace_id, "graphs")
+    return WorkspaceGraphPolicyConfig.model_validate(saved.data)
 
 
 async def load_workspace_scope(
     db: AsyncSession,
     store: Any,
     workspace_id: str,
-    role: str,
+    user: Any,
 ) -> GraphAccessScope:
-    from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.secondary.resource_access_postgres import (
-        load_resource_policy,
-    )
+    container = await AUTHZ.container_of(workspace_id)
+    config = await graph_config(db, workspace_id, container)
 
-    saved = await load_resource_policy(db, workspace_id, "graphs")
-    config = WorkspaceGraphPolicyConfig.model_validate(saved.data)
-    owned = (
-        await asyncio.to_thread(owned_graphs, store, workspace_id)
-        if config.include_owned
-        else set()
-    )
-    catalog = (
-        await asyncio.to_thread(catalog_graphs, store) if config.read_all else set()
-    )
-    return GraphAccessScope.resolve(workspace_id, config, owned, role, catalog=catalog)
+    def resolve() -> GraphAccessScope:
+        owned = graph_iam.owned_by(workspace_id)
+        catalog = catalog_graphs(store) if config.read_all else set()
+        return build_scope(
+            workspace_id, config, user=user, owned=owned, catalog=catalog, container=container
+        )
+
+    return await asyncio.to_thread(resolve)
 
 
 def catalog_inventory(
@@ -97,10 +147,8 @@ def catalog_inventory(
     """Metadata only; caller must be a platform administrator, not a workspace member."""
     graphs = catalog_graphs(store)
     owners: dict[str, list[str]] = {}
-    for row in store.query(
-        f"SELECT ?g ?ws WHERE {{ GRAPH <{NEXUS_GRAPH}> {{ ?g <{OWNER_PREDICATE}> ?ws }} }}"
-    ):
-        owners.setdefault(str(row.g), []).append(str(row.ws))
+    for uri, workspace in graph_iam.owners().items():
+        owners.setdefault(uri, []).append(workspace)
     grants: dict[str, list[dict[str, str]]] = {}
     if policies is None:
         policies = {
@@ -109,16 +157,14 @@ def catalog_inventory(
             for ws in getattr(org, "workspaces", None) or []
         }
     for workspace, policy in policies.items():
-        readable = (
-            (graphs if policy.read_all else set())
-            | set(policy.read)
-            | set(policy.write)
-        )
+        readable = (graphs if policy.read_all else set()) | set(policy.read) | set(policy.write)
         for uri in readable:
             grants.setdefault(uri, []).append(
                 {
                     "workspace": workspace,
-                    "access": "write" if uri in policy.write else "read",
+                    "access": "write"
+                    if uri in policy.write or (policy.write_all and uri != SCHEMA_GRAPH)
+                    else "read",
                 }
             )
     return [

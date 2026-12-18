@@ -30,6 +30,7 @@ from naas_abi.apps.nexus.apps.api.app.services.tasks.tasks__schema import (
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.secondary.postgres import (
     WorkspaceSecondaryAdapterPostgres,
 )
+from naas_abi.apps.nexus.apps.api.app.services.workspaces.service import WorkspaceService
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -409,13 +410,18 @@ def _activity(row: TaskActivityModel) -> ActivityEntry:
 
 
 class PostgresTasksMemberDirectory(TasksMemberDirectoryPort):
-    """The workspace member listing, including members inherited from the organization."""
+    """The workspace member listing, including members inherited from the organization.
+
+    Members are IAM's: read through the workspace service, since the workspace
+    adapter keeps none."""
 
     def __init__(self, session_factory: SessionFactory = AsyncSessionLocal) -> None:
         self._session = session_factory
 
     async def member_ids(self, workspace_id: str) -> set[str]:
         async with self._session() as db:
-            adapter = WorkspaceSecondaryAdapterPostgres(db=db)
-            members = await adapter.list_workspace_members(workspace_id=workspace_id)
+            service = WorkspaceService(adapter=WorkspaceSecondaryAdapterPostgres(db=db))
+            members = await service.list_workspace_members(
+                workspace_id=workspace_id, with_roles=False
+            )
             return {member.user_id for member in members}

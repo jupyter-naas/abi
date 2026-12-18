@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Annotated
 from xml.etree import ElementTree as ET
 
-from naas_abi_marketplace.domains.operations.modules.document.ontologies.classes.ontology_demo.abi.document.File import (
+from naas_abi_marketplace.domains.operations.modules.document.ontologies.classes.ontology_naas_ai.abi.document.File import (
     File,
 )
 from naas_abi_marketplace.domains.operations.modules.document.pipelines.ConvertFileBasePipeline import (
@@ -63,7 +63,9 @@ class DocxToMarkdownPipeline(ConvertFileBasePipeline):
     @classmethod
     def _paragraph_to_markdown(cls, paragraph: ET.Element) -> str:
         style_elem = paragraph.find("./w:pPr/w:pStyle", _DOCX_NS_MAP)
-        style = style_elem.get(f"{{{_DOCX_NS}}}val", "") if style_elem is not None else ""
+        style = (
+            style_elem.get(f"{{{_DOCX_NS}}}val", "") if style_elem is not None else ""
+        )
 
         text_parts: list[str] = []
         for node in paragraph.iter():

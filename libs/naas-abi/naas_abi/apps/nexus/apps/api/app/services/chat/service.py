@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Protocol
@@ -24,17 +25,11 @@ from naas_abi.apps.nexus.apps.api.app.services.chat.chat_file_embeddings import 
 from naas_abi.apps.nexus.apps.api.app.services.chat.port import (
     ChatAgentRecord,
     ChatConversationRecord,
-    ChatInferenceServerRecord,
     ChatMessageRecord,
     ChatPersistencePort,
     ChatSecretRecord,
 )
-from naas_abi.apps.nexus.apps.api.app.services.iam.authorization import (
-    ensure_scope,
-    ensure_workspace_access,
-)
-from naas_abi.apps.nexus.apps.api.app.services.iam.port import RequestContext
-from naas_abi.apps.nexus.apps.api.app.services.iam.service import IAMService
+from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import ModelNotOfferedError
 from naas_abi.apps.nexus.apps.api.app.services.ollama import (
     DEFAULT_CHAT_MODEL_TAG,
     FALLBACK_CHAT_MODEL_TAGS,
@@ -44,12 +39,20 @@ from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import Message a
 from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import (
     ProviderConfig,
     check_ollama_status,
+    client_error_message,
 )
 from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import (
     complete_chat as complete_with_provider,
 )
 from naas_abi.apps.nexus.apps.api.app.services.secrets_crypto import decrypt_secret_value
 from naas_abi.apps.nexus.apps.api.app.services.skills.service import SkillService
+
+
+class ProviderNotConfiguredError(ValueError):
+    """A request named a provider the workspace's configuration does not provide."""
+
+    def __init__(self) -> None:
+        super().__init__("This provider is not configured for the workspace.")
 
 
 @dataclass
@@ -63,6 +66,9 @@ class ResolvedProvider:
     account_id: str | None
     model: str
     llm_model: str | None = None
+    # A remote agent's run is placed in its agent row's workspace, the one
+    # ``authorize_agent_use`` cleared it in: never the workspace a request names.
+    run_workspace_id: str | None = None
 
 
 # Metadata keys tracking "refresh" (regenerate) lineage on messages.
@@ -72,6 +78,10 @@ class ResolvedProvider:
 REGENERATE_OF_KEY = "regenerate_of"
 SUPERSEDED_BY_KEY = "superseded_by"
 REGENERATE_REPLAY_KEY = "regenerate_replay"
+
+# What a dislike may say beyond itself, kept in the message's metadata beside
+# ``feedback`` (the owner's like or dislike of an answer).
+FEEDBACK_DETAIL_KEYS = ("feedback_type", "feedback_detail", "feedback_severity")
 
 # Prepended to the replayed prompt on the way to the provider — never stored.
 # Dropping the previous answer from the transcript is not enough: agents run with
@@ -405,9 +415,7 @@ def _render_sheets_context_block(
     if not slug:
         return ""
     ws = str(sheets.get("workspace_id") or workspace_id or "").strip()
-    default_path = (
-        f"sheets/{ws}/{slug}/workbook.html" if ws else f"sheets/{slug}/workbook.html"
-    )
+    default_path = f"sheets/{ws}/{slug}/workbook.html" if ws else f"sheets/{slug}/workbook.html"
     default_branch = f"sheets/{ws}/{slug}" if ws else f"sheets/{slug}"
     path = str(sheets.get("path") or default_path).strip()
     branch = str(sheets.get("branch") or default_branch).strip()
@@ -513,14 +521,15 @@ class ChatService:
     def __init__(
         self,
         adapter: ChatPersistencePort,
-        iam_service: IAMService | None = None,
         auth_adapter: AuthPersistencePort | None = None,
         skills_service: SkillService | None = None,
+        skill_access: Callable[[str, str, list], Awaitable[list]] | None = None,
     ):
         self.adapter = adapter
-        self.iam_service = iam_service
         self.auth_adapter = auth_adapter
         self.skills_service = skills_service
+        # Which of the listed skills the turn's user may use (IAM by default).
+        self.skill_access = skill_access or self._usable_skills
 
     async def build_system_prompt(
         self,
@@ -530,13 +539,12 @@ class ChatService:
         user_id: str | None,
         workspace_id: str | None = None,
         conversation_id: str | None = None,
-        context: RequestContext | None = None,
         client_context: dict | None = None,
     ) -> str:
         system_prompt = explicit_system_prompt or AGENT_SYSTEM_PROMPTS.get(
             agent, AGENT_SYSTEM_PROMPTS["aia"]
         )
-        system_prompt += await self._build_skills_block(context, workspace_id)
+        system_prompt += await self._build_skills_block(user_id, workspace_id)
         slides_block = _render_slides_context_block(client_context, workspace_id)
         if slides_block:
             system_prompt += slides_block
@@ -569,7 +577,6 @@ class ChatService:
         user_id: str | None,
         workspace_id: str | None = None,
         conversation_id: str | None = None,
-        context: RequestContext | None = None,
         client_context: dict | None = None,
     ) -> str | None:
         """Context prepended to the user message for in-process ABI agents.
@@ -579,7 +586,7 @@ class ChatService:
         first-turn user profile must be injected via the user message instead.
         """
         parts: list[str] = []
-        skills_block = await self._build_skills_block(context, workspace_id)
+        skills_block = await self._build_skills_block(user_id, workspace_id)
         if skills_block.strip():
             parts.append(skills_block.strip())
 
@@ -637,9 +644,7 @@ class ChatService:
         )
         return addendum.strip() or None
 
-    async def _build_skills_block(
-        self, context: RequestContext | None, workspace_id: str | None
-    ) -> str:
+    async def _build_skills_block(self, user_id: str | None, workspace_id: str | None) -> str:
         """Skills catalog + the note that creating one belongs to the Skills
         agent, injected fresh into the system prompt on every turn. Keeping it always-resident (rather than a
         one-off prompt expansion at invocation time) is what lets the agent decide
@@ -647,14 +652,19 @@ class ChatService:
         Claude's own Skills stay visible in context instead of being invoked once
         and forgotten."""
         block = _SKILLS_HANDOFF_NOTE
-        if not self.skills_service or not context or not workspace_id:
+        if not self.skills_service or not user_id or not workspace_id:
             return block
         try:
-            skills = await self.skills_service.list_visible_skills(context, workspace_id)
+            # The turn was authorized (SendMessage); the catalog is the caller's own
+            # view, narrowed to what they may use here (the skills feature and
+            # ``UseSkill``).
+            skills = await self.skills_service.adapter.list_visible(workspace_id, user_id)
+            enabled = [s for s in skills if s.enabled]
+            if enabled:
+                enabled = await self.skill_access(user_id, workspace_id, enabled)
         except Exception:
             logger.warning("Failed to load skills catalog for system prompt", exc_info=True)
             return block
-        enabled = [s for s in skills if s.enabled]
         if not enabled:
             return block
         lines = [
@@ -663,6 +673,19 @@ class ChatService:
             for s in enabled
         ]
         return block + _SKILLS_CATALOG_HEADER + "\n".join(lines) + "\n"
+
+    @staticmethod
+    async def _usable_skills(user_id: str, workspace_id: str, skills: list) -> list:
+        """The skills the user may use in the workspace: none without the skills
+        feature there, then those ``UseSkill`` allows."""
+        from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+
+        if not await AUTHZ.allowed("UseFeature", user=user_id, workspace=workspace_id, id="skills"):
+            return []
+        allowed = await AUTHZ.allowed_ids(
+            "UseSkill", user=user_id, workspace=workspace_id, ids=[s.id for s in skills]
+        )
+        return [s for s in skills if s.id in allowed]
 
     async def build_user_context_addendum(
         self,
@@ -754,6 +777,16 @@ class ChatService:
         except Exception:
             return _empty
 
+        # The index records the model its vectors come from: the question is
+        # embedded with it. An index older than that record keeps the defaults.
+        try:
+            info = vector_store.get_collection_info(collection_name)
+        except Exception:
+            info = None
+        if info is not None and info.embedding_model:
+            embedding_model = info.embedding_model
+            embedding_dimension = info.dimension or embedding_dimension
+
         try:
             query_vector = embed_text(
                 latest_user_content,
@@ -777,10 +810,11 @@ class ChatService:
             if metadata.get("user_id") != user_id:
                 continue
 
+            # ``text`` holds the chunk (an older point's nested payload text is read
+            # back there too); the oldest points kept it as ``chunk_text``.
             chunk_text = ""
-            payload = match.payload
-            if isinstance(payload, dict) and isinstance(payload.get("text"), str):
-                chunk_text = payload["text"]
+            if isinstance(metadata.get("text"), str):
+                chunk_text = metadata["text"]
             elif isinstance(metadata.get("chunk_text"), str):
                 chunk_text = metadata["chunk_text"]
 
@@ -811,118 +845,71 @@ class ChatService:
 
     async def list_conversations(
         self,
-        context: RequestContext,
+        user_id: str,
         workspace_id: str,
         limit: int,
         offset: int,
     ) -> list[ChatConversationRecord]:
-        await self._ensure_workspace_access(context=context, workspace_id=workspace_id)
         return await self.adapter.list_conversations_by_workspace(
             workspace_id=workspace_id,
-            user_id=context.actor_user_id,
+            user_id=user_id,
             limit=limit,
             offset=offset,
         )
 
     async def create_conversation(
         self,
-        context: RequestContext,
+        user_id: str,
         workspace_id: str,
         title: str,
         agent: str,
         now: datetime,
         conversation_id: str | None = None,
     ) -> ChatConversationRecord:
-        await self._ensure_workspace_access(context=context, workspace_id=workspace_id)
         conv_id = conversation_id or f"conv-{uuid4().hex[:12]}"
         return await self.adapter.create_conversation(
             conversation_id=conv_id,
             workspace_id=workspace_id,
-            user_id=context.actor_user_id,
+            user_id=user_id,
             title=title,
             agent=agent,
             now=now,
         )
 
-    async def get_conversation(
-        self,
-        context: RequestContext,
-        conversation_id: str,
-    ) -> ChatConversationRecord | None:
-        self._ensure_scope(
-            context=context,
-            required_scope="chat.conversation.read",
-            denied_message="Conversation access denied",
-        )
-        return await self.adapter.get_conversation_by_id_for_user(
-            conversation_id,
-            context.actor_user_id,
-        )
+    async def find_conversation(self, conversation_id: str) -> ChatConversationRecord | None:
+        """A conversation whoever owns it: only to tell who may be told it exists
+        (a workspace's members are told it is not theirs, others that they have no
+        access there). Never returned to a caller."""
+        return await self.adapter.get_conversation_by_id(conversation_id)
 
     async def get_conversation_for_user(
         self,
-        context: RequestContext,
+        user_id: str,
         conversation_id: str,
     ) -> ChatConversationRecord | None:
-        self._ensure_scope(
-            context=context,
-            required_scope="chat.conversation.read",
-            denied_message="Conversation access denied",
-        )
+        """The user's own conversation, or None: a conversation is personal."""
         return await self.adapter.get_conversation_by_id_for_user(
             conversation_id,
-            context.actor_user_id,
+            user_id,
         )
 
-    def _ensure_scope(
-        self,
-        context: RequestContext,
-        required_scope: str,
-        denied_message: str,
-    ) -> None:
-        ensure_scope(
-            context=context,
-            required_scope=required_scope,
-            denied_message=denied_message,
-            iam_service=self.iam_service,
-        )
+    async def _conversation_workspace(self, user_id: str, conversation_id: str) -> str | None:
+        """The workspace the user's conversation is stored in, if any."""
+        stored = await self.get_conversation_for_user(user_id, conversation_id)
+        return getattr(stored, "workspace_id", None) if stored is not None else None
 
-    async def _ensure_conversation_access(
+    async def _own_conversation(
         self,
-        context: RequestContext,
+        user_id: str,
         conversation_id: str,
-        action: str = "chat.conversation.read",
-        required_scope: str | None = None,
     ) -> ChatConversationRecord:
-        self._ensure_scope(
-            context=context,
-            required_scope=required_scope or action,
-            denied_message="Conversation access denied",
-        )
-
         conversation = await self.adapter.get_conversation_by_id_for_user(
             conversation_id,
-            context.actor_user_id,
+            user_id,
         )
         if not conversation:
             raise PermissionError("Conversation not found")
         return conversation
-
-    async def _ensure_workspace_access(
-        self,
-        context: RequestContext,
-        workspace_id: str,
-        action: str = "workspace.read",
-        required_scope: str | None = None,
-    ) -> None:
-        await ensure_workspace_access(
-            context=context,
-            workspace_id=workspace_id,
-            denied_message="Workspace access denied",
-            required_scope=required_scope or action,
-            iam_service=self.iam_service,
-            workspace_service=None,
-        )
 
     @staticmethod
     def _unwrap_json_content(raw: str) -> str:
@@ -938,19 +925,15 @@ class ChatService:
 
     async def list_messages(
         self,
-        context: RequestContext,
+        user_id: str,
         conversation_id: str,
     ) -> list[ChatMessageRecord]:
-        await self._ensure_conversation_access(
-            context,
-            conversation_id,
-            action="chat.message.read",
-        )
+        await self._own_conversation(user_id, conversation_id)
         return await self.adapter.list_messages_by_conversation(conversation_id)
 
     async def get_or_create_conversation(
         self,
-        context: RequestContext,
+        user_id: str,
         conversation_id: str | None,
         workspace_id: str | None,
         request_message: str,
@@ -960,7 +943,7 @@ class ChatService:
         if conversation_id:
             row = await self.adapter.get_conversation_by_id_for_user(
                 conversation_id,
-                context.actor_user_id,
+                user_id,
             )
             if row:
                 if row.agent != agent:
@@ -972,18 +955,12 @@ class ChatService:
                 return row.id
 
             existing_conversation = await self.adapter.get_conversation_by_id(conversation_id)
-            if existing_conversation and existing_conversation.user_id != context.actor_user_id:
+            if existing_conversation and existing_conversation.user_id != user_id:
                 if not workspace_id:
                     raise PermissionError("Conversation not found")
 
-                await self._ensure_workspace_access(
-                    context=context,
-                    workspace_id=workspace_id,
-                    action="chat.conversation.create",
-                )
-
                 created = await self.create_conversation(
-                    context=context,
+                    user_id=user_id,
                     workspace_id=workspace_id,
                     title=conversation_title_from_prompt(request_message),
                     agent=agent,
@@ -994,14 +971,8 @@ class ChatService:
             if not workspace_id:
                 raise ValueError("workspace_id is required")
 
-            await self._ensure_workspace_access(
-                context=context,
-                workspace_id=workspace_id,
-                action="chat.conversation.create",
-            )
-
             await self.create_conversation(
-                context=context,
+                user_id=user_id,
                 conversation_id=conversation_id,
                 workspace_id=workspace_id,
                 title=conversation_title_from_prompt(request_message),
@@ -1013,14 +984,8 @@ class ChatService:
         if not workspace_id:
             raise ValueError("workspace_id is required")
 
-        await self._ensure_workspace_access(
-            context=context,
-            workspace_id=workspace_id,
-            action="chat.conversation.create",
-        )
-
         created = await self.create_conversation(
-            context=context,
+            user_id=user_id,
             workspace_id=workspace_id,
             title=conversation_title_from_prompt(request_message),
             agent=agent,
@@ -1040,16 +1005,16 @@ class ChatService:
 
     async def get_message(
         self,
-        context: RequestContext,
+        user_id: str,
         conversation_id: str,
         message_id: str,
     ) -> ChatMessageRecord | None:
-        messages = await self.list_messages(context=context, conversation_id=conversation_id)
+        messages = await self.list_messages(user_id=user_id, conversation_id=conversation_id)
         return next((m for m in messages if m.id == message_id), None)
 
     async def update_message_metadata(
         self,
-        context: RequestContext,
+        user_id: str,
         conversation_id: str,
         message_id: str,
         metadata: dict,
@@ -1060,13 +1025,9 @@ class ChatService:
         regenerate lineage, reviewer feedback — alive when the frontend PATCHes
         its execution time / steps / sources payload at the end of a stream.
         """
-        await self._ensure_conversation_access(
-            context,
-            conversation_id,
-            action="chat.message.update",
-        )
+        await self._own_conversation(user_id, conversation_id)
         existing = await self.get_message(
-            context=context,
+            user_id=user_id,
             conversation_id=conversation_id,
             message_id=message_id,
         )
@@ -1079,9 +1040,49 @@ class ChatService:
             metadata=json.dumps(merged),
         )
 
+    async def set_message_feedback(
+        self,
+        user_id: str,
+        conversation_id: str,
+        message_id: str,
+        feedback: str | None,
+        details: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        """Set the owner's ``like``/``dislike`` of a message, or clear it (``None``).
+
+        A dislike may carry ``feedback_type``, ``feedback_detail`` and
+        ``feedback_severity`` (``details``); a like or a cleared feedback drops them.
+        The rest of the message's metadata is kept. Returns the feedback as stored,
+        None when the conversation has no such message.
+        """
+        await self._own_conversation(user_id, conversation_id)
+        existing = await self.get_message(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            message_id=message_id,
+        )
+        if existing is None:
+            return None
+        metadata = self._parse_message_metadata(existing.metadata_)
+        for key in ("feedback", *FEEDBACK_DETAIL_KEYS):
+            metadata.pop(key, None)
+        if feedback is not None:
+            metadata["feedback"] = feedback
+            if feedback == "dislike":
+                for key in FEEDBACK_DETAIL_KEYS:
+                    value = (details or {}).get(key)
+                    if value is not None and value != "":
+                        metadata[key] = value
+        if not await self.adapter.update_message_metadata(
+            message_id=message_id,
+            metadata=json.dumps(metadata),
+        ):
+            return None
+        return {"feedback": feedback, **{key: metadata.get(key) for key in FEEDBACK_DETAIL_KEYS}}
+
     async def mark_message_superseded(
         self,
-        context: RequestContext,
+        user_id: str,
         conversation_id: str,
         message_id: str,
         superseded_by: str,
@@ -1092,7 +1093,7 @@ class ChatService:
         message so the UI and the model context can skip it.
         """
         return await self.update_message_metadata(
-            context=context,
+            user_id=user_id,
             conversation_id=conversation_id,
             message_id=message_id,
             metadata={SUPERSEDED_BY_KEY: superseded_by},
@@ -1100,7 +1101,7 @@ class ChatService:
 
     async def create_message(
         self,
-        context: RequestContext,
+        user_id: str,
         conversation_id: str,
         role: str,
         content: str,
@@ -1109,11 +1110,7 @@ class ChatService:
         message_id: str | None = None,
         metadata: dict | None = None,
     ) -> str:
-        await self._ensure_conversation_access(
-            context,
-            conversation_id,
-            action="chat.message.create",
-        )
+        await self._own_conversation(user_id, conversation_id)
         msg_id = message_id or f"msg-{uuid4().hex[:12]}"
         await self.adapter.create_message(
             message_id=msg_id,
@@ -1128,7 +1125,7 @@ class ChatService:
 
     async def create_streaming_message_pair(
         self,
-        context: RequestContext,
+        user_id: str,
         conversation_id: str,
         user_content: str,
         assistant_agent: str | None,
@@ -1147,7 +1144,7 @@ class ChatService:
             assistant_metadata = {REGENERATE_OF_KEY: regenerate_of}
 
         user_msg_id = await self.create_message(
-            context=context,
+            user_id=user_id,
             conversation_id=conversation_id,
             role="user",
             content=user_content,
@@ -1155,7 +1152,7 @@ class ChatService:
             metadata=user_metadata,
         )
         assistant_msg_id = await self.create_message(
-            context=context,
+            user_id=user_id,
             conversation_id=conversation_id,
             role="assistant",
             content="",
@@ -1167,55 +1164,47 @@ class ChatService:
 
     async def update_message_content(
         self,
-        context: RequestContext,
+        user_id: str,
         conversation_id: str,
         message_id: str,
         content: str,
     ) -> bool:
-        await self._ensure_conversation_access(
-            context,
-            conversation_id,
-            action="chat.message.update",
-        )
+        await self._own_conversation(user_id, conversation_id)
         return await self.adapter.update_message_content(message_id, content)
 
     async def finalize_streaming_response(
         self,
-        context: RequestContext,
+        user_id: str,
         conversation_id: str,
         assistant_message_id: str,
         content: str,
         now: datetime,
     ) -> None:
         await self.update_message_content(
-            context=context,
+            user_id=user_id,
             conversation_id=conversation_id,
             message_id=assistant_message_id,
             content=content,
         )
-        await self.touch_conversation(context, conversation_id, now)
+        await self.touch_conversation(user_id, conversation_id, now)
 
     async def touch_conversation(
         self,
-        context: RequestContext,
+        user_id: str,
         conversation_id: str,
         now: datetime,
     ) -> None:
-        await self._ensure_conversation_access(
-            context,
-            conversation_id,
-            action="chat.conversation.update",
-        )
+        await self._own_conversation(user_id, conversation_id)
         await self.adapter.touch_conversation(conversation_id, now)
 
     async def complete_chat_request(
         self,
-        context: RequestContext,
+        user_id: str,
         request: CompleteChatInput,
         now: datetime,
     ) -> CompleteChatResult:
         conversation_id = await self.get_or_create_conversation(
-            context=context,
+            user_id=user_id,
             conversation_id=request.conversation_id,
             workspace_id=request.workspace_id,
             request_message=request.message,
@@ -1224,7 +1213,7 @@ class ChatService:
         )
 
         await self.create_message(
-            context=context,
+            user_id=user_id,
             conversation_id=conversation_id,
             role="user",
             content=request.message,
@@ -1240,13 +1229,16 @@ class ChatService:
         )
 
         has_images = bool(request.images) or any(m.images for m in request.messages if m.images)
-        provider = await self.resolve_provider(
-            context=context,
-            provider=request.provider,
-            has_images=has_images,
-            agent_id=request.agent,
-            workspace_id=request.workspace_id,
-        )
+        not_configured: str | None = None
+        try:
+            provider = await self.resolve_provider(
+                provider=request.provider,
+                has_images=has_images,
+                agent_id=request.agent,
+                workspace_id=request.workspace_id,
+            )
+        except ProviderNotConfiguredError as exc:
+            provider, not_configured = None, str(exc)
 
         provider_used: str | None = None
         context_sources: list[str] = []
@@ -1254,40 +1246,38 @@ class ChatService:
             try:
                 provider_messages = await self.build_provider_messages_with_agents(
                     request=request,
-                    context=context,
+                    user_id=user_id,
                     current_agent_id=request.agent,
                     conversation_id=conversation_id,
                 )
                 provider_messages, context_sources = self._inject_chat_vector_context(
                     provider_messages=provider_messages,
                     conversation_id=conversation_id,
-                    user_id=context.actor_user_id,
+                    user_id=user_id,
                 )
                 prior_messages = list(request.messages or [])
                 system_prompt = await self.build_system_prompt(
                     agent=request.agent,
                     explicit_system_prompt=request.system_prompt,
                     prior_messages=prior_messages,
-                    user_id=context.actor_user_id,
+                    user_id=user_id,
                     workspace_id=request.workspace_id,
                     conversation_id=conversation_id,
-                    context=context,
                     client_context=request.context,
                 )
                 injection_preamble = None
                 if provider.type == "abi":
                     injection_preamble = await self.build_abi_injection_preamble(
                         prior_messages=prior_messages,
-                        user_id=context.actor_user_id,
+                        user_id=user_id,
                         workspace_id=request.workspace_id,
                         conversation_id=conversation_id,
-                        context=context,
                         client_context=request.context,
                     )
                 elif provider.type == "remote":
                     injection_preamble = await self.build_remote_agent_preamble(
                         prior_messages=prior_messages,
-                        user_id=context.actor_user_id,
+                        user_id=user_id,
                         workspace_id=request.workspace_id,
                         conversation_id=conversation_id,
                     )
@@ -1310,32 +1300,67 @@ class ChatService:
                 llm_model = apply_slides_model_override(
                     provider.llm_model, request.context, request.message
                 )
-
-                response_content = await complete_with_provider(
-                    messages=provider_messages,
-                    config=ProviderConfig(
-                        id=provider.id,
-                        name=provider.name,
-                        type=provider.type,
-                        enabled=provider.enabled,
-                        endpoint=provider.endpoint,
-                        api_key=provider.api_key,
-                        account_id=provider.account_id,
-                        model=provider.model,
-                        llm_model=llm_model,
-                    ),
-                    system_prompt=system_prompt,
-                    thread_id=conversation_id,
-                    injection_preamble=injection_preamble,
+                # The models the conversation's workspace uses (its offer's Models
+                # section): the turn runs on one of them, or is refused.
+                from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import (
+                    for_turn,
+                    models_in_workspace,
+                    turn_llm_model,
                 )
+                from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import (
+                    inprocess_agent_model_ids,
+                )
+
+                turn_models = await models_in_workspace(
+                    request.workspace_id
+                    or await self._conversation_workspace(user_id, conversation_id)
+                )
+                llm_model = turn_llm_model(
+                    turn_models,
+                    provider_type=provider.type,
+                    provider_model=provider.model,
+                    llm_model=llm_model,
+                    agent_models=lambda: inprocess_agent_model_ids(provider.model),
+                )
+
+                with for_turn(turn_models):
+                    response_content = await complete_with_provider(
+                        messages=provider_messages,
+                        config=ProviderConfig(
+                            id=provider.id,
+                            name=provider.name,
+                            type=provider.type,
+                            enabled=provider.enabled,
+                            endpoint=provider.endpoint,
+                            api_key=provider.api_key,
+                            account_id=provider.account_id,
+                            model=provider.model,
+                            llm_model=llm_model,
+                        ),
+                        system_prompt=system_prompt,
+                        thread_id=conversation_id,
+                        injection_preamble=injection_preamble,
+                        workspace_id=provider.run_workspace_id,
+                    )
                 response_content = self._unwrap_json_content(response_content)
                 provider_used = f"{provider.name} ({provider.model})"
+            except ModelNotOfferedError as exc:
+                response_content = f"**{exc}**"
+                provider_used = f"{provider.name} (refused)"
             except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "Provider %s failed: %s", provider.name, exc, exc_info=True
+                )
                 response_content = (
-                    f"**Error calling {provider.name}:**\n\n{str(exc)}\n\n"
+                    f"**Error calling {provider.name}:**\n\n{client_error_message(exc)}\n\n"
                     "Please check your provider configuration in Settings."
                 )
                 provider_used = f"{provider.name} (error)"
+        elif not_configured:
+            response_content = (
+                f"**{not_configured}**\n\n"
+                "Ask a workspace admin to configure it in Settings, or choose another agent."
+            )
         else:
             response_content = (
                 "**No AI provider available.**\n\n"
@@ -1347,7 +1372,7 @@ class ChatService:
             )
 
         assistant_message_id = await self.create_message(
-            context=context,
+            user_id=user_id,
             conversation_id=conversation_id,
             role="assistant",
             content=response_content,
@@ -1359,13 +1384,13 @@ class ChatService:
         )
         if request.regenerate_of:
             await self.mark_message_superseded(
-                context=context,
+                user_id=user_id,
                 conversation_id=conversation_id,
                 message_id=request.regenerate_of,
                 superseded_by=assistant_message_id,
             )
         await self.touch_conversation(
-            context,
+            user_id,
             conversation_id,
             now,
         )
@@ -1382,18 +1407,14 @@ class ChatService:
 
     async def update_conversation(
         self,
-        context: RequestContext,
+        user_id: str,
         conversation_id: str,
         now: datetime,
         title: str | None = None,
         pinned: bool | None = None,
         archived: bool | None = None,
     ) -> None:
-        await self._ensure_conversation_access(
-            context,
-            conversation_id,
-            action="chat.conversation.update",
-        )
+        await self._own_conversation(user_id, conversation_id)
         await self.adapter.update_conversation_fields(
             conversation_id=conversation_id,
             now=now,
@@ -1404,69 +1425,26 @@ class ChatService:
 
     async def delete_conversation_with_messages(
         self,
-        context: RequestContext,
+        user_id: str,
         conversation_id: str,
     ) -> bool:
-        await self._ensure_conversation_access(
-            context,
-            conversation_id,
-            action="chat.conversation.delete",
-        )
+        await self._own_conversation(user_id, conversation_id)
         await self.adapter.delete_messages_by_conversation(conversation_id)
         return await self.adapter.delete_conversation(conversation_id)
 
-    async def get_agent(
-        self,
-        context: RequestContext,
-        agent_id: str,
-    ) -> ChatAgentRecord | None:
-        self._ensure_scope(
-            context=context,
-            required_scope="chat.agent.read",
-            denied_message="Agent access denied",
-        )
-        agent = await self.adapter.get_agent_by_id(agent_id)
-        if agent:
-            await self._ensure_workspace_access(context=context, workspace_id=agent.workspace_id)
-        return agent
-
-    async def get_abi_server(
-        self,
-        context: RequestContext,
-        workspace_id: str,
-    ) -> ChatInferenceServerRecord | None:
-        self._ensure_scope(
-            context=context,
-            required_scope="chat.provider.read",
-            denied_message="Provider access denied",
-        )
-        await self._ensure_workspace_access(context=context, workspace_id=workspace_id)
-        return await self.adapter.get_enabled_workspace_abi_server(workspace_id)
+    async def get_agent(self, agent_id: str) -> ChatAgentRecord | None:
+        """The workspace agent row, not yet authorized: the route that runs the
+        turn asks ``UseAgent`` on the agent's own workspace first."""
+        return await self.adapter.get_agent_by_id(agent_id)
 
     async def get_workspace_secret(
         self,
-        context: RequestContext,
         workspace_id: str,
         key: str,
     ) -> ChatSecretRecord | None:
-        self._ensure_scope(
-            context=context,
-            required_scope="chat.secret.read",
-            denied_message="Secret access denied",
-        )
-        await self._ensure_workspace_access(context=context, workspace_id=workspace_id)
         return await self.adapter.get_workspace_secret(workspace_id, key)
 
-    async def list_agent_names_by_ids(
-        self,
-        context: RequestContext,
-        agent_ids: set[str],
-    ) -> dict[str, str]:
-        self._ensure_scope(
-            context=context,
-            required_scope="chat.agent.read",
-            denied_message="Agent access denied",
-        )
+    async def list_agent_names_by_ids(self, agent_ids: set[str]) -> dict[str, str]:
         return await self.adapter.list_agent_names_by_ids(agent_ids)
 
     @staticmethod
@@ -1493,33 +1471,45 @@ class ChatService:
 
     async def resolve_provider(
         self,
-        context: RequestContext,
         provider: Any | None,
         has_images: bool,
         agent_id: str | None = None,
         workspace_id: str | None = None,
     ) -> ResolvedProvider | None:
         incoming_llm = getattr(provider, "llm_model", None) if provider else None
-        # A remote agent is reached only through its agent row (sync + roster),
-        # never by naming its key in a client-supplied provider payload.
-        if provider and getattr(provider, "type", None) == "remote":
-            provider = None
-        if provider and getattr(provider, "enabled", False):
-            return ResolvedProvider(
-                id=provider.id,
-                name=provider.name,
-                type=provider.type,
-                enabled=provider.enabled,
-                endpoint=provider.endpoint,
-                api_key=provider.api_key,
-                account_id=provider.account_id,
-                model=provider.model,
-                llm_model=incoming_llm,
-            )
+        named = (
+            getattr(provider, "type", None)
+            if provider and getattr(provider, "enabled", False)
+            else None
+        )
+        # A request names a provider type and a model, nothing to connect to:
+        # endpoints, keys and accounts come from the workspace's configuration
+        # (its agent rows and secrets) or the platform's Ollama.
+        # A remote agent is reached only through its agent row (sync + roster).
+        # An agent of the provider ``abi`` always runs in process: a saved ``abi``
+        # server row is ignored (the ABI server path is removed, #1458).
+        if (
+            provider
+            and getattr(provider, "enabled", False)
+            and getattr(provider, "type", None) == "ollama"
+        ):
+            selected = await self._platform_ollama_model(getattr(provider, "model", None))
+            if selected:
+                return ResolvedProvider(
+                    id="ollama",
+                    name="Ollama",
+                    type="ollama",
+                    enabled=True,
+                    endpoint=resolve_endpoint(),
+                    api_key=None,
+                    account_id=None,
+                    model=selected,
+                    llm_model=incoming_llm,
+                )
 
         if agent_id:
             try:
-                agent = await self.get_agent(context=context, agent_id=agent_id)
+                agent = await self.get_agent(agent_id)
                 if agent and agent.provider:
                     workspace_id = agent.workspace_id
                     if agent.provider == "remote" and agent.class_name:
@@ -1535,30 +1525,12 @@ class ChatService:
                             account_id=None,
                             model=agent.class_name,
                             llm_model=None,
+                            run_workspace_id=agent.workspace_id,
                         )
                     if agent.provider == "abi":
                         inprocess_agent_ref = (
                             agent.class_name or agent.name or agent.model_id or agent.id
                         )
-                        external_agent_ref = (
-                            agent.model_id or agent.class_name or agent.name or agent.id
-                        )
-                        abi_server = await self.get_abi_server(
-                            context=context,
-                            workspace_id=workspace_id,
-                        )
-                        if abi_server:
-                            return ResolvedProvider(
-                                id=f"abi-{abi_server.id}",
-                                name=f"ABI ({abi_server.name})",
-                                type="abi",
-                                enabled=True,
-                                endpoint=abi_server.endpoint,
-                                api_key=abi_server.api_key,
-                                account_id=None,
-                                model=external_agent_ref,
-                                llm_model=incoming_llm,
-                            )
                         return ResolvedProvider(
                             id=f"abi-inprocess-{agent.id}",
                             name="ABI (In-Process)",
@@ -1571,6 +1543,25 @@ class ChatService:
                             llm_model=incoming_llm,
                         )
 
+                    if agent.provider == "cloudflare" and agent.model_id:
+                        token = await self.get_workspace_secret(
+                            workspace_id, "CLOUDFLARE_API_TOKEN"
+                        )
+                        account = await self.get_workspace_secret(
+                            workspace_id, "CLOUDFLARE_ACCOUNT_ID"
+                        )
+                        if token and account:
+                            return ResolvedProvider(
+                                id="agent-cloudflare",
+                                name="CLOUDFLARE (via Agent)",
+                                type="cloudflare",
+                                enabled=True,
+                                endpoint=None,
+                                api_key=decrypt_secret_value(token.encrypted_value),
+                                account_id=decrypt_secret_value(account.encrypted_value),
+                                model=agent.model_id,
+                            )
+
                     secret_key_map = {
                         "xai": "XAI_API_KEY",
                         "openai": "OPENAI_API_KEY",
@@ -1578,6 +1569,7 @@ class ChatService:
                         "mistral": "MISTRAL_API_KEY",
                         "google": "GOOGLE_API_KEY",
                         "openrouter": "OPENROUTER_API_KEY",
+                        "perplexity": "PERPLEXITY_API_KEY",
                     }
                     endpoint_map = {
                         "xai": "https://api.x.ai/v1",
@@ -1586,15 +1578,12 @@ class ChatService:
                         "mistral": "https://api.mistral.ai/v1",
                         "google": "https://generativelanguage.googleapis.com/v1beta",
                         "openrouter": "https://openrouter.ai/api/v1",
+                        "perplexity": "https://api.perplexity.ai",
                     }
 
                     secret_key = secret_key_map.get(agent.provider)
                     if secret_key and agent.model_id:
-                        secret = await self.get_workspace_secret(
-                            context=context,
-                            workspace_id=workspace_id,
-                            key=secret_key,
-                        )
+                        secret = await self.get_workspace_secret(workspace_id, secret_key)
                         if secret:
                             return ResolvedProvider(
                                 id=f"agent-{agent.provider}",
@@ -1607,23 +1596,10 @@ class ChatService:
                                 model=agent.model_id,
                             )
 
-                if not agent and workspace_id and agent_id:
-                    abi_server = await self.get_abi_server(
-                        context=context,
-                        workspace_id=workspace_id,
-                    )
-                    if abi_server:
-                        return ResolvedProvider(
-                            id=f"abi-{abi_server.id}",
-                            name=f"ABI ({abi_server.name})",
-                            type="abi",
-                            enabled=True,
-                            endpoint=abi_server.endpoint,
-                            api_key=abi_server.api_key,
-                            account_id=None,
-                            model=agent_id,
-                        )
-                if not agent and agent_id:
+                # An agent id with no row is an in-process agent's name, unless the
+                # request named a provider the workspace must configure: that one
+                # is not swapped for an in-process agent (see below).
+                if not agent and agent_id and named in (None, "abi", "ollama", "remote"):
                     return ResolvedProvider(
                         id=f"abi-inprocess-{agent_id}",
                         name="ABI (In-Process)",
@@ -1638,6 +1614,11 @@ class ChatService:
                 logging.getLogger(__name__).warning(
                     "Failed to resolve agent provider", exc_info=True
                 )
+
+        # A provider the request named, which the workspace does not configure,
+        # is an error: never a substitute model the user did not choose.
+        if named and named not in ("ollama", "remote"):
+            raise ProviderNotConfiguredError()
 
         ollama_status = await check_ollama_status()
         if ollama_status["status"] == "online" and ollama_status["models"]:
@@ -1659,6 +1640,16 @@ class ChatService:
                 account_id=None,
                 model=model,
             )
+        return None
+
+    @staticmethod
+    async def _platform_ollama_model(model: str | None) -> str | None:
+        """``model`` when the platform's Ollama is online and has it installed."""
+        if not model:
+            return None
+        status = await check_ollama_status()
+        if status.get("status") == "online" and model in (status.get("models") or []):
+            return model
         return None
 
     @classmethod
@@ -1699,7 +1690,7 @@ class ChatService:
 
     async def build_provider_messages_with_agents(
         self,
-        context: RequestContext,
+        user_id: str,
         request: CompleteChatInput,
         current_agent_id: str,
         conversation_id: str | None = None,
@@ -1708,7 +1699,7 @@ class ChatService:
         db_messages: list[Any] = []
         if effective_conversation_id:
             rows = await self.list_messages(
-                context=context, conversation_id=effective_conversation_id
+                user_id=user_id, conversation_id=effective_conversation_id
             )
             db_messages = [
                 {
@@ -1756,7 +1747,7 @@ class ChatService:
             m["agent"] for m in source_messages if m["role"] == "assistant" and m.get("agent")
         }
         agent_ids.add(current_agent_id)
-        agents_map = await self.list_agent_names_by_ids(context=context, agent_ids=agent_ids)
+        agents_map = await self.list_agent_names_by_ids(agent_ids)
         current_agent_name = agents_map.get(current_agent_id, "Unknown Agent")
 
         messages: list[ProviderMessage] = []

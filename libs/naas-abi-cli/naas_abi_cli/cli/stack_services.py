@@ -55,13 +55,6 @@ SERVICE_CATALOG: dict[str, ServiceDefinition] = {
         description="RDF triple store.",
         urls=("http://127.0.0.1:3030/$/ping",),
     ),
-    "yasgui": ServiceDefinition(
-        key="yasgui",
-        display_name="YasGUI",
-        category="Databases",
-        description="SPARQL query UI.",
-        urls=("http://127.0.0.1:3000",),
-    ),
     "dagster": ServiceDefinition(
         key="dagster",
         display_name="Dagster",
@@ -89,7 +82,6 @@ SERVICE_CATALOG: dict[str, ServiceDefinition] = {
         display_name="NATS",
         category="Messaging",
         description="Broker for kernel services, bus, module jobs and discovery.",
-        urls=("http://127.0.0.1:8222/healthz",),
         tcp_targets=(("127.0.0.1", 4222),),
     ),
     "rabbitmq": ServiceDefinition(
@@ -107,12 +99,19 @@ SERVICE_CATALOG: dict[str, ServiceDefinition] = {
         description="In-memory cache and broker.",
         tcp_targets=(("127.0.0.1", 6379),),
     ),
-    "redis-commander": ServiceDefinition(
-        key="redis-commander",
-        display_name="Redis Commander",
-        category="Messaging",
-        description="Redis management UI.",
-        urls=("http://127.0.0.1:8082",),
+    "jaeger": ServiceDefinition(
+        key="jaeger",
+        display_name="Jaeger",
+        category="Observability",
+        description="Traces of the engine and Nexus API, kept on disk for 7 days.",
+        urls=("http://127.0.0.1:16686",),
+    ),
+    "jaeger-init": ServiceDefinition(
+        key="jaeger-init",
+        display_name="Jaeger Init",
+        category="Observability",
+        description="Gives the Jaeger volume to the Jaeger user.",
+        is_one_shot=True,
     ),
     "service-portal": ServiceDefinition(
         key="service-portal",

@@ -23,7 +23,7 @@
 abi:NaasAsset a owl:Class ;
     rdfs:subClassOf bfo:BFO_0000031 ;
     rdfs:label "Naas Asset"@en ;
-    skos:definition "A Naas asset is a representation of an existing asset in the context of Naas."@en ;
+    skos:definition "A generically dependent continuant: a file (an image, a document) stored in Naas and retrievable at its asset url."@en ;
     skos:example "https://www.naas.ai/assets/images/naas-logo.png"@en .
 
 #################################################################

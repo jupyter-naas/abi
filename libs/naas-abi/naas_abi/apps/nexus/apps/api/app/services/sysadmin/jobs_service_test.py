@@ -172,6 +172,26 @@ def test_runs_page_across_job_modules_with_a_cursor():
     assert [r.run_id for r in one_job.runs] == ["nightly:3", "nightly:2"]
 
 
+def test_a_page_ending_on_a_queued_run_goes_on_from_the_last_that_started():
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import JobRun, RunTrigger
+
+    queued = JobRun(
+        "acme.jobs",
+        "nightly",
+        "nightly:4",
+        "QUEUED",
+        trigger=RunTrigger("manual"),
+        fired_at="2026-10-02T09:00:00+00:00",
+    )
+    service = _service(runs=InMemoryJobRunStore([*fixtures.job_runs(), queued]))
+
+    first = run(service.runs(module="acme.jobs", job="nightly", limit=3))
+
+    # Newest first, the run not started yet last: the cursor is the last start, not None.
+    assert [r.run_id for r in first.runs][-1] == "nightly:4"
+    assert first.next == first.runs[-2].started_at
+
+
 def test_runs_need_the_run_store():
     with pytest.raises(SourceUnavailable):
         run(_service(runs=SourceUnavailable("runs", "NATS mode is off")).runs())
@@ -460,14 +480,16 @@ def test_plain_jobs_and_workflows_without_a_schema_are_not_validated():
     assert validator.seen == []
 
 
-def test_an_api_key_start_is_audited_without_a_user():
+def test_a_personal_key_start_is_audited_for_its_user():
     audit = InMemoryAuditLog()
 
-    run(_flows(audit=audit).trigger("", "acme.flows", "ingest", {"filter": "news"}, via="api_key"))
+    run(
+        _flows(audit=audit).trigger("u1", "acme.flows", "ingest", {"filter": "news"}, via="api_key")
+    )
 
     assert [(r.action.actor_id, r.action.via, r.phase) for r in audit.records] == [
-        ("", "api_key", "requested"),
-        ("", "api_key", "succeeded"),
+        ("u1", "api_key", "requested"),
+        ("u1", "api_key", "succeeded"),
     ]
     assert audit.records[0].action.resource_id == "acme.flows/ingest"
 
@@ -489,7 +511,7 @@ def test_workflow_only_cancel_leaves_plain_job_runs_alone():
 
     with pytest.raises(RunNotFound):
         run(service.cancel("u1", "acme.jobs", "sync:9", workflow_only=True))
-    run(service.cancel("", "acme.flows", "ingest:6", via="api_key", workflow_only=True))
+    run(service.cancel("u1", "acme.flows", "ingest:6", via="api_key", workflow_only=True))
 
     assert control.cancelled == [("acme.flows", "ingest", "ingest:6")]
     assert [(r.action.via, r.phase) for r in audit.records] == [
@@ -522,3 +544,156 @@ def test_following_a_run_of_an_unregistered_module_lists_the_catalogs_once():
         assert run(service.run("acme.flows", "ingest:5")).workflow is not None
 
     assert Counting.listed == 2  # once per (module, job), not once per poll
+
+
+# --- overview cost (issue #1456) ---------------------------------------------------
+
+
+class _CountingRunStore(InMemoryJobRunStore):
+    """Counts the reads the overview makes, and how many run at once."""
+
+    def __init__(self, *args, delay: float = 0.0, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.delay = delay
+        self.module_reads: list[str] = []
+        self.in_flight = 0
+        self.max_in_flight = 0
+
+    async def module_runs(self, module_id, jobs, *, recent=20):
+        self.module_reads.append(module_id)
+        self.in_flight += 1
+        self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        try:
+            await asyncio.sleep(self.delay)
+            return await super().module_runs(module_id, jobs, recent=recent)
+        finally:
+            self.in_flight -= 1
+
+
+def test_the_overview_reads_each_module_once_not_each_job():
+    store = _CountingRunStore(fixtures.job_runs())
+
+    run(_service(runs=store, overview_ttl=0).overview())
+
+    assert sorted(store.module_reads) == ["acme.jobs", "acme.other"]
+
+
+def test_overview_reads_are_bounded(monkeypatch):
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin import jobs_service
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import JobDefinition
+
+    monkeypatch.setattr(jobs_service, "OVERVIEW_CONCURRENCY", 3)
+    many = [JobDefinition(f"m{i:02d}", "job", "", "engine") for i in range(12)]
+    store = _CountingRunStore(delay=0.01)
+
+    overview = run(
+        _service(catalogs=[InMemoryJobCatalog(many)], runs=store, overview_ttl=0).overview()
+    )
+
+    assert len(overview.jobs) == 12 and len(store.module_reads) == 12
+    assert store.max_in_flight == 3
+
+
+def test_concurrent_overviews_share_one_computation():
+    store = _CountingRunStore(fixtures.job_runs(), delay=0.05)
+    service = _service(runs=store, overview_ttl=0)
+
+    async def three():
+        return await asyncio.gather(service.overview(), service.overview(), service.overview())
+
+    first, second, third = run(three())
+
+    assert first is second is third
+    assert sorted(store.module_reads) == ["acme.jobs", "acme.other"]
+
+
+def test_the_overview_answers_again_until_it_expires_or_a_run_is_triggered():
+    store = _CountingRunStore(fixtures.job_runs())
+    service = _service(runs=store, overview_ttl=60)
+
+    first = run(service.overview())
+    assert run(service.overview()) is first
+    assert len(store.module_reads) == 2
+
+    run(service.trigger("admin-1", "acme.jobs", "nightly", {}))
+    assert run(service.overview()) is not first
+    assert len(store.module_reads) == 4
+
+
+def test_a_caller_that_goes_away_does_not_cancel_the_shared_overview():
+    store = _CountingRunStore(fixtures.job_runs(), delay=0.05)
+    service = _service(runs=store, overview_ttl=0)
+
+    async def scenario():
+        leaving = asyncio.ensure_future(service.overview())
+        staying = asyncio.ensure_future(service.overview())
+        await asyncio.sleep(0.01)
+        leaving.cancel()
+        result = await staying
+        return leaving.cancelled(), result
+
+    cancelled, result = run(scenario())
+
+    assert cancelled and len(result.jobs) == 3
+    assert sorted(store.module_reads) == ["acme.jobs", "acme.other"]
+
+
+def test_an_overview_started_before_a_trigger_is_not_kept_or_joined():
+    store = _CountingRunStore(fixtures.job_runs(), delay=0.05)
+    service = _service(runs=store, overview_ttl=60)
+
+    async def scenario():
+        before = asyncio.ensure_future(service.overview())
+        await asyncio.sleep(0.01)
+        await service.trigger("admin-1", "acme.jobs", "nightly", {})
+        after = await service.overview()
+        first = await before
+        return first, after, await service.overview()
+
+    first, after, cached = run(scenario())
+
+    assert after is not first and cached is after
+    assert len(store.module_reads) == 4
+
+
+# --- paused schedules ---------------------------------------------------------------------
+
+
+def test_pausing_a_schedule_is_audited_and_the_overview_says_so():
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.in_memory_jobs import (  # noqa: E501
+        InMemoryJobPauses,
+    )
+
+    pauses, audit = InMemoryJobPauses(), InMemoryAuditLog()
+    service = _service(pauses=pauses, audit=audit, overview_ttl=0)
+    run(service.set_paused("u1", "acme.jobs", "nightly", True))
+
+    assert pauses.paused_jobs == {"acme.jobs": {"nightly"}}
+    action = AdminAction("u1", "jobs", "pause", "acme.jobs/nightly")
+    assert audit.records == [AuditRecord(action, "requested"), AuditRecord(action, "succeeded")]
+    jobs = {j.definition.key: j for j in run(service.overview()).jobs}
+    assert jobs["acme.jobs/nightly"].paused is True
+    assert jobs["acme.jobs/sync"].paused is False
+
+    run(service.set_paused("u1", "acme.jobs", "nightly", False))
+    assert pauses.paused_jobs == {"acme.jobs": set()}
+    assert audit.records[-1].action.operation == "resume"
+
+
+def test_only_a_schedule_is_paused():
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.in_memory_jobs import (  # noqa: E501
+        InMemoryJobPauses,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import NotScheduled
+
+    service = _service(pauses=InMemoryJobPauses())
+    # report: an event job, no schedule.
+    with pytest.raises(NotScheduled):
+        run(service.set_paused("u1", "acme.other", "report", True))
+
+
+def test_without_a_pause_store_nothing_is_paused_and_pausing_says_so():
+    service = _service(overview_ttl=0)
+    assert not any(j.paused for j in run(service.overview()).jobs)
+    with pytest.raises(SourceUnavailable):
+        run(service.set_paused("u1", "acme.jobs", "nightly", True))

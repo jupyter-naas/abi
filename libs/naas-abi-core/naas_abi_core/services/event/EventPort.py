@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from threading import Thread
@@ -14,6 +14,12 @@ class EventNotFoundError(Exception):
 
 class InvalidEventError(Exception):
     """Raised when a published object is not a LogProcess subclass instance."""
+
+
+class EventQueryTimeoutError(Exception):
+    """A read of the log gave up past its deadline (or found no free
+    connection in time): narrower bounds (period, type, filters) read less.
+    Over NATS: ``QUERY_TIMEOUT``."""
 
 
 @dataclass(frozen=True)
@@ -29,6 +35,17 @@ class StoredEvent:
     seq: int           # global monotonic sequence
     timestamp: str     # ISO 8601
     payload: bytes     # serialized RDF graph (n-triples)
+
+
+@dataclass(frozen=True)
+class NewEvent:
+    """An event to append, already serialized: what ``append`` takes, as one
+    value, for ``append_many``."""
+
+    event_id: str
+    event_type: str
+    timestamp: str
+    payload: bytes
 
 
 @dataclass(frozen=True)
@@ -56,6 +73,12 @@ class IEventAdapter(ABC):
         payload: bytes,
     ) -> StoredEvent:
         """Persist one event. Returns the stored record with its assigned `seq`."""
+
+    @abstractmethod
+    def append_many(self, events: Sequence[NewEvent]) -> list[StoredEvent]:
+        """Persist ``events`` in one transaction, in order: all or none. Returns
+        them stored, with the ``seq`` each was given (ascending). A batch writer
+        (IAM's action log, #1865) uses it: one call and one commit per batch."""
 
     @abstractmethod
     def query(
@@ -94,8 +117,7 @@ class IEventAdapter(ABC):
         newest_first: bool = False,
         search: str | None = None,
     ) -> Iterator[Iterator[StoredEvent]]:
-        """``query``, read as the caller iterates, inside the block
-        (docs/adr/20261003_nats-streamed-results.md).
+        """``query``, read as the caller iterates, inside the block.
 
         Same filters and order as ``query``. The highest ``seq`` is pinned
         when the block opens: events appended while it is read are not
@@ -218,6 +240,11 @@ class IEventService(ABC):
         """
 
     @abstractmethod
+    def emit(self, event: Any) -> StoredEvent | None:
+        """A kernel service's own audit event: stamped with the call's user,
+        appended as the engine, never raising (None when it could not be kept)."""
+
+    @abstractmethod
     def query(
         self,
         event_class: type | None = None,
@@ -267,12 +294,17 @@ class IEventService(ABC):
         limit: int | None = None,
         newest_first: bool = False,
         search: str | None = None,
+        *,
+        since_timestamp: str | None = None,
+        until_timestamp: str | None = None,
+        filter: dict | None = None,
     ) -> list[StoredEvent]:
         """Raw stored records, filtered by type IRI (no event class needed).
 
         For admin views and tools that must read any type, including ones
-        whose Python class is not importable here. Same ordering and bounds as
-        :meth:`query` (``since_seq`` exclusive, ``until_seq`` inclusive).
+        whose Python class is not importable here, and for the NATS endpoint.
+        Same ordering, bounds and filters as :meth:`query` (``since_seq``
+        exclusive, ``until_seq`` inclusive).
         """
 
     @abstractmethod
@@ -284,8 +316,57 @@ class IEventService(ABC):
         limit: int | None = None,
         newest_first: bool = False,
         search: str | None = None,
+        *,
+        since_timestamp: str | None = None,
+        until_timestamp: str | None = None,
+        filter: dict | None = None,
     ) -> AbstractContextManager[Iterator[StoredEvent]]:
         """:meth:`query_stored`, read as the caller iterates, inside the block."""
+
+    @abstractmethod
+    def append_stored(
+        self, event_id: str, event_type: str, timestamp: str, payload: bytes
+    ) -> StoredEvent:
+        """Append an event already serialized by a remote ``publish``.
+
+        Its publisher stamped it and broadcasts it on its own bus, so this
+        only makes it durable: nothing is broadcast here.
+        """
+
+    @abstractmethod
+    def append_stored_many(self, events: Sequence[NewEvent]) -> list[StoredEvent]:
+        """``append_stored`` for several events, in one transaction: all are
+        appended or none. The caller needs ``event:Append`` on each event's type."""
+
+    @abstractmethod
+    def publish_many(self, events: Sequence[Any]) -> list[StoredEvent]:
+        """``publish`` for several events (LogProcess instances), stored in one
+        call and one transaction, then broadcast one by one. Each is stamped
+        from the current call where it does not say otherwise, so a batch writer
+        sets the fields of the call each event belongs to before it queues it."""
+
+    @abstractmethod
+    def max_seq(self, event_type: str | None = None) -> int:
+        """The highest ``seq`` in the log, of ``event_type`` if given; 0 if none."""
+
+    @abstractmethod
+    def get_cursor(self, consumer_id: str, event_type: str) -> int:
+        """The last ``seq`` ``consumer_id`` read of ``event_type``; 0 if none."""
+
+    @abstractmethod
+    def set_cursor(self, consumer_id: str, event_type: str, last_seq: int) -> None:
+        """Move ``consumer_id``'s cursor on ``event_type`` to ``last_seq``."""
+
+    @abstractmethod
+    def query_stored_for_consumer(
+        self,
+        consumer_id: str,
+        event_type: str,
+        limit: int | None = None,
+        filter: dict | None = None,
+    ) -> list[StoredEvent]:
+        """Raw records of ``event_type`` after the consumer's cursor, advancing it
+        (``IEventAdapter.query_for_consumer``)."""
 
     @abstractmethod
     def get_stored(self, seq: int) -> StoredEvent:

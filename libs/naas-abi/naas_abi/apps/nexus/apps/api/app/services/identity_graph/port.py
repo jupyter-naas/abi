@@ -38,8 +38,10 @@ class IdentityOrganizationMembership:
     id: str
     organization_id: str
     user_id: str
-    role: str
-    created_at: datetime.datetime
+    # None: linked through one of the organization's workspaces, no org role.
+    role: str | None
+    # None: held through a group, which does not say since when (#1587).
+    created_at: datetime.datetime | None
 
 
 @dataclass(frozen=True)
@@ -60,14 +62,14 @@ class IdentityMembership:
     workspace_id: str
     user_id: str
     role: str
-    created_at: datetime.datetime
+    # None: held through a group, which does not say since when (#1587).
+    created_at: datetime.datetime | None
 
 
 @dataclass(frozen=True)
 class IdentityAppConfig:
     workspace_id: str
     app_id: str
-    enabled: bool
 
 
 @dataclass(frozen=True)
@@ -79,7 +81,6 @@ class IdentityAgentConfig:
     module_path: str | None = None
     model_id: str | None = None
     provider: str | None = None
-    enabled: bool = False
     is_default: bool = False
 
 
@@ -100,15 +101,8 @@ class PlatformSnapshot:
     host: str
     applied_at: datetime.datetime
     enabled_features: list[str] = field(default_factory=list)
-    role_baseline: dict[str, list[str]] = field(default_factory=dict)
-    # workspace slug -> feature -> enabled
-    workspace_overrides: dict[str, dict[str, bool]] = field(default_factory=dict)
-    # organization id -> role -> features (config overlays and organization_role_features rows)
-    organization_overrides: dict[str, dict[str, list[str]]] = field(default_factory=dict)
     tenant: dict[str, Any] = field(default_factory=dict)
     settings: dict[str, str] = field(default_factory=dict)
-    # email -> store_credentials_in_secrets, from the users seed
-    credential_storage_by_email: dict[str, bool] = field(default_factory=dict)
     # workspace slug -> seed
     workspace_seeds: dict[str, IdentityWorkspaceSeed] = field(default_factory=dict)
 
@@ -124,8 +118,6 @@ class IdentitySnapshot:
     organization_memberships: list[IdentityOrganizationMembership] = field(default_factory=list)
     app_configs: list[IdentityAppConfig] = field(default_factory=list)
     agent_configs: list[IdentityAgentConfig] = field(default_factory=list)
-    # organization id -> role -> features, from organization_role_features
-    organization_role_features: dict[str, dict[str, list[str]]] = field(default_factory=dict)
     platform: PlatformSnapshot | None = None
 
 

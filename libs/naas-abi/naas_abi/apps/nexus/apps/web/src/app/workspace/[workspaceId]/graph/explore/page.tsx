@@ -37,6 +37,7 @@ import { cn } from '@/lib/utils';
 import { getApiUrl } from '@/lib/config';
 import { BFO_BUCKET_DEFS, getBfoBucket } from '@/lib/bfo-buckets';
 import { CheckboxFilter } from '@/components/graph/checkbox-filter';
+import { CsvExportDialog, type CsvOptions } from '@/components/graph/graph-node-table';
 import { InstanceInspector } from '@/components/graph/instance-inspector';
 import {
   appendStep,
@@ -61,6 +62,8 @@ import {
 } from '@/stores/knowledge-graph';
 
 type PreviewType = 'network' | 'sparql' | 'table' | 'flat';
+
+const COUNT_BADGE = 'inline-flex shrink-0 items-center bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary';
 
 const PREVIEW_TYPE_DEFS: { id: PreviewType; label: string; icon: LucideIcon }[] = [
   { id: 'network', label: 'Network', icon: Share2 },
@@ -1524,9 +1527,6 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
 
   // CSV export dialog state
   const [csvExportOpen, setCsvExportOpen] = useState(false);
-  const [csvEncoding, setCsvEncoding] = useState<'utf-8' | 'utf-8-bom'>('utf-8');
-  const [csvSeparator, setCsvSeparator] = useState(';');
-  const [csvDecimal, setCsvDecimal] = useState(',');
 
   // Selecting Table ('flat') forces full-width; deselecting restores middle.
   const togglePreview = (id: PreviewType) => {
@@ -2068,37 +2068,44 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
     if (type === 'network') {
       return (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <header className="relative z-10 flex shrink-0 items-center justify-between border-b bg-muted/40 px-4 py-2">
-            <div className="flex items-center gap-2">
-              <Share2 size={14} className="text-muted-foreground" />
+          <header className="relative z-10 shrink-0 border-b bg-muted/40 px-4 py-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <Share2 size={14} className="shrink-0 text-muted-foreground" />
               <h3 className="text-sm font-semibold">Network</h3>
+              {/* Counts sit beside the title, as PageHeader badges. */}
+              <span className={COUNT_BADGE}>{classGraphNodes.length.toLocaleString()} {classGraphNodes.length === 1 ? 'class' : 'classes'}</span>
+              <span className={COUNT_BADGE}>{displayInstances.length.toLocaleString()} {displayInstances.length === 1 ? 'individual' : 'individuals'}</span>
+              <span className={COUNT_BADGE}>{uniqueFilteredRelationCount.toLocaleString()} {uniqueFilteredRelationCount === 1 ? 'relation' : 'relations'}</span>
+              {/* The graph's quick filter: which nodes it draws. Hidden when there are
+                  too many individuals to draw legibly. */}
+              {individualsViewAvailable && (
+                <div className="ml-auto flex items-center gap-1" role="group" aria-label="Draw">
+                  {(['classes', 'individuals'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={networkViewMode === mode}
+                      onClick={() => setNetworkViewMode(mode)}
+                      className={cn(
+                        'inline-flex h-7 items-center px-2.5 text-xs font-semibold capitalize tracking-wide',
+                        networkViewMode === mode
+                          ? 'bg-workspace-accent text-white'
+                          : 'bg-workspace-accent-15 text-workspace-accent hover:opacity-80'
+                      )}
+                    >
+                      {mode}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
-            <span className="text-xs text-muted-foreground">
-              {classGraphNodes.length} classes · {displayInstances.length} individuals · {uniqueFilteredRelationCount} relations
-            </span>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {networkViewMode === 'individuals'
+                ? 'The individuals the search found, and the relations between them; ticked rows stand out.'
+                : 'The classes of the individuals the search found, joined by the relations between their individuals.'}
+            </p>
           </header>
           <div className="relative min-h-0 flex-1 overflow-hidden">
-            {/* View toggle — overlaid top-right of the canvas. Hidden entirely
-                when there are too many individuals to draw legibly. */}
-            {individualsViewAvailable && (
-              <div className="absolute right-3 top-3 z-10 flex overflow-hidden rounded border bg-card/90 text-xs shadow backdrop-blur-sm">
-                {(['classes', 'individuals'] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => setNetworkViewMode(mode)}
-                    className={cn(
-                      'px-2 py-1 capitalize',
-                      networkViewMode === mode
-                        ? 'bg-workspace-accent text-white'
-                        : 'text-muted-foreground hover:bg-muted'
-                    )}
-                  >
-                    {mode}
-                  </button>
-                ))}
-              </div>
-            )}
             {graphNodes.length === 0 ? (
               <EmptyState
                 icon={Filter}
@@ -2116,6 +2123,8 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                 circularNodes={true}
                 viewportLayoutKey={networkViewportLayoutKey}
                 fillContainer={previewSplitActive}
+                orthogonalEdges
+                overview
               />
             ) : (
               <VisNetwork
@@ -2128,6 +2137,8 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                 stabilizeKey={stabilizeKey}
                 viewportLayoutKey={networkViewportLayoutKey}
                 fillContainer={previewSplitActive}
+                orthogonalEdges
+                overview
               />
             )}
           </div>
@@ -2671,78 +2682,15 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
         </aside>
       )}
 
-      {/* CSV export options dialog */}
-      {csvExportOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setCsvExportOpen(false)}>
-          <div className="w-80 rounded-lg border bg-card p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
-            <h3 className="mb-4 text-sm font-semibold">Export CSV options</h3>
-
-            <div className="space-y-3">
-              <div className="flex flex-col gap-1">
-                <label className="text-xs font-medium text-muted-foreground">Encoding</label>
-                <select
-                  value={csvEncoding}
-                  onChange={(e) => setCsvEncoding(e.target.value as 'utf-8' | 'utf-8-bom')}
-                  className="rounded border bg-background px-2 py-1.5 text-xs"
-                >
-                  <option value="utf-8">UTF-8</option>
-                  <option value="utf-8-bom">UTF-8 with BOM (Excel)</option>
-                </select>
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label className="text-xs font-medium text-muted-foreground">Column separator</label>
-                <select
-                  value={csvSeparator}
-                  onChange={(e) => setCsvSeparator(e.target.value)}
-                  className="rounded border bg-background px-2 py-1.5 text-xs"
-                >
-                  <option value=";">Semicolon ( ; )</option>
-                  <option value=",">Comma ( , )</option>
-                  <option value={'\t'}>Tab</option>
-                  <option value="|">Pipe ( | )</option>
-                </select>
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label className="text-xs font-medium text-muted-foreground">Decimal separator</label>
-                <select
-                  value={csvDecimal}
-                  onChange={(e) => setCsvDecimal(e.target.value)}
-                  className="rounded border bg-background px-2 py-1.5 text-xs"
-                >
-                  <option value=",">Comma ( , )</option>
-                  <option value=".">Period ( . )</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setCsvExportOpen(false)}
-                className="rounded-md border px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  exportFlatTableToCsv(filteredFlatTableRows, flatTableCols, {
-                    encoding: csvEncoding,
-                    separator: csvSeparator,
-                    decimal: csvDecimal,
-                  });
-                  setCsvExportOpen(false);
-                }}
-                className="rounded-md bg-workspace-accent px-3 py-1.5 text-xs text-white hover:opacity-90"
-              >
-                Export
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <CsvExportDialog
+        open={csvExportOpen}
+        encodings={['utf-8', 'utf-8-bom']}
+        onClose={() => setCsvExportOpen(false)}
+        onExport={(options) => {
+          exportFlatTableToCsv(filteredFlatTableRows, flatTableCols, options);
+          setCsvExportOpen(false);
+        }}
+      />
     </div>
   );
 }
@@ -2762,7 +2710,7 @@ function downloadBlob(content: string, filename: string, mime: string) {
 function exportFlatTableToCsv(
   rows: Record<string, string>[],
   columns: { id: string; label: string }[],
-  options: { encoding: 'utf-8' | 'utf-8-bom'; separator: string; decimal: string } = {
+  options: CsvOptions = {
     encoding: 'utf-8', separator: ';', decimal: ',',
   }
 ) {

@@ -4,10 +4,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { File, Folder, MessageSquare } from 'lucide-react';
 import { appsPath } from '@/app/workspace/[workspaceId]/apps/lib/apps-route';
-import { filesBrowsePath } from '@/app/workspace/[workspaceId]/files/lib/files-route';
+import { filesBrowsePath, filesNavigationQuery } from '@/app/workspace/[workspaceId]/files/lib/files-route';
 import { Header } from '@/components/shell/header';
 import { getWorkspacePath } from '@/components/shell/sidebar/utils';
 import { useFeature } from '@/hooks/use-feature';
+import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
 import { useDeskImageUrl } from '@/hooks/use-desk-image-url';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useAppsStore } from '@/stores/apps';
@@ -18,6 +19,7 @@ import { BackgroundImageDialog } from './components/background-image-dialog';
 import { DeskWallpaper } from './components/desk-wallpaper';
 import { HomeMenuBar } from './components/home-menu-bar';
 import { buildHomeFileMenuRows } from './home-desk-nav';
+import { appsForHomeDesk } from './home-desk-apps';
 import { deskSurfaceIcons, resolveDeskImageUrl, type DeskSurfaceId } from './home-desk';
 import type { StarredItem } from '@/stores/files';
 
@@ -34,7 +36,7 @@ export default function HomePage() {
   const canEditBackground = workspace?.currentUserRole === 'owner' || workspace?.currentUserRole === 'admin';
   const [backgroundDialogOpen, setBackgroundDialogOpen] = useState(false);
   const themeBackgroundUrl = resolveDeskImageUrl(theme?.backgroundImageUrl);
-  // The file lives in the workspace drive (.home). The theme URL is only the
+  // The file lives in Workspace Files (.home). The theme URL is only the
   // pointer, and a restart used to clear it. When it is missing, ask the API
   // for the committed file and put the pointer back.
   const [driveBackgroundUrl, setDriveBackgroundUrl] = useState<string | undefined>();
@@ -67,24 +69,24 @@ export default function HomePage() {
   const apps = useAppsStore((s) => s.apps);
   const starredItems = useFilesStore((s) => s.starredItems);
   const setStarredNavigation = useFilesStore((s) => s.setStarredNavigation);
-  const setActiveSource = useFilesStore((s) => s.setActiveSource);
+  const featureEntryPath = useFeatureEntryPath();
 
   useEffect(() => {
     if (currentWorkspaceId) void fetchApps(currentWorkspaceId);
   }, [currentWorkspaceId, fetchApps]);
 
   const surfaceIcons = deskSurfaceIcons({ chat: canChat, files: canFiles });
-  const desktopApps = apps.filter((a) => a.enabled && a.installed && a.url);
+  const desktopApps = appsForHomeDesk(apps);
   const desktopFiles = starredItems.filter((item) => item.workspaceId === currentWorkspaceId);
 
   const openSurface = useCallback(
     (section: DeskSurfaceId) => {
       if (!currentWorkspaceId) return;
       setActivePanelSection(section);
-      if (section === 'files') setActiveSource('my-drive');
-      router.push(getWorkspacePath(currentWorkspaceId, `/${section}`));
+      // Where it was left in this tab, else its top (Files: All Views / Workspace Files).
+      router.push(featureEntryPath(getWorkspacePath(currentWorkspaceId, `/${section}`)));
     },
-    [currentWorkspaceId, router, setActivePanelSection, setActiveSource],
+    [currentWorkspaceId, router, setActivePanelSection, featureEntryPath],
   );
 
   const openApp = useCallback(
@@ -100,21 +102,22 @@ export default function HomePage() {
   const openStarred = useCallback(
     (item: StarredItem) => {
       if (!currentWorkspaceId) return;
-      if (item.type === 'folder') {
-        setStarredNavigation({ source: item.source, path: item.path });
-      } else {
-        const parentPath = item.path.includes('/')
+      const folderPath = item.type === 'folder'
+        ? item.path
+        : item.path.includes('/')
           ? item.path.substring(0, item.path.lastIndexOf('/'))
           : '';
-        setStarredNavigation({
-          source: item.source,
-          path: parentPath,
-          previewPath: item.path,
-        });
-      }
+      // The URL of where it goes (a bare /files would open the default view once it lands).
+      const url = filesNavigationQuery(useFilesStore.getState(), { source: item.source, path: folderPath });
+      setStarredNavigation({
+        source: item.source,
+        path: folderPath,
+        ...(item.type === 'folder' ? {} : { previewPath: item.path }),
+        url,
+      });
       setActivePanelSection('files');
       router.push(
-        isMobile ? filesBrowsePath(currentWorkspaceId) : getWorkspacePath(currentWorkspaceId, '/files'),
+        `${isMobile ? filesBrowsePath(currentWorkspaceId) : getWorkspacePath(currentWorkspaceId, '/files')}?${url}`,
       );
     },
     [

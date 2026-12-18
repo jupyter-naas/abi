@@ -1,3 +1,5 @@
+import { parseDevAppUrls } from '@/lib/app-html';
+
 /**
  * Environment-aware configuration for NEXUS frontend.
  * 
@@ -44,6 +46,8 @@ declare global {
       websocketPath?: string;
       frontendUrl?: string;
       ollamaUrl?: string;
+      /** Catalog id → URL. Set only by `next dev` from `NEXUS_DEV_APP_URLS`. */
+      devAppUrls?: Record<string, string>;
     };
   }
 }
@@ -54,6 +58,22 @@ function getRuntimeConfig() {
   }
 
   return window.__NEXUS_RUNTIME_CONFIG__;
+}
+
+function isLocalNexusEnv(): boolean {
+  const runtimeEnv = getRuntimeConfig()?.env;
+  const env =
+    runtimeEnv || process.env.NEXT_PUBLIC_NEXUS_ENV || process.env.NEXUS_ENV || 'local';
+  return env === 'local';
+}
+
+/** Dev catalog URL replacements. Empty outside ``nexus_env: local``. */
+export function getDevAppUrlOverrides(): Record<string, string> {
+  if (typeof window !== 'undefined') {
+    return isLocalNexusEnv() ? getRuntimeConfig()?.devAppUrls ?? {} : {};
+  }
+  if (!isLocalNexusEnv()) return {};
+  return parseDevAppUrls(process.env.NEXUS_DEV_APP_URLS);
 }
 
 /** True when the page is served from a public host (not loopback / *.localhost). */

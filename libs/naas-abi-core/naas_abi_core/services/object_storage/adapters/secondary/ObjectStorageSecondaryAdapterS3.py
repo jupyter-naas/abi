@@ -10,6 +10,9 @@ from naas_abi_core.services.object_storage.ObjectStoragePort import (
     Exceptions,
     IObjectStorageAdapter,
     ObjectMetaData,
+    ObjectSummaries,
+    ObjectSummary,
+    collect_summaries,
 )
 
 
@@ -263,6 +266,37 @@ class ObjectStorageSecondaryAdapterS3(IObjectStorageAdapter):
                 if queue:
                     queue.put(key)
         return objects
+
+    def list_objects_recursive_summaries(
+        self,
+        prefix: str,
+        max_objects: int | None = None,
+        max_bytes: int | None = None,
+    ) -> ObjectSummaries:
+        """``list_objects_recursive`` with each object's ``Size`` and
+        ``LastModified``, which ``list_objects_v2`` returns anyway: no request
+        per object. Pages are fetched only until a limit is passed."""
+        self.__object_exists(prefix)
+
+        def walk() -> Iterator[ObjectSummary]:
+            paginator = self.s3_client.get_paginator("list_objects_v2")
+            for page in paginator.paginate(
+                Bucket=self.bucket_name,
+                Prefix=self.__get_full_key(prefix),
+            ):
+                for obj in page.get("Contents", []):
+                    key = obj["Key"]
+                    if self.base_prefix:
+                        key = key.replace(f"{self.base_prefix}/", "", 1)
+                    if key == "" or key.endswith("/"):
+                        continue  # a folder marker, as in list_objects_recursive
+                    yield ObjectSummary(
+                        path=key,
+                        size_bytes=int(obj.get("Size", 0)),
+                        modified_time=obj.get("LastModified"),
+                    )
+
+        return collect_summaries(walk(), max_objects, max_bytes)
 
     def get_object_metadata(self, prefix: str, key: str) -> ObjectMetaData:
         """Get object metadata from S3.

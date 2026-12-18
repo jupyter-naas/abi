@@ -28,8 +28,7 @@ DIMENSION = 3
 def _document(text: str) -> dict:
     return {
         "vector": [0.1, 0.2, 0.3],
-        "metadata": {"text": text},
-        "payload": {"value": text},
+        "metadata": {"text": text, "value": text},
     }
 
 
@@ -42,7 +41,6 @@ def _seed(service: VectorStoreService) -> VectorStoreService:
             [name],
             [np.array(document["vector"], dtype=np.float32)],
             metadata=[document["metadata"]],
-            payloads=[document["payload"]],
         )
     service.ensure_collection("other", 2, distance_metric="euclidean")
     return service
@@ -63,7 +61,7 @@ class _Contract(ServiceResourcesContract):
         assert shown is not None and text in shown
 
     def assert_downloaded(self, data: bytes, text: str) -> None:
-        assert text in json.loads(data)["payload"]["value"]
+        assert text in json.loads(data)["metadata"]["value"]
 
 
 class TestVectorStoreResourcesOnQdrant(_Contract):
@@ -114,8 +112,8 @@ def test_reading_a_document_shows_its_shape_not_the_whole_vector(resources):
     assert body["collection"] == "seeded"
     assert body["dimension"] == 3
     assert body["vector_head"] == pytest.approx([0.1, 0.2, 0.3])
-    assert body["metadata"] == {"text": "first value"}
-    assert body["payload"] == {"value": "first value"}
+    assert body["metadata"] == {"text": "first value", "value": "first value"}
+    assert "payload" not in body
 
 
 def test_download_carries_the_full_vector(resources):
@@ -140,12 +138,22 @@ def test_writing_into_a_new_collection_creates_it_from_the_vector(resources):
 
 
 def test_replacing_without_a_vector_keeps_the_stored_one(resources):
-    run(resources.write("seeded/alpha", json.dumps({"payload": {"value": "edited"}}).encode()))
+    run(resources.write("seeded/alpha", json.dumps({"metadata": {"value": "edited"}}).encode()))
 
     body = json.loads(run(resources.download("seeded/alpha", max_bytes=1 << 20)))
     assert body["vector"] == pytest.approx([0.1, 0.2, 0.3])
-    assert body["payload"] == {"value": "edited"}
-    assert body["metadata"] == {}
+    assert body["metadata"] == {"value": "edited"}
+    assert "payload" not in body
+
+
+def test_an_older_downloads_payload_is_written_into_the_metadata(resources):
+    # A document downloaded before #1749 carries a nested "payload": its keys join the
+    # metadata, whose own keys win.
+    written = {"metadata": {"value": "root"}, "payload": {"value": "nested", "n": 1}}
+    run(resources.write("seeded/alpha", json.dumps(written).encode()))
+
+    body = json.loads(run(resources.download("seeded/alpha", max_bytes=1 << 20)))
+    assert body["metadata"] == {"value": "root", "n": 1}
 
 
 @pytest.mark.parametrize(
@@ -200,8 +208,14 @@ def test_documents_are_summarized_from_their_text_fields_first(resources):
         COLLECTION,
         ["chunk-1"],
         [np.array([0.3, 0.2, 0.1], dtype=np.float32)],
-        metadata=[{"source": "handbook.pdf", "page": 4}],
-        payloads=[{"text": "Paris   is the\ncapital of France.", "n": 1}],
+        metadata=[
+            {
+                "source": "handbook.pdf",
+                "page": 4,
+                "text": "Paris   is the\ncapital of France.",
+                "n": 1,
+            }
+        ],
     )
 
     entries = {e.name: e for e in run(resources.list(COLLECTION)).entries}
@@ -209,6 +223,7 @@ def test_documents_are_summarized_from_their_text_fields_first(resources):
     assert entries["chunk-1"].attributes["summary"] == "Paris is the capital of France."
     assert entries["chunk-1"].attributes["fields"] == "n, page, source, text"
     assert entries["alpha"].attributes["summary"] == "first value"
+    assert entries["alpha"].attributes["fields"] == "text, value"
 
 
 def test_reading_a_vector_carries_a_vector_view(resources):
@@ -219,6 +234,6 @@ def test_reading_a_vector_carries_a_vector_view(resources):
     assert view["dimension"] == DIMENSION
     assert view["components"] == pytest.approx([0.1, 0.2, 0.3])
     assert view["norm"] == pytest.approx(float(np.linalg.norm([0.1, 0.2, 0.3])), rel=1e-5)
-    assert view["payload"] == {"value": "first value"}
-    assert view["metadata"] == {"text": "first value"}
+    assert view["metadata"] == {"text": "first value", "value": "first value"}
+    assert "payload" not in view
     json.dumps(view)

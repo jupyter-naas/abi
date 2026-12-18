@@ -115,6 +115,20 @@ class DocumentSecondaryAdapterPostgreSQL(DocumentSQL):
                 "PostgreSQL document storage operation failed"
             ) from exc
 
+    def execute_all(
+        self,
+        connection: psycopg.Connection[Any],
+        statements: list[tuple[str, tuple[Any, ...]]],
+    ) -> list[list[Any]]:
+        """The statements in one pipeline: one round trip to the server for
+        the batch, not one per statement. They still run in order, in the
+        transaction; the first that fails aborts the rest and is raised."""
+        with connection.pipeline():
+            cursors = [
+                connection.execute(query, params) for query, params in statements
+            ]
+            return [cursor.fetchall() for cursor in cursors]
+
     def ensure_index(
         self, connection: psycopg.Connection[Any], name: str, statement: str
     ) -> None:

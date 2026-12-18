@@ -77,7 +77,7 @@ Everything below is `config.yaml`. Nothing here needs a code change.
 | `profile.facts` | The row under the name on a profile |
 | `profile.contact` | Email, phone and LinkedIn links under the place line, in this order |
 | `profile.sections` | Which sections appear, in what order, under what title, and what each says when it is empty |
-| `data` | The dataset namespace and the table names to read |
+| `data` | The dataset namespace and the table names to read; `registry_namespace` to name each graph's dataset yourself (below) |
 | `privacy` | What the exporter refuses to publish, and `publish_contact_details` |
 
 **Your own logo and favicon:** drop the files in `web/assets/`, then name them:
@@ -97,6 +97,54 @@ startup error, not a broken image. The catalog tile is separate: that comes from
 **A different population:** point `data.tables` at your own tables, keeping the
 columns in `datasets.py`. `make people-datasets` is one way to fill them; any
 writer that produces those columns works.
+
+**Naming each graph's dataset:** with `backend: workspace_dataset`, a people
+graph's rows live in a namespace of their own, `<data.namespace>__<graph>` by
+default (`people__ws_1fe2cd925ef1_people`). To give them readable names, set
+`data.registry_namespace` and pass a name to the writer:
+
+```python
+from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts.graph_datasets import (
+    GraphNamespace,
+    materialize_graph,
+)
+
+materialize_graph(service, config, iri, graph, name=GraphNamespace(
+    graph=iri, namespace="people_acme", label="Acme",
+    description="People of the Acme account"))
+```
+
+The name, label and description are recorded in the table `graph_namespaces`
+of the registry namespace (one row per graph: `graph`, `namespace`, `label`,
+`description`, `previous`, its earlier chosen names, and `pending`, the name
+a writer is writing it to before the switch), and the app reads the graph's
+dataset from there. A registry written before a column existed is upgraded
+with its rows kept. A graph with no row keeps the default name.
+
+A chosen name is a lower-case SQL identifier outside the default names
+(`<data.namespace>` and `<data.namespace>__*`), not the registry, not another
+graph's, and not a namespace already holding tables. A write whose
+registry switch failed leaves the name promised (`pending`) to its graph:
+running the same write or rename again finishes it, and no other graph takes
+or drops that name meanwhile.
+
+The guards check the registry, then write: not atomic across processes. They
+assume one writer per graph at a time, and no two writers choosing the same
+new name at once.
+
+`rename_graph_namespace` moves an existing dataset to its chosen name from the
+rows already written: copy, row counts checked, then the registry is switched.
+`drop_namespace` removes a graph's previous dataset; anything else (a live
+default-named dataset, `data.namespace`) needs `force=True`.
+
+**Renames must not overlap syncs of the same graph.** A rename aborts with
+`NamespaceChangedError` if the old dataset was written during the copy (run it
+again), but a sync landing after the switch still writes the old name, and
+dropping the old dataset under a running sync or reader loses that write or
+read. Pause the graph's syncs while renaming, and drop on a later run.
+
+The registry lists every graph's name and description: keep its namespace out
+of what workspaces are given.
 
 ## A second directory, on the same app
 
@@ -199,6 +247,55 @@ with a people graph is listed from the people graph.
 An instance that mounts its own `linkedin/owners` and `linkedin/imports` routes
 can switch on `imports.linkedin` for an "Import LinkedIn data" button on the
 home page and the topbar (`web/components/LinkedInImport.js`).
+
+## Search speed
+
+A directory held in memory (`MemoryPeopleStore`, what a workspace reads) is
+searched through a word index (`scripts/search_index.py`): each person's
+searchable words are folded once, when the store is first searched, and a
+query reads only the words its tokens start. Ranking, facets and paging run on
+arrays; only the page shown becomes result rows. A query takes a few
+milliseconds at 13,600 people (it took 200-320 ms scanning everyone).
+
+Building the index takes about half a second at that size, once per store: after
+a worker starts, after a sync, after a curation change. It runs in the
+background, and until it is there search scans as before, so no request waits
+for it. A directory read through SQL (`DatasetService`) is still scanned.
+`scripts/search_index_test.py` holds the index and the scan side by side:
+same results, same order, same facets, page for page.
+
+## Names and duplicates (curation)
+
+A LinkedIn import states the name the export gives each connection as
+`linkedin:profile_name`; the person's `rdfs:label` starts as that name. In a
+workspace directory (`workspace_dataset` or `workspace_graphs`), a viewer who
+may write one of the workspace's people graphs (not merely their own LinkedIn
+graph) sees two more actions on a profile:
+
+- **Edit name**: the label the person is shown under. The LinkedIn name stays
+  shown under it, and both stay searchable. `PUT <prefix>/people/<slug>/label`
+  (`{"label": ""}` goes back to the source's name).
+- **Merge a duplicate…**: pick the other record, compare both side by side
+  (`GET <prefix>/people/<slug>/merge-preview?other=`), choose which one stays and
+  the name it is shown under, then `POST <prefix>/people/<slug>/merge`
+  (`{"other", "label", "profile_name"}`). Search lists one person; the other
+  record's profile link opens the one kept; sections are united without
+  repeats and connections re-pointed without a connection to oneself.
+  Repeating a merge answers `already_merged`.
+
+These decisions are not written into the imported graphs, which the next
+import replaces. They live in the workspace's curation graph
+(`http://ontology.naas.ai/graph/<workspace_id>/<namespace>/curation`, or
+`data.curation_graph`) as `abi:display_label`, `abi:mergedInto` / `owl:sameAs`
+and one `prov:Activity` per change (who, when), and `scripts/curation.py`
+applies them over the tables when a workspace's directory is read. Another
+workspace is not affected.
+
+An import keeps a merge: pass `curation.read_import_redirects(store, config,
+workspace_id)` as the pipeline's `merged_people` and the person kept is
+written instead of the duplicate. Graphs imported before `linkedin:profile_name`
+existed get it from `scripts/backfill_profile_names.py --graph <iri> [--apply]`
+(dry run by default; labels are left alone), then a sync of their datasets.
 
 The People network is the same graph page focused on the search instead of a
 person (`ontologies/modules/SearchOntology.ttl`): the query at the centre, one

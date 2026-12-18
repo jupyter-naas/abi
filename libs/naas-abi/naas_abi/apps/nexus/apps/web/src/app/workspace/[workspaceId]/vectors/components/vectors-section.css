@@ -1,0 +1,92 @@
+/* The Vectors column of the sidebar. Org radius; no rounded-full pills. */
+
+/* "All models" and "All dimensions", under All collections: the sidebar's pickers (Datasets,
+   Ontology), stacked by `search-picker-stack`. */
+.vectors-section-filters {
+  padding: var(--space-2) var(--space-2) 0;
+}
+
+.vectors-section-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.vectors-section-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.vectors-section-group + .vectors-section-group {
+  margin-top: var(--space-2);
+}
+
+/* A model's group: the chat section's labels. */
+.vectors-section-label {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  overflow: hidden;
+  font-size: 10px;
+  font-weight: var(--font-weight-semibold);
+  line-height: 14px;
+  letter-spacing: 0.05em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--muted-foreground-hex);
+}
+
+.vectors-section-empty {
+  margin: 0;
+  padding: var(--space-2);
+  font-size: var(--font-size-xs, 12px);
+  color: var(--muted-foreground-hex);
+}
+
+.vectors-section-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--org-border-radius, 0px);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.vectors-section-row:hover {
+  background: color-mix(in srgb, var(--workspace-accent, hsl(var(--primary))) 8%, transparent);
+}
+
+.vectors-section-row--active {
+  background: color-mix(in srgb, var(--workspace-accent, hsl(var(--primary))) 12%, transparent);
+}
+
+.vectors-section-row--dense {
+  min-height: 44px;
+  padding: 10px 8px;
+}
+
+.vectors-section-row__icon {
+  flex-shrink: 0;
+  color: var(--muted-foreground-hex);
+}
+
+.vectors-section-row__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vectors-section-row__count {
+  font-size: 10px;
+  color: var(--muted-foreground-hex);
+}

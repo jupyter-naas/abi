@@ -7,7 +7,7 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import { useAgentsStore, type Agent } from '@/stores/agents';
 import { useIntegrationsStore } from '@/stores/integrations';
 import { useModelsStore, modelDisplayName } from '@/stores/models';
-import { useAgentList } from '@/components/ui/dialogs';
+import { useAgentList } from '@/components/chat/use-agent-list';
 import { getLogoUrl } from '@/lib/logo-url';
 import { pickWorkspaceDefaultAgent } from '@/lib/pick-workspace-default-agent';
 
@@ -59,10 +59,10 @@ export function AgentSelector({ compact = false }: { compact?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const selectedAgent = useWorkspaceStore((s) => s.selectedAgent);
   const setSelectedAgent = useWorkspaceStore((s) => s.setSelectedAgent);
-  const { defaultAgents, customAgents, filteredAgents, enabledAgents } = useAgentList(searchQuery);
+  const { defaultAgents, customAgents, filteredAgents, usableAgents } = useAgentList(searchQuery);
 
-  const defaultAgent = pickWorkspaceDefaultAgent(enabledAgents);
-  const selected = enabledAgents.find((a) => a.id === selectedAgent) || defaultAgent;
+  const defaultAgent = pickWorkspaceDefaultAgent(usableAgents);
+  const selected = usableAgents.find((a) => a.id === selectedAgent) || defaultAgent;
 
   useEffect(() => {
     setMounted(true);

@@ -195,11 +195,12 @@ def _actor_id(event: dict[str, Any]) -> str | None:
 
 
 def _workspace_id(event: dict[str, Any]) -> str | None:
-    return (
-        event.get("target_workspace_id")
-        or event.get("actor_workspace_id")
-        or event.get("workspace_id")
-    )
+    """The workspace an event is about or happened in: its container's
+    (``actor_container``), or the id an event recorded before container paths
+    carried (``actor_workspace_id``). The Activity page's facets read it alike."""
+    from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import event_workspace
+
+    return event_workspace(event)
 
 
 def enrich_events(events: list[dict[str, Any]], resolver: IdentityResolver) -> None:

@@ -1,3 +1,4 @@
+# onto2py-source-sha256: ff0bdfba03c89e689fea6fbbc337c330cc61a4188e1674ac73465691aa7c7afc
 from __future__ import annotations
 
 import datetime
@@ -323,13 +324,15 @@ class AgentModelCalled(LogProcess, RDFEntity):
         "label": "http://www.w3.org/2000/01/rdf-schema#label",
         "user_id": "http://ontology.naas.ai/abi/agent/userId",
         "workspace_id": "http://ontology.naas.ai/abi/agent/workspaceId",
+        "container": "http://ontology.naas.ai/abi/agent/container",
     }
     _object_properties: ClassVar[set[str]] = set()
 
     # Data properties
     user_id: Annotated[str, Field(description="Identifier of the human user the agent is acting on behalf of, when known.")] | None = None
     chat_id: Annotated[str, Field(description="Identifier of the conversation/thread (typically Agent thread_id).")] | None = None
-    workspace_id: Annotated[str, Field(description="Identifier of the workspace/tenant the invocation belongs to, when known.")] | None = None
+    container: Annotated[str, Field(description="Name of the container the invocation is made in (abi:..., e.g. a Nexus workspace's), when known.")] | None = None
+    workspace_id: Annotated[str, Field(description="Identifier of the workspace/tenant the invocation belonged to, on events recorded before container paths. No longer populated: see container.")] | None = None
     agent_name: Annotated[str, Field(description="Name of the Agent that produced the event.")] | None = None
     created_at: Annotated[datetime.datetime, Field(description="ISO 8601 timestamp at which the event occurred. Populated by EventService.publish() if not set by the caller.")] | None = None
     label: Annotated[str, Field(description="Label of the resource.")] | None = None
@@ -357,13 +360,15 @@ class AgentAIMessageEmitted(LogProcess, RDFEntity):
         "label": "http://www.w3.org/2000/01/rdf-schema#label",
         "user_id": "http://ontology.naas.ai/abi/agent/userId",
         "workspace_id": "http://ontology.naas.ai/abi/agent/workspaceId",
+        "container": "http://ontology.naas.ai/abi/agent/container",
     }
     _object_properties: ClassVar[set[str]] = set()
 
     # Data properties
     user_id: Annotated[str, Field(description="Identifier of the human user the agent is acting on behalf of, when known.")] | None = None
     chat_id: Annotated[str, Field(description="Identifier of the conversation/thread (typically Agent thread_id).")] | None = None
-    workspace_id: Annotated[str, Field(description="Identifier of the workspace/tenant the invocation belongs to, when known.")] | None = None
+    container: Annotated[str, Field(description="Name of the container the invocation is made in (abi:..., e.g. a Nexus workspace's), when known.")] | None = None
+    workspace_id: Annotated[str, Field(description="Identifier of the workspace/tenant the invocation belonged to, on events recorded before container paths. No longer populated: see container.")] | None = None
     agent_name: Annotated[str, Field(description="Name of the Agent that produced the event.")] | None = None
     content_length: Annotated[int, Field(description="Character length of the rendered content. Kept alongside the full content for cheap filtering.")] | None = None
     content: Annotated[str, Field(description="Full rendered content (user prompt, assistant message text, tool response payload, or final invocation output).")] | None = None
@@ -392,13 +397,15 @@ class AgentToolCalled(LogProcess, RDFEntity):
         "tool_name": "http://ontology.naas.ai/abi/agent/toolName",
         "user_id": "http://ontology.naas.ai/abi/agent/userId",
         "workspace_id": "http://ontology.naas.ai/abi/agent/workspaceId",
+        "container": "http://ontology.naas.ai/abi/agent/container",
     }
     _object_properties: ClassVar[set[str]] = set()
 
     # Data properties
     user_id: Annotated[str, Field(description="Identifier of the human user the agent is acting on behalf of, when known.")] | None = None
     chat_id: Annotated[str, Field(description="Identifier of the conversation/thread (typically Agent thread_id).")] | None = None
-    workspace_id: Annotated[str, Field(description="Identifier of the workspace/tenant the invocation belongs to, when known.")] | None = None
+    container: Annotated[str, Field(description="Name of the container the invocation is made in (abi:..., e.g. a Nexus workspace's), when known.")] | None = None
+    workspace_id: Annotated[str, Field(description="Identifier of the workspace/tenant the invocation belonged to, on events recorded before container paths. No longer populated: see container.")] | None = None
     agent_name: Annotated[str, Field(description="Name of the Agent that produced the event.")] | None = None
     tool_name: Annotated[str, Field(description="Name of the tool that was called or responded.")] | None = None
     tool_call_id: Annotated[str, Field(description="Correlation id linking a tool call to its response.")] | None = None
@@ -429,13 +436,15 @@ class AgentToolResponded(LogProcess, RDFEntity):
         "tool_name": "http://ontology.naas.ai/abi/agent/toolName",
         "user_id": "http://ontology.naas.ai/abi/agent/userId",
         "workspace_id": "http://ontology.naas.ai/abi/agent/workspaceId",
+        "container": "http://ontology.naas.ai/abi/agent/container",
     }
     _object_properties: ClassVar[set[str]] = set()
 
     # Data properties
     user_id: Annotated[str, Field(description="Identifier of the human user the agent is acting on behalf of, when known.")] | None = None
     chat_id: Annotated[str, Field(description="Identifier of the conversation/thread (typically Agent thread_id).")] | None = None
-    workspace_id: Annotated[str, Field(description="Identifier of the workspace/tenant the invocation belongs to, when known.")] | None = None
+    container: Annotated[str, Field(description="Name of the container the invocation is made in (abi:..., e.g. a Nexus workspace's), when known.")] | None = None
+    workspace_id: Annotated[str, Field(description="Identifier of the workspace/tenant the invocation belonged to, on events recorded before container paths. No longer populated: see container.")] | None = None
     agent_name: Annotated[str, Field(description="Name of the Agent that produced the event.")] | None = None
     tool_name: Annotated[str, Field(description="Name of the tool that was called or responded.")] | None = None
     tool_call_id: Annotated[str, Field(description="Correlation id linking a tool call to its response.")] | None = None
@@ -464,13 +473,15 @@ class AgentRouted(LogProcess, RDFEntity):
         "routed_to": "http://ontology.naas.ai/abi/agent/routedTo",
         "user_id": "http://ontology.naas.ai/abi/agent/userId",
         "workspace_id": "http://ontology.naas.ai/abi/agent/workspaceId",
+        "container": "http://ontology.naas.ai/abi/agent/container",
     }
     _object_properties: ClassVar[set[str]] = set()
 
     # Data properties
     user_id: Annotated[str, Field(description="Identifier of the human user the agent is acting on behalf of, when known.")] | None = None
     chat_id: Annotated[str, Field(description="Identifier of the conversation/thread (typically Agent thread_id).")] | None = None
-    workspace_id: Annotated[str, Field(description="Identifier of the workspace/tenant the invocation belongs to, when known.")] | None = None
+    container: Annotated[str, Field(description="Name of the container the invocation is made in (abi:..., e.g. a Nexus workspace's), when known.")] | None = None
+    workspace_id: Annotated[str, Field(description="Identifier of the workspace/tenant the invocation belonged to, on events recorded before container paths. No longer populated: see container.")] | None = None
     agent_name: Annotated[str, Field(description="Name of the Agent that produced the event.")] | None = None
     routed_to: Annotated[str, Field(description="Name of the (sub)agent the conversation was routed to.")] | None = None
     created_at: Annotated[datetime.datetime, Field(description="ISO 8601 timestamp at which the event occurred. Populated by EventService.publish() if not set by the caller.")] | None = None
@@ -499,13 +510,15 @@ class AgentInvocationCompleted(LogProcess, RDFEntity):
         "label": "http://www.w3.org/2000/01/rdf-schema#label",
         "user_id": "http://ontology.naas.ai/abi/agent/userId",
         "workspace_id": "http://ontology.naas.ai/abi/agent/workspaceId",
+        "container": "http://ontology.naas.ai/abi/agent/container",
     }
     _object_properties: ClassVar[set[str]] = set()
 
     # Data properties
     user_id: Annotated[str, Field(description="Identifier of the human user the agent is acting on behalf of, when known.")] | None = None
     chat_id: Annotated[str, Field(description="Identifier of the conversation/thread (typically Agent thread_id).")] | None = None
-    workspace_id: Annotated[str, Field(description="Identifier of the workspace/tenant the invocation belongs to, when known.")] | None = None
+    container: Annotated[str, Field(description="Name of the container the invocation is made in (abi:..., e.g. a Nexus workspace's), when known.")] | None = None
+    workspace_id: Annotated[str, Field(description="Identifier of the workspace/tenant the invocation belonged to, on events recorded before container paths. No longer populated: see container.")] | None = None
     agent_name: Annotated[str, Field(description="Name of the Agent that produced the event.")] | None = None
     content_length: Annotated[int, Field(description="Character length of the rendered content. Kept alongside the full content for cheap filtering.")] | None = None
     content: Annotated[str, Field(description="Full rendered content (user prompt, assistant message text, tool response payload, or final invocation output).")] | None = None
@@ -535,13 +548,15 @@ class AgentUserMessageReceived(LogProcess, RDFEntity):
         "label": "http://www.w3.org/2000/01/rdf-schema#label",
         "user_id": "http://ontology.naas.ai/abi/agent/userId",
         "workspace_id": "http://ontology.naas.ai/abi/agent/workspaceId",
+        "container": "http://ontology.naas.ai/abi/agent/container",
     }
     _object_properties: ClassVar[set[str]] = set()
 
     # Data properties
     user_id: Annotated[str, Field(description="Identifier of the human user the agent is acting on behalf of, when known.")] | None = None
     chat_id: Annotated[str, Field(description="Identifier of the conversation/thread (typically Agent thread_id).")] | None = None
-    workspace_id: Annotated[str, Field(description="Identifier of the workspace/tenant the invocation belongs to, when known.")] | None = None
+    container: Annotated[str, Field(description="Name of the container the invocation is made in (abi:..., e.g. a Nexus workspace's), when known.")] | None = None
+    workspace_id: Annotated[str, Field(description="Identifier of the workspace/tenant the invocation belonged to, on events recorded before container paths. No longer populated: see container.")] | None = None
     agent_name: Annotated[str, Field(description="Name of the Agent that produced the event.")] | None = None
     content_length: Annotated[int, Field(description="Character length of the rendered content. Kept alongside the full content for cheap filtering.")] | None = None
     content: Annotated[str, Field(description="Full rendered content (user prompt, assistant message text, tool response payload, or final invocation output).")] | None = None
@@ -549,6 +564,136 @@ class AgentUserMessageReceived(LogProcess, RDFEntity):
     label: Annotated[str, Field(description="Label of the resource.")] | None = None
     created: Annotated[datetime.datetime, Field(description="Date of creation of the resource.")] | None = None
     creator: Annotated[Any, Field(description="An entity responsible for making the resource.")] | None = None
+
+
+class AgentRunCancelled(LogProcess, RDFEntity):
+    """
+    AgentRunCancelled
+    """
+
+    _class_uri: ClassVar[str] = "http://ontology.naas.ai/abi/agent/AgentRunCancelled"
+    _name: ClassVar[str] = "AgentRunCancelled"
+    _property_uris: ClassVar[dict] = {
+        "actor_container": "http://ontology.naas.ai/abi/actorContainer",
+        "actor_id": "http://ontology.naas.ai/abi/actorId",
+        "actor_user_id": "http://ontology.naas.ai/abi/actorUserId",
+        "actor_workspace_id": "http://ontology.naas.ai/abi/actorWorkspaceId",
+        "agent_name": "http://ontology.naas.ai/abi/agent/agentName",
+        "created": "http://purl.org/dc/terms/created",
+        "created_at": "http://ontology.naas.ai/abi/createdAt",
+        "creator": "http://purl.org/dc/terms/creator",
+        "invocation_id": "http://ontology.naas.ai/abi/agent/invocationId",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+        "module_id": "http://ontology.naas.ai/abi/agent/moduleId",
+        "span_id": "http://ontology.naas.ai/abi/spanId",
+        "trace_id": "http://ontology.naas.ai/abi/traceId",
+        "triggered_via": "http://ontology.naas.ai/abi/triggeredVia",
+    }
+    _object_properties: ClassVar[set[str]] = set()
+
+    # Data properties
+    agent_name: (
+        Annotated[str, Field(description="Name of the Agent that produced the event.")]
+        | None
+    ) = None
+    invocation_id: (
+        Annotated[
+            str,
+            Field(
+                description="Identifier of the agent run (its invocation) the operation concerned."
+            ),
+        ]
+        | None
+    ) = None
+    module_id: (
+        Annotated[str, Field(description="Identifier of the module serving the agent.")]
+        | None
+    ) = None
+    created_at: (
+        Annotated[
+            datetime.datetime,
+            Field(
+                description="ISO 8601 timestamp at which the event occurred. Populated by EventService.publish() if not set by the caller."
+            ),
+        ]
+        | None
+    ) = None
+    actor_user_id: (
+        Annotated[
+            str,
+            Field(
+                description="Identifier of the user account the event happened for. Populated by EventService.publish() from the request context if not set by the caller."
+            ),
+        ]
+        | None
+    ) = None
+    actor_container: (
+        Annotated[
+            str,
+            Field(
+                description="Name of the container the event happened in (abi:..., e.g. a Nexus workspace's). Populated by EventService.publish() from the request context if not set by the caller."
+            ),
+        ]
+        | None
+    ) = None
+    actor_workspace_id: (
+        Annotated[
+            str,
+            Field(
+                description="Identifier of the workspace the event happened in, on events recorded before container paths. No longer populated: see actor container."
+            ),
+        ]
+        | None
+    ) = None
+    triggered_via: (
+        Annotated[
+            str,
+            Field(
+                description="Channel that triggered the event, e.g. api, configuration, system. Populated by EventService.publish() from the request context if not set by the caller."
+            ),
+        ]
+        | None
+    ) = None
+    actor_id: (
+        Annotated[
+            str,
+            Field(
+                description="IAM principal id of whom the event happened for: the call's user, else the service account that made the call. The same identifier as the activity log's actor. Populated by EventService.publish() from the request context if not set by the caller."
+            ),
+        ]
+        | None
+    ) = None
+    trace_id: (
+        Annotated[
+            str,
+            Field(
+                description="W3C trace id (32 hex digits) of the work the event happened in: the key shared by its spans, its events and its activity log row. Populated by EventService.publish() from the call's trace if not set by the caller."
+            ),
+        ]
+        | None
+    ) = None
+    span_id: (
+        Annotated[
+            str,
+            Field(
+                description="W3C span id (16 hex digits) of the span current when the event was published, in the trace of trace id. Populated by EventService.publish() if not set by the caller."
+            ),
+        ]
+        | None
+    ) = None
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: (
+        Annotated[
+            datetime.datetime, Field(description="Date of creation of the resource.")
+        ]
+        | None
+    ) = None
+    creator: (
+        Annotated[
+            Any, Field(description="An entity responsible for making the resource.")
+        ]
+        | None
+    ) = None
 
 
 # Rebuild models to resolve forward references
@@ -559,3 +704,4 @@ AgentToolResponded.model_rebuild()
 AgentRouted.model_rebuild()
 AgentInvocationCompleted.model_rebuild()
 AgentUserMessageReceived.model_rebuild()
+AgentRunCancelled.model_rebuild()

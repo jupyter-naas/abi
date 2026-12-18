@@ -7,8 +7,12 @@ from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import (
     ACTIVE_STATUSES,
+    LISTED_STATUSES,
+    SKIPPED,
     JobDefinition,
+    JobRecentRuns,
     JobRun,
+    ModuleRuns,
     RunNotFound,
     SchemaIssue,
     WorkflowDetail,
@@ -77,6 +81,18 @@ class InMemoryJobRunStore:
             if run.module_id == module_id and run.run_id == run_id:
                 return run
         raise RunNotFound(module_id, run_id)
+
+    async def module_runs(
+        self, module_id: str, jobs: Sequence[str], *, recent: int = 20
+    ) -> ModuleRuns:
+        by_job = {}
+        for job in jobs:
+            listed = await self.list_runs(
+                [module_id], job=job, statuses=list(LISTED_STATUSES), limit=recent
+            )
+            skipped = await self.list_runs([module_id], job=job, statuses=[SKIPPED], limit=1)
+            by_job[job] = JobRecentRuns(tuple(listed), skipped[0] if skipped else None)
+        return ModuleRuns(by_job, tuple(await self.running(module_id)))
 
 
 class InMemoryJobControl:
@@ -156,3 +172,19 @@ class InMemoryInputValidator:
         return list(
             self.refuse.get(str(payload.get("name", "")) if isinstance(payload, dict) else "", [])
         )
+
+
+class InMemoryJobPauses:
+    """Paused schedules, by module: what ``DocumentJobPauses`` keeps in documents."""
+
+    def __init__(self, paused: dict[str, set[str]] | None = None) -> None:
+        self.paused_jobs: dict[str, set[str]] = {k: set(v) for k, v in (paused or {}).items()}
+        self.by: list[tuple[str, str, bool, str]] = []
+
+    async def paused(self, module_id: str) -> set[str]:
+        return set(self.paused_jobs.get(module_id, set()))
+
+    async def set_paused(self, module_id: str, job: str, paused: bool, *, by: str) -> None:
+        jobs = self.paused_jobs.setdefault(module_id, set())
+        (jobs.add if paused else jobs.discard)(job)
+        self.by.append((module_id, job, paused, by))

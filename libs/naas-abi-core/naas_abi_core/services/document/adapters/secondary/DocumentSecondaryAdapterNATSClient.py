@@ -14,12 +14,15 @@ from naas_abi_core.services.document.DocumentPort import (
     CollectionSpec,
     Document,
     DocumentStorageError,
+    DocumentWrite,
     OrderBy,
     Page,
     Predicate,
     Value,
     validate_version,
+    validate_writes,
 )
+from naas_abi_core.services.iam.enforcement import raise_authorization_error
 from naas_abi_proto.document.v1 import document_pb2 as pb
 from naas_abi_proto.document.values import encode_data
 
@@ -37,6 +40,7 @@ class DocumentSecondaryAdapterNATSClient(NatsRPCClient):
             f"abi.svc.document.v1.{operation}", request, response_type
         )
         if response.HasField("error"):
+            raise_authorization_error(response.error.code, response.error.message)
             raise ERRORS.get(response.error.code, RuntimeError)(response.error.message)
         return response
 
@@ -101,6 +105,31 @@ class DocumentSecondaryAdapterNATSClient(NatsRPCClient):
                 ),
                 pb.PutResponse,
             ).document
+        )
+
+    def put_batch(self, namespace: str, writes: Sequence[DocumentWrite]) -> list[int]:
+        """One request for the whole batch (RPC overflow past the broker
+        limit); the engine applies it in one transaction."""
+        writes = validate_writes(writes, data=False)
+        if not writes:
+            return []
+        return list(
+            self._request(
+                "put_batch",
+                pb.PutBatchRequest(
+                    namespace=namespace,
+                    writes=[
+                        pb.BatchWrite(
+                            collection=write.collection,
+                            id=write.id,
+                            data=encode_data(write.data),
+                            if_version=write.if_version,
+                        )
+                        for write in writes
+                    ],
+                ),
+                pb.PutBatchResponse,
+            ).versions
         )
 
     def get(self, namespace: str, collection: str, id: str) -> Document:

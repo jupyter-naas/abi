@@ -2,15 +2,17 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { PanelLeft, PanelRight } from 'lucide-react';
+import { usePathname } from 'next/navigation';
+import { History, PanelLeft, PanelRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useWorkspaceStore, isTransientPanelSection } from '@/stores/workspace';
+import { useWorkspaceStore } from '@/stores/workspace';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { TOPNAV_HEIGHT } from '@/lib/shell-columns';
 import { QuickOpen } from './quick-open';
 import { useTopNavContent } from './topnav-content';
 import { SECTION_HOME_HREF, SECTION_LABELS } from './sidebar/section-labels';
 import { getWorkspacePath } from './sidebar/utils';
+import { isWorkspaceHome, panelSectionOnPage, panelSectionToOpen } from './home-route';
 
 /**
  * The one persistent topnav bar. Mounted once by WorkspaceLayout above the
@@ -29,10 +31,16 @@ export function TopNav() {
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
   const contextPanelOpen = useWorkspaceStore((s) => s.contextPanelOpen);
   const toggleContextPanel = useWorkspaceStore((s) => s.toggleContextPanel);
-  const activePanelSection = useWorkspaceStore((s) => s.activePanelSection);
+  const activityPanelOpen = useWorkspaceStore((s) => s.activityPanelOpen);
+  const toggleActivityPanel = useWorkspaceStore((s) => s.toggleActivityPanel);
+  const storedPanelSection = useWorkspaceStore((s) => s.activePanelSection);
   const setActivePanelSection = useWorkspaceStore((s) => s.setActivePanelSection);
   const lastActivePanelSection = useWorkspaceStore((s) => s.lastActivePanelSection);
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
+  const pathname = usePathname();
+  // Home is a desk, not a column: no panel there and no toggle to open one.
+  const onHome = isWorkspaceHome(pathname, currentWorkspaceId);
+  const activePanelSection = panelSectionOnPage(storedPanelSection, pathname, currentWorkspaceId);
 
   useEffect(() => {
     setMounted(true);
@@ -41,10 +49,8 @@ export function TopNav() {
   // Use defaults on server to prevent hydration mismatch
   const sidebarOpen = mounted ? !sidebarCollapsed : true;
   const panelOpen = mounted ? contextPanelOpen : false;
-  const sectionToToggle =
-    lastActivePanelSection && !isTransientPanelSection(lastActivePanelSection)
-      ? lastActivePanelSection
-      : 'chat';
+  const activityOpen = mounted ? activityPanelOpen : false;
+  const sectionToToggle = panelSectionToOpen(pathname, currentWorkspaceId, lastActivePanelSection);
 
   // Workspaces sits left of the dock, so its title does not occupy TopNav.
   const sectionTitleOpen = mounted && activePanelSection !== null && activePanelSection !== 'workspaces';
@@ -77,7 +83,7 @@ export function TopNav() {
             </button>
           )}
 
-          {mounted && (
+          {mounted && !onHome && (
             <button
               type="button"
               onClick={() => setActivePanelSection(activePanelSection ? null : sectionToToggle)}
@@ -128,11 +134,26 @@ export function TopNav() {
 
           <button
             type="button"
+            onClick={toggleActivityPanel}
+            className={cn(
+              'flex h-7 w-7 items-center justify-center rounded-md transition-all',
+              'hover:bg-muted hover:text-foreground',
+              activityOpen ? 'bg-muted text-foreground' : 'text-muted-foreground'
+            )}
+            title="Activity"
+            aria-label="Toggle activity panel"
+            aria-pressed={activityOpen}
+          >
+            <History size={14} />
+          </button>
+
+          <button
+            type="button"
             onClick={toggleContextPanel}
             className={cn(
               'flex h-7 w-7 items-center justify-center rounded-md transition-all',
               'hover:bg-muted hover:text-foreground',
-              panelOpen ? 'text-foreground' : 'text-muted-foreground'
+              panelOpen ? 'bg-muted text-foreground' : 'text-muted-foreground'
             )}
             title="Toggle Abi chat pane (⌘K)"
             aria-label="Toggle Abi chat pane"

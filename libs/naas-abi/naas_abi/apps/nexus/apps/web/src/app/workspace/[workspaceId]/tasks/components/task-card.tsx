@@ -1,6 +1,6 @@
 'use client';
 
-import { CalendarDays, Github, MessageSquareText } from 'lucide-react';
+import { CalendarDays, CircleDot, MessageSquareText } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PropertyTags } from '@/components/database-view/primitives';
 import { DONE_STAGE, choiceColor, choiceLabel, type TaskChoice, type Task } from '@/lib/tasks';
@@ -67,7 +67,7 @@ export function TaskPropertyValue({
         // Opens the issue, not the task.
         onClick={(e) => e.stopPropagation()}
       >
-        <Github size={11} className="mr-1 inline" />
+        <CircleDot size={11} className="mr-1 inline" />
         {values[0]}
       </a>
     );

@@ -1,7 +1,7 @@
 /**
  * Bundled Nexus apps are served from /app-html/ on the API (proxied
- * same-origin via Caddy). Access requires a real credential — never the
- * shared ABI_API_KEY in the browser:
+ * same-origin via Caddy). Access requires the caller's own credential (there
+ * is no shared deployment key):
  *   - logged-in session: mint a scoped JWT via POST /apps/access-token
  *   - email share links: include ``?token=<scoped-jwt>``
  *   - follow-up requests: HttpOnly ``abi_app_html_token`` cookie
@@ -28,21 +28,6 @@ function toAppHtmlPath(url: string): string | null {
     // Not an absolute URL.
   }
   return null;
-}
-
-/**
- * Path lock for scoped ``app-html`` JWTs, e.g. ``/app-html/report/counter_uas/``.
- */
-export function appHtmlPathPrefix(url: string): string | null {
-  const path = toAppHtmlPath(url);
-  if (!path) return null;
-  const pathname = path.split('?')[0].split('#')[0];
-  const parts = pathname.split('/').filter(Boolean);
-  // app-html / <module> / <app> / …
-  if (parts.length < 3 || parts[0] !== 'app-html') {
-    return '/app-html/';
-  }
-  return `/${parts[0]}/${parts[1]}/${parts[2]}/`;
 }
 
 /**
@@ -155,6 +140,81 @@ export function pagesSsoAudience(url: string): string | null {
     return parsed.hostname.toLowerCase() || null;
   } catch {
     return null;
+  }
+}
+
+/** The body of `POST /api/apps/sso-token` for an app framed from `url`. */
+export type PortalSsoTokenRequest = { workspace_id: string; audience: string; app_id: string };
+
+/**
+ * What to ask for the app framed from `url` (after any dev rewrite), or null when it
+ * needs no portal sign-in: a bundled or remote app (`/app-html/…`, opened with a link
+ * or a grant) or a URL that is no web origin. The audience is the host framed.
+ */
+export function portalSsoTokenRequest(
+  appId: string,
+  url: string,
+  workspaceId: string,
+): PortalSsoTokenRequest | null {
+  if (isBundledAppHtmlUrl(url)) return null;
+  const audience = pagesSsoAudience(url);
+  if (!audience) return null;
+  return { workspace_id: workspaceId, audience, app_id: appId };
+}
+
+/** `id=url` pairs, comma-separated. The first `=` separates the catalog id from the URL. */
+export function parseDevAppUrls(raw: string | undefined | null): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw) return out;
+  for (const part of raw.split(',')) {
+    const trimmed = part.trim();
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    const id = trimmed.slice(0, eq).trim();
+    const target = trimmed.slice(eq + 1).trim();
+    if (!id || !target) continue;
+    out[id] = target;
+  }
+  return out;
+}
+
+/**
+ * URL Nexus should open for a catalog app while developing.
+ * `overrides` (from `NEXUS_DEV_APP_URLS`) win. Anything else keeps `url`.
+ * Non-local environments keep `url` so a public Nexus never frames loopback.
+ */
+export function resolveDevAppUrl(
+  appId: string,
+  url: string,
+  options?: { env?: string; overrides?: Record<string, string> },
+): string {
+  if ((options?.env ?? 'local') !== 'local') return url;
+  const override = options?.overrides?.[appId];
+  if (override) return override;
+  return url;
+}
+
+/** `resolveDevAppUrl` for the catalog URL shown in the Apps embed view. */
+export function applyDevAppUrl(
+  appId: string,
+  url: string,
+  options?: { env?: string; overrides?: Record<string, string> },
+): string {
+  return resolveDevAppUrl(appId, url, options);
+}
+
+/** Open the portal login page so the SSO handshake runs before protected HTML. */
+export function portalPagesSsoEmbedUrl(url: string): string {
+  if (!url) return url;
+  try {
+    const parsed = new URL(url);
+    const path = parsed.pathname.replace(/\/+$/, '') || '/';
+    if (path === '/' || path === '') {
+      parsed.pathname = '/login.html';
+    }
+    return parsed.href;
+  } catch {
+    return url;
   }
 }
 

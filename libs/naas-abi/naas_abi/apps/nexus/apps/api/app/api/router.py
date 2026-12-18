@@ -4,7 +4,6 @@ Main API router that aggregates all endpoint routers.
 
 from fastapi import APIRouter
 from naas_abi.apps.nexus.apps.api.app.api.endpoints import (
-    abi,
     admin,
     analytics,
     graph,
@@ -13,12 +12,13 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints import (
     search,
     secrets,
     speech,
-    tenant,
     transcribe,
     view,
     websocket,
 )
+from naas_abi.apps.nexus.apps.api.app.services.accounts.handlers import router as accounts_router
 from naas_abi.apps.nexus.apps.api.app.services.agents.handlers import router as agents_router
+from naas_abi.apps.nexus.apps.api.app.services.api_keys.handlers import router as api_keys_router
 from naas_abi.apps.nexus.apps.api.app.services.apps.handlers import router as apps_router
 from naas_abi.apps.nexus.apps.api.app.services.apps.projects.handlers import (
     router as app_projects_router,
@@ -37,7 +37,24 @@ from naas_abi.apps.nexus.apps.api.app.services.datasets.handlers import (
 from naas_abi.apps.nexus.apps.api.app.services.documents.handlers import (
     router as documents_router,
 )
+from naas_abi.apps.nexus.apps.api.app.services.drives.handlers import router as drives_router
+from naas_abi.apps.nexus.apps.api.app.services.feature_access.handlers import (
+    org_router as org_feature_access_router,
+)
+from naas_abi.apps.nexus.apps.api.app.services.feature_access.handlers import (
+    platform_router as platform_feature_access_router,
+)
+from naas_abi.apps.nexus.apps.api.app.services.feature_access.handlers import (
+    router as feature_access_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.files.handlers import router as files_router
+from naas_abi.apps.nexus.apps.api.app.services.iam_admin.handlers import (
+    router as iam_admin_router,
+)
+from naas_abi.apps.nexus.apps.api.app.services.invites.adapters.primary.invites__primary_adapter__FastAPI import (  # noqa: E501
+    idp_groups_router,
+    invitations_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.maps.basemaps.handlers import (
     router as maps_basemaps_router,
 )
@@ -54,8 +71,14 @@ from naas_abi.apps.nexus.apps.api.app.services.maps.permissions.handlers import 
     router as maps_permissions_router,
 )
 from naas_abi.apps.nexus.apps.api.app.services.modules.handlers import router as modules_router
+from naas_abi.apps.nexus.apps.api.app.services.oidc.adapters.primary.oidc__primary_adapter__FastAPI import (  # noqa: E501
+    router as oidc_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.openai_gateway.handlers import (
     router as openai_gateway_router,
+)
+from naas_abi.apps.nexus.apps.api.app.services.orchestrations.handlers import (
+    router as workspace_orchestrations_router,
 )
 from naas_abi.apps.nexus.apps.api.app.services.platform.handlers import (
     router as platform_router,
@@ -66,8 +89,24 @@ from naas_abi.apps.nexus.apps.api.app.services.skills.handlers import router as 
 from naas_abi.apps.nexus.apps.api.app.services.slides.handlers import router as slides_router
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.handlers import router as sysadmin_router
 from naas_abi.apps.nexus.apps.api.app.services.tasks.handlers import router as tasks_router
+from naas_abi.apps.nexus.apps.api.app.services.tenant.handlers import router as tenant_router
+from naas_abi.apps.nexus.apps.api.app.services.vectors.handlers import (
+    router as vectors_router,
+)
+from naas_abi.apps.nexus.apps.api.app.services.view_as.adapters.primary.view_as__primary_adapter__FastAPI import (  # noqa: E501
+    router as view_as_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.workflows.handlers import (
     router as workflows_router,
+)
+from naas_abi.apps.nexus.apps.api.app.services.workflows.handlers import (
+    workspace_router as workspace_workflows_router,
+)
+from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.handlers import (
+    router as workspace_activity_router,
+)
+from naas_abi.apps.nexus.apps.api.app.services.workspace_move.handlers import (
+    router as workspace_move_router,
 )
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.handlers import (
     router as workspaces_router,
@@ -77,11 +116,33 @@ api_router = APIRouter()
 
 # Include endpoint routers
 api_router.include_router(auth_router, prefix="/auth", tags=["auth"])
+# Personal API keys and their token endpoint: session-only, like the account.
+api_router.include_router(api_keys_router, prefix="/iam", tags=["iam"])
+# The IAM admin pages: policies, attachments, groups, service accounts, approvals.
+api_router.include_router(iam_admin_router, prefix="/iam/admin", tags=["iam-admin"])
+# View as another person, read-only: session only like the rest of /iam.
+api_router.include_router(view_as_router, prefix="/iam/view-as", tags=["iam-view-as"])
+# Sign-in through the engine's identity providers, next to the built-in login.
+api_router.include_router(oidc_router, prefix="/auth/oidc", tags=["auth"])
 api_router.include_router(organizations.router, prefix="/organizations", tags=["organizations"])
 api_router.include_router(
     organizations.public_router, prefix="/organizations", tags=["organizations-public"]
 )
 api_router.include_router(workspaces_router, prefix="/workspaces", tags=["workspaces"])
+# The workspace's recent changes (the Activity panel), each shown to who may read it.
+api_router.include_router(workspace_activity_router, prefix="/workspaces", tags=["workspaces"])
+# A workspace's move to another organization: the plan, then the move (#1859).
+api_router.include_router(workspace_move_router, prefix="/workspaces", tags=["workspaces"])
+# Workspace settings › Features and › Files, and the offer ("<W> access") of the policy page.
+api_router.include_router(feature_access_router, prefix="/workspaces", tags=["workspaces"])
+api_router.include_router(platform_feature_access_router, prefix="/platform", tags=["platform"])
+# Organization › Access › Features, Services and Modules: the same on "<O> access".
+api_router.include_router(
+    org_feature_access_router, prefix="/organizations", tags=["organizations"]
+)
+# Invitations through the engine's identity providers, and IdP groups bound to roles.
+api_router.include_router(invitations_router, prefix="/invitations", tags=["invitations"])
+api_router.include_router(idp_groups_router, prefix="/idp-groups", tags=["invitations"])
 api_router.include_router(chat_router, prefix="/chat", tags=["chat"])
 api_router.include_router(
     coding_environment_router, prefix="/coding-environments", tags=["coding-environments"]
@@ -93,6 +154,8 @@ api_router.include_router(tasks_router, prefix="/tasks", tags=["tasks"])
 api_router.include_router(openai_gateway_router, prefix="/v1", tags=["openai"])
 api_router.include_router(code_review_router, prefix="/code-review", tags=["code-review"])
 api_router.include_router(platform_router, prefix="/platform", tags=["platform"])
+# Platform Settings > Drives: the storage backends, read-only.
+api_router.include_router(drives_router, prefix="/platform/drives", tags=["platform"])
 api_router.include_router(search.router, prefix="/search", tags=["search"])
 api_router.include_router(ontology.router, prefix="/ontology", tags=["ontology"])
 api_router.include_router(graph.router, prefix="/graph", tags=["graph"])
@@ -111,14 +174,29 @@ api_router.include_router(maps_basemaps_router, prefix="/maps/basemaps", tags=["
 api_router.include_router(maps_catalog_router, prefix="/maps/catalog", tags=["maps"])
 api_router.include_router(maps_permissions_router, prefix="/maps/permissions", tags=["maps"])
 api_router.include_router(datasets_router, prefix="/datasets", tags=["datasets"])
+api_router.include_router(vectors_router, prefix="/vectors", tags=["vectors"])
 api_router.include_router(secrets.router, prefix="/secrets", tags=["secrets"])
 api_router.include_router(providers_router, prefix="/providers", tags=["providers"])
 api_router.include_router(websocket.router, prefix="/websocket", tags=["websocket"])
-api_router.include_router(abi.router, prefix="/abi", tags=["abi"])
-api_router.include_router(tenant.router, prefix="/tenant", tags=["tenant"])
+api_router.include_router(tenant_router, prefix="/tenant", tags=["tenant"])
 api_router.include_router(transcribe.router, prefix="/transcribe", tags=["transcribe"])
 api_router.include_router(speech.router, prefix="/speech", tags=["speech"])
 api_router.include_router(analytics.router, prefix="/analytics", tags=["analytics"])
+# Analytics of an organization and of a workspace (their settings' Analytics section).
+api_router.include_router(
+    analytics.organization_router, prefix="/organizations", tags=["analytics"]
+)
+api_router.include_router(analytics.workspace_router, prefix="/workspaces", tags=["analytics"])
 api_router.include_router(admin.router, prefix="/admin", tags=["admin"])
+# Platform Settings > Users: every account and its lifecycle.
+api_router.include_router(accounts_router, prefix="/admin/users", tags=["admin"])
 api_router.include_router(sysadmin_router, prefix="/admin/system", tags=["sysadmin"])
 api_router.include_router(workflows_router, prefix="/workflows", tags=["workflows"])
+api_router.include_router(
+    workspace_workflows_router, prefix="/workspaces/{workspace_id}/workflows", tags=["workflows"]
+)
+api_router.include_router(
+    workspace_orchestrations_router,
+    prefix="/workspaces/{workspace_id}/orchestrations",
+    tags=["orchestrations"],
+)

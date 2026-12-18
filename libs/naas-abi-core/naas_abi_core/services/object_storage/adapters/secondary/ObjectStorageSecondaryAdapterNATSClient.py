@@ -9,10 +9,10 @@ Shared connection, token, timeout, and reply handling live in
 ``naas_abi_core.engine.nats_rpc.NatsRPCClient``. Calls are never replayed
 by the transport after failure; a timeout may hide a completed operation.
 
-Stage 1 auth model (see ``naas_abi_core.engine.nats_auth``): a JWT asserting
-``service_identity`` is issued once and attached on the ``Nats-Auth-Token``
-header of every request, reissued only when it is close to expiry rather
-than on every call. ``ObjectStoragePrimaryAdapterNATS`` must read the token
+Auth (see ``naas_abi_core.engine.nats_auth``): the client's credentials
+(the engine's own tokens, or a service key's) put an ES256 engine token on
+the ``Nats-Auth-Token`` header of every request, renewed at half its
+life. ``ObjectStoragePrimaryAdapterNATS`` must read the token
 from that exact header -- both sides read ``AUTH_HEADER`` from
 ``object_storage_nats_contract``, a neutral module neither adapter owns, so
 this file never has to import from the primary adapter's module (or vice
@@ -33,9 +33,11 @@ from queue import Queue
 from typing import BinaryIO
 
 from naas_abi_core import logger
+from naas_abi_core.engine.nats_auth import TokenSource
 from naas_abi_core.engine.nats_rpc import NatsRPCClient
 from naas_abi_core.proto.common.v1 import common_pb2
 from naas_abi_core.proto.object_storage.v1 import object_storage_pb2
+from naas_abi_core.services.iam.enforcement import raise_authorization_error
 from naas_abi_core.services.object_storage.adapters.object_storage_nats_contract import (
     AUTH_HEADER,
     SUBJECT_PREFIX,
@@ -44,6 +46,8 @@ from naas_abi_core.services.object_storage.ObjectStoragePort import (
     Exceptions,
     IObjectStorageAdapter,
     ObjectMetaData,
+    ObjectSummaries,
+    ObjectSummary,
 )
 from naas_abi_proto.transfer.v1 import transfer_pb2 as transfer_pb
 from naas_abi_sdk.telemetry import transfer_span
@@ -81,6 +85,9 @@ def _raise_for_error(error: common_pb2.CallError) -> None:
     encodes errors -- the generic adapter contract test asserts on the real
     exception types, not on the wire code.
     """
+    raise_authorization_error(error.code, error.message)
+    if error.code == "INVALID_ARGUMENT":
+        raise Exceptions.InvalidObjectPath(error.message)
     if error.code == "OBJECT_NOT_FOUND":
         raise Exceptions.ObjectNotFound(error.message)
     if error.code == "OBJECT_ALREADY_EXISTS":
@@ -98,14 +105,12 @@ class ObjectStorageSecondaryAdapterNATSClient(NatsRPCClient, IObjectStorageAdapt
     def __init__(
         self,
         nats_url: str,
-        jwt_secret: str,
-        service_identity: str,
+        credentials: TokenSource,
         timeout_seconds: float = 10.0,
     ) -> None:
         super().__init__(
             nats_url,
-            jwt_secret,
-            service_identity,
+            credentials,
             timeout_seconds,
             auth_header=AUTH_HEADER,
         )
@@ -306,6 +311,45 @@ class ObjectStorageSecondaryAdapterNATSClient(NatsRPCClient, IObjectStorageAdapt
             for key in keys:
                 queue.put(key)
         return keys
+
+    def list_objects_recursive_summaries(
+        self,
+        prefix: str,
+        max_objects: int | None = None,
+        max_bytes: int | None = None,
+    ) -> ObjectSummaries:
+        request = object_storage_pb2.ListObjectsRecursiveRequest(
+            context=self._context(), prefix=prefix, with_sizes=True
+        )
+        if max_objects is not None:
+            request.max_objects = max_objects
+        if max_bytes is not None:
+            request.max_bytes = max_bytes
+        response = self._call(
+            f"{SUBJECT_PREFIX}.list_objects_recursive",
+            request,
+            object_storage_pb2.ListObjectsRecursiveResponse,
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+        if not response.HasField("summaries"):
+            # A serving engine older than ``with_sizes`` answered the keys alone.
+            raise NotImplementedError(
+                "The serving engine does not list object sizes: update it"
+            )
+        return ObjectSummaries(
+            objects=[
+                ObjectSummary(
+                    path=item.path,
+                    size_bytes=item.size_bytes,
+                    modified_time=item.modified_time.ToDatetime(tzinfo=UTC)
+                    if item.HasField("modified_time")
+                    else None,
+                )
+                for item in response.summaries.objects
+            ],
+            truncated=response.summaries.truncated,
+        )
 
     def get_object_metadata(self, prefix: str, key: str) -> ObjectMetaData:
         request = object_storage_pb2.GetObjectMetadataRequest(

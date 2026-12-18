@@ -79,6 +79,9 @@ class S3StyleAdapter(IObjectStorageAdapter):
     def list_objects_recursive(self, prefix, queue=None):
         return sorted(k for k in self.objects if k.startswith(prefix))
 
+    def list_objects_recursive_summaries(self, prefix, max_objects=None, max_bytes=None):
+        raise NotImplementedError("not used by these tests")
+
     def get_object_metadata(self, prefix, key):
         self.metadata_calls += 1
         data = self.get_object(prefix, key)

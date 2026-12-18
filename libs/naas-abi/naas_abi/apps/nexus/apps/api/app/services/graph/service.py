@@ -1,25 +1,31 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
+import os
 import re
 import shutil
 import threading
-import unicodedata
+import time
 import uuid
+import weakref
 from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 from naas_abi import ABIModule
+from naas_abi.apps.nexus.apps.api.app.services.coordination.runtime import INVALIDATION
 from naas_abi.apps.nexus.apps.api.app.services.graph.access import (
-    OWNER_PREDICATE,
     GraphAccessScope,
     workspace_graph_operation,
+)
+from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.nexus_catalog import (
+    NexusCatalogStore,
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.scoped_store import (
     WorkspaceGraphStore,
@@ -39,42 +45,108 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
     DiscoveryRelationTypeData,
     GraphAccessError,
     GraphAnalysisData,
+    GraphConflictError,
     GraphDetailData,
     GraphEdgeData,
     GraphExportData,
     GraphInfoData,
     GraphKpisData,
+    GraphNameInvalidError,
+    GraphNameTakenError,
     GraphNetworkData,
     GraphNodeData,
     GraphOverviewData,
     GraphPackData,
     GraphProtectedError,
+    GraphQuerySpecError,
     GraphServiceUnavailableError,
+    IndividualTriple,
+    IndividualValue,
     NetworkSchemaData,
     NetworkSchemaEdgeData,
     NetworkSchemaNodeData,
 )
-from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import sparql_iri
+from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import (
+    sparql_iri,
+    sparql_string_literal,
+)
 from naas_abi.apps.nexus.apps.api.app.services.graph.read_ahead import read_ahead
+from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
+    GRAPH,
+    GraphRecord,
+    GraphStats,
+    IGraphProjector,
+    IGraphReadModelReader,
+)
+from naas_abi.apps.nexus.graph_policy_config import is_nexus_system_graph
+from naas_abi.apps.nexus.ontology_iri import (
+    InvalidGraphSlugError,
+    graph_iri,
+    graph_namespace,
+    graph_slug,
+)
 from naas_abi.ontologies.modules.NexusPlatformOntology import KnowledgeGraph, KnowledgeGraphRole
 from naas_abi_core import logger
+from naas_abi_core.engine.call_context import (
+    as_service_account,
+    current_call_context,
+    use_call_context,
+)
 from naas_abi_core.engine.nats_transfer import thread_frames
 from naas_abi_core.services.cache.CacheFactory import CacheFactory
 from naas_abi_core.services.cache.CachePort import DataType
 from naas_abi_core.services.triple_store.adapters.triple_store_stream_codec import nt_line
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
+from naas_abi_core.utils import rdf_upload
 from rdflib import OWL, RDF, RDFS, XSD, Graph, Literal, Namespace, URIRef
 from rdflib.query import ResultRow
 
 _cache = CacheFactory.CacheFS_find_storage(subpath="nexus/graph")
 
-GRAPH_BASE_URI = URIRef(
-    ABIModule.get_instance().configuration.nexus_config.ontology_base_uri + "graph/"
-)
+# Uploads (``/analyze``, ``/import``): size cap at the route, time cap here.
+GRAPH_UPLOAD_MAX_BYTES = 20 * 1024 * 1024
+GRAPH_UPLOAD_PARSE_SECONDS = 60.0
+
+# New graphs are named ``<namespace>graph/<slug>`` (``ontology_iri``); the system
+# graphs below and the graphs already made keep their IRIs.
+ONTOLOGY_NAMESPACE = str(ABIModule.get_instance().configuration.nexus_config.ontology_base_uri)
+GRAPH_BASE_URI = URIRef(graph_namespace(ONTOLOGY_NAMESPACE))
 NEXUS_GRAPH_URI = URIRef("http://ontology.naas.ai/graph/nexus")
 SCHEMA_GRAPH_URI = URIRef("http://ontology.naas.ai/graph/schema")
 
 _PROTECTED_URIS = {SCHEMA_GRAPH_URI, NEXUS_GRAPH_URI}
+
+
+class GraphReadModel(IGraphProjector, IGraphReadModelReader):
+    """What the graph service needs of the read model: its two ports."""
+
+
+# When a graph's record was made and last changed: what the graphs' list says "Updated".
+DCTERMS_CREATED = URIRef("http://purl.org/dc/terms/created")
+DCTERMS_MODIFIED = URIRef("http://purl.org/dc/terms/modified")
+# A graph's logo in the Nexus graph: a URL (an upload's too), or a path in the storage.
+GRAPH_LOGO = URIRef("http://ontology.naas.ai/nexus/logo")
+GRAPH_LOGO_PATH = URIRef("http://ontology.naas.ai/nexus/logo_path")
+
+
+def _logo_src(logo: str | None) -> str | None:
+    """A graph's logo URL as a browser loads it: a module asset (``src/external/…``, as a
+    workspace's logo may be) from the API's ``/modules/``, an upload (``/uploads/…``) from
+    the API host, any other as it is."""
+    if not logo:
+        return None
+    from naas_abi.apps.nexus.apps.api.app.utils.public_urls import (
+        public_api_host,
+        resolve_stored_asset_url,
+    )
+
+    if logo.startswith("/uploads/"):
+        host = public_api_host()
+        return f"{host.rstrip('/')}{logo}" if host else logo
+    if logo.startswith("src/"):
+        return resolve_stored_asset_url(logo)
+    return logo
+
 
 _OWL_TYPE_MAP: dict[str, str] = {
     str(OWL.NamedIndividual): "named_individual",
@@ -93,28 +165,120 @@ _TYPE_PRIORITY: dict[str, int] = {
 }
 
 
+def _scope_cache_prefix(triple_store: Any) -> str:
+    """``{scope}_{wipe}_{scope_gen}_{graphs_gen}_``, the prefix of a scope's keys.
+
+    ``graphs_gen`` digests the generations of the graphs the scope reads, so a
+    write to a graph moves the keys of the scopes that read it, and no others.
+    Loops over many keys compute it once.
+    """
+    namespace = getattr(triple_store, "cache_namespace", "internal")
+    graphs = _graphs_generation(_readable_graphs(triple_store))
+    return (
+        f"{namespace}_{_GRAPH_CACHE_GENERATION}_{_GRAPH_SCOPE_GENERATIONS.get(namespace, 0)}"
+        f"_{graphs}_"
+    )
+
 
 def _scope_cache_key(triple_store: Any, key: str) -> str:
-    namespace = getattr(triple_store, "cache_namespace", "internal")
-    return f"{namespace}_{_GRAPH_CACHE_GENERATION}_{_GRAPH_SCOPE_GENERATIONS.get(namespace, 0)}_{key}"
+    """``key`` within its scope: :func:`_scope_cache_prefix` + ``key``."""
+    return _scope_cache_prefix(triple_store) + key
 
 
+# Advanced by a full wipe only (clear_graph_service_caches).
 _GRAPH_CACHE_GENERATION = 0
+# Advanced by a workspace's own cache reset (GraphService.clear_cache).
 _GRAPH_SCOPE_GENERATIONS: dict[str, int] = {}
+# One generation per graph, advanced by every write to that graph.
+_GRAPH_GENERATIONS: dict[str, int] = {}
+_GRAPH_GENERATIONS_LOCK = threading.Lock()
+# The channels on which the API processes advance these together (``coordination``).
+CHANNEL_GRAPH = "graph.generation"
+CHANNEL_SCOPE = "graph.scope"
+CHANNEL_WIPE = "graph.wipe"
+
+
+def _readable_graphs(triple_store: Any) -> Any:
+    """The graphs a scoped store reads; None for an unscoped store (every graph)."""
+    return getattr(getattr(triple_store, "scope", None), "readable", None)
+
+
+def _graphs_generation(readable: Any) -> str:
+    with _GRAPH_GENERATIONS_LOCK:
+        written = list(_GRAPH_GENERATIONS.items())
+    if readable is not None:
+        written = [(graph, generation) for graph, generation in written if graph in readable]
+    if not written:
+        return "0"
+    return hashlib.sha256(repr(sorted(written)).encode()).hexdigest()[:16]
+
+
+def _analyze_upload(content: bytes, fmt: str) -> GraphAnalysisData:
+    """Parse an upload (``rdf_upload``, in a child process) and count it by OWL category."""
+    g = rdf_upload.parse_upload(content, fmt, timeout=GRAPH_UPLOAD_PARSE_SECONDS)
+
+    # First pass: determine each subject's primary OWL category from rdf:type triples
+    subject_category: dict[str, str] = {}
+    for s, p, o in g:
+        if p == RDF.type:
+            s_str = str(s)
+            new_cat = _OWL_TYPE_MAP.get(str(o), "unknown")
+            current = subject_category.get(s_str, "unknown")
+            if _TYPE_PRIORITY.get(new_cat, 0) > _TYPE_PRIORITY.get(current, 0):
+                subject_category[s_str] = new_cat
+
+    # Second pass: accumulate triples and collect unique subject sets per category
+    _cats = (
+        "named_individual",
+        "class",
+        "object_property",
+        "datatype_property",
+        "restriction",
+        "unknown",
+    )
+    triple_counts: dict[str, int] = dict.fromkeys(_cats, 0)
+    subject_sets: dict[str, set[str]] = {c: set() for c in _cats}
+
+    for s, _p, _o in g:
+        cat = subject_category.get(str(s), "unknown")
+        triple_counts[cat] += 1
+        subject_sets[cat].add(str(s))
+
+    return GraphAnalysisData(
+        total_triples=len(g),
+        total_subjects=sum(len(v) for v in subject_sets.values()),
+        named_individuals_subjects=len(subject_sets["named_individual"]),
+        named_individuals_triples=triple_counts["named_individual"],
+        classes_subjects=len(subject_sets["class"]),
+        classes_triples=triple_counts["class"],
+        object_properties_subjects=len(subject_sets["object_property"]),
+        object_properties_triples=triple_counts["object_property"],
+        datatype_properties_subjects=len(subject_sets["datatype_property"]),
+        datatype_properties_triples=triple_counts["datatype_property"],
+        restrictions_subjects=len(subject_sets["restriction"]),
+        restrictions_triples=triple_counts["restriction"],
+        unknown_subjects=len(subject_sets["unknown"]),
+        unknown_triples=triple_counts["unknown"],
+    )
+
+
+def _individuals_of_upload(content: bytes, fmt: str) -> Graph:
+    """The triples of an upload whose subject is an ``owl:NamedIndividual``."""
+    g = rdf_upload.parse_upload(content, fmt, timeout=GRAPH_UPLOAD_PARSE_SECONDS)
+    individual_subjects: set[URIRef] = set()
+    for s, p, o in g:
+        if p == RDF.type and o == OWL.NamedIndividual and isinstance(s, URIRef):
+            individual_subjects.add(s)
+
+    individual_graph = Graph()
+    for s, p, o in g:
+        if isinstance(s, URIRef) and s in individual_subjects:
+            individual_graph.add((s, p, o))
+    return individual_graph
+
 
 def _detect_rdf_format(filename: str) -> str:
-    fname = filename.lower()
-    if fname.endswith(".ttl"):
-        return "turtle"
-    if fname.endswith(".owl") or fname.endswith(".rdf"):
-        return "xml"
-    if fname.endswith(".nt"):
-        return "nt"
-    if fname.endswith(".n3"):
-        return "n3"
-    if fname.endswith(".jsonld") or fname.endswith(".json"):
-        return "json-ld"
-    return "turtle"
+    return rdf_upload.format_for_filename(filename)
 
 
 _BFO_BUCKET_ROOTS_VALUES = " ".join(
@@ -140,29 +304,23 @@ _ABI_NS = "http://ontology.naas.ai/abi/"
 _ABI_TO_BFO_BUCKET_ROOT: dict[str, str] = {
     f"{_ABI_NS}{abi_name}": f"http://purl.obolibrary.org/obo/{bfo_id}"
     for abi_name, bfo_id in (
-        ("MaterialEntity", "BFO_0000040"),                  # WHO
-        ("Site", "BFO_0000029"),                            # WHERE
+        ("MaterialEntity", "BFO_0000040"),  # WHO
+        ("Site", "BFO_0000029"),  # WHERE
         ("GenericallyDependentContinuant", "BFO_0000031"),  # HOW WE KNOW
-        ("Quality", "BFO_0000019"),                         # HOW IT IS
-        ("Role", "BFO_0000017"),                            # WHY
-        ("Disposition", "BFO_0000017"),                     # WHY
-        ("Process", "BFO_0000015"),                         # WHAT
-        ("TemporalRegion", "BFO_0000008"),                  # WHEN
-        ("TemporalInstant", "BFO_0000008"),                 # zero-dim ⊆ temporal region
+        ("Quality", "BFO_0000019"),  # HOW IT IS
+        ("Role", "BFO_0000017"),  # WHY
+        ("Disposition", "BFO_0000017"),  # WHY
+        ("Process", "BFO_0000015"),  # WHAT
+        ("TemporalRegion", "BFO_0000008"),  # WHEN
+        ("TemporalInstant", "BFO_0000008"),  # zero-dim ⊆ temporal region
     )
 }
 _ABI_BUCKET_VALUES = " ".join(f"<{iri}>" for iri in _ABI_TO_BFO_BUCKET_ROOT)
 
 
 def _escape_sparql_string(value: str) -> str:
-    return value.replace("\\", "\\\\").replace('"', '\\"')
-
-
-def _slugify(value: str) -> str:
-    normalized = unicodedata.normalize("NFKD", value)
-    ascii_value = normalized.encode("ascii", "ignore").decode("ascii")
-    cleaned = re.sub(r"[^\w\s-]", "", ascii_value).strip().lower()
-    return re.sub(r"[-\s]+", "-", cleaned)
+    """``value`` escaped for the inside of a double-quoted SPARQL string."""
+    return sparql_string_literal(value)[1:-1]
 
 
 @_cache(
@@ -287,7 +445,8 @@ def _refresh_in_background(key: str, builder: Callable[..., Any], **kwargs: Any)
                 _REBUILDS_IN_FLIGHT.discard(key)
 
     try:
-        _REBUILD_EXECUTOR.submit(_run)
+        # The refresh runs as the caller the request named: the kernel checks it.
+        _REBUILD_EXECUTOR.submit(contextvars.copy_context().run, _run)
     except Exception as exc:  # noqa: BLE001 - executor shutting down
         logger.warning(f"Could not schedule background refresh of {key!r}: {exc}")
         with _REBUILDS_LOCK:
@@ -328,16 +487,13 @@ _EXPLORER_FAILED_METRIC_TTL = timedelta(hours=1)
 _EXPLORER_SNAPSHOT_WAIT_SECONDS = 4.0
 # One lane: snapshots are full-graph scans, so they run strictly one at a time
 # across all requests and workspaces rather than competing for Fuseki.
-_EXPLORER_SNAPSHOT_LANE = ThreadPoolExecutor(
-    max_workers=1, thread_name_prefix="explorer-snapshot"
-)
+_EXPLORER_SNAPSHOT_LANE = ThreadPoolExecutor(max_workers=1, thread_name_prefix="explorer-snapshot")
 _EXPLORER_SNAPSHOT_JOBS: dict[str, Future[Any]] = {}
 
 
 def _build_explorer_snapshot(
     key: str, store: Any, graph_uri: str, previous: dict[str, Any] | None
 ) -> dict[str, Any]:
-    from datetime import UTC, datetime
 
     from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import graph_snapshot
 
@@ -371,7 +527,12 @@ def _schedule_explorer_snapshot(
         if job is not None and not job.done():
             return job
         job = _EXPLORER_SNAPSHOT_LANE.submit(
-            _build_explorer_snapshot, key, store, graph_uri, previous
+            contextvars.copy_context().run,
+            _build_explorer_snapshot,
+            key,
+            store,
+            graph_uri,
+            previous,
         )
         _EXPLORER_SNAPSHOT_JOBS[key] = job
 
@@ -431,10 +592,11 @@ def _batch_ontology_labels(triple_store: TripleStoreService, uris: Iterable[str]
     """
     labels: dict[str, str] = {}
     missing: list[str] = []
+    prefix = _scope_cache_prefix(triple_store)
     for uri in dict.fromkeys(uris):  # de-dupe, preserve order
         if not uri:
             continue
-        hit, value = _cache_lookup(_scope_cache_key(triple_store, f"ontology_label_{uri}"), _ONTOLOGY_LABEL_TTL)
+        hit, value = _cache_lookup(f"{prefix}ontology_label_{uri}", _ONTOLOGY_LABEL_TTL)
         if hit and isinstance(value, str):
             labels[uri] = value
         else:
@@ -469,7 +631,7 @@ def _batch_ontology_labels(triple_store: TripleStoreService, uris: Iterable[str]
             label = labels.get(uri) or _uri_fragment(uri)
             labels[uri] = label
             try:
-                _cache.set_json(_scope_cache_key(triple_store, f"ontology_label_{uri}"), label)
+                _cache.set_json(f"{prefix}ontology_label_{uri}", label)
             except Exception:
                 pass
 
@@ -486,10 +648,11 @@ def _batch_bfo_parents(
     """
     parents: dict[str, str] = {}
     missing: list[str] = []
+    prefix = _scope_cache_prefix(triple_store)
     for class_uri in dict.fromkeys(class_uris):
         if not class_uri:
             continue
-        hit, cached = _cache_lookup(_scope_cache_key(triple_store, f"bfo_parent_{class_uri}"), _BFO_PARENT_TTL)
+        hit, cached = _cache_lookup(f"{prefix}bfo_parent_{class_uri}", _BFO_PARENT_TTL)
         if not hit:
             missing.append(class_uri)
             continue
@@ -528,23 +691,263 @@ def _batch_bfo_parents(
             parent = parents.get(class_uri, "")
             parents[class_uri] = parent
             try:
-                _cache.set_json(_scope_cache_key(triple_store, f"bfo_parent_{class_uri}"), parent or None)
+                _cache.set_json(f"{prefix}bfo_parent_{class_uri}", parent or None)
             except Exception:
                 pass
 
     return parents
 
 
-def _invalidate_graph_cache(graph_uri: str) -> None:
-    """Bump the shared generation so every scoped cache key misses.
+def _stats_snapshot(graph_uri: str, stats: GraphStats | None) -> dict[str, Any] | None:
+    """A read model's stats as the Explorer's snapshot of the graph (``None``: pending)."""
+    if stats is None or not stats.data:
+        return None
+    return {
+        **stats.data,
+        "graph_uri": graph_uri,
+        "unavailable": list(stats.data.get("unavailable") or []),
+        "unreadable_predicates": list(stats.data.get("unreadable_predicates") or []),
+        "computed_at": stats.computed_at.isoformat(),
+    }
 
-    Keys are namespaced as ``{scope}_{global}_{scope_gen}_{logical}``. A graph may
-    be readable in many workspaces, so writes advance the global generation rather
-    than deleting stale unscoped keys that are no longer written.
+
+def _invalidate_graph_cache(graph_uri: str) -> None:
+    """Advance ``graph_uri``'s generation: the keys of every scope reading it miss.
+
+    A graph may be readable in many workspaces; each of their keys digests the
+    generations of the graphs it reads (``_scope_cache_key``). Scopes that do
+    not read the graph keep their entries. Keys left behind are removed by the
+    periodic prune, which bounds the cache directory.
     """
+    graph = str(graph_uri)
+    _advance_graph(graph)
+    # The other API processes key the same (shared) cache files (#1795).
+    INVALIDATION.tell_others(CHANNEL_GRAPH, graph)
+    _schedule_cache_prune()
+
+
+def _advance_graph(graph: str | None) -> None:
+    _CATALOG.drop()
+    if graph is None:
+        return
+    with _GRAPH_GENERATIONS_LOCK:
+        _GRAPH_GENERATIONS[graph] = _GRAPH_GENERATIONS.get(graph, 0) + 1
+
+
+def _advance_scope(namespace: str | None) -> None:
+    _CATALOG.drop()
+    if namespace is None:
+        return
+    with _GRAPH_GENERATIONS_LOCK:
+        _GRAPH_SCOPE_GENERATIONS[namespace] = _GRAPH_SCOPE_GENERATIONS.get(namespace, 0) + 1
+
+
+def _advance_wipe(_key: str | None = None) -> None:
     global _GRAPH_CACHE_GENERATION
-    _ = graph_uri
-    _GRAPH_CACHE_GENERATION += 1
+    _CATALOG.drop()
+    with _GRAPH_GENERATIONS_LOCK:
+        _GRAPH_CACHE_GENERATION += 1
+        _GRAPH_SCOPE_GENERATIONS.clear()
+
+
+# How long this process keeps Nexus's graph catalog when nothing drops it: the bound
+# on a change no invalidation reaches (the engine's own pipeline writing graph/nexus,
+# a broadcast lost while the bus restarts).
+CATALOG_TTL_SECONDS = 30.0
+
+
+class _CatalogCache:
+    """Nexus's graph catalog (the ``KnowledgeGraph`` rows of ``graph/nexus``), kept in
+    this API process per catalog store (#1849). Broadcast treatment (ADR
+    ``20261204_nexus_multi_process_state``, row 14a).
+
+    The rows are the same for every caller: the catalog is read as ``api`` for no user
+    (``NexusCatalogStore``), from the unscoped store, so no workspace's view enters
+    them. Each caller's view (``GraphService.list_graphs``) is applied to them on every
+    call. They are a tuple of frozen ``GraphInfoData``: a caller cannot change them.
+
+    Dropped by every change of the graph generations (``_advance_graph``,
+    ``_advance_scope``, ``_advance_wipe``): a write to any graph, a workspace's cache
+    reset and a full wipe, in this process or heard from another (``graph.*``
+    channels); otherwise kept ``CATALOG_TTL_SECONDS``. Concurrent misses share one
+    read (single flight); a read that overlaps a drop is returned to its callers but
+    not kept, and a failed one is not kept.
+    """
+
+    def __init__(self, ttl_seconds: float, clock: Callable[[], float] = time.monotonic) -> None:
+        self._ttl_seconds = ttl_seconds
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._generation = 0
+        self._rows: weakref.WeakKeyDictionary[Any, tuple[int, float, tuple[GraphInfoData, ...]]]
+        self._rows = weakref.WeakKeyDictionary()
+        # id(store) -> (generation, store, the read in flight)
+        self._reading: dict[int, tuple[int, Any, Future[tuple[GraphInfoData, ...]]]] = {}
+
+    def drop(self) -> None:
+        with self._lock:
+            self._generation += 1
+            self._rows.clear()
+
+    def rows(
+        self, store: Any, read: Callable[[Any], tuple[GraphInfoData, ...]]
+    ) -> tuple[GraphInfoData, ...]:
+        try:
+            weakref.ref(store)
+            hash(store)
+        except TypeError:  # a store that cannot be a key is read every time
+            return read(store)
+        with self._lock:
+            kept = self._rows.get(store)
+            if kept is not None and kept[0] == self._generation and self._clock() < kept[1]:
+                return kept[2]
+            generation = self._generation
+            flight = self._reading.get(id(store))
+            leading = flight is None or flight[0] != generation or flight[1] is not store
+            if leading:
+                future: Future[tuple[GraphInfoData, ...]] = Future()
+                self._reading[id(store)] = (generation, store, future)
+            else:
+                assert flight is not None
+                future = flight[2]
+        if not leading:
+            return future.result()
+        try:
+            found = tuple(read(store))
+        except BaseException as exc:
+            self._landed(store, future)
+            future.set_exception(exc)
+            raise
+        expires = self._clock() + self._ttl_seconds
+        self._landed(store, future)
+        with self._lock:
+            if self._generation == generation:
+                self._rows[store] = (generation, expires, found)
+        future.set_result(found)
+        return found
+
+    def _landed(self, store: Any, future: Future[tuple[GraphInfoData, ...]]) -> None:
+        with self._lock:
+            flight = self._reading.get(id(store))
+            if flight is not None and flight[2] is future:
+                del self._reading[id(store)]
+
+
+_CATALOG = _CatalogCache(CATALOG_TTL_SECONDS)
+
+
+def _read_catalog(store: Any) -> tuple[GraphInfoData, ...]:
+    """Every ``KnowledgeGraph`` of Nexus's catalog, one per row (label, role, description,
+    last change: ``dcterms:modified``, else ``created``), as ``api``."""
+    from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import catalog_update_dates
+
+    query = f"""
+    PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+    PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+    PREFIX nexus: <http://ontology.naas.ai/nexus/>
+    SELECT DISTINCT ?uri ?label ?role_label ?description
+    WHERE {{
+        GRAPH <{NEXUS_GRAPH_URI}> {{
+            ?uri rdf:type <{KnowledgeGraph._class_uri}> .
+            OPTIONAL {{ ?uri rdfs:label ?label . }}
+            OPTIONAL {{ ?uri nexus:description ?description . }}
+            OPTIONAL {{
+                ?uri nexus:hasKnowledgeGraphRole ?role_uri .
+                ?role_uri rdfs:label ?role_label .
+            }}
+        }}
+    }}
+    """
+    catalog = NexusCatalogStore(store)
+    dates = catalog_update_dates(catalog, str(NEXUS_GRAPH_URI), KnowledgeGraph._class_uri)
+    rows: list[GraphInfoData] = []
+    for row in catalog.query(query):
+        assert isinstance(row, ResultRow)
+        graph_uri = str(row.uri)
+        graph_id = graph_uri.split("/")[-1]
+        rows.append(
+            GraphInfoData(
+                id=graph_id,
+                uri=graph_uri,
+                label=str(row.label) if row.label else graph_id,
+                role_label=(
+                    str(row.role_label).strip().lower() if row.role_label is not None else "unknown"
+                )
+                or "unknown",
+                updated_at=dates.get(graph_uri),
+                description=str(row.description) if row.description else None,
+            )
+        )
+    return tuple(rows)
+
+
+# What another API process wrote, reset or wiped moves this process's keys too: the
+# generations differ between processes, so any change of the digest is enough.
+INVALIDATION.on(CHANNEL_GRAPH, _advance_graph)
+INVALIDATION.on(CHANNEL_SCOPE, _advance_scope)
+INVALIDATION.on(CHANNEL_WIPE, _advance_wipe)
+
+
+# The derived-cache directory is bounded: entries older than this, then the
+# oldest beyond the count, are removed, at most once per interval.
+_CACHE_MAX_ENTRIES = 20_000
+_CACHE_MAX_AGE = timedelta(days=7)
+_CACHE_PRUNE_INTERVAL_SECONDS = 600.0
+_CACHE_PRUNE_LOCK = threading.Lock()
+_cache_pruned_at: float | None = None
+
+
+def _prune_cache_dir(
+    cache_dir: str,
+    *,
+    max_entries: int = _CACHE_MAX_ENTRIES,
+    max_age: timedelta = _CACHE_MAX_AGE,
+    now: float | None = None,
+) -> int:
+    """Remove the entries of ``cache_dir`` past ``max_age``, then the oldest
+    beyond ``max_entries``. Returns how many were removed."""
+    entries: list[tuple[float, str]] = []
+    try:
+        with os.scandir(cache_dir) as scan:
+            for entry in scan:
+                try:
+                    if entry.is_file():
+                        entries.append((entry.stat().st_mtime, entry.path))
+                except OSError:
+                    continue
+    except OSError:
+        return 0
+    current = time.time() if now is None else now
+    oldest_kept = current - max_age.total_seconds()
+    expired = [path for mtime, path in entries if mtime < oldest_kept]
+    kept = sorted((mtime, path) for mtime, path in entries if mtime >= oldest_kept)
+    excess = [path for _, path in kept[: max(0, len(kept) - max_entries)]]
+    removed = 0
+    for path in expired + excess:
+        try:
+            os.unlink(path)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def _schedule_cache_prune() -> None:
+    """Prune the cache directories off the request path, once per interval."""
+    global _cache_pruned_at
+    now = time.monotonic()
+    with _CACHE_PRUNE_LOCK:
+        if _cache_pruned_at is not None and now - _cache_pruned_at < _CACHE_PRUNE_INTERVAL_SECONDS:
+            return
+        _cache_pruned_at = now
+    for _, adapter in _cache._adapters:
+        cache_dir = getattr(adapter, "cache_dir", None)
+        if not cache_dir:
+            continue
+        try:
+            _REBUILD_EXECUTOR.submit(_prune_cache_dir, cache_dir)
+        except RuntimeError:  # executor shutting down
+            return
 
 
 def clear_graph_service_caches() -> None:
@@ -554,9 +957,8 @@ def clear_graph_service_caches() -> None:
     refresh: schema-derived caches (``bfo_parent_*``, ``property_kind_*``,
     ``ontology_label_*``) keep a 1-day TTL and can outlive ontology edits.
     """
-    global _GRAPH_CACHE_GENERATION
-    _GRAPH_CACHE_GENERATION += 1
-    _GRAPH_SCOPE_GENERATIONS.clear()
+    _advance_wipe()
+    INVALIDATION.tell_others(CHANNEL_WIPE)
     for _, adapter in _cache._adapters:
         cache_dir = getattr(adapter, "cache_dir", None)
         if cache_dir and Path(cache_dir).exists():
@@ -1333,7 +1735,7 @@ def _build_network_from_subject_graph(
 #     lambda triple_store, workspace_id, graph_names, graph_filters: (
 #         f"list_individuals_{str(triple_store)}_{workspace_id}_{str(graph_names)}_{str(graph_filters)}"
 #     ),
-#     DataType.PICKLE,
+#     DataType.JSON,
 #     ttl=timedelta(days=1),
 # )
 def _list_individuals(
@@ -1826,7 +2228,7 @@ def _normalize_role_label(role_label: str | None) -> str:
 
 
 def _get_or_create_knowledge_graph_role(
-    store: TripleStoreService, role_label: str
+    store: NexusCatalogStore, role_label: str
 ) -> KnowledgeGraphRole:
     normalized = _normalize_role_label(role_label)
     if normalized == "admin":
@@ -1839,7 +2241,7 @@ def _get_or_create_knowledge_graph_role(
         GRAPH <{NEXUS_GRAPH_URI}> {{
             ?role rdf:type nexus:KnowledgeGraphRole ;
                   rdfs:label ?label .
-            FILTER(LCASE(STR(?label)) = "{normalized}")
+            FILTER(LCASE(STR(?label)) = "{_escape_sparql_string(normalized)}")
         }}
     }}
     LIMIT 1
@@ -1854,24 +2256,72 @@ def _get_or_create_knowledge_graph_role(
     return role
 
 
+_IRI = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:[^\s<>\"{}|\\^`]+$")
+
+
+def _require_iri(value: str) -> None:
+    """An IRI safe to put between ``<>`` in SPARQL; else ``GraphQuerySpecError``."""
+    if not _IRI.match(value or ""):
+        raise GraphQuerySpecError(f"Not an IRI: {value!r}")
+
+
+def _individual_objects(store: Any, subject: URIRef, graph: URIRef) -> list[tuple[Any, Any]]:
+    rows = store.query(f"SELECT ?p ?o WHERE {{ GRAPH <{graph}> {{ <{subject}> ?p ?o }} }}")
+    return [(row.p, row.o) for row in rows if isinstance(row, ResultRow)]
+
+
+def _individual_triples(store: Any, uri: URIRef, graph: URIRef) -> list[tuple[Any, Any, Any]]:
+    """The triples of ``graph`` with ``uri`` as subject, then those with it as object."""
+    found = [(uri, p, o) for p, o in _individual_objects(store, uri, graph)]
+    rows = store.query(f"SELECT ?s ?p WHERE {{ GRAPH <{graph}> {{ ?s ?p <{uri}> }} }}")
+    seen = set(found)
+    for row in rows:
+        if isinstance(row, ResultRow) and (row.s, row.p, uri) not in seen:
+            found.append((row.s, row.p, uri))
+    return found
+
+
 class GraphService:
     def __init__(
         self,
         triple_store_getter: Callable[[], TripleStoreService] | None = None,
         access_scope: GraphAccessScope | None = None,
+        read_model: GraphReadModel | None = None,
     ) -> None:
         self._triple_store_getter = triple_store_getter
         self.access_scope = access_scope
+        # The read model (#1737): told of every write, read by the list, KPI and search
+        # paths. None: those read the triple store, as before.
+        self.read_model = read_model
 
     # ── Internal ──────────────────────────────────────────────────────────────
 
     def for_scope(self, scope: GraphAccessScope) -> GraphService:
-        return GraphService(self._get_catalog_store, access_scope=scope)
+        return GraphService(self._get_catalog_store, access_scope=scope, read_model=self.read_model)
+
+    async def _projected(self, iri: str, change: str) -> None:
+        """Tell the read model of a successful write. Never raises: the write stands,
+        the reconciliation repairs a projection that failed."""
+        if self.read_model is None:
+            return
+        try:
+            if change == "written":
+                await self.read_model.graph_written(iri)
+            elif change == "removed":
+                await self.read_model.graph_removed(iri)
+            else:
+                await self.read_model.graph_data_changed(iri)
+        except Exception as exc:  # noqa: BLE001 - a projection never fails the write
+            logger.warning(f"Read model: projecting {iri} ({change}) failed: {exc}")
 
     def _get_triple_store(self) -> Any:
         if self.access_scope is None:
             raise GraphAccessError("A workspace graph scope is required")
         return WorkspaceGraphStore(self._get_catalog_store(), self.access_scope)
+
+    def _get_nexus_store(self) -> NexusCatalogStore:
+        """Nexus's application graph (labels, roles, view filters): Nexus's own."""
+        return NexusCatalogStore(self._get_catalog_store())
 
     def _get_catalog_store(self) -> TripleStoreService:
         if self._triple_store_getter is not None:
@@ -1895,7 +2345,7 @@ class GraphService:
             snapshot_class_counts,
         )
 
-        packs = await self.list_graphs(workspace_id)
+        packs = await self._explorer_packs(workspace_id)
         # Empty client selection = all readable graphs.
         graphs_for_catalog = resolve_graphs(packs, graph_uris)
         # Class counts come from the same per-graph snapshots as the dashboard
@@ -1903,33 +2353,48 @@ class GraphService:
         # scan of every graph that competes with them for Fuseki. Graphs still
         # computing are listed in ``pending``; the sidebar polls until empty.
         store = self._get_catalog_store()
-        snapshots = await asyncio.to_thread(
-            _explorer_snapshots,
-            store,
-            self._explorer_snapshot_keys(graphs_for_catalog),
-            _EXPLORER_SNAPSHOT_WAIT_SECONDS,
-        )
+        snapshots = await self._graph_snapshots(graphs_for_catalog)
         ready = [snap for snap in snapshots.values() if snap is not None]
-        result = await asyncio.to_thread(
-            lambda: catalog(
+        class_counts = snapshot_class_counts(ready)
+        # The classes' labels and hierarchy cost two store reads (a property path over
+        # the schema): kept per graphs and counts, in the scope's generation, so a
+        # write to a graph read here moves the key and the next call reads again.
+        digest = hashlib.sha1(
+            repr((sorted(graphs_for_catalog), sorted(class_counts.items()))).encode()
+        ).hexdigest()
+        key = f"{_scope_cache_prefix(self._get_triple_store())}explorer_catalog_v2_{digest}"
+
+        def read() -> dict[str, Any]:
+            # Only the classes are kept: the graphs (labels, can_write) are the caller's.
+            hit, kept = _cache_lookup(key, _GRAPH_DERIVED_TTL)
+            classes = kept if hit and isinstance(kept, list) else None
+            found = catalog(
                 store,
                 packs,
                 graphs_for_catalog,
                 str(SCHEMA_GRAPH_URI),
-                class_counts=snapshot_class_counts(ready),
+                class_counts=class_counts,
+                classes=classes,
             )
-        )
+            if classes is None and graphs_for_catalog:
+                try:
+                    _cache.set_json(key, found["classes"])
+                except Exception:  # a cache that cannot write only costs the next read
+                    pass
+            return found
+
+        result = dict(await asyncio.to_thread(read))
         result["pending"] = sorted(uri for uri, snap in snapshots.items() if snap is None)
         if not graph_uris:
             result["selected_graphs"] = []
-        result["permissions"] = {"can_create_graph": bool(self.access_scope and self.access_scope.allow_create)}
+        result["permissions"] = {
+            "can_create_graph": bool(self.access_scope and self.access_scope.can_create)
+        }
         return result
 
     def _explorer_snapshot_keys(self, graph_uris: list[str]) -> dict[str, str]:
-        scoped = self._get_triple_store()
-        return {
-            uri: _scope_cache_key(scoped, f"explorer_snapshot_v3_{uri}") for uri in graph_uris
-        }
+        prefix = _scope_cache_prefix(self._get_triple_store())
+        return {uri: f"{prefix}explorer_snapshot_v3_{uri}" for uri in graph_uris}
 
     @workspace_graph_operation()
     async def explorer_overview(self, workspace_id: str, graph_uris: list[str]) -> dict[str, Any]:
@@ -1938,46 +2403,191 @@ class GraphService:
             resolve_graphs,
         )
 
-        packs = await self.list_graphs(workspace_id)
+        packs = await self._explorer_packs(workspace_id)
         # Empty client selection = every readable graph, consolidated from
         # per-graph snapshots. Graphs are pack-scoped here, so snapshots query
         # the raw store with an explicit GRAPH IRI (as the catalog does).
         selected = resolve_graphs(packs, graph_uris)
         store = self._get_catalog_store()
-        snapshots = await asyncio.to_thread(
-            _explorer_snapshots,
-            store,
-            self._explorer_snapshot_keys(selected),
-            _EXPLORER_SNAPSHOT_WAIT_SECONDS,
+        snapshots = await self._graph_snapshots(selected)
+        # Consolidating every graph's snapshot is CPU work: off the event loop, so
+        # other requests are not held behind it.
+        result = await asyncio.to_thread(
+            lambda: overview(
+                store,
+                packs,
+                selected,
+                str(SCHEMA_GRAPH_URI),
+                snapshot=lambda _, uri: snapshots[uri],
+            )
         )
-        result = overview(
-            store,
-            packs,
-            selected,
-            str(SCHEMA_GRAPH_URI),
-            snapshot=lambda _, uri: snapshots[uri],
+        # Each graph's logo (its heading's, its card's): one read of the Nexus graph.
+        logos = await asyncio.to_thread(self._graph_logos_sync)
+        for key in ("graphs", "graph_metrics"):
+            result[key] = [
+                {
+                    **entry,
+                    **logos.get(entry["uri"], {"logo": None, "logo_path": None, "logo_src": None}),
+                }
+                for entry in result.get(key, [])
+            ]
+        result["permissions"] = {
+            "can_create_graph": bool(self.access_scope and self.access_scope.can_create)
+        }
+        # When the oldest of these counts was computed: the page says "computed N min ago".
+        computed = sorted(
+            snap["computed_at"] for snap in snapshots.values() if snap and snap.get("computed_at")
         )
-        result["permissions"] = {"can_create_graph": bool(self.access_scope and self.access_scope.allow_create)}
+        result["computed_at"] = computed[0] if computed else None
+        result["read_model"] = self.read_model is not None
         return result
 
     @workspace_graph_operation()
+    async def explorer_recount(self, workspace_id: str, graph_uri: str) -> dict[str, Any]:
+        """Count one graph again now, as its page asks (#2023): a graph the caller reads
+        on the page. A write counts its graph itself; this is the hand-made recount, for
+        what reached the store another way (a SPARQL update, the store directly)."""
+        from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import resolve_graphs
+
+        if not graph_uri:
+            raise GraphQuerySpecError("A graph is required.")
+        resolve_graphs(await self._explorer_packs(workspace_id), [graph_uri])
+        if self.read_model is None:
+            # No read model: the per-graph snapshots are counted again once they expire.
+            return {"graph_uri": graph_uri, "computed_at": None, "triples": None}
+        stats = await self.read_model.recount_graph(graph_uri)
+        return {
+            "graph_uri": graph_uri,
+            "computed_at": stats.computed_at.isoformat(),
+            "triples": stats.triples,
+        }
+
+    async def _graph_snapshots(self, graph_uris: list[str]) -> dict[str, dict[str, Any] | None]:
+        """Each graph's counts, ``None`` while they are being computed. From the read
+        model (#1737) when there is one: never counted while the page waits, missing
+        ones counted in the background. Else the per-graph snapshot cache."""
+        if self.read_model is None:
+            return await asyncio.to_thread(
+                _explorer_snapshots,
+                self._get_catalog_store(),
+                self._explorer_snapshot_keys(graph_uris),
+                _EXPLORER_SNAPSHOT_WAIT_SECONDS,
+            )
+        found = await self.read_model.stats(graph_uris, GRAPH)
+        return {uri: _stats_snapshot(uri, found.get(uri)) for uri in graph_uris}
+
+    @workspace_graph_operation()
+    async def search_terms(
+        self,
+        workspace_id: str,
+        graph_uris: list[str],
+        class_uris: list[str],
+        text: str,
+        limit: int,
+        kinds: list[str] | None = None,
+        offset: int = 0,
+    ) -> list[dict[str, Any]] | None:
+        """Classes and individuals whose label or IRI holds ``text``, from the read
+        model's term index (#1737), in the graphs the caller reads here (those asked
+        for, else all). With ``kinds`` and no text, those terms A-Z from ``offset``.
+        ``None`` when the index cannot answer (no read model, or a graph not indexed
+        yet): the caller searches the store instead."""
+        from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import resolve_graphs
+        from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
+            CLASS,
+            TermQuery,
+        )
+
+        if self.read_model is None:
+            return None
+        packs = await self._explorer_packs(workspace_id)
+        graphs = resolve_graphs(packs, graph_uris)
+        if not graphs:
+            return []
+        indexed = await self.read_model.stats(graphs, GRAPH)
+        if len(indexed) < len(graphs):
+            return None
+        terms = await self.read_model.search(
+            TermQuery(
+                text=text,
+                graphs=frozenset(graphs),
+                types=frozenset(class_uris),
+                kinds=frozenset(kinds or []),
+                limit=limit,
+                offset=offset,
+            )
+        )
+        hits: dict[tuple[str, str], dict[str, Any]] = {}
+        for term in terms:
+            if term.kind == CLASS:
+                key = ("class", term.iri)
+                hit = hits.setdefault(
+                    key,
+                    {
+                        "uri": term.iri,
+                        "label": term.label,
+                        "kind": "class",
+                        "class_uri": term.iri,
+                        "class_label": term.label,
+                        "graph_uri": term.graph,
+                        "instance_count": 0,
+                    },
+                )
+                hit["instance_count"] += term.instances
+            else:
+                hits[(term.graph, term.iri)] = {
+                    "uri": term.iri,
+                    "label": term.label,
+                    "kind": "individual",
+                    "class_uri": term.type,
+                    "class_label": term.type_label or term.type,
+                    "graph_uri": term.graph,
+                    "instance_count": 0,
+                }
+        return list(hits.values())
+
+    @workspace_graph_operation()
     async def explorer_instances(
-        self, workspace_id: str, graph_uris: list[str], class_uris: list[str],
-        search: str, offset: int, limit: int,
+        self,
+        workspace_id: str,
+        graph_uris: list[str],
+        class_uris: list[str],
+        search: str,
+        offset: int,
+        limit: int,
+        predicate: str = "",
     ) -> dict[str, Any]:
         from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
             instances,
             resolve_graphs,
         )
 
-        packs = await self.list_graphs(workspace_id)
+        packs = await self._explorer_packs(workspace_id)
         pack_uris = sorted({g.uri for pack in packs for g in pack.graphs})
         if graph_uris:
             selected = resolve_graphs(packs, graph_uris)
-        elif class_uris or search.strip():
+        elif class_uris or search.strip() or predicate:
             selected = pack_uris
         else:
             selected = []
+        # Several graphs: the term index pages their individuals (A-Z, at once over 200
+        # graphs); the store reads only that page's details. Not indexed yet, a
+        # relationship's subjects, or a class filter (the index keeps one class per
+        # individual, the store every one): the store pages them itself.
+        page = None
+        if len(selected) > 1 and not predicate and not class_uris:
+            hits = await self.search_terms(
+                workspace_id,
+                selected,
+                [],
+                search.strip(),
+                limit + 1,
+                kinds=["individual"],
+                offset=offset,
+            )
+            if hits is not None:
+                pairs = [(hit["graph_uri"], hit["uri"]) for hit in hits]
+                page = (pairs[:limit], len(pairs) > limit)
         return await asyncio.to_thread(
             lambda: instances(
                 self._get_catalog_store(),
@@ -1987,31 +2597,80 @@ class GraphService:
                 offset,
                 limit,
                 str(SCHEMA_GRAPH_URI),
+                predicate=predicate,
+                page=page,
             ),
         )
 
     @workspace_graph_operation()
     async def explorer_network(
-        self, workspace_id: str, graph_uris: list[str], class_uris: list[str],
-        search: str, offset: int, limit: int,
+        self,
+        workspace_id: str,
+        graph_uris: list[str],
+        class_uris: list[str],
+        search: str,
+        offset: int,
+        limit: int,
+        instance_uris: list[str] | None = None,
     ) -> dict[str, Any]:
         from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
             network,
             resolve_graphs,
         )
 
-        packs = await self.list_graphs(workspace_id)
+        packs = await self._explorer_packs(workspace_id)
         selected = resolve_graphs(packs, graph_uris) if graph_uris else []
         return await asyncio.to_thread(
-            lambda: network(self._get_triple_store(), selected, class_uris,
-                           search, offset, limit, str(SCHEMA_GRAPH_URI)),
+            lambda: network(
+                self._get_triple_store(),
+                selected,
+                class_uris,
+                search,
+                offset,
+                limit,
+                str(SCHEMA_GRAPH_URI),
+                instance_uris=instance_uris,
+            ),
+        )
+
+    @workspace_graph_operation()
+    async def explorer_neighbors(
+        self,
+        workspace_id: str,
+        graph_uris: list[str],
+        instance_uri: str,
+        direction: str,
+        predicate: str,
+        offset: int,
+        limit: int,
+    ) -> dict[str, Any]:
+        """One page of an individual's neighbours in the readable graphs asked for (#2025)."""
+        from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
+            neighbors,
+            resolve_graphs,
+        )
+
+        packs = await self._explorer_packs(workspace_id)
+        selected = resolve_graphs(packs, graph_uris) if graph_uris else []
+        return await asyncio.to_thread(
+            lambda: neighbors(
+                self._get_triple_store(),
+                selected,
+                instance_uri,
+                str(SCHEMA_GRAPH_URI),
+                direction=direction,
+                predicate=predicate,
+                offset=offset,
+                limit=limit,
+            ),
         )
 
     @workspace_graph_operation()
     async def clear_cache(self, workspace_id: str) -> None:
         """Invalidate this workspace's caches without flushing other workspaces."""
         namespace = self._get_triple_store().cache_namespace
-        _GRAPH_SCOPE_GENERATIONS[namespace] = _GRAPH_SCOPE_GENERATIONS.get(namespace, 0) + 1
+        _advance_scope(namespace)
+        INVALIDATION.tell_others(CHANNEL_SCOPE, namespace)
 
     @workspace_graph_operation()
     async def list_graphs(self, workspace_id: str) -> list[GraphPackData]:
@@ -2019,52 +2678,42 @@ class GraphService:
         # this coroutine froze the whole event loop — and because the sidebar and
         # the graph page both request /api/graph/list on load, that stall was
         # serialising every other request the browser had in flight.
-        packs = await asyncio.to_thread(self._list_graphs_sync)
+        records = await self.read_model.graph_catalog() if self.read_model is not None else None
+        packs = await asyncio.to_thread(self._list_graphs_sync, records)
         assert self.access_scope is not None
         return [
             GraphPackData(role_label=pack.role_label, graphs=visible)
             for pack in packs
-            if (visible := [replace(g, can_write=g.uri in self.access_scope.writable)
-                           for g in pack.graphs if g.uri in self.access_scope.readable])
+            if (
+                visible := [
+                    replace(g, can_write=g.uri in self.access_scope.writable)
+                    for g in pack.graphs
+                    if g.uri in self.access_scope.readable
+                ]
+            )
         ]
 
-    def _list_graphs_sync(self) -> list[GraphPackData]:
-        store = self._get_catalog_store()
-        query = f"""
-        PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
-        PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-        PREFIX nexus: <http://ontology.naas.ai/nexus/>
-        SELECT DISTINCT ?uri ?label ?role_label
-        WHERE {{
-            GRAPH <{NEXUS_GRAPH_URI}> {{
-                ?uri rdf:type <{KnowledgeGraph._class_uri}> .
-                OPTIONAL {{ ?uri rdfs:label ?label . }}
-                OPTIONAL {{
-                    ?uri nexus:hasKnowledgeGraphRole ?role_uri .
-                    ?role_uri rdfs:label ?role_label .
-                }}
-            }}
-        }}
-        """
+    async def _explorer_packs(self, workspace_id: str) -> list[GraphPackData]:
+        """The graphs the Knowledge graph page shows: the caller's, less the technical
+        ones (the schema graph the ontologies are loaded into, Nexus's own graph)."""
+        packs = await self.list_graphs(workspace_id)
+        return [
+            GraphPackData(role_label=pack.role_label, graphs=shown)
+            for pack in packs
+            if (shown := [g for g in pack.graphs if URIRef(g.uri) not in _PROTECTED_URIS])
+        ]
+
+    def _list_graphs_sync(self, records: list[GraphRecord] | None = None) -> list[GraphPackData]:
+        """The packs before the caller's filter. From the read model's rows when given
+        (#1737); else from Nexus's catalog (kept in this process, ``_CATALOG``, #1849).
+        Both add the graphs of the caller's view the catalog does not list."""
+        if records is not None:
+            return self._packs_of_records(records)
         role_graphs: dict[str, list[GraphInfoData]] = {}
         seen_uris: set[str] = set()
-        for row in store.query(query):
-            assert isinstance(row, ResultRow)
-            graph_uri = str(row.uri)
-            graph_id = graph_uri.split("/")[-1]
-            graph_label = str(row.label) if row.label else graph_id
-            role_label = (
-                str(row.role_label).strip().lower() if row.role_label is not None else "unknown"
-            ) or "unknown"
-            seen_uris.add(graph_uri)
-            role_graphs.setdefault(role_label, []).append(
-                GraphInfoData(
-                    id=graph_id,
-                    uri=graph_uri,
-                    label=graph_label,
-                    role_label=role_label,
-                )
-            )
+        for graph in _CATALOG.rows(self._get_catalog_store(), _read_catalog):
+            seen_uris.add(graph.uri)
+            role_graphs.setdefault(graph.role_label, []).append(graph)
 
         # Policy grants (and owned graphs) that are not yet in the Nexus catalog.
         # Do not call store.list_graphs(): that enumerates every named graph and
@@ -2090,6 +2739,39 @@ class GraphService:
             packed_graphs.append(GraphPackData(role_label=role_label, graphs=graphs))
         return packed_graphs
 
+    def _packs_of_records(self, records: list[GraphRecord]) -> list[GraphPackData]:
+        role_graphs: dict[str, list[GraphInfoData]] = {}
+        seen_uris: set[str] = set()
+        for record in records:
+            seen_uris.add(record.iri)
+            role_label = (record.role or "unknown").strip().lower() or "unknown"
+            role_graphs.setdefault(role_label, []).append(
+                GraphInfoData(
+                    id=record.iri.split("/")[-1],
+                    uri=record.iri,
+                    label=record.label,
+                    role_label=role_label,
+                    updated_at=record.updated_at.isoformat() if record.updated_at else None,
+                    description=record.description or None,
+                )
+            )
+        extra_uris = self.access_scope.readable if self.access_scope is not None else set()
+        for graph_uri in extra_uris:
+            if graph_uri in seen_uris or URIRef(graph_uri) in _PROTECTED_URIS:
+                continue
+            graph_id = graph_uri.rstrip("/").split("/")[-1] or graph_uri
+            seen_uris.add(graph_uri)
+            role_graphs.setdefault("unknown", []).append(
+                GraphInfoData(id=graph_id, uri=graph_uri, label=graph_id, role_label="unknown")
+            )
+        return [
+            GraphPackData(
+                role_label=role_label,
+                graphs=sorted(role_graphs[role_label], key=lambda graph: graph.label.lower()),
+            )
+            for role_label in sorted(role_graphs)
+        ]
+
     @workspace_graph_operation()
     async def list_graph_roles(self, workspace_id: str) -> list[str]:
         packs = await self.list_graphs(workspace_id)
@@ -2107,9 +2789,11 @@ class GraphService:
         user_id: str,
         role_label: str | None = None,
     ) -> GraphInfoData:
-        return await asyncio.to_thread(
+        created = await asyncio.to_thread(
             self._create_graph_sync, workspace_id, label, description, user_id, role_label
         )
+        await self._projected(created.uri, "written")
+        return created
 
     def _create_graph_sync(
         self,
@@ -2120,23 +2804,40 @@ class GraphService:
         role_label: str | None = None,
     ) -> GraphInfoData:
         store = self._get_catalog_store()
+        nexus = self._get_nexus_store()
         graph_label = label.strip()
-        graph_id = f"{_slugify(graph_label) or 'graph'}-{uuid.uuid4().hex}"
-        new_graph_uri = GRAPH_BASE_URI + graph_id
-        store.create_graph(new_graph_uri)
+        graph_id = graph_slug(graph_label)
+        new_graph_uri = URIRef(self.new_graph_iri(graph_label))
+        # Named by its slug alone: one already there (anyone's) is refused, not suffixed.
+        if self._graph_taken(store, str(new_graph_uri)):
+            raise GraphNameTakenError(
+                f"A graph named {graph_id!r} exists already ({new_graph_uri}): choose another name."
+            )
+        # The kernel's create rule places the graph in the workspace the call
+        # names (and refuses a caller who may not create graphs there): the
+        # route authorized this user in ``workspace_id`` before getting here.
+        with use_call_context(
+            replace(current_call_context(), container=_workspace_container(workspace_id))
+        ):
+            store.create_graph(new_graph_uri)
         normalized_role = _normalize_role_label(role_label)
-        knowledge_graph_role = _get_or_create_knowledge_graph_role(store, normalized_role)
-        new_graph = KnowledgeGraph(
-            _uri=new_graph_uri,
-            label=graph_label,
-            creator=user_id,
-            has_knowledge_graph_role=[knowledge_graph_role],
-        )
-        if description:
-            new_graph.description = _slugify(description)
-        metadata = new_graph.rdf()
-        metadata.add((URIRef(new_graph_uri), URIRef(OWNER_PREDICATE), Literal(workspace_id)))
-        store.insert(metadata, graph_name=NEXUS_GRAPH_URI)
+        try:
+            knowledge_graph_role = _get_or_create_knowledge_graph_role(nexus, normalized_role)
+            new_graph = KnowledgeGraph(
+                _uri=new_graph_uri,
+                label=graph_label,
+                created=datetime.now(UTC),
+                creator=user_id,
+                has_knowledge_graph_role=[knowledge_graph_role],
+            )
+            if description:
+                # As typed (spaces, accents): a description is text, not a name.
+                new_graph.description = description
+            nexus.insert(new_graph.rdf(), graph_name=NEXUS_GRAPH_URI)
+        finally:
+            # The catalog lists it (``_CATALOG``), here and in the other processes;
+            # also when the insert failed late (a timeout may hide a completed write).
+            _invalidate_graph_cache(str(new_graph_uri))
         return GraphInfoData(
             id=graph_id,
             uri=str(new_graph_uri),
@@ -2144,6 +2845,53 @@ class GraphService:
             role_label=normalized_role,
             can_write=True,
         )
+
+    @workspace_graph_operation(write=True)
+    async def discard_new_graph(self, workspace_id: str, graph_uri: str) -> None:
+        """Take back a graph this request made in ``workspace_id`` when what followed
+        failed (sharing it at creation): the graph, its placement and what Nexus kept of
+        it. The caller writes it (a scope read after it was made); dropping it is done as
+        ``api``, because its creator may hold no right to drop a graph (a Member)."""
+        uri = URIRef(graph_uri)
+        if uri in _PROTECTED_URIS:
+            raise GraphProtectedError("Schema or Nexus graph cannot be deleted.")
+
+        def discard() -> None:
+            with as_service_account("api"):
+                self._get_catalog_store().drop_graph(uri)
+            self._remove_subject_and_object_triples(self._get_nexus_store(), uri, NEXUS_GRAPH_URI)
+
+        await asyncio.to_thread(discard)
+        _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "removed")
+
+    @staticmethod
+    def new_graph_iri(label: str) -> str:
+        """The IRI a graph labelled ``label`` gets: ``<namespace>graph/<slug>``.
+
+        Raises ``GraphNameInvalidError`` when the label gives no slug.
+        """
+        slug = graph_slug(label.strip())
+        if not slug:
+            raise GraphNameInvalidError(
+                "The graph name needs a letter or a digit: it names the graph's IRI."
+            )
+        try:
+            return graph_iri(ONTOLOGY_NAMESPACE, slug)
+        except InvalidGraphSlugError as exc:
+            raise GraphNameInvalidError(str(exc)) from exc
+
+    def _graph_taken(self, store: TripleStoreService, graph_uri: str) -> bool:
+        """Whether ``graph_uri`` names a graph already: a system graph, a named graph of
+        the store, or a ``KnowledgeGraph`` record. Read as Nexus, whoever asks: a graph
+        of a workspace the caller cannot see is taken too."""
+        if URIRef(graph_uri) in _PROTECTED_URIS or is_nexus_system_graph(graph_uri):
+            return True
+        nexus = NexusCatalogStore(store)
+        if any(str(raw_uri) == graph_uri for raw_uri in nexus.list_graphs()):
+            return True
+        query = f"ASK {{ GRAPH <{NEXUS_GRAPH_URI}> {{ <{graph_uri}> ?p ?o . }} }}"
+        return bool(nexus.query(query).askAnswer)
 
     def _graph_exists(self, store: TripleStoreService, graph_uri: str) -> bool:
         """A graph exists if it is a named graph in the store or carries Nexus metadata.
@@ -2159,7 +2907,7 @@ class GraphService:
         }}
         LIMIT 1
         """
-        return any(True for _ in store.query(meta_query))
+        return any(True for _ in self._get_nexus_store().query(meta_query))
 
     @workspace_graph_operation()
     async def get_graph(self, workspace_id: str, graph_uri: str) -> GraphDetailData:
@@ -2173,6 +2921,7 @@ class GraphService:
 
     def _get_graph_sync(self, graph_uri: str) -> GraphDetailData:
         store = self._get_catalog_store()
+        nexus = self._get_nexus_store()
         query = f"""
         PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
         PREFIX nexus: <http://ontology.naas.ai/nexus/>
@@ -2193,7 +2942,7 @@ class GraphService:
         label: str | None = None
         description: str | None = None
         role_label: str | None = None
-        for row in store.query(query):
+        for row in nexus.query(query):
             assert isinstance(row, ResultRow)
             label = str(row.label) if row.label else None
             description = str(row.description) if row.description else None
@@ -2229,9 +2978,116 @@ class GraphService:
         upsert: a graph that exists in the store but was never registered as a
         ``KnowledgeGraph`` in the Nexus graph is registered as part of the edit.
         """
-        return await asyncio.to_thread(
+        updated = await asyncio.to_thread(
             self._update_graph_sync, graph_uri, label, description, role_label
         )
+        await self._projected(graph_uri, "written")
+        return updated
+
+    @workspace_graph_operation()
+    async def graph_logo(self, workspace_id: str, graph_uri: str) -> dict[str, str | None]:
+        """A graph's logo, as the Nexus graph holds it: a URL (``nexus:logo``) or a
+        storage path (``nexus:logo_path``), each ``None`` when unset."""
+        nexus = self._get_nexus_store()
+
+        def read() -> dict[str, str | None]:
+            found: dict[str, str | None] = {"logo": None, "logo_path": None}
+            rows = nexus.query(
+                f"""
+                SELECT ?p ?o WHERE {{
+                    GRAPH <{NEXUS_GRAPH_URI}> {{
+                        <{graph_uri}> ?p ?o .
+                        FILTER(?p IN (<{GRAPH_LOGO}>, <{GRAPH_LOGO_PATH}>) && isLiteral(?o))
+                    }}
+                }}
+                """
+            )
+            for row in rows:
+                if isinstance(row, ResultRow):
+                    key = "logo" if str(row.p) == str(GRAPH_LOGO) else "logo_path"
+                    found[key] = found[key] or str(row.o)
+            found["logo_src"] = _logo_src(found["logo"])
+            return found
+
+        return await asyncio.to_thread(read)
+
+    def _graph_logos_sync(self) -> dict[str, dict[str, str | None]]:
+        """Every graph's logo the Nexus graph holds: ``{graph IRI: {logo, logo_path}}``."""
+        found: dict[str, dict[str, str | None]] = {}
+        rows = self._get_nexus_store().query(
+            f"""
+            SELECT ?g ?p ?o WHERE {{
+                GRAPH <{NEXUS_GRAPH_URI}> {{
+                    ?g ?p ?o .
+                    FILTER(?p IN (<{GRAPH_LOGO}>, <{GRAPH_LOGO_PATH}>) && isLiteral(?o))
+                }}
+            }}
+            """
+        )
+        for row in rows:
+            if isinstance(row, ResultRow):
+                entry = found.setdefault(str(row.g), {"logo": None, "logo_path": None})
+                key = "logo" if str(row.p) == str(GRAPH_LOGO) else "logo_path"
+                entry[key] = entry[key] or str(row.o)
+        for entry in found.values():
+            entry["logo_src"] = _logo_src(entry["logo"])
+        return found
+
+    @workspace_graph_operation(write=True)
+    async def set_graph_logo(
+        self, workspace_id: str, graph_uri: str, kind: str | None, value: str
+    ) -> dict[str, str | None]:
+        """Set a graph's logo in the Nexus graph: ``kind="url"`` holds ``value`` as its
+        ``nexus:logo``, ``"path"`` as its ``nexus:logo_path``, ``None`` removes it. A
+        graph has one logo: setting one removes the other."""
+        uri = URIRef(graph_uri)
+        if uri in _PROTECTED_URIS:
+            raise GraphProtectedError("Schema or Nexus graph cannot be edited.")
+        if kind not in (None, "url", "path"):
+            raise ValueError(f"Unknown logo kind: {kind}")
+        clean = value.strip()
+        if kind and not clean:
+            raise ValueError("A logo needs a URL or a path.")
+        if kind == "path" and (".." in clean.split("/") or clean.startswith("/")):
+            raise ValueError("Not a storage path.")
+        nexus = self._get_nexus_store()
+
+        def write() -> None:
+            current = Graph()
+            for row in nexus.query(
+                f"""
+                SELECT ?p ?o WHERE {{
+                    GRAPH <{NEXUS_GRAPH_URI}> {{
+                        <{graph_uri}> ?p ?o .
+                        FILTER(?p IN (<{GRAPH_LOGO}>, <{GRAPH_LOGO_PATH}>))
+                    }}
+                }}
+                """
+            ):
+                if isinstance(row, ResultRow):
+                    current.add((uri, row.p, row.o))
+            if len(current):
+                nexus.remove(current, graph_name=NEXUS_GRAPH_URI)
+            if kind:
+                added = Graph()
+                added.add((uri, GRAPH_LOGO if kind == "url" else GRAPH_LOGO_PATH, Literal(clean)))
+                nexus.insert(added, graph_name=NEXUS_GRAPH_URI)
+
+        await asyncio.to_thread(write)
+        # The logo is no figure of the graph's: no recount (a write's projection would
+        # count the whole graph again).
+        return {
+            "logo": clean if kind == "url" else None,
+            "logo_path": clean if kind == "path" else None,
+            "logo_src": _logo_src(clean) if kind == "url" else None,
+        }
+
+    @workspace_graph_operation()
+    async def graph_holds_logo_path(self, workspace_id: str, graph_uri: str, path: str) -> bool:
+        """Whether ``path`` is the graph's own logo_path: the only file its logo serves."""
+        return (await self.graph_logo(workspace_id=workspace_id, graph_uri=graph_uri)).get(
+            "logo_path"
+        ) == path
 
     def _update_graph_sync(
         self,
@@ -2244,6 +3100,7 @@ class GraphService:
         if uri in _PROTECTED_URIS:
             raise GraphProtectedError("Schema or Nexus graph cannot be edited.")
         store = self._get_catalog_store()
+        nexus = self._get_nexus_store()
 
         description_uri = URIRef("http://ontology.naas.ai/nexus/description")
         role_link_uri = URIRef("http://ontology.naas.ai/nexus/hasKnowledgeGraphRole")
@@ -2255,7 +3112,8 @@ class GraphService:
         if not self._graph_exists(store, graph_uri):
             raise ValueError(f"Graph not found: {graph_uri}")
 
-        # Replace only the predicates we manage, leaving creator / created intact.
+        # Replace only the predicates we manage (and when it changed), leaving creator /
+        # created intact.
         to_remove = Graph()
         current_query = f"""
         PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
@@ -2263,29 +3121,35 @@ class GraphService:
         WHERE {{
             GRAPH <{NEXUS_GRAPH_URI}> {{
                 <{graph_uri}> ?p ?o .
-                FILTER(?p IN (rdfs:label, <{description_uri}>, <{role_link_uri}>))
+                FILTER(?p IN (rdfs:label, <{description_uri}>, <{role_link_uri}>,
+                              <{DCTERMS_MODIFIED}>))
             }}
         }}
         """
-        for row in store.query(current_query):
+        for row in nexus.query(current_query):
             assert isinstance(row, ResultRow)
             to_remove.add((uri, row.p, row.o))
-        if len(to_remove) > 0:
-            store.remove(to_remove, graph_name=NEXUS_GRAPH_URI)
-
-        knowledge_graph_role = _get_or_create_knowledge_graph_role(store, normalized_role)
-        to_add = Graph()
-        # Ensure the graph is registered as a KnowledgeGraph (idempotent for already-typed
-        # graphs; upgrades stray store-only graphs so list_graphs shows the chosen role).
-        to_add.add((uri, RDF.type, URIRef(KnowledgeGraph._class_uri)))
-        to_add.add((uri, RDF.type, OWL.NamedIndividual))
-        to_add.add((uri, RDFS.label, Literal(graph_label)))
         clean_description = (description or "").strip()
-        if clean_description:
-            to_add.add((uri, description_uri, Literal(clean_description)))
-        to_add.add((uri, role_link_uri, URIRef(str(knowledge_graph_role._uri))))
-        store.insert(to_add, graph_name=NEXUS_GRAPH_URI)
-        _invalidate_graph_cache(graph_uri)
+        try:
+            if len(to_remove) > 0:
+                nexus.remove(to_remove, graph_name=NEXUS_GRAPH_URI)
+
+            knowledge_graph_role = _get_or_create_knowledge_graph_role(nexus, normalized_role)
+            to_add = Graph()
+            # Ensure the graph is registered as a KnowledgeGraph (idempotent for
+            # already-typed graphs; upgrades stray store-only graphs so list_graphs
+            # shows the chosen role).
+            to_add.add((uri, RDF.type, URIRef(KnowledgeGraph._class_uri)))
+            to_add.add((uri, RDF.type, OWL.NamedIndividual))
+            to_add.add((uri, RDFS.label, Literal(graph_label)))
+            if clean_description:
+                to_add.add((uri, description_uri, Literal(clean_description)))
+            to_add.add((uri, role_link_uri, URIRef(str(knowledge_graph_role._uri))))
+            to_add.add((uri, DCTERMS_MODIFIED, Literal(datetime.now(UTC), datatype=XSD.dateTime)))
+            nexus.insert(to_add, graph_name=NEXUS_GRAPH_URI)
+        finally:
+            # Also when the remove landed and the insert did not.
+            _invalidate_graph_cache(graph_uri)
 
         return GraphDetailData(
             id=graph_uri.split("/")[-1],
@@ -2302,10 +3166,11 @@ class GraphService:
             raise GraphProtectedError("Schema or Nexus graph cannot be cleared.")
         await asyncio.to_thread(self._get_triple_store().clear_graph, uri)
         _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "data")
 
     def _remove_subject_and_object_triples(
         self,
-        store: TripleStoreService,
+        store: Any,
         uri: URIRef,
         named_graph: URIRef,
     ) -> None:
@@ -2341,10 +3206,18 @@ class GraphService:
         uri = URIRef(graph_uri)
         if uri in _PROTECTED_URIS:
             raise GraphProtectedError("Schema or Nexus graph cannot be deleted.")
-        store = self._get_catalog_store()
-        store.drop_graph(uri)
-        self._remove_subject_and_object_triples(store, uri, NEXUS_GRAPH_URI)
-        _invalidate_graph_cache(graph_uri)
+        # The kernel drops the graph and its placement; what Nexus kept about it goes too.
+        await asyncio.to_thread(self._get_catalog_store().drop_graph, uri)
+        try:
+            await asyncio.to_thread(
+                self._remove_subject_and_object_triples,
+                self._get_nexus_store(),
+                uri,
+                NEXUS_GRAPH_URI,
+            )
+        finally:
+            _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "removed")
 
     @workspace_graph_operation(write=True)
     async def create_individual(
@@ -2390,6 +3263,7 @@ class GraphService:
         store.insert(triples, graph_name=target_graph)
         _invalidate_graph_cache(graph_uri)
         type_label = _get_ontology_label(store, class_uri) if class_uri else "owl:NamedIndividual"
+        await self._projected(graph_uri, "data")
         return GraphNodeData(
             id=str(individual_uri),
             workspace_id=workspace_id,
@@ -2404,19 +3278,214 @@ class GraphService:
         workspace_id: str,
         graph_uri: str,
         individual_uri: str,
+        expected_triples: int | None = None,
     ) -> None:
+        """Remove every triple of ``graph_uri`` the individual is in. With
+        ``expected_triples`` (Remove instance's typed count), only when that many are
+        there still; else ``GraphConflictError``."""
         target_graph = URIRef(graph_uri)
         if target_graph in _PROTECTED_URIS:
             raise GraphProtectedError(
                 "Individuals cannot be deleted from the Schema or Nexus graph."
             )
         store = self._get_triple_store()
+        _require_iri(individual_uri)
+        if expected_triples is not None:
+            found = await asyncio.to_thread(
+                _individual_triples, store, URIRef(individual_uri), target_graph
+            )
+            if len(found) != expected_triples:
+                raise GraphConflictError(
+                    f"The instance is in {len(found)} triples now, not {expected_triples}: "
+                    "review them again before removing it."
+                )
         self._remove_subject_and_object_triples(
             store=store,
             uri=URIRef(individual_uri),
             named_graph=target_graph,
         )
         _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "data")
+
+    @workspace_graph_operation()
+    async def individual_triples(
+        self, workspace_id: str, graph_uri: str, individual_uri: str
+    ) -> list[IndividualTriple]:
+        """Every triple of ``graph_uri`` the individual is in, as subject or as object:
+        what removing it deletes."""
+        _require_iri(individual_uri)
+        _require_iri(graph_uri)
+        store = self._get_triple_store()
+        found = await asyncio.to_thread(
+            _individual_triples, store, URIRef(individual_uri), URIRef(graph_uri)
+        )
+        return [
+            IndividualTriple(
+                subject=str(s),
+                predicate=str(p),
+                object=str(o),
+                object_kind="literal" if isinstance(o, Literal) else "iri",
+            )
+            for s, p, o in found
+        ]
+
+    @workspace_graph_operation()
+    async def term_definitions(
+        self, workspace_id: str, graph_uri: str, iris: list[str]
+    ) -> dict[str, str]:
+        """The definitions the schema graph gives the terms an instance of ``graph_uri``
+        uses (its properties, its class): what its page shows under a field's name."""
+        from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
+            term_definitions,
+        )
+
+        _require_iri(graph_uri)
+        for iri in iris:
+            _require_iri(iri)
+        store = self._get_catalog_store()
+        return await asyncio.to_thread(term_definitions, store, list(iris), str(SCHEMA_GRAPH_URI))
+
+    @workspace_graph_operation()
+    async def term_examples(
+        self, workspace_id: str, graph_uri: str, iris: list[str]
+    ) -> dict[str, list[str]]:
+        """The examples the schema graph gives the terms an instance of ``graph_uri``
+        uses: shown with their definition."""
+        from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import term_examples
+
+        _require_iri(graph_uri)
+        for iri in iris:
+            _require_iri(iri)
+        store = self._get_catalog_store()
+        return await asyncio.to_thread(term_examples, store, list(iris), str(SCHEMA_GRAPH_URI))
+
+    @workspace_graph_operation()
+    async def individual_holds_path(
+        self, workspace_id: str, graph_uri: str, individual_uri: str, path: str
+    ) -> bool:
+        """Whether the individual has ``path`` as the value of one of its ``…path``
+        properties (``logo_path``, ``logo storage path``) in ``graph_uri``: the one
+        file of the storage its page may show (its logo)."""
+        _require_iri(individual_uri)
+        _require_iri(graph_uri)
+        store = self._get_triple_store()
+        found = await asyncio.to_thread(
+            _individual_objects, store, URIRef(individual_uri), URIRef(graph_uri)
+        )
+        return any(
+            isinstance(o, Literal)
+            and str(o) == path
+            and re.search(r"path$", str(p).rsplit("/", 1)[-1].rsplit("#", 1)[-1], re.I)
+            for p, o in found
+        )
+
+    @workspace_graph_operation(write=True)
+    async def save_individual(
+        self,
+        workspace_id: str,
+        graph_uri: str,
+        individual_uri: str,
+        remove: list[IndividualValue],
+        add: list[IndividualValue],
+    ) -> dict[str, int]:
+        """Save an individual's page: remove the triples ``(individual, p, o)`` of
+        ``remove`` and insert those of ``add``, in its graph, through the triple store
+        (one remove, one insert). An incoming relation (``direction="in"``) is the
+        triple ``(o, p, individual)``. An edited literal keeps the datatype and language of
+        the value it replaces. Raises ``GraphConflictError`` when a value to remove is
+        no longer there (edited elsewhere since the page read it)."""
+        target_graph = URIRef(graph_uri)
+        if target_graph in _PROTECTED_URIS:
+            raise GraphProtectedError("Individuals cannot be edited in the Schema or Nexus graph.")
+        _require_iri(individual_uri)
+        _require_iri(graph_uri)
+        for change in [*remove, *add]:
+            _require_iri(change.predicate_uri)
+            if change.kind not in ("literal", "iri"):
+                raise ValueError(f"Unknown value kind: {change.kind}")
+            if change.direction not in ("out", "in"):
+                raise ValueError(f"Unknown direction: {change.direction}")
+            if change.direction == "in" and change.kind != "iri":
+                raise ValueError("An incoming relation links an instance (an IRI).")
+            if change.kind == "iri":
+                _require_iri(change.value)
+        outgoing_remove = [change for change in remove if change.direction == "out"]
+        outgoing_add = [change for change in add if change.direction == "out"]
+        incoming_remove = [change for change in remove if change.direction == "in"]
+        incoming_add = [change for change in add if change.direction == "in"]
+        subject = URIRef(individual_uri)
+        store = self._get_triple_store()
+
+        def write() -> dict[str, int]:
+            current = _individual_objects(store, subject, target_graph)
+            removed = Graph()
+            replaced: dict[str, Literal] = {}
+            for change in outgoing_remove:
+                matches = [
+                    o
+                    for p, o in current
+                    if str(p) == change.predicate_uri
+                    and str(o) == change.value
+                    and isinstance(o, Literal) == (change.kind == "literal")
+                ]
+                if not matches:
+                    raise GraphConflictError(
+                        "This instance changed since the page was opened: reload it."
+                    )
+                for o in matches:
+                    removed.add((subject, URIRef(change.predicate_uri), o))
+                    if isinstance(o, Literal):
+                        replaced.setdefault(change.predicate_uri, o)
+            kept = {(str(p), str(o)) for p, o in current} - {
+                (str(p), str(o)) for _, p, o in removed
+            }
+            added = Graph()
+            # Incoming relations: (other, p, individual).
+            if incoming_remove or incoming_add:
+                rows = store.query(
+                    f"SELECT ?s ?p WHERE {{ GRAPH <{target_graph}> {{ ?s ?p <{subject}> }} }}"
+                )
+                pointing = {
+                    (str(row.s), str(row.p))
+                    for row in rows
+                    if isinstance(row, ResultRow) and isinstance(row.s, URIRef)
+                }
+                for change in incoming_remove:
+                    if (change.value, change.predicate_uri) not in pointing:
+                        raise GraphConflictError(
+                            "This instance changed since the page was opened: reload it."
+                        )
+                    removed.add((URIRef(change.value), URIRef(change.predicate_uri), subject))
+                    pointing.discard((change.value, change.predicate_uri))
+                for change in incoming_add:
+                    if (change.value, change.predicate_uri) in pointing:
+                        continue
+                    added.add((URIRef(change.value), URIRef(change.predicate_uri), subject))
+            for change in outgoing_add:
+                if not change.value.strip() or (change.predicate_uri, change.value) in kept:
+                    continue
+                if change.kind == "iri":
+                    added.add((subject, URIRef(change.predicate_uri), URIRef(change.value)))
+                    continue
+                like = replaced.get(change.predicate_uri)
+                literal = (
+                    Literal(change.value, lang=like.language)
+                    if like is not None and like.language
+                    else Literal(change.value, datatype=like.datatype)
+                    if like is not None and like.datatype
+                    else Literal(change.value)
+                )
+                added.add((subject, URIRef(change.predicate_uri), literal))
+            if len(removed):
+                store.remove(removed, graph_name=target_graph)
+            if len(added):
+                store.insert(added, graph_name=target_graph)
+            return {"removed": len(removed), "added": len(added)}
+
+        counts = await asyncio.to_thread(write)
+        _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "data")
+        return counts
 
     @workspace_graph_operation(write=True)
     async def add_data_property(
@@ -2438,6 +3507,7 @@ class GraphService:
         triples.add((URIRef(individual_uri), URIRef(predicate_uri), Literal(normalized_value)))
         store.insert(triples, graph_name=target_graph)
         _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "data")
 
     @workspace_graph_operation(write=True)
     async def delete_data_property(
@@ -2457,6 +3527,7 @@ class GraphService:
         triples = Graph()
         triples.add((URIRef(individual_uri), URIRef(predicate_uri), Literal(value)))
         store.remove(triples, graph_name=target_graph)
+        await self._projected(graph_uri, "data")
 
     @workspace_graph_operation(write=True)
     async def update_data_property(
@@ -2480,6 +3551,7 @@ class GraphService:
         new_triples = Graph()
         new_triples.add((subj, pred, Literal(new_value)))
         store.insert(new_triples, graph_name=target_graph)
+        await self._projected(graph_uri, "data")
 
     @workspace_graph_operation(write=True)
     async def add_object_property(
@@ -2501,6 +3573,7 @@ class GraphService:
         triples.add((URIRef(individual_uri), URIRef(predicate_uri), URIRef(normalized_other)))
         store.insert(triples, graph_name=target_graph)
         _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "data")
 
     @workspace_graph_operation(write=True)
     async def delete_object_property(
@@ -2521,6 +3594,7 @@ class GraphService:
         triples.add((URIRef(individual_uri), URIRef(predicate_uri), URIRef(other_uri)))
         store.remove(triples, graph_name=target_graph)
         _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "data")
 
     @workspace_graph_operation(write=True)
     async def update_object_property(
@@ -2548,6 +3622,7 @@ class GraphService:
         new_triples.add((subj, URIRef(new_predicate_uri), URIRef(normalized_other)))
         store.insert(new_triples, graph_name=target_graph)
         _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "data")
 
     @workspace_graph_operation()
     async def get_graph_kpis(self, workspace_id: str, graph_uri: str) -> GraphKpisData:
@@ -2693,53 +3768,10 @@ class GraphService:
         Each subject is assigned to exactly one category based on its highest-priority
         rdf:type (NamedIndividual > Class > Object/DatatypeProperty > Restriction > Unknown).
         The sum of all per-category triple counts equals total_triples; likewise for subjects.
+        Parsing runs in a child process with a time limit, off the event loop, and
+        loads no remote document.
         """
-        g = Graph()
-        g.parse(data=content, format=fmt)
-
-        # First pass: determine each subject's primary OWL category from rdf:type triples
-        subject_category: dict[str, str] = {}
-        for s, p, o in g:
-            if p == RDF.type:
-                s_str = str(s)
-                new_cat = _OWL_TYPE_MAP.get(str(o), "unknown")
-                current = subject_category.get(s_str, "unknown")
-                if _TYPE_PRIORITY.get(new_cat, 0) > _TYPE_PRIORITY.get(current, 0):
-                    subject_category[s_str] = new_cat
-
-        # Second pass: accumulate triples and collect unique subject sets per category
-        _cats = (
-            "named_individual",
-            "class",
-            "object_property",
-            "datatype_property",
-            "restriction",
-            "unknown",
-        )
-        triple_counts: dict[str, int] = dict.fromkeys(_cats, 0)
-        subject_sets: dict[str, set[str]] = {c: set() for c in _cats}
-
-        for s, _p, _o in g:
-            cat = subject_category.get(str(s), "unknown")
-            triple_counts[cat] += 1
-            subject_sets[cat].add(str(s))
-
-        return GraphAnalysisData(
-            total_triples=len(g),
-            total_subjects=sum(len(v) for v in subject_sets.values()),
-            named_individuals_subjects=len(subject_sets["named_individual"]),
-            named_individuals_triples=triple_counts["named_individual"],
-            classes_subjects=len(subject_sets["class"]),
-            classes_triples=triple_counts["class"],
-            object_properties_subjects=len(subject_sets["object_property"]),
-            object_properties_triples=triple_counts["object_property"],
-            datatype_properties_subjects=len(subject_sets["datatype_property"]),
-            datatype_properties_triples=triple_counts["datatype_property"],
-            restrictions_subjects=len(subject_sets["restriction"]),
-            restrictions_triples=triple_counts["restriction"],
-            unknown_subjects=len(subject_sets["unknown"]),
-            unknown_triples=triple_counts["unknown"],
-        )
+        return await asyncio.to_thread(_analyze_upload, content, fmt)
 
     @workspace_graph_operation(write=True)
     async def import_individuals_to_graph(
@@ -2751,24 +3783,14 @@ class GraphService:
     ) -> int:
         """Parse *content* and insert all OWL NamedIndividual triples into *graph_uri*.
 
-        Returns the number of triples inserted.
+        Returns the number of triples inserted. Parsing runs as in
+        ``analyze_graph_file``.
         """
-        g = Graph()
-        g.parse(data=content, format=fmt)
-
-        individual_subjects: set[URIRef] = set()
-        for s, p, o in g:
-            if p == RDF.type and o == OWL.NamedIndividual and isinstance(s, URIRef):
-                individual_subjects.add(s)
-
-        individual_graph = Graph()
-        for s, p, o in g:
-            if isinstance(s, URIRef) and s in individual_subjects:
-                individual_graph.add((s, p, o))
-
+        individual_graph = await asyncio.to_thread(_individuals_of_upload, content, fmt)
         store = self._get_triple_store()
-        store.insert(individual_graph, graph_name=URIRef(graph_uri))
+        await asyncio.to_thread(store.insert, individual_graph, graph_name=URIRef(graph_uri))
         _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "data")
         return len(individual_graph)
 
     @workspace_graph_operation()
@@ -3193,13 +4215,17 @@ class GraphService:
             # Fuseki/TDB2 adapter documents that read queries are not serialised
             # by its write-lock (see ApacheJenaTDB2._post_query).
             with ThreadPoolExecutor(max_workers=5) as _pool:
-                f_props = _pool.submit(
+                # Each read runs as the caller (a context is entered by one thread at a time).
+                def _go(fn: Callable[..., Any], *args: Any) -> Future[Any]:
+                    return _pool.submit(contextvars.copy_context().run, fn, *args)
+
+                f_props = _go(
                     _fetch_property_values, store, graph_uri, subject_uris, requested_props
                 )
-                f_obj = _pool.submit(_fetch_object_property_values, store, graph_uri, subject_uris)
-                f_domain = _pool.submit(_fetch_relation_counts, store, graph_uri, subject_uris)
-                f_range = _pool.submit(_fetch_range_relation_counts, store, graph_uri, subject_uris)
-                f_data = _pool.submit(_fetch_data_property_counts, store, graph_uri, subject_uris)
+                f_obj = _go(_fetch_object_property_values, store, graph_uri, subject_uris)
+                f_domain = _go(_fetch_relation_counts, store, graph_uri, subject_uris)
+                f_range = _go(_fetch_range_relation_counts, store, graph_uri, subject_uris)
+                f_data = _go(_fetch_data_property_counts, store, graph_uri, subject_uris)
                 prop_values = f_props.result()
                 object_prop_values = f_obj.result()
                 domain_counts = f_domain.result()
@@ -3342,6 +4368,19 @@ class GraphService:
         # Outgoing relations (instance is domain/subject)
         inspector_relations: list[DiscoveryInspectorRelation] = []
         seen_relations: set[tuple[str, str, str]] = set()
+        # A property's name is the schema graph's label, as a data property's is.
+        predicate_names: dict[str, str] = {}
+
+        def predicate_name(pred_uri: str, found: object) -> str:
+            if found is not None:
+                return str(found)
+            if pred_uri not in predicate_names:
+                try:
+                    predicate_names[pred_uri] = _get_ontology_label(store, pred_uri)
+                except Exception:
+                    predicate_names[pred_uri] = _uri_fragment(pred_uri)
+            return predicate_names[pred_uri]
+
         out_query = f"""
         PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
         PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
@@ -3376,9 +4415,7 @@ class GraphService:
                     DiscoveryInspectorRelation(
                         role="domain",
                         predicate_uri=pred_uri,
-                        predicate_label=str(p_label_val)
-                        if p_label_val is not None
-                        else _uri_fragment(pred_uri),
+                        predicate_label=predicate_name(pred_uri, p_label_val),
                         other_uri=other_uri,
                         other_label=str(o_label_val)
                         if o_label_val is not None
@@ -3423,9 +4460,7 @@ class GraphService:
                     DiscoveryInspectorRelation(
                         role="range",
                         predicate_uri=pred_uri,
-                        predicate_label=str(p_label_val)
-                        if p_label_val is not None
-                        else _uri_fragment(pred_uri),
+                        predicate_label=predicate_name(pred_uri, p_label_val),
                         other_uri=other_uri,
                         other_label=str(s_label_val)
                         if s_label_val is not None
@@ -3853,9 +4888,7 @@ def _export_counts(store: Any, graph_uri: str) -> tuple[int, int]:
     )
 
 
-def _produce_export(
-    store: Any, graph_uri: str, format: str, emit: Callable[[bytes], bool]
-) -> None:
+def _produce_export(store: Any, graph_uri: str, format: str, emit: Callable[[bytes], bool]) -> None:
     """Emit the export in chunks of about ``EXPORT_CHUNK_BYTES``; stop as soon
     as ``emit`` reports the reader gone, which closes the store's export."""
     namespaces = _export_namespaces()
@@ -3883,3 +4916,21 @@ def _produce_export(
                 buffer.clear()
     if buffer:
         emit(bytes(buffer))
+
+
+def _workspace_container(workspace_id: str) -> str:
+    """The container a graph created for ``workspace_id`` is placed in, as IAM
+    registered it (a workspace it does not know, or no IAM at all, names one IAM
+    refuses)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import runtime
+    from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
+        SERVICE,
+        WORKSPACE,
+        workspace_container,
+    )
+
+    try:
+        found = runtime.iam().container(SERVICE, WORKSPACE, workspace_id)
+    except runtime.IAMUnavailableError:
+        found = None
+    return found if found is not None else workspace_container(None, workspace_id)

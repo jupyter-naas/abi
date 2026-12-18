@@ -74,9 +74,28 @@ PRIORITY = (
     "size_bytes",
     "chat_id",
 )
-LAST = ("actor_user_id", "user_id", "workspace_id", "actor_workspace_id", "target_workspace_id")
+LAST = (
+    "actor_user_id",
+    "user_id",
+    "workspace_id",
+    "actor_container",
+    "actor_workspace_id",
+    "target_workspace_id",
+)
 QUIET = frozenset(
-    {"triggered_via", "session_id", "event_id", "timestamp", "payload_json", "changes_json"}
+    {
+        "triggered_via",
+        "session_id",
+        "event_id",
+        "timestamp",
+        "payload_json",
+        "changes_json",
+        # #1864: the actor (the entry's ``actor``) and the correlation key (the
+        # event's trace), not summary fields.
+        "actor_id",
+        "trace_id",
+        "span_id",
+    }
 )
 SUMMARY_FIELDS = 4
 VALUE_CLIP = 48
@@ -216,7 +235,10 @@ class EventResources:
             "domain": domain(stored.event_type),
         }
         if isinstance(payload, dict):
-            actor = payload.get("actor_user_id") or payload.get("creator")
+            # The call's principal id (#1864), else the older forms.
+            actor = (
+                payload.get("actor_id") or payload.get("actor_user_id") or payload.get("creator")
+            )
             if actor:
                 attributes["actor"] = str(actor)
             if payload.get("triggered_via"):

@@ -1,168 +1,32 @@
 /**
- * Tables served by `GET /api/admin/tables/{name}`, each one a Platform Settings
- * page at `/settings/<slug>`. Keep in sync with core/platform_tables.py.
+ * Nexus tables in Platform Settings: the Nexus tables page at `/settings/tables`,
+ * one table at `/settings/tables/<name>`, one row at `/settings/tables/<name>/<row id>`.
  *
- * No icons or React here: src/middleware.ts imports this list.
+ * Which tables there are, their labels and sections come from the API
+ * (`GET /api/admin/tables`, the registry in core/platform_tables.py): the web app
+ * keeps no copy of the list.
+ *
+ * No icons or React here: src/middleware.ts imports this file.
  */
-export const PLATFORM_TABLE_SECTIONS = [
-  {
-    label: 'People & access',
-    tables: [
-      'users',
-      'organizations',
-      'organization_members',
-      'organization_role_features',
-      'workspaces',
-      'workspace_members',
-      'workspace_resource_policies',
-    ],
-  },
-  {
-    label: 'Sign-in & security',
-    tables: [
-      'refresh_tokens',
-      'revoked_tokens',
-      'magic_link_tokens',
-      'password_reset_tokens',
-      'password_changes',
-      'api_keys',
-      'secrets',
-      'rate_limit_events',
-      'audit_logs',
-    ],
-  },
-  {
-    label: 'Chat, agents & models',
-    tables: [
-      'conversations',
-      'messages',
-      'chat_ingestion_jobs',
-      'agent_configs',
-      'skills',
-      'model_catalog',
-      'provider_configs',
-      'inference_servers',
-    ],
-  },
-  {
-    label: 'Apps',
-    tables: ['app_configs'],
-  },
-  {
-    label: 'Code',
-    tables: ['coding_environments'],
-  },
-  {
-    label: 'Maps',
-    tables: ['maps_layouts', 'maps_feed_layers', 'maps_basemaps', 'maps_grants', 'maps_settings'],
-  },
-  {
-    label: 'Graph',
-    tables: ['graph_nodes', 'graph_edges', 'graph_views'],
-  },
-  {
-    label: 'Ontology',
-    tables: ['ontologies', 'ontology_icons'],
-  },
-  {
-    label: 'Search',
-    tables: ['search_settings', 'search_topics'],
-  },
-] as const;
 
-export type PlatformTableName = (typeof PLATFORM_TABLE_SECTIONS)[number]['tables'][number];
-
-export const PLATFORM_TABLES: readonly PlatformTableName[] = PLATFORM_TABLE_SECTIONS.flatMap(
-  (section) => section.tables
-);
-
-export const PLATFORM_TABLE_LABELS: Record<PlatformTableName, string> = {
-  users: 'Users',
-  organizations: 'Organizations',
-  organization_members: 'Organization members',
-  organization_role_features: 'Organization role features',
-  workspaces: 'Workspaces',
-  workspace_members: 'Workspace members',
-  workspace_resource_policies: 'Workspace resource policies',
-  refresh_tokens: 'Sessions',
-  revoked_tokens: 'Revoked tokens',
-  magic_link_tokens: 'Magic links',
-  password_reset_tokens: 'Password resets',
-  password_changes: 'Password changes',
-  api_keys: 'API keys',
-  secrets: 'Secrets',
-  rate_limit_events: 'Rate limit events',
-  audit_logs: 'Audit logs',
-  conversations: 'Conversations',
-  messages: 'Messages',
-  chat_ingestion_jobs: 'Chat ingestion jobs',
-  agent_configs: 'Agents',
-  skills: 'Skills',
-  model_catalog: 'Model catalog',
-  provider_configs: 'Providers',
-  inference_servers: 'Inference servers',
-  app_configs: 'Apps',
-  coding_environments: 'Coding environments',
-  maps_layouts: 'Map feeds',
-  maps_feed_layers: 'Map feed layers',
-  maps_basemaps: 'Basemaps',
-  maps_grants: 'Map grants',
-  maps_settings: 'Maps settings',
-  graph_nodes: 'Graph nodes',
-  graph_edges: 'Graph edges',
-  graph_views: 'Graph views',
-  ontologies: 'Ontologies',
-  ontology_icons: 'Ontology icons',
-  search_settings: 'Search settings',
-  search_topics: 'Search topics',
-};
-
-export function isPlatformTable(name: string): name is PlatformTableName {
-  return (PLATFORM_TABLES as readonly string[]).includes(name);
+/** One table, as `GET /api/admin/tables` returns it (registry order, by section). */
+export interface PlatformTableSummary {
+  name: string;
+  label: string;
+  section: string;
+  description: string;
+  /** Null when the table is missing from this database. */
+  rows: number | null;
+  columns: number | null;
+  /** A read model's table: derived from the triple store, rebuilt, never edited here. */
+  derived?: boolean;
 }
 
-export function platformTableLabel(name: string): string {
-  return isPlatformTable(name) ? PLATFORM_TABLE_LABELS[name] : name;
-}
+export const PLATFORM_TABLES_PATH = '/settings/tables';
 
-export function platformTableSection(name: string): string | null {
-  return PLATFORM_TABLE_SECTIONS.find((s) => (s.tables as readonly string[]).includes(name))?.label ?? null;
-}
-
-/**
- * Old workspace settings links (`/settings/<slug>`, from before settings moved
- * under /workspace/[id]) that the middleware still redirects to the workspace.
- * A table page never takes one of these paths. Keep in sync with SETTINGS_GROUPS
- * in components/shell/settings-nav.tsx (a test checks it).
- */
-export const LEGACY_WORKSPACE_SETTINGS_SLUGS: readonly string[] = [
-  'general',
-  'members',
-  'servers',
-  'services',
-  'secrets',
-  'export',
-  'agents',
-  'ontologies',
-  'graphs',
-  'search',
-  'maps',
-  'skills',
-  'apps',
-  'models',
-  'drives',
-];
-
-/** URL slug of a table page: the table name, or `<name>_table` when the name is a legacy path. */
-export function platformTableSlug(name: string): string {
-  return LEGACY_WORKSPACE_SETTINGS_SLUGS.includes(name) ? `${name}_table` : name;
-}
-
-export const PLATFORM_TABLE_SLUGS: readonly string[] = PLATFORM_TABLES.map(platformTableSlug);
-
-/** The table a `/settings/<slug>` page shows, or null when the slug is not a table page. */
-export function platformTableFromSlug(slug: string): PlatformTableName | null {
-  return PLATFORM_TABLES.find((name) => platformTableSlug(name) === slug) ?? null;
+/** `/settings/tables/<name>`. */
+export function platformTablePath(name: string): string {
+  return `${PLATFORM_TABLES_PATH}/${encodeURIComponent(name)}`;
 }
 
 /** Joins primary key values into one row id; keep in sync with ROW_ID_SEPARATOR. */
@@ -177,7 +41,63 @@ export function platformRowId(
   return primaryKey.map((column) => String(row[column])).join(ROW_ID_SEPARATOR);
 }
 
-/** `/settings/<table slug>/<row id>`. */
+/** `/settings/tables/<name>/<row id>`. */
 export function platformRowPath(table: string, rowId: string): string {
-  return `/settings/${platformTableSlug(table)}/${encodeURIComponent(rowId)}`;
+  return `${platformTablePath(table)}/${encodeURIComponent(rowId)}`;
+}
+
+/**
+ * Old workspace settings links (`/settings/<slug>`, from before settings moved
+ * under /workspace/[id]) that the middleware still redirects to the workspace.
+ * `getWorkspacePath(null, ...)` also yields them while no workspace is current.
+ * Every page under app/workspace/[workspaceId]/settings/ is one (a test checks it).
+ */
+export const LEGACY_WORKSPACE_SETTINGS_SLUGS: readonly string[] = [
+  'general',
+  // Workspace settings › Users, once Members: the old link goes to the workspace, then to Users.
+  // Users itself is no legacy link: bare `/settings/users` was and is Platform › Users.
+  'members',
+  'servers',
+  'services',
+  'secrets',
+  'export',
+  'agents',
+  'ontologies',
+  'graphs',
+  'search',
+  'maps',
+  'skills',
+  'apps',
+  // Settings › Datasets (new, but `getWorkspacePath(null, ...)` yields it too).
+  'datasets',
+  // Settings › Vectors (new, but `getWorkspacePath(null, ...)` yields it too).
+  'vectors',
+  'models',
+  // Workspace settings › Drives, gone: its page redirects (Platform Settings' own is /settings/drives).
+  'drives',
+  'infrastructure',
+  // Settings › Workflows, now Settings › Orchestrations: its page redirects there.
+  'workflows',
+  'orchestrations',
+  // Roles & permissions of the workspace, gone: its page redirects to Policies.
+  'permissions',
+  // Analytics of the workspace (new, but `getWorkspacePath(null, ...)` yields it too).
+  'analytics',
+  // Access of the workspace (Platform Settings' own is /settings/access).
+  'policies',
+  'groups',
+  // Features and Files of the workspace (new, but `getWorkspacePath(null, ...)` yields them too).
+  'features',
+  'files',
+  'core-services',
+];
+
+/**
+ * The table an old table page slug (`/settings/<slug>`, before the Nexus tables page)
+ * showed: the slug itself, or `<name>` for `<name>_table`, the slug a table named like
+ * a legacy workspace settings path had.
+ */
+export function tableFromLegacySlug(slug: string): string {
+  const base = slug.endsWith('_table') ? slug.slice(0, -'_table'.length) : null;
+  return base && LEGACY_WORKSPACE_SETTINGS_SLUGS.includes(base) ? base : slug;
 }

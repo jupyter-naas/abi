@@ -8,22 +8,129 @@ import math
 import random
 import re
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
 from naas_abi_proto.discovery.v1 import discovery_pb2 as pb
 from nats.errors import Error as NATSError
 
+from naas_abi_sdk.listers import declared_listers
+from naas_abi_sdk.maps import maps_digest
 from naas_abi_sdk.transport import RPCError, Transport
+
+# Presentation bounds, the same the engine's discovery enforces: descriptors
+# travel in every registration and listing, and the registry snapshot that
+# holds every module is bounded (512 KiB). So an avatar is a reference, never
+# image bytes.
+MAX_DISPLAY_NAME_CHARS = 128
+MAX_AVATAR_URL_CHARS = 1024
+MAX_SUGGESTIONS = 8
+MAX_SUGGESTION_LABEL_CHARS = 128
+MAX_SUGGESTION_VALUE_CHARS = 1024
+MAX_SUGGESTION_DESCRIPTION_CHARS = 256
+_MODULE_ASSET = re.compile(r"/modules/[A-Za-z0-9_.\-]+(/[A-Za-z0-9_.\-]+)+")
+
+
+def valid_avatar_url(value: str) -> bool:
+    """Empty, an ``https://`` URL, or a ``/modules/<path>`` asset that an engine
+    module serves (Nexus resolves it against its public API host)."""
+    if not value:
+        return True
+    if len(value) > MAX_AVATAR_URL_CHARS or any(c.isspace() for c in value):
+        return False
+    if value.startswith("https://"):
+        return len(value) > len("https://")
+    return bool(_MODULE_ASSET.fullmatch(value)) and "/../" not in f"{value}/"
+
+
+@dataclass(frozen=True)
+class AgentSuggestion:
+    """A starter prompt shown under the agent: ``label`` is shown, ``value`` sent."""
+
+    label: str
+    value: str
+    description: str = ""
+
+    def __post_init__(self) -> None:
+        if not (0 < len(self.label) <= MAX_SUGGESTION_LABEL_CHARS):
+            raise ValueError("Suggestion label must have 1 to 128 characters")
+        if not (0 < len(self.value) <= MAX_SUGGESTION_VALUE_CHARS):
+            raise ValueError("Suggestion value must have 1 to 1024 characters")
+        if len(self.description) > MAX_SUGGESTION_DESCRIPTION_CHARS:
+            raise ValueError("Suggestion description must have at most 256 characters")
 
 
 @dataclass(frozen=True)
 class AgentDescriptor:
+    """An agent a module publishes. ``name`` is its key (``<module_id>/<name>``);
+    ``display_name``, ``avatar_url`` and ``suggestions`` are presentation only."""
+
     name: str
     description: str = ""
     contract_major: int = 1
     capabilities: tuple[str, ...] = ()
+    display_name: str = ""
+    avatar_url: str = ""
+    suggestions: tuple[AgentSuggestion, ...] = ()
+
+    def __post_init__(self) -> None:
+        if len(self.display_name) > MAX_DISPLAY_NAME_CHARS or (
+            self.display_name and not self.display_name.strip()
+        ):
+            raise ValueError("Agent display name must have at most 128 characters")
+        if not valid_avatar_url(self.avatar_url):
+            raise ValueError(
+                "Agent avatar must be an https:// URL or a /modules/<path> asset, "
+                f"of at most {MAX_AVATAR_URL_CHARS} characters"
+            )
+        if len(self.suggestions) > MAX_SUGGESTIONS:
+            raise ValueError(f"An agent has at most {MAX_SUGGESTIONS} suggestions")
+
+    def to_pb(self) -> pb.AgentDescriptor:
+        return pb.AgentDescriptor(
+            name=self.name,
+            description=self.description,
+            contract_major=self.contract_major,
+            capabilities=self.capabilities,
+            display_name=self.display_name,
+            avatar_url=self.avatar_url,
+            suggestions=[
+                pb.AgentSuggestion(
+                    label=s.label, value=s.value, description=s.description
+                )
+                for s in self.suggestions
+            ],
+        )
+
+    @classmethod
+    def from_pb(cls, value: pb.AgentDescriptor) -> AgentDescriptor:
+        # Built without validation: what the engine accepted is shown as is.
+        descriptor = object.__new__(cls)
+        fields = {
+            "name": value.name,
+            "description": value.description,
+            "contract_major": value.contract_major,
+            "capabilities": tuple(value.capabilities),
+            "display_name": value.display_name,
+            "avatar_url": value.avatar_url,
+            "suggestions": tuple(
+                _suggestion(s.label, s.value, s.description) for s in value.suggestions
+            ),
+        }
+        for key, item in fields.items():
+            object.__setattr__(descriptor, key, item)
+        return descriptor
+
+
+def _suggestion(label: str, value: str, description: str) -> AgentSuggestion:
+    suggestion = object.__new__(AgentSuggestion)
+    object.__setattr__(suggestion, "label", label)
+    object.__setattr__(suggestion, "value", value)
+    object.__setattr__(suggestion, "description", description)
+    return suggestion
 
 
 @dataclass(frozen=True)
@@ -49,6 +156,13 @@ class ModuleInstance:
     dependencies: tuple[tuple[str, int], ...] = ()
     models: tuple[ModelDescriptor, ...] = ()
     apps: tuple[Any, ...] = ()  # naas_abi_sdk.apps.AppDescriptor, without root
+    # The registering service account as one subject token, set by discovery:
+    # every hosting subject of the instance carries it (agent_subject, ...).
+    service_account: str = ""
+    # The types of its catalog it lists (naas_abi_sdk.listers).
+    listers: tuple[str, ...] = ()
+    # The digest of the maps manifests it serves (naas_abi_sdk.maps); "": none.
+    maps_digest: str = ""
 
 
 def _instance(value: pb.Instance) -> ModuleInstance:
@@ -60,16 +174,14 @@ def _instance(value: pb.Instance) -> ModuleInstance:
         d.contract_major,
         value.status,
         value.expires_at,
-        tuple(
-            AgentDescriptor(
-                a.name, a.description, a.contract_major, tuple(a.capabilities)
-            )
-            for a in d.agents
-        ),
+        tuple(AgentDescriptor.from_pb(a) for a in d.agents),
         _jobs(d),
         tuple((x.module_id, x.contract_major) for x in d.dependencies),
         tuple(ModelDescriptor(m.name, m.description, m.kind) for m in d.models),
         _apps(d),
+        value.service_account,
+        tuple(d.listers),
+        d.maps_digest,
     )
 
 
@@ -86,6 +198,7 @@ def _apps(descriptor: pb.ModuleDescriptor) -> tuple[Any, ...]:
             a.entry or "index.html",
             a.contract_major,
             a.max_upload_bytes,
+            avatar_url=a.avatar_url,
         )
         for a in descriptor.apps
     )
@@ -172,7 +285,7 @@ class DiscoveryClient:
         ), result.next_after_instance_id
 
     async def evict(self, instance_id: str) -> ModuleInstance:
-        """Remove a registration now (platform admin identities only).
+        """Remove a registration now (discovery:Evict on its module).
 
         A live instance's next renewal fails with LEASE_EXPIRED and its session
         registers again under the same instance id.
@@ -230,8 +343,12 @@ class ModuleProxy:
             connection=UnaryModelConnection(
                 ModuleModelClient(
                     self.client.transport,
-                    model_subject(self.client.project, target.instance_id, name),
-                    target.instance_id,
+                    model_subject(
+                        self.client.project,
+                        target.service_account,
+                        target.instance_id,
+                        name,
+                    ),
                 )
             ),
             ref=ref,
@@ -353,6 +470,9 @@ class DiscoverySession:
         self.rollout_id = rollout_id
         self.rollout_modules = tuple(rollout_modules)
         self.instance_id, self.lease_token = str(uuid4()), uuid4().hex
+        # Discovery's subject token for this process's service account: its
+        # hosting subjects carry it. Known once registered.
+        self.service_account = ""
         self.initialized, self.draining = False, False
         self.lease_seconds, self.confirmed_until = 20.0, 0.0
         self._lock = asyncio.Lock()
@@ -383,6 +503,7 @@ class DiscoverySession:
         self.lease_seconds = result.lease_seconds
         self.confirmed_until = started + result.lease_seconds
         self.status = result.instance.status
+        self.service_account = result.instance.service_account
         self._bound = self.on_registered is None
         if self.on_registered is not None:
             await self.on_registered()
@@ -504,15 +625,7 @@ def module_descriptor(
         dependencies=[
             pb.Dependency(module_id=d, contract_major=1) for d in dependencies
         ],
-        agents=[
-            pb.AgentDescriptor(
-                name=a.name,
-                description=a.description,
-                contract_major=a.contract_major,
-                capabilities=a.capabilities,
-            )
-            for a in module_type.agents
-        ],
+        agents=[a.to_pb() for a in module_type.agents],
         jobs=[j.to_pb() for j in getattr(module_type, "jobs", ())],
         models=[
             pb.ModelDescriptor(name=m.name, description=m.description, kind=m.kind)
@@ -524,4 +637,50 @@ def module_descriptor(
                 module_type.get_apps() if hasattr(module_type, "get_apps") else ()
             )
         ],
+        listers=sorted(declared_listers(module_type)),
+        maps_digest=maps_digest(
+            module_type.get_maps() if hasattr(module_type, "get_maps") else ()
+        ),
     )
+
+
+def discovery_job_authorizer(session: DiscoverySession):
+    """A job host's authorizer through discovery (``authorize_job``): the host's
+    lease, then the caller's policy, its token checked as of ``stored_at``.
+
+    For an allowed trigger it returns the context the run executes in: the
+    delegation the engine stored with it (``DELEGATION_HEADER``) when it is for
+    the user discovery names and for this module, else None (as itself)."""
+
+    async def authorize(
+        operation: str,
+        job: str,
+        run_id: str,
+        headers: Mapping[str, str],
+        stored_at: datetime | None,
+    ) -> Any:
+        from naas_abi_sdk.call_context import delegation_context
+        from naas_abi_sdk.jobs import DELEGATION_HEADER
+
+        answer = await session.client._call(
+            "authorize_job",
+            pb.AuthorizeJobRequest(
+                instance_id=session.instance_id,
+                lease_token=session.lease_token,
+                job_name=job,
+                operation=operation,
+                run_id=run_id if operation == "cancel" else "",
+                caller_token=headers.get("Nats-Auth-Token", ""),
+                stored_at=stored_at.timestamp() if stored_at is not None else 0.0,
+            ),
+            pb.AuthorizeJobResponse,
+        )
+        if operation != "trigger":
+            return None
+        return delegation_context(
+            headers.get(DELEGATION_HEADER, ""),
+            getattr(answer, "caller_identity", ""),
+            session.service_account,
+        )
+
+    return authorize

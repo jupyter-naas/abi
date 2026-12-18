@@ -22,7 +22,8 @@ without one runs in-process, with dagster and without the broker or the
 modules. Dagster is legacy, to be removed in the next major: it starts only
 when the project installs the naas-abi-core[dagster] extra. `--with-nats` and
 `--without-nats` choose the mode whatever the config says. `--with-tracing` starts a
-native Jaeger and has the engine export spans to it. The project config is
+native Jaeger and has the engine export spans to it. Jaeger keeps the traces on
+disk in `storage/jaeger` for 7 days, across restarts. The project config is
 left untouched: a generated overlay (`.abi/dev/dev.overlay.yaml`, via
 ABI_CONFIG_OVERLAY) adds the `nats:` and `telemetry:` blocks, or, with
 `--without-nats`, turns off the project's own `nats:` block.
@@ -41,6 +42,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -64,20 +66,32 @@ from rich.table import Table
 from rich.text import Text
 
 from naas_abi_cli.cli.admin_credentials import (
-    NATS_USERS,
-    ensure_admin_credentials,
-    ensure_api_key,
+    ADMIN_ADDRESS_ENV,
+    ADMIN_EMAIL,
+    configured_superadmins,
+    ensure_admin_email,
+    ensure_idp_client_secret,
+    ensure_nats_callout_seed,
     ensure_nats_passwords,
-    ensure_nats_secret,
+    nats_callout_issuer,
     nats_login,
 )
 from naas_abi_cli.cli.dev_modules import (
+    IDP_ISSUER_ENV,
+    builtin_identity,
+    configured_identity,
     configured_nats,
+    has_identity_providers,
+    idp_environment,
+    is_builtin_idp,
     load_dev_modules,
     module_command,
     module_environment,
     read_overlay,
+    wants_builtin_idp,
+    with_builtin_idp,
 )
+from naas_abi_cli.cli.private_dir import private_directory
 
 DEV_DIR_NAME = ".abi/dev"
 INSTANCE_FILENAME = "instance.json"
@@ -118,12 +132,12 @@ PORT_RELEASE_WAIT_SECONDS = 5.0
 
 # Per-service port bases — chosen so that base + offset ranges never overlap.
 SERVICE_PORT_BASES = {
-    "oxigraph": 7878,   # 7878..8777
-    "api": 9879,        # 9879..10778
-    "dagster": 11000,   # 11000..11899
-    "nexus-web": 12000, # 12000..12899
-    "nats": 13000,      # 13000..13899 (client port; see NATS_MONITOR_PORT_OFFSET)
-    "jaeger": 15000,    # 15000..15899 (query API + UI; see _jaeger_ports)
+    "oxigraph": 7878,  # 7878..8777
+    "api": 9879,  # 9879..10778
+    "dagster": 11000,  # 11000..11899
+    "nexus-web": 12000,  # 12000..12899
+    "nats": 13000,  # 13000..13899 (client port; see NATS_MONITOR_PORT_OFFSET)
+    "jaeger": 15000,  # 15000..15899 (query API + UI; see _jaeger_ports)
 }
 
 # nats-server needs two ports: the client port (allocated like every other
@@ -136,6 +150,7 @@ NATS_MONITOR_PORT_OFFSET = 1000
 
 def _nats_monitor_port(client_port: int) -> int:
     return client_port + NATS_MONITOR_PORT_OFFSET
+
 
 NEXUS_ROOT = Path("libs/naas-abi/naas_abi/apps/nexus")
 NEXUS_WEB_DIR = NEXUS_ROOT / "apps" / "web"
@@ -217,6 +232,7 @@ class ServiceSpec:
 # Project paths / instance allocation
 # =============================================================================
 
+
 def _project_root() -> Path:
     # The `abi` entrypoint chdir's to the project root before dispatching.
     return Path.cwd().resolve()
@@ -286,6 +302,7 @@ def _service_url(port: int) -> str:
 # Process helpers
 # =============================================================================
 
+
 def _port_in_use(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         # Bind like the servers do: connections a stopped server closed linger in
@@ -329,8 +346,7 @@ def _find_free_port(service: str, preferred: int) -> int:
         if not _port_in_use(candidate):
             return candidate
     raise click.ClickException(
-        f"No free port in {service}'s range "
-        f"({base}..{base + PORT_OFFSET_RANGE - 1})."
+        f"No free port in {service}'s range ({base}..{base + PORT_OFFSET_RANGE - 1})."
     )
 
 
@@ -353,15 +369,24 @@ def _pid_alive(pid: int) -> bool:
 
 
 def _ensure_storage_layout() -> None:
-    (_project_root() / "storage").mkdir(parents=True, exist_ok=True)
-    (_dev_dir() / "logs").mkdir(parents=True, exist_ok=True)
+    # storage/ holds the dev stack's data and sign-in mails, .abi/dev/ its keys
+    # and logs: their owner's only.
+    private_directory(_project_root() / "storage")
+    private_directory(_dev_dir())
+    private_directory(_dev_dir() / "logs")
 
 
 def _spawn(spec: ServiceSpec, cmd: list[str], cwd: Path, env: dict[str, str]) -> int:
     log_file = _log_path(spec)
     log_file.parent.mkdir(parents=True, exist_ok=True)
-    # Truncate per session so each `dev up` shows a fresh log.
-    log_fh = open(log_file, "wb", buffering=0)
+    # Truncate per session so each `dev up` shows a fresh log. Owner-only: a
+    # service may log what it was handed.
+    log_fh = os.fdopen(
+        os.open(log_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600),
+        "wb",
+        buffering=0,
+    )
+    os.chmod(log_file, 0o600)
     process = subprocess.Popen(
         cmd,
         cwd=str(cwd),
@@ -401,15 +426,68 @@ def _wait_until_ready(port: int, max_wait: float = 90.0, path: str = "/") -> boo
 # Per-service launchers
 # =============================================================================
 
+
 def _oxigraph_url(ports: dict[str, int]) -> str:
     # Server-to-server (api/dagster -> oxigraph), same host, never a browser.
     return f"http://{PROBE_HOST}:{ports['oxigraph']}"
+
+
+OXIGRAPH_TOKEN_ENV = "OXIGRAPH_TOKEN"
+# The stack services that read the token when they start.
+OXIGRAPH_CLIENTS = ("api", "dagster")
+
+
+def _oxigraph_token_path() -> Path:
+    return _dev_dir() / "oxigraph.token"
+
+
+def _new_oxigraph_token() -> str:
+    """A fresh token for the SPARQL server about to start, kept owner-only in
+    the dev directory, where the services started after it read it."""
+    token = secrets.token_urlsafe(32)
+    path = _oxigraph_token_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch(mode=0o600, exist_ok=True)
+    path.chmod(0o600)
+    path.write_text(token, encoding="utf-8")
+    return token
+
+
+def _oxigraph_token() -> str:
+    """The running SPARQL server's token ("" before it ever started)."""
+    try:
+        return _oxigraph_token_path().read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _oxigraph_launch_token() -> str:
+    """The token of the SPARQL server about to start: the current one while a
+    service that read it at its start (api, dagster) still runs, so restarting
+    the server alone keeps them working; a fresh one otherwise."""
+    current = _oxigraph_token()
+    if current:
+        for name in OXIGRAPH_CLIENTS:
+            pid = _read_pid(_service_spec(name, 0))
+            if pid is not None and _pid_alive(pid):
+                return current
+    return _new_oxigraph_token()
+
+
+def _point_at_oxigraph(env: dict[str, str], ports: dict[str, int]) -> None:
+    """Point a service's triple-store adapter at this stack's SPARQL server."""
+    env["OXIGRAPH_URL"] = _oxigraph_url(ports)
+    token = _oxigraph_token()
+    if token:
+        env[OXIGRAPH_TOKEN_ENV] = token
 
 
 def _launch_oxigraph(spec: ServiceSpec) -> int:
     store_path = _project_root() / "storage" / "triplestore" / "oxigraph"
     store_path.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
+    # Per run: only the services this stack starts present it.
+    env[OXIGRAPH_TOKEN_ENV] = _oxigraph_launch_token()
     cmd = [
         "uv",
         "run",
@@ -472,6 +550,27 @@ def _project_declares_nats() -> bool:
     return _project_nats() is not None
 
 
+def _project_identity() -> dict | None:
+    """The project config's own `identity:` block (secrets left empty, not
+    validated); None without one, or when the config cannot be read here."""
+    import jinja2
+    import yaml
+
+    config = _project_config()
+    if config is None:
+        return None
+    try:
+        return configured_identity(config)
+    except (OSError, ValueError, jinja2.TemplateError, yaml.YAMLError):
+        return None
+
+
+def _api_origin(ports: dict[str, int]) -> str:
+    """Where the browser reaches the API, and so where the built-in IdP's
+    issuer URL (`<origin>/idp`) and its redirect back to Nexus live."""
+    return f"http://{BROWSER_HOST}:{ports['api']}"
+
+
 DAGSTER_MISSING = (
     "dagster: not installed in this project, so it is left out. "
     f"{LEGACY_NOTICE} Start on NATS with `--with-nats` (module jobs and "
@@ -508,40 +607,58 @@ def _jaeger_ports(query_port: int) -> dict[str, int]:
 def _write_dev_overlay(
     ports: dict[str, int],
     *,
-    nats_secret: str | None,
-    nats_password: str | None = None,
+    nats_passwords: dict[str, str] | None = None,
+    callout_seed: str | None = None,
     tracing: bool = False,
     nats_off: bool = False,
+    identity: dict | None = None,
 ) -> Path:
     """The blocks the engine merges over the project config (ABI_CONFIG_OVERLAY).
 
-    `nats:` (and the JetStream bus) when `nats_secret` is given, logged in as the
-    broker user `abi` with `nats_password`; `nats: null` with `nats_off`, which
-    turns a project's own block off (`--without-nats`); `telemetry:` when
-    `tracing`. JSON is valid YAML, so no YAML writer is needed. Holds the JWT
-    secret and the password: owner-only.
+    `nats:` (and the JetStream bus) when `nats_passwords` are given: the engine
+    logs in as the broker user `engine` and answers the auth callout as `auth`,
+    signing admitted modules with `callout_seed`; module manifests are approved
+    as they come (`services.iam.modules.auto_approve`, dev only). `nats: null`
+    with `nats_off`, which turns a project's own block off (`--without-nats`);
+    `telemetry:` when `tracing`. JSON is valid YAML, so no YAML writer is
+    needed. Holds passwords and the seed: owner-only. ``identity``: the built-in
+    IdP as the engine's identity provider, for a project that names none.
     """
     overlay: dict = {}
+    if identity is not None:
+        overlay["identity"] = identity
     if nats_off:
         overlay["nats"] = None
-    if nats_secret is not None:
-        if not nats_password:
-            raise ValueError("The dev broker needs the engine's password (NATS_ABI_PASSWORD)")
-        nats_url = nats_login(_nats_url(ports), "abi", nats_password)
+    if nats_passwords is not None:
+        if not callout_seed:
+            raise ValueError("The dev broker's auth callout needs its seed")
+        nats_url = nats_login(
+            _nats_url(ports), "engine", nats_passwords["NATS_ENGINE_PASSWORD"]
+        )
         overlay["nats"] = {
             "nats_url": nats_url,
-            "jwt_secret": nats_secret,
+            "auth_callout": {
+                "nats_url": nats_login(
+                    _nats_url(ports), "auth", nats_passwords["NATS_AUTH_PASSWORD"]
+                ),
+                "system_url": nats_login(
+                    _nats_url(ports), "sys", nats_passwords["NATS_SYSTEM_PASSWORD"]
+                ),
+                "issuer_seed": callout_seed,
+            },
             "discovery": {"project": _discovery_project()},
             "monitoring_url": f"http://{PROBE_HOST}:{_nats_monitor_port(ports['nats'])}",
         }
-        # NATS mode runs the bus on JetStream (replaces the project's bus adapter).
         overlay["services"] = {
+            # NATS mode runs the bus on JetStream (replaces the project's bus adapter).
             "bus": {
                 "bus_adapter": {
                     "adapter": "nats_jetstream",
                     "config": {"nats_url": nats_url},
                 }
-            }
+            },
+            # dev.modules start without review (never in a deployed config).
+            "iam": {"modules": {"auto_approve": True}},
         }
     if tracing:
         jaeger = _jaeger_ports(ports["jaeger"])
@@ -565,9 +682,25 @@ def _write_dev_overlay(
     return path
 
 
-def _jaeger_config(ports: dict[str, int]) -> str:
-    """Jaeger v2 (an OpenTelemetry Collector build): OTLP/HTTP in, in-memory store,
-    query API + UI. Traces are lost when it stops."""
+# How long the dev Jaeger keeps a span before Badger deletes it (7 days).
+JAEGER_TRACE_TTL = "168h"
+JAEGER_STORE = "badger_store"
+
+
+def _jaeger_dir() -> Path:
+    """`storage/jaeger`: the generated config, and the stored traces in `data/`."""
+    return _project_root() / "storage" / "jaeger"
+
+
+def _jaeger_config(ports: dict[str, int], data_dir: Path) -> str:
+    """Jaeger v2 (an OpenTelemetry Collector build): OTLP/HTTP in, query API + UI,
+    traces on disk in a Badger store under ``data_dir`` (`keys/` and `values/`).
+    Traces stay when Jaeger stops; Badger deletes them after 7 days."""
+    # A JSON string is a YAML double-quoted scalar. ensure_ascii=False: go-yaml
+    # (Jaeger's loader) refuses the surrogate pair escapes of a character
+    # outside the BMP; json still escapes quotes, backslashes and controls.
+    keys = json.dumps(str(data_dir / "keys"), ensure_ascii=False)
+    values = json.dumps(str(data_dir / "values"), ensure_ascii=False)
     return f"""service:
   extensions: [jaeger_storage, jaeger_query]
   pipelines:
@@ -581,32 +714,40 @@ def _jaeger_config(ports: dict[str, int]) -> str:
 extensions:
   jaeger_query:
     storage:
-      traces: memstore
+      traces: {JAEGER_STORE}
     http:
-      endpoint: {BIND_HOST}:{ports['query']}
+      endpoint: {BIND_HOST}:{ports["query"]}
     grpc:
-      endpoint: {BIND_HOST}:{ports['grpc']}
+      endpoint: {BIND_HOST}:{ports["grpc"]}
   jaeger_storage:
     backends:
-      memstore:
-        memory:
-          max_traces: 100000
+      {JAEGER_STORE}:
+        badger:
+          directories:
+            keys: {keys}
+            values: {values}
+          ephemeral: false
+          ttl:
+            spans: {JAEGER_TRACE_TTL}
 receivers:
   otlp:
     protocols:
       http:
-        endpoint: {BIND_HOST}:{ports['otlp']}
+        endpoint: {BIND_HOST}:{ports["otlp"]}
 processors:
   batch:
     timeout: 200ms
 exporters:
   jaeger_storage_exporter:
-    trace_storage: memstore
+    trace_storage: {JAEGER_STORE}
 """
 
 
 def _launch_jaeger(spec: ServiceSpec) -> int:
-    """Launch a native Jaeger v2 from a generated config (per-worktree ports)."""
+    """Launch a native Jaeger v2 from a generated config (per-worktree ports).
+
+    The config is `storage/jaeger/config.yaml`, the traces `storage/jaeger/data/`
+    (owner-only, like the rest of `storage/`; `abi dev nuke` deletes them)."""
     binary = shutil.which("jaeger")
     if binary is None:
         raise click.ClickException(
@@ -614,27 +755,51 @@ def _launch_jaeger(spec: ServiceSpec) -> int:
             "from https://github.com/jaegertracing/jaeger/releases, put the `jaeger` "
             "binary on PATH and retry, or drop `--with-tracing`."
         )
-    store_path = _project_root() / "storage" / "jaeger"
-    store_path.mkdir(parents=True, exist_ok=True)
-    config_path = store_path / "config.yaml"
-    config_path.write_text(_jaeger_config(_jaeger_ports(spec.port)), encoding="utf-8")
+    jaeger_dir = _jaeger_dir()
+    data_dir = jaeger_dir / "data"
+    for folder in (jaeger_dir, data_dir, data_dir / "keys", data_dir / "values"):
+        private_directory(folder)
+    config_path = jaeger_dir / "config.yaml"
+    config_path.write_text(
+        _jaeger_config(_jaeger_ports(spec.port), data_dir), encoding="utf-8"
+    )
     env = os.environ.copy()
     # Jaeger would otherwise try to export its own spans to a default collector.
     env["OTEL_TRACES_EXPORTER"] = "none"
     return _spawn(spec, [binary, "--config", str(config_path)], _project_root(), env)
 
 
-def _nats_server_config(passwords: dict[str, str]) -> str:
+def _nats_server_config(passwords: dict[str, str], issuer: str) -> str:
     """Body of the nats.conf handed to nats-server with -c. Ports, bind
     address and JetStream stay on the command line (flags override the file),
-    so this only carries what has no flag: max_payload, and the broker's users
-    with their `passwords` (by .env key), as in the Docker stack. A client
-    without a valid user and password is refused, and `module` gets the
-    MODULE_PERMISSIONS of the Docker stack (naas_abi_core.engine.nats_permissions)."""
-    from naas_abi_core.engine.nats_permissions import authorization_config
+    so this only carries what has no flag: max_payload, and the broker's
+    authorization, as in the Docker stack:
 
-    users = {user: passwords[key] for user, key in NATS_USERS.items()}
-    return f"max_payload: {NATS_MAX_PAYLOAD}\n\n" + authorization_config(users)
+    * `engine` (the engine's processes) may use everything but `$SYS`;
+    * `auth` answers the auth callout and nothing else;
+    * `sys`, in the system account, is the engine's connection warden: it ends
+      the module connections an IAM change affects;
+    * every other connection is asked of the engine (`auth_callout`, trusted
+      account key `issuer`): a module logs in as `sa` with its service key and
+      gets the subjects its approved policy allows.
+    """
+    engine = json.dumps(passwords["NATS_ENGINE_PASSWORD"])
+    auth = json.dumps(passwords["NATS_AUTH_PASSWORD"])
+    system = json.dumps(passwords["NATS_SYSTEM_PASSWORD"])
+    return (
+        f"max_payload: {NATS_MAX_PAYLOAD}\n\n"
+        "authorization {\n"
+        "  users = [\n"
+        f"    {{ user: engine, password: {engine}, permissions: "
+        '{ publish: { deny: ["$SYS.>"] }, subscribe: { deny: ["$SYS.>"] } } }\n'
+        f"    {{ user: auth, password: {auth}, permissions: "
+        '{ subscribe: "$SYS.REQ.USER.AUTH", allow_responses: true } }\n'
+        "  ]\n"
+        f"  auth_callout {{ issuer: {issuer}, auth_users: [engine, auth, sys] }}\n"
+        "}\n"
+        f"accounts {{ SYS: {{ users = [ {{ user: sys, password: {system} }} ] }} }}\n"
+        "system_account: SYS\n"
+    )
 
 
 NATS_SERVER_MISSING = (
@@ -656,7 +821,11 @@ def _nats_server_version(binary: str) -> tuple[int, int, int] | None:
     cannot be read."""
     try:
         result = subprocess.run(
-            [binary, "--version"], capture_output=True, text=True, timeout=10, check=False
+            [binary, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -708,8 +877,10 @@ def _launch_nats(spec: ServiceSpec) -> int:
     config_path = store_path / "nats.conf"
     config_path.touch(mode=0o600, exist_ok=True)
     config_path.chmod(0o600)
-    passwords = ensure_nats_passwords(_project_root() / ".env")
-    config_path.write_text(_nats_server_config(passwords), encoding="utf-8")
+    env_path = _project_root() / ".env"
+    passwords = ensure_nats_passwords(env_path)
+    issuer = nats_callout_issuer(ensure_nats_callout_seed(env_path))
+    config_path.write_text(_nats_server_config(passwords, issuer), encoding="utf-8")
     env = os.environ.copy()
     cmd = [
         binary,
@@ -737,17 +908,17 @@ def _launch_api(
     env = os.environ.copy()
     if config_overlay is not None:
         env[CONFIG_OVERLAY_ENV] = str(config_overlay)
-    # Generated per project so Bearer auth works without a hand-authored .env.
-    # Never overwrites an explicit value from the parent environment.
-    if not env.get("ABI_API_KEY"):
-        env["ABI_API_KEY"] = ensure_api_key(_project_root() / ".env")
     # Engine boot phases (services → modules → ontologies) are DEBUG-level;
     # without this the long silence after "naas_abi_core imported" is opaque.
     env["LOG_LEVEL"] = _resolve_log_level(log_level)
+    # Local development: the API restarts on edits, whatever the config's
+    # api.reload (off by default, for deployed engines). An exported
+    # ABI_API_RELOAD=false keeps it off.
+    env["ABI_API_RELOAD"] = env.get("ABI_API_RELOAD") or "true"
     env["ABI_PORT"] = str(spec.port)
     env["ABI_HOST"] = env.get("ABI_HOST", BIND_HOST)
     # Point the triple-store adapter at the worktree-local oxigraph server.
-    env["OXIGRAPH_URL"] = _oxigraph_url(ports)
+    _point_at_oxigraph(env, ports)
     # We hand out BROWSER_HOST, but we can't know what the user actually typed
     # (or which host WSL forwarding put them on), and a wrong guess is a silent
     # CORS failure. Allow every spelling that can legitimately reach us.
@@ -771,10 +942,10 @@ def _set_public_hosts(env: dict[str, str], nexus_port: int, api_port: int) -> No
     """The stack's public origins, for every engine process: configs render
     {{ secret.PUBLIC_WEB_HOST }} and {{ secret.PUBLIC_API_HOST }}, and a
     missing secret fails the config without a TTY."""
-    # Ensure Nexus API builds magic-link URLs against the dynamically allocated
-    # local web port used by `abi dev up`.
-    # Must match the origin the browser is actually on, or the magic link
-    # lands on a second, logged-out origin.
+    # Ensure Nexus API builds links (invitations) against the dynamically
+    # allocated local web port used by `abi dev up`.
+    # Must match the origin the browser is actually on, or the link
+    # lands on a second origin with no session.
     env["FRONTEND_URL"] = f"http://{BROWSER_HOST}:{nexus_port}"
     # Keep config-templated frontend URLs in sync when they reference
     # {{ secret.PUBLIC_WEB_HOST }}.
@@ -787,6 +958,14 @@ def _set_public_hosts(env: dict[str, str], nexus_port: int, api_port: int) -> No
     env["ABI_DEV_PUBLIC_API_ORIGIN"] = api_origin
     env["PUBLIC_API_HOST"] = f"{BROWSER_HOST}:{api_port}"
     env["NEXUS_API_URL"] = api_origin
+    # Nexus's own API URL, which the sign-in redirect URI is built from.
+    env["API_URL"] = api_origin
+    # The built-in IdP's issuer (config: `{{ secret.ABI_IDP_ISSUER }}`): Nexus
+    # serves it at /idp on this origin. Like the origins above, only when the
+    # .env does not say otherwise (the dotenv adapter reads .env first). Every
+    # engine process loads the project's config, so every one gets it: without
+    # it a config naming the issuer hard-fails (no TTY to ask).
+    env[IDP_ISSUER_ENV] = f"{api_origin}/idp"
 
 
 def _launch_dagster(
@@ -812,7 +991,7 @@ def _launch_dagster(
     # the same way the api does. This is our loguru sink, not dagster's own
     # `--log-level` (left at its default so the daemon doesn't drown the pane).
     env["LOG_LEVEL"] = _resolve_log_level(log_level)
-    env["OXIGRAPH_URL"] = _oxigraph_url(ports)
+    _point_at_oxigraph(env, ports)
     _set_public_hosts(env, ports["nexus-web"], ports["api"])
     cmd = [
         "uv",
@@ -862,10 +1041,7 @@ def _launch_nexus_web(spec: ServiceSpec, ports: dict[str, int]) -> int:
             "nexus-web: node_modules missing — running `pnpm install` "
             f"in {NEXUS_ROOT} (this can take a few minutes the first time)..."
         )
-        result = subprocess.run(
-            [pnpm, "install"],
-            cwd=str(nexus_root),
-        check=False)
+        result = subprocess.run([pnpm, "install"], cwd=str(nexus_root), check=False)
         if result.returncode != 0:
             raise click.ClickException(
                 f"`pnpm install` failed (exit {result.returncode}). "
@@ -881,10 +1057,10 @@ def _launch_nexus_web(spec: ServiceSpec, ports: dict[str, int]) -> int:
     env["NEXT_PUBLIC_NEXUS_ENV"] = env.get("NEXT_PUBLIC_NEXUS_ENV", "local")
     env["NODE_ENV"] = env.get("NODE_ENV", "development")
 
-    if runner.endswith("pnpm"):
-        cmd = [runner, "exec", "next", "dev", "--port", str(spec.port)]
-    else:
-        cmd = [runner, "next", "dev", "--port", str(spec.port)]
+    # next dev listens on every interface unless told otherwise: BIND_HOST,
+    # like every other `abi dev` service.
+    args = ["next", "dev", "--hostname", BIND_HOST, "--port", str(spec.port)]
+    cmd = [runner, "exec", *args] if runner.endswith("pnpm") else [runner, *args]
     return _spawn(spec, cmd, web_dir, env)
 
 
@@ -900,7 +1076,8 @@ def _ensure_nexus_web_sources(project_root: Path) -> None:
             result = subprocess.run(
                 ["git", "submodule", "update", "--init", "--recursive", ".abi"],
                 cwd=str(project_root),
-            check=False)
+                check=False,
+            )
             if result.returncode != 0:
                 raise click.ClickException(
                     "Failed to initialize `.abi` submodule. "
@@ -974,8 +1151,7 @@ def _start_service(
     actual = _find_free_port(name, preferred)
     if actual != preferred:
         click.echo(
-            f"{name}: port {preferred} busy, "
-            f"using {actual} instead",
+            f"{name}: port {preferred} busy, using {actual} instead",
         )
         ports[name] = actual
         # Update instance.json so `status`, `logs`, `down`, etc. see the
@@ -1074,9 +1250,21 @@ def _stop_service(name: str, port: int, force: bool = False) -> None:
 # dev.modules: SDK modules run next to the engine (dev_modules.py)
 # =============================================================================
 
-def _dev_modules(strict: bool = True) -> dict:
+
+def _last_run_on_nats() -> bool:
+    """Whether the last `abi dev up` ran in NATS mode (its overlay has a broker),
+    as with `--with-nats` on a project config without a `nats:` block."""
+    try:
+        return bool(read_overlay(_dev_dir() / DEV_OVERLAY_FILENAME).get("nats"))
+    except (OSError, ValueError):
+        return False
+
+
+def _dev_modules(strict: bool = True, *, with_nats: bool | None = None) -> dict:
     """The enabled `dev.modules` by name. ``strict=False`` (stopping, status)
-    reports an invalid block and carries on without modules."""
+    reports an invalid block and carries on without modules. ``with_nats``: the
+    mode of the run (`abi dev up`); otherwise NATS mode is the project's own or
+    the one the last run was in."""
     try:
         modules = load_dev_modules()
     except Exception as exc:
@@ -1086,6 +1274,14 @@ def _dev_modules(strict: bool = True) -> dict:
         raise click.ClickException(
             f"Invalid `dev.modules` in the project config: {exc}"
         ) from exc
+    # The built-in IdP, unless the project declares it or has providers of its
+    # own. It is a module over NATS: a run without NATS has none. The run's
+    # mode, not the config's block, decides: `--with-nats` on a project without
+    # one writes the IdP's issuer into the overlay, so it has to be served.
+    if with_nats is None:
+        with_nats = _project_declares_nats() or _last_run_on_nats()
+    if with_nats:
+        modules = with_builtin_idp(modules, _project_identity())
     clashes = sorted(set(modules) & set(KNOWN_SERVICES))
     if clashes:
         raise click.ClickException(
@@ -1130,19 +1326,52 @@ def _module_overlay(config_overlay: Path | None) -> dict:
     return overlay
 
 
+def _module_key(module, overlay: dict) -> str:
+    """A fresh service key for the dev module's account, created when missing
+    (``module/<project>/<module_id>``), in the project's IAM store."""
+    from naas_abi_core.engine.call_context import as_service_account
+
+    from naas_abi_cli.cli.iam import open_project_iam, provision_dev_modules
+
+    project = overlay["nats"]["discovery"]["project"]
+    try:
+        # Tell the dev broker of this run, not the one the config names.
+        iam, notify = open_project_iam(nats_url=overlay["nats"].get("nats_url"))
+    except Exception as exc:
+        raise click.ClickException(
+            f"{module.name}: cannot open IAM for its key: {exc}"
+        ) from exc
+    try:
+        with as_service_account("engine"):
+            key = provision_dev_modules(iam, project, {module.name: module.identity})
+        notify()
+    finally:
+        iam.close()
+    return key[module.name]
+
+
 def _start_module(module, overlay: dict) -> ServiceSpec:
     spec = _module_spec(module.name)
     existing = _read_pid(spec)
     if existing and _pid_alive(existing):
         click.echo(f"{module.name}: already running (pid {existing})")
         return spec
-    password = ensure_nats_passwords(_project_root() / ".env")["NATS_MODULE_PASSWORD"]
-    try:
-        env = module_environment(
-            module, overlay, _project_root(), os.environ, nats_password=password
+    base = dict(os.environ)
+    if is_builtin_idp(module):
+        # Only the IdP is told the secret of the client Nexus signs in with.
+        base.update(
+            idp_environment(
+                _api_origin(_load_or_create_instance()["ports"]),
+                ensure_idp_client_secret(_project_root() / ".env"),
+            )
         )
-    except ValueError as exc:
-        raise click.ClickException(str(exc)) from exc
+    env = module_environment(
+        module,
+        overlay,
+        _project_root(),
+        base,
+        service_key=_module_key(module, overlay),
+    )
     pid = _spawn(spec, module_command(module), _project_root(), env)
     _pid_path(spec).write_text(f"{pid}\n")
     command = " ".join(["python -m", module.module, *module.args])
@@ -1454,31 +1683,40 @@ class _KeyboardReader:
 
 RECENT_DUMP_LINES = 30
 
-def _ensure_default_admin_env() -> tuple[str, str]:
-    """Return the seeded admin's ``(email, password)``, generating the password.
 
-    The password is random per project and stored in `.env`, where the Nexus
-    seed picks it up through the dotenv secret adapter on first boot. A value
-    an older CLI wrote (``admin``) is replaced.
-    """
-    return ensure_admin_credentials(_project_root() / ".env")
+def _admin_address() -> str:
+    """The platform administrator of the project's config.yaml (the first
+    superadmin), read from .env when the config names it as a secret."""
+    config = _project_root() / "config.yaml"
+    admins = configured_superadmins(config.read_text()) if config.exists() else []
+    for email in admins:
+        if email.startswith("secret:"):
+            env = _project_root() / ".env"
+            for line in env.read_text().splitlines() if env.exists() else []:
+                if line.startswith(email[len("secret:") :] + "="):
+                    return line.split("=", 1)[1].strip()
+            continue
+        return email
+    return ADMIN_EMAIL
 
 
-def _ensure_default_api_key_env() -> str:
-    """Ensure `.env` holds a generated ``ABI_API_KEY`` (never the old ``abi``).
-
-    Also ``setdefault`` into the current process so spawned children inherit
-    the key via ``os.environ.copy()``. An explicit value in the process
-    environment wins. Only called from ``abi dev up``.
-    """
-    key = ensure_api_key(_project_root() / ".env")
-    os.environ.setdefault("ABI_API_KEY", key)
-    return os.environ["ABI_API_KEY"]
+def _sign_in_hint(ports: dict[str, int]) -> list[str]:
+    """How to sign in to a fresh stack: Nexus has no password. The built-in
+    identity provider mails a code to the address, and in dev the mail is a file."""
+    web = ports.get("nexus-web")
+    where = f"http://{BROWSER_HOST}:{web}" if web else _api_origin(ports)
+    return [
+        (
+            f"Sign in: {where} as {_admin_address()}. The identity provider mails a sign-in "
+            "code to that address; in dev the mail is a file in storage/email."
+        ),
+        "Print the code: `abi dev code`",
+    ]
 
 
 def _ensure_project_nats_env() -> None:
     """Generate the secrets a project config's `nats:` block names into `.env`
-    (the broker's passwords, ``NATS_JWT_SECRET``), as for the admin password.
+    (the broker's passwords, the auth callout's seed).
 
     The engine renders the whole config before it merges the dev overlay, and
     a missing ``{{ secret.X }}`` fails without a TTY: needed in NATS mode, and
@@ -1488,7 +1726,7 @@ def _ensure_project_nats_env() -> None:
         return
     env_path = _project_root() / ".env"
     ensure_nats_passwords(env_path)
-    ensure_nats_secret(env_path)
+    ensure_nats_callout_seed(env_path)
 
 
 def _stream_log_to_console(
@@ -1604,9 +1842,9 @@ def _follow_until_interrupt(
     which service streams; 0 returns to interleaved.
     """
     console = Console()
-    outer_stop_event = threading.Event()           # keyboard + probe + main loop
-    threads: list[threading.Thread] = []           # health probe
-    log_threads: list[threading.Thread] = []       # streamer threads (per session)
+    outer_stop_event = threading.Event()  # keyboard + probe + main loop
+    threads: list[threading.Thread] = []  # health probe
+    log_threads: list[threading.Thread] = []  # streamer threads (per session)
     # Streamers share this event; restarting the stack swaps it for a fresh one
     # so the new generation of streamers doesn't inherit a set() event.
     session_stop_holder: dict[str, threading.Event] = {"value": threading.Event()}
@@ -1721,9 +1959,7 @@ def _follow_until_interrupt(
                 return
             restart_in_progress["value"] = True
         try:
-            console.print(
-                Text("── restarting services... ──", style="bold yellow")
-            )
+            console.print(Text("── restarting services... ──", style="bold yellow"))
 
             # 1. Kill streamer threads. New event will be installed below so
             #    later streamers don't inherit this one (already set).
@@ -1743,7 +1979,9 @@ def _follow_until_interrupt(
             with health_lock:
                 for name in health_state:
                     health_state[name] = {
-                        "pid": None, "alive": False, "ready": False,
+                        "pid": None,
+                        "alive": False,
+                        "ready": False,
                     }
 
             # 4. Re-spawn services in the original order.
@@ -1755,23 +1993,23 @@ def _follow_until_interrupt(
                 spec = _start_service(name, ports, log_level, selected_names)
                 started.append(spec)
                 # Same boot-dependency wait as the initial `dev_up`.
-                if name == "oxigraph" and any(
-                    n in selected_names for n in ("api", "dagster")
-                ) and not _wait_until_ready(
-                    spec.port, max_wait=15.0, path="/health"
+                if (
+                    name == "oxigraph"
+                    and any(n in selected_names for n in ("api", "dagster"))
+                    and not _wait_until_ready(spec.port, max_wait=15.0, path="/health")
                 ):
-                    console.print(Text(
-                        "⚠ oxigraph not ready in 15s; continuing anyway",
-                        style="yellow",
-                    ))
+                    console.print(
+                        Text(
+                            "⚠ oxigraph not ready in 15s; continuing anyway",
+                            style="yellow",
+                        )
+                    )
 
             # 5. Fresh event, fresh streamers.
             session_stop_holder["value"] = threading.Event()
             _spawn_streamers()
 
-            console.print(
-                Text("── restart complete ──", style="bold green")
-            )
+            console.print(Text("── restart complete ──", style="bold green"))
         except Exception as exc:  # pragma: no cover - defensive  # noqa: BLE001
             console.print(Text(f"restart failed: {exc}", style="red"))
         finally:
@@ -1899,6 +2137,7 @@ def _follow_until_interrupt(
 # CLI
 # =============================================================================
 
+
 def _validate_services(selected: tuple[str, ...]) -> list[str]:
     if not selected:
         return list(ALL_SERVICES)
@@ -2016,7 +2255,7 @@ def dev_up(
     if with_nats is None:
         # The project's own mode: NATS only when its config enables it.
         with_nats = _project_declares_nats()
-    modules = _dev_modules()
+    modules = _dev_modules(with_nats=with_nats)
     core, named_modules = _split_selection(services, modules)
     if services:
         # Only what was named, plus nats/jaeger when the mode asks for them.
@@ -2043,29 +2282,46 @@ def dev_up(
     ports: dict[str, int] = instance["ports"]
     _ensure_storage_layout()
     config_overlay: Path | None = None
-    # Pre-populate `.env` with the default admin credentials so the Nexus
-    # seed adopts them instead of generating a random password. Done before
-    # the api process spawns and reads .env via the dotenv adapter.
-    admin_email, admin_password = _ensure_default_admin_env()
-    _ensure_default_api_key_env()
     _ensure_project_nats_env()
+    # A config that reads its platform administrator from .env (the ABI
+    # repository's own): asked for once, kept there.
+    config = _project_root() / "config.yaml"
+    if config.exists() and f"secret.{ADMIN_ADDRESS_ENV}" in config.read_text():
+        ensure_admin_email(_project_root() / ".env")
+    # The built-in IdP, the default identity provider in NATS mode: its client
+    # secret is generated into .env (the engine's config reads it from there),
+    # and a project that names no provider gets it through the overlay.
+    identity = _project_identity()
+    builtin_idp = with_nats and wants_builtin_idp(identity)
+    if builtin_idp:
+        ensure_idp_client_secret(_project_root() / ".env")
 
     started: list[ServiceSpec] = []
     try:
         for name in selected:
-            if (with_nats or with_tracing or nats_off) and name in ("api", "dagster") and config_overlay is None:
+            if (
+                (with_nats or with_tracing or nats_off)
+                and name in ("api", "dagster")
+                and config_overlay is None
+            ):
                 # Written once nats/jaeger are up, with the ports they actually bound.
                 env_path = _project_root() / ".env"
-                secret = ensure_nats_secret(env_path) if with_nats else None
-                password = (
-                    ensure_nats_passwords(env_path)["NATS_ABI_PASSWORD"] if with_nats else None
-                )
                 config_overlay = _write_dev_overlay(
                     ports,
-                    nats_secret=secret,
-                    nats_password=password,
+                    nats_passwords=ensure_nats_passwords(env_path)
+                    if with_nats
+                    else None,
+                    callout_seed=ensure_nats_callout_seed(env_path)
+                    if with_nats
+                    else None,
                     tracing=with_tracing,
                     nats_off=nats_off,
+                    identity=builtin_identity(
+                        f"{_api_origin(ports)}/idp",
+                        ensure_idp_client_secret(env_path),
+                    )
+                    if builtin_idp and not has_identity_providers(identity)
+                    else None,
                 )
             spec = _start_service(name, ports, log_level, selected, config_overlay)
             started.append(spec)
@@ -2080,13 +2336,15 @@ def dev_up(
                 click.echo("jaeger: waiting for readiness...")
                 if not _wait_until_ready(spec.port, max_wait=30.0, path="/"):
                     raise click.ClickException(
-                        "jaeger did not become ready in 30s; see `.abi/dev/logs/jaeger.log`."
+                        "jaeger did not become ready in 30s; see `.abi/dev/logs/jaeger.log`. "
+                        "If the log names the trace store (a Badger lock held by "
+                        "another jaeger, or a store damaged by a kill), stop that "
+                        "jaeger or delete `storage/jaeger/data` (the traces only), "
+                        "not all of storage/ with `abi dev nuke`."
                     )
             # api & dagster connect to the oxigraph HTTP endpoint at engine
             # boot; block briefly until it answers so they don't race-crash.
-            if name == "oxigraph" and any(
-                n in selected for n in ("api", "dagster")
-            ):
+            if name == "oxigraph" and any(n in selected for n in ("api", "dagster")):
                 click.echo("oxigraph: waiting for readiness...")
                 if not _wait_until_ready(spec.port, max_wait=15.0, path="/health"):
                     click.echo(
@@ -2129,7 +2387,9 @@ def dev_up(
                 f"monitoring http://{BROWSER_HOST}:{_nats_monitor_port(ports['nats'])})"
             )
         if nats_off:
-            click.echo("  in-process: the config's `nats:` block is off (--without-nats)")
+            click.echo(
+                "  in-process: the config's `nats:` block is off (--without-nats)"
+            )
         if with_tracing:
             click.echo(f"  tracing to Jaeger: http://{BROWSER_HOST}:{ports['jaeger']}")
 
@@ -2139,21 +2399,16 @@ def dev_up(
         for spec in started:
             click.echo(f"  {spec.name:<10} {_display_url(spec)}")
         click.echo()
-        click.echo(f"Login: {admin_email} / {admin_password}")
+        for line in _sign_in_hint(ports):
+            click.echo(line)
         click.echo("Logs: `abi dev logs <service> -f`   Stop: `abi dev down`")
         return
 
     # Print the dev login one-liner before handing control to the live UI
     # so it survives in the terminal scrollback after the pinned panel
     # erases (on Ctrl+C / q).
-    Console().print(
-        Text.assemble(
-            ("Login: ", "dim"),
-            (admin_email, "bold"),
-            (" / ", "dim"),
-            (admin_password, "bold"),
-        )
-    )
+    for line in _sign_in_hint(ports):
+        Console().print(Text(line, style="dim"))
 
     _follow_until_interrupt(
         started,
@@ -2164,6 +2419,31 @@ def dev_up(
             modules[name], _module_overlay(config_overlay)
         ),
     )
+
+
+@dev.command("code")
+@click.option(
+    "--email",
+    default=None,
+    help="The address the code was mailed to (default: the config's platform "
+    "administrator); empty for anyone's.",
+)
+def dev_code(email: str | None) -> None:
+    """Print the newest sign-in code the identity provider mailed (dev mail is a file)."""
+    from naas_abi_cli.cli.dev_mail import latest_sign_in_code
+
+    if email is None:
+        email = _admin_address()
+
+    directory = _project_root() / "storage" / "email"
+    found = latest_sign_in_code(directory, email or None)
+    if found is None:
+        raise click.ClickException(
+            f"No sign-in code in {directory}: ask the login page for one first "
+            f"(sign in as {email or 'someone'})."
+        )
+    click.echo(found.code)
+    click.echo(f"mailed to {found.to}: {found.subject}", err=True)
 
 
 @dev.command("down")
@@ -2221,10 +2501,13 @@ def dev_status() -> None:
         else:
             pid_status = f"{pid} (dead)"
         ready_port = _ready_probe_port(name, port)
-        http = "ready" if _http_ready(ready_port, path=SERVICE_READY_PATHS.get(name, "/")) else "down"
+        http = (
+            "ready"
+            if _http_ready(ready_port, path=SERVICE_READY_PATHS.get(name, "/"))
+            else "down"
+        )
         click.echo(
-            f"{name:<12} {port:<7} {pid_status:<10} {http:<13} "
-            f"{_service_url(port)}"
+            f"{name:<12} {port:<7} {pid_status:<10} {http:<13} {_service_url(port)}"
         )
     modules = _dev_modules(strict=False)
     if modules:
@@ -2296,9 +2579,9 @@ def dev_ports() -> None:
 
 # What `abi dev nuke` removes. Paths are relative to project root.
 _NUKE_TARGETS: tuple[str, ...] = (
-    "storage",       # SQLite DBs, oxigraph store, vector store, kv, bus, email
-    ".dagster",      # Dagster home (run history, logs)
-    ".abi/dev/logs", # Per-session log files
+    "storage",  # SQLite DBs, oxigraph store, vector store, kv, bus, email, traces
+    ".dagster",  # Dagster home (run history, logs)
+    ".abi/dev/logs",  # Per-session log files
 )
 
 
@@ -2363,7 +2646,8 @@ def use_running_dev_overlay(argv: list[str]) -> None:
 
 @dev.command("nuke")
 @click.option(
-    "-y", "--yes",
+    "-y",
+    "--yes",
     is_flag=True,
     default=False,
     help="Skip the confirmation prompt.",
@@ -2379,21 +2663,22 @@ def use_running_dev_overlay(argv: list[str]) -> None:
     is_flag=True,
     default=False,
     help=(
-        "Also remove the seeded admin credentials from .env. Default keeps "
-        "them so the next `up` boots with the same login."
+        "Also remove the admin credential lines older versions wrote to .env "
+        "(there is no password any more: the admin signs in with a mailed code)."
     ),
 )
 def dev_nuke(yes: bool, start: bool, reset_env: bool) -> None:
     """Wipe all persistent dev state for this worktree.
 
     Removes the SQLite databases (nexus, kv, bus, vector store), the
-    oxigraph triple store, Dagster's run history, and stale log files.
+    oxigraph triple store, the Jaeger traces, Dagster's run history, and
+    stale log files.
     Refuses to run while any managed service is alive — stop first with
     `abi dev down`.
 
     Preserved by default:
       • `.abi/dev/instance.json`   (so allocated ports stay stable)
-      • `.env`                     (your secrets + admin credentials)
+      • `.env`                     (your secrets)
       • `node_modules`             (expensive to reinstall)
     """
     root = _project_root()
@@ -2433,7 +2718,9 @@ def dev_nuke(yes: bool, start: bool, reset_env: bool) -> None:
                 # Blank line after the comment ends the block.
                 dropping = False
                 continue
-            if dropping or re.match(r"NEXUS_USER_[A-Z0-9_]+_(EMAIL|PASSWORD)=", stripped):
+            if dropping or re.match(
+                r"NEXUS_USER_[A-Z0-9_]+_(EMAIL|PASSWORD)=", stripped
+            ):
                 env_admin_lines.append(raw)
                 continue
             kept.append(raw)
@@ -2468,10 +2755,14 @@ def dev_nuke(yes: bool, start: bool, reset_env: bool) -> None:
 
     if env_admin_lines and env_path is not None:
         # Re-read kept (in case the file changed between scan and write).
-        new_body = "\n".join(
-            line for line in env_path.read_text().splitlines()
-            if line not in env_admin_lines
-        ).rstrip() + "\n"
+        new_body = (
+            "\n".join(
+                line
+                for line in env_path.read_text().splitlines()
+                if line not in env_admin_lines
+            ).rstrip()
+            + "\n"
+        )
         env_path.write_text(new_body)
         click.echo(f"removed admin credentials from {env_path.relative_to(root)}")
 

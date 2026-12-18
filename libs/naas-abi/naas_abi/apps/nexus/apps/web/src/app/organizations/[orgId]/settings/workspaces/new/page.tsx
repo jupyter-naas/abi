@@ -2,22 +2,22 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Brush, Camera, Check, Palette, Save, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { Brush, Camera, Check, Palette, Save, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { Button } from '@/components/ui/button';
-import { SettingsField, SettingsNotice, SettingsSection } from '@/components/settings/settings-ui';
+import { Field } from '@/components/ui/field';
+import { Notice } from '@/components/ui/notice';
+import { Card } from '@/components/ui/card';
 import { authFetch } from '@/stores/auth';
-import { DEFAULT_THEME, PRESET_COLORS } from '@/stores/workspace';
+import { readOrganization } from '@/lib/organization-resource';
+import { ACCENT_PRESET_COLORS, DEFAULT_THEME, PRESET_COLORS } from '@/stores/workspace';
+import { readableAccent } from '@/lib/accent-contrast';
+
+// The accent a new workspace starts with: the default one, made readable on white (the API
+// refuses a new accent that is not).
+const DEFAULT_ACCENT = readableAccent(DEFAULT_THEME.accentColor ?? '') ?? '';
 import { AccountPageHeader } from '@/app/account/components/account-page-header';
 import { AccountSectionCard } from '@/app/account/components/account-section-card';
 import { orgSettingsSectionPath } from '../../lib/nav';
-import {
-  configurableFeatures,
-  overridesFromChoices,
-  WorkspaceFeaturesTable,
-  type FeatureChoice,
-  type WorkspaceFeatureCatalog,
-} from '../workspace-features-table';
 import { WorkspaceGroupSelect } from '../workspace-group-select';
 import { WorkspaceOwnerSelect } from '../workspace-owner-select';
 import {
@@ -26,10 +26,14 @@ import {
   type CatalogSeedDraft,
 } from '../workspace-instances-section';
 import { useAuthStore } from '@/stores/auth';
+import { adminRefusal, workspaceCreateBody } from '@/lib/access-model/workspace-create';
 import { slugify, WORKSPACE_SLUG } from './slug';
 import '@/app/account/profile/profile.css';
 import '@/app/workspace/[workspaceId]/settings/general/general.css';
 import '../workspaces.css';
+// The creation pages' buttons: Cancel (secondary) then Create (primary, faded until it may create).
+import '@/app/organizations/[orgId]/settings/users/users.css';
+import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
 
 const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp', 'image/svg+xml'];
 const LOGO_MAX_BYTES = 5 * 1024 * 1024;
@@ -51,12 +55,13 @@ async function readApiError(response: Response, fallback: string): Promise<strin
  * colors. Save (top right) creates it; the cross closes without saving. The
  * slug follows the name until edited. The group is picked from the
  * organization's groups, or typed as a new one. The logo is uploaded right
- * after the workspace exists, into the workspace drive
+ * after the workspace exists, into Workspace Files
  * (``.settings/logos/logo.<ext>``); the desk wallpaper is set in General
- * once the workspace exists. Features left on Default follow the role
- * defaults and the config; any On/Off choice is saved as the workspace
- * overrides, like the Features column of the workspaces list, and then
- * replaces the config overrides (``workspace_overrides``) for this slug.
+ * once the workspace exists. The workspace admin is picked from the
+ * organization's people, the creator by default (`admin_id`): they join
+ * "<W> admins" and "<W> workspace". No Owner is picked: nothing assigns it.
+ * No feature is picked here: what the workspace offers is its access policy,
+ * "<W> access", edited once it exists.
  */
 export default function OrgCreateWorkspacePage() {
   const params = useParams();
@@ -72,15 +77,14 @@ export default function OrgCreateWorkspacePage() {
   const [slugEdited, setSlugEdited] = useState(false);
   const [description, setDescription] = useState('');
   const [primaryColor, setPrimaryColor] = useState(DEFAULT_THEME.primaryColor);
-  const [accentColor, setAccentColor] = useState(DEFAULT_THEME.accentColor ?? '');
+  const [accentColor, setAccentColor] = useState(DEFAULT_ACCENT);
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [logoPreview, setLogoPreview] = useState('');
-  const [featureCatalog, setFeatureCatalog] = useState<WorkspaceFeatureCatalog | null>(null);
-  const [featureChoices, setFeatureChoices] = useState<Record<string, FeatureChoice>>({});
-  const [featureCatalogFailed, setFeatureCatalogFailed] = useState(false);
-  const [ownerId, setOwnerId] = useState('');
+  const [adminId, setAdminId] = useState('');
   const [catalogSeedDraft, setCatalogSeedDraft] = useState<CatalogSeedDraft>({});
   const [error, setError] = useState('');
+  // A refusal about the workspace admin picked (400), shown at the picker.
+  const [adminError, setAdminError] = useState('');
   const [creating, setCreating] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -109,7 +113,7 @@ export default function OrgCreateWorkspacePage() {
   useEffect(() => {
     if (!orgId) return;
     let cancelled = false;
-    void authFetch(`/api/organizations/${orgId}`)
+    void readOrganization(orgId)
       .then(async (res) => {
         if (!res.ok || cancelled) return;
         const data = await res.json();
@@ -119,10 +123,9 @@ export default function OrgCreateWorkspacePage() {
           current === DEFAULT_THEME.primaryColor && orgPrimary ? orgPrimary : current
         );
         setAccentColor((current) => {
-          const defaultAccent = DEFAULT_THEME.accentColor ?? '';
-          if (current !== defaultAccent) return current;
-          if (orgAccent) return orgAccent;
-          if (orgPrimary) return orgPrimary;
+          if (current !== DEFAULT_ACCENT) return current;
+          const fromOrg = orgAccent || orgPrimary;
+          if (fromOrg) return readableAccent(fromOrg) ?? fromOrg;
           return current;
         });
       })
@@ -135,31 +138,8 @@ export default function OrgCreateWorkspacePage() {
   }, [orgId]);
 
   useEffect(() => {
-    if (currentUserId && !ownerId) setOwnerId(currentUserId);
-  }, [currentUserId, ownerId]);
-
-  // Feature catalog and role defaults, for the Features section.
-  useEffect(() => {
-    if (!orgId) return;
-    let cancelled = false;
-    setFeatureCatalogFailed(false);
-    // No catalog: the workspace follows the role defaults.
-    void authFetch(`/api/organizations/${orgId}/workspace-features`)
-      .then(async (res) => {
-        if (cancelled) return;
-        if (!res.ok) {
-          setFeatureCatalogFailed(true);
-          return;
-        }
-        setFeatureCatalog(await res.json());
-      })
-      .catch(() => {
-        if (!cancelled) setFeatureCatalogFailed(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [orgId]);
+    if (currentUserId && !adminId) setAdminId(currentUserId);
+  }, [currentUserId, adminId]);
 
   useEffect(() => {
     if (!logoFile) {
@@ -195,32 +175,37 @@ export default function OrgCreateWorkspacePage() {
   const handleCreate = async () => {
     if (!canCreate) return;
     setError('');
+    setAdminError('');
     setCreating(true);
-    const featureOverrides = overridesFromChoices(
-      featureChoices,
-      configurableFeatures(featureCatalog)
-    );
     const catalog_seed = catalogSeedPayload(catalogSeedDraft);
     try {
       const res = await authFetch('/api/workspaces', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: trimmedName,
-          slug: effectiveSlug,
-          organization_id: orgId,
-          owner_id: ownerId || currentUserId || undefined,
-          workspace_group: group.trim() || null,
-          description: description.trim() || null,
-          primary_color: primaryColor,
-          accent_color: accentColor || null,
-          // Nothing changed: keep following the role defaults and the config.
-          feature_overrides: Object.keys(featureOverrides).length ? featureOverrides : null,
-          catalog_seed,
-        }),
+        body: JSON.stringify(
+          workspaceCreateBody({
+            name: trimmedName,
+            slug: effectiveSlug,
+            organizationId: orgId,
+            adminId,
+            creatorId: currentUserId,
+            group,
+            description,
+            primaryColor,
+            accentColor,
+            catalogSeed: catalog_seed,
+          })
+        ),
       });
       if (!res.ok) {
-        throw new Error(await readApiError(res, `Failed to create the workspace (HTTP ${res.status}).`));
+        const detail = await readApiError(res, `Failed to create the workspace (HTTP ${res.status}).`);
+        const aboutAdmin = adminRefusal(res.status, detail);
+        if (aboutAdmin) {
+          setAdminError(aboutAdmin);
+          setCreating(false);
+          return;
+        }
+        throw new Error(detail);
       }
       const workspace: { id: string } = await res.json();
       if (logoFile) {
@@ -253,33 +238,33 @@ export default function OrgCreateWorkspacePage() {
     <div className="workspace-general org-create-workspace space-y-6">
       <AccountPageHeader
         title="Create workspace"
-        subtitle="Add a workspace to this organization. Pick an owner, features, and optional instances; org owners and admins reach every workspace."
+        subtitle="Add a workspace to this organization. Pick its workspace admin (you, by default) and optional instances; org admins reach every workspace."
         actions={
           <div className="org-create-workspace-actions">
             <button
               type="button"
+              onClick={() => router.push(listHref)}
+              disabled={creating}
+              className="org-settings-users-secondary-button"
+              data-action="cancel"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
               onClick={() => void handleCreate()}
               disabled={!canCreate}
-              className="account-profile-save-button workspace-general-save"
+              className="org-settings-primary-button"
+              data-action="create"
             >
               <Save size={16} />
               {creating ? 'Creating...' : 'Create workspace'}
             </button>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => router.push(listHref)}
-              disabled={creating}
-              title="Close without creating"
-              aria-label="Close without creating"
-            >
-              <X size={18} />
-            </Button>
           </div>
         }
       />
 
-      {error && <SettingsNotice tone="error">{error}</SettingsNotice>}
+      {error && <Notice tone="error">{error}</Notice>}
 
       <div className="account-profile-avatar-section">
         <div className="account-profile-avatar-wrapper">
@@ -338,41 +323,21 @@ export default function OrgCreateWorkspacePage() {
 
       <AccountSectionCard padded stack>
         <div className="account-profile-form-grid">
+          {/* As Workspace › General: Name and Slug side by side, then Workspace Group. */}
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="create-workspace-name">
-              Workspace name
+              Name
             </label>
             <input
               id="create-workspace-name"
               type="text"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="Workspace name"
+              placeholder="Name"
               maxLength={200}
               disabled={creating}
               className="account-profile-field-input"
               autoFocus
-            />
-          </div>
-          <div className="account-profile-field">
-            <label className="account-profile-field-label" htmlFor="create-workspace-group">
-              Group
-            </label>
-            <WorkspaceGroupSelect
-              id="create-workspace-group"
-              value={group}
-              onChange={setGroup}
-              existingGroups={existingGroups}
-              disabled={creating}
-            />
-          </div>
-          <div className="account-profile-field">
-            <label className="account-profile-field-label">Owner</label>
-            <WorkspaceOwnerSelect
-              orgId={orgId}
-              value={ownerId}
-              onChange={setOwnerId}
-              disabled={creating}
             />
           </div>
           <div className="account-profile-field">
@@ -399,6 +364,36 @@ export default function OrgCreateWorkspacePage() {
               </span>
             )}
           </div>
+          <div className="account-profile-field">
+            <label className="account-profile-field-label" htmlFor="create-workspace-group">
+              Workspace Group
+            </label>
+            <WorkspaceGroupSelect
+              id="create-workspace-group"
+              value={group}
+              onChange={setGroup}
+              existingGroups={existingGroups}
+              disabled={creating}
+            />
+          </div>
+          <div className="account-profile-field" data-field="workspace-admin">
+            <label className="account-profile-field-label">Workspace admin</label>
+            <WorkspaceOwnerSelect
+              orgId={orgId}
+              value={adminId}
+              onChange={(id) => {
+                setAdminId(id);
+                setAdminError('');
+              }}
+              disabled={creating}
+              role="admin"
+            />
+            {adminError && (
+              <span className="account-profile-field-label org-create-workspace-hint" role="alert" data-admin-error="">
+                {adminError}
+              </span>
+            )}
+          </div>
         </div>
         <div className="account-profile-field">
           <div className="account-profile-bio-header">
@@ -422,44 +417,14 @@ export default function OrgCreateWorkspacePage() {
         </div>
       </AccountSectionCard>
 
-      <SettingsSection
-        title={
-          <span className="flex items-center gap-2">
-            <SlidersHorizontal size={16} className="text-muted-foreground" />
-            Features
-          </span>
-        }
-        description="Default follows the role defaults. On shows a feature to every role, Off hides it. Any On or Off replaces the config overrides for this workspace. Change them later from the Features column of the workspaces list."
-      >
-        {featureCatalogFailed ? (
-          <p className="text-sm text-muted-foreground">
-            Features could not be loaded. The workspace will follow the role defaults; change
-            them later from the Features column of the workspaces list.
-          </p>
-        ) : featureCatalog ? (
-          <WorkspaceFeaturesTable
-            catalog={featureCatalog}
-            choices={featureChoices}
-            disabled={creating}
-            onChange={(feature, choice) =>
-              setFeatureChoices((current) => ({ ...current, [feature]: choice }))
-            }
-          />
-        ) : (
-          <p className="text-sm text-muted-foreground">Loading features...</p>
-        )}
-      </SettingsSection>
-
       <WorkspaceInstancesSection
         orgId={orgId}
-        featureCatalog={featureCatalog}
-        featureChoices={featureChoices}
         draft={catalogSeedDraft}
         onDraftChange={setCatalogSeedDraft}
         disabled={creating}
       />
 
-      <SettingsSection
+      <Card
         title={
           <span className="flex items-center gap-2">
             <Palette size={16} className="text-muted-foreground" />
@@ -468,7 +433,7 @@ export default function OrgCreateWorkspacePage() {
         }
       >
         <div className="space-y-6">
-          <SettingsField label="Primary Color" hint={`Current: ${primaryColor}`}>
+          <Field label="Primary Color" hint={`Current: ${primaryColor}`}>
             <div className="flex flex-wrap gap-3">
               {PRESET_COLORS.map((color) => (
                 <button
@@ -509,11 +474,11 @@ export default function OrgCreateWorkspacePage() {
                 </div>
               </div>
             </div>
-          </SettingsField>
+          </Field>
 
-          <SettingsField label="Accent Color" hint={`Current: ${accentColor || 'Not set'}`}>
+          <Field label="Accent Color" hint={`Current: ${accentColor || 'Not set'}`}>
             <div className="flex flex-wrap gap-3">
-              {PRESET_COLORS.map((color) => (
+              {ACCENT_PRESET_COLORS.map((color) => (
                 <button
                   key={color.value}
                   type="button"
@@ -529,9 +494,9 @@ export default function OrgCreateWorkspacePage() {
                 </button>
               ))}
             </div>
-          </SettingsField>
+          </Field>
         </div>
-      </SettingsSection>
+      </Card>
     </div>
   );
 }

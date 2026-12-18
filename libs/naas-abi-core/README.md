@@ -53,8 +53,11 @@ A top-level `nats:` block in the config switches the engine to NATS mode:
 
 ```yaml
 nats:
-  nats_url: "nats://abi:{{ secret.NATS_ABI_PASSWORD }}@127.0.0.1:4222"
-  jwt_secret: "{{ secret.NATS_JWT_SECRET }}"
+  nats_url: "nats://engine:{{ secret.NATS_ENGINE_PASSWORD }}@127.0.0.1:4222"
+  auth_callout:
+    nats_url: "nats://auth:{{ secret.NATS_AUTH_PASSWORD }}@127.0.0.1:4222"
+    system_url: "nats://sys:{{ secret.NATS_SYSTEM_PASSWORD }}@127.0.0.1:4222"
+    issuer_seed: "{{ secret.NATS_AUTH_CALLOUT_SEED }}"
   discovery:
     project: "my_project"
 ```
@@ -210,20 +213,21 @@ from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreSe
 
 vector_store = engine.services.vector_store
 
-# Store embeddings
-vector_store.upsert(
+# Store embeddings, each with its metadata
+vector_store.add_documents(
     collection_name="intents",
-    vectors=[embedding],
     ids=["intent_1"],
-    payloads=[{"text": "user query"}]
+    vectors=[embedding],
+    metadata=[{"text": "user query"}],
 )
 
 # Search similar vectors
-results = vector_store.search(
+results = vector_store.search_similar(
     collection_name="intents",
     query_vector=query_embedding,
-    limit=5
+    k=5,
 )
+results[0].metadata["text"]
 ```
 
 #### Object Storage Service
@@ -372,10 +376,10 @@ class MyPipeline(Pipeline):
 
 A module finds the `Pipeline` subclasses under its `pipelines/` folder and builds them in
 `on_initialized` (`New()`, or an empty `<Name>PipelineConfiguration`). One with a live
-`run()` that takes a parameters model gets `POST /pipelines/<slug>` on the REST API, and,
-in NATS mode, is published as the durable workflow `pipeline.<slug>` (see
-[Workflow](#workflow)): one attempt, since a retry would write the triples twice, and one
-run at a time. `trigger(event, ontology_name, triple)` is an optional hook for code that
+`run()` that takes a parameters model is published, in NATS mode, as the durable workflow
+`pipeline.<slug>` (see [Workflow](#workflow)): one attempt, since a retry would write the
+triples twice, and one run at a time. The kernel REST API mounts no pipeline route: start
+it through Nexus (`/api/workflows`, `/api/workspaces/{id}/workflows`). `trigger(event, ontology_name, triple)` is an optional hook for code that
 subscribes to triple-store events (`triple_store.subscribe`); nothing calls it by default.
 
 A remote module writes the same class on `naas_abi_sdk.pipeline` (`naas-abi-sdk[workflows,rdf]`),
@@ -410,9 +414,11 @@ class MyWorkflow(Workflow[MyWorkflowParameters]):
 ```
 
 The module builds it in `on_initialized`. `as_tools()` gives agents its tools, and a live
-`run()` that takes a parameters model gets `POST /workflows/<slug>` (the class name in snake
-case). A remote module writes the same class on `naas_abi_sdk.workflow` (`naas-abi-sdk[workflows]`),
-with an `async def run`; the kernel REST API does not mount it.
+`run()` that takes a parameters model is published, in NATS mode, as the durable workflow
+`workflow.<slug>` (the class name in snake case). The kernel REST API mounts no workflow
+route: start it through Nexus (`/api/workflows` for platform admins, or
+`/api/workspaces/{id}/workflows` with `module:RunWorkflow`). A remote module writes the same
+class on `naas_abi_sdk.workflow` (`naas-abi-sdk[workflows]`), with an `async def run`.
 
 **A durable workflow.** A module method decorated with `@workflow`: a job with a typed input
 and output whose steps are journaled, so a retried run skips the steps that finished. A sync
@@ -447,7 +453,7 @@ class ABIModule(BaseModule):
 publishes every `Workflow` and `Pipeline` instance with a live typed sync `run()` as a one-step
 durable workflow, `workflow.<slug>` / `pipeline.<slug>`, with `max_attempts=1` and
 `max_concurrency=1`. A graph result becomes Turtle with its triple count; a result over
-60 KiB is cut. The class, its agent tools and its REST route do not change.
+60 KiB is cut. The class and its agent tools do not change.
 
 Durable runs show in Nexus under System › Jobs (launch form, steps, child runs) and are
 served to scripts at `/api/workflows`. The reference is
@@ -489,13 +495,24 @@ class MyAgent(Agent):
 
 ### REST API
 
-FastAPI-based REST API that exposes the agents, workflows and pipelines of the engine's modules. A remote module's workflows and pipelines are not mounted: start them as durable workflows instead.
+FastAPI-based kernel HTTP app: health and readiness probes, the landing page, module public
+assets, the routes each module mounts, and module apps under `/app-html/`. It serves no
+invocation routes and has no shared key. Agents, workflows and pipelines are called through
+Nexus, where IAM decides each call:
+
+- agents: Nexus `/api/v1/chat/completions` with a personal API key `abi_pk_`
+  (`module:UseAgent` in a workspace);
+- workflows and pipelines: Nexus `/api/workflows` (platform admins) or
+  `/api/workspaces/{id}/workflows` (`module:RunWorkflow`, `module:RunPipeline`), through the
+  `workflow.<slug>` / `pipeline.<slug>` bridge (NATS mode only).
+
+`as_api` stays on agents, workflows and pipelines, but the kernel does not mount it.
 
 **Features:**
 - OpenAPI/Swagger documentation
-- OAuth2 authentication
 - CORS support
-- Endpoints generated from agents, and from workflows and pipelines with a live typed `run()`
+- Module routes and `/app-html/` apps, open to a credential a registered validator accepts
+  (a Nexus `abi_gk_` app link), unless the module checks its callers itself
 
 **Usage:**
 
@@ -510,9 +527,7 @@ api()
 - `GET /` - API landing page
 - `GET /docs` - Swagger UI documentation
 - `GET /redoc` - ReDoc documentation
-- `POST /agents/{agent_name}/completion` - Agent completion endpoint
-- `POST /workflows/{slug}` - Run a workflow class in process (the class name in snake case)
-- `POST /pipelines/{slug}` - Run a pipeline class in process; the graph comes back as Turtle
+- `GET /healthz`, `GET /readyz` - Health and readiness probes
 
 ### Terminal Agent
 
@@ -533,15 +548,14 @@ run_agent(agent)
 Model Context Protocol (MCP) server for integration with Claude Desktop and VS Code.
 
 **Features:**
-- Dynamic agent discovery from OpenAPI spec
-- HTTP and stdio transport modes
-- Automatic tool registration
+- The agents you may use, as MCP tools: each call goes through Nexus with your own personal API key (`abi_pk_...`); the server holds no credential
+- HTTP and stdio transport modes; HTTP requests need `Authorization: Bearer <key>` and a Host and Origin the server is configured for (`MCP_ALLOWED_HOSTS`, `MCP_ALLOWED_ORIGINS`, loopback by default)
 
 **Usage:**
 
 ```bash
-# Start MCP server
-python -m naas_abi_core.apps.mcp.mcp_server
+# Start MCP server (stdio), with your own key
+NEXUS_ACCESS_TOKEN=abi_pk_... python -m naas_abi_core.apps.mcp.mcp_server
 
 # Or with HTTP transport
 MCP_TRANSPORT=http python -m naas_abi_core.apps.mcp.mcp_server
@@ -571,13 +585,19 @@ api:
   description: "API for my AI system"
   cors_origins:
     - "http://localhost:9879"
+  # /openapi.json, /docs and /redoc. Unset: on for local development
+  # (ENV unset, local or dev), off for deployed stacks.
+  docs_enabled: true
 
 global_config:
   ai_mode: "cloud"  # or "local" or "airgap"
 
 nats:
-  nats_url: "nats://abi:{{ secret.NATS_ABI_PASSWORD }}@127.0.0.1:4222"
-  jwt_secret: "{{ secret.NATS_JWT_SECRET }}"
+  nats_url: "nats://engine:{{ secret.NATS_ENGINE_PASSWORD }}@127.0.0.1:4222"
+  auth_callout:
+    nats_url: "nats://auth:{{ secret.NATS_AUTH_PASSWORD }}@127.0.0.1:4222"
+    system_url: "nats://sys:{{ secret.NATS_SYSTEM_PASSWORD }}@127.0.0.1:4222"
+    issuer_seed: "{{ secret.NATS_AUTH_CALLOUT_SEED }}"
 
 services:
   triple_store:
@@ -645,7 +665,7 @@ All services follow the Hexagonal Architecture pattern:
 ### Running Pipelines
 
 Pipelines can be run by:
-- A direct call: code, an agent tool, or `POST /pipelines/<slug>`
+- A direct call: code or an agent tool
 - A durable start of `pipeline.<slug>` (NATS mode): System › Jobs, `/api/workflows`,
   `get_workflow(...)`, or `ctx.call` in another workflow
 - A module job or a `@workflow` with `Cron`, `Every` or `OnEvent` triggers

@@ -2,25 +2,31 @@
 
 Call Nexus services in-process with a fresh DB session. Caller identity comes
 from ``agent_user_id`` (set by the chat stream boundary). Mutating membership
-requires org/workspace owner or admin, matching the FastAPI adapters.
+is IAM's, as for the FastAPI adapters: each change passes the asking user (``by``),
+whose rights IAM checks (an admin can never give, change or take an owner's role).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any, TypeVar
 
 from langchain_core.tools import BaseTool, tool
-from naas_abi_core.services.agent.context import agent_user_id, agent_workspace_id
+from naas_abi_core.services.agent.context import agent_user_id
+
+from naas_abi.agents.feature.context import turn_workspace_id
+from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MembershipDenied
 
 T = TypeVar("T")
 
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _WS_ROLES = frozenset({"admin", "member", "viewer"})
 _ORG_ROLES = frozenset({"owner", "admin", "member"})
+_LEVELS = frozenset({"member", "viewer"})
 
 
 def _run_async(coro: Awaitable[T]) -> T:
@@ -46,7 +52,10 @@ def _run_async(coro: Awaitable[T]) -> T:
 
     import threading
 
-    thread = threading.Thread(target=_target, daemon=True)
+    # The caller's identity goes with the work (a new thread starts with none).
+    thread = threading.Thread(
+        target=contextvars.copy_context().run, args=(_target,), daemon=True
+    )
     thread.start()
     thread.join()
     if error:
@@ -185,6 +194,109 @@ def _auth_service(db: Any) -> Any:
     return AuthService(adapter=AuthSecondaryAdapterPostgres(db=db))
 
 
+def _people_service(db: Any) -> Any:
+    from naas_abi.apps.nexus.apps.api.app.services.workspaces.people_port import (
+        build_people_service,
+    )
+
+    return build_people_service(db)
+
+
+async def _caller(db: Any, user_id: str) -> Any:
+    """The asking user, as the people service names who invites (``by``)."""
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import User
+
+    record = await _auth_service(db).get_user(user_id)
+    return User.model_construct(
+        id=user_id,
+        email=getattr(record, "email", None),
+        name=getattr(record, "name", None),
+    )
+
+
+async def _invite_limits(
+    user_id: str,
+    email: str,
+    *,
+    endpoint: str,
+    organization_id: str | None,
+    workspace_id: str | None,
+    engine: Any = None,
+) -> dict[str, Any] | None:
+    """The invite routes' limits, for the agent's invitations too: the asking
+    user's and the address's, and the organization's day of invitation mail. An
+    error to report when one is reached, else None. Counted on ``engine``, the
+    tool's own (``_with_db``): the API's pool belongs to another event loop."""
+    from fastapi import HTTPException
+
+    from naas_abi.apps.nexus.apps.api.app.services.rate_limit import (
+        check_invitation_mail_quota,
+        check_rate_limit,
+    )
+
+    try:
+        await check_rate_limit(f"user:{user_id}", endpoint, engine=engine)
+        await check_rate_limit(f"email:{email}", endpoint, engine=engine)
+        await check_invitation_mail_quota(organization_id, workspace_id, engine=engine)
+    except HTTPException as exc:
+        return {"error": str(exc.detail), "email": email}
+    return None
+
+
+async def _create_or_link(
+    db: Any,
+    user_id: str,
+    *,
+    limits_endpoint: str,
+    workspace_id: str | None = None,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """``PeopleService.create_or_link`` for the asking user: the person's account
+    made or linked, given ``grant`` on the asker's behalf (IAM decides), and
+    mailed. The answer never tells whether the account was made or linked. The
+    invite routes' limits apply (``limits_endpoint``: whose counters)."""
+    from naas_abi.apps.nexus.apps.api.app.services.workspaces.people_port import (
+        people_http_error,
+        people_status,
+        provider_view,
+    )
+
+    limited = await _invite_limits(
+        user_id,
+        kwargs["email"],
+        endpoint=limits_endpoint,
+        organization_id=kwargs.get("organization_id"),
+        workspace_id=workspace_id,
+        engine=db.bind,
+    )
+    if limited is not None:
+        return limited
+    try:
+        result = await _people_service(db).create_or_link(
+            by=await _caller(db, user_id), **kwargs
+        )
+    except MembershipDenied:
+        raise
+    except Exception as exc:
+        answer = people_http_error(exc)
+        if answer is None:
+            raise
+        return {"error": str(answer.detail), "email": kwargs.get("email")}
+    user = result.user
+    return {
+        "status": "added",
+        "user": {
+            "id": user.id,
+            "email": user.email,
+            "name": user.name,
+            "status": people_status(user.status),
+        },
+        "provider": provider_view(result.provider),
+        "sign_in_email_sent": result.sign_in_email_sent,
+        "warning": result.warning,
+    }
+
+
 def _record_to_dict(record: Any) -> dict[str, Any]:
     if record is None:
         return {}
@@ -216,6 +328,8 @@ def nexus_admin_tools() -> list[BaseTool]:
 
         try:
             return _run_async(_with_db(_run))
+        except MembershipDenied as exc:
+            return {"error": str(exc)}
         except Exception as exc:  # noqa: BLE001
             return _tool_error(exc)
 
@@ -236,7 +350,10 @@ def nexus_admin_tools() -> list[BaseTool]:
                 org = _organization_service(db)
                 role = await org.get_organization_role(user_id=user_id, org_id=org_id)
                 if role is None:
-                    return {"error": "Not a member of this organization", "organization_id": org_id}
+                    return {
+                        "error": "Not a member of this organization",
+                        "organization_id": org_id,
+                    }
                 rows = await org.list_workspaces(org_id=org_id, user_id=user_id)
                 return [_record_to_dict(row) for row in rows]
             rows = await _workspace_service(db).list_workspaces(user_id=user_id)
@@ -244,6 +361,8 @@ def nexus_admin_tools() -> list[BaseTool]:
 
         try:
             return _run_async(_with_db(_run))
+        except MembershipDenied as exc:
+            return {"error": str(exc)}
         except Exception as exc:  # noqa: BLE001
             return _tool_error(exc)
 
@@ -276,7 +395,9 @@ def nexus_admin_tools() -> list[BaseTool]:
             )
 
             org = _organization_service(db)
-            role = await org.get_organization_role(user_id=user_id, org_id=organization_id)
+            role = await org.get_organization_role(
+                user_id=user_id, org_id=organization_id
+            )
             if role not in ("owner", "admin"):
                 return {
                     "error": "Only organization owners/admins can create workspaces",
@@ -298,6 +419,8 @@ def nexus_admin_tools() -> list[BaseTool]:
 
         try:
             return _run_async(_with_db(_run))
+        except MembershipDenied as exc:
+            return {"error": str(exc)}
         except Exception as exc:  # noqa: BLE001
             return _tool_error(exc)
 
@@ -312,7 +435,7 @@ def nexus_admin_tools() -> list[BaseTool]:
         user_id = _require_user_id()
         if isinstance(user_id, dict):
             return user_id
-        workspace_id = (workspace_id or "").strip() or (agent_workspace_id.get() or "")
+        workspace_id = (workspace_id or "").strip() or turn_workspace_id()
         if not workspace_id:
             return {"error": "workspace_id is required"}
 
@@ -323,9 +446,14 @@ def nexus_admin_tools() -> list[BaseTool]:
 
             ws = _workspace_service(db)
             try:
-                await ws.require_workspace_access(user_id=user_id, workspace_id=workspace_id)
+                await ws.require_workspace_access(
+                    user_id=user_id, workspace_id=workspace_id
+                )
             except WorkspacePermissionError:
-                return {"error": "No access to this workspace", "workspace_id": workspace_id}
+                return {
+                    "error": "No access to this workspace",
+                    "workspace_id": workspace_id,
+                }
             rows = await ws.list_workspace_members(workspace_id=workspace_id)
             return [
                 {**_record_to_dict(row), "is_you": row.user_id == user_id}
@@ -334,6 +462,8 @@ def nexus_admin_tools() -> list[BaseTool]:
 
         try:
             return _run_async(_with_db(_run))
+        except MembershipDenied as exc:
+            return {"error": str(exc)}
         except Exception as exc:  # noqa: BLE001
             return _tool_error(exc)
 
@@ -341,70 +471,82 @@ def nexus_admin_tools() -> list[BaseTool]:
     def invite_workspace_member(
         email: str,
         workspace_id: str = "",
-        role: str = "member",
+        level: str = "",
+        admin: bool = False,
         name: str = "",
+        role: str = "",
     ) -> Any:
-        """Invite a user by email into a workspace (creates the account if missing).
+        """Add a person by email to a workspace: their platform account is made,
+        or the one their email already has is linked.
 
-        Requires workspace owner/admin. role: admin, member, or viewer.
-        Sends OTP / magic-link sign-in email when email delivery is configured.
+        Requires workspace owner/admin. level: member or viewer (empty: keep
+        theirs; someone new is a member); it applies in all their workspaces.
+        admin: they administer this workspace. role (admin, member, viewer) is the
+        older form of both. Nothing is given at the organization. The person is
+        mailed: a sign-in link when new, a notice when they already had an account.
         Defaults to the current chat workspace when workspace_id is omitted.
         """
         user_id = _require_user_id()
         if isinstance(user_id, dict):
             return user_id
         email = (email or "").strip().lower()
-        workspace_id = (workspace_id or "").strip() or (agent_workspace_id.get() or "")
-        role = (role or "member").strip().lower()
+        workspace_id = (workspace_id or "").strip() or turn_workspace_id()
+        level = (level or "").strip().lower()
+        role = (role or "").strip().lower()
         display_name = (name or "").strip() or None
         if not email or not workspace_id:
             return {"error": "email and workspace_id are required"}
-        if role not in _WS_ROLES:
+        if level and level not in _LEVELS:
+            return {"error": f"level must be one of {sorted(_LEVELS)}", "level": level}
+        if role and role not in _WS_ROLES:
             return {"error": f"role must be one of {sorted(_WS_ROLES)}", "role": role}
 
         async def _run(db: Any) -> Any:
-            from naas_abi.apps.nexus.apps.api.app.services.invites.sign_in_email import (
-                issue_and_send_invite_sign_in,
-                resolve_email_service,
-            )
-            from naas_abi.apps.nexus.apps.api.app.services.workspaces.service import (
-                WorkspaceMemberAlreadyExistsError,
+            from naas_abi.apps.nexus.apps.api.app.services.workspaces.people_port import (
+                workspace_grant,
             )
 
             ws = _workspace_service(db)
-            auth = _auth_service(db)
-            caller_role = await ws.get_workspace_role(user_id=user_id, workspace_id=workspace_id)
+            caller_role = await ws.get_workspace_role(
+                user_id=user_id, workspace_id=workspace_id
+            )
             if caller_role not in ("owner", "admin"):
                 return {
                     "error": "Only workspace owners/admins can invite members",
                     "workspace_id": workspace_id,
                     "role": caller_role,
                 }
-            _user, user_created = await auth.ensure_user_for_invite(
-                email, name=display_name
-            )
+            workspace = await ws.get_workspace(workspace_id)
+            if workspace is None:
+                return {"error": "Workspace not found", "workspace_id": workspace_id}
             try:
-                member = await ws.invite_workspace_member(
-                    workspace_id=workspace_id,
-                    email=email,
-                    role=role,
+                grant = workspace_grant(
+                    workspace.organization_id,
+                    workspace_id,
+                    level=level or None,
+                    admin=admin or None,
+                    role=role or None,
+                    capabilities=(),
                 )
-            except WorkspaceMemberAlreadyExistsError:
-                return {"error": "User is already a member", "email": email}
-            if member is None:
-                return {"error": "Failed to create or find user for invite", "email": email}
-            sign_in_email_sent = await issue_and_send_invite_sign_in(
-                auth, email, email_service=resolve_email_service()
+            except ValueError as exc:
+                return {"error": str(exc)}
+            # The workspace only: a workspace admin never gives anything at the org.
+            return await _create_or_link(
+                db,
+                user_id,
+                limits_endpoint="/api/workspaces/members/invite",
+                workspace_id=workspace_id,
+                email=email,
+                name=display_name,
+                provider=None,
+                grant=grant,
+                organization_id=workspace.organization_id,
             )
-            return {
-                "status": "invited",
-                "member": _record_to_dict(member),
-                "user_created": user_created,
-                "sign_in_email_sent": sign_in_email_sent,
-            }
 
         try:
             return _run_async(_with_db(_run))
+        except MembershipDenied as exc:
+            return {"error": str(exc)}
         except Exception as exc:  # noqa: BLE001
             return _tool_error(exc)
 
@@ -418,7 +560,7 @@ def nexus_admin_tools() -> list[BaseTool]:
         if isinstance(user_id, dict):
             return user_id
         target = (user_id_to_remove or "").strip()
-        workspace_id = (workspace_id or "").strip() or (agent_workspace_id.get() or "")
+        workspace_id = (workspace_id or "").strip() or turn_workspace_id()
         if not target or not workspace_id:
             return {"error": "user_id_to_remove and workspace_id are required"}
         if target == user_id:
@@ -426,7 +568,9 @@ def nexus_admin_tools() -> list[BaseTool]:
 
         async def _run(db: Any) -> Any:
             ws = _workspace_service(db)
-            caller_role = await ws.get_workspace_role(user_id=user_id, workspace_id=workspace_id)
+            caller_role = await ws.get_workspace_role(
+                user_id=user_id, workspace_id=workspace_id
+            )
             if caller_role not in ("owner", "admin"):
                 return {
                     "error": "Only workspace owners/admins can remove members",
@@ -434,14 +578,20 @@ def nexus_admin_tools() -> list[BaseTool]:
                     "role": caller_role,
                 }
             removed = await ws.remove_workspace_member(
-                workspace_id=workspace_id, user_id=target
+                workspace_id=workspace_id, user_id=target, by=user_id
             )
             if not removed:
                 return {"error": "Member not found", "user_id": target}
-            return {"status": "removed", "user_id": target, "workspace_id": workspace_id}
+            return {
+                "status": "removed",
+                "user_id": target,
+                "workspace_id": workspace_id,
+            }
 
         try:
             return _run_async(_with_db(_run))
+        except MembershipDenied as exc:
+            return {"error": str(exc)}
         except Exception as exc:  # noqa: BLE001
             return _tool_error(exc)
 
@@ -460,7 +610,7 @@ def nexus_admin_tools() -> list[BaseTool]:
         if isinstance(user_id, dict):
             return user_id
         target = (user_id_to_update or "").strip()
-        workspace_id = (workspace_id or "").strip() or (agent_workspace_id.get() or "")
+        workspace_id = (workspace_id or "").strip() or turn_workspace_id()
         role = (role or "").strip().lower()
         if not target or not workspace_id or not role:
             return {"error": "user_id_to_update, role, and workspace_id are required"}
@@ -469,7 +619,9 @@ def nexus_admin_tools() -> list[BaseTool]:
 
         async def _run(db: Any) -> Any:
             ws = _workspace_service(db)
-            caller_role = await ws.get_workspace_role(user_id=user_id, workspace_id=workspace_id)
+            caller_role = await ws.get_workspace_role(
+                user_id=user_id, workspace_id=workspace_id
+            )
             if caller_role not in ("owner", "admin"):
                 return {
                     "error": "Only workspace owners/admins can update members",
@@ -480,6 +632,7 @@ def nexus_admin_tools() -> list[BaseTool]:
                 workspace_id=workspace_id,
                 user_id=target,
                 updates={"role": role},
+                by=user_id,
             )
             if not changed:
                 return {"error": "Member not found", "user_id": target}
@@ -492,6 +645,8 @@ def nexus_admin_tools() -> list[BaseTool]:
 
         try:
             return _run_async(_with_db(_run))
+        except MembershipDenied as exc:
+            return {"error": str(exc)}
         except Exception as exc:  # noqa: BLE001
             return _tool_error(exc)
 
@@ -510,14 +665,21 @@ def nexus_admin_tools() -> list[BaseTool]:
 
         async def _run(db: Any) -> Any:
             org = _organization_service(db)
-            role = await org.get_organization_role(user_id=user_id, org_id=organization_id)
+            role = await org.get_organization_role(
+                user_id=user_id, org_id=organization_id
+            )
             if role is None:
-                return {"error": "Not a member of this organization", "organization_id": organization_id}
+                return {
+                    "error": "Not a member of this organization",
+                    "organization_id": organization_id,
+                }
             rows = await org.list_members(org_id=organization_id)
             return [_record_to_dict(row) for row in rows]
 
         try:
             return _run_async(_with_db(_run))
+        except MembershipDenied as exc:
+            return {"error": str(exc)}
         except Exception as exc:  # noqa: BLE001
             return _tool_error(exc)
 
@@ -525,51 +687,61 @@ def nexus_admin_tools() -> list[BaseTool]:
     def invite_organization_member(
         organization_id: str,
         email: str,
-        role: str = "member",
+        level: str = "",
+        org_admin: bool = False,
         name: str = "",
         workspace_id: str = "",
-        workspace_role: str = "member",
+        workspace_admin: bool = False,
+        role: str = "",
+        workspace_role: str = "",
     ) -> Any:
-        """Invite a user by email into an organization (creates the account if missing).
+        """Add a person by email to an organization: their platform account is
+        made, or the one their email already has is linked.
 
-        Requires org owner/admin. role: owner, admin, or member.
-        Optionally also add them to a workspace via workspace_id.
-        Sends OTP / magic-link sign-in email when email delivery is configured.
+        Requires org owner/admin. level: member or viewer (empty: keep theirs),
+        applying in all their workspaces. org_admin: they administer the
+        organization. workspace_id: one of its workspaces they join
+        (workspace_admin: they administer it); with none and no org_admin they
+        join the organization's people. role (admin, member) and workspace_role
+        (admin, member, viewer) are the older form; owner is no longer given.
+        The person is mailed: a sign-in link when new, a notice otherwise.
         """
         user_id = _require_user_id()
         if isinstance(user_id, dict):
             return user_id
         organization_id = (organization_id or "").strip()
         email = (email or "").strip().lower()
-        role = (role or "member").strip().lower()
+        level = (level or "").strip().lower()
+        role = (role or "").strip().lower()
         display_name = (name or "").strip() or None
         workspace_id = (workspace_id or "").strip()
-        workspace_role = (workspace_role or "member").strip().lower()
+        workspace_role = (workspace_role or "").strip().lower()
         if not organization_id or not email:
             return {"error": "organization_id and email are required"}
-        if role not in _ORG_ROLES:
+        if level and level not in _LEVELS:
+            return {"error": f"level must be one of {sorted(_LEVELS)}", "level": level}
+        if role and role not in _ORG_ROLES:
             return {"error": f"role must be one of {sorted(_ORG_ROLES)}", "role": role}
-        if workspace_id and workspace_role not in _WS_ROLES:
+        if role == "owner":
+            return {
+                "error": "Owner is no longer given: make them an org admin",
+                "role": role,
+            }
+        if workspace_role and workspace_role not in _WS_ROLES:
             return {
                 "error": f"workspace_role must be one of {sorted(_WS_ROLES)}",
                 "workspace_role": workspace_role,
             }
+        if not level and workspace_id and workspace_role:
+            level = "viewer" if workspace_role == "viewer" else "member"
 
         async def _run(db: Any) -> Any:
-            from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
-            from naas_abi.apps.nexus.apps.api.app.services.invites.sign_in_email import (
-                issue_and_send_invite_sign_in,
-                resolve_email_service,
-            )
-            from naas_abi.apps.nexus.apps.api.app.services.organizations.service import (
-                OrganizationMemberAlreadyExistsError,
-            )
-            from naas_abi.apps.nexus.apps.api.app.services.workspaces.service import (
-                WorkspaceMemberAlreadyExistsError,
+            from naas_abi.apps.nexus.apps.api.app.services.workspaces.people_port import (
+                Grant,
+                WorkspaceAccess,
             )
 
             org = _organization_service(db)
-            auth = _auth_service(db)
             caller_role = await org.get_organization_role(
                 user_id=user_id, org_id=organization_id
             )
@@ -587,48 +759,39 @@ def nexus_admin_tools() -> list[BaseTool]:
                         "organization_id": organization_id,
                         "workspace_id": workspace_id,
                     }
-            _user, user_created = await auth.ensure_user_for_invite(
-                email, name=display_name
+            admin_of_it = workspace_admin or workspace_role == "admin"
+            grant = Grant(
+                organization_id,
+                level=(level or None),  # type: ignore[arg-type]
+                org_admin=org_admin or role == "admin",
+                workspaces=(
+                    (WorkspaceAccess(workspace_id, admin_of_it),)
+                    if workspace_id
+                    else ()
+                ),
             )
-            try:
-                member = await org.invite_member(
-                    org_id=organization_id,
-                    email=email,
-                    role=role,
-                    now=datetime.now(UTC).replace(tzinfo=None),
+            out = await _create_or_link(
+                db,
+                user_id,
+                limits_endpoint="/api/organizations/members/invite",
+                workspace_id=workspace_id or None,
+                email=email,
+                name=display_name,
+                provider=None,
+                grant=grant,
+                organization_id=organization_id,
+            )
+            if "error" not in out:
+                member = await org.get_organization_member(
+                    org_id=organization_id, user_id=out["user"]["id"]
                 )
-            except OrganizationMemberAlreadyExistsError:
-                return {"error": "User is already a member", "email": email}
-            if member is None:
-                return {"error": "Failed to create or find user for invite", "email": email}
-
-            workspace_member = None
-            if workspace_id:
-                ws = _workspace_service(db)
-                try:
-                    workspace_member = await ws.invite_workspace_member(
-                        workspace_id=workspace_id,
-                        email=email,
-                        role=workspace_role,
-                    )
-                except WorkspaceMemberAlreadyExistsError:
-                    workspace_member = None
-
-            sign_in_email_sent = await issue_and_send_invite_sign_in(
-                auth, email, email_service=resolve_email_service()
-            )
-            return {
-                "status": "invited",
-                "member": _record_to_dict(member),
-                "user_created": user_created,
-                "sign_in_email_sent": sign_in_email_sent,
-                "workspace_member": _record_to_dict(workspace_member)
-                if workspace_member
-                else None,
-            }
+                out["member"] = _record_to_dict(member) if member else None
+            return out
 
         try:
             return _run_async(_with_db(_run))
+        except MembershipDenied as exc:
+            return {"error": str(exc)}
         except Exception as exc:  # noqa: BLE001
             return _tool_error(exc)
 
@@ -656,7 +819,9 @@ def nexus_admin_tools() -> list[BaseTool]:
                     "organization_id": organization_id,
                     "role": caller_role,
                 }
-            removed = await org.remove_member(org_id=organization_id, user_id=target)
+            removed = await org.remove_member(
+                org_id=organization_id, user_id=target, by=user_id
+            )
             if not removed:
                 return {
                     "error": "Member not found or is the organization owner",
@@ -670,6 +835,8 @@ def nexus_admin_tools() -> list[BaseTool]:
 
         try:
             return _run_async(_with_db(_run))
+        except MembershipDenied as exc:
+            return {"error": str(exc)}
         except Exception as exc:  # noqa: BLE001
             return _tool_error(exc)
 
@@ -710,7 +877,7 @@ def nexus_admin_tools() -> list[BaseTool]:
                     "role": caller_role,
                 }
             member = await org.update_member_role(
-                org_id=organization_id, user_id=target, role=role
+                org_id=organization_id, user_id=target, role=role, by=user_id
             )
             if member is None:
                 return {"error": "Member not found", "user_id": target}
@@ -718,6 +885,8 @@ def nexus_admin_tools() -> list[BaseTool]:
 
         try:
             return _run_async(_with_db(_run))
+        except MembershipDenied as exc:
+            return {"error": str(exc)}
         except Exception as exc:  # noqa: BLE001
             return _tool_error(exc)
 
@@ -744,7 +913,9 @@ def nexus_admin_tools() -> list[BaseTool]:
             "bio": bio.strip() or None,
         }
         if not any(payload.values()):
-            return {"error": "Provide at least one of: name, organization, job_title, bio"}
+            return {
+                "error": "Provide at least one of: name, organization, job_title, bio"
+            }
 
         async def _run(db: Any) -> Any:
             from naas_abi.apps.nexus.apps.api.app.services.auth.service import (
@@ -755,7 +926,6 @@ def nexus_admin_tools() -> list[BaseTool]:
                 user = await _auth_service(db).update_profile(
                     user_id=user_id,
                     name=payload["name"],
-                    email=None,
                     organization=payload["organization"],
                     job_title=payload["job_title"],
                     bio=payload["bio"],
@@ -776,6 +946,8 @@ def nexus_admin_tools() -> list[BaseTool]:
 
         try:
             return _run_async(_with_db(_run))
+        except MembershipDenied as exc:
+            return {"error": str(exc)}
         except Exception as exc:  # noqa: BLE001
             return _tool_error(exc)
 

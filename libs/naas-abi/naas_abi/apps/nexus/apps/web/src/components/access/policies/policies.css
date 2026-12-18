@@ -1,0 +1,506 @@
+/* components/access/policies — the policy list and editor */
+
+.access-policy-page,
+.access-policy-editor,
+.access-policy-statements,
+.access-policy-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.access-policy-back {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: var(--font-size-sm);
+  color: var(--muted-foreground-hex);
+  cursor: pointer;
+}
+
+.access-policy-back:hover {
+  color: var(--foreground-hex);
+}
+
+.access-policy-toolbar,
+.access-policy-row,
+.access-policy-actions,
+.access-policy-editor-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+/* The page's actions ("Discard changes", "+ Attach"), at the right of its title. */
+.access-policy-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.access-policy-editor {
+  padding: var(--space-4);
+  border: 1px solid var(--border-hex);
+  border-radius: var(--org-border-radius, 0px);
+  background-color: var(--card-hex);
+}
+
+.access-policy-title {
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+  color: var(--foreground-hex);
+}
+
+.access-policy-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+}
+
+.access-policy-table th,
+.access-policy-table td {
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--border-hex);
+  text-align: left;
+  color: var(--foreground-hex);
+}
+
+.access-policy-table th {
+  font-weight: var(--font-weight-medium);
+  color: var(--muted-foreground-hex);
+}
+
+.access-policy-row-actions {
+  text-align: right;
+}
+
+.access-policy-input {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-hex);
+  border-radius: var(--org-border-radius, 0px);
+  background-color: var(--input-bg-hex);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
+  color: var(--foreground-hex);
+  outline: none;
+}
+
+.access-policy-input:focus {
+  box-shadow: var(--shadow-focus);
+}
+
+.access-policy-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--font-size-sm);
+  color: var(--muted-foreground-hex);
+}
+
+.access-policy-field-grow {
+  flex: 1;
+  min-width: 200px;
+}
+
+.access-policy-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border-hex);
+  border-radius: var(--org-border-radius, 0px);
+  background-color: var(--card-hex);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
+  color: var(--foreground-hex);
+  cursor: pointer;
+}
+
+.access-policy-button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.access-policy-button-primary {
+  border-color: var(--color-primary);
+  background-color: var(--color-primary);
+  color: var(--color-primary-foreground);
+}
+
+.access-policy-button-danger {
+  border-color: #b91c1c;
+  color: #b91c1c;
+}
+
+.access-policy-icon-button {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-1);
+  border: none;
+  background: none;
+  color: var(--muted-foreground-hex);
+  cursor: pointer;
+}
+
+.access-policy-icon-button:hover:not(:disabled) {
+  color: var(--foreground-hex);
+}
+
+.access-policy-icon-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.access-policy-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.access-policy-badge {
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  white-space: nowrap;
+  border: 1px solid var(--border-hex);
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+.access-policy-id {
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+/* Who owns a policy edited, or shown read-only, from another level's page. */
+.access-policy-owner {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--foreground-hex);
+}
+
+.access-policy-parent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1);
+  font-size: var(--font-size-sm);
+  color: var(--muted-foreground-hex);
+}
+
+.access-policy-muted {
+  font-size: var(--font-size-sm);
+  color: var(--muted-foreground-hex);
+}
+
+.access-policy-notice {
+  font-size: var(--font-size-sm);
+  color: #b45309;
+}
+
+.access-policy-error {
+  font-size: var(--font-size-sm);
+  color: #b91c1c;
+}
+
+.access-policy-ok {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-size-sm);
+  color: #15803d;
+}
+
+.access-policy-errors {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid #b91c1c;
+  list-style: none;
+  font-size: var(--font-size-sm);
+  color: #b91c1c;
+}
+
+.access-policy-errors li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.access-policy-modes {
+  display: flex;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--border-hex);
+}
+
+.access-policy-mode {
+  padding: var(--space-1) var(--space-3);
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  font-size: var(--font-size-sm);
+  color: var(--muted-foreground-hex);
+  cursor: pointer;
+}
+
+.access-policy-mode-active {
+  border-bottom-color: var(--color-primary);
+  color: var(--foreground-hex);
+}
+
+.access-policy-statement {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border-hex);
+  border-radius: var(--org-border-radius, 0px);
+}
+
+.access-policy-legend {
+  padding: 0 var(--space-1);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--foreground-hex);
+}
+
+.access-policy-statement-tools {
+  display: inline-flex;
+  margin-left: auto;
+}
+
+.access-policy-patterns {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.access-policy-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.access-policy-value {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-hex);
+  font-size: var(--font-size-xs);
+  color: var(--foreground-hex);
+}
+
+.access-policy-value-note {
+  color: var(--muted-foreground-hex);
+}
+
+.access-policy-suggest {
+  position: relative;
+}
+
+.access-policy-suggest > .access-policy-input {
+  width: 100%;
+}
+
+.access-policy-suggestions {
+  position: absolute;
+  z-index: 20;
+  top: 100%;
+  right: 0;
+  left: 0;
+  margin: 0;
+  padding: 0;
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--border-hex);
+  background-color: var(--card-hex);
+  list-style: none;
+  box-shadow: var(--shadow-md, 0 4px 12px rgba(0, 0, 0, 0.15));
+}
+
+.access-policy-suggestion {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  background: none;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  color: var(--foreground-hex);
+  cursor: pointer;
+}
+
+.access-policy-suggestion:hover {
+  background-color: var(--muted-hex, rgba(127, 127, 127, 0.12));
+}
+
+.access-policy-suggestion-value {
+  font-family: var(--font-mono, monospace);
+}
+
+.access-policy-suggestion-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+.access-policy-textarea {
+  width: 100%;
+  padding: var(--space-2);
+  border: 1px solid var(--border-hex);
+  border-radius: var(--org-border-radius, 0px);
+  background-color: var(--input-bg-hex);
+  font-family: var(--font-mono, monospace);
+  font-size: var(--font-size-sm);
+  color: var(--foreground-hex);
+}
+
+.access-policy-tree {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.access-policy-tree-mark {
+  flex-shrink: 0;
+  color: var(--muted-foreground-hex);
+}
+
+.access-policy-subs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Subpolicies, with how many: the first ones, more on demand (Load more). */
+.access-policy-subs-block {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.access-policy-subs-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-weight: var(--font-weight-medium, 500);
+  color: var(--foreground-hex);
+}
+
+.access-policy-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  background-color: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  font-size: 11px;
+  font-weight: var(--font-weight-medium, 500);
+  color: var(--color-primary);
+}
+
+.access-policy-more {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid var(--border-hex);
+  background-color: var(--background-hex);
+  font-size: 11px;
+  font-weight: var(--font-weight-medium, 500);
+  color: var(--muted-foreground-hex);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.access-policy-more:hover {
+  background-color: var(--muted-bg-hex);
+  color: var(--foreground-hex);
+}
+
+/* Where a policy is attached, at every level */
+
+.access-policy-attachments {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.access-policy-subheading {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--foreground-hex);
+}
+
+/* A generic level policy's page: what it grants, in words, above its read-only document. */
+.access-policy-level {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--border-hex);
+  border-radius: var(--org-border-radius, 0px);
+  background-color: var(--card-hex);
+}
+
+/* A policy's description: as tall as its text, one line when one is enough. */
+.access-policy-textarea {
+  resize: none;
+  overflow: hidden;
+  font-family: inherit;
+  line-height: 1.5;
+}
+
+/* Name and Description: their titles on one line, their fields from the top. */
+.access-policy-row-top {
+  align-items: flex-start;
+}
+
+/* A policy's page in sections (Info, Held by, Configuration), as a group's: no card around them. */
+.access-policy-editor.access-policy-editor-sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+/* Its description spans the row, as tall as its text. */
+.access-policy-description-field {
+  grid-column: 1 / -1;
+}
+
+.access-policy-description {
+  resize: vertical;
+  overflow: hidden;
+}
+
+/* The tabs, the editor and what IAM says of it, one under the other. */
+.access-policy-config {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* In Info, the sub-policies sit under the fields, apart from them. */
+.access-policy-editor-sections .access-policy-subs-block {
+  margin-top: var(--space-4);
+}

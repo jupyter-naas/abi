@@ -16,6 +16,7 @@ from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecon
 from naas_abi_core.services.object_storage.ObjectStoragePort import (
     IObjectStorageAdapter,
     ObjectMetaData,
+    ObjectSummaries,
 )
 
 NAAS_API_URL = "https://api.naas.ai/"
@@ -157,6 +158,20 @@ class ObjectStorageSecondaryAdapterNaas(IObjectStorageAdapter):
         assert self.__s3_adapter is not None
 
         return self.__s3_adapter.list_objects_recursive(prefix, queue)
+
+    def list_objects_recursive_summaries(
+        self,
+        prefix: str,
+        max_objects: int | None = None,
+        max_bytes: int | None = None,
+    ) -> ObjectSummaries:
+        self.ensure_credentials()
+
+        assert self.__s3_adapter is not None
+
+        return self.__s3_adapter.list_objects_recursive_summaries(
+            prefix, max_objects, max_bytes
+        )
 
     def get_object_metadata(self, prefix: str, key: str) -> ObjectMetaData:
         self.ensure_credentials()

@@ -8,6 +8,11 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
+import { Field } from '@/components/ui/field';
+import { Select, Textarea } from '@/components/ui/input';
+import { Spinner } from '@/components/ui/spinner';
 import { useWorkspaceStore, getModelHistory, type AgentType, type Message, type MessageFeedback, type MessageFeedbackDetails, type SidebarSection, type ToolCall } from '@/stores/workspace';
 import { useSurfaceConversation } from '@/stores/chat-thread-selectors';
 import { nextChatUrl } from '@/app/workspace/[workspaceId]/chat/lib/chat-route';
@@ -15,13 +20,18 @@ import { useIntegrationsStore } from '@/stores/integrations';
 import { useAgentsStore } from '@/stores/agents';
 import {
   officeSurfaceFromPath,
-  pickDocumentsOfficeAgent,
+  pickFeaturePaneAgent,
   pickPaneOfficeAgent,
-  pickSheetsOfficeAgent,
   pickSlidesOfficeAgent,
   pickWorkspaceDefaultAgent,
 } from '@/lib/pick-workspace-default-agent';
-import { pickPaneAgentForSurface } from '@/lib/feature-agent-pane';
+import {
+  currentWorkspaceAgents,
+  paneSendRefusal,
+  pickPaneAgentForSurface,
+  rebindPaneToCurrentWorkspace,
+} from '@/lib/feature-agent-pane';
+import { toast } from '@/components/ui/toast';
 import {
   appAgentRefForPane,
   featureChatContext,
@@ -36,21 +46,14 @@ import { useSecretsStore } from '@/stores/secrets';
 import { dispatchDocumentUpdated, isDocumentsWriteTool, useDocumentsStore } from '@/stores/documents';
 import { dispatchSlidesDeckUpdated, isSlidesWriteTool, useSlidesStore } from '@/stores/slides';
 import { noteAppProjectToolResult, noteAppProjectToolStart } from '@/stores/app-projects';
-import {
-  sectionsDocumentCardFromToolCalls,
-  sectionsDocumentTitleFromToolOutput,
-} from '@/components/documents/documents-card';
-import { DocumentsCardView } from '@/components/documents/documents-deck-card-view';
+import { officeCardFromToolCalls, officeTitleFromToolOutput } from '@/components/office/office-card';
+import { OfficeCardView } from '@/components/office/office-card-view';
+import { DOCUMENTS_KIND, SLIDES_KIND } from '@/components/office/office-kinds';
 import {
   dispatchSheetsWorkbookUpdated,
   isSheetsWriteTool,
   useSheetsStore,
 } from '@/stores/sheets';
-import {
-  slidesDeckCardFromToolCalls,
-  slidesDeckTitleFromToolOutput,
-} from '@/components/slides/slides-deck-card';
-import { SlidesDeckCardView } from '@/components/slides/slides-deck-card-view';
 import { DocumentInfoBlock } from './document-info-block';
 import { DocumentsFilesBlock } from './documents-files-block';
 import { FilesBlock } from './files-block';
@@ -59,7 +62,7 @@ import { SuggestionsBlock } from './suggestions-block';
 import { slidesEmptyStateCopy } from './slides-empty-state';
 import { templateDisplayName } from '@/lib/slides-templates';
 import { dispatchCodeFileUpdated, useCodeStore } from '@/stores/code';
-import { useAuthStore, authFetch } from '@/stores/auth';
+import { useAuthStore, authFetch, authCredentials, getAuthHeader } from '@/stores/auth';
 import { useWebSocket } from '@/contexts/websocket-context';
 import { useTenant } from '@/contexts/tenant-context';
 import { ChatAgentSelector } from '@/app/workspace/[workspaceId]/chat/components/chat-agent-selector';
@@ -67,7 +70,7 @@ import '@/app/workspace/[workspaceId]/chat/components/chat-agent-selector.css';
 import { TypingIndicator } from '@/components/typing-indicator';
 import { PdfViewer } from '@/components/files/pdf-viewer';
 
-import { humanizeChatProviderError } from '@/lib/chat-provider-error';
+import { chatFailureText, chatResponseError, humanizeChatProviderError } from '@/lib/chat-provider-error';
 import {
   buildContextUsage,
   parseStreamTokenUsage,
@@ -81,6 +84,7 @@ import { autoTitleOpenDeckIfNeeded } from '@/lib/slides-project-actions';
 import { slidesOpenDeckBranch, slidesOpenDeckPath } from '@/lib/slides-pane-conversation';
 import { sheetsOpenWorkbookBranch, sheetsOpenWorkbookPath } from '@/lib/sheets-pane-conversation';
 import { ContextUsageMeter } from './context-usage-meter';
+import { appOrigins, createProbeFrame, isAppOrigin, PREVIEW_FRAME_SANDBOX } from './citation-frames';
 import { getApiUrl, getOllamaUrl } from '@/lib/config';
 import { getLogoUrl } from '@/lib/logo-url';
 import { activeSuggestions, type ChatSuggestion } from '@/lib/suggestion-row';
@@ -271,6 +275,8 @@ const urlValidityCache = new Map<string, boolean>();
  *  panel and opens the URL in a new browser tab instead.
  */
 function PreviewPanel({ url, onClose, width }: { url: string; onClose: () => void; width: number }) {
+  // A page of this app or of the API is never framed: the panel links to it instead.
+  const framable = typeof window !== 'undefined' && !isAppOrigin(url, appOrigins(getApiBase()));
   const [reloadKey, setReloadKey] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -336,20 +342,28 @@ function PreviewPanel({ url, onClose, width }: { url: string; onClose: () => voi
 
       {/* Body */}
       <div className="relative flex-1">
-        {isLoading && (
+        {isLoading && framable && (
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-background">
             <Loader2 size={20} className="animate-spin text-muted-foreground" />
           </div>
         )}
-        <iframe
+        {!framable && (
+          <div className="flex h-full items-center justify-center p-4 text-xs text-muted-foreground">
+            <a href={url} target="_blank" rel="noopener noreferrer" className="underline">
+              Open in a new tab
+            </a>
+          </div>
+        )}
+        {framable && <iframe
           key={reloadKey}
           ref={iframeRef}
           src={url}
           title={domain}
           className="h-full w-full border-none"
-          sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+          sandbox={PREVIEW_FRAME_SANDBOX}
+          referrerPolicy="no-referrer"
           onLoad={handleLoad}
-        />
+        />}
       </div>
     </div>
   );
@@ -603,7 +617,7 @@ export function ChatInterface({
   // Web search — UI/API disabled until the feature is ready
   // const [searchEnabled, setSearchEnabled] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  // My Drive picker state
+  // My Files picker state
   const [showMyDrivePicker, setShowMyDrivePicker] = useState(false);
   const [myDriveFiles, setMyDriveFiles] = useState<Array<{name: string; path: string; type: string}>>([]);
   const [myDriveLoading, setMyDriveLoading] = useState(false);
@@ -813,8 +827,8 @@ export function ChatInterface({
     if (useWorkspaceStore.getState().agentExplicitlySelected) return;
     const agents = useAgentsStore.getState().agents;
     const defaultAgent =
-      agents.find((a) => a.isDefault && a.enabled) ??
-      agents.find((a) => a.enabled);
+      agents.find((a) => a.isDefault) ??
+      agents[0];
     if (defaultAgent) setSelectedAgent(defaultAgent.id);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialConversationId, isPane]);
@@ -954,7 +968,7 @@ export function ChatInterface({
     if (!isPane) return;
     const surface = officeSurfaceFromPath(pathname);
     if (!surface.onDocuments && !surface.onSlides && !surface.onSheets) return;
-    const agents = useAgentsStore.getState().agents.filter((a) => a.enabled);
+    const agents = currentWorkspaceAgents();
     const picked = pickPaneOfficeAgent(agents, surface);
     if (picked && useWorkspaceStore.getState().paneAgent !== picked.id) {
       useWorkspaceStore.getState().setPaneAgent(picked.id);
@@ -1173,7 +1187,7 @@ export function ChatInterface({
     };
   }, []);
 
-  // Close My Drive picker when clicking outside
+  // Close My Files picker when clicking outside
   useEffect(() => {
     if (!showMyDrivePicker) return;
     const handler = (e: MouseEvent) => {
@@ -1257,7 +1271,6 @@ export function ChatInterface({
     jobId: string,
     filename: string,
     conversationId: string,
-    token: string | null,
   ): Promise<void> => {
     const abortController = new AbortController();
     ingestionAbortRefs.current.set(jobId, abortController);
@@ -1282,7 +1295,7 @@ export function ChatInterface({
           statusResponse = await fetch(
             `${getApiBase()}/api/chat/ingestion-jobs/${jobId}`,
             {
-              headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+              credentials: authCredentials(),
               signal: abortController.signal,
             },
           );
@@ -1342,7 +1355,6 @@ export function ChatInterface({
       conversationId = createSurfaceConversation();
     }
 
-    const token = useAuthStore.getState().token;
     const formData = new FormData();
     formData.append('file', file);
     if (currentWorkspaceId) formData.append('workspace_id', currentWorkspaceId);
@@ -1351,7 +1363,8 @@ export function ChatInterface({
       `${getApiBase()}/api/chat/conversations/${conversationId}/files/upload`,
       {
         method: 'POST',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        headers: { ...getAuthHeader('POST') },
+        credentials: authCredentials(),
         body: formData,
       },
     );
@@ -1381,17 +1394,16 @@ export function ChatInterface({
       return next;
     });
 
-    await pollIngestionJob(result.job_id, file.name, conversationId, token);
+    await pollIngestionJob(result.job_id, file.name, conversationId);
     setPendingFileAttachments((prev) => [...prev, file.name]);
   };
 
   const fetchMyDriveFiles = async (path = '') => {
     setMyDriveLoading(true);
-    const token = useAuthStore.getState().token;
     try {
       const params = new URLSearchParams({ scope: 'my_drive', path });
       const res = await fetch(`${getApiBase()}/api/files/?${params}`, {
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        credentials: authCredentials(),
       });
       if (!res.ok) return;
       const data = await res.json();
@@ -1414,15 +1426,15 @@ export function ChatInterface({
     }
     setShowMyDrivePicker(false);
 
-    const token = useAuthStore.getState().token;
     const res = await fetch(
       `${getApiBase()}/api/chat/conversations/${conversationId}/files/ingest`,
       {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...getAuthHeader('POST'),
         },
+        credentials: authCredentials(),
         body: JSON.stringify({ source_path: sourcePath, workspace_id: currentWorkspaceId }),
       },
     );
@@ -1452,7 +1464,7 @@ export function ChatInterface({
       return next;
     });
 
-    await pollIngestionJob(result.job_id, filename, conversationId, token);
+    await pollIngestionJob(result.job_id, filename, conversationId);
     setPendingFileAttachments((prev) => [...prev, filename]);
   };
 
@@ -1841,12 +1853,15 @@ export function ChatInterface({
     isSubmittingRef.current = true;
     let effectiveAgent = agentOverride ?? selectedAgent;
     const officeSurface = officeSurfaceFromPath(pathname);
+    // The pane picks only from the current workspace's roster: a list still held
+    // for the previous workspace must not supply its agent (#1967).
+    const rosterForSend = isPane ? currentWorkspaceAgents() : useAgentsStore.getState().agents;
     // Pane can hydrate with paneAgent="" before agents sync; resolve the
     // section's office agent (else the workspace default) so the stream has
     // a real agent id. Route wins over a leftover Documents/Slides bind from
     // the other office surface.
     if (!effectiveAgent) {
-      const agents = useAgentsStore.getState().agents.filter((a) => a.enabled);
+      const agents = rosterForSend;
       const resolved =
         officeSurface.onSlides || officeSurface.onDocuments || officeSurface.onSheets
           ? (pickPaneOfficeAgent(agents, officeSurface) ?? pickWorkspaceDefaultAgent(agents))
@@ -1866,8 +1881,8 @@ export function ChatInterface({
         }
       }
     } else if (officeSurface.onSheets) {
-      const agents = useAgentsStore.getState().agents.filter((a) => a.enabled);
-      const sheets = pickSheetsOfficeAgent(agents);
+      const agents = rosterForSend;
+      const sheets = pickFeaturePaneAgent(agents, 'sheets');
       if (sheets) {
         effectiveAgent = sheets.id;
         if (isPane && useWorkspaceStore.getState().paneAgent !== sheets.id) {
@@ -1875,7 +1890,7 @@ export function ChatInterface({
         }
       }
     } else if (officeSurface.onSlides) {
-      const agents = useAgentsStore.getState().agents.filter((a) => a.enabled);
+      const agents = rosterForSend;
       const slides = pickSlidesOfficeAgent(agents);
       if (slides) {
         effectiveAgent = slides.id;
@@ -1884,8 +1899,8 @@ export function ChatInterface({
         }
       }
     } else if (officeSurface.onDocuments) {
-      const agents = useAgentsStore.getState().agents.filter((a) => a.enabled);
-      const documents = pickDocumentsOfficeAgent(agents);
+      const agents = rosterForSend;
+      const documents = pickFeaturePaneAgent(agents, 'documents');
       if (documents) {
         effectiveAgent = documents.id;
         if (isPane && useWorkspaceStore.getState().paneAgent !== documents.id) {
@@ -1896,6 +1911,24 @@ export function ChatInterface({
 
     const latestActiveConversationId = readSurfaceConversationId();
     let conversationId = conversationIdOverride ?? latestActiveConversationId ?? activeConversationId;
+    // The pane sends in the current workspace only. An agent or thread of another
+    // workspace (kept in memory across a switch) is refused before anything is
+    // sent or the composer clears, and the pane rebinds to this workspace (#1967).
+    if (isPane) {
+      const refusal = paneSendRefusal(effectiveAgent, conversationId);
+      if (refusal) {
+        console.warn(`Pane send refused: ${refusal}`);
+        rebindPaneToCurrentWorkspace(getPaneSurfaceForPath(pathname), {
+          appAgentRef: appAgentRefForPane(pathname, useFeaturePaneStore.getState().resource),
+        });
+        toast.error(
+          'Not sent: the chat pane was on another workspace',
+          'It is now on this workspace. Check the agent, then send again.',
+        );
+        isSubmittingRef.current = false;
+        return;
+      }
+    }
     const workspaceIdForSend = useWorkspaceStore.getState().currentWorkspaceId;
     // Only accept a thread that exists in the *current* workspace. Cross-workspace
     // pane ids (left behind after workspace switch) must be treated as orphaned.
@@ -2048,7 +2081,6 @@ export function ChatInterface({
     try {
       // Get provider for current agent
       const provider = getProviderForAgent(effectiveAgent);
-      const token = useAuthStore.getState().token;
       const workspaceId = useWorkspaceStore.getState().currentWorkspaceId;
 
       const agentDataForModel = getAgent(effectiveAgent);
@@ -2246,7 +2278,7 @@ export function ChatInterface({
             if (!writeFailed) {
               // Abi names a still-untitled deck after the brief on its first
               // write, so pick the new name up for the pane and sidebar.
-              const deckTitle = slidesDeckTitleFromToolOutput(output);
+              const deckTitle = officeTitleFromToolOutput('slides', output);
               if (deckTitle) useSlidesStore.getState().setSelectedTitle(deckTitle);
               dispatchSlidesDeckUpdated({
                 slug,
@@ -2270,7 +2302,7 @@ export function ChatInterface({
             }
             useDocumentsStore.getState().setAgentWriting(false);
             if (!writeFailed) {
-              const documentTitle = sectionsDocumentTitleFromToolOutput(output);
+              const documentTitle = officeTitleFromToolOutput('documents', output);
               if (documentTitle) useDocumentsStore.getState().setSelectedTitle(documentTitle);
               dispatchDocumentUpdated({
                 slug,
@@ -2451,8 +2483,9 @@ export function ChatInterface({
           method: 'POST',
           headers: { 
             'Content-Type': 'application/json',
-            ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+            ...getAuthHeader('POST'),
           },
+          credentials: authCredentials(),
           signal: controller.signal,
           body: JSON.stringify({
             conversation_id: conversationId,
@@ -2472,14 +2505,14 @@ export function ChatInterface({
         });
 
         if (!response.ok) {
-          // Auto-logout on 401 (invalid/expired token)
+          // Auto-logout on 401 (the session ended)
           if (response.status === 401) {
-            console.warn('Auth token expired, logging out...');
+            console.warn('Session ended, logging out...');
             useAuthStore.getState().logout();
             window.location.href = '/auth/login';
             return;
           }
-          throw new Error(`API error: ${response.status}`);
+          throw await chatResponseError(response);
         }
 
         const reader = response.body?.getReader();
@@ -2699,8 +2732,9 @@ export function ChatInterface({
           method: 'POST',
           headers: { 
             'Content-Type': 'application/json',
-            ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+            ...getAuthHeader('POST'),
           },
+          credentials: authCredentials(),
           body: JSON.stringify({
             conversation_id: conversationId,
             workspace_id: workspaceId,
@@ -2717,7 +2751,7 @@ export function ChatInterface({
         });
 
         if (!response.ok) {
-          throw new Error(`API error: ${response.status}`);
+          throw await chatResponseError(response);
         }
 
         const data = await response.json();
@@ -2735,79 +2769,6 @@ export function ChatInterface({
       }
     } catch (error) {
       // console.error('Chat API error:', error);
-      
-      // Check if it's an Ollama connection error
-      // const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      // const isOllamaError = errorMessage.includes('Ollama') || errorMessage.includes('11434') || errorMessage.includes('Could not reach');
-      //
-      // if (isOllamaError) {
-      //   // If we added a placeholder message, update it with error instead of adding new one
-      //   if (conversationId && isStreaming) {
-      //     updateLastMessage(conversationId, `❌ Ollama is not running or not reachable.\n\nClick below to start it automatically.`);
-      //   }
-      //
-      //   // Show modal to user
-      //   if (confirm('❌ Ollama is not running.\n\nWould you like to start Ollama and pull the required model?\n\n(This may take a few minutes on first run)')) {
-      //     try {
-      //       // Update the message to show we're starting
-      //       if (conversationId) {
-      //         updateLastMessage(conversationId, '🔄 Starting Ollama and pulling model...\n\n⏳ This may take 1-2 minutes on first run.\n\nPlease wait...');
-      //       }
-      //
-      //       setIsLoading(true);
-      //
-      //       // Try to ensure Ollama is ready (will auto-start + pull model)
-      //       const ensureResponse = await fetch(`${getApiBase()}/api/ollama/ensure-ready`, {
-      //         method: 'POST',
-      //         headers: { 'Content-Type': 'application/json' },
-      //       });
-      //
-      //       const ensureData = await ensureResponse.json();
-      //
-      //       if (ensureData.ready) {
-      //         // Remove the loading message before retry
-      //         if (conversationId) {
-      //           useWorkspaceStore.setState(state => ({
-      //             conversations: state.conversations.map(c =>
-      //               c.id === conversationId
-      //                 ? { ...c, messages: c.messages.slice(0, -1) }
-      //                 : c
-      //             )
-      //           }));
-      //         }
-      //
-      //         // Retry the message automatically
-      //         alert('✅ Ollama is ready! Retrying your message...');
-      //         // Reconstruct and resubmit
-      //         await handleSubmit(new Event('submit') as any);
-      //         return;
-      //       } else {
-      //         // Update message with error
-      //         if (conversationId) {
-      //           updateLastMessage(conversationId, `⚠️ Could not start Ollama: ${ensureData.error || 'Unknown error'}\n\nPlease start Ollama manually and try again.`);
-      //         }
-      //       }
-      //     } catch (startError) {
-      //       console.error('Failed to start Ollama:', startError);
-      //       if (conversationId) {
-      //         updateLastMessage(conversationId, '⚠️ Failed to start Ollama automatically.\n\nPlease start it manually:\n• macOS: Open Ollama.app\n• Linux: Run `ollama serve`\n\nThen try your message again.');
-      //       }
-      //     } finally {
-      //       setIsLoading(false);
-      //     }
-      //   } else {
-      //     // User cancelled - remove the error message
-      //     if (conversationId) {
-      //       useWorkspaceStore.setState(state => ({
-      //         conversations: state.conversations.map(c =>
-      //           c.id === conversationId
-      //             ? { ...c, messages: c.messages.slice(0, -1) }
-      //             : c
-      //         )
-      //       }));
-      //     }
-      //   }
-      // } else {
       // For other errors, update the placeholder if it exists, otherwise add new message
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       // Stop leaves whatever already arrived in place; it is not a failure.
@@ -2815,11 +2776,11 @@ export function ChatInterface({
         (error as { name?: string } | null)?.name === 'AbortError' || stopRequestedRef.current;
       if (conversationId && !wasAborted) {
           if (isStreaming) {
-            updateLastMessage(conversationId, `❌ Error: ${errorMessage}\n\nPlease try again or check your provider settings.`);
+            updateLastMessage(conversationId, chatFailureText(errorMessage));
           } else {
             addMessage(conversationId, {
               role: 'assistant',
-              content: `❌ Error: ${errorMessage}\n\nPlease try again or check your provider settings.`,
+              content: chatFailureText(errorMessage),
               agent: effectiveAgent,
             });
           }
@@ -3343,7 +3304,7 @@ export function ChatInterface({
 
                     <ContextUsageMeter snapshot={contextUsage} />
 
-                    {/* My Drive picker */}
+                    {/* My Files picker */}
                     <div className="relative shrink-0" ref={myDrivePickerRef}>
                       <button
                         type="button"
@@ -3357,7 +3318,7 @@ export function ChatInterface({
                           'chat-composer-action',
                           showMyDrivePicker && 'is-active',
                         )}
-                        title="Select file from My Drive"
+                        title="Select file from My Files"
                       >
                         <HardDrive size={16} />
                       </button>
@@ -3365,7 +3326,7 @@ export function ChatInterface({
                       {showMyDrivePicker && (
                         <div className="absolute bottom-10 left-0 z-50 w-72 rounded-xl border border-border bg-popover shadow-lg">
                           <div className="flex items-center justify-between border-b border-border px-3 py-2">
-                            <span className="text-xs font-medium">My Drive</span>
+                            <span className="text-xs font-medium">My Files</span>
                             {myDrivePath && (
                               <button
                                 type="button"
@@ -3397,7 +3358,7 @@ export function ChatInterface({
                             )}
                             {!myDriveLoading && myDriveFiles.length === 0 && (
                               <p className="px-3 py-3 text-center text-xs text-muted-foreground">
-                                No files in My Drive
+                                No files in My Files
                               </p>
                             )}
                             {!myDriveLoading &&
@@ -3909,11 +3870,11 @@ const MessageBubble = React.memo(function MessageBubble({
   // Artifact Abi built during this turn, shown as a card that opens it.
   const messageWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const slidesDeckCard = useMemo(
-    () => (isUser ? null : slidesDeckCardFromToolCalls(message.toolCalls)),
+    () => (isUser ? null : officeCardFromToolCalls('slides', message.toolCalls)),
     [isUser, message.toolCalls],
   );
   const documentsCard = useMemo(
-    () => (isUser ? null : sectionsDocumentCardFromToolCalls(message.toolCalls)),
+    () => (isUser ? null : officeCardFromToolCalls('documents', message.toolCalls)),
     [isUser, message.toolCalls],
   );
   // true = iframe-embeddable → open in preview panel
@@ -4054,15 +4015,16 @@ const MessageBubble = React.memo(function MessageBubble({
     const addedIframes: HTMLIFrameElement[] = [];
     const timers: ReturnType<typeof setTimeout>[] = [];
 
+    const ownOrigins = appOrigins(getApiBase());
     contentUrls.forEach(url => {
-      if (isLoginRequiredDomain(url) || isLikelyFileUrl(url) || url.startsWith(getApiBase())) {
+      // A page of this app or of the API is never framed, not even hidden.
+      if (isLoginRequiredDomain(url) || isLikelyFileUrl(url) || isAppOrigin(url, ownOrigins)) {
         setUrlEmbeddability(prev => ({ ...prev, [url]: false }));
         return;
       }
 
-      const iframe = document.createElement('iframe');
-      iframe.style.cssText =
-        'position:fixed;left:-9999px;width:0;height:0;opacity:0;pointer-events:none;border:none;';
+      // Fully sandboxed: no script, and an origin of its own.
+      const iframe = createProbeFrame(url);
       addedIframes.push(iframe);
 
       const resolve = (embeddable: boolean) => {
@@ -4085,7 +4047,6 @@ const MessageBubble = React.memo(function MessageBubble({
       };
       iframe.onerror = () => { clearTimeout(t); resolve(false); };
 
-      iframe.src = url;
       document.body.appendChild(iframe);
     });
 
@@ -4484,13 +4445,17 @@ const MessageBubble = React.memo(function MessageBubble({
 
         {/* Artifact built this turn: opens it on the Slides or Documents surface */}
         {slidesDeckCard && (
-          <SlidesDeckCardView
+          <OfficeCardView
+            kind={SLIDES_KIND}
+            store={useSlidesStore}
             card={slidesDeckCard}
             currentWorkspaceId={messageWorkspaceId ?? ''}
           />
         )}
         {documentsCard && (
-          <DocumentsCardView
+          <OfficeCardView
+            kind={DOCUMENTS_KIND}
+            store={useDocumentsStore}
             card={documentsCard}
             currentWorkspaceId={messageWorkspaceId ?? ''}
           />
@@ -4803,17 +4768,6 @@ function FeedbackDislikeDialog({
     }
   }, [open, initialDetails]);
 
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) onCancel();
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [open, submitting, onCancel]);
-
-  if (!open) return null;
-
   const handleSubmit = () => {
     onSubmit({
       type: type.trim() ? type : null,
@@ -4822,103 +4776,68 @@ function FeedbackDislikeDialog({
     });
   };
 
-  return createPortal(
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center">
-      <div
-        className="absolute inset-0 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200"
-        onClick={() => !submitting && onCancel()}
-      />
-      <div className="relative z-10 mx-4 w-full max-w-md animate-in zoom-in-95 fade-in duration-200">
-        <div className="border border-border bg-background p-6 shadow-2xl">
-          <h3 className="text-base font-semibold text-foreground">Provide negative feedback</h3>
-
-          <div className="mt-4 space-y-1">
-            <label className="text-sm text-foreground">
-              What type of issue would you like to report? (optional)
-            </label>
-            <select
-              value={type}
-              onChange={(e) => setType(e.target.value)}
-              className="w-full border border-border bg-muted/50 px-3 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-workspace-accent focus-visible:ring-offset-2 ring-offset-background"
+  return (
+    <Dialog
+      open={open}
+      title="Provide negative feedback"
+      dismissible={!submitting}
+      onClose={onCancel}
+      onSubmit={() => !submitting && handleSubmit()}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onCancel} disabled={submitting}>
+            Cancel
+          </Button>
+          <Button onClick={handleSubmit} disabled={submitting}>
+            {submitting && <Spinner size={12} />}
+            Submit
+          </Button>
+        </>
+      }
+    >
+      <Field label="What type of issue would you like to report? (optional)" htmlFor="feedback-dislike-type">
+        <Select id="feedback-dislike-type" value={type} onChange={(e) => setType(e.target.value)}>
+          <option value="">Select...</option>
+          {FEEDBACK_TYPE_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <Field label="Please provide details: (optional)" htmlFor="feedback-dislike-detail">
+        <Textarea
+          id="feedback-dislike-detail"
+          value={detail}
+          onChange={(e) => setDetail(e.target.value)}
+          rows={4}
+          className="resize-none"
+          placeholder="Describe the issue you encountered..."
+        />
+      </Field>
+      <Field
+        label="How unsatisfactory was this response? (optional)"
+        hint="1 = slightly unsatisfactory · 5 = completely unsatisfactory"
+      >
+        <div className="flex items-center gap-1">
+          {[1, 2, 3, 4, 5].map((value) => (
+            <Button
+              key={value}
+              variant={severity !== null && value <= severity ? 'destructive' : 'secondary'}
+              size="icon"
+              onClick={() => setSeverity(severity === value ? null : value)}
+              aria-label={`Severity ${value}`}
+              aria-pressed={severity !== null && value <= severity}
             >
-              <option value="">Select...</option>
-              {FEEDBACK_TYPE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="mt-4 space-y-1">
-            <label className="text-sm text-foreground">
-              Please provide details: (optional)
-            </label>
-            <textarea
-              value={detail}
-              onChange={(e) => setDetail(e.target.value)}
-              rows={4}
-              className="w-full resize-none border border-border bg-muted/50 px-3 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-workspace-accent focus-visible:ring-offset-2 ring-offset-background"
-              placeholder="Describe the issue you encountered..."
-            />
-          </div>
-
-          <div className="mt-4 space-y-2">
-            <label className="text-sm text-foreground">
-              How unsatisfactory was this response? (optional)
-            </label>
-            <div className="flex items-center gap-1">
-              {[1, 2, 3, 4, 5].map((value) => {
-                const active = severity !== null && value <= severity;
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() => setSeverity(severity === value ? null : value)}
-                    className={cn(
-                      'flex h-8 w-8 items-center justify-center border text-sm transition-colors',
-                      active
-                        ? 'border-red-600/40 bg-red-50/40 text-red-600'
-                        : 'border-border text-muted-foreground hover:bg-muted/40',
-                    )}
-                    aria-label={`Severity ${value}`}
-                  >
-                    {value}
-                  </button>
-                );
-              })}
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              1 = slightly unsatisfactory · 5 = completely unsatisfactory
-            </p>
-          </div>
-
-          <p className="mt-4 text-xs text-muted-foreground">
-            By submitting this report, you send the entire current conversation to our team to help
-            us improve our models.
-          </p>
-
-          <div className="mt-6 flex justify-end gap-2">
-            <button
-              onClick={onCancel}
-              disabled={submitting}
-              className="px-4 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleSubmit}
-              disabled={submitting}
-              className="inline-flex items-center gap-2 bg-workspace-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-workspace-accent/90 disabled:opacity-60"
-            >
-              {submitting && <Loader2 size={12} className="animate-spin" />}
-              Submit
-            </button>
-          </div>
+              {value}
+            </Button>
+          ))}
         </div>
-      </div>
-    </div>,
-    document.body,
+      </Field>
+      <p className="text-xs text-muted-foreground">
+        By submitting this report, you send the entire current conversation to our team to help us improve our models.
+      </p>
+    </Dialog>
   );
 }
 
@@ -4951,7 +4870,7 @@ function AssistantMessageActions({
     try {
       const { authFetch } = await import('@/stores/auth');
       const res = await authFetch(
-        `${getApiBase()}/api/analytics/chats/${encodeURIComponent(activeConversationId)}/messages/${encodeURIComponent(message.id)}/feedback`,
+        `${getApiBase()}/api/chat/conversations/${encodeURIComponent(activeConversationId)}/messages/${encodeURIComponent(message.id)}/feedback`,
         {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },

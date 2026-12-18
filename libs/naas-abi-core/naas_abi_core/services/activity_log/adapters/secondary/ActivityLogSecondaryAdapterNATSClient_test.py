@@ -12,8 +12,13 @@ from unittest.mock import AsyncMock
 import nats
 import pytest
 from naas_abi_core import logger
+from naas_abi_core.engine.nats_auth import StaticTokenSource
+from naas_abi_core.engine.nats_test_tokens import OTHER_TOKENS, TEST_TOKENS
 from naas_abi_core.proto.common.v1 import common_pb2
-from naas_abi_core.services.activity_log.ActivityLogPort import ActivityEvent
+from naas_abi_core.services.activity_log.ActivityLogPort import (
+    ActivityEvent,
+    ActivityLogQuery,
+)
 from naas_abi_core.services.activity_log.adapters.primary.activity_log__primary_adapter__NATS import (
     ActivityLogPrimaryAdapterNATS,
 )
@@ -28,7 +33,7 @@ from naas_abi_core.services.activity_log.tests.activity_log__secondary_adapter__
     GenericActivityLogSecondaryAdapterTest,
 )
 
-JWT_SECRET = "test-shared-secret"
+JWT_SECRET = TEST_TOKENS.verifier
 
 
 # ---------------------------------------------------------------------------
@@ -39,13 +44,15 @@ JWT_SECRET = "test-shared-secret"
 def test_init_is_lazy(monkeypatch):
     connect = AsyncMock()
     monkeypatch.setattr(nats, "connect", connect)
-    ActivityLogSecondaryAdapterNATSClient("nats://127.0.0.1:4222", JWT_SECRET, "api")
+    ActivityLogSecondaryAdapterNATSClient(
+        "nats://127.0.0.1:4222", TEST_TOKENS.source("api")
+    )
     connect.assert_not_called()
 
 
 def test_close_without_connecting_is_a_noop():
     client = ActivityLogSecondaryAdapterNATSClient(
-        "nats://127.0.0.1:4222", JWT_SECRET, "api"
+        "nats://127.0.0.1:4222", TEST_TOKENS.source("api")
     )
     client.close()  # must not raise, must not connect
 
@@ -53,7 +60,7 @@ def test_close_without_connecting_is_a_noop():
 def test_context_manager_calls_close():
     closed = []
     client = ActivityLogSecondaryAdapterNATSClient(
-        "nats://127.0.0.1:4222", JWT_SECRET, "api"
+        "nats://127.0.0.1:4222", TEST_TOKENS.source("api")
     )
     client.close = lambda: closed.append(True)  # type: ignore[method-assign]
 
@@ -86,45 +93,6 @@ def test_raise_for_error_maps_unauthenticated_to_runtime_error():
 # ---------------------------------------------------------------------------
 
 
-def test_token_is_issued_once_and_reused(monkeypatch):
-    calls: list[str] = []
-
-    def fake_issue(identity: str, secret: str) -> str:
-        calls.append(identity)
-        return f"token-{len(calls)}"
-
-    monkeypatch.setattr("naas_abi_core.engine.nats_rpc.issue_service_token", fake_issue)
-
-    client = ActivityLogSecondaryAdapterNATSClient(
-        "nats://127.0.0.1:4222", JWT_SECRET, "api"
-    )
-
-    assert client._current_token() == "token-1"
-    assert client._current_token() == "token-1"
-    assert calls == ["api"]
-
-
-def test_token_is_reissued_when_close_to_expiry(monkeypatch):
-    calls: list[str] = []
-
-    def fake_issue(identity: str, secret: str) -> str:
-        calls.append(identity)
-        return f"token-{len(calls)}"
-
-    monkeypatch.setattr("naas_abi_core.engine.nats_rpc.issue_service_token", fake_issue)
-
-    client = ActivityLogSecondaryAdapterNATSClient(
-        "nats://127.0.0.1:4222", JWT_SECRET, "api"
-    )
-    assert client._current_token() == "token-1"
-
-    # Simulate the token being almost expired.
-    client._token_expires_at = datetime.now(UTC) + timedelta(seconds=1)
-
-    assert client._current_token() == "token-2"
-    assert calls == ["api", "api"]
-
-
 # ---------------------------------------------------------------------------
 # Real round trip: a live NATS container, a real ActivityLogPrimaryAdapterNATS
 # wrapping a real ActivityLogSqliteAdapter, and the client talking to it over
@@ -138,9 +106,9 @@ class _PrimaryAdapterServer:
     own background loop, since nats-py has no synchronous API on either
     side."""
 
-    def __init__(self, nats_url: str, jwt_secret: str, wrapped_adapter) -> None:
+    def __init__(self, nats_url: str, verifier, wrapped_adapter) -> None:
         self._nats_url = nats_url
-        self._jwt_secret = jwt_secret
+        self._verifier = verifier
         self._wrapped_adapter = wrapped_adapter
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: Thread | None = None
@@ -177,7 +145,7 @@ class _PrimaryAdapterServer:
     async def _start_async(self) -> None:
         self._nc = await nats.connect(self._nats_url)
         self._primary = ActivityLogPrimaryAdapterNATS(
-            self._wrapped_adapter, self._jwt_secret
+            self._wrapped_adapter, self._verifier
         )
         await self._primary.start(self._nc)
 
@@ -249,7 +217,9 @@ def nats_url(tmp_path_factory):
         # ObjectStorageSecondaryAdapterNATSClient_test.py.
         from testcontainers.core.container import DockerContainer
 
-        with DockerContainer("nats:2.14.7-alpine").with_exposed_ports(4222) as container:
+        with DockerContainer("nats:2.14.7-alpine").with_exposed_ports(
+            4222
+        ) as container:
             host = container.get_container_host_ip()
             port = container.get_exposed_port(4222)
             url = f"nats://{host}:{port}"
@@ -294,8 +264,7 @@ class TestActivityLogSecondaryAdapterNATSClient(GenericActivityLogSecondaryAdapt
 
         client = ActivityLogSecondaryAdapterNATSClient(
             nats_url=nats_url,
-            jwt_secret=JWT_SECRET,
-            service_identity="api",
+            credentials=TEST_TOKENS.source("api"),
             timeout_seconds=10.0,
         )
         yield client
@@ -311,8 +280,7 @@ def test_wrong_secret_surfaces_as_runtime_error(nats_url, tmp_path):
     server.start()
     client = ActivityLogSecondaryAdapterNATSClient(
         nats_url=nats_url,
-        jwt_secret="a-completely-different-secret",
-        service_identity="api",
+        credentials=OTHER_TOKENS.source("api"),
         timeout_seconds=5.0,
     )
     try:
@@ -322,3 +290,84 @@ def test_wrong_secret_surfaces_as_runtime_error(nats_url, tmp_path):
         client.close()
         server.stop()
         wrapped.shutdown()
+
+
+def test_the_client_presents_its_credentials_token():
+    client = ActivityLogSecondaryAdapterNATSClient(
+        "nats://127.0.0.1:4222", StaticTokenSource("token-1", "api")
+    )
+    assert client._current_token() == "token-1"
+
+
+# ---------------------------------------------------------------------------
+# query_across: every actor's events over ONE transfer session, read by the
+# engine's own store, however many actors there are.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def across(nats_url, tmp_path):
+    wrapped = ActivityLogSqliteAdapter(data_dir=str(tmp_path))
+    server = _PrimaryAdapterServer(nats_url, JWT_SECRET, wrapped)
+    server.start()
+    client = ActivityLogSecondaryAdapterNATSClient(
+        nats_url=nats_url,
+        credentials=TEST_TOKENS.source("api"),
+        timeout_seconds=10.0,
+    )
+    sessions: list[str] = []
+    opened = client._transfer_stream
+
+    def counting(prefix, operation, *args, **kwargs):
+        sessions.append(operation)
+        return opened(prefix, operation, *args, **kwargs)
+
+    client._transfer_stream = counting  # type: ignore[method-assign]
+    yield wrapped, client, sessions
+    client.close()
+    server.stop()
+    wrapped.shutdown()
+
+
+def _record_actors(wrapped, actors, start):
+    for index, actor in enumerate(actors):
+        wrapped.record(
+            ActivityEvent(
+                actor_id=actor,
+                event_type="x",
+                timestamp=start + timedelta(seconds=index),
+            )
+        )
+
+
+@pytest.mark.integration
+def test_query_across_reads_more_actors_than_a_caller_s_sessions_in_one(across):
+    """A caller holds at most a quarter of a host's transfer sessions (8 of
+    32): one per actor would be refused (RESOURCE_EXHAUSTED)."""
+    wrapped, client, sessions = across
+    actors = [f"actor-{index:02d}" for index in range(20)]
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    _record_actors(wrapped, actors, start)
+
+    with client.query_across(ActivityLogQuery(newest_first=True)) as events:
+        assert [e.actor_id for e in events] == actors[::-1]
+    newest = ActivityLogQuery(newest_first=True, limit=3, since=start)
+    with client.query_across(newest, actors=actors[:10]) as events:
+        assert [e.actor_id for e in events] == ["actor-09", "actor-08", "actor-07"]
+    assert sessions == ["query_across", "query_across"]
+
+
+@pytest.mark.integration
+def test_query_across_names_too_many_actors_by_keeping_them_itself(across):
+    """Past a transfer's metadata budget the engine is asked for every actor
+    and the client keeps the ones named."""
+    wrapped, client, sessions = across
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    _record_actors(wrapped, ["named-a", "other", "named-b"], start)
+    named = ["named-a", "named-b", *(f"absent-{'x' * 40}-{i}" for i in range(400))]
+
+    with client.query_across(ActivityLogQuery(limit=5), actors=named) as events:
+        assert [e.actor_id for e in events] == ["named-a", "named-b"]
+    with client.query_across(ActivityLogQuery(limit=1), actors=named) as events:
+        assert [e.actor_id for e in events] == ["named-a"]
+    assert sessions == ["query_across", "query_across"]

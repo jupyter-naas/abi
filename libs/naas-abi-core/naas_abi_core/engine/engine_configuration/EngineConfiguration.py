@@ -53,6 +53,12 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration_EventService 
     EventAdapterSqliteConfiguration,
     EventServiceConfiguration,
 )
+from naas_abi_core.engine.engine_configuration.EngineConfiguration_IAMService import (
+    IAMServiceConfiguration,
+)
+from naas_abi_core.engine.engine_configuration.EngineConfiguration_Identity import (
+    IdentityConfiguration,
+)
 from naas_abi_core.engine.engine_configuration.EngineConfiguration_KeyValueService import (
     KeyValueAdapterConfiguration,
     KeyValueAdapterPythonConfiguration,
@@ -92,6 +98,8 @@ from rich.prompt import Prompt
 
 
 class ServicesConfiguration(BaseModel):
+    # Always loaded, first: every other service asks it.
+    iam: IAMServiceConfiguration = Field(default_factory=IAMServiceConfiguration)
     document: DocumentServiceConfiguration = Field(
         default_factory=DocumentServiceConfiguration
     )
@@ -223,7 +231,7 @@ class ServicesConfiguration(BaseModel):
         """For each owned service whose data stays on this host, where it is.
 
         A deploy that hands over without downtime needs every service the engine
-        owns on a shared backend (docs/adr/20261006_single-serving-engine.md).
+        owns on a shared backend.
         ``owned`` names services as in this configuration (``document``, ``kv``,
         ...). The bus is never listed: in NATS mode it is the broker's JetStream.
         """
@@ -235,6 +243,8 @@ class ServicesConfiguration(BaseModel):
         return found
 
     def _local_storage(self, name: str) -> str | None:
+        if name == "iam":
+            return self.iam.local_storage()
         if name == "secret":
             reasons = [a.local_storage() for a in self.secret.secret_adapters]
             return "; ".join(r for r in reasons if r) or None
@@ -278,9 +288,28 @@ class ApiConfiguration(BaseModel):
     logo_path: str = "assets/logo.png"
     favicon_path: str = "assets/favicon.ico"
     cors_origins: list[str] = ["http://localhost:9879"]
-    reload: bool = True
+    # Serve /openapi.json, /docs and /redoc. Unset: on for local development
+    # only (ENV unset, local or dev). Off, /openapi.json needs the API key.
+    docs_enabled: bool | None = None
+    # Uvicorn's auto-reload on changes under src/: for local development only.
+    # The reloader rescans src/ all the time, and in NATS mode it keeps an
+    # engine that lost NATS for good running (naas_abi_sdk.lifeline is off).
+    reload: bool = False
     host: str = "0.0.0.0"  # nosec B104 - default binds all interfaces
     port: int = 9879
+    # Uvicorn's log level (critical, error, warning, info, debug, trace), info
+    # when unset. Not LOG_LEVEL, the engine's: at debug, uvicorn logs the
+    # WebSocket handshake's request headers, session cookies included.
+    log_level: str | None = None
+    # Which part of ABI this process runs (#1796): ``all`` (the engine and the
+    # HTTP API, one process), ``engine`` (the serving engine alone, health
+    # endpoints only) or ``api`` (the HTTP API alone, an engine of role api).
+    # ``ABI_PROCESS_MODE`` wins. See ``naas_abi_core.engine.process_mode``.
+    process_mode: Literal["all", "engine", "api"] = "all"
+    # Worker processes serving the API (#1797); ``ABI_API_WORKERS`` wins. More
+    # than 1 needs ``process_mode: api`` (the engine in its own process). See
+    # ``naas_abi_core.engine.api_workers``.
+    workers: int = Field(default=1, ge=1)
 
 
 class DiscoveryConfiguration(BaseModel):
@@ -289,10 +318,15 @@ class DiscoveryConfiguration(BaseModel):
 
 
 class NATSStreamingConfiguration(BaseModel):
+    """A streaming host's transfers. Uploads spool to the engine's temporary
+    directory: ``max_upload_bytes`` per session, ``max_buffered_upload_bytes``
+    for all of them at once (a caller gets a quarter, at least one upload)."""
+
     chunk_bytes: int = Field(default=64 * 1024, ge=1024, le=4 * 1024 * 1024)
     idle_seconds: float = Field(default=60, gt=0, allow_inf_nan=False)
     max_sessions: int = Field(default=32, ge=1, le=1024)
-    max_upload_bytes: int | None = Field(default=None, gt=0)
+    max_upload_bytes: int = Field(default=1024 * 1024 * 1024, gt=0)
+    max_buffered_upload_bytes: int = Field(default=4 * 1024 * 1024 * 1024, gt=0)
 
 
 class NATSModelStreamingConfiguration(NATSStreamingConfiguration):
@@ -311,7 +345,7 @@ class NATSModelConfiguration(BaseModel):
 
 class NATSRPCOverflowConfiguration(BaseModel):
     """RPC payloads above the broker limit travel as transfer frames instead of
-    failing with PAYLOAD_TOO_LARGE (docs/adr/20261003_nats-rpc-overflow.md).
+    failing with PAYLOAD_TOO_LARGE.
 
     ``enabled: false`` keeps PAYLOAD_TOO_LARGE for every call over the limit.
     Budgets are per process: parked replies are held in memory, uploaded
@@ -382,11 +416,12 @@ class NATSWorkflowsConfiguration(BaseModel):
     """Durable workflows of engine modules (decision in ``module/AGENTS.md``).
 
     ``bridge`` publishes every ``Workflow`` and ``Pipeline`` instance of an engine
-    module that has a live typed ``run()`` (the ones that get a ``POST /workflows|/pipelines``
-    route) as a one-step durable workflow named ``workflow.<slug>`` or
-    ``pipeline.<slug>``, so it can be launched, watched and awaited like any
-    workflow. The classes themselves are unchanged: agent tools and REST routes
-    keep calling ``run()`` in-process. ``bridge: false`` declares none of them.
+    module that has a live typed ``run()`` as a one-step durable workflow named
+    ``workflow.<slug>`` or ``pipeline.<slug>``, so it can be launched, watched and
+    awaited like any workflow (Nexus ``/api/workflows`` and
+    ``/api/workspaces/{id}/workflows`` start them; the kernel mounts no route for
+    them). The classes themselves are unchanged: agent tools keep calling
+    ``run()`` in-process. ``bridge: false`` declares none of them.
     Workflows run on the jobs runtime, so they follow ``jobs.enabled``.
     """
 
@@ -394,7 +429,7 @@ class NATSWorkflowsConfiguration(BaseModel):
 
 
 class NATSEngineConfiguration(BaseModel):
-    """Which engine serves the kernel services (docs/adr/20261006_single-serving-engine.md).
+    """Which engine serves the kernel services.
 
     One engine per NATS account serves them, holding a lease it renews every
     quarter of ``lease_seconds``. Another serving engine fails to start, unless
@@ -403,7 +438,10 @@ class NATSEngineConfiguration(BaseModel):
     ``standby_timeout_seconds``. ``role: client`` never serves nor hosts jobs:
     scripts that load the engine next to the serving one. ``role: auto`` serves
     when no engine does and is a client otherwise, never a standby: one-off
-    engines such as CLI commands, which use it by default.
+    engines such as CLI commands, which use it by default. ``role: api`` is the
+    HTTP API apart from the engine (``ABI_PROCESS_MODE=api``): a client whose IAM
+    and identity run in process on the store the serving engine shares; it waits
+    up to ``serving_wait_seconds`` for that engine at start.
 
     ``ABI_ENGINE_ROLE`` and ``ABI_ROLLOUT_ID`` override ``role`` and
     ``rollout_id`` (``resolved``).
@@ -416,13 +454,16 @@ class NATSEngineConfiguration(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    role: Literal["serve", "client", "auto"] = "serve"
+    role: Literal["serve", "client", "auto", "api"] = "serve"
     rollout_id: str = Field(
         default="", pattern=r"^([A-Za-z0-9_][A-Za-z0-9_.:-]{0,127})?$"
     )
     lease_seconds: float = Field(default=20, ge=1, le=300, allow_inf_nan=False)
     standby_timeout_seconds: float = Field(default=900, gt=0, allow_inf_nan=False)
     drain_seconds: float = Field(default=60, ge=0, allow_inf_nan=False)
+    # Role api: how long the process waits for the serving engine's IAM to answer
+    # on NATS before it refuses to start.
+    serving_wait_seconds: float = Field(default=120, ge=0, allow_inf_nan=False)
 
     def resolved(self, environ: Mapping[str, str]) -> "NATSEngineConfiguration":
         """These settings with ``ABI_ENGINE_ROLE`` / ``ABI_ROLLOUT_ID`` applied."""
@@ -450,6 +491,44 @@ class NATSEngineConfiguration(BaseModel):
         )
 
 
+class NATSAuthCalloutConfiguration(BaseModel):
+    """The broker's auth callout, answered by the serving engine.
+
+    ``nats.conf`` declares ``auth_callout { issuer: <account public key>,
+    auth_users: [engine, auth, sys] }`` and a ``SYS`` account holding the
+    ``sys`` user (``system_account: SYS``). The responder logs in as ``auth``
+    (``nats_url``) and signs each connection's user JWT with the account seed
+    whose public key is that issuer; the JWT lasts until the module's key
+    expires.
+
+    The connection warden logs in as ``sys`` (``system_url``) and ends the
+    module connections an IAM change affects (``$SYS.REQ.SERVER.<id>.KICK``):
+    they log in again and get the new subjects, or a refusal. It also lists the
+    broker's connections at start and every ``sweep_seconds`` (ADR
+    20261119_kick_connections_on_iam_change).
+    """
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    nats_url: str
+    issuer_seed: str = Field(min_length=1, repr=False)
+    system_url: str = Field(min_length=1, repr=False)
+    sweep_seconds: float = Field(default=300.0, ge=10, allow_inf_nan=False)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _retired_ttl(cls, data: Any) -> Any:
+        """``user_ttl_seconds`` capped a connection's life when modules
+        reconnected every two minutes: passes now last until the key expires."""
+        if isinstance(data, dict) and "user_ttl_seconds" in data:
+            data = {k: v for k, v in data.items() if k != "user_ttl_seconds"}
+            logger.warning(
+                "nats.auth_callout.user_ttl_seconds is retired and ignored: module "
+                "connections end on IAM changes (remove it from the configuration)"
+            )
+        return data
+
+
 class NATSConfiguration(BaseModel):
     """Cross-cutting NATS exposure config -- not a domain service, so it lives
     at the top level next to ``api``/``deploy``/``global_config``, not nested
@@ -471,17 +550,29 @@ class NATSConfiguration(BaseModel):
     that can take longer (dataset ``compact``, ``flush``, ``query``) accept a
     deadline per call.
 
-    See docs/specs/rfcs/20260910_distributed-modules-nats-jetstream.md
-    ("Decisions locked in" -- Stage 1's JWT is deliberately minimal).
+    Every call carries an ES256 token the engine signs (IAM's token issuer,
+    ``services/iam/AGENTS.md``, "Tokens"): there is no shared signing secret. The serving engine signs its own; a client-role
+    engine exchanges the engine's service key: ``service_key``, else the one
+    the serving engine keeps in the secret service.
+
+    With ``auth_callout``, the serving engine answers the broker's auth
+    callout: every module connection logs in with its service key and gets
+    the subjects its approved policy allows.
 
     nats:
-      nats_url: "nats://127.0.0.1:4222"
-      jwt_secret: "{{ secret.NATS_JWT_SECRET }}"
+      nats_url: "nats://engine:{{ secret.NATS_ENGINE_PASSWORD }}@127.0.0.1:4222"
+      auth_callout:
+        nats_url: "nats://auth:{{ secret.NATS_AUTH_PASSWORD }}@127.0.0.1:4222"
+        system_url: "nats://sys:{{ secret.NATS_SYSTEM_PASSWORD }}@127.0.0.1:4222"
+        issuer_seed: "{{ secret.NATS_AUTH_CALLOUT_SEED }}"
       client_timeout_seconds: 10
     """
 
     nats_url: str = "nats://127.0.0.1:4222"
-    jwt_secret: str
+    # A client-role engine's key (abi_sk_...) for the engine's tokens. Unset:
+    # the one the serving engine keeps in the secret service.
+    service_key: str | None = Field(default=None, repr=False)
+    auth_callout: NATSAuthCalloutConfiguration | None = None
     # How long an engine's facades wait for a reply (calls without their own deadline).
     client_timeout_seconds: float = Field(default=10.0, gt=0, allow_inf_nan=False)
     # Calls each kernel service of this engine handles at once, on as many worker
@@ -503,6 +594,16 @@ class NATSConfiguration(BaseModel):
     # The broker's HTTP monitoring endpoint (``nats-server -m 8222``), read by the
     # Nexus SysAdmin app (/varz, /connz, /jsz). It has no auth: keep it private.
     monitoring_url: str | None = Field(default=None, pattern=r"^https?://")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _retired_secret(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "jwt_secret" in data:
+            raise ValueError(
+                "nats.jwt_secret is retired: the engine signs its tokens with ES256 "
+                "keys IAM holds, and modules hold service keys. Remove it."
+            )
+        return data
 
 
 class OpencodeProviderConfiguration(BaseModel):
@@ -658,6 +759,9 @@ class EngineConfiguration(BaseModel):
     global_config: GlobalConfig
 
     nats: NATSConfiguration | None = None
+    # The OIDC identity providers the engine trusts:
+    # engine-wide, never per organization.
+    identity: IdentityConfiguration = Field(default_factory=IdentityConfiguration)
     telemetry: TelemetryConfiguration = Field(default_factory=TelemetryConfiguration)
 
     modules: list[ModuleConfig]

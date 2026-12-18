@@ -6,6 +6,7 @@ Guidance for coding agents in `/Users/XXXX/abi`.
 
 - Python monorepo managed with `uv`.
 - Main packages: `libs/naas-abi-core`, `libs/naas-abi`, `libs/naas-abi-cli`, `libs/naas-abi-marketplace`.
+- Core-free packages (SDK modules over NATS, never importing `naas_abi_core`): `libs/naas-abi-sdk`, `libs/naas-abi-proto`, and `libs/naas-abi-idp`, the built-in OIDC identity provider ([AGENTS.md](libs/naas-abi-idp/AGENTS.md)).
 - Root project links local packages via editable `tool.uv.sources` in `pyproject.toml`.
 - Python target is `>=3.10,<4`.
 - Frontend: Next.js app at `libs/naas-abi/naas_abi/apps/nexus/apps/web` (requires `pnpm`).
@@ -31,18 +32,26 @@ Core services live under `libs/naas-abi-core/naas_abi_core/services/`. Each has 
 | `agent` | LLM ↔ tools/sub-agents orchestration, memory, SSE streaming | [services/agent/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/agent/AGENTS.md) |
 | `bus` | Pub/sub + durable work-queue message broker | [services/bus/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/bus/AGENTS.md) |
 | `cache` | Multi-tier (hot/cold) cache with decorator API | [services/cache/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/cache/AGENTS.md) |
+| `discovery` | Module registry over NATS: leases, readiness, and the caller checks for remote agents, models, apps and jobs | [services/discovery/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/discovery/AGENTS.md) |
 | `document` | Portable mutable documents, scoped to modules (SQLite / PostgreSQL) | [services/document/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/document/AGENTS.md) |
 | `email` | Transactional email sending (SMTP / SES / FS) | [services/email/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/email/AGENTS.md) |
 | `event` | Durable typed event log + live pub/sub | [services/event/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/event/AGENTS.md) |
+| `iam` | Principals, AWS-style policies, roles and the deny-by-default authorizer every service asks (SQLite / PostgreSQL) | [services/iam/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/iam/AGENTS.md) |
+| `identity` | The OIDC providers the engine trusts: ID tokens verified against each issuer's discovery and JWKS, `(issuer, sub)` resolved to IAM users, the provider side of a relying party's PKCE sign-in | [services/identity/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/identity/AGENTS.md) |
 | `keyvalue` | Bytes-in/out KV store with TTL + atomic CAS/CAD | [services/keyvalue/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/keyvalue/AGENTS.md) |
 | `model_registry` | Canonical-ID catalog of chat/embedding models | [services/model_registry/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/model_registry/AGENTS.md) |
 | `object_storage` | S3-style blob storage (FS / S3 / Naas) | [services/object_storage/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/object_storage/AGENTS.md) |
 | `ontology` | LLM-powered NER against an RDF/OWL ontology | [services/ontology/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/ontology/AGENTS.md) |
 | `secret` | Layered secret store (dotenv / Naas / base64) | [services/secret/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/secret/AGENTS.md) |
 | `triple_store` | RDF/SPARQL named-graph store + view subscriptions | [services/triple_store/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/triple_store/AGENTS.md) |
+| `triple_store_snapshot` | Snapshots of every named graph to object storage (gzip N-Quads + manifest), restore, retention, scheduled job | [services/triple_store_snapshot/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/triple_store_snapshot/AGENTS.md) |
 | `vector_store` | Vector DB facade (Qdrant / SQLite-vec) | [services/vector_store/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/vector_store/AGENTS.md) |
 
 Every service AGENTS.md follows the same structure: **Purpose → Files → Port → Service API → Adapters → Factory → Tests → Adding a new adapter** — so once you've read one, you know how to navigate them all.
+
+## Built-in identity provider
+
+`libs/naas-abi-idp` is an SDK module, not a core service: the default OIDC provider of `abi dev up` and small installs (email-code sign-in, authorization code + PKCE, refresh tokens, JWKS, client credentials, an admin app for provisioning). It runs as `module/<project>/idp`, its data and keys are sealed to that account, Nexus serves it at `/idp` and the engine reads it over NATS. It is how everyone signs in to Nexus: Nexus has no login of its own ([libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/oidc/AGENTS.md](libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/oidc/AGENTS.md): sign-in, sessions, credentials), and accounts of the old login are linked at their first sign-in (`abi user migrate`, `iam.link_user`). The IAM admin pages (policies, attachments, groups, service accounts and keys, module approvals, simulator, audit) are Nexus `services/iam_admin`: [libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam_admin/AGENTS.md](libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam_admin/AGENTS.md). Invitations (`services/identity` provisioning port, IAM pending grants, Nexus `services/invites`) create people there: see [libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/invites/AGENTS.md](libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/invites/AGENTS.md). Read [libs/naas-abi-idp/AGENTS.md](libs/naas-abi-idp/AGENTS.md) before touching it, [libs/naas-abi-core/naas_abi_core/services/identity/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/identity/AGENTS.md) for the engine's side and for plugging in another provider.
 
 ## Marketplace Map
 
@@ -188,8 +197,8 @@ Notes:
     It is found where the code is, and moves with it when the code moves.
   - **In the module's `tests/`** for a test with no single natural neighbour — module-wide
     behaviour, or something defined in `__init__.py`. `tests/` also holds shared
-    `artifacts/` fixtures. Example: `applications/x/tests/XTweetSearchWorkflowConfiguration_test.py`,
-    which covers a config model declared in the module's `__init__.py`.
+    `artifacts/` fixtures. Example: `naas_abi_apps/linkedin/tests/module_test.py`
+    (in `libs/naas-abi-marketplace-modules`), which covers the module declared in its `__init__.py`.
 
 ## Architecture Guidelines
 
@@ -232,23 +241,16 @@ def unsupported_method(self, arg: str) -> None:
 
 After `abi stack start`, the web UI is at `http://localhost:3042`.
 
-There is no default password. The only seeded account is `admin@example.com`; its password is generated per project and stored in `.env` as `NEXUS_USER_ADMIN_EXAMPLE_COM_PASSWORD`:
+Nexus has no login of its own and no password: people sign in at an identity provider (`identity.providers`; the built-in one, `libs/naas-abi-idp`, is the default of `abi dev up`, `abi deploy local` and `abi new project`). The only seeded account is the platform administrator (`users:` in the configuration; this repository's configs read it from `NEXUS_USER_ADMIN_EMAIL` in `.env`, which `abi dev up` and `abi stack start` ask for once, and `abi new project --admin-email` writes a project's): the API makes it exist at the built-in provider when it starts, and its first sign-in links it to the account, which keeps the roles configured there. Enter the address on the login page; the provider emails a 8-digit code. In `abi dev` the mail is a file in `storage/email`, and the code is one command away:
 
 ```bash
-grep NEXUS_USER_ADMIN_EXAMPLE_COM_PASSWORD .env
+abi dev code            # the newest sign-in code mailed to the administrator
+abi dev code --email bob@example.com
 ```
 
-Password login is enabled via `auth_password_enabled: true` in `config.local.yaml`. Set it to `false` to switch back to magic link.
+Self-registration is off in Nexus (there is no signup route): add people by invitation (`abi user invite`, the Nexus invite UI) or through `users:` in the configuration. Whether the provider lets anyone register is the provider's setting (`ABI_IDP_SIGNUP`; `abi dev up` turns it on). Scripts use a personal API key (`abi_pk_`, made in Nexus under Account, API keys): `NEXUS_ACCESS_TOKEN=abi_pk_... abi workspace list`.
 
-Self-registration is off (`auth_signup_enabled: false`): add people by invitation or through `users:` in the config. Sign-in endpoints are rate limited in every environment (5 failures per account and 20 attempts per IP per 5 minutes); `rate_limit_enabled: false` turns this off for local debugging.
-
-**How the password is set:** `abi new project`, `abi dev up` and `abi deploy local` generate it into `.env`. On first boot the seeder creates the account with that value; if the key is missing it generates one and writes it back. Published defaults (`admin`, `Admin1234!`) are never accepted: login refuses them, and on boot the seeder replaces them with a generated password written to `.env`.
-
-If you see "Incorrect email or password", read the current value from `.env` (it may have just been rotated), or wipe and reseed when there is no data to keep:
-```bash
-docker volume rm abi_postgres_data
-abi stack start
-```
+An older project upgrades with `abi user migrate` (dry run), then `abi user migrate --apply`: each account of the old password / magic-link login is made at the built-in provider with the same email; the person's first sign-in with the mailed code links it and keeps roles, groups and data. The API logs a reminder at start while accounts are not linked. `secret_key` no longer signs or encrypts anything: workspace secrets use `secrets_encryption_key` (generated as `NEXUS_SECRETS_KEY`; the API re-encrypts what is still under the old key at start).
 
 ### Deploying with Dokploy
 
@@ -260,15 +262,17 @@ The repo runs on NATS by default, like a project from `abi new project`: its
 `config.yaml` (`abi dev up`) and `config.local.yaml` (`abi stack start`) have a
 `nats:` block. Kernel services, the bus (JetStream), module jobs and remote
 module discovery go through the broker. The broker's passwords
-(`NATS_ABI_PASSWORD`, `NATS_MODULE_PASSWORD`) and `NATS_JWT_SECRET` are generated
-into `.env` on first run (see `.env.example`).
+(`NATS_ENGINE_PASSWORD`, `NATS_AUTH_PASSWORD`, `NATS_SYSTEM_PASSWORD`) and the seed of its auth callout
+(`NATS_AUTH_CALLOUT_SEED`) are generated into `.env` on first run (see
+`.env.example`); modules log in with their own service key, not a shared password.
 
 Dagster and the RabbitMQ bus are legacy, to be removed in the next major. In
 `docker-compose.yml` they sit behind the `legacy` profile, and nothing in the
 default stack depends on them.
 
 ```bash
-# Start the Docker stack on NATS (Postgres, Fuseki, Qdrant, Redis, MinIO, NATS, ...)
+# Start the Docker stack on NATS (Postgres, Fuseki, Qdrant, Redis, MinIO, NATS,
+# Jaeger with traces on disk for 7 days, UI on 127.0.0.1:16686, ...)
 abi stack start
 
 # Legacy: also Dagster and RabbitMQ, the engine without NATS, its bus on RabbitMQ
@@ -390,8 +394,8 @@ PyPI caps a project at 10 GiB in total (`MAX_PROJECT_SIZE` in `pypi/warehouse`).
 
 Decision:
 
-- Every file (wheel and sdist) of every package the Release job publishes (`naas-abi-proto`, `naas-abi-sdk`, `naas-abi-core`, `naas-abi-marketplace`, `naas-abi`, `naas-abi-cli`) stays under **10 MiB**.
-- `make check-package-size` (`scripts/check_package_size.sh`) builds the six packages, prints each file's size and fails, naming the file, when one is over budget. `PACKAGE_SIZE_BUDGET_MIB` overrides the budget. The `package-size` job in `.github/workflows/pull_request.yml` runs it on every pull request to `main`.
+- Every file (wheel and sdist) of every package the Release job publishes (`naas-abi-proto`, `naas-abi-sdk`, `naas-abi-idp`, `naas-abi-core`, `naas-abi-marketplace`, `naas-abi`, `naas-abi-cli`) stays under **10 MiB**.
+- `make check-package-size` (`scripts/check_package_size.sh`) builds the seven packages, prints each file's size and fails, naming the file, when one is over budget. `PACKAGE_SIZE_BUDGET_MIB` overrides the budget. The `package-size` job in `.github/workflows/pull_request.yml` runs it on every pull request to `main`.
 - Images under `api/public` are sized for display: avatars and organization logos ≤ 256 px, logos ≤ 512 px. The Nexus API serves them as `/avatars`, `/organizations` and `/logos`.
 
 Consequences:
@@ -399,6 +403,24 @@ Consequences:
 - A change that bloats a package (a bundled asset, a dataset, a model) fails the pull request instead of failing the release.
 - Large data belongs in object storage or a download at runtime, not in a published package.
 - Deleted PyPI releases are gone for good and their filenames cannot be reused, so deleting is a last resort. The size is the thing to keep down.
+
+## Decision: container images and `:latest`
+
+`build_nexus_web_container.yml` built `linux/arm64` under QEMU, where `pnpm build` sometimes crashed (`qemu: uncaught target signal 4`) and hung until GitHub cancelled the job at 6 hours, publishing nothing (naas-abi 4.1.2, 5.0.1, 7.0.0). Both image workflows also moved `:latest` for any release whose commit main contains, so an older release that finished last, or was built again, took it back.
+
+Decision:
+
+- Only `naas-abi-v*` releases build images (`ghcr.io/jupyter-naas/nexus-web`, `ghcr.io/jupyter-naas/abi/abi`). The other packages' releases skip both workflows.
+- nexus-web is one image index for `linux/amd64` and `linux/arm64`, each built natively (`ubuntu-24.04`, `ubuntu-24.04-arm`) and pushed by digest, then joined and tagged by a `merge` job that needs both builds and checks both platforms are in it. No QEMU. The abi image is amd64 only.
+- A release moves `:latest` only when main contains its commit **and** it is the highest published, non-draft, non-prerelease `naas-abi-vX.Y.Z` release, compared numerically. The rule is `.github/scripts/release_is_latest.sh`, shared by both workflows and run right before tagging; a failed GitHub API call fails the job instead of moving `:latest`.
+- Every job of both workflows has `timeout-minutes` (nexus-web prepare 5, build 30, merge 10; abi 45).
+
+Consequences:
+
+- If either nexus-web build fails, no tag is created or moved, and no single-platform image is published under a tag.
+- Building an old release again republishes its version tags and leaves `:latest` alone; building the newest again moves `:latest` to the rebuilt image.
+- `deploy_api.yml` (disabled by hand) runs after every successful abi build. Whoever turns it back on must gate it on the same rule, or it will run after a build that did not move `abi:latest`.
+- Tests: `tests/unit/test_container_images.py`.
 
 ## Quick Cheat Sheet
 
@@ -450,9 +472,50 @@ Run all four services with `uv run abi dev up -d`, then `abi dev status` / `abi 
 
 Non-obvious gotchas discovered during setup:
 
-- **`.env` is required and gitignored.** It is auto-created on first `abi dev up`, seeding the admin login, `ABI_API_KEY` and the NATS secrets (`NATS_ABI_PASSWORD`, `NATS_MODULE_PASSWORD`, `NATS_JWT_SECRET`). The engine renders `config.yaml` through Jinja and **hard-fails non-interactively (no TTY) on missing `{{ secret.X }}` in active (non-comment) YAML**. Full-line YAML comments are left unrendered, so commented-out modules can keep example `{{ secret.X }}` placeholders. Deploy placeholders are in `.env.example` (`NAAS_API_KEY`, `ABI_API_KEY`, `NEXUS_API_URL`): copy those if missing. The root config also names `OPENAI_API_KEY`, `OPENROUTER_API_KEY` and `GITHUB_ACCESS_TOKEN` in active YAML, so set them (a placeholder lets the API boot) through environment secrets or `.env`.
+- **`.env` is required and gitignored.** It is auto-created on first `abi dev up`, seeding the broker's secrets (`NATS_ENGINE_PASSWORD`, `NATS_AUTH_PASSWORD`, `NATS_SYSTEM_PASSWORD`, `NATS_AUTH_CALLOUT_SEED`) and the identity provider's client secret (there is no admin password). The engine renders `config.yaml` through Jinja and **hard-fails non-interactively (no TTY) on missing `{{ secret.X }}` in active (non-comment) YAML**. Full-line YAML comments are left unrendered, so commented-out modules can keep example `{{ secret.X }}` placeholders. Deploy placeholders are in `.env.example` (`NAAS_API_KEY`, `NEXUS_API_URL`): copy those if missing. The root config also names `OPENAI_API_KEY`, `OPENROUTER_API_KEY` and `GITHUB_ACCESS_TOKEN` in active YAML, so set them (a placeholder lets the API boot) through environment secrets or `.env`.
 - **NATS ports are offset too.** `abi dev up` starts its own `nats-server` on an offset client port and hands the api its URL through `.abi/dev/dev.overlay.yaml`; the `127.0.0.1:4222` in `config.yaml` is the Docker stack's broker. `abi dev ports` lists the live ones; the broker's monitoring endpoint is the client port + 1000 (`/healthz`, `/connz`).
 - **For capable cloud models:** set `global_config.ai_mode: "cloud"`, uncomment a cloud provider module in `config.yaml`, replace `SECRET_REF` with a real Jinja secret, and add its key via environment secrets or `.env`.
 - **First API boot is slow (~2-3 min):** the worker loads every module/ontology and runs Nexus SQLite migrations before serving. Watch `abi dev logs api`; it is ready when `/docs` returns 200 (`GET http://localhost:<api-port>/docs`).
 - **Ports are offset per worktree** (see `abi dev ports`), so they are not the config defaults. `abi dev` injects `OXIGRAPH_URL` into each service; the `config.yaml` default `:7878` is not the live port. To run a test that builds its own engine against the live triple store, pass `OXIGRAPH_URL=http://127.0.0.1:<oxigraph-port>`.
-- **Login:** `admin@example.com` with the password generated into `.env` as `NEXUS_USER_ADMIN_EXAMPLE_COM_PASSWORD` (printed by `abi dev up`). There is no default password. Web UI is the `nexus-web` port.
+- **Login:** the platform administrator (`NEXUS_USER_ADMIN_EMAIL`) at the built-in identity provider, with the code it emails: `uv run abi dev code` prints the newest one (dev mail is a file in `storage/email`). There is no password. Web UI is the `nexus-web` port.
+
+## Decision: release and dependency inputs
+
+Decision:
+
+- Every action in `.github/workflows/` is pinned by commit, with its tag in a comment;
+  Dependabot (`.github/dependabot.yml`) proposes updates once a release is a week old.
+- Dependabot checks weekly: uv (root, Nexus API), npm (Nexus), GitHub Actions and Docker
+  (the ABI images, Nexus, IdP). Minor and patch bumps come grouped, one pull request per
+  ecosystem and directory; a major bump comes alone. At most 5 version-update pull
+  requests stay open per entry and directory. `python` and `ubuntu` image bumps stay out
+  of the Docker group; non-LTS `ubuntu` releases and odd `node` majors are ignored.
+  The IdP's uv lock is not on Dependabot: its image installs a hashed `uv export` of it
+  (`libs/naas-abi-idp/requirements.txt`) that Dependabot would leave stale, so it is
+  upgraded by hand with the export.
+- Tooling the workflows install comes from hashed files in `.github/requirements/`
+  (`*.in` and the `uv pip compile` command in each `.txt` header). Docker logins to
+  ghcr.io use the job's `GITHUB_TOKEN`.
+- `release.yml` has two jobs. `release` versions, builds and tags each package and makes
+  its GitHub release; the release PAT is in one step's environment and the checkout keeps
+  no token. `publish` uploads the files `release` built (an artifact) to PyPI as the
+  trusted publisher (workflow `release.yml`, environment `pypi`), with `id-token: write`
+  and nothing else.
+- `deploy_api.yml` runs only after a `Build ABI Container` run that succeeded.
+- The root `uv.lock` and the Nexus API's resolve with a release-age cooldown
+  (`[tool.uv] exclude-newer = "7 days"`, uv 0.9.17 or later). `make check-advisories`
+  (`scripts/check_advisories.sh`, the `advisories` job of `pull_request.yml`) runs
+  `uv audit` on both and fails on any advisory that `.github/advisories-allowlist.txt`
+  does not list with its reason.
+- Projects that are never published carry names under the `naas-abi-` prefix:
+  `naas-abi-workspace` (the root) and `naas-abi-nexus-api`.
+
+Consequences:
+
+- A lock refresh that moves past an allow-listed advisory leaves a stale line: remove it.
+  An advisory with no fixed release is listed `until-fixed`, and fails the check once a
+  fix exists.
+- A Dependabot security-update pull request on the IdP's `uv.lock` fails
+  `libs/naas-abi-idp/tests/test_image.py` until `requirements.txt` is exported again on
+  its branch.
+- Tests: `tests/unit/test_release_pipeline.py`.

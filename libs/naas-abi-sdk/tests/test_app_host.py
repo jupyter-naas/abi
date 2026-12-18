@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from naas_abi_proto.app.v1 import app_pb2 as pb
+from naas_abi_proto.common.v1 import common_pb2
 from naas_abi_proto.discovery.v1 import discovery_pb2 as discovery_pb
 
 from naas_abi_sdk.app_host import AppHost, app_subject
@@ -16,6 +17,8 @@ from naas_abi_sdk.apps import AppDescriptor, discover_apps, read_app
 from naas_abi_sdk.discovery import module_descriptor
 from naas_abi_sdk.module import BaseModule
 from naas_abi_sdk.transport import RPCError
+
+WS = "abi:nexus:organization/o-1/nexus:workspace/ws-1"
 
 
 def _site(tmp_path, name="console", manifest=None):
@@ -43,7 +46,7 @@ class FakeMsg:
     def __init__(self, request: pb.HttpRequest, token="caller-token", data=None):
         self.data = request.SerializeToString() if data is None else data
         self.headers = {"Nats-Auth-Token": token}
-        self.reply = "_INBOX.x"
+        self.reply = "_INBOX.x.1"
         self.sent: list[bytes] = []
         self._client = SimpleNamespace(
             max_payload=8 * 1024 * 1024, publish=self._publish
@@ -57,14 +60,21 @@ class FakeMsg:
         return pb.HttpResponse.FromString(self.sent[-1])
 
 
-def _session(caller="api"):
+def _session():
     call = AsyncMock(
-        return_value=discovery_pb.AuthorizeAppResponse(caller_identity=caller)
+        return_value=discovery_pb.AuthorizeAppResponse(
+            caller_identity="u-7",
+            caller_user_id="u-7",
+            caller_principal_id="sa_api",
+            caller_principal_kind="service_account",
+            caller_principal_name="api",
+        )
     )
     # The host reads the broker's limit to decide what travels inline.
     nc = SimpleNamespace(max_payload=8 * 1024 * 1024)
     return SimpleNamespace(
         instance_id="i-1",
+        service_account="sa1",
         lease_token="l" * 32,
         client=SimpleNamespace(
             _call=call,
@@ -74,9 +84,9 @@ def _session(caller="api"):
     )
 
 
-def _host(tmp_path, asgi=None, caller="api"):
+def _host(tmp_path, asgi=None):
     descriptor = read_app(_site(tmp_path))
-    return AppHost(_session(caller), {"console": (descriptor, asgi)})
+    return AppHost(_session(), {"console": (descriptor, asgi)})
 
 
 def _request(path="/", method="GET", **fields):
@@ -100,7 +110,10 @@ def _headers(response) -> dict[str, str]:
 
 
 def test_the_subject_is_instance_addressed():
-    assert app_subject("acme", "i-1", "console") == "abi.mod.acme.i-1.app.console.http"
+    assert (
+        app_subject("acme", "sa1", "i-1", "console")
+        == "abi.mod.acme.sa1.i-1.app.console.http"
+    )
 
 
 # -- static files -------------------------------------------------------------------
@@ -168,6 +181,7 @@ def test_a_fastapi_backend_answers_other_paths(tmp_path):
     async def whoami(request: fastapi.Request):
         return {
             "user": request.scope["abi"]["user_id"],
+            "principal": request.scope["abi"]["principal"],
             "q": request.query_params.get("q"),
             "url": str(request.url_for("whoami")),
         }
@@ -178,12 +192,27 @@ def test_a_fastapi_backend_answers_other_paths(tmp_path):
 
     async def scenario():
         host = _host(tmp_path, app)
+        # The request's user_id is data: the app sees the user discovery verified.
         response = await _send(
-            host, _request("/api/whoami", query="q=1", user_id="u-7")
+            host,
+            _request(
+                "/api/whoami",
+                query="q=1",
+                user_id="forged",
+                principal_id="forged",
+                principal_kind="user",
+                principal_name="api",
+            ),
         )
         assert response.status == 200, response.body
         body = json.loads(response.body)
         assert body["user"] == "u-7" and body["q"] == "1"
+        # So is the actor: the account that holds the credential.
+        assert body["principal"] == {
+            "id": "sa_api",
+            "kind": "service_account",
+            "name": "api",
+        }
         # URLs the app generates point back through Nexus.
         assert body["url"].endswith("/app-html/remote/acme.research/console/api/whoami")
         posted = _request("/api/echo", method="POST", body=b'{"a": 1}')
@@ -198,8 +227,9 @@ def test_a_fastapi_backend_answers_other_paths(tmp_path):
     asyncio.run(scenario())
 
 
-def test_only_nexus_calls_an_app_on_behalf_of_a_user(tmp_path):
-    """A module may call another module's app, but never as a user (A8)."""
+def test_the_app_sees_the_verified_user_and_container(tmp_path):
+    """The user and the actor are discovery's; the container (and the Nexus
+    workspace id) is kept only for a verified user."""
     fastapi = pytest.importorskip("fastapi")
     app = fastapi.FastAPI()
 
@@ -208,28 +238,161 @@ def test_only_nexus_calls_an_app_on_behalf_of_a_user(tmp_path):
         return request.scope["abi"]
 
     async def scenario():
-        nexus = _host(tmp_path / "nexus", app)
+        host = _host(tmp_path / "user", app)
         answered = await _send(
-            nexus, _request("/api/whoami", user_id="u-7", workspace_id="ws-1")
+            host,
+            _request(
+                "/api/whoami",
+                user_id="forged",
+                workspace_id="ws-1",
+                context=common_pb2.CallContext(container=WS),
+            ),
         )
         assert json.loads(answered.body) == {
             "user_id": "u-7",
+            "container": WS,
             "workspace_id": "ws-1",
-            "caller": "api",
+            "principal": {
+                "id": "sa_api",
+                "kind": "service_account",
+                "name": "api",
+            },
+            # Nexus said nothing of the drives: off.
+            "files": {"platform_files": "off", "org_files": "off"},
         }
-        module = _host(tmp_path / "module", app, caller="acme.billing")
-        forged = await _send(module, _request("/api/whoami", user_id="u-7"))
-        assert forged.error.code == "PERMISSION_DENIED"
-        # A15: nor in a workspace.
-        placed = await _send(module, _request("/api/whoami", workspace_id="ws-1"))
-        assert placed.error.code == "PERMISSION_DENIED"
-        assert "acme.billing" in forged.error.message
-        anonymous = await _send(module, _request("/api/whoami"))
+        module = _host(tmp_path / "module", app)
+        module.session.client._call.return_value = discovery_pb.AuthorizeAppResponse(
+            caller_principal_id="sa_billing",
+            caller_principal_kind="service_account",
+            caller_principal_name="module/acme/acme.billing",
+        )
+        anonymous = await _send(
+            module,
+            _request(
+                "/api/whoami",
+                user_id="u-7",
+                workspace_id="ws-1",
+                context=common_pb2.CallContext(container=WS),
+            ),
+        )
         assert json.loads(anonymous.body) == {
             "user_id": "",
+            "container": "",
             "workspace_id": "",
-            "caller": "acme.billing",
+            "principal": {
+                "id": "sa_billing",
+                "kind": "service_account",
+                "name": "module/acme/acme.billing",
+            },
+            "files": {"platform_files": "off", "org_files": "off"},
         }
+
+    asyncio.run(scenario())
+
+
+def test_the_drives_are_nexus_s_word_alone(tmp_path):
+    """What the user may do with Platform Files and Organization Files in the
+    workspace is kept from Nexus's service account (``api``) acting for a verified
+    user: never from another caller, even one acting for the user."""
+    fastapi = pytest.importorskip("fastapi")
+    app = fastapi.FastAPI()
+
+    @app.get("/api/drives")
+    async def drives(request: fastapi.Request):
+        return request.scope["abi"]["files"]
+
+    def asked(**modes):
+        return _request(
+            "/api/drives",
+            user_id="u-7",
+            workspace_id="ws-1",
+            context=common_pb2.CallContext(container=WS),
+            **modes,
+        )
+
+    async def scenario():
+        host = _host(tmp_path / "nexus", app)
+        said = await _send(host, asked(platform_files="read", org_files="write"))
+        assert json.loads(said.body) == {"platform_files": "read", "org_files": "write"}
+        # A mode Nexus does not use reads off.
+        odd = await _send(host, asked(platform_files="admin", org_files="write"))
+        assert json.loads(odd.body) == {"platform_files": "off", "org_files": "write"}
+
+        # Another service acting for the same user says nothing of them.
+        other = _host(tmp_path / "other", app)
+        other.session.client._call.return_value = discovery_pb.AuthorizeAppResponse(
+            caller_identity="u-7",
+            caller_user_id="u-7",
+            caller_principal_id="sa_billing",
+            caller_principal_kind="service_account",
+            caller_principal_name="module/acme/acme.billing",
+        )
+        claimed = await _send(other, asked(platform_files="write", org_files="write"))
+        assert json.loads(claimed.body) == {"platform_files": "off", "org_files": "off"}
+
+        # Nor does a user calling with their own credential.
+        person = _host(tmp_path / "person", app)
+        person.session.client._call.return_value = discovery_pb.AuthorizeAppResponse(
+            caller_identity="u-7",
+            caller_user_id="u-7",
+            caller_principal_id="u-7",
+            caller_principal_kind="user",
+            caller_principal_name="api",
+        )
+        own = await _send(person, asked(platform_files="write", org_files="read"))
+        assert json.loads(own.body) == {"platform_files": "off", "org_files": "off"}
+
+    asyncio.run(scenario())
+
+
+HOST = "01kc3m4n5p6q7r8s9t0v1w2x3y"  # a host's account, as discovery records it
+OTHER_HOST = "01kc3m4n5p6q7r8s9t0v1w2x3z"
+
+
+def test_the_drives_come_with_the_delegation_nexus_makes_for_this_host(tmp_path):
+    """Nexus calls a module's app for a signed-in user with a delegation addressed to
+    the host, and IAM names the host's own account as the actor (its ``api`` never
+    shows): that delegation carries Nexus's word on the drives. A delegation naming
+    another module's account does not, nor this host's account acting for no one."""
+    fastapi = pytest.importorskip("fastapi")
+    app = fastapi.FastAPI()
+
+    @app.get("/api/drives")
+    async def drives(request: fastapi.Request):
+        return request.scope["abi"]["files"]
+
+    def asked(**modes):
+        return _request(
+            "/api/drives",
+            user_id="u-7",
+            workspace_id="ws-1",
+            context=common_pb2.CallContext(container=WS),
+            **modes,
+        )
+
+    def acting(host, account: str, user: str = "u-7"):
+        host.session.service_account = HOST
+        host.session.client._call.return_value = discovery_pb.AuthorizeAppResponse(
+            caller_identity=user or f"sa_{account}",
+            caller_user_id=user,
+            caller_principal_id=f"sa_{account}",
+            caller_principal_kind="service_account",
+            caller_principal_name="module/acme/acme.research",
+        )
+        return host
+
+    async def scenario():
+        nexus = acting(_host(tmp_path / "nexus", app), HOST)
+        said = await _send(nexus, asked(platform_files="read", org_files="write"))
+        assert json.loads(said.body) == {"platform_files": "read", "org_files": "write"}
+
+        other = acting(_host(tmp_path / "other", app), OTHER_HOST)
+        claimed = await _send(other, asked(platform_files="write", org_files="write"))
+        assert json.loads(claimed.body) == {"platform_files": "off", "org_files": "off"}
+
+        alone = acting(_host(tmp_path / "alone", app), HOST, user="")
+        itself = await _send(alone, asked(platform_files="write", org_files="write"))
+        assert json.loads(itself.body) == {"platform_files": "off", "org_files": "off"}
 
     asyncio.run(scenario())
 
@@ -307,7 +470,9 @@ def test_lifespan_runs_startup_and_shutdown(tmp_path):
             connect=AsyncMock(return_value=nc)
         )
         await host.start()
-        assert nc.subscribe.await_args.args[0] == "abi.mod.acme.i-1.app.console.http"
+        assert (
+            nc.subscribe.await_args.args[0] == "abi.mod.acme.sa1.i-1.app.console.http"
+        )
         await host.close()
 
     asyncio.run(scenario())

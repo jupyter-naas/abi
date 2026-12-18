@@ -320,6 +320,7 @@
   height: 36px;
   padding: 0 var(--space-4);
   border: 1px solid var(--border-hex);
+  border-radius: var(--org-border-radius, 0px);
   background-color: var(--background-hex);
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
@@ -393,11 +394,14 @@
   white-space: nowrap;
 }
 
+/* The header's buttons share one height (36px, as Reload and View as): padding alone made it 38px. */
 .org-member-detail-remove-button {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
+  height: 36px;
+  padding: 0 var(--space-4);
   border: 1px solid color-mix(in srgb, var(--destructive-hex, #ef4444) 50%, transparent);
   background: transparent;
   font-size: var(--font-size-sm);
@@ -490,4 +494,12 @@
   font-size: var(--font-size-sm);
   color: var(--foreground-hex);
   cursor: pointer;
+}
+
+/* No org role: "—", then why (linked through a workspace role only). */
+.org-settings-users-role-none {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted-foreground-hex);
 }
