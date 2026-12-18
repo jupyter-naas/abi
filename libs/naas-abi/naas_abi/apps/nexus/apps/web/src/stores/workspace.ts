@@ -1544,7 +1544,8 @@ export const useWorkspaceStore = create<WorkspaceState>()(
             || normalize(ws.organization_logo_rectangle_url),
           logoEmoji: ws.logo_emoji,
           primaryColor: ws.primary_color || DEFAULT_THEME.primaryColor,
-          accentColor: ws.accent_color || DEFAULT_THEME.accentColor,
+          // None of its own: unset, so the workspace primary stands in (shellBrandColors).
+          accentColor: ws.accent_color?.trim() || undefined,
           backgroundColor: ws.background_color || DEFAULT_THEME.backgroundColor,
           backgroundImageUrl: normalize(ws.background_image_url),
           sidebarColor: ws.sidebar_color || DEFAULT_THEME.sidebarColor,
