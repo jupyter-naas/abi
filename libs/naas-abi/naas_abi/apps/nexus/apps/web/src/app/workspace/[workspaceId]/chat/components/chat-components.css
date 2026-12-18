@@ -116,6 +116,7 @@
 }
 
 .chat-list-row-menu-trigger {
+  position: relative;
   flex-shrink: 0;
   padding: 2px;
   border-radius: var(--org-border-radius, var(--radius-sm));
@@ -350,8 +351,43 @@
   background: var(--border-hex);
 }
 
-@media (max-width: 767px) {
+/* No hover on a touch screen: the menu is always there. */
+@media (max-width: 767px), (hover: none) {
   .chat-list-row-menu-trigger {
     opacity: 1;
+  }
+}
+
+/* A horizontal scroller (wide table, chip row) fades the edge that hides
+   more content: data-fade-* come from useScrollEdges. */
+.chat-scroll-fade[data-fade-end] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+}
+
+.chat-scroll-fade[data-fade-start] {
+  mask-image: linear-gradient(to left, #000 calc(100% - 2rem), transparent);
+}
+
+.chat-scroll-fade[data-fade-start][data-fade-end] {
+  mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
+}
+
+/* Touch (chat-local; the kit-wide rules live in components/ui): on a coarse
+   pointer a small chat control keeps its look but answers a 40x40 finger
+   area. The control must be positioned (relative or absolute). */
+@media (pointer: coarse) {
+  .chat-touch-target::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 40px);
+    height: max(100%, 40px);
+    transform: translate(-50%, -50%);
+  }
+
+  /* 24px message actions, 16px apart: their 40px areas meet without overlapping. */
+  .chat-message-actions {
+    gap: 16px;
   }
 }

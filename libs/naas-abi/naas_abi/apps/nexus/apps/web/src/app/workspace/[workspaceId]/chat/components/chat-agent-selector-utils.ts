@@ -120,3 +120,30 @@ export function modelOptionHints(modelId: string, label: string) {
               : null as string | null,
   };
 }
+
+/**
+ * The composer's agent label. "Auto" (the workspace default) is for a new
+ * chat only: in an open conversation it names the agent that answers. Whether
+ * a conversation's agent came back as an explicit pick depended on what loaded
+ * first (the conversation list or the roster), so one thread read "Auto" on a
+ * phone and "Abi" on a desktop.
+ */
+export function agentTriggerLabel({
+  isPane,
+  autoMode,
+  inConversation,
+  agentName,
+  modelLabel,
+}: {
+  isPane: boolean;
+  autoMode: boolean;
+  inConversation: boolean;
+  agentName: string | undefined;
+  /** Set when the agent offers several models. */
+  modelLabel?: string | null;
+}): string {
+  const name = agentName ?? 'Agent';
+  if (isPane) return name;
+  if (autoMode && !inConversation) return 'Auto';
+  return modelLabel && !autoMode ? `${name} · ${modelLabel}` : name;
+}

@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { activeSuggestions, suggestionHint, type ChatSuggestion } from '@/lib/suggestion-row';
 import { createPersistedOpenState } from '@/lib/persisted-open-state';
+import { useScrollEdges } from './use-scroll-edges';
 
 // Maps CTA paths to their corresponding SidebarSection IDs.
 const CTA_SECTION_MAP: Record<string, SidebarSection> = {
@@ -26,6 +27,9 @@ const openState = createPersistedOpenState('nexus.chat.suggestionsOpenByAgent');
  * actually renders first in the stack (order varies, and siblings can hide
  * themselves) picks up the top border/radius via the `first:` variant, so no
  * component needs to know its position.
+ *
+ * `compact` (phones): one row of chips to swipe, a tap sends, and no strip to
+ * open first. It sits above the composer box on its own.
  */
 export function SuggestionsBlock({
   agentId,
@@ -33,9 +37,11 @@ export function SuggestionsBlock({
   onSuggestionClick,
   onSuggestionHover,
   onSuggestionLeave,
+  compact = false,
 }: {
   agentId?: string | null;
   suggestions?: ChatSuggestion[];
+  compact?: boolean;
   onSuggestionClick: (prompt: string) => void;
   onSuggestionHover?: (value: string) => void;
   onSuggestionLeave?: () => void;
@@ -44,6 +50,7 @@ export function SuggestionsBlock({
   const setActivePanelSection = useWorkspaceStore((s) => s.setActivePanelSection);
   const [open, setOpen] = useState(() => (agentId ? openState.load(agentId) : false));
   const chips = useMemo(() => activeSuggestions(suggestions), [suggestions]);
+  const { ref: chipRowRef, fadeProps } = useScrollEdges<HTMLDivElement>(compact && chips.length > 0);
 
   // Restore the remembered state whenever the agent underneath it changes.
   useEffect(() => {
@@ -78,6 +85,23 @@ export function SuggestionsBlock({
     onSuggestionClick(suggestion.value);
     setPanelOpen(false);
   };
+
+  if (compact) {
+    return (
+      <div ref={chipRowRef} className="chat-suggestion-chips chat-scroll-fade" aria-label="Suggested questions" {...fadeProps}>
+        {chips.map((suggestion) => (
+          <button
+            key={`${suggestion.label}:${suggestion.value}`}
+            type="button"
+            className="chat-suggestion-chip"
+            onClick={() => activate(suggestion)}
+          >
+            {suggestion.label}
+          </button>
+        ))}
+      </div>
+    );
+  }
 
   return (
     <div className="chat-composer-header-block border-x border-b border-border/50 first:rounded-t-2xl first:border-t">
