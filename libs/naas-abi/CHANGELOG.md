@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v8.9.0 (2026-12-18)
+
+### Features
+
+- **nexus**: Ontology overview drops Individuals and shows its figures on one row
+  ([#2059](https://github.com/jupyter-naas/abi/pull/2059),
+  [`4710472`](https://github.com/jupyter-naas/abi/commit/4710472c0ede51153f19056681343cb0dd1ce834))
+
+
 ## v8.8.0 (2026-12-18)
 
 ### Bug Fixes
