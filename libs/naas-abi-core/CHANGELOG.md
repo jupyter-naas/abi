@@ -24,6 +24,15 @@
 
 <!-- version list -->
 
+## v7.3.1 (2026-12-18)
+
+### Bug Fixes
+
+- **email**: Renew the Microsoft Graph token instead of caching it forever
+  ([#2075](https://github.com/jupyter-naas/abi/pull/2075),
+  [`5374eae`](https://github.com/jupyter-naas/abi/commit/5374eae48c6aefb6e530e31ede097b59c8c03b0f))
+
+
 ## v7.3.0 (2026-12-17)
 
 ### Features

@@ -27,7 +27,8 @@ import { usePageDraft, usePageState } from '@/hooks/use-page-state';
 import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
-import { Notice } from '@/components/ui/notice';
+import { LoadError, Notice } from '@/components/ui/notice';
+import { countBadge, listStatus } from '@/lib/list-status';
 import {
   SettingsTableClear, SettingsTableHead, SettingsTableNoMatch, useSettingsTable,
 } from '@/components/settings/users-table/settings-table';
@@ -39,7 +40,7 @@ import {
   blankTopic, searchHref,
   type PreviewResult, type QueryRole, type RoleContract, type SearchTopic, type TopicResultRowDef, type TopicSection,
 } from '@/lib/search-topics';
-import { TopicApiError, topicsApi } from '@/lib/search-topics-api';
+import { SCOPE_CHANGES_MAX, TopicApiError, topicsApi } from '@/lib/search-topics-api';
 import { getApiUrl } from '@/lib/config';
 import { authFetch } from '@/stores/auth';
 import { isFeatureEnabled } from '@/lib/feature-access';
@@ -86,7 +87,7 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
   // The policy picked atop the page (`?policy=`): the sources it grants are set here.
   const policy = policyOfSearch(search);
   const [policyDisabled, setPolicyDisabled] = useState<string[] | null>(null);
-  const { topics: savedTopics, disabledScopes, setDisabledScopes, canEdit, loading, error, load, replace, remove } = useSearchTopicsStore();
+  const { workspaceId: topicsWorkspace, topics: savedTopics, disabledScopes, setDisabledScopes, canEdit, loading, error, load, replace, remove } = useSearchTopicsStore();
   const workspace = useWorkspaceStore(state => state.getCurrentWorkspace());
   const [contract, setContract] = useState<Record<QueryRole, RoleContract> | null>(null);
   const prompt = usePrompt();
@@ -190,19 +191,48 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
   // The entries checked for a batch change (the rows shown: select all takes them).
   const selection = useRowSelection(useMemo(() => table.shown.map(entry => entry.id), [table.shown]));
   const switchable = (entry: SearchEntry) => entrySwitchable(entry, { canEdit, drafts });
-  /** Enable or disable every selected entry that may change, one after the other. */
+  /**
+   * Enable or disable every selected entry that may change: the features and engines in one write
+   * of the offer (by SCOPE_CHANGES_MAX), then the topics one after the other (#2064).
+   */
   const applyBulk = async (id: string) => {
     const enabled = id === 'on';
     const picked = entries.filter(entry => selection.selected.has(entry.id) && switchable(entry) && entry.on !== enabled);
+    const sources = picked.filter(entry => entry.kind !== 'topic');
     setToggling('bulk'); setTableError(null); setNotice('');
     let done = 0;
     try {
-      for (const entry of picked) { await switchEntry(entry, enabled); done += 1; }
+      for (let start = 0; start < sources.length; start += SCOPE_CHANGES_MAX) {
+        const chunk = sources.slice(start, start + SCOPE_CHANGES_MAX);
+        const after = (await topicsApi.setScopesEnabled(
+          workspaceId, Object.fromEntries(chunk.map(entry => [entry.id, enabled])), policy,
+        )).disabled_scopes;
+        if (policy) setPolicyDisabled(after);
+        else setDisabledScopes(after);
+        done += chunk.length;
+      }
+      for (const entry of picked) {
+        if (entry.kind !== 'topic') continue;
+        await switchEntry(entry, enabled); done += 1;
+      }
       setNotice(`${done} ${done === 1 ? 'entry' : 'entries'} ${enabled ? 'enabled' : 'disabled'}.`);
     } catch (e) {
       setTableError(`${failure(e, 'Could not change the entries')} (${done} of ${picked.length} changed)`);
     } finally { setToggling(null); }
   };
+
+  // The table is read once the topics (and the sources they come with) of this workspace are, and,
+  // with a policy picked, what it grants: never a partial list, nor a count that changes (#2064).
+  // Topics held from an earlier read show while they are read again.
+  const status = listStatus({
+    loading:
+      topicsWorkspace !== workspaceId ||
+      (loading && savedTopics.length === 0) ||
+      (Boolean(policy) && policyDisabled === null),
+    // Topics already shown stay on a failed read again: the error is said above them.
+    error: savedTopics.length === 0 ? error : null,
+    count: entries.length,
+  });
 
   if (selectedId) {
     return (
@@ -238,7 +268,7 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
       <SettingsPageHeader
         title="Search"
         // One total: topics, features and web engines (the Enabled column says which are on).
-        badge={`${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`}
+        badge={countBadge(status, entries.length, 'entry', 'entries')}
         description={`${WORKSPACE_PAGE_DESCRIPTIONS['/settings/search']}. A disabled entry is gone from search for every member`}
         actions={
           <>
@@ -254,98 +284,103 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
       {/* The policy the page sets, under its words, as on every page of Features and Access. */}
       {workspaceId && <WorkspacePolicyPicker workspaceId={workspaceId} row />}
 
-      {error && <Notice tone="error"><span role="alert">{error}</span></Notice>}
+      {error && savedTopics.length > 0 && <Notice tone="error"><span role="alert">{error}</span></Notice>}
       {tableError && <Notice tone="error"><span role="alert" className="whitespace-pre-line">{tableError}</span></Notice>}
       {!canEdit && !loading && <Notice>Only workspace owners and admins can change search topics.</Notice>}
       <StatusLine marker="search-notice">{notice}</StatusLine>
 
-      <SettingsTableToolbar
-        search={table.search}
-        onSearchChange={table.setSearch}
-        searchPlaceholder="Search topics, features and engines..."
-        // No count above the search: the badge says how many, the pager how many are shown.
-        meta={<SettingsTableClear table={table} />}
-      />
-      <BulkBar
-        selection={selection}
-        noun="entry"
-        plural="entries"
-        actions={BULK_ACTIONS}
-        onApply={applyBulk}
-        skippedFor={() => entries.filter(entry => selection.selected.has(entry.id) && !switchable(entry)).length}
-        change="this change"
-        disabled={toggling !== null}
-      />
+      {status === 'error' ? (
+        <LoadError onRetry={() => void load(workspaceId, true)}>{error}</LoadError>
+      ) : status === 'loading' ? (
+        <Loading label="Loading search…" />
+      ) : (
+        <>
+        <SettingsTableToolbar
+          search={table.search}
+          onSearchChange={table.setSearch}
+          searchPlaceholder="Search topics, features and engines..."
+          // No count above the search: the badge says how many, the pager how many are shown.
+          meta={<SettingsTableClear table={table} />}
+        />
+        <BulkBar
+          selection={selection}
+          noun="entry"
+          plural="entries"
+          actions={BULK_ACTIONS}
+          onApply={applyBulk}
+          skippedFor={() => entries.filter(entry => selection.selected.has(entry.id) && !switchable(entry)).length}
+          change="this change"
+          disabled={toggling !== null}
+        />
 
-      <div className="org-settings-users-table-wrap">
-        <table className="org-settings-users-table">
-          <SettingsTableHead
-            table={table}
-            leading={
-              <SelectAllCell
-                selection={selection}
-                keys={table.shown.filter(switchable).map(entry => entry.id)}
-                noun="entry"
-                disabled={toggling !== null}
-              />
-            }
-          />
-          <tbody>
-            {loading && !topics.length && (
-              <tr><td colSpan={SEARCH_COLUMNS.length + 1} className="text-muted-foreground"><Loader2 size={14} className="mr-2 inline animate-spin" />Loading…</td></tr>
-            )}
-            {!loading && table.shown.length === 0 && <SettingsTableNoMatch colSpan={SEARCH_COLUMNS.length + 1} noun="entries" />}
-            {table.paged.pageRows.map(entry => {
-              const box = <SelectCell selection={selection} entry={entry} disabled={toggling !== null || !switchable(entry)} />;
-              if (entry.kind === 'feature') {
-                const { scope, available, on } = entry;
-                return (
-                  <ScopeRow key={entry.id} entry={entry} select={box}>
-                    <EnabledSwitch label={scope.label} on={on} busy={toggling === scope.id}
-                      disabled={!canEdit || !available || toggling === 'bulk'} onChange={() => void toggle(entry, !on)} />
-                  </ScopeRow>
-                );
+        <div className="org-settings-users-table-wrap">
+          <table className="org-settings-users-table">
+            <SettingsTableHead
+              table={table}
+              leading={
+                <SelectAllCell
+                  selection={selection}
+                  keys={table.shown.filter(switchable).map(entry => entry.id)}
+                  noun="entry"
+                  disabled={toggling !== null}
+                />
               }
-              if (entry.kind === 'engine') {
-                const { engine, id, on } = entry;
+            />
+            <tbody>
+              {table.shown.length === 0 && <SettingsTableNoMatch colSpan={SEARCH_COLUMNS.length + 1} noun="entries" />}
+              {table.paged.pageRows.map(entry => {
+                const box = <SelectCell selection={selection} entry={entry} disabled={toggling !== null || !switchable(entry)} />;
+                if (entry.kind === 'feature') {
+                  const { scope, available, on } = entry;
+                  return (
+                    <ScopeRow key={entry.id} entry={entry} select={box}>
+                      <EnabledSwitch label={scope.label} on={on} busy={toggling === scope.id}
+                        disabled={!canEdit || !available || toggling === 'bulk'} onChange={() => void toggle(entry, !on)} />
+                    </ScopeRow>
+                  );
+                }
+                if (entry.kind === 'engine') {
+                  const { engine, id, on } = entry;
+                  return (
+                    <ScopeRow key={id} entry={entry} select={box}>
+                      <EnabledSwitch label={engine.label} on={on} busy={toggling === id}
+                        disabled={!canEdit || toggling === 'bulk'} onChange={() => void toggle(entry, !on)} />
+                    </ScopeRow>
+                  );
+                }
+                const t = entry.topic;
                 return (
-                  <ScopeRow key={id} entry={entry} select={box}>
-                    <EnabledSwitch label={engine.label} on={on} busy={toggling === id}
-                      disabled={!canEdit || toggling === 'bulk'} onChange={() => void toggle(entry, !on)} />
-                  </ScopeRow>
-                );
-              }
-              const t = entry.topic;
-              return (
-                <tr key={t.id} data-entry={t.id} onClick={() => select(t.id)} className="cursor-pointer">
-                  {box}
-                  <td>
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center bg-muted"><TopicIcon name={t.icon} /></div>
-                      <div className="min-w-0">
-                        <div className={cn('font-medium', !t.enabled && 'text-muted-foreground')}>{t.plural_label}</div>
-                        <div className="font-mono text-xs text-muted-foreground">{t.id}</div>
+                  <tr key={t.id} data-entry={t.id} onClick={() => select(t.id)} className="cursor-pointer">
+                    {box}
+                    <td>
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center bg-muted"><TopicIcon name={t.icon} /></div>
+                        <div className="min-w-0">
+                          <div className={cn('font-medium', !t.enabled && 'text-muted-foreground')}>{t.plural_label}</div>
+                          <div className="font-mono text-xs text-muted-foreground">{t.id}</div>
+                        </div>
                       </div>
-                    </div>
-                  </td>
-                  <td><GroupBadge group={entry.group} /></td>
-                  <td className="text-muted-foreground">{entry.type}</td>
-                  <td onClick={e => e.stopPropagation()}>
-                    <EnabledSwitch
-                      label={t.plural_label}
-                      on={t.enabled}
-                      busy={toggling === t.id}
-                      disabled={!canEdit || drafts.has(t.id) || toggling === 'bulk'}
-                      onChange={() => void toggle(entry, !t.enabled)}
-                    />
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      <TablePager total={table.shown.length} paged={table.paged} />
+                    </td>
+                    <td><GroupBadge group={entry.group} /></td>
+                    <td className="text-muted-foreground">{entry.type}</td>
+                    <td onClick={e => e.stopPropagation()}>
+                      <EnabledSwitch
+                        label={t.plural_label}
+                        on={t.enabled}
+                        busy={toggling === t.id}
+                        disabled={!canEdit || drafts.has(t.id) || toggling === 'bulk'}
+                        onChange={() => void toggle(entry, !t.enabled)}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <TablePager total={table.shown.length} paged={table.paged} />
+        </>
+      )}
     </div>
   );
 }

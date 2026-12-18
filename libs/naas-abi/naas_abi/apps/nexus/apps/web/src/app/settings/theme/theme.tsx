@@ -14,7 +14,7 @@ import { useHoverTip } from '@/components/ui/hover-tip';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
-import { Notice } from '@/components/ui/notice';
+import { LoadError, Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
 import { SearchBox } from '@/components/ui/search-box';
 import { StatusLine } from '@/components/ui/status-line';
@@ -206,6 +206,7 @@ export default function ThemePage() {
       <Specimen id="notices" entries={sections.notices}>
         <Notice tone="success">Changes saved.</Notice>
         <Notice tone="error">The workspace could not be loaded. Try again in a moment.</Notice>
+        <LoadError onRetry={() => toast({ tone: 'info', title: 'Read again' })}>Could not load the agents.</LoadError>
         <Notice tone="warning">This key expires in 3 days.</Notice>
         <Notice tone="info">Members see this page read-only.</Notice>
         <Row label="status line">

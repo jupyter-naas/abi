@@ -183,3 +183,84 @@ class TestMicrosoftOutlookAdapterSend:
         assert len(client.calls) == 1
         _, payload = client.calls[0]
         assert "from" not in payload["message"]
+
+
+class _FakeMsalApp:
+    """Stands in for msal.ConfidentialClientApplication: one token per app until expiry."""
+
+    created = 0
+
+    def __init__(self, **_: Any) -> None:
+        type(self).created += 1
+        self.token = f"token-{type(self).created}"
+        self.expired = False
+        self.calls = 0
+
+    def acquire_token_for_client(self, scopes: list[str]) -> dict[str, Any]:
+        self.calls += 1
+        if self.expired:  # what msal does: a new token once the cached one expires
+            self.token += "-renewed"
+            self.expired = False
+        return {"access_token": self.token}
+
+
+class _Response:
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+        self.text = "" if status_code < 400 else '{"code":"InvalidAuthenticationToken"}'
+        self.reason = ""
+
+
+class TestMicrosoftOutlookAdapterToken:
+    @pytest.fixture
+    def graph(self, monkeypatch):
+        import sys
+        import types
+
+        _FakeMsalApp.created = 0
+        monkeypatch.setitem(
+            sys.modules, "msal", types.SimpleNamespace(ConfidentialClientApplication=_FakeMsalApp)
+        )
+        sent: list[str] = []
+        statuses: list[int] = []
+
+        def post(url, headers, json, timeout):
+            sent.append(headers["Authorization"])
+            return _Response(statuses.pop(0) if statuses else 202)
+
+        monkeypatch.setitem(sys.modules, "requests", types.SimpleNamespace(post=post))
+        return sent, statuses
+
+    @staticmethod
+    def _adapter() -> MicrosoftOutlookAdapter:
+        return MicrosoftOutlookAdapter(
+            tenant_id="t", client_id="c", client_secret="s", user="sender@example.com"
+        )
+
+    @staticmethod
+    def _send(adapter: MicrosoftOutlookAdapter) -> None:
+        adapter.send(to_email="bob@example.com", subject="s", text_body="b", from_email="")
+
+    def test_token_is_asked_to_msal_on_every_send(self, graph) -> None:
+        sent, _ = graph
+        adapter = self._adapter()
+        self._send(adapter)
+        assert adapter._msal_app is not None
+        adapter._msal_app.expired = True  # an hour later
+        self._send(adapter)
+        assert sent == ["Bearer token-1", "Bearer token-1-renewed"]
+        assert _FakeMsalApp.created == 1
+
+    def test_401_retries_once_with_a_fresh_token(self, graph) -> None:
+        sent, statuses = graph
+        statuses.extend([401, 202])
+        self._send(self._adapter())
+        assert sent == ["Bearer token-1", "Bearer token-2"]
+
+    def test_second_401_is_reported(self, graph) -> None:
+        from naas_abi_core.services.email.EmailPorts import EmailDeliveryError
+
+        _, statuses = graph
+        statuses.extend([401, 401])
+        with pytest.raises(EmailDeliveryError, match="401"):
+            self._send(self._adapter())

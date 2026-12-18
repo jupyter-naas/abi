@@ -20,7 +20,8 @@ import '@/components/access/offer/offer.css';
 import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
-import { Notice } from '@/components/ui/notice';
+import { LoadError, Notice } from '@/components/ui/notice';
+import { countBadge, listStatus } from '@/lib/list-status';
 import {
   SettingsTableClear,
   SettingsTableHead,
@@ -144,15 +145,22 @@ export function WorkspaceModules({
   const [openModules, setOpenModules] = useState<Record<string, boolean>>({});
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [items, setItems] = useState<Record<string, Items>>({});
+  // A read of the offer and of what the modules publish is in flight: the rows are not known until
+  // both answered (#2064), so neither a partial count nor rows that come and go are shown.
+  const [reading, setReading] = useState(true);
 
   const load = useCallback(async () => {
+    setReading(true);
     try {
       const read = await offerApi.read(workspaceId, policyId);
+      const published = await api.publishers(read.scope).catch(() => null);
       setOffer(read);
+      setPublishers(published);
       setError('');
-      setPublishers(await api.publishers(read.scope).catch(() => null));
     } catch (e) {
       setError(message(e, 'Could not read what this workspace offers.'));
+    } finally {
+      setReading(false);
     }
   }, [api, offerApi, workspaceId, policyId]);
 
@@ -271,6 +279,8 @@ export function WorkspaceModules({
 
   const editable = (offer?.editable ?? false) && allowList;
   const moduleCount = rows.length;
+  // An error once the offer is read is a save's: said above the table, which stays.
+  const status = listStatus({ loading: reading, error: offer ? null : error, count: moduleCount });
   const onOffer = editsOffer(offer);
   const access = offer?.access_policy ?? null;
   const edited = offer?.policy ?? access;
@@ -288,7 +298,7 @@ export function WorkspaceModules({
       <SettingsPageHeader
         title="Modules"
         // One value: how many modules (one row each).
-        badge={offer ? `${moduleCount} module${moduleCount === 1 ? '' : 's'}` : undefined}
+        badge={countBadge(status, moduleCount, 'module')}
         description={
           !onOffer && edited ? (
             <>
@@ -316,7 +326,7 @@ export function WorkspaceModules({
         <PolicyPicker policies={offer?.policies} current={edited} value={edited?.id} onChange={pick} disabled={saving} />
       </div>
 
-      {error && (
+      {error && offer && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
           {error}
         </Notice>
@@ -330,8 +340,10 @@ export function WorkspaceModules({
         </Notice>
       ) : null}
 
-      {!offer ? (
-        !error && <Loading label="Loading modules…" />
+      {status === 'error' ? (
+        <LoadError onRetry={() => void load()}>{error}</LoadError>
+      ) : status === 'loading' || !offer ? (
+        <Loading label="Loading modules…" />
       ) : rows.length === 0 ? (
         <EmptyState framed title="No module you may offer here." />
       ) : (
