@@ -396,15 +396,14 @@ The account settings surface is a self-contained module under `apps/web/src/app/
 
 ```
 src/app/account/
-├── layout.tsx                 # Shell: header, sidebar nav, org branding
-├── account-layout.css         # Layout semantic styles + responsive rules (zero Tailwind)
+├── layout.tsx                 # Shell: header, settings column, org branding (reuses org-settings-layout.css)
 ├── lib/
-│   └── nav.ts                 # accountSettingsNav + AccountSettingsNavItem type
+│   ├── nav.ts                 # accountSettingsNav + AccountSettingsNavItem type
+│   └── account-route.ts       # parseAccountRoute: the phone's list or a section
 ├── components/
 │   ├── account-components.css # Shared component styles
 │   ├── account-page-header.tsx
-│   ├── account-section-card.tsx
-│   └── account-action-row.tsx
+│   └── account-section-card.tsx
 ├── profile/                   # page.tsx + profile.tsx + profile.css
 ├── appearance/
 ├── api-keys/
@@ -416,14 +415,13 @@ src/app/account/
 | Component | Purpose | Used by |
 |---|---|---|
 | `AccountPageHeader` | Title + subtitle; optional `actions` slot | All 4 routes |
-| `AccountSectionCard` | Bordered card shell (`padded`, `stack`, `flush`, `overflowHidden`) | profile, api-keys |
-| `AccountActionRow` | Icon + title + description + action button | security |
+| `AccountSectionCard` | Bordered card shell (`padded`, `stack`, `flush`, `overflowHidden`) | profile; the create-user and new-workspace forms |
 
 Navigation config lives in `lib/nav.ts` and is imported by `layout.tsx`.
 
 ### Responsive layout
 
-Mobile breakpoints live in `account-layout.css` (and route CSS where needed), not in `layout.tsx`. Below 768px (same threshold as `useIsMobile()` / Tailwind `md`), the sidebar becomes a horizontal scroll nav strip above full-width content. Shared components and route pages add their own `@media (max-width: 767px)` rules for stacked headers, action rows, tables, and forms.
+The account pages use the settings shell (`org-settings-layout.css`, `SettingsLevelsNav`) and its mobile list-detail pattern (see "Mobile list-detail pattern"): below 768px, `/account` is the list of account pages and a section opens full screen with a back button; on desktop `/account` opens Profile. Shared components and route pages add their own `@media (max-width: 767px)` rules for stacked headers, tables and forms.
 
 ### Route convention (unchanged)
 
