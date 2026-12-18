@@ -257,6 +257,25 @@ Consequences:
 - Not done here: the Access pages' own notices (`access-policy-notice`, `access-source-note`) and error notices still take their line when they appear.
 - Tests: `components/ui/status-line.test.ts`, `organizations/[orgId]/settings/general/general-draft-layout.test.ts` (the CSS rule), the `#2067` cases of `settings-shell-header.test.ts`, `resource-access.test.ts` (Graphs), `settings/files/workspace-files.test.ts`, `home/components/background-image-editor.test.ts` (General).
 
+### Decision: a rail click shows the new feature loading at once (#2063)
+
+A rail click left the previous feature on screen until the next route rendered (up to ~4 s for Search on zen.naas.ai): no workspace feature route had a `loading.tsx`, rail items were `<button>`s (no URL on hover, no new tab), and the `[workspaceId]` layout rendered nothing until the web pass was in hand.
+
+Decision:
+
+- One `loading.tsx` for the workspace's features, at `app/workspace/[workspaceId]/loading.tsx`, rendering `FeatureRouteLoading` (`components/shell/feature-route-loading.tsx`, the kit's `Loading`). Next keys it by the feature's segment: it shows at once when another feature opens, and never inside one. A feature's own `loading.tsx` would also replace its page on every move inside it (a chat thread, `/chat/new` to the new thread, a graph tab, a folder): `feature-route-loading.test.ts` fails when a feature folder has one. `settings` keeps its own (a shell of its own).
+- Rail items (the dock and Settings under it) are `<a href>` to the route a click opens (`getDefaultPath`), `draggable={false}`. A plain press still navigates on pointer up with the rail's logic (panels, drag to reorder) and the click is prevented, so the page does not reload; Enter (a click no pointer began) navigates too. A middle or modified press is left to the browser: a new tab or window. The More menu stays a menu of buttons.
+- The `[workspaceId]` layout shows `FeatureRouteLoading` instead of nothing while the web pass is fetched.
+- A direct URL shows the shell (rail, header) once the session is known, not after the workspaces are read: `app/workspace/layout.tsx` puts "Loading your workspaces…" (or "The platform is starting… retrying") in its content until they are, then the page, mounted once. Until the workspace is known the shell keeps the platform's colors (the tenant's, painted before the app runs): `shellBrandColors` (`components/shell/shell-brand.ts`) gives none, so neither Nexus's own green nor a remembered wrong color is painted. The full-screen `PlatformLoader` remains while the session is checked.
+
+Consequences:
+
+- Checked in a production build: Search to Maps with the page's code held back shows "Loading…" at 200 ms; Graph explorer to network keeps the explorer until the next page is ready.
+- Until the workspaces are read, the current workspace is the one the URL names (`app/workspace/layout.tsx`, `workspaceIdOfPath`), not the one this browser last used: its colors and rail links, never another workspace's.
+- A middle press no longer navigates in the same tab (it used to: the pointer up navigated whatever the button).
+- The rule "never a shell without the client's colors" becomes "never a shell in colors that are not the client's": the platform's until the workspace's are known. On a first visit the rail lists no feature until the workspaces answer.
+- Tests: `app/workspace/[workspaceId]/feature-route-loading.test.ts`, `components/shell/sidebar/rail-links.test.ts`, `app/workspace/layout-shell-first.test.ts`, `components/shell/shell-brand.test.ts`.
+
 ## Web styling conventions
 
 This is the most opinionated area of the frontend. The choices below exist because NEXUS is a **tenant-branded product UI**, not a single-theme internal tool.

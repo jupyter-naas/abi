@@ -488,8 +488,12 @@ export function Sidebar() {
     setSidebarNavOrder(mergeNavOrder(full, mergeNavOrder(sidebarNavOrder, DEFAULT_NAV_ORDER)));
   }, [overflowSections, setSidebarNavOrder, sidebarNavOrder, visibleSections]);
 
-  const onItemPointerDown = (section: SectionDef, e: React.PointerEvent<HTMLButtonElement>) => {
-    if (e.button !== 0) return;
+  // A modified or middle press is the browser's: the link opens in a new tab or window (#2063).
+  const opensElsewhere = (e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) =>
+    e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey;
+
+  const onItemPointerDown = (section: SectionDef, e: React.PointerEvent<HTMLElement>) => {
+    if (opensElsewhere(e)) return;
     e.preventDefault();
     const btn = e.currentTarget;
     const rect = btn.getBoundingClientRect();
@@ -527,7 +531,7 @@ export function Sidebar() {
     }, LIFT_HOLD_MS);
   };
 
-  const onItemPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const onItemPointerMove = (e: React.PointerEvent<HTMLElement>) => {
     const drag = itemDragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     drag.lastX = e.clientX;
@@ -549,14 +553,16 @@ export function Sidebar() {
     if (next != null && next !== dropIndexRef.current) setDrop(next);
   };
 
-  const onItemPointerUp = (section: SectionDef, e: React.PointerEvent<HTMLButtonElement>) => {
+  const onItemPointerUp = (section: SectionDef, _e: React.PointerEvent<HTMLElement>) => {
     if (holdTimerRef.current) {
       clearTimeout(holdTimerRef.current);
       holdTimerRef.current = null;
     }
     const drag = itemDragRef.current;
     itemDragRef.current = null;
-    const lifted = !!drag?.lifted;
+    // No press of ours began (a middle or modified press, the browser's): nothing to do.
+    if (!drag) return;
+    const lifted = drag.lifted;
     const insertIndex = dropIndexRef.current;
     endDragChrome();
     if (lifted) {
@@ -700,10 +706,14 @@ export function Sidebar() {
             ? shiftForReorder(index, fromIndex, dropIndex) * slot
             : 0;
           return (
-            <button
+            // A link (#2063): its URL on hover, Cmd/Ctrl-click and a middle click open it in a new
+            // tab. A plain press navigates on pointer up (the rail's own logic, and dragging to
+            // reorder), so its click does not load the page; Enter (a click no pointer began) does.
+            <a
               key={section.id}
               data-nav-id={section.id}
-              type="button"
+              href={getDefaultPath(section.id) ?? '#'}
+              draggable={false}
               onPointerDown={(e) => onItemPointerDown(section, e)}
               onPointerMove={onItemPointerMove}
               onPointerUp={(e) => onItemPointerUp(section, e)}
@@ -728,7 +738,11 @@ export function Sidebar() {
                   e.preventDefault();
                   e.stopPropagation();
                   didDragRef.current = false;
+                  return;
                 }
+                if (opensElsewhere(e)) return;
+                e.preventDefault();
+                if (e.detail === 0) handleSectionClick(section);
               }}
               aria-label={railLabel(section.label, railBadges[section.id])}
               className={cn(
@@ -754,7 +768,7 @@ export function Sidebar() {
               <span className="flex-shrink-0 pointer-events-none">{section.icon}</span>
               {labeled && <span className="truncate text-sm font-medium pointer-events-none">{section.label}</span>}
               <RailBadgeMark badge={railBadges[section.id]} labeled={labeled} />
-            </button>
+            </a>
           );
         })}
         {overflowSections.length > 0 && (
@@ -818,9 +832,15 @@ export function Sidebar() {
         {BOTTOM_SECTIONS.filter((s) => isFeatureEnabled(s.feature)).map((section) => {
           const active = isSectionActive(section);
           return (
-            <button
+            <a
               key={section.id}
-              onClick={() => handleSectionClick(section)}
+              href={getDefaultPath(section.id) ?? '#'}
+              onClick={(e) => {
+                // Cmd/Ctrl-click, a middle click: the browser opens it in a new tab (#2063).
+                if (opensElsewhere(e)) return;
+                e.preventDefault();
+                handleSectionClick(section);
+              }}
               onPointerEnter={(e) => {
                 prefetchSectionPanel(section.id);
                 const path = getDefaultPath(section.id);
@@ -840,7 +860,7 @@ export function Sidebar() {
             >
               <span className="flex-shrink-0">{section.icon}</span>
               {labeled && <span className="truncate text-sm font-medium">{section.label}</span>}
-            </button>
+            </a>
           );
         })}
       </nav>
