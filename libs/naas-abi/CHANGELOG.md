@@ -121,6 +121,49 @@
 
 <!-- version list -->
 
+## v8.11.0 (2026-12-18)
+
+### Bug Fixes
+
+- **graph-tools**: Get_graph_stats names classes as the graph's page does
+  ([#1409](https://github.com/jupyter-naas/abi/pull/1409),
+  [`cdd1102`](https://github.com/jupyter-naas/abi/commit/cdd1102ccec0091d24266c6e118e3e507e733cc5))
+
+- **graph-tools**: Get_graph_stats reports the counts the graph's page shows
+  ([#1409](https://github.com/jupyter-naas/abi/pull/1409),
+  [`cdd1102`](https://github.com/jupyter-naas/abi/commit/cdd1102ccec0091d24266c6e118e3e507e733cc5))
+
+- **graph-tools**: Load the graph scope for the caller, not their role
+  ([#1409](https://github.com/jupyter-naas/abi/pull/1409),
+  [`cdd1102`](https://github.com/jupyter-naas/abi/commit/cdd1102ccec0091d24266c6e118e3e507e733cc5))
+
+- **graph-tools**: Read graphs through the caller's workspace scope
+  ([#1409](https://github.com/jupyter-naas/abi/pull/1409),
+  [`cdd1102`](https://github.com/jupyter-naas/abi/commit/cdd1102ccec0091d24266c6e118e3e507e733cc5))
+
+- **graph-tools**: Read the triple store, never the read model, from a tool's loop
+  ([#1409](https://github.com/jupyter-naas/abi/pull/1409),
+  [`cdd1102`](https://github.com/jupyter-naas/abi/commit/cdd1102ccec0091d24266c6e118e3e507e733cc5))
+
+- **nexus**: The old Network URL opens the explorer; a column closed under the chat pane stays
+  closed ([#1409](https://github.com/jupyter-naas/abi/pull/1409),
+  [`cdd1102`](https://github.com/jupyter-naas/abi/commit/cdd1102ccec0091d24266c6e118e3e507e733cc5))
+
+### Features
+
+- **nexus**: Files' Recents offer "See less", back to the first three
+  ([#1409](https://github.com/jupyter-naas/abi/pull/1409),
+  [`cdd1102`](https://github.com/jupyter-naas/abi/commit/cdd1102ccec0091d24266c6e118e3e507e733cc5))
+
+- **nexus**: Remove the Network page; the Knowledge Graph agent knows the explorer
+  ([#1409](https://github.com/jupyter-naas/abi/pull/1409),
+  [`cdd1102`](https://github.com/jupyter-naas/abi/commit/cdd1102ccec0091d24266c6e118e3e507e733cc5))
+
+- **nexus**: The chat pane frees the screen: opening it closes the left panel
+  ([#1409](https://github.com/jupyter-naas/abi/pull/1409),
+  [`cdd1102`](https://github.com/jupyter-naas/abi/commit/cdd1102ccec0091d24266c6e118e3e507e733cc5))
+
+
 ## v8.10.0 (2026-12-18)
 
 ### Bug Fixes
