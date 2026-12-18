@@ -220,6 +220,23 @@ An administrator sees Nexus as another person, read-only, in one workspace (serv
 - **Decision: the person replaces the viewer in the store, not beside it.** Consequences: no component needs to know about views to show the person; a component that must act as the viewer (Stop, sign-out) reads `viewer` or uses the session as it is.
 - Tests: `lib/view-flag.test.ts` (flag, guard script, storages, middleware), `stores/auth-view.test.ts`, `components/view-as/*.test.ts`, `components/access/people/{person,view-as-control}.test.ts`, `contexts/websocket-context.test.ts`.
 
+### Decision: data reads are bounded (#2065)
+
+`authFetch` set no timeout: during an API outage a read nobody answered kept its page loading for ever (Ontology stayed on "Loading ontologies…" for more than 40 s), and the page's own error state and Try again were never reached.
+
+Decision:
+
+- A GET or HEAD through `authFetch` waits `READ_TIMEOUT_MS` (30 s) for the API's answer, then fails with `ReadTimeoutError` ("The API did not answer within 30 s.", beside the page's Try again). The bound covers the wait for the answer (its headers), not the reading of its body: a long download or a stream that has answered is not cut. The caller's own signal still aborts the request, body included: the two are joined with `AbortSignal.any`, so nothing is added to a signal a poll reuses.
+- Writes have no default bound: a write cut short in the browser may still land on the server. Reads sent by POST (`reads_by_post.py`: SPARQL, the graph explorer) are not bounded either, as on main: a follow-up.
+- A read known to be long names its bound where it is made: `authFetch(url, {}, { timeoutMs: LONG_READ_TIMEOUT_MS })` (10 min) for the ontology export (Ontology › Export, a created ontology's download), the folder archive (Files), the Sheets XLSX export, the graph export (`stores/graph-export.ts`) and the PDF preview of Office files (Files, converted by the server for up to 60 s). `timeoutMs: null` waits for ever.
+- Streams (Live traffic, the Activity feed) use `fetch` directly and are not affected.
+
+Consequences:
+
+- A page whose read fails shows its error state; a retry (its Try again) reads again once the API is back, without a reload. A failed answer is not kept by `resource-cache` nor the ontology list, and `permission-cache` keeps a transient failure 2 seconds at most, so the retry asks the API.
+- A legitimate read slower than 30 s to answer now fails: give it its own bound where it is made, rather than raising the default.
+- Tests: `stores/auth-read-timeout.test.ts` (the bound, writes, named bounds, body not cut, caller abort), `components/ontology/use-ontology-inventory.test.ts` (error after the bound, Try again after recovery).
+
 ## Web styling conventions
 
 This is the most opinionated area of the frontend. The choices below exist because NEXUS is a **tenant-branded product UI**, not a single-theme internal tool.

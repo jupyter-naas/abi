@@ -375,6 +375,51 @@ export async function withAuth(init: RequestInit = {}): Promise<RequestInit> {
   return { ...init, headers, credentials: authCredentials() };
 }
 
+/**
+ * How long a data read (GET, HEAD) waits for the API's answer before it fails (#2065): a read nobody
+ * answers (an outage, a lost connection) ends in the page's error state and its Try again, instead
+ * of loading forever. The bound covers the wait for the answer, not the reading of its body.
+ */
+export const READ_TIMEOUT_MS = 30_000;
+/** The bound of a read known to be long (an export, an archive), named where the read is made. */
+export const LONG_READ_TIMEOUT_MS = 10 * 60_000;
+
+/** A read the API did not answer within its bound. */
+export class ReadTimeoutError extends Error {
+  readonly name = 'ReadTimeoutError';
+  constructor(readonly url: string, readonly timeoutMs: number) {
+    super(`The API did not answer within ${Math.round(timeoutMs / 1000)} s.`);
+  }
+}
+
+const BOUNDED_METHODS = new Set(['GET', 'HEAD']);
+
+/**
+ * `fetch` that gives up waiting for the answer after `timeoutMs` (null: never). The caller's own
+ * signal still aborts it, also while its body is read.
+ */
+async function boundedFetch(url: string, init: RequestInit, timeoutMs: number | null): Promise<Response> {
+  if (timeoutMs === null) return fetch(url, init);
+  const controller = new AbortController();
+  // The caller's signal and the bound's, joined: nothing is added to the caller's signal, which a
+  // poll reuses for every read (one listener a read would pile up).
+  const caller = init.signal;
+  const signal = caller ? AbortSignal.any([caller, controller.signal]) : controller.signal;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal });
+  } catch (error) {
+    if (timedOut) throw new ReadTimeoutError(url, timeoutMs);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface AuthFetchPolicy {
   /**
    * Whether the API's settings cache may answer this GET (`X-Nexus-Cache`). A resource
@@ -383,6 +428,12 @@ export interface AuthFetchPolicy {
    * declared as resources.
    */
   settingsCache?: boolean;
+  /**
+   * How long to wait for the answer (#2065): reads default to `READ_TIMEOUT_MS`, writes to no
+   * bound (a write cut short may still land). A read known to be long names its own
+   * (`LONG_READ_TIMEOUT_MS`); null waits for ever.
+   */
+  timeoutMs?: number | null;
 }
 
 /**
@@ -429,6 +480,8 @@ async function liveAuthFetch(
       ? shouldUseSettingsCache(window.location.pathname, options.method)
       : policy.settingsCache && method === 'GET');
 
+  const timeoutMs = policy.timeoutMs !== undefined ? policy.timeoutMs : BOUNDED_METHODS.has(method) ? READ_TIMEOUT_MS : null;
+
   const current = () => {
     if (permissionGeneration !== undefined) identifyPermissions();
     if (permissionGeneration !== undefined && permissionGeneration !== usePermissionCache.getState().generation) {
@@ -442,7 +495,7 @@ async function liveAuthFetch(
       const { csrfToken } = useAuthStore.getState();
       if (csrfToken && !SAFE_METHODS.has(method)) headers.set(CSRF_HEADER, csrfToken);
       if (useCache) headers.set(SETTINGS_CACHE_HEADER, '1');
-      return fetch(fullUrl, { ...options, headers, credentials: 'include' as const });
+      return boundedFetch(fullUrl, { ...options, headers, credentials: 'include' as const }, timeoutMs);
     });
   };
 
