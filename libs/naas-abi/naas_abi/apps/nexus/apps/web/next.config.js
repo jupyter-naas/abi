@@ -63,6 +63,12 @@ const nextConfig = {
         destination: '/workspace/:workspaceId/graph/explorer',
         permanent: true,
       },
+      // Account › Notifications saved nothing and was removed.
+      {
+        source: '/account/notifications',
+        destination: '/account/profile',
+        permanent: true,
+      },
     ];
   },
   async rewrites() {
