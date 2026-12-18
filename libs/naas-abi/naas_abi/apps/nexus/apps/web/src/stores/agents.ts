@@ -284,7 +284,10 @@ export const useAgentsStore = create<AgentsState>()(
           }
         }
         if (!sameWorkspace) {
-          set({ agents: [], agentsWorkspaceId: workspaceId });
+          // The roster held is another workspace's: what was read of this one goes with it, so a
+          // page does not take an earlier read for this one while it is read again (#2064).
+          const { [workspaceId]: _heldBefore, ...lastFetchedAt } = get().lastFetchedAt;
+          set({ agents: [], agentsWorkspaceId: workspaceId, lastFetchedAt });
         }
 
         try {

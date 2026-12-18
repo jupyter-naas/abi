@@ -137,6 +137,7 @@ export default function PlatformSettingsLayout({ children }: { children: React.R
           <SettingsShellHeader
             detailTitle={showMobileDetail ? detailTitle : null}
             tabs={showMobileDetail ? undefined : tabs}
+            tabsPending={!showMobileDetail && !pagesReady}
             onBack={handleBack}
             backAriaLabel={showMobileDetail ? 'Back' : 'Back to workspace'}
           />

@@ -104,6 +104,7 @@ export default function SettingsLayout({
         <SettingsShellHeader
           detailTitle={showMobileDetail ? (item?.label ?? null) : null}
           tabs={showMobileDetail ? undefined : tabs}
+          tabsPending={!showMobileDetail && !pagesReady}
           onBack={handleBack}
           backAriaLabel={showMobileDetail ? 'Back to settings' : 'Back to workspace'}
         />

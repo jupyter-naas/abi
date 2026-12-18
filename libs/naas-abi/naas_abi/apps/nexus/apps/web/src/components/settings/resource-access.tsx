@@ -1,5 +1,6 @@
 'use client';
 
+import { StatusLine } from '@/components/ui/status-line';
 import { WORKSPACE_PAGE_DESCRIPTIONS } from '@/components/settings/settings-page-descriptions';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
@@ -281,11 +282,7 @@ export function ResourceAccessEditor({
           <span role="alert">{error}</span>
         </Notice>
       )}
-      {notice && (
-        <p className="text-xs text-muted-foreground" role="status" data-resource-notice="">
-          {notice}
-        </p>
-      )}
+      <StatusLine marker="resource-notice">{notice}</StatusLine>
       {loading ? (
         <Loading label={`Loading ${title.toLowerCase()}…`} />
       ) : (
