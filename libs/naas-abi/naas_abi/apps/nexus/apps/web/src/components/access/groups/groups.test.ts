@@ -269,10 +269,12 @@ describe('GroupsView at a workspace', () => {
     expect(input('Owned by')).toBeNull();
     expect(input('Kind')).toBeNull();
     expect(input('ID')).toBeNull();
-    // Above Info: its name, its id, what it is.
+    // Above Info: its name, Copy id, what it is.
     const header = document.querySelector('[data-group-detail] [data-instance-header]');
     expect(header?.querySelector('[data-instance-name]')?.textContent).toBe(owned.name);
-    expect(header?.querySelector('[data-instance-ids]')?.textContent).toBe(owned.id);
+    // Its id is behind Copy id, not printed.
+    expect(header?.querySelector('[data-instance-ids]')).toBeNull();
+    expect(header?.querySelector('button[aria-label="Copy id"]')).not.toBeNull();
     expect(header?.querySelector('[data-instance-meta]')?.textContent).toContain('Owned by');
     expect(header?.querySelector('[data-action="save"]')).not.toBeNull();
   });

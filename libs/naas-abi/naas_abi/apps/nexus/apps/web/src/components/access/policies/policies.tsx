@@ -377,7 +377,6 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
       {depth > 0 && <CornerDownRight size={12} className="access-policy-tree-mark" aria-label="Sub-policy" />}
       <NameCell
         name={policy.name}
-        detail={policy.id}
         badge={
           <>
             {managedMark(policy) && (
@@ -565,7 +564,7 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
                   {...rowOpener(() => void openPolicy(h.id))}
                 >
                   <td>
-                    <NameCell name={h.name} detail={h.id} />
+                    <NameCell name={h.name} />
                   </td>
                   <td>{h.holders}</td>
                 </tr>

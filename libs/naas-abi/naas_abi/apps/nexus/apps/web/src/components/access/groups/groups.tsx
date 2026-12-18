@@ -237,7 +237,7 @@ export function GroupsView({
                 {...rowOpener(() => setSelected(group.id))}
               >
                 <td>
-                  <NameCell name={group.name ?? group.id} detail={group.id} />
+                  <NameCell name={group.name ?? group.id} />
                 </td>
                 <td data-group-kind={groupKind(group)}>{kindOf(group)}</td>
                 <td>{scopeLabel(group.owner_scope ?? PLATFORM)}</td>
