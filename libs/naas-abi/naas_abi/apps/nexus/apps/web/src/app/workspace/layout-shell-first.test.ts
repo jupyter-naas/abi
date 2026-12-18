@@ -86,4 +86,12 @@ describe('the workspace shell on a direct URL (#2063)', () => {
     expect(mounted.host.querySelector('[data-shell] [data-page]')?.textContent).toBe('Search');
     expect(PAGE.mounts).toBe(1);
   });
+
+  it("takes the workspace the URL names, not the one this browser last used, before they are read", async () => {
+    useWorkspaceStore.setState({ currentWorkspaceId: 'ws-other', workspaces: [{ id: 'ws-other' } as never] });
+    mounted = await mount(Shell, {});
+    await mounted.flush();
+    // Its colors and rail links are the URL's workspace's (#2063), never the last used one's.
+    expect(useWorkspaceStore.getState().currentWorkspaceId).toBe('ws-1');
+  });
 });

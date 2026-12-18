@@ -8,7 +8,8 @@ const css = readFileSync(join(__dirname, 'globals.css'), 'utf8');
 
 describe('the workspace accent before the workspace is known', () => {
   it("falls back to the platform's primary", () => {
-    expect(css).not.toMatch(/var\(--workspace-accent,\s*#22c55e\)/);
+    // Any fallback chain of the workspace's colors, however nested.
+    expect(css).not.toMatch(/var\(--workspace-(accent|primary)[^;]*#22c55e/);
     expect(css).toContain('var(--workspace-accent, hsl(var(--primary)))');
   });
 });

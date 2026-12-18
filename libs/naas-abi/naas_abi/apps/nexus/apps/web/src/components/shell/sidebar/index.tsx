@@ -489,8 +489,8 @@ export function Sidebar() {
   }, [overflowSections, setSidebarNavOrder, sidebarNavOrder, visibleSections]);
 
   // A modified or middle press is the browser's: the link opens in a new tab or window (#2063).
-  const opensElsewhere = (e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }) =>
-    e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
+  const opensElsewhere = (e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) =>
+    e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey;
 
   const onItemPointerDown = (section: SectionDef, e: React.PointerEvent<HTMLElement>) => {
     if (opensElsewhere(e)) return;

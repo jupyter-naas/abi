@@ -452,7 +452,7 @@ aside.glass :focus-visible {
 .bg-workspace-accent-30 {
   background-color: color-mix(
     in srgb,
-    var(--workspace-accent, var(--workspace-primary, #22c55e)) 30%,
+    var(--workspace-accent, var(--workspace-primary, hsl(var(--primary)))) 30%,
     transparent
   );
 }
