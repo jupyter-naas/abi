@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 
 import { FEATURE_SCOPES, WEB_ENGINES } from '@/lib/search-scopes';
@@ -42,15 +42,31 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => ({ get: (key: string) => (key === 'policy' ? NAV.policy : key === 'topic' ? NAV.topic : null) }),
   usePathname: () => '/workspace/ws-1/settings/search',
 }));
+// The topics store as it stands: read for ws-1 unless a test says otherwise.
+const STORE = vi.hoisted(() => ({
+  workspaceId: 'ws-1' as string | null,
+  topics: [] as unknown[],
+  disabledScopes: [] as string[],
+  loading: false,
+  error: null as string | null,
+  loads: 0,
+}));
+// One function, as the store's: the page's read effect depends on it.
+const LOAD = vi.hoisted(() => async () => {
+  STORE.loads += 1;
+});
 vi.mock('@/stores/search-topics', () => ({
   useSearchTopicsStore: () => ({
-    topics: TOPICS,
-    disabledScopes: [],
-    setDisabledScopes: () => undefined,
+    workspaceId: STORE.workspaceId,
+    topics: STORE.topics,
+    disabledScopes: STORE.disabledScopes,
+    setDisabledScopes: (ids: string[]) => {
+      STORE.disabledScopes = ids;
+    },
     canEdit: true,
-    loading: false,
-    error: null,
-    load: async () => undefined,
+    loading: STORE.loading,
+    error: STORE.error,
+    load: LOAD,
     replace: () => undefined,
     remove: () => undefined,
   }),
@@ -65,8 +81,10 @@ vi.mock('@/stores/auth', async (importOriginal) => ({
 const API = vi.hoisted(() => ({
   save: vi.fn(async (_ws: string, topic: Record<string, unknown>) => topic),
   setScopeEnabled: vi.fn(async () => ({ disabled_scopes: [] })),
+  setScopesEnabled: vi.fn(async (_ws: string, _changes: Record<string, boolean>) => ({ disabled_scopes: [] as string[] })),
 }));
 vi.mock('@/lib/search-topics-api', () => ({
+  SCOPE_CHANGES_MAX: 50,
   TopicApiError: class extends Error {},
   topicsApi: { contract: async () => ({}), ...API },
 }));
@@ -76,6 +94,12 @@ import { SearchSettingsView } from './search-settings';
 import { pickColumnFilter as filterColumn } from '@/lib/testing/column-filter';
 
 let mounted: Mounted | null = null;
+beforeEach(() => {
+  Object.assign(STORE, { workspaceId: 'ws-1', topics: TOPICS, disabledScopes: [], loading: false, error: null, loads: 0 });
+  API.save.mockClear();
+  API.setScopeEnabled.mockClear();
+  API.setScopesEnabled.mockClear();
+});
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
@@ -201,5 +225,61 @@ describe('Workspace settings › Search', () => {
       NAV.topic = null;
       NAV.replaced = [];
     }
+  });
+});
+
+describe('Workspace settings › Search while it reads (#2064)', () => {
+  const badge = () => mounted!.host.querySelector('h2')?.nextElementSibling?.textContent ?? null;
+
+  it('shows loading and no count until the topics are read, then every entry', async () => {
+    // The topics of another workspace are held; ws-1's are being read.
+    Object.assign(STORE, { workspaceId: 'ws-other', topics: [], loading: true });
+    mounted = await mount(SearchSettingsPage, {});
+    await mounted.flush();
+    expect(mounted.host.textContent).toContain('Loading search…');
+    expect(mounted.host.querySelectorAll('[data-entry]')).toHaveLength(0);
+    expect(badge()).toBeNull();
+  });
+
+  it('says a failed read failed, with Try again, instead of a table of features alone', async () => {
+    Object.assign(STORE, { topics: [], error: 'Could not load search topics' });
+    mounted = await mount(SearchSettingsPage, {});
+    await mounted.flush();
+    expect(mounted.host.querySelector('[role="alert"]')?.textContent).toContain('Could not load search topics');
+    expect(mounted.host.querySelectorAll('[data-entry]')).toHaveLength(0);
+    expect(badge()).toBeNull();
+    const before = STORE.loads;
+    await mounted.click(mounted.host.querySelector('[data-action="retry"]'));
+    expect(STORE.loads).toBe(before + 1);
+  });
+
+  it('enables the sources selected in one write, and shows them on', async () => {
+    const off = WEB_ENGINES.map((engine) => `web.${engine.id}`);
+    Object.assign(STORE, { disabledScopes: off });
+    API.setScopesEnabled.mockImplementation(async () => ({ disabled_scopes: [] }));
+    mounted = await mount(SearchSettingsPage, {});
+    await mounted.flush();
+    await filterColumn(mounted, 'group', 'Web');
+    await mounted.click(mounted.host.querySelector('thead input[data-action="select-all"]'));
+    await mounted.click(mounted.host.querySelector('[data-bulk-action="on"]'));
+    const confirm = [...document.querySelectorAll<HTMLButtonElement>('[data-bulk-confirm] button')].find(
+      (b) => b.textContent === 'Enable',
+    )!;
+    await mounted.click(confirm);
+    await mounted.flush();
+    // One write for every source, not one per row.
+    expect(API.setScopeEnabled).not.toHaveBeenCalled();
+    expect(API.setScopesEnabled).toHaveBeenCalledTimes(1);
+    expect(API.setScopesEnabled.mock.calls[0][1]).toEqual(Object.fromEntries(off.map((id) => [id, true])));
+    expect(mounted.host.querySelector('[data-search-notice]')?.textContent).toBe(
+      `${off.length} entries enabled.`,
+    );
+    // The table shows the answer, without a reload.
+    await mounted.unmount();
+    mounted = await mount(SearchSettingsPage, {});
+    await mounted.flush();
+    await filterColumn(mounted, 'group', 'Web');
+    const engine = WEB_ENGINES[0];
+    expect((mounted.host.querySelector(`[aria-label="${engine.label} enabled"]`) as HTMLInputElement).checked).toBe(true);
   });
 });
