@@ -43,7 +43,7 @@ import {
   type FileSortKey,
   type SortDirection,
 } from '@/stores/files';
-import { authFetch, useAuthStore } from '@/stores/auth';
+import { authFetch, useAuthStore, LONG_READ_TIMEOUT_MS } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { usePrompt, useConfirm } from '@/components/ui/dialogs';
 import { PdfViewer } from '@/components/files/pdf-viewer';
@@ -1345,7 +1345,8 @@ function FilesBrowser() {
     try {
       const encodedPath = folder.path.split('/').map(encodeURIComponent).join('/');
       const result = await downloadBlob(
-        () => authFetch(`/api/files/archive/${encodedPath}?${fileQueryParams}`),
+        // A folder archive: a long read, under its own bound (#2065).
+        () => authFetch(`/api/files/archive/${encodedPath}?${fileQueryParams}`, {}, { timeoutMs: LONG_READ_TIMEOUT_MS }),
         'folder',
       );
       if (result.ok) saveBlobToDesktop(result.blob, `${folder.name}.zip`);
