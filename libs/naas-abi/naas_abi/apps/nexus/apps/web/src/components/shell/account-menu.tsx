@@ -220,16 +220,19 @@ export function AccountMenu({
             Account
           </Link>
 
-          <Link
-            href={settingsHref}
-            role="menuitem"
-            data-account-row="settings"
-            className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-muted"
-            onClick={() => setOpen(false)}
-          >
-            <Settings size={14} className="shrink-0 text-muted-foreground" />
-            Settings
-          </Link>
+          {/* A phone has Account settings only (#2094, D3): the row above. */}
+          {placement === 'dock' && (
+            <Link
+              href={settingsHref}
+              role="menuitem"
+              data-account-row="settings"
+              className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-muted"
+              onClick={() => setOpen(false)}
+            >
+              <Settings size={14} className="shrink-0 text-muted-foreground" />
+              Settings
+            </Link>
+          )}
 
           <button
             type="button"

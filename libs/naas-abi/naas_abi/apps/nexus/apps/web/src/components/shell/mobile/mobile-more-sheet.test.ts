@@ -8,12 +8,6 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: (href: string) => world.pushed.push(href), prefetch: () => undefined }),
   usePathname: () => world.path,
 }));
-// No network: a member's IAM read (Settings access) answers nothing, and never signs out,
-// which would clear the Settings memory under a later test.
-vi.mock('@/stores/auth', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/stores/auth')>()),
-  authFetch: async () => new Response(null, { status: 404 }),
-}));
 
 import { useWorkspaceStore } from '@/stores/workspace';
 import { rememberFeaturePath } from '@/lib/feature-return-path';
@@ -68,9 +62,6 @@ describe('the phone More sheet', () => {
       Home: '/workspace/ws-1/home',
       Maps: '/workspace/ws-1/maps',
       Search: '/workspace/ws-1/search',
-      Ontology: '/workspace/ws-1/ontology',
-      'Knowledge Graph': '/workspace/ws-1/graph/explorer',
-      Datasets: '/workspace/ws-1/datasets',
       Slides: '/workspace/ws-1/slides',
       Documents: '/workspace/ws-1/documents',
       Sheets: '/workspace/ws-1/sheets',
@@ -86,9 +77,7 @@ describe('the phone More sheet', () => {
 
   it('reopens the page a feature was left on in this tab', async () => {
     const left: [string, Parameters<typeof rememberFeaturePath>[1], string][] = [
-      ['Datasets', 'datasets', '/workspace/ws-1/datasets/ds-9?tab=schema'],
-      ['Knowledge Graph', 'graph', '/workspace/ws-1/graph/explorer?view=table'],
-      ['Ontology', 'ontology', '/workspace/ws-1/ontology?class=Person'],
+      ['Maps', 'maps', '/workspace/ws-1/maps/ds-9'],
       ['Documents', 'documents', '/workspace/ws-1/documents/doc-1'],
       ['Sheets', 'sheets', '/workspace/ws-1/sheets?open=sheet-2'],
       ['Tasks', 'tasks', '/workspace/ws-1/tasks?iteration=3'],
@@ -115,6 +104,19 @@ describe('the phone More sheet', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('leaves out the features that are desktop-only on a phone (D1)', async () => {
+    inWorkspace({ code: true });
+    await show();
+    for (const label of ['Code', 'Ontology', 'Knowledge Graph', 'Datasets', 'Vectors']) {
+      expect(labels()).not.toContain(label);
+    }
+  });
+
+  it('leaves out the bottom bar tabs', async () => {
+    await show();
+    for (const label of ['Chat', 'Files', 'Apps']) expect(labels()).not.toContain(label);
+  });
+
   it('offers Documents, Sheets, Tasks and Orchestrations with their feature', async () => {
     await show();
     expect(labels()).toEqual(expect.arrayContaining(ADDED));
@@ -139,27 +141,23 @@ describe('the phone More sheet', () => {
   });
 
   describe('Settings', () => {
-    it('opens the list of Settings when no Settings page is remembered', async () => {
+    it('opens the Account list on a phone (D3)', async () => {
       await show();
-      expect(await tap('Settings')).toBe('/workspace/ws-1/settings');
+      expect(await tap('Settings')).toBe('/account');
     });
 
-    it('reopens the last Settings page, at any level', async () => {
-      rememberSettingsPath('/workspace/ws-1/settings/users');
+    it('reopens the last Account page of this tab', async () => {
+      rememberSettingsPath('/account/security');
       await show();
-      expect(await tap('Settings')).toBe('/workspace/ws-1/settings/users');
+      expect(await tap('Settings')).toBe('/account/security');
+    });
+
+    it('never opens a workspace, organization or platform level: they are desktop-only', async () => {
+      rememberSettingsPath('/account/profile');
+      rememberSettingsPath('/workspace/ws-1/settings/users');
       rememberSettingsPath('/organizations/acme/settings/general');
       await show();
-      expect(await tap('Settings')).toBe('/organizations/acme/settings/general');
-      rememberSettingsPath('/account/profile');
-      await show();
       expect(await tap('Settings')).toBe('/account/profile');
-    });
-
-    it("does not reopen another workspace's settings from this one", async () => {
-      rememberSettingsPath('/workspace/ws-2/settings/users');
-      await show();
-      expect(await tap('Settings')).toBe('/workspace/ws-1/settings');
     });
   });
 });
