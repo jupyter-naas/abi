@@ -121,6 +121,41 @@
 
 <!-- version list -->
 
+## v8.9.1 (2026-12-18)
+
+### Bug Fixes
+
+- **nexus**: A slug URL on mobile no longer lands on the first workspace
+  ([#2062](https://github.com/jupyter-naas/abi/pull/2062),
+  [`4ad2945`](https://github.com/jupyter-naas/abi/commit/4ad29457b35154264814f2a8cc622110a9de70a8))
+
+### Chores
+
+- **deps**: Bump @types/node and the npm minor and patch group in Nexus
+  ([#2045](https://github.com/jupyter-naas/abi/pull/2045),
+  [`7b7219d`](https://github.com/jupyter-naas/abi/commit/7b7219dca5b7df1152c2978f21723e32ac32907c))
+
+- **deps**: Bump five GitHub Actions, pinned by commit
+  ([#2045](https://github.com/jupyter-naas/abi/pull/2045),
+  [`7b7219d`](https://github.com/jupyter-naas/abi/commit/7b7219dca5b7df1152c2978f21723e32ac32907c))
+
+- **deps**: Bump structlog to 26.1.0 and redis to 8.1.0 in the Nexus API
+  ([#2045](https://github.com/jupyter-naas/abi/pull/2045),
+  [`7b7219d`](https://github.com/jupyter-naas/abi/commit/7b7219dca5b7df1152c2978f21723e32ac32907c))
+
+- **deps**: Bump the ABI, IdP and Nexus base images
+  ([#2045](https://github.com/jupyter-naas/abi/pull/2045),
+  [`7b7219d`](https://github.com/jupyter-naas/abi/commit/7b7219dca5b7df1152c2978f21723e32ac32907c))
+
+- **deps**: Lock the workspace packages at their released versions
+  ([#2045](https://github.com/jupyter-naas/abi/pull/2045),
+  [`7b7219d`](https://github.com/jupyter-naas/abi/commit/7b7219dca5b7df1152c2978f21723e32ac32907c))
+
+- **deps-dev**: Bump mypy to 2.4.1 and pyrefly to 1.5.3
+  ([#2045](https://github.com/jupyter-naas/abi/pull/2045),
+  [`7b7219d`](https://github.com/jupyter-naas/abi/commit/7b7219dca5b7df1152c2978f21723e32ac32907c))
+
+
 ## v8.9.0 (2026-12-18)
 
 ### Features
