@@ -121,6 +121,25 @@
 
 <!-- version list -->
 
+## v8.8.0 (2026-12-18)
+
+### Bug Fixes
+
+- **nexus**: Every ontology keeps the created ontologies, and switching it off names no file
+  ([#2017](https://github.com/jupyter-naas/abi/pull/2017),
+  [`665b539`](https://github.com/jupyter-naas/abi/commit/665b53953abc299c5fa0a444e6eec72f6eb8a052))
+
+### Features
+
+- **nexus**: Offer every ontology file to a workspace as one ref
+  ([#2017](https://github.com/jupyter-naas/abi/pull/2017),
+  [`665b539`](https://github.com/jupyter-naas/abi/commit/665b53953abc299c5fa0a444e6eec72f6eb8a052))
+
+- **nexus**: Offer every ontology file to a workspace as one ref (#2016)
+  ([#2017](https://github.com/jupyter-naas/abi/pull/2017),
+  [`665b539`](https://github.com/jupyter-naas/abi/commit/665b53953abc299c5fa0a444e6eec72f6eb8a052))
+
+
 ## v8.7.0 (2026-12-17)
 
 ### Features
