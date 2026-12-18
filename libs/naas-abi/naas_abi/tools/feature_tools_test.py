@@ -57,14 +57,15 @@ def test_graph_defaults_to_the_open_graph() -> None:
 class _FakeGraphService:
     """GraphService stand-in: refuses reads without a scope, like the real one."""
 
-    def __init__(self, scope=None) -> None:
+    def __init__(self, scope=None, read_model="the API's pool") -> None:
         self.access_scope = scope
+        self.read_model = read_model
 
     def _get_catalog_store(self) -> str:
         return "catalog"
 
     def for_scope(self, scope) -> _FakeGraphService:
-        return _FakeGraphService(scope)
+        return _FakeGraphService(scope, self.read_model)
 
     async def list_graphs(self, *, workspace_id: str):
         if self.access_scope is None:
@@ -105,6 +106,18 @@ def test_graph_tools_read_through_the_callers_workspace_scope(monkeypatch) -> No
 
     assert loads == [("catalog", "ws-1", "user-1")]
     assert [g["id"] for g in out["packs"][0]["graphs"]] == ["sales", "hr"]
+
+
+def test_graph_tools_never_reach_the_read_model_from_their_own_loop(
+    monkeypatch,
+) -> None:
+    # The read model runs on the API's database pool, bound to the API's event loop;
+    # a tool runs its coroutines on a loop of its own (`run`).
+    _patch_graph_scope(monkeypatch)
+
+    service = graph_tools._scoped_service("user-1", "ws-1")
+
+    assert service.read_model is None
 
 
 def test_graph_tools_stop_at_the_membership_check(monkeypatch) -> None:

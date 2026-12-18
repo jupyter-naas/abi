@@ -68,7 +68,12 @@ def _scoped_service(user_id: str, workspace_id: str) -> Any | dict[str, str]:
     scope = run_db(_scope)
     if isinstance(scope, dict):
         return scope
-    return service.for_scope(scope)
+    scoped = service.for_scope(scope)
+    # The tools run their coroutines on a loop of their own (``run``). The graph read
+    # model reads through the API's database pool, bound to the API's loop: used from
+    # another loop, its connections break. Read the triple store instead.
+    scoped.read_model = None
+    return scoped
 
 
 def _workspace_graphs(service: Any, workspace_id: str) -> list[Any]:
