@@ -85,7 +85,7 @@ import { autoTitleOpenDeckIfNeeded } from '@/lib/slides-project-actions';
 import { slidesOpenDeckBranch, slidesOpenDeckPath } from '@/lib/slides-pane-conversation';
 import { sheetsOpenWorkbookBranch, sheetsOpenWorkbookPath } from '@/lib/sheets-pane-conversation';
 import { ContextUsageMeter } from './context-usage-meter';
-import { appOrigins, isAppOrigin, isPdfUrl, opensInPreview, PREVIEW_FRAME_SANDBOX } from './citation-frames';
+import { isPdfUrl } from './citation-frames';
 import { BreakableUrl, isUrlText } from './url-wrap';
 import { ChatTable, ChatTableCell } from './chat-table';
 import { useIsMobile } from '@/hooks/use-is-mobile';
@@ -240,106 +240,6 @@ function collectCitationUrls(
 /** The side panel's size; none in the phone sheet, which fills the screen. */
 function panelSize(width?: number): React.CSSProperties | undefined {
   return width === undefined ? undefined : { width, minWidth: 280, maxWidth: 900, flex: 'none' };
-}
-
-/** Right-side preview panel.
- *  Loads the URL directly in an iframe.
- *  If the site blocks embedding (empty contentDocument on load), closes the
- *  panel and opens the URL in a new browser tab instead.
- */
-function PreviewPanel({ url, onClose, width }: { url: string; onClose: () => void; width?: number }) {
-  // A page of this app or of the API is never framed: the panel links to it instead.
-  const framable = typeof window !== 'undefined' && !isAppOrigin(url, appOrigins(getApiBase()));
-  const [reloadKey, setReloadKey] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
-  const iframeRef = useRef<HTMLIFrameElement>(null);
-  const domain = (() => { try { return new URL(url).hostname; } catch { return url; } })();
-
-  useEffect(() => {
-    setIsLoading(true);
-    setReloadKey((k) => k + 1);
-  }, [url]);
-
-  const handleLoad = useCallback(() => {
-    try {
-      const doc = iframeRef.current?.contentDocument;
-      // Accessible + empty body = browser blocked the embed (X-Frame-Options / CSP).
-      // A cross-origin page that loaded successfully throws SecurityError here instead.
-      if (doc && (!doc.body || doc.body.innerHTML === '')) {
-        onClose();
-        window.open(url, '_blank', 'noopener,noreferrer');
-        return;
-      }
-    } catch {
-      // SecurityError = cross-origin page loaded fine — keep the panel open.
-    }
-    setIsLoading(false);
-  }, [url, onClose]);
-
-  const handleReload = () => {
-    setIsLoading(true);
-    setReloadKey((k) => k + 1);
-  };
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col border-border bg-background" style={panelSize(width)}>
-      {/* Header */}
-      <div className="flex items-center gap-1.5 border-b border-border px-3 py-2">
-        <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{domain}</span>
-        <a
-          href={url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="chat-touch-target flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-          title="Open in new tab"
-        >
-          <ExternalLink size={14} />
-        </a>
-        <button
-          type="button"
-          onClick={handleReload}
-          className="chat-touch-target flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-          title="Reload"
-        >
-          <RefreshCw size={13} />
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          className="chat-touch-target flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-          title="Close"
-        >
-          <X size={14} />
-        </button>
-      </div>
-
-      {/* Body */}
-      <div className="relative flex-1">
-        {isLoading && framable && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-background">
-            <Loader2 size={20} className="animate-spin text-muted-foreground" />
-          </div>
-        )}
-        {!framable && (
-          <div className="flex h-full items-center justify-center p-4 text-xs text-muted-foreground">
-            <a href={url} target="_blank" rel="noopener noreferrer" className="underline">
-              Open in a new tab
-            </a>
-          </div>
-        )}
-        {framable && <iframe
-          key={reloadKey}
-          ref={iframeRef}
-          src={url}
-          title={domain}
-          className="h-full w-full border-none"
-          sandbox={PREVIEW_FRAME_SANDBOX}
-          referrerPolicy="no-referrer"
-          onLoad={handleLoad}
-        />}
-      </div>
-    </div>
-  );
 }
 
 /** Right-side PDF preview panel.
@@ -2877,15 +2777,11 @@ export function ChatInterface({
     />
   );
 
-  // The PDF viewer or the page preview: a side panel of `width` on desktop,
+  // The PDF viewer: a side panel of `width` on desktop,
   // the whole sheet on a phone.
   const closePreview = () => setPreviewUrl(null);
   const renderPreview = (width?: number) =>
-    previewUrl && isPdfUrl(previewUrl) ? (
-      <PdfPreviewPanel url={previewUrl} onClose={closePreview} width={width} />
-    ) : previewUrl ? (
-      <PreviewPanel url={previewUrl} onClose={closePreview} width={width} />
-    ) : null;
+    previewUrl ? <PdfPreviewPanel url={previewUrl} onClose={closePreview} width={width} /> : null;
 
   return (
     <div className="relative flex h-full min-h-0 flex-1">
@@ -3470,7 +3366,7 @@ export function ChatInterface({
         className="fixed inset-0 z-[300] flex flex-col bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
         role="dialog"
         aria-modal="true"
-        aria-label="Link preview"
+        aria-label="PDF preview"
       >
         {renderPreview()}
       </div>
@@ -3991,9 +3887,6 @@ const MessageBubble = React.memo(function MessageBubble({
     );
   }, [isUser, responseForDisplay, isStillProcessing, message.toolCalls, message.sources]);
 
-  // Read only once the list is open: the origins need the window.
-  const sourceOrigins = sourcesExpanded ? appOrigins(getApiBase()) : [];
-
   // Strip trailing "Sources" blocks so they don't render inline — the
   // collapsible panel below handles display.
   const responseForRender = useMemo(() => {
@@ -4327,9 +4220,9 @@ const MessageBubble = React.memo(function MessageBubble({
             {sourcesExpanded && (
               <div className="mt-2 space-y-1">
                 {contentUrls.map((url, i) => {
-                  // Decided from the URL alone: nothing is fetched before the
-                  // person opens a link (see citation-frames.ts).
-                  const inPreview = opensInPreview(url, sourceOrigins);
+                  // A PDF opens in the viewer, a page in a new tab; nothing is
+                  // fetched before the person opens it (citation-frames.ts).
+                  const inPreview = isPdfUrl(url);
                   const displayUrl = url.split('?')[0];
                   return (
                     <button
