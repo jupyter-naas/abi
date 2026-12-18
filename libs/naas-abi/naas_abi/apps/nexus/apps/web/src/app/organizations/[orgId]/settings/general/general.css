@@ -109,6 +109,12 @@
   box-shadow: 0 8px 24px hsl(var(--foreground) / 0.12);
 }
 
+/* Two bars at once (Settings › Features: levels changed, then rows selected): the batch bar
+   sits above the unsaved one, so Discard stays in reach (#2067). */
+body:has(.org-settings-general-draft:not([data-bulk-bar])) .org-settings-general-draft[data-bulk-bar] {
+  bottom: calc(var(--space-6) + var(--space-12) + var(--space-2) + env(safe-area-inset-bottom, 0px));
+}
+
 .org-settings-general-draft-text {
   margin: 0;
   font-size: var(--font-size-sm);

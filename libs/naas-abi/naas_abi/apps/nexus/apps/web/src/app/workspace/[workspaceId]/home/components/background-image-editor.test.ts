@@ -92,4 +92,13 @@ describe('BackgroundImageEditor (#2067)', () => {
     });
     expect(zoom()).toBe('113%');
   });
+
+  it('does not zoom an external wallpaper shown as it is: the wheel scrolls until it is loaded', async () => {
+    mounted = await mount(Editor, { current: 'https://images.example.org/wallpaper.jpg' });
+    await mounted.flush();
+    await act(async () => {
+      preview().dispatchEvent(new WheelEvent('wheel', { deltaY: -120, ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(zoom()).toBe('100%');
+  });
 });

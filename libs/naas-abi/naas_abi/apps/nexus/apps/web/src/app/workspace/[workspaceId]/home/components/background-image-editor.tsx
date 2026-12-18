@@ -327,7 +327,8 @@ export function BackgroundImageEditor({
     if (!frame || !previewUrl) return;
     const onWheel = (event: WheelEvent) => {
       const step = wheelZoomStep(event, ZOOM_STEP / 2);
-      if (step === null) return;
+      // An external wallpaper shown as it is (not loaded) is not framed: the wheel scrolls.
+      if (step === null || !canFrameRef.current) return;
       event.preventDefault();
       zoomBy(step);
     };
@@ -359,6 +360,8 @@ export function BackgroundImageEditor({
     'flex h-7 w-7 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40';
   // An external wallpaper shown as it is (not loaded) is not framed here: Load it first.
   const canFrame = Boolean(previewUrl) && busy === null && Boolean(draft || current);
+  const canFrameRef = useRef(canFrame);
+  canFrameRef.current = canFrame;
 
   return (
     <div data-testid="background-image-editor">

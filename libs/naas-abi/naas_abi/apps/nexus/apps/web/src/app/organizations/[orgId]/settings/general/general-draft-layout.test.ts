@@ -23,4 +23,18 @@ describe('the unsaved-changes bar', () => {
     expect(bar).toMatch(/\n\s*background-color: var\(--card-hex\);/);
     expect(bar).toMatch(/\n\s*z-index: /);
   });
+
+  it('lifts the batch bar above the unsaved one when both show (Settings › Features)', () => {
+    const lifted = rule(
+      'body:has(.org-settings-general-draft:not([data-bulk-bar])) .org-settings-general-draft[data-bulk-bar]',
+    );
+    expect(lifted).toMatch(/\n\s*bottom: calc\(/);
+  });
+
+  it('lets the end of a settings page scroll clear of a floating bar', () => {
+    const layout = readFileSync(join(__dirname, '..', 'org-settings-layout.css'), 'utf8');
+    const start = layout.indexOf('\n.org-settings-layout-main:has(.org-settings-general-draft) {');
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(layout.slice(start, layout.indexOf('}', start))).toMatch(/padding-bottom: /);
+  });
 });

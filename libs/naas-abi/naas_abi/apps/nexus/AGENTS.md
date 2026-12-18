@@ -233,7 +233,8 @@ Decision:
 
 Consequences:
 
-- A message or a bar shown over the content can cover the last row in view; the page scrolls under it. Two floating bars at once (unsaved and batch) would overlap: no page shows both today.
+- A bar shown over the content could cover the last row: while one shows, `.org-settings-layout-main` adds room at its end, so the page scrolls clear of it. Settings › Features can show both bars (levels changed, then rows selected): the batch bar then sits above the unsaved one (`body:has(...)`), so Discard stays in reach.
+- The graph individual page (outside Settings) shares the bar: on a phone it floats over the bottom of its content.
 - An external wallpaper is framed after Load (it is then staged), not on opening.
 - A user with a single level loses the held bar once the reads answer (the only shift left).
 - Not done here: the Access pages' own notices (`access-policy-notice`, `access-source-note`) and error notices still take their line when they appear.

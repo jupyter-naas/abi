@@ -3,7 +3,7 @@
 /**
  * The parts of an instance's page under Features (an agent, a skill, a feed, a layer, a topic) that
  * every such form shares, as the General pages: its Save at the top right, faded until something
- * changes, and the "Unsaved changes / Discard changes" bar under the header. The edits themselves
+ * changes, and the "Unsaved changes / Discard changes" bar floating at the bottom of the window. The edits themselves
  * are the page's, kept with `usePageDraft`.
  */
 import { Save } from 'lucide-react';
