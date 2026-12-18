@@ -281,13 +281,14 @@ export function HomeWidgets({
   const squareButton =
     'flex h-7 w-7 items-center justify-center bg-black/60 text-white shadow hover:bg-black/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/70';
 
+  // On a phone (no hover) they show in the edit mode only, so the cards stay clean.
   const controls = (widget: HomeWidget) =>
-    canEdit ? (
+    canEdit && (editing || !isMobile) ? (
       <div
         data-widget-control
         className={cn(
           'absolute right-2 top-2 z-10 flex gap-1 transition-opacity',
-          editing || isMobile ? 'opacity-100' : 'opacity-0 focus-within:opacity-100 group-hover/widget:opacity-100',
+          editing ? 'opacity-100' : 'opacity-0 focus-within:opacity-100 group-hover/widget:opacity-100',
         )}
       >
         <button

@@ -55,7 +55,7 @@ function ClockWidget({ size }: { size: HomeWidgetSize }) {
             ? 'text-6xl font-light tabular-nums'
             : size === 'medium'
               ? 'text-5xl font-light tabular-nums'
-              : 'text-4xl font-light tabular-nums'
+              : 'whitespace-nowrap text-3xl font-light tabular-nums sm:text-4xl'
         }
         suppressHydrationWarning
       >
