@@ -15,9 +15,12 @@ import { useAppsStore } from '@/stores/apps';
 import { useFilesStore } from '@/stores/files';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { fetchCurrentBackgroundImage, parseBackgroundImageUrl } from '@/lib/home-background';
+import { cn } from '@/lib/utils';
+import type { FeatureKey } from '@/lib/feature-access';
 import { BackgroundImageDialog } from './components/background-image-dialog';
 import { DeskWallpaper } from './components/desk-wallpaper';
 import { HomeMenuBar } from './components/home-menu-bar';
+import { HomeWidgets } from './components/home-widgets';
 import { buildHomeFileMenuRows } from './home-desk-nav';
 import { appsForHomeDesk } from './home-desk-apps';
 import { deskSurfaceIcons, resolveDeskImageUrl, type DeskSurfaceId } from './home-desk';
@@ -64,6 +67,23 @@ export default function HomePage() {
   const deskImageUrl = useDeskImageUrl(backgroundImageUrl);
   const canChat = useFeature('chat');
   const canFiles = useFeature('files');
+  const canApps = useFeature('apps');
+  const canUseFeature = useCallback(
+    (feature: FeatureKey) =>
+      (feature === 'chat' && canChat) || (feature === 'files' && canFiles) || (feature === 'apps' && canApps),
+    [canChat, canFiles, canApps],
+  );
+  const [editingWidgets, setEditingWidgets] = useState(false);
+  useEffect(() => setEditingWidgets(false), [currentWorkspaceId]);
+  const allConversations = useWorkspaceStore((s) => s.conversations);
+  const recentConversations = useMemo(
+    () =>
+      allConversations
+        .filter((c) => c.workspaceId === currentWorkspaceId && !c.archived && !c.isDraft)
+        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+        .map((c) => ({ id: c.id, title: c.title, updatedAt: c.updatedAt })),
+    [allConversations, currentWorkspaceId],
+  );
 
   const fetchApps = useAppsStore((s) => s.fetchApps);
   const apps = useAppsStore((s) => s.apps);
@@ -129,6 +149,15 @@ export default function HomePage() {
     ],
   );
 
+  const openConversation = useCallback(
+    (conversationId: string) => {
+      if (!currentWorkspaceId) return;
+      setActivePanelSection('chat');
+      router.push(getWorkspacePath(currentWorkspaceId, `/chat/${conversationId}`));
+    },
+    [currentWorkspaceId, router, setActivePanelSection],
+  );
+
   const fileMenuRows = useMemo(() => {
     if (!currentWorkspaceId) return [];
     return buildHomeFileMenuRows({
@@ -152,6 +181,25 @@ export default function HomePage() {
     openStarred,
   ]);
 
+  const widgets = currentWorkspaceId ? (
+    <HomeWidgets
+      workspaceId={currentWorkspaceId}
+      canEdit={canEditBackground}
+      editing={editingWidgets}
+      onEditingChange={setEditingWidgets}
+      canUse={canUseFeature}
+      isMobile={isMobile}
+      data={{
+        conversations: recentConversations,
+        starred: desktopFiles,
+        apps: desktopApps,
+        onOpenConversation: openConversation,
+        onOpenStarred: openStarred,
+        onOpenApp: openApp,
+      }}
+    />
+  ) : null;
+
   return (
     <div className="flex h-full flex-col">
       <Header
@@ -161,6 +209,7 @@ export default function HomePage() {
             fileMenuRows={fileMenuRows}
             canEditBackground={canEditBackground}
             onEditBackground={() => setBackgroundDialogOpen(true)}
+            onEditWidgets={() => setEditingWidgets(true)}
           />
         }
       />
@@ -180,7 +229,14 @@ export default function HomePage() {
           framing={backgroundFraming}
           className="absolute inset-0"
         />
-        <div className="relative z-10 flex h-full w-full content-start flex-wrap items-start gap-x-7 gap-y-8 overflow-auto p-8">
+        <div className={cn('relative z-10 flex h-full w-full', isMobile ? 'flex-col overflow-auto' : 'flex-row')}>
+        {isMobile && widgets}
+        <div
+          className={cn(
+            'flex min-w-0 flex-1 content-start flex-wrap items-start gap-x-7 gap-y-8 p-8',
+            !isMobile && 'overflow-auto',
+          )}
+        >
           {surfaceIcons.map((section) => (
             <button
               key={section}
@@ -240,6 +296,8 @@ export default function HomePage() {
               </span>
             </button>
           ))}
+        </div>
+        {!isMobile && widgets}
         </div>
       </div>
     </div>

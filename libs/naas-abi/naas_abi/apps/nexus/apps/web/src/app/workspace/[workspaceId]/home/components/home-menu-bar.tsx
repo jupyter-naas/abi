@@ -6,17 +6,20 @@ import type { HomeFileMenuRow } from '../home-desk-nav';
 /**
  * The Home section's app menu bar, sitting in the topnav through
  * `Header nav=`. File lists the same destinations as the desk; Edit holds
- * wallpaper and other home chrome.
+ * the wallpaper and the widgets.
  */
 export function HomeMenuBar({
   fileMenuRows,
   canEditBackground,
   onEditBackground,
+  onEditWidgets,
 }: {
   fileMenuRows: HomeFileMenuRow[];
   /** Workspace owners and admins only; others see the item greyed. */
   canEditBackground: boolean;
   onEditBackground: () => void;
+  /** Home widgets' edit mode; same rights as the wallpaper. */
+  onEditWidgets: () => void;
 }) {
   const fileItems: MenuEntry[] = fileMenuRows.some((row) => row.kind === 'item')
     ? fileMenuRows.map((row) =>
@@ -36,6 +39,12 @@ export function HomeMenuBar({
           disabled: !canEditBackground,
           title: canEditBackground ? undefined : 'Only workspace admins can change the desktop wallpaper',
           onSelect: onEditBackground,
+        }, {
+          id: 'edit-widgets',
+          label: 'Edit widgets…',
+          disabled: !canEditBackground,
+          title: canEditBackground ? undefined : 'Only workspace admins can edit the widgets',
+          onSelect: onEditWidgets,
         }]}
       />
     </MenuBar>
