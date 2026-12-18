@@ -34,8 +34,8 @@ const DEFAULT_OG_IMAGE = '/abi-logo-rounded.png';
 
 const THEMES = new Set(['light', 'dark', 'system']);
 // The theme of a browser that has none stored yet, when the platform sets none.
-const DEFAULT_THEME = 'dark';
-// Past it, a page renders with the defaults (title, dark) rather than wait.
+const DEFAULT_THEME = 'light';
+// Past it, a page renders with the defaults (title, light) rather than wait.
 const TENANT_FETCH_TIMEOUT_MS = 2000;
 
 async function fetchTenantBranding(): Promise<{
