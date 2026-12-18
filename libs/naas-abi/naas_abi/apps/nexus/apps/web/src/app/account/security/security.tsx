@@ -1,7 +1,7 @@
 'use client';
 
-import { AlertTriangle } from 'lucide-react';
 import { AccountPageHeader } from '../components/account-page-header';
+import { AccountSectionCard } from '../components/account-section-card';
 import './security.css';
 
 // No API lists or revokes a person's own sessions, and none deletes their own
@@ -13,16 +13,13 @@ export default function SecurityPage() {
     <div className="account-security-page">
       <AccountPageHeader title="Security" subtitle="Deleting your account" />
 
-      <div className="account-security-danger-card">
-        <div className="account-security-danger-header">
-          <AlertTriangle size={20} />
-          <h3 className="account-security-danger-title">Delete account</h3>
-        </div>
-        <p className="account-security-danger-description">
+      <AccountSectionCard padded>
+        <h3 className="account-security-title">Delete account</h3>
+        <p className="account-security-description">
           A platform administrator deletes accounts, from Settings › Users. Ask yours to
-          delete this one. There is no going back.
+          delete this one.
         </p>
-      </div>
+      </AccountSectionCard>
     </div>
   );
 }
