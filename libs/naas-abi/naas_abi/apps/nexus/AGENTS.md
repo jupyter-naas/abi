@@ -832,11 +832,11 @@ Route parsing lives in `lib/chat-route.ts` and is imported by `workspace-layout.
 
 ### Cited links
 
-An answer's sources are every `http(s)` URL of its text, its tool outputs and its sources, so text an agent read chooses them. `components/chat/citation-frames.ts` decides how they open, from the URL alone (`opensInPreview`): a PDF in the PDF viewer; a page of this app or of the API, a sign-in-only site or a download in a new tab; any other page in the preview panel, whose sandbox never holds `allow-same-origin` and which hands a page that refuses the frame to a new tab. **Nothing leaves the browser for a link the person did not open:** no existence probe (HEAD/GET) and no hidden embeddability frame. They told every cited site the person's IP and cost mobile data on each render (#2096); do not bring them back. Tests: `citation-frames.test.ts`.
+An answer's sources are every `http(s)` URL of its text, its tool outputs and its sources, so text an agent read chooses them. A PDF opens in the PDF viewer (`components/chat/citation-frames.ts`, `isPdfUrl`); any other link opens in a new tab, and nothing is framed. **Nothing leaves the browser for a link the person did not open:** no existence probe (HEAD/GET) and no hidden embeddability frame (#2096). They told every cited site the person's IP on each render, and the frame probe could never succeed (a sandboxed cross-origin frame shows no document), so every page already went to a new tab. Do not bring them back. Tests: `citation-frames.test.ts`.
 
 ### Chat on a phone (#2096)
 
-- The link and PDF preview is a full-screen sheet below 768 px (`useIsMobile`), the resizable side panel above.
+- The PDF preview is a full-screen sheet below 768 px (`useIsMobile`), the resizable side panel above.
 - Markdown tables (`components/chat/chat-table.tsx`) scroll instead of squeezing: numbers and short cells stay on one line (`isCompactCell`), prose cells keep a minimum width, and the side that hides columns fades (`useScrollEdges`, `.chat-scroll-fade`). A link whose text is a URL wraps after its separators (`url-wrap.tsx`).
 - Suggestions are a chip row above the composer on a phone (`SuggestionsBlock compact`); the disclaimer is an "i" in the toolbar on a small or short screen (`composer-disclaimer.tsx`).
 - Small chat controls take `.chat-touch-target` (`chat-components.css`): a 40×40 hit area on a coarse pointer, same look. Controls revealed on hover also show on `(hover: none)`.
