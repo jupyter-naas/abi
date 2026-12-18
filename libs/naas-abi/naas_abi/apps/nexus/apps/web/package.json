@@ -43,7 +43,7 @@
   "devDependencies": {
     "@cloudflare/next-on-pages": "^1.13.0",
     "@types/leaflet": "^1.9.23",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.7",
     "@types/three": "^0.187.0",
