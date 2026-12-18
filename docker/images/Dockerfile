@@ -1,4 +1,4 @@
-FROM python:3.11
+FROM python:3.15
 WORKDIR /app
 
 # Install CA certificates and LibreOffice (headless) for office-document
