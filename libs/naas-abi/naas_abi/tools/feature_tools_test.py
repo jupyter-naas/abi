@@ -132,9 +132,15 @@ def _patch_overview(monkeypatch, metrics: dict, classes: list) -> list[tuple]:
             "classes": classes,
         }
 
+    async def _catalog(self, workspace_id, graph_uris):
+        asked.append(("catalog", workspace_id, graph_uris))
+        # The labels the page shows: the catalog's (rdfs:label), not local names.
+        return {"classes": [{"uri": "urn:Role", "label": "Executive role"}]}
+
     monkeypatch.setattr(
         _FakeGraphService, "explorer_overview", _overview, raising=False
     )
+    monkeypatch.setattr(_FakeGraphService, "explorer_catalog", _catalog, raising=False)
     return asked
 
 
@@ -164,7 +170,10 @@ def test_graph_stats_are_the_counts_the_explorer_shows(monkeypatch) -> None:
 
     out = tools["get_graph_stats"].invoke({"graph": "sales"})
 
-    assert asked == [("ws-1", ["http://x/graph/sales"])]
+    assert asked == [
+        ("ws-1", ["http://x/graph/sales"]),
+        ("catalog", "ws-1", ["http://x/graph/sales"]),
+    ]
     assert out["counts"] == {
         "triples": 1881,
         "instances": 249,
@@ -172,7 +181,7 @@ def test_graph_stats_are_the_counts_the_explorer_shows(monkeypatch) -> None:
         "classes": 27,
         "relations": 545,
     }
-    assert [c["label"] for c in out["top_classes"]] == ["Role", "Person"]
+    assert [c["label"] for c in out["top_classes"]] == ["Executive role", "Person"]
     assert out["computed_at"] == "2026-12-18T10:00:00+00:00"
 
 

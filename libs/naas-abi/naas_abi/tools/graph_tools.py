@@ -176,8 +176,20 @@ def graph_tools() -> list[BaseTool]:
                     "pending": True,
                     "note": "The graph is still being counted. Ask again in a moment.",
                 }
+            # The classes' labels the page shows: the catalog's (their rdfs:label),
+            # where the overview has only their local names.
+            catalog = run(service.explorer_catalog(workspace_id, [target.uri]))
+            labels = {
+                c["uri"]: c["label"]
+                for c in catalog.get("classes", [])
+                if c.get("label")
+            }
             top = sorted(
-                found.get("classes", []), key=lambda c: (-c["count"], c["label"])
+                (
+                    {**c, "label": labels.get(c["uri"]) or c["label"]}
+                    for c in found.get("classes", [])
+                ),
+                key=lambda c: (-c["count"], c["label"]),
             )[:20]
             return {
                 **head,
