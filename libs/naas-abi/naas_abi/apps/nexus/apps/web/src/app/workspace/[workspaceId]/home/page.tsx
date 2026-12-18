@@ -76,6 +76,12 @@ export default function HomePage() {
   const [editingWidgets, setEditingWidgets] = useState(false);
   useEffect(() => setEditingWidgets(false), [currentWorkspaceId]);
   const allConversations = useWorkspaceStore((s) => s.conversations);
+  const syncWorkspaceConversations = useWorkspaceStore((s) => s.syncWorkspaceConversations);
+  // The Recent conversations widget reads them: the workspace layout loads them only
+  // for the chat pages and the context panel.
+  useEffect(() => {
+    if (currentWorkspaceId && canChat) void syncWorkspaceConversations(currentWorkspaceId);
+  }, [currentWorkspaceId, canChat, syncWorkspaceConversations]);
   const recentConversations = useMemo(
     () =>
       allConversations
