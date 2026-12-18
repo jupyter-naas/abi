@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { suggestionRowNavState } from '@/lib/suggestion-row';
 
-export type ScrollEdges = { canPrev: boolean; canNext: boolean };
+type ScrollEdges = { canPrev: boolean; canNext: boolean };
 
 /**
  * Whether a horizontal scroller hides content before or after what it shows,
