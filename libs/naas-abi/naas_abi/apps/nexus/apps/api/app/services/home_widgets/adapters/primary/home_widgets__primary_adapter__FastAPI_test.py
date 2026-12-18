@@ -69,6 +69,24 @@ async def test_who_is_not_in_the_workspace_cannot_read(service) -> None:
     assert (await call(service, "stranger")).status_code == 403
 
 
+async def test_a_widget_comes_back_on_the_cell_it_was_dropped_on(service) -> None:
+    layout = {
+        "widgets": [{"id": "time", "type": "clock", "x": 6, "y": 2}, {"id": "n", "type": "note"}]
+    }
+    saved = await call(service, "admin", "PUT", json=layout)
+    assert saved.json()["widgets"][0] == {
+        "id": "time",
+        "type": "clock",
+        "size": "small",
+        "config": {},
+        "x": 6,
+        "y": 2,
+    }
+    read = (await call(service, "member")).json()["widgets"]
+    assert [(w["id"], w.get("x"), w.get("y")) for w in read] == [("time", 6, 2), ("n", None, None)]
+    assert "x" not in read[1]
+
+
 async def test_a_bad_layout_is_a_422_that_says_why(service) -> None:
     bad = {"widgets": [{"id": "x", "type": "weather"}]}
     response = await call(service, "admin", "PUT", json=bad)

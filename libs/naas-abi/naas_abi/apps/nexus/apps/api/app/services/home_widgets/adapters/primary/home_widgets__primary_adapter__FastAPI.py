@@ -52,6 +52,9 @@ class HomeWidgetOut(BaseModel):
     type: str
     size: str
     config: dict[str, Any]
+    # Its cell on the desk grid; absent until it is placed.
+    x: int | None = None
+    y: int | None = None
 
 
 class HomeWidgetsOut(BaseModel):
@@ -65,6 +68,7 @@ def _out(widgets: list[HomeWidget]) -> HomeWidgetsOut:
 @router.get(
     "/{workspace_id}/home-widgets",
     response_model=HomeWidgetsOut,
+    response_model_exclude_none=True,
     dependencies=[guard("GetWorkspace")],
 )
 async def get_home_widgets(
@@ -78,6 +82,7 @@ async def get_home_widgets(
 @router.put(
     "/{workspace_id}/home-widgets",
     response_model=HomeWidgetsOut,
+    response_model_exclude_none=True,
     dependencies=[guard("UpdateWorkspaceTheme", denied="Only admins can edit the Home widgets")],
 )
 async def put_home_widgets(

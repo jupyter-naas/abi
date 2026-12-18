@@ -1,15 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
-import { MoreHorizontal, Pencil, Minus, Plus } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Menu, type MenuEntry } from '@/components/ui/menu';
+import { useConfirm } from '@/components/ui/dialogs';
 import { toast } from '@/components/ui/toast';
 import type { FeatureKey } from '@/lib/feature-access';
 import {
   DESK_GAP,
   DESK_PITCH,
-  HOME_WIDGET_SIZES,
   MAX_HOME_WIDGETS,
   addWidget,
   availableWidgetKinds,
@@ -34,8 +33,6 @@ import { cn } from '@/lib/utils';
 import { HomeWidgetConfigDialog } from './home-widget-config-dialog';
 import { HomeWidgetView, type HomeWidgetData } from './home-widget-views';
 
-const SIZE_NAME: Record<HomeWidgetSize, string> = { small: 'Small', medium: 'Medium', large: 'Large' };
-const SIZE_LETTER: Record<HomeWidgetSize, string> = { small: 'S', medium: 'M', large: 'L' };
 /** Phone: two columns, a small widget one cell, a medium or large one the row. */
 const MOBILE_SIZE_CLASS: Record<HomeWidgetSize, string> = {
   small: 'col-span-1 row-span-1',
@@ -74,8 +71,8 @@ interface Drag {
  * The Home desk (#2078): the icons and the widgets on one grid over the wallpaper. An
  * icon takes a cell, a widget a block of cells; widgets never overlap, and the icons fill
  * the cells they leave, row by row. Members see the widgets; owners and admins
- * (`canEdit`) drag a widget to free cells, and from its ⋯ menu (or a right click) edit
- * its content, resize it or remove it, each saved at once. Home › Edit › Edit widgets…
+ * (`canEdit`) drag a widget to free cells, and with its two square buttons edit it (size,
+ * title, content: Save applies) or remove it (asked first), each saved at once. Home › Edit › Edit widgets…
  * opens the gallery to add widgets; there, changes wait for Done. On a phone the
  * widgets stack above the icons.
  */
@@ -103,7 +100,7 @@ export function HomeWidgets({
   const [draft, setDraft] = useState<HomeWidget[]>([]);
   const [saving, setSaving] = useState(false);
   const [configuring, setConfiguring] = useState<string | null>(null);
-  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const { confirm, dialog: confirmDialog } = useConfirm();
   const [drag, setDrag] = useState<Drag | null>(null);
   const [columns, setColumns] = useState(10);
   const layer = useRef<HTMLDivElement>(null);
@@ -242,7 +239,6 @@ export function HomeWidgets({
       if (Math.hypot(event.clientX - started.startX, event.clientY - started.startY) < DRAG_THRESHOLD) return;
       event.currentTarget.setPointerCapture(started.pointerId);
       dragged.current = true;
-      setMenuFor(null);
     }
     const point = gridPoint(event);
     setDrag({ id: started.id, left: point.x - started.dx, top: point.y - started.dy });
@@ -269,103 +265,51 @@ export function HomeWidgets({
     apply((widgets) => dropWidget(widgets, widget.id, widget.x + step[0], widget.y + step[1], columns));
   };
 
-  // --- A widget's menu: edit, resize, remove ------------------------------------------
+  // --- A widget's controls: edit (size, title, content) and remove, asked first ------------
 
-  const menuItems = (widget: HomeWidget): MenuEntry[] => [
-    ...(widgetKind(widget.type)?.configurable
-      ? [{ id: 'edit', label: 'Edit content…', onSelect: () => setConfiguring(widget.id) } as MenuEntry]
-      : []),
-    {
-      kind: 'submenu',
-      id: 'size',
-      label: 'Size',
-      value: SIZE_NAME[widget.size],
-      items: HOME_WIDGET_SIZES.map((size) => ({
-        id: size,
-        label: SIZE_NAME[size],
-        checked: widget.size === size,
-        onSelect: () => apply((widgets) => updateWidget(widgets, widget.id, { size })),
-      })),
-    },
-    { kind: 'separator', id: 'sep' },
-    ...(editing ? [] : [{ id: 'add', label: 'Add widgets…', onSelect: () => onEditingChange(true) } as MenuEntry]),
-    {
-      id: 'remove',
-      label: 'Remove widget',
-      destructive: true,
-      onSelect: () => apply((widgets) => removeWidget(widgets, widget.id)),
-    },
-  ];
+  const askRemove = async (widget: HomeWidget) => {
+    const ok = await confirm({
+      title: `Remove the ${widgetKind(widget.type)?.label.toLowerCase() ?? 'widget'} widget?`,
+      description: editing
+        ? 'It leaves the desk when you click Done.'
+        : 'It leaves the Home of everyone in this workspace.',
+      confirmLabel: 'Remove',
+    });
+    if (ok) apply((widgets) => removeWidget(widgets, widget.id));
+  };
+
+  const squareButton =
+    'flex h-7 w-7 items-center justify-center bg-black/60 text-white shadow hover:bg-black/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/70';
 
   const controls = (widget: HomeWidget) =>
     canEdit ? (
       <div
         data-widget-control
         className={cn(
-          'absolute right-1.5 top-1.5 z-10 transition-opacity',
-          editing || menuFor === widget.id ? 'opacity-100' : 'opacity-0 focus-within:opacity-100 group-hover/widget:opacity-100',
+          'absolute right-2 top-2 z-10 flex gap-1 transition-opacity',
+          editing || isMobile ? 'opacity-100' : 'opacity-0 focus-within:opacity-100 group-hover/widget:opacity-100',
         )}
       >
-        <Menu
-          open={menuFor === widget.id}
-          onOpenChange={(open) => setMenuFor(open ? widget.id : null)}
-          items={menuItems(widget)}
-          align="end"
-          testId={`home-widget-menu-${widget.id}`}
-          trigger={
-            <button
-              type="button"
-              aria-label={`${widgetKind(widget.type)?.label} options`}
-              className="flex h-6 w-6 items-center justify-center rounded-full bg-neutral-900/70 text-white shadow hover:bg-neutral-800"
-            >
-              <MoreHorizontal size={14} />
-            </button>
-          }
-        />
-      </div>
-    ) : null;
-
-  const editBadges = (widget: HomeWidget) =>
-    editing ? (
-      <div data-widget-control>
+        <button
+          type="button"
+          aria-label={`Edit ${widgetKind(widget.type)?.label}`}
+          title="Edit"
+          data-testid={`home-widget-edit-${widget.id}`}
+          onClick={() => setConfiguring(widget.id)}
+          className={squareButton}
+        >
+          <Pencil size={13} />
+        </button>
         <button
           type="button"
           aria-label={`Remove ${widgetKind(widget.type)?.label}`}
           title="Remove"
-          onClick={() => apply((widgets) => removeWidget(widgets, widget.id))}
-          className="absolute left-1.5 top-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-neutral-800/90 text-white shadow hover:bg-neutral-700"
+          data-testid={`home-widget-remove-${widget.id}`}
+          onClick={() => void askRemove(widget)}
+          className={cn(squareButton, 'hover:bg-red-600/90')}
         >
-          <Minus size={12} />
+          <Trash2 size={13} />
         </button>
-        <div className="absolute bottom-1.5 right-1.5 z-10 flex items-center gap-0.5 bg-neutral-900/80 p-0.5">
-          {widgetKind(widget.type)?.configurable && (
-            <button
-              type="button"
-              aria-label="Edit content"
-              title="Edit content"
-              onClick={() => setConfiguring(widget.id)}
-              className="flex h-5 w-5 items-center justify-center text-white/80 hover:bg-white/15"
-            >
-              <Pencil size={11} />
-            </button>
-          )}
-          {HOME_WIDGET_SIZES.map((size) => (
-            <button
-              key={size}
-              type="button"
-              aria-label={SIZE_NAME[size]}
-              aria-pressed={widget.size === size}
-              title={SIZE_NAME[size]}
-              onClick={() => apply((widgets) => updateWidget(widgets, widget.id, { size }))}
-              className={cn(
-                'h-5 w-5 text-[10px] font-semibold',
-                widget.size === size ? 'bg-white text-neutral-900' : 'text-white/80 hover:bg-white/15',
-              )}
-            >
-              {SIZE_LETTER[size]}
-            </button>
-          ))}
-        </div>
       </div>
     ) : null;
 
@@ -373,10 +317,10 @@ export function HomeWidgets({
     <HomeWidgetConfigDialog
       widget={configured}
       onClose={() => setConfiguring(null)}
-      onSave={(config: HomeWidgetConfig) => {
+      onSave={(change: { size: HomeWidgetSize; config: HomeWidgetConfig }) => {
         const id = configuring;
         setConfiguring(null);
-        if (id) apply((widgets) => updateWidget(widgets, id, { config }));
+        if (id) apply((widgets) => updateWidget(widgets, id, change));
       }}
     />
   );
@@ -452,7 +396,7 @@ export function HomeWidgets({
                 className={cn(cardClass, MOBILE_SIZE_CLASS[widget.size])}
               >
                 <HomeWidgetView widget={widget} data={{ ...data, interactive: !editing }} />
-                {editing ? editBadges(widget) : controls(widget)}
+                {controls(widget)}
               </div>
             ))}
           </div>
@@ -464,6 +408,7 @@ export function HomeWidgets({
           ))}
         </div>
         {configDialog}
+        {confirmDialog}
       </div>
     );
   }
@@ -536,11 +481,6 @@ export function HomeWidgets({
                       dragged.current = false;
                     }
                   }}
-                  onContextMenu={(event) => {
-                    if (!canEdit) return;
-                    event.preventDefault();
-                    setMenuFor(widget.id);
-                  }}
                   onKeyDown={(event) => onKey(event, widget)}
                   aria-label={canEdit ? `${widgetKind(widget.type)?.label}: drag it, or Alt and the arrow keys` : undefined}
                   className={cn(
@@ -559,7 +499,7 @@ export function HomeWidgets({
                   }}
                 >
                   <HomeWidgetView widget={widget} data={{ ...data, interactive: !editing }} />
-                  {editing ? editBadges(widget) : controls(widget)}
+                  {controls(widget)}
                 </div>
               );
             })}
@@ -569,6 +509,7 @@ export function HomeWidgets({
       {addButton}
       {gallery}
       {configDialog}
+      {confirmDialog}
     </>
   );
 }
