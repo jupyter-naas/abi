@@ -373,13 +373,15 @@
 
 /* Touch (chat-local; the kit-wide rules live in components/ui): on a coarse
    pointer a small chat control keeps its look but answers a 40x40 finger
-   area. Zero specificity: an `absolute` control stays absolute. */
-:where(.chat-touch-target) {
+   area. So does every row's "⋮" (conversations, agents, files). Zero
+   specificity: an `absolute` control stays absolute. */
+:where(.chat-touch-target, .chat-list-row-menu-trigger) {
   position: relative;
 }
 
 @media (pointer: coarse) {
-  .chat-touch-target::after {
+  .chat-touch-target::after,
+  .chat-list-row-menu-trigger::after {
     content: '';
     position: absolute;
     top: 50%;
