@@ -5,6 +5,7 @@ import type { Result } from '../data/data-api';
 import type { TracesApi } from '../traces/traces-api';
 import { TRACE_ID, trace } from '../traces/traces-fixtures';
 import { badgeVariant, mount, type Mounted } from '../system-render';
+import { stubMatchMedia } from '@/lib/testing/match-media';
 import type { JobsApi } from './jobs-api';
 import { INGEST_SCHEMA, job, run, step, workflowJob } from './jobs-fixtures';
 import type { Failure } from '../data/data-api';
@@ -65,6 +66,8 @@ function fakeApi() {
 
 let mounted: Mounted | null = null;
 beforeEach(() => {
+  // A desktop: the Runs frame bar reads the viewport (its switches fill a phone's line).
+  stubMatchMedia();
   // Most tests look at the Jobs tab; the page itself opens on the Overview (#1706).
   search = 'view=jobs';
   replace.mockClear();
