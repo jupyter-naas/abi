@@ -128,6 +128,36 @@ describe('Dialog', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('flush: the body has no padding and lets its content scroll itself', async () => {
+    mounted = await mount(
+      () => createElement(Dialog, { title: 'Agents', flush: true, onClose: () => undefined }, createElement('ul', null)),
+      {}
+    );
+    const body = document.querySelector('[data-dialog-body]') as HTMLElement;
+    expect(body.className).toContain('flex-col');
+    expect(body.className).not.toContain('px-5');
+    expect(body.className).not.toContain('overflow-auto');
+    expect(document.querySelector('header h2')?.textContent).toBe('Agents');
+  });
+
+  it('stays above the on-screen keyboard: the overlay ends where the visible viewport does', async () => {
+    const viewport = Object.assign(new EventTarget(), { height: 500, offsetTop: 0 });
+    vi.stubGlobal('visualViewport', viewport);
+    vi.stubGlobal('innerHeight', 800);
+    try {
+      mounted = await mount(() => createElement(Dialog, { title: 'Rename', onClose: () => undefined }), {});
+      const overlay = (document.querySelector('[role="dialog"]') as HTMLElement).parentElement as HTMLElement;
+      expect(overlay.style.bottom).toBe('300px');
+      await act(async () => {
+        viewport.height = 800;
+        viewport.dispatchEvent(new Event('resize'));
+      });
+      expect(overlay.style.bottom).toBe('0px');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('brings focus back inside when something outside took it', async () => {
     const outside = document.createElement('button');
     document.body.append(outside);

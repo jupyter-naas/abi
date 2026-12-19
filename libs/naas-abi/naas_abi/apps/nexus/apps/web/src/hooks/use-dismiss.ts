@@ -6,8 +6,8 @@ import { useEffect, useRef } from 'react';
  * Closes a menu on an outside click, on focus leaving it (Tab), or on Escape, which hands
  * the focus back to its trigger (`setOpen` is a state setter: stable).
  */
-export function useDismiss(open: boolean, setOpen: (open: boolean) => void) {
-  const ref = useRef<HTMLDivElement>(null);
+export function useDismiss<T extends HTMLElement = HTMLDivElement>(open: boolean, setOpen: (open: boolean) => void) {
+  const ref = useRef<T>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;

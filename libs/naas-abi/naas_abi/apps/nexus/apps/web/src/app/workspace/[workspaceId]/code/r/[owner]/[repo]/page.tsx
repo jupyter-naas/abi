@@ -18,8 +18,8 @@ import {
   KeyRound,
   Loader2,
   UploadCloud,
-  X,
 } from 'lucide-react';
+import { Dialog } from '@/components/ui/dialog';
 import { authFetch } from '@/stores/auth';
 import { readCodeRepos } from '@/lib/code-repos';
 import { CODE_FILE_UPDATED_EVENT, useCodeStore } from '@/stores/code';
@@ -81,7 +81,7 @@ export default function RepoCodePage() {
   const [latest, setLatest] = useState<Commit | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  // Clone dropdown + on-demand personal access token (private repos need auth).
+  // Clone dialog + on-demand personal access token (private repos need auth).
   const [cloneOpen, setCloneOpen] = useState(false);
   const [isPrivate, setIsPrivate] = useState(true);
   const [gitToken, setGitToken] = useState<{ username: string; token: string } | null>(null);
@@ -200,16 +200,6 @@ export default function RepoCodePage() {
     if (!ref || refreshToken === 0) return;
     void loadDir(path, ref);
   }, [refreshToken, ref, path, loadDir]);
-
-  // Dismiss the clone dropdown with Escape.
-  useEffect(() => {
-    if (!cloneOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setCloneOpen(false);
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [cloneOpen]);
 
   // Latest commit on this branch — the GitHub-style header above the files.
   useEffect(() => {
@@ -339,7 +329,7 @@ export default function RepoCodePage() {
             ))}
           </select>
         </div>
-        <div className="relative ml-auto">
+        <div className="ml-auto">
           <button
             onClick={() => setCloneOpen((v) => !v)}
             className="flex items-center gap-1.5 rounded-md bg-workspace-accent px-3 py-1 text-xs font-medium text-white hover:opacity-90"
@@ -349,138 +339,117 @@ export default function RepoCodePage() {
             <ChevronDown size={13} />
           </button>
 
-          {cloneOpen && (
-            <>
-              {/* click-away backdrop */}
-              <button
-                aria-hidden
-                tabIndex={-1}
-                onClick={() => setCloneOpen(false)}
-                className="fixed inset-0 z-10 cursor-default"
-              />
-              <div
-                role="dialog"
-                aria-modal="false"
-                aria-label="Clone repository"
-                className="absolute right-0 z-20 mt-1 w-[440px] space-y-3 rounded-lg border border-border bg-popover p-3 text-xs shadow-lg"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium">Clone over HTTPS</span>
+          <Dialog
+            open={cloneOpen}
+            title="Clone over HTTPS"
+            aria-label="Clone repository"
+            onClose={() => setCloneOpen(false)}
+            description={
+              isPrivate ? (
+                <>
+                  This is a private repository. When git asks for credentials, use your{' '}
+                  <span className="font-medium text-foreground">username</span> below and a{' '}
+                  <span className="font-medium text-foreground">personal access token</span> as
+                  the password — not your login password.
+                </>
+              ) : (
+                <>This repository is public — clone it anonymously, no credentials needed.</>
+              )
+            }
+          >
+            <div className="space-y-3 text-xs">
+              {/* Plain URL — works, but git will prompt for the credentials above. */}
+              <div>
+                <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                  Clone command
+                </div>
+                <div className="flex items-start gap-2 rounded-md border border-border bg-muted/30 p-2">
+                  <code className="min-w-0 flex-1 break-all font-mono">{gitClone(cloneUrl)}</code>
                   <button
-                    onClick={() => setCloneOpen(false)}
-                    aria-label="Close"
-                    className="text-muted-foreground hover:text-foreground"
+                    onClick={() => copyField('plain', gitClone(cloneUrl))}
+                    title="Copy"
+                    aria-label="Copy clone command"
+                    className="flex-shrink-0 text-muted-foreground hover:text-workspace-accent"
                   >
-                    <X size={14} />
+                    {copiedKey === 'plain' ? <Check size={13} /> : <Copy size={13} />}
                   </button>
                 </div>
+              </div>
 
-                <p className="text-muted-foreground">
-                  {isPrivate ? (
-                    <>
-                      This is a private repository. When git asks for credentials, use your{' '}
-                      <span className="font-medium text-foreground">username</span> below and a{' '}
-                      <span className="font-medium text-foreground">personal access token</span> as
-                      the password — not your login password.
-                    </>
-                  ) : (
-                    <>This repository is public — clone it anonymously, no credentials needed.</>
-                  )}
-                </p>
-
-                {/* Plain URL — works, but git will prompt for the credentials above. */}
-                <div>
-                  <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                    Clone command
-                  </div>
-                  <div className="flex items-start gap-2 rounded-md border border-border bg-muted/30 p-2">
-                    <code className="min-w-0 flex-1 break-all font-mono">{gitClone(cloneUrl)}</code>
-                    <button
-                      onClick={() => copyField('plain', gitClone(cloneUrl))}
-                      title="Copy"
-                      aria-label="Copy clone command"
-                      className="flex-shrink-0 text-muted-foreground hover:text-workspace-accent"
-                    >
-                      {copiedKey === 'plain' ? <Check size={13} /> : <Copy size={13} />}
-                    </button>
-                  </div>
+              {isPrivate &&
+                (!gitToken ? (
+                <div className="space-y-2">
+                  <button
+                    onClick={generateToken}
+                    disabled={tokenBusy}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-md border border-workspace-accent px-2.5 py-1.5 font-medium text-workspace-accent hover:bg-workspace-accent-10 disabled:opacity-50"
+                  >
+                    {tokenBusy ? (
+                      <Loader2 size={13} className="animate-spin" />
+                    ) : (
+                      <KeyRound size={13} />
+                    )}
+                    Generate access token
+                  </button>
+                  <p className="text-muted-foreground">
+                    Creates a personal access token and gives you a ready-to-paste command with
+                    it embedded — no prompt. The token is shown only once.
+                  </p>
                 </div>
-
-                {isPrivate &&
-                  (!gitToken ? (
-                  <div className="space-y-2">
-                    <button
-                      onClick={generateToken}
-                      disabled={tokenBusy}
-                      className="flex w-full items-center justify-center gap-1.5 rounded-md border border-workspace-accent px-2.5 py-1.5 font-medium text-workspace-accent hover:bg-workspace-accent-10 disabled:opacity-50"
-                    >
-                      {tokenBusy ? (
-                        <Loader2 size={13} className="animate-spin" />
-                      ) : (
-                        <KeyRound size={13} />
-                      )}
-                      Generate access token
-                    </button>
-                    <p className="text-muted-foreground">
-                      Creates a personal access token and gives you a ready-to-paste command with
-                      it embedded — no prompt. The token is shown only once.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    <div>
-                      <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-workspace-accent">
-                        <KeyRound size={11} />
-                        Ready to paste — token embedded
-                      </div>
-                      <div className="flex items-start gap-2 rounded-md border border-workspace-accent/40 bg-workspace-accent-5 p-2">
-                        <code className="min-w-0 flex-1 break-all font-mono">
-                          {gitClone(authedUrl)}
-                        </code>
-                        <button
-                          onClick={() => copyField('authed', gitClone(authedUrl))}
-                          title="Copy"
-                          aria-label="Copy clone command with token"
-                          className="flex-shrink-0 text-muted-foreground hover:text-workspace-accent"
-                        >
-                          {copiedKey === 'authed' ? <Check size={13} /> : <Copy size={13} />}
-                        </button>
-                      </div>
+              ) : (
+                <div className="space-y-2">
+                  <div>
+                    <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-workspace-accent">
+                      <KeyRound size={11} />
+                      Ready to paste — token embedded
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
-                      <span>
-                        username{' '}
-                        <span className="font-mono text-foreground">{gitToken.username}</span>
-                      </span>
+                    <div className="flex items-start gap-2 rounded-md border border-workspace-accent/40 bg-workspace-accent-5 p-2">
+                      <code className="min-w-0 flex-1 break-all font-mono">
+                        {gitClone(authedUrl)}
+                      </code>
                       <button
-                        onClick={() => copyField('token', gitToken.token)}
-                        title="Copy token"
-                        aria-label="Copy access token"
-                        className="inline-flex items-center gap-1 hover:text-workspace-accent"
+                        onClick={() => copyField('authed', gitClone(authedUrl))}
+                        title="Copy"
+                        aria-label="Copy clone command with token"
+                        className="flex-shrink-0 text-muted-foreground hover:text-workspace-accent"
                       >
-                        token{' '}
-                        <span className="font-mono text-foreground">
-                          {gitToken.token.slice(0, 6)}…
-                        </span>
-                        {copiedKey === 'token' ? <Check size={12} /> : <Copy size={12} />}
+                        {copiedKey === 'authed' ? <Check size={13} /> : <Copy size={13} />}
                       </button>
                     </div>
-                    <p className="text-amber-600 dark:text-amber-500">
-                      Save this token now — it won’t be shown again.
-                    </p>
-                    <p className="text-muted-foreground">
-                      This command stores the token in the clone’s{' '}
-                      <code className="font-mono">.git/config</code> and your shell history — use it
-                      on a trusted machine, or run the plain command above and paste the token when
-                      prompted.
-                    </p>
                   </div>
-                ))}
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
+                    <span>
+                      username{' '}
+                      <span className="font-mono text-foreground">{gitToken.username}</span>
+                    </span>
+                    <button
+                      onClick={() => copyField('token', gitToken.token)}
+                      title="Copy token"
+                      aria-label="Copy access token"
+                      className="inline-flex items-center gap-1 hover:text-workspace-accent"
+                    >
+                      token{' '}
+                      <span className="font-mono text-foreground">
+                        {gitToken.token.slice(0, 6)}…
+                      </span>
+                      {copiedKey === 'token' ? <Check size={12} /> : <Copy size={12} />}
+                    </button>
+                  </div>
+                  <p className="text-amber-600 dark:text-amber-500">
+                    Save this token now — it won’t be shown again.
+                  </p>
+                  <p className="text-muted-foreground">
+                    This command stores the token in the clone’s{' '}
+                    <code className="font-mono">.git/config</code> and your shell history — use it
+                    on a trusted machine, or run the plain command above and paste the token when
+                    prompted.
+                  </p>
+                </div>
+              ))}
 
-                {tokenErr && <p className="text-red-600">{tokenErr}</p>}
-              </div>
-            </>
-          )}
+              {tokenErr && <p className="text-red-600">{tokenErr}</p>}
+            </div>
+          </Dialog>
         </div>
       </div>
 

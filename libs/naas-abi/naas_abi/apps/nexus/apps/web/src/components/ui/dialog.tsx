@@ -42,8 +42,10 @@ const FOCUSABLE =
  * `data-state="open"`, so page-level Escape handlers (leaving Settings) leave it alone. While an action runs,
  * `dismissible={false}` keeps it open (no Escape, backdrop or close button). `bare`: the
  * children are the whole panel and bring their own header and close (a full-screen viewer,
- * with `size="full"`); `title` still names the dialog. Other attributes (`data-*`, `id`) go
- * on the dialog element.
+ * with `size="full"`); `title` still names the dialog. `flush`: the kit's header, and a body
+ * without padding whose content lays itself out and scrolls itself (a searchable list under a
+ * fixed search field). The overlay ends where the visible viewport does, so a sheet stays above
+ * a phone's on-screen keyboard. Other attributes (`data-*`, `id`) go on the dialog element.
  */
 export function Dialog({
   open = true,
@@ -59,6 +61,7 @@ export function Dialog({
   className,
   dismissible = true,
   bare = false,
+  flush = false,
   ...rest
 }: Omit<HTMLAttributes<HTMLDivElement>, 'title' | 'onSubmit'> & {
   open?: boolean;
@@ -77,8 +80,11 @@ export function Dialog({
   dismissible?: boolean;
   /** No header, body padding or footer: the children draw the whole panel. */
   bare?: boolean;
+  /** The body has no padding and does not scroll: the children lay out and scroll themselves. */
+  flush?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  const overlay = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const close = useRef(dismissible ? onClose : () => undefined);
   const submit = useRef(onSubmit);
@@ -133,10 +139,29 @@ export function Dialog({
     };
   }, [open]);
 
+  // `fixed` follows the layout viewport, which an on-screen keyboard does not shrink (iOS):
+  // the overlay ends where the visible viewport does, so a sheet sits above the keyboard.
+  useEffect(() => {
+    const visible = window.visualViewport;
+    const node = overlay.current;
+    if (!open || !visible || !node) return;
+    const sync = () => {
+      node.style.bottom = `${Math.max(0, window.innerHeight - visible.height - visible.offsetTop)}px`;
+    };
+    sync();
+    visible.addEventListener('resize', sync);
+    visible.addEventListener('scroll', sync);
+    return () => {
+      visible.removeEventListener('resize', sync);
+      visible.removeEventListener('scroll', sync);
+    };
+  }, [open]);
+
   if (!open || typeof document === 'undefined') return null;
 
   return createPortal(
     <div
+      ref={overlay}
       className={cn(
         'fixed inset-0 z-[9999] flex items-center justify-center p-4 max-md:items-end max-md:p-0',
         size === 'full' && 'phone:p-0'
@@ -190,7 +215,13 @@ export function Dialog({
               </button>
             </header>
             {children ? (
-              <div data-dialog-body className="min-h-0 flex-1 space-y-3 overflow-auto px-5 pb-4 text-sm">
+              <div
+                data-dialog-body
+                className={cn(
+                  'min-h-0 flex-1 text-sm',
+                  flush ? 'flex flex-col overflow-hidden' : 'space-y-3 overflow-auto px-5 pb-4'
+                )}
+              >
                 {children}
               </div>
             ) : null}

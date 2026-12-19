@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
+import { useDismiss } from '@/hooks/use-dismiss';
 import { cn } from '@/lib/utils';
 import {
   formatCompactTokens,
@@ -31,7 +32,7 @@ const BUCKET_COLOR: Record<string, string> = {
 
 export function ContextUsageMeter({ snapshot }: { snapshot: ContextUsageSnapshot }) {
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const { ref: rootRef } = useDismiss(open, setOpen);
   const fill = Math.max(0, Math.min(1, snapshot.percent / 100));
   const dashOffset = CIRC * (1 - fill);
   const toneColor = TONE_COLOR[snapshot.tone];
@@ -39,23 +40,6 @@ export function ContextUsageMeter({ snapshot }: { snapshot: ContextUsageSnapshot
   const windowLabel = formatCompactTokens(snapshot.windowTokens);
   const percentLabel = formatUsagePercent(snapshot.percent);
 
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onPointer);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onPointer);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
 
   return (
     <div className="relative shrink-0" ref={rootRef}>

@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
+import { useDismiss } from '@/hooks/use-dismiss';
 import { Globe2 } from 'lucide-react';
 import type { MapsGroupBy } from '../lib/maps-country-cluster';
 
@@ -24,24 +25,9 @@ export function MapsCountryClusterControl({
   visible = true,
 }: MapsCountryClusterControlProps) {
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLSpanElement>(null);
+  const { ref: rootRef } = useDismiss<HTMLSpanElement>(open, setOpen);
   const panelId = useId();
 
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
 
   if (!visible) return null;
   const on = groupBy !== 'off';
