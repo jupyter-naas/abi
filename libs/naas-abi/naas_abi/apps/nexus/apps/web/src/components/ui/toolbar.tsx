@@ -90,8 +90,7 @@ export function ToolbarItems({
   items,
   collapseOnPhone = false,
   label = 'More',
-  moreVariant = 'ghost',
-  moreClassName,
+  more,
   className,
   testId,
 }: {
@@ -99,8 +98,8 @@ export function ToolbarItems({
   collapseOnPhone?: boolean;
   /** The ⋯ button's accessible name and tooltip. */
   label?: string;
-  moreVariant?: ButtonProps['variant'];
-  moreClassName?: string;
+  /** The ⋯ button's look; a ghost icon button by default. */
+  more?: Pick<ButtonProps, 'variant' | 'className'>;
   className?: string;
   /** Names the row; the ⋯ button is `${testId}-more`. */
   testId?: string;
@@ -110,49 +109,53 @@ export function ToolbarItems({
   const widths = useRef(new Map<string, number>());
   const moreWidth = useRef(MORE_WIDTH);
   const [fitFolded, setFitFolded] = useState<ReadonlySet<string>>(() => new Set());
-  const itemsKey = items.map((item) => `${item.id}:${item.menu ? 1 : 0}`).join('|');
+  // What to measure: the items' ids, and which of them may fold (the open tab may not).
+  const ids = items.map((item) => item.id).join('|');
+  const foldableIds = items.filter((item) => item.menu).map((item) => item.id).join('|');
+  const measureRef = useRef(() => {});
 
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-    const measure = () => {
-      const ids: string[] = [];
+    const foldable = new Set(foldableIds.split('|'));
+    measureRef.current = () => {
+      const shown: string[] = [];
       for (const element of root.querySelectorAll<HTMLElement>(':scope > [data-toolbar-item]')) {
         const id = element.dataset.toolbarItem ?? '';
-        ids.push(id);
+        shown.push(id);
         if (element.dataset.folded === undefined) widths.current.set(id, element.getBoundingClientRect().width);
       }
-      const more = root.querySelector<HTMLElement>(':scope > [data-toolbar-more]');
-      const drawn = more?.getBoundingClientRect().width;
+      const drawn = root.querySelector<HTMLElement>(':scope > [data-toolbar-more]')?.getBoundingClientRect().width;
       if (drawn) moreWidth.current = drawn;
-      const foldable = new Set(items.filter((item) => item.menu).map((item) => item.id));
       const folded = foldItems(
-        ids.map((id) => widths.current.get(id) ?? 0),
-        ids.map((id) => foldable.has(id)),
+        shown.map((id) => widths.current.get(id) ?? 0),
+        shown.map((id) => foldable.has(id)),
         root.clientWidth,
         parseFloat(getComputedStyle(root).columnGap) || 0,
         moreWidth.current,
       );
-      const next = new Set(ids.filter((_, index) => folded[index]));
+      const next = new Set(shown.filter((_, index) => folded[index]));
       setFitFolded((current) =>
         current.size === next.size && [...next].every((id) => current.has(id)) ? current : next,
       );
     };
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    // The row's room, and each item's own width (a search box that widens on focus).
-    const observer = new ResizeObserver(measure);
+    measureRef.current();
+  }, [ids, foldableIds]);
+
+  // The row's room, and each item's own width (a search box that widens on focus). Subscribed
+  // again only when the items change, not when one becomes foldable (a tab that is left).
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => measureRef.current());
     observer.observe(root);
     root.querySelectorAll(':scope > [data-toolbar-item]').forEach((element) => observer.observe(element));
     return () => observer.disconnect();
-    // `items` is read through `itemsKey`: a new array of the same items measures nothing new.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [itemsKey]);
+  }, [ids]);
 
   const isFolded = (item: ToolbarItem) => !!item.menu && fitFolded.has(item.id);
-  const phoneFolds = collapseOnPhone && items.some((item) => item.menu);
   // On a phone the menu also holds what the CSS folds there; elsewhere it is never opened.
-  const menu = items.filter((item) => isFolded(item) || (phoneFolds && item.menu)).flatMap((item) => item.menu ?? []);
+  const menu = items.filter((item) => isFolded(item) || (collapseOnPhone && item.menu)).flatMap((item) => item.menu ?? []);
   const firstEnd = items.findIndex((item) => item.end && !isFolded(item));
 
   return (
@@ -165,7 +168,7 @@ export function ToolbarItems({
           // A class, not `hidden`: the attribute loses to `flex` in the cascade.
           className={cn(
             isFolded(item) ? 'hidden' : 'flex shrink-0 items-center',
-            phoneFolds && item.menu && 'phone:hidden',
+            collapseOnPhone && item.menu && 'phone:hidden',
             index === firstEnd && 'ml-auto',
           )}
         >
@@ -186,7 +189,7 @@ export function ToolbarItems({
             items={menu}
             testId={testId ? `${testId}-more` : undefined}
             trigger={
-              <Button variant={moreVariant} size="icon" aria-label={label} title={label} className={moreClassName}>
+              <Button variant="ghost" {...more} size="icon" aria-label={label} title={label}>
                 <MoreHorizontal size={16} />
               </Button>
             }

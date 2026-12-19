@@ -340,6 +340,10 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
     if (viewIdToLoad) router.replace(`/workspace/${workspaceId}/graph/explore-next`)
   }
 
+  // Each shared by a toolbar button and its row in the ⋯ menu.
+  const canExport = !!result && result.rows.length > 0 && !running && !exporting
+  const canRefresh = state.classUris.length > 0 && !running && !explore.discoveredLoading
+
   const openSave = () => {
     setSaveError(null)
     setSaveOpen(true)
@@ -473,7 +477,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                 node: (
                   <button
                     onClick={onExportCsv}
-                    disabled={!result || result.rows.length === 0 || running || exporting}
+                    disabled={!canExport}
                     className="flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
                     data-testid="explore-export-csv"
                     title="Export the full result set (all rows) as a CSV file"
@@ -486,7 +490,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                     id: 'export-csv',
                     label: 'Export CSV',
                     icon: <Download size={12} />,
-                    disabled: !result || result.rows.length === 0 || running || exporting,
+                    disabled: !canExport,
                     onSelect: () => void onExportCsv(),
                   },
                 ],
@@ -496,7 +500,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                 node: (
                   <button
                     onClick={explore.refresh}
-                    disabled={!state.classUris.length || running || explore.discoveredLoading}
+                    disabled={!canRefresh}
                     className="flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
                     data-testid="explore-refresh"
                   >
@@ -509,7 +513,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                     id: 'refresh',
                     label: 'Refresh',
                     icon: <RefreshCw size={12} />,
-                    disabled: !state.classUris.length || running || explore.discoveredLoading,
+                    disabled: !canRefresh,
                     onSelect: explore.refresh,
                   },
                 ],

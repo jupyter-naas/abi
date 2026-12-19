@@ -17,6 +17,8 @@ import { Spinner } from '@/components/ui/spinner';
 import { computedAgo } from '@/lib/computed-at';
 import { formatCount } from '../data-model';
 import { loadReadModel, rebuildReadModel, type ReadModelView } from './knowledge-graph-read-model-api';
+import { headerWrap } from '@/components/ui/page-header';
+import { cn } from '@/lib/utils';
 
 /** "12 graphs · 12 counted · 11 indexed". */
 export function readModelSummary(view: ReadModelView): string {
@@ -71,9 +73,8 @@ export function KnowledgeGraphReadModel() {
   const busy = starting !== null || view?.status.rebuilding === true;
   return (
     <section className="kg-read-model mt-8 flex flex-col gap-3" aria-labelledby="kg-read-model-title">
-      {/* As the kit's PageHeader: the actions wrap under the text rather than squeeze it. */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 flex-[1_1_20rem]">
+      <div className={cn(headerWrap.row, 'items-center gap-3')}>
+        <div className={headerWrap.text}>
           <h3 id="kg-read-model-title" className="flex items-center gap-2 text-base font-semibold">
             <DatabaseZap size={16} aria-hidden="true" />
             Read model

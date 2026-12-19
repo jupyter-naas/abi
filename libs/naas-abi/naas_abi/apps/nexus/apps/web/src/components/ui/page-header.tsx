@@ -17,6 +17,15 @@ export function countActions(node: ReactNode): number {
 }
 
 /**
+ * PageHeader's wrap rule, for a header the kit does not draw (a page section's): the text keeps
+ * 20rem, then the actions wrap under it rather than squeeze it to a column one word wide.
+ */
+export const headerWrap = {
+  row: 'flex flex-wrap justify-between',
+  text: 'min-w-0 flex-[1_1_20rem]',
+} as const;
+
+/**
  * A page's (or a full-width pane's) title line: optional leading element (back button,
  * avatar), title, count badge, description, then actions pinned top-right.
  *
@@ -45,11 +54,9 @@ export function PageHeader({
   leading?: ReactNode;
   className?: string;
 }) {
-  const hasSecondary = !!secondary && secondary.length > 0;
   return (
-    <div className={cn('flex flex-wrap items-start justify-between gap-x-4 gap-y-3', className)}>
-      {/* 20rem before the actions wrap under it: the description is never squeezed to a column. */}
-      <div className="flex min-w-0 flex-[1_1_20rem] items-start gap-3">
+    <div className={cn(headerWrap.row, 'items-start gap-x-4 gap-y-3', className)}>
+      <div className={cn(headerWrap.text, 'flex items-start gap-3')}>
         {leading}
         <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-2">
@@ -63,14 +70,13 @@ export function PageHeader({
           {description ? <p className="mt-0.5 text-sm text-muted-foreground">{description}</p> : null}
         </div>
       </div>
-      {actions || hasSecondary ? (
+      {actions || secondary?.length ? (
         <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 phone:basis-full phone:justify-start">
-          {hasSecondary ? (
+          {secondary?.length ? (
             <ToolbarItems
               items={secondary}
-              collapseOnPhone={hasSecondary && countActions(actions) + secondary.length > 2}
-              moreVariant="secondary"
-              moreClassName="h-9 w-9"
+              collapseOnPhone={countActions(actions) + secondary.length > 2}
+              more={{ variant: 'secondary', className: 'h-9 w-9' }}
             />
           ) : null}
           {actions}

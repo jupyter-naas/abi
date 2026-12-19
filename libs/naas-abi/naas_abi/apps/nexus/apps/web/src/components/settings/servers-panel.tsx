@@ -211,6 +211,7 @@ export function ServersPanel({
     setEditForm({ name: '', endpoint: '', description: '', apiKey: '', healthPath: '', modelsPath: '' });
   };
 
+  const checkAllDisabled = checkingAll || servers.length === 0;
   const handleCheckAll = async () => {
     setCheckingAll(true);
     await checkAllServers();
@@ -307,7 +308,7 @@ export function ServersPanel({
           {
             id: 'check-all',
             node: (
-              <Button variant="secondary" onClick={handleCheckAll} disabled={checkingAll || servers.length === 0}>
+              <Button variant="secondary" onClick={handleCheckAll} disabled={checkAllDisabled}>
                 <RefreshCw size={16} className={cn(checkingAll && 'animate-spin')} />
                 Check All
               </Button>
@@ -315,9 +316,9 @@ export function ServersPanel({
             menu: [
               {
                 id: 'check-all',
-                label: 'Check all',
+                label: 'Check All',
                 icon: <RefreshCw size={14} />,
-                disabled: checkingAll || servers.length === 0,
+                disabled: checkAllDisabled,
                 onSelect: () => void handleCheckAll(),
               },
             ],

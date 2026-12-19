@@ -6,7 +6,7 @@ import { PageHeader } from '@/components/ui/page-header';
 import type { ToolbarItem } from '@/components/ui/toolbar';
 import { SearchBox } from '@/components/ui/search-box';
 import { SettingsReloadButton, useSettingsReload } from '@/components/settings/settings-reload';
-import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
+import { USERS_EXPORT_FORMATS, UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 
 // What only settings pages add to the kit (components/ui): Reload in the header, the table
 // toolbar and its filters, the back button. Cards, notices, empty and loading states,
@@ -47,10 +47,11 @@ export function settingsExportItem(props: ComponentProps<typeof UsersExportMenu>
         label: 'Export',
         icon: <Download size={14} />,
         disabled: props.disabled,
-        items: [
-          { id: 'export-csv', label: 'CSV', onSelect: () => props.onExport('csv') },
-          { id: 'export-xlsx', label: 'Excel (.xlsx)', onSelect: () => props.onExport('xlsx') },
-        ],
+        items: USERS_EXPORT_FORMATS.map(({ format, label }) => ({
+          id: `export-${format}`,
+          label,
+          onSelect: () => props.onExport(format),
+        })),
       },
     ],
   };
