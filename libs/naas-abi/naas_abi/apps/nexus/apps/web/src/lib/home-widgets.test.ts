@@ -8,7 +8,12 @@ import {
   isHttpUrl,
   linkLabel,
   canDropWidget,
+  clampToDesk,
   deskCells,
+  deskRows,
+  DESK_PITCH,
+  MAX_DESK_CELL,
+  nearestCell,
   dropWidget,
   placeIcons,
   placeWidgets,
@@ -123,5 +128,51 @@ describe('links', () => {
   it('shows the label, else the host', () => {
     expect(linkLabel({ label: ' Site ', url: 'https://a.example/x' })).toBe('Site');
     expect(linkLabel({ label: '', url: 'https://a.example/x' })).toBe('a.example');
+  });
+});
+
+describe('clampToDesk', () => {
+  const P = DESK_PITCH;
+
+  it('leaves a card inside the desk where the pointer puts it', () => {
+    expect(clampToDesk(1.4 * P, 2.6 * P, 'small', 10, 8)).toEqual({ left: 1.4 * P, top: 2.6 * P });
+  });
+
+  it('stops a card at the top and left edges', () => {
+    expect(clampToDesk(-300, -50, 'medium', 10, 8)).toEqual({ left: 0, top: 0 });
+  });
+
+  it('stops a card at the right and bottom edges, by its size', () => {
+    expect(clampToDesk(99 * P, 99 * P, 'small', 10, 8)).toEqual({ left: 8 * P, top: 6 * P });
+    expect(clampToDesk(99 * P, 99 * P, 'large', 10, 8)).toEqual({ left: 6 * P, top: 4 * P });
+  });
+
+  it('keeps a card in the first row and column of a desk smaller than it', () => {
+    expect(clampToDesk(3 * P, 3 * P, 'large', 2, 1)).toEqual({ left: 0, top: 0 });
+  });
+
+  it('never goes below the last row a widget may start on', () => {
+    expect(clampToDesk(0, 999 * P, 'small', 10, 500).top).toBe(MAX_DESK_CELL * P);
+  });
+
+  it('lands on the nearest cell, which is always a valid drop on an empty desk', () => {
+    const { left, top } = clampToDesk(42 * P, -3 * P, 'medium', 10, 8);
+    const cell = nearestCell(left, top);
+    expect(cell).toEqual({ x: 6, y: 0 });
+    const widget: HomeWidget = { id: 'a', type: 'note', size: 'medium', config: {} };
+    expect(canDropWidget([widget], 'a', cell.x, cell.y, 10)).toBe(true);
+  });
+});
+
+describe('nearestCell', () => {
+  it('rounds to the closest cell', () => {
+    expect(nearestCell(1.49 * DESK_PITCH, 1.51 * DESK_PITCH)).toEqual({ x: 1, y: 2 });
+  });
+});
+
+describe('deskRows', () => {
+  it('counts the rows that fit, at least one', () => {
+    expect(deskRows(0)).toBe(1);
+    expect(deskRows(5 * DESK_PITCH - 16)).toBe(5);
   });
 });

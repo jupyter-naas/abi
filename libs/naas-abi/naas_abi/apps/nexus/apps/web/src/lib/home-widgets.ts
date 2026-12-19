@@ -218,6 +218,34 @@ export function placeIcons(count: number, widgets: PlacedWidget[], columns: numb
   return cells;
 }
 
+/** How many rows fit in a height of `px` (at least one). */
+export function deskRows(px: number): number {
+  return Math.max(1, Math.floor((px + DESK_GAP) / DESK_PITCH));
+}
+
+/**
+ * Where a widget being dragged shows (top-left corner, px from the grid's origin): the
+ * pointer's spot, held inside a desk `columns` wide and `rows` high, so the card stops at
+ * every edge of the page instead of leaving it.
+ */
+export function clampToDesk(
+  left: number,
+  top: number,
+  size: HomeWidgetSize,
+  columns: number,
+  rows: number,
+): { left: number; top: number } {
+  const { w, h } = widgetSpan(size);
+  const maxLeft = Math.max(0, columns - w) * DESK_PITCH;
+  const maxTop = Math.max(0, Math.min(rows - h, MAX_DESK_CELL)) * DESK_PITCH;
+  return { left: Math.min(Math.max(0, left), maxLeft), top: Math.min(Math.max(0, top), maxTop) };
+}
+
+/** The cell a widget shown at (left, top) px lands on: the nearest one. */
+export function nearestCell(left: number, top: number): { x: number; y: number } {
+  return { x: Math.round(left / DESK_PITCH), y: Math.round(top / DESK_PITCH) };
+}
+
 /** Whether the widget `id` may be dropped on (x, y): on the grid and over no other widget. */
 export function canDropWidget(widgets: HomeWidget[], id: string, x: number, y: number, columns: number): boolean {
   return dropWidget(widgets, id, x, y, columns) !== widgets;
