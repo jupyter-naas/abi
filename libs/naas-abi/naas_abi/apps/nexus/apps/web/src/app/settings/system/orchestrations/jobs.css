@@ -1398,7 +1398,7 @@ button.jobs-strip-cell:hover {
   gap: var(--space-4, 16px);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1023px) {
   .orch-overview-columns {
     /* One column no wider than the page: a long name is cut, the status stays on screen. */
     grid-template-columns: minmax(0, 1fr);
@@ -1490,26 +1490,16 @@ button.jobs-strip-cell:hover {
     background-color: var(--data-selected);
   }
 
-  /* The frame bar on two lines: which runs, then the window and its arrows. The switches share
-     their line, so nothing drops onto a line of its own. */
-  .orch-frame-bar > [role='tablist'],
+  /* The frame bar on two lines: which runs, then the window and its arrows. The switches fill
+     their line (`fill`), so nothing drops onto a line of its own; their tabs keep narrow sides
+     so five windows fit beside the arrows. */
   .orch-frame-controls {
     width: 100%;
-  }
-
-  .orch-frame-controls {
     flex-wrap: nowrap;
   }
 
-  .orch-frame-controls > [role='tablist'] {
-    flex: 1;
-  }
-
   .orch-frame-bar [role='tab'] {
-    flex: 1 1 0;
-    justify-content: center;
-    min-width: 0;
-    padding-inline: 4px;
+    padding-inline: var(--space-1);
   }
 
   /* A run is a phone's detail (`?run=`, lib/orchestrations-route.ts): the whole screen, any tab,
