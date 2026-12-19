@@ -19,11 +19,14 @@ export const SearchBox = forwardRef<
     label?: string;
     size?: 'sm' | 'md';
     autoFocus?: boolean;
+    disabled?: boolean;
     className?: string;
     onKeyDown?: (event: React.KeyboardEvent<HTMLInputElement>) => void;
+    /** A field that opens suggestions when it takes the caret. */
+    onFocus?: () => void;
   }
 >(function SearchBox(
-  { value, onChange, placeholder = 'Search…', label, size = 'md', autoFocus, className, onKeyDown },
+  { value, onChange, placeholder = 'Search…', label, size = 'md', autoFocus, disabled, className, onKeyDown, onFocus },
   ref
 ) {
   return (
@@ -41,6 +44,8 @@ export const SearchBox = forwardRef<
         type="search"
         value={value}
         autoFocus={autoFocus}
+        disabled={disabled}
+        onFocus={onFocus}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && value) {
@@ -53,7 +58,7 @@ export const SearchBox = forwardRef<
         aria-label={label ?? placeholder}
         className="min-w-0 flex-1 border-0 bg-transparent p-0 coarse:h-10 text-foreground shadow-none outline-none ring-0 placeholder:text-muted-foreground focus:outline-none focus:ring-0 focus-visible:ring-0 [&::-webkit-search-cancel-button]:hidden"
       />
-      {value ? (
+      {value && !disabled ? (
         <button
           type="button"
           onClick={() => onChange('')}

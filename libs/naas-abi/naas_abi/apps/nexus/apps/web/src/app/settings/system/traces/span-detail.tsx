@@ -15,7 +15,7 @@ function Value({ value }: { value: Scalar | unknown }) {
   return (
     <span className="span-value">
       <span className={typeof value === 'string' ? 'span-value-text' : 'span-value-literal'}>{text}</span>
-      <CopyButton value={text} label="Copy value" />
+      <CopyButton value={text} label="Copy value" className="hover-reveal" />
     </span>
   );
 }
