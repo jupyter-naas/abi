@@ -63,9 +63,15 @@ const nextConfig = {
         destination: '/workspace/:workspaceId/graph/explorer',
         permanent: true,
       },
-      // Account › Notifications saved nothing and was removed.
+      // Account › Notifications saved nothing and Security had nothing to act on: both removed
+      // (Profile says who deletes an account).
       {
         source: '/account/notifications',
+        destination: '/account/profile',
+        permanent: true,
+      },
+      {
+        source: '/account/security',
         destination: '/account/profile',
         permanent: true,
       },

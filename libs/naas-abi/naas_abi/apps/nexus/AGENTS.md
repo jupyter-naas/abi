@@ -406,16 +406,15 @@ src/app/account/
 │   └── account-section-card.tsx
 ├── profile/                   # page.tsx + profile.tsx + profile.css
 ├── appearance/
-├── api-keys/
-└── security/
+└── api-keys/
 ```
 
 ### Shared components
 
 | Component | Purpose | Used by |
 |---|---|---|
-| `AccountPageHeader` | Title + subtitle; optional `actions` slot | All 4 routes |
-| `AccountSectionCard` | Bordered card shell (`padded`, `stack`, `flush`, `overflowHidden`) | profile, security; the create-user and new-workspace forms |
+| `AccountPageHeader` | Title + subtitle; optional `actions` slot | All 3 routes |
+| `AccountSectionCard` | Bordered card shell (`padded`, `stack`, `flush`, `overflowHidden`) | profile; the create-user and new-workspace forms |
 
 Navigation config lives in `lib/nav.ts` and is imported by `layout.tsx`.
 
