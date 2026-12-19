@@ -46,6 +46,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
+from functools import cached_property
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.datasets.owners import (
@@ -91,9 +92,9 @@ class NamespaceEntry:
     label: str | None = None
     description: str | None = None
 
-    @property
+    @cached_property
     def template(self) -> OwnerTemplate | None:
-        """The owner template it is, if it names a placeholder."""
+        """The owner template it is, if it names a placeholder (parsed once)."""
         if any(placeholder in self.name for placeholder in PLACEHOLDERS):
             return OwnerTemplate.parse(self.name)
         return None

@@ -8,6 +8,7 @@ from naas_abi.apps.nexus.apps.api.app.core.config import Settings
 from naas_abi.apps.nexus.apps.api.app.services.datasets.owners import (
     Owner,
     OwnerTemplate,
+    _Tokens,
     declared_owner,
     parse_templates,
     token,
@@ -99,8 +100,8 @@ async def test_the_deployment_names_a_workspaces_namespace_by_its_slug(monkeypat
         async def placements(self, namespaces):
             return dict.fromkeys(namespaces)
 
-        async def _known_ids(self):
-            return list(SLUGS), [], dict(SLUGS)
+        async def _known_tokens(self):
+            return _Tokens.of(list(SLUGS), [], dict(SLUGS))
 
     monkeypatch.setattr(
         settings,

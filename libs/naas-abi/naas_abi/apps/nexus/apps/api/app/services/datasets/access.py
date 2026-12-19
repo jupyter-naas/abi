@@ -76,19 +76,12 @@ _owners: NamespaceOwnersPort | None = None
 
 
 def owners() -> NamespaceOwnersPort:
-    """Where each namespace lives and whose it is (IAM's placements and the deployment's
-    templates by default; ``configure_owners`` for a test)."""
+    """Where each namespace lives and whose it is: IAM's placements and the deployment's
+    templates."""
     global _owners
     if _owners is None:
         _owners = IamNamespaceOwners()
     return _owners
-
-
-def configure_owners(port: NamespaceOwnersPort | None) -> NamespaceOwnersPort | None:
-    """Use ``port`` (None: the default again); returns the previous one."""
-    global _owners
-    previous, _owners = _owners, port
-    return previous
 
 
 def shared_namespaces() -> frozenset[str]:
@@ -128,38 +121,29 @@ class Closed:
 
 
 def _split(entries: Iterable[str]) -> Closed:
-    namespaces: set[str] = set()
-    datasets: set[tuple[str, str]] = set()
-    for entry in entries:
-        namespace, name = given_datasets.split_entry(entry)
-        if name is None:
-            namespaces.add(namespace.lower())
-        else:
-            datasets.add((namespace.lower(), name.lower()))
-    return Closed(frozenset(namespaces), frozenset(datasets))
+    return Closed(*given_datasets.split_entries(entries))
+
+
+def _closed_in(offers: Sequence[Any]) -> Closed:
+    return _split(e for offer in offers if offer is not None for e in offer.datasets_closed)
+
+
+def _given_in(offers: Sequence[Any]) -> Closed:
+    """What the workspace's own offer (the first) gives (``GivenDatasets``). An
+    organization's offer gives nothing to a workspace: what "<O> access" gives is its own
+    people's."""
+    own = offers[0] if offers else None
+    return _split(own.datasets if own is not None else ())
 
 
 async def closed_datasets(workspace_id: str) -> Closed:
     """What the workspace does not use: closed in its offer or in its organization's."""
-    entries: set[str] = set()
-    for offer in await _offers_of(workspace_id):
-        if offer is not None:
-            entries.update(offer.datasets_closed)
-    return _split(entries)
+    return _closed_in(await _offers_of(workspace_id))
 
 
 async def closed_namespaces(workspace_id: str) -> frozenset[str]:
     """The namespaces the workspace does not use at all, in lower case."""
     return (await closed_datasets(workspace_id)).namespaces
-
-
-async def given_datasets_of(workspace_id: str) -> Closed:
-    """What the workspace's own offer gives (``GivenDatasets``), split as closures are:
-    whole namespaces and single datasets, in lower case. An organization's offer gives
-    nothing to a workspace: what "<O> access" gives is its own people's."""
-    offers = await _offers_of(workspace_id)
-    own = offers[0] if offers else None
-    return _split(own.datasets if own is not None else ())
 
 
 @dataclass(frozen=True)
@@ -173,17 +157,10 @@ class Scope:
     shared: frozenset[str]
     owners: dict[str, Owner | None] = field(default_factory=dict)
 
-    def owner(self, namespace: str) -> Owner | None:
-        return self.owners.get(namespace)
-
     def own(self, namespace: str) -> bool:
         """Whether ``namespace`` (as spelled) is the workspace's own, or the user's."""
         owner = self.owners.get(namespace)
-        if owner is None:
-            return False
-        if owner.kind == "workspace":
-            return owner.id == self.workspace_id
-        return self.user_id is not None and owner.id == self.user_id
+        return owner is not None and owner.is_of(self.workspace_id, self.user_id)
 
     def uses(self, namespace: str, name: str | None = None) -> bool:
         """Whether the workspace uses ``namespace`` (some dataset of it, when ``name`` is
@@ -202,14 +179,14 @@ class Scope:
 
 async def scope_of(workspace_id: str, user: Any, namespaces: Iterable[str]) -> Scope:
     """The workspace's part for ``namespaces`` (each as spelled)."""
-    wanted = list(dict.fromkeys(namespaces))
+    offers = await _offers_of(workspace_id)
     return Scope(
         workspace_id=workspace_id,
         user_id=AUTHZ.user_id(user),
-        given=await given_datasets_of(workspace_id),
-        closed=await closed_datasets(workspace_id),
+        given=_given_in(offers),
+        closed=_closed_in(offers),
         shared=shared_namespaces(),
-        owners=await owners().owners(wanted) if wanted else {},
+        owners=await owners_of(namespaces),
     )
 
 
@@ -348,8 +325,6 @@ __all__ = [
     "Scope",
     "closed_datasets",
     "closed_namespaces",
-    "configure_owners",
-    "given_datasets_of",
     "owners",
     "owners_of",
     "referenced",

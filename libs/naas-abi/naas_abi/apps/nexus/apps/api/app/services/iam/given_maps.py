@@ -38,6 +38,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     SERVICE,
     nexus_resource,
     scoped_resource,
+    statement_parts,
     workspace_of,
 )
 from naas_abi.apps.nexus.apps.api.app.services.maps.permissions.permissions__schema import (
@@ -46,7 +47,6 @@ from naas_abi.apps.nexus.apps.api.app.services.maps.permissions.permissions__sch
     KIND_LAYOUT,
     MapsAssignment,
 )
-from naas_abi_core.services.iam.policy import MAX_PATTERNS
 
 KINDS = (KIND_LAYOUT, KIND_BASEMAP)
 # What a given item lets W's people do: list and read it (Viewers do no more); its
@@ -133,18 +133,6 @@ def closed_of(name: str) -> tuple[str, str] | None:
 # -- the statements ----------------------------------------------------------------------
 
 
-def _parts(sid: str, effect: str, actions: list[str], resources: list[str]) -> list[dict]:
-    return [
-        {
-            "sid": f"{sid}{start // MAX_PATTERNS + 1}" if start else sid,
-            "effect": effect,
-            "actions": list(actions),
-            "resources": resources[start : start + MAX_PATTERNS],
-        }
-        for start in range(0, len(resources), MAX_PATTERNS)
-    ]
-
-
 def _kind_of(name: str) -> str | None:
     found = parse(name) or closed_of(name)
     return found[0] if found else None
@@ -157,10 +145,10 @@ def statements(maps: Iterable[str], closed: Iterable[str]) -> list[dict[str, Any
     found: list[dict[str, Any]] = []
     for kind in KINDS:
         names = sorted(n for n in maps if _kind_of(n) == kind)
-        found += _parts(GIVEN_SID[kind], "Allow", ACTIONS[kind], names)
+        found += statement_parts(GIVEN_SID[kind], "Allow", ACTIONS[kind], names)
     for kind in KINDS:
         names = sorted(n for n in closed if _kind_of(n) == kind)
-        found += _parts(CLOSED_SID[kind], "Deny", ACTIONS[kind], names)
+        found += statement_parts(CLOSED_SID[kind], "Deny", ACTIONS[kind], names)
     return found
 
 

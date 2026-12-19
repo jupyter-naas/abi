@@ -32,9 +32,9 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     SERVICE,
     nexus_resource,
     scoped_resource,
+    statement_parts,
 )
 from naas_abi_core.services.iam.names import resource_name
-from naas_abi_core.services.iam.policy import MAX_PATTERNS
 from naas_abi_core.services.vector_store.IVectorStorePort import COLLECTION_NAME
 
 GIVEN_SID = "GivenVectors"
@@ -112,29 +112,17 @@ def data_names(name: str) -> list[str]:
     ]
 
 
-def _parts(
-    sid: str, effect: str, resources: list[str], actions: Iterable[str] = ACTIONS
-) -> list[dict[str, Any]]:
-    return [
-        {
-            "sid": f"{sid}{start // MAX_PATTERNS + 1}" if start else sid,
-            "effect": effect,
-            "actions": list(actions),
-            "resources": resources[start : start + MAX_PATTERNS],
-        }
-        for start in range(0, len(resources), MAX_PATTERNS)
-    ]
-
-
 def statements(given: Iterable[str] = (), closed: Iterable[str] = ()) -> list[dict[str, Any]]:
     """The Vectors sections of an offer: the given Allow (Nexus's names, then the vector
     store's), then the Deny naming each closed collection, each in parts past
     ``MAX_PATTERNS`` names."""
     names = sorted(set(given))
     return [
-        *_parts(GIVEN_SID, "Allow", [given_name(n) for n in names]),
-        *_parts(DATA_SID, "Allow", [r for n in names for r in data_names(n)], DATA_ACTIONS),
-        *_parts(DENY_SID, "Deny", [closed_name(n) for n in sorted(set(closed))]),
+        *statement_parts(GIVEN_SID, "Allow", ACTIONS, [given_name(n) for n in names]),
+        *statement_parts(
+            DATA_SID, "Allow", DATA_ACTIONS, [r for n in names for r in data_names(n)]
+        ),
+        *statement_parts(DENY_SID, "Deny", ACTIONS, [closed_name(n) for n in sorted(set(closed))]),
     ]
 
 

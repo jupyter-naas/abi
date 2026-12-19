@@ -148,20 +148,19 @@ async def _offers_of(workspace_id: str) -> list[Any]:
     return [await AUTHZ.offer_of(where) for where in wheres]
 
 
+def _closed_in(offers: list[Any]) -> frozenset[str]:
+    return frozenset(c for offer in offers if offer is not None for c in offer.vectors_closed)
+
+
 async def closed_collections(workspace_id: str) -> frozenset[str]:
     """The collections the workspace does not use: closed in its offer or its organization's."""
-    closed: set[str] = set()
-    for offer in await _offers_of(workspace_id):
-        if offer is not None:
-            closed.update(offer.vectors_closed)
-    return frozenset(closed)
+    return _closed_in(await _offers_of(workspace_id))
 
 
-async def given_collections(workspace_id: str) -> frozenset[str]:
-    """The collections the workspace's own offer gives (``GivenVectors``). An
+def _given_in(offers: list[Any]) -> frozenset[str]:
+    """What the workspace's own offer (the first) gives (``GivenVectors``). An
     organization's offer gives nothing to a workspace: its given statements are its own
     people's."""
-    offers = await _offers_of(workspace_id)
     own = offers[0] if offers else None
     return frozenset(own.vectors) if own is not None else frozenset()
 
@@ -221,11 +220,12 @@ def _user_id(user: Any) -> str:
 
 async def scope_of(workspace_id: str, names: Iterable[str], *, user: Any) -> Scope:
     wanted = list(dict.fromkeys(names))
+    offers = await _offers_of(workspace_id)
     return Scope(
         workspace_id=workspace_id,
-        closed=await closed_collections(workspace_id),
+        closed=_closed_in(offers),
         placements=await placements_of(wanted),
-        given=await given_collections(workspace_id),
+        given=_given_in(offers),
         own_indexes=await _readers_of_indexes(wanted, _user_id(user)),
     )
 
@@ -284,7 +284,6 @@ __all__ = [
     "Scope",
     "closed_collections",
     "conversation_of",
-    "given_collections",
     "placements_of",
     "reading_on",
     "require_shown",

@@ -72,10 +72,6 @@ class Catalog:
     collections: tuple[str, ...] = ()
 
 
-def _whole(entries: Iterable[str]) -> set[str]:
-    return {e.lower() for e in entries if given_datasets.split_entry(e)[1] is None}
-
-
 @dataclass(frozen=True)
 class Reach:
     """What every member of a workspace reached at the kernel: dataset namespaces (as
@@ -94,7 +90,7 @@ def offer_after(
     retried after a failure must still see them). ``above``: its organization's offer
     (None: none). ``reach``: what its people reached at the kernel (None: everything)."""
     above = above or Offer()
-    closed_whole = _whole(held.datasets_closed) | _whole(above.datasets_closed)
+    closed_whole = given_datasets.split_entries([*held.datasets_closed, *above.datasets_closed])[0]
     given = set(held.datasets)
     given_keys = {given_datasets.split_entry(e)[0].lower() for e in given}
     for namespace in catalog.namespaces:

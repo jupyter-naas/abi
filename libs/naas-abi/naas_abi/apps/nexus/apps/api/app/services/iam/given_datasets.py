@@ -38,9 +38,9 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     SERVICE,
     nexus_resource,
     scoped_resource,
+    statement_parts,
 )
 from naas_abi_core.services.iam.names import resource_name
-from naas_abi_core.services.iam.policy import MAX_PATTERNS
 
 GIVEN_SID = "GivenDatasets"
 # The kernel half of what is given: the dataset service decides every read as the caller.
@@ -83,6 +83,22 @@ def split_entry(entry: str) -> tuple[str, str | None]:
     return namespace, (name or None) if "/" in entry else None
 
 
+def split_entries(
+    entries: Iterable[str],
+) -> tuple[frozenset[str], frozenset[tuple[str, str]]]:
+    """``entries`` (namespaces, or ``ns/name``) in lower case: the whole namespaces, and the
+    single datasets as ``(namespace, name)``."""
+    namespaces: set[str] = set()
+    datasets: set[tuple[str, str]] = set()
+    for entry in entries:
+        namespace, name = split_entry(entry)
+        if name is None:
+            namespaces.add(namespace.lower())
+        else:
+            datasets.add((namespace.lower(), name.lower()))
+    return frozenset(namespaces), frozenset(datasets)
+
+
 def valid_entry(entry: str) -> bool:
     """A closure: a namespace, or a namespace and one of its datasets (``hr/pay``)."""
     if entry.count("/") > 1:
@@ -117,20 +133,6 @@ DATA_ACTIONS = (
     "dataset:Query",
     "dataset:QueryStream",
 )
-
-
-def _parts(
-    sid: str, effect: str, resources: list[str], actions: Iterable[str] = ACTIONS
-) -> list[dict[str, Any]]:
-    return [
-        {
-            "sid": f"{sid}{start // MAX_PATTERNS + 1}" if start else sid,
-            "effect": effect,
-            "actions": list(actions),
-            "resources": resources[start : start + MAX_PATTERNS],
-        }
-        for start in range(0, len(resources), MAX_PATTERNS)
-    ]
 
 
 def given_names(entry: str) -> list[str]:
@@ -180,9 +182,9 @@ def statements(given: Iterable[str] = (), closed: Iterable[str] = ()) -> list[di
     data = sorted({name for entry in set(given) for name in data_names(entry)})
     resources = [closed_name(ns) for ns in sorted(set(closed))]
     return [
-        *_parts(GIVEN_SID, "Allow", names),
-        *_parts(DATA_SID, "Allow", data, DATA_ACTIONS),
-        *_parts(DENY_SID, "Deny", resources),
+        *statement_parts(GIVEN_SID, "Allow", ACTIONS, names),
+        *statement_parts(DATA_SID, "Allow", DATA_ACTIONS, data),
+        *statement_parts(DENY_SID, "Deny", ACTIONS, resources),
     ]
 
 
@@ -218,6 +220,7 @@ __all__ = [
     "given_names",
     "given_of",
     "namespace_of",
+    "split_entries",
     "split_entry",
     "statements",
     "valid_entry",

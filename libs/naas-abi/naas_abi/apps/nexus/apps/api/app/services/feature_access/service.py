@@ -155,7 +155,6 @@ SharedDatasets = Callable[[], frozenset[str]]
 # What the deployment says of each namespace (``datasets/namespaces.py``): ``{namespace:
 # {"label": ..., "description": ...}}``, the namespaces it says nothing of left out.
 DatasetAbout = Callable[[list[str]], Mapping[str, Mapping[str, str | None]]]
-GIVES = "Only who holds it gives it (the platform admin)."
 
 
 def is_container(target: str) -> bool:
@@ -581,23 +580,10 @@ def check_source_changes(changes: Mapping[str, bool]) -> None:
 ASSIGNS_ONTOLOGY = "an administrator of its organization may (nexus:AssignOntology)"
 
 
-def _closures(entries: Iterable[str]) -> tuple[set[str], set[tuple[str, str]]]:
-    """Closures split, in lower case: whole namespaces, and single ``(namespace, name)``."""
-    namespaces: set[str] = set()
-    datasets: set[tuple[str, str]] = set()
-    for entry in entries:
-        namespace, name = given_datasets.split_entry(entry)
-        if name is None:
-            namespaces.add(namespace.lower())
-        else:
-            datasets.add((namespace.lower(), name.lower()))
-    return namespaces, datasets
-
-
 def _closes(entries: Iterable[str], entry: str) -> bool:
     """Whether ``entries`` close ``entry`` (a namespace, or one of its datasets): its
     namespace whole, or that very dataset."""
-    namespaces, datasets = _closures(entries)
+    namespaces, datasets = given_datasets.split_entries(entries)
     namespace, name = given_datasets.split_entry(entry)
     return namespace.lower() in namespaces or (
         name is not None and (namespace.lower(), name.lower()) in datasets
@@ -621,8 +607,8 @@ def dataset_rows(
     ``closed_by``: the policy that closes an entry above (lower case), when it is not
     ``above``."""
     counts = Counter(namespace for namespace, _name in tables)
-    here, here_datasets = _closures(closed)
-    ceiling, ceiling_datasets = _closures(closed_above)
+    here, here_datasets = given_datasets.split_entries(closed)
+    ceiling, ceiling_datasets = given_datasets.split_entries(closed_above)
     closure_namespaces = [given_datasets.split_entry(e)[0] for e in [*closed_above, *closed]]
     known = {ns.lower(): ns for ns in [*closure_namespaces, *counts]}
     who_above = above or "the organization"
@@ -679,9 +665,9 @@ def _source(owner: Any, key: str, workspace_id: str, shared: frozenset[str], giv
     ``person`` (a person's own), ``workspace`` (another workspace's), ``shared``, ``given``;
     None when it does not."""
     if owner is not None:
-        if owner.kind == "workspace":
-            return "own" if owner.id == workspace_id else "workspace"
-        return "person"
+        if owner.is_of(workspace_id):
+            return "own"
+        return "workspace" if owner.kind == "workspace" else "person"
     if key in shared:
         return "shared"
     return "given" if given else None
@@ -711,11 +697,18 @@ def given_dataset_rows(
     namespace's tables the same way, each given, closed or not. ``closed_by``: the policy
     that closes an entry above (lower case), when it is not ``above``."""
     counts = Counter(namespace for namespace, _name in tables)
-    given_ns, given_ds = _closures(given)
-    here, here_datasets = _closures(closed)
-    ceiling, ceiling_datasets = _closures(closed_above)
+    given_ns, given_ds = given_datasets.split_entries(given)
+    here, here_datasets = given_datasets.split_entries(closed)
+    ceiling, ceiling_datasets = given_datasets.split_entries(closed_above)
     named = [given_datasets.split_entry(e)[0] for e in [*given, *closed_above, *closed]]
     known = {ns.lower(): ns for ns in [*named, *counts]}
+    # Each namespace's tables, by lower-case namespace: read once, not per row.
+    table_names: dict[str, set[str]] = {}
+    for ns, name in tables:
+        table_names.setdefault(ns.lower(), set()).add(name)
+    table_counts = Counter({ns.lower(): 0 for ns in counts})
+    for ns, n in counts.items():
+        table_counts[ns.lower()] += n
     who_above = above or "the organization"
     by = {k.lower(): v for k, v in (closed_by or {}).items()}
     rows: list[dict[str, Any]] = []
@@ -739,7 +732,7 @@ def given_dataset_rows(
         # A dataset of a namespace closed here is not picked alone: reopen the namespace.
         dataset_editable = row_editable and key not in here
         datasets: list[dict[str, Any]] = []
-        for name in sorted({name for ns, name in tables if ns.lower() == key}):
+        for name in sorted(table_names.get(key, ())):
             pair = (key, name.lower())
             one_given = whole or pair in given_ds
             one_above = pair in ceiling_datasets
@@ -771,9 +764,9 @@ def given_dataset_rows(
         rows.append(
             {
                 "namespace": namespace,
-                "tables": sum(n for ns, n in counts.items() if ns.lower() == key),
+                "tables": table_counts.get(key, 0),
                 "datasets": datasets,
-                "available": any(ns.lower() == key for ns in counts),
+                "available": key in table_counts,
                 "source": source,
                 "given": whole,
                 "offered": offered,
@@ -2003,7 +1996,7 @@ class FeatureAccessService:
         return getattr(record, "access_policy_id", None)
 
     @staticmethod
-    def _gives(workspace_id: str, edited_id: str | None, access_id: str | None) -> bool:
+    def _edits_own_access(workspace_id: str, edited_id: str | None, access_id: str | None) -> bool:
         """Whether a Datasets or Vectors page edits a workspace's own "<W> access", whose
         given section it writes (#1935). An organization's page, the platform's and another
         policy of the workspace close only: a given statement is a workspace bound's."""
@@ -2061,7 +2054,7 @@ class FeatureAccessService:
         ceiling_id = await self._ceiling_id(container, workspace_id)
         session = self._gateway.bind(user)
         tables, error = await self._dataset_tables(workspace_id)
-        gives = self._gives(workspace_id, edited_id, access_id)
+        gives = self._edits_own_access(workspace_id, edited_id, access_id)
         owners: Mapping[str, Any] = {}
         if gives and self._dataset_owners is not None:
             names = sorted({ns for ns, _n in tables})
@@ -2187,7 +2180,7 @@ class FeatureAccessService:
                     raise ValueError(
                         f"{', '.join(blocked)}: not offered by {above.name}; open it there first."
                     )
-        if self._gives(workspace_id, edited_id, access_id):
+        if self._edits_own_access(workspace_id, edited_id, access_id):
             await self._give_datasets(user, workspace_id, access_id, changes)
             return await self.read_datasets(user, workspace_id, policy_id)
 
@@ -2244,8 +2237,7 @@ class FeatureAccessService:
             entry
             for entry in changes
             if (owner := owners.get(given_datasets.split_entry(entry)[0])) is not None
-            and owner.kind == "workspace"
-            and owner.id == workspace_id
+            and owner.is_of(workspace_id)
         )
         if own:
             raise ValueError(f"{', '.join(own)}: the workspace's own, always used.")
@@ -2330,7 +2322,7 @@ class FeatureAccessService:
                 _log.warning(f"Vector collections of {workspace_id} not listed", exc_info=True)
                 error = "The vector collections could not be listed."
 
-        gives = self._gives(workspace_id, edited_id, access_id)
+        gives = self._edits_own_access(workspace_id, edited_id, access_id)
 
         def snapshot() -> dict[str, Any]:
             access = self._gateway.policy(access_id) if access_id else None
@@ -2434,7 +2426,7 @@ class FeatureAccessService:
                         f"{', '.join(blocked)}: not offered by {above.name}; open it there first."
                     )
 
-        gives = self._gives(workspace_id, edited_id, access_id)
+        gives = self._edits_own_access(workspace_id, edited_id, access_id)
 
         def change(offer: Offer) -> Offer:
             given, closed = set(offer.vectors), set(offer.vectors_closed)

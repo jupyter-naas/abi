@@ -60,6 +60,12 @@ class Owner:
     kind: OwnerKind
     id: str
 
+    def is_of(self, workspace_id: str, user_id: str | None = None) -> bool:
+        """Whether this is ``workspace_id``'s own namespace, or ``user_id``'s."""
+        if self.kind == "workspace":
+            return self.id == workspace_id
+        return user_id is not None and self.id == user_id
+
 
 def token(key: TokenKey, value: str) -> str:
     """How a template spells an owner's id (or a workspace's slug) in a namespace."""
@@ -131,6 +137,31 @@ def _slug_tokens(slugs: Mapping[str, str]) -> tuple[dict[str, str], set[str]]:
     return {k: v for k, v in found.items() if k not in clashing}, clashing
 
 
+@dataclass(frozen=True)
+class _Tokens:
+    """How each known id (and slug) is spelled in a namespace: built once for many names."""
+
+    by_key: Mapping[TokenKey, Mapping[str, str]]
+    clashing: frozenset[str]
+
+    @classmethod
+    def of(
+        cls,
+        workspaces: Iterable[str] = (),
+        users: Iterable[str] = (),
+        slugs: Mapping[str, str] | None = None,
+    ) -> _Tokens:
+        by_slug, clashing = _slug_tokens(slugs or {})
+        return cls(
+            {
+                "workspace": {token("workspace", w): w for w in workspaces},
+                "workspace_slug": by_slug,
+                "user": {token("user", u): u for u in users},
+            },
+            frozenset(clashing),
+        )
+
+
 def declared_owner(
     namespace: str,
     templates: Sequence[OwnerTemplate],
@@ -141,14 +172,13 @@ def declared_owner(
 ) -> Owner | None:
     """The owner the first template that fits declares; None when none does.
     ``slugs``: each workspace's slug (``{workspace id: slug}``), for ``{workspace_slug}``."""
-    by_slug, clashing = _slug_tokens(slugs or {})
-    tokens: dict[TokenKey, dict[str, str]] = {
-        "workspace": {token("workspace", w): w for w in workspaces},
-        "workspace_slug": by_slug,
-        "user": {token("user", u): u for u in users},
-    }
+    return _declared(namespace, templates, _Tokens.of(workspaces, users, slugs))
+
+
+def _declared(namespace: str, templates: Sequence[OwnerTemplate], tokens: _Tokens) -> Owner | None:
+    clashing = tokens.clashing
     for template in templates:
-        found = template.owner_id(namespace, tokens[template.key])
+        found = template.owner_id(namespace, tokens.by_key[template.key])
         if found is not None:
             return Owner(template.kind, found)
         if template.key == "workspace_slug" and clashing:
@@ -183,7 +213,7 @@ class IamNamespaceOwners(NamespaceOwnersPort):
 
     def __init__(self, *, ttl: float = 60.0) -> None:
         self._ttl = ttl
-        self._ids: tuple[float, list[str], list[str], dict[str, str]] | None = None
+        self._tokens: tuple[float, _Tokens] | None = None
 
     async def placements(self, namespaces: Iterable[str]) -> dict[str, str | None]:
         from naas_abi.apps.nexus.apps.api.app.services.iam import runtime
@@ -201,10 +231,11 @@ class IamNamespaceOwners(NamespaceOwnersPort):
 
         return await run_in_threadpool(read)
 
-    async def _known_ids(self) -> tuple[list[str], list[str], dict[str, str]]:
+    async def _known_tokens(self) -> _Tokens:
+        """The ids and slugs Nexus records, spelled as templates read them (cached)."""
         now = time.monotonic()
-        if self._ids is not None and self._ids[0] > now:
-            return self._ids[1], self._ids[2], self._ids[3]
+        if self._tokens is not None and self._tokens[0] > now:
+            return self._tokens[1]
         from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
         from sqlalchemy import text
 
@@ -213,8 +244,9 @@ class IamNamespaceOwners(NamespaceOwnersPort):
             users = [str(r[0]) for r in (await db.execute(text("SELECT id FROM users")))]
         workspaces = [str(r[0]) for r in rows]
         slugs = {str(r[0]): str(r[1]) for r in rows if r[1]}
-        self._ids = (now + self._ttl, workspaces, users, slugs)
-        return workspaces, users, slugs
+        tokens = _Tokens.of(workspaces, users, slugs)
+        self._tokens = (now + self._ttl, tokens)
+        return tokens
 
     async def owners(self, namespaces: Iterable[str]) -> dict[str, Owner | None]:
         from naas_abi.apps.nexus.apps.api.app.services.datasets.namespaces import (
@@ -233,11 +265,9 @@ class IamNamespaceOwners(NamespaceOwnersPort):
         templates = owner_templates(configured())
         undeclared = [ns for ns in wanted if found[ns] is None]
         if templates and undeclared:
-            workspaces, users, slugs = await self._known_ids()
+            tokens = await self._known_tokens()
             for ns in undeclared:
-                found[ns] = declared_owner(
-                    ns, templates, workspaces=workspaces, users=users, slugs=slugs
-                )
+                found[ns] = _declared(ns, templates, tokens)
         return found
 
 
