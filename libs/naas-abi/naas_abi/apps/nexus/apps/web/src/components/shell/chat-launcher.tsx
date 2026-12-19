@@ -59,7 +59,8 @@ function cornerTaken(button: HTMLElement): boolean {
  * Abi pane, as TopNav's pane toggle (and ⌘K) does, so that chatting is seen at a glance.
  * Hidden while the pane is open, on the Chat pages (they are the chat) and on a phone
  * (its bottom bar has Chat). It moves up when the page has something clickable in that
- * corner (a table's pagination); on Home it stays in the corner, beside Add widgets.
+ * corner (a table's pagination); on Home it stays in the corner, beside Add widgets, and
+ * the desk keeps widgets off the cells under both (`data-desk-corner`).
  */
 export function ChatLauncher() {
   const isMobile = useIsMobile();
@@ -101,6 +102,7 @@ export function ChatLauncher() {
       title="Chat with Abi (⌘K)"
       aria-label="Open the Abi chat pane"
       data-testid="chat-launcher"
+      data-desk-corner={onHome || undefined}
       style={{ right: CORNER_GAP, bottom: raised ? RAISED_BOTTOM : CORNER_GAP, width: SIZE, height: SIZE }}
       className={cn('absolute z-40 flex items-center justify-center', onHome ? CORNER_BUTTON_CLASS : PAGE_BUTTON_CLASS)}
     >

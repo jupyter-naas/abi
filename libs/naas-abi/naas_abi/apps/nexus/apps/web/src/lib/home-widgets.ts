@@ -139,7 +139,15 @@ export interface PlacedWidget extends HomeWidget {
   y: number;
 }
 
-function overlaps(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) {
+/** A block of desk cells: its first column and row, and how many it spans. */
+export interface DeskBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function overlaps(a: DeskBox, b: DeskBox) {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
@@ -185,18 +193,26 @@ export function placeWidgets(widgets: HomeWidget[], columns: number): PlacedWidg
 
 /**
  * Drop the widget `id` on the cell (x, y) of a desk `columns` wide: every widget then
- * keeps the cell it shows. Refused (the layout comes back unchanged) off the grid or
- * over another widget.
+ * keeps the cell it shows. Refused (the layout comes back unchanged) off the grid, over
+ * another widget, or over a `blocked` cell (under the floating corner buttons).
  */
-export function dropWidget(widgets: HomeWidget[], id: string, x: number, y: number, columns: number): HomeWidget[] {
+export function dropWidget(
+  widgets: HomeWidget[],
+  id: string,
+  x: number,
+  y: number,
+  columns: number,
+  blocked: DeskBox[] = [],
+): HomeWidget[] {
   const placed = placeWidgets(widgets, columns);
   const moving = placed.find((widget) => widget.id === id);
   if (!moving) return widgets;
   const { w, h } = widgetSpan(moving.size);
   if (x < 0 || y < 0 || x + w > columns || y > MAX_DESK_CELL) return widgets;
   const box = { x, y, w, h };
-  const blocked = placed.some((other) => other.id !== id && overlaps(box, { x: other.x, y: other.y, ...widgetSpan(other.size) }));
-  if (blocked) return widgets;
+  if (blocked.some((cells) => overlaps(box, cells))) return widgets;
+  const covers = placed.some((other) => other.id !== id && overlaps(box, { x: other.x, y: other.y, ...widgetSpan(other.size) }));
+  if (covers) return widgets;
   return placed.map((widget) => (widget.id === id ? { ...widget, x, y } : widget));
 }
 
@@ -246,9 +262,31 @@ export function nearestCell(left: number, top: number): { x: number; y: number }
   return { x: Math.round(left / DESK_PITCH), y: Math.round(top / DESK_PITCH) };
 }
 
-/** Whether the widget `id` may be dropped on (x, y): on the grid and over no other widget. */
-export function canDropWidget(widgets: HomeWidget[], id: string, x: number, y: number, columns: number): boolean {
-  return dropWidget(widgets, id, x, y, columns) !== widgets;
+/** Whether the widget `id` may be dropped on (x, y): on the grid, over no other widget and no blocked cell. */
+export function canDropWidget(
+  widgets: HomeWidget[],
+  id: string,
+  x: number,
+  y: number,
+  columns: number,
+  blocked: DeskBox[] = [],
+): boolean {
+  return dropWidget(widgets, id, x, y, columns, blocked) !== widgets;
+}
+
+/**
+ * The cells a rectangle covers, even partly (px from the grid's origin; the gaps between
+ * cells do not count), or null when it lies in a gap or above or left of the grid.
+ */
+export function cellsUnder(left: number, top: number, width: number, height: number): DeskBox | null {
+  const span = (start: number, length: number) => {
+    const first = Math.max(0, Math.floor((start - DESK_CELL) / DESK_PITCH) + 1);
+    const last = Math.ceil((start + length) / DESK_PITCH) - 1;
+    return last >= first ? { first, count: last - first + 1 } : null;
+  };
+  const columns = span(left, width);
+  const rows = span(top, height);
+  return columns && rows ? { x: columns.first, y: rows.first, w: columns.count, h: rows.count } : null;
 }
 
 /** How many rows a list widget shows at each size. */

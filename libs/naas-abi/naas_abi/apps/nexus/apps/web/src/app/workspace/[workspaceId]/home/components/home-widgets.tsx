@@ -13,6 +13,7 @@ import {
   addWidget,
   availableWidgetKinds,
   canDropWidget,
+  cellsUnder,
   clampToDesk,
   deskCells,
   deskRows,
@@ -27,6 +28,7 @@ import {
   visibleWidgets,
   widgetKind,
   widgetSpan,
+  type DeskBox,
   type HomeWidget,
   type HomeWidgetConfig,
   type HomeWidgetSize,
@@ -65,14 +67,17 @@ interface Press {
   dy: number;
   /** Rows the card may move over: the visible page, or the desk when it is taller. */
   rows: number;
+  /** Cells under the floating corner buttons: no widget goes there. */
+  blocked: DeskBox[];
 }
 
 interface Drag {
   id: string;
   left: number;
   top: number;
-  /** Rows the card may move over (see Press). */
+  /** Rows the card may move over, and the cells it may not land on (see Press). */
   rows: number;
+  blocked: DeskBox[];
 }
 
 /**
@@ -234,6 +239,24 @@ export function HomeWidgets({
     };
   };
 
+  /** The cells the floating corner buttons (Add widgets, chat) cover, where they stand now. */
+  const cornerCells = (): DeskBox[] => {
+    const element = layer.current;
+    if (!element) return [];
+    const box = element.getBoundingClientRect();
+    const buttons = Array.from(document.querySelectorAll<HTMLElement>('[data-desk-corner]'));
+    return buttons.flatMap((button) => {
+      const rect = button.getBoundingClientRect();
+      const cells = cellsUnder(
+        rect.left - box.left + element.scrollLeft - DESK_PADDING,
+        rect.top - box.top + element.scrollTop - DESK_PADDING,
+        rect.width,
+        rect.height,
+      );
+      return cells ? [cells] : [];
+    });
+  };
+
   const onPointerDown = (event: PointerEvent<HTMLDivElement>, widget: PlacedWidget) => {
     if (!canEdit || isMobile || event.button !== 0) return;
     if ((event.target as HTMLElement).closest('[data-widget-control]')) return;
@@ -249,6 +272,7 @@ export function HomeWidgets({
       dx: point.x - widget.x * DESK_PITCH,
       dy: point.y - widget.y * DESK_PITCH,
       rows: Math.max(deskRows(frame), rows),
+      blocked: cornerCells(),
     };
     dragged.current = false;
   };
@@ -266,17 +290,17 @@ export function HomeWidgets({
     const point = gridPoint(event);
     // The card stops at the edges of the desk: it never leaves the page.
     const spot = clampToDesk(point.x - started.dx, point.y - started.dy, widget.size, columns, started.rows);
-    setDrag({ id: started.id, ...spot, rows: started.rows });
+    setDrag({ id: started.id, ...spot, rows: started.rows, blocked: started.blocked });
   };
 
   const target = drag ? nearestCell(drag.left, drag.top) : null;
-  const targetOk = drag && target ? canDropWidget(current, drag.id, target.x, target.y, columns) : false;
+  const targetOk = drag && target ? canDropWidget(current, drag.id, target.x, target.y, columns, drag.blocked) : false;
 
   const onPointerUp = () => {
     if (drag && target && targetOk) {
-      const { id } = drag;
+      const { id, blocked } = drag;
       const { x, y } = target;
-      apply((widgets) => dropWidget(widgets, id, x, y, columns));
+      apply((widgets) => dropWidget(widgets, id, x, y, columns, blocked));
     }
     press.current = null;
     setDrag(null);
@@ -287,7 +311,8 @@ export function HomeWidgets({
     const step = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key];
     if (!step) return;
     event.preventDefault();
-    apply((widgets) => dropWidget(widgets, widget.id, widget.x + step[0], widget.y + step[1], columns));
+    const blocked = cornerCells();
+    apply((widgets) => dropWidget(widgets, widget.id, widget.x + step[0], widget.y + step[1], columns, blocked));
   };
 
   // --- A widget's controls: edit (size, title, content) and remove, asked first ------------
@@ -409,6 +434,7 @@ export function HomeWidgets({
         )}
         style={isMobile ? undefined : { right: CHAT_LAUNCHER_INSET, bottom: CORNER_GAP }}
         data-testid="home-widgets-add"
+        data-desk-corner
       >
         <Plus size={14} /> Add widgets
       </button>
