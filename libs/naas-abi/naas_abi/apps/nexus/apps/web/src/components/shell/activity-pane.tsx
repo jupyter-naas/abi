@@ -27,6 +27,7 @@ import {
   type ActivityEntry,
   type ActivityScope,
 } from '@/lib/workspace-activity';
+import { ACTIVITY_PANE_WIDTH } from '@/lib/shell-columns';
 import { authFetch } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 
@@ -113,7 +114,8 @@ export function ActivityPanel({
 
   return (
     <aside
-      className="flex h-full w-80 shrink-0 flex-col border-l border-border/50 bg-background"
+      className="flex h-full max-w-full shrink-0 flex-col border-l border-border/50 bg-background"
+      style={{ width: ACTIVITY_PANE_WIDTH }}
       aria-label="Activity"
       data-activity-pane="true"
     >
