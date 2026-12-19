@@ -9,6 +9,7 @@ import { rememberBrandColors } from '@/lib/brand-color-cache';
 import { useDevRouteWarmup } from '@/hooks/use-dev-route-warmup';
 import { workspaceReturnPath } from '@/lib/workspace-return-path';
 import { useHoverTip } from '@/components/ui/hover-tip';
+import { PHONE_BOTTOM_INSET, PHONE_SIDE_INSETS } from '@/components/shell/mobile/safe-area';
 import { useSettingsScrollMemory } from './settings-scroll-memory';
 import './settings-shell.css';
 
@@ -23,6 +24,10 @@ export type SettingsBrand = { primary: string | null; accent: string | null };
  * They go on this root (first paint) and on <html> while it is mounted, so
  * dropdown menus, popovers and dialogs rendered in portals match; leaving the
  * settings restores the previous values.
+ *
+ * Safe areas: the page runs under the notch and the home indicator (`viewport-fit=cover`),
+ * so the root pads its sides and its bottom, as the workspace shell does; the header pads
+ * the top. Off a phone the insets are 0.
  *
  * Scroll: each page's offset is kept by path (`useSettingsScrollMemory`), so a page
  * opened again from the column, another level or back/forward is where it was left.
@@ -54,6 +59,8 @@ export function SettingsLayoutRoot({
     return applyBrandColorVariables(document.documentElement.style, variables);
   }, [brandPrimary, brandAccent]);
   const style = {
+    ...PHONE_SIDE_INSETS,
+    ...PHONE_BOTTOM_INSET,
     ...(borderRadius !== undefined ? { '--org-border-radius': `${borderRadius}px` } : {}),
     ...brandVariables,
   } as React.CSSProperties;
