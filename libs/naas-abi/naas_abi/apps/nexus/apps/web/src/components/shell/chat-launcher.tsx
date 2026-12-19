@@ -19,8 +19,8 @@ export const CHAT_LAUNCHER_INSET = CORNER_GAP + SIZE + 8;
 const RAISED_BOTTOM = 80;
 
 /**
- * The look of the floating corner buttons (chat, Add widgets): dark as the Home widgets
- * in light mode, light in dark mode.
+ * The look of the floating corner buttons on Home (chat, Add widgets): dark as the Home
+ * widgets in light mode, light in dark mode.
  */
 export const CORNER_BUTTON_CLASS =
   'bg-black/55 text-white shadow-lg backdrop-blur-md transition-colors hover:bg-black/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/60 dark:bg-white/85 dark:text-neutral-900 dark:hover:bg-white';
@@ -30,6 +30,10 @@ export function showsChatLauncher(params: { isMobile: boolean; paneOpen: boolean
   if (params.isMobile || params.paneOpen) return false;
   return getFeatureForWorkspacePath(params.pathname || '') !== 'chat';
 }
+
+/** Elsewhere, over a page's white surface: white in light mode, light in dark mode too. */
+const PAGE_BUTTON_CLASS =
+  'border border-border bg-white text-neutral-900 shadow-lg transition-colors hover:bg-neutral-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/60 dark:border-transparent dark:bg-white/85 dark:hover:bg-white';
 
 const INTERACTIVE = 'button, a, input, select, textarea, [role="button"]';
 
@@ -98,7 +102,7 @@ export function ChatLauncher() {
       aria-label="Open the Abi chat pane"
       data-testid="chat-launcher"
       style={{ right: CORNER_GAP, bottom: raised ? RAISED_BOTTOM : CORNER_GAP, width: SIZE, height: SIZE }}
-      className={cn('absolute z-40 flex items-center justify-center', CORNER_BUTTON_CLASS)}
+      className={cn('absolute z-40 flex items-center justify-center', onHome ? CORNER_BUTTON_CLASS : PAGE_BUTTON_CLASS)}
     >
       <MessageSquare size={18} />
     </button>
