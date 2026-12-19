@@ -121,6 +121,21 @@
 
 <!-- version list -->
 
+## v8.13.1 (2026-12-19)
+
+### Bug Fixes
+
+- **orchestrations**: Pause and resume schedules at the platform
+  ([#2111](https://github.com/jupyter-naas/abi/pull/2111),
+  [`a5dc550`](https://github.com/jupyter-naas/abi/commit/a5dc5507432035660a6966ae6755024a88efa604))
+
+### Testing
+
+- **orchestrations**: Pause a schedule from a workspace request with IAM enforced
+  ([#2111](https://github.com/jupyter-naas/abi/pull/2111),
+  [`a5dc550`](https://github.com/jupyter-naas/abi/commit/a5dc5507432035660a6966ae6755024a88efa604))
+
+
 ## v8.13.0 (2026-12-19)
 
 ### Bug Fixes
