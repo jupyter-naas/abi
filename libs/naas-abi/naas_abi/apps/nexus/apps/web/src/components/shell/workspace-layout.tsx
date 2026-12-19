@@ -36,6 +36,9 @@ import { OfficeCreateOverlay } from '@/components/office/office-create-overlay';
 // Says when a folder archive prepared in the background is ready, wherever the person is (#1786).
 import { ArchiveJobsWatcher } from '@/components/files/archive-jobs-watcher';
 import { ChatLauncher } from './chat-launcher';
+import { ShellDrawer } from './shell-drawer';
+import { closeShellPane, useShellPanes } from './shell-panes';
+import { SECTION_LABELS } from './sidebar/section-labels';
 
 const AIPane = dynamic(() => import('./ai-pane').then((m) => m.AIPane), { ssr: false });
 const ActivityPane = dynamic(() => import('./activity-pane').then((m) => m.ActivityPane), { ssr: false });
@@ -104,6 +107,8 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   const [orgBorderRadius, setOrgBorderRadius] = useState('0');
   const [moreOpen, setMoreOpen] = useState(false);
   const isMobile = useIsMobile();
+  // Tablet: the panes open as drawers over the content; wider, they keep the content 480 px.
+  const { tablet, column } = useShellPanes();
   const pathname = usePathname();
   const router = useRouter();
 
@@ -423,8 +428,9 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
       data-org-branded="true"
     >
       {/* Workspaces list: left of the dock when the mark is open. Other
-          feature columns stay to the right of the dock, below TopNav. */}
-      {activePanelSection === 'workspaces' ? <SectionPanel /> : null}
+          feature columns stay to the right of the dock, below TopNav.
+          On a tablet, both open as a drawer over the content instead (#2101). */}
+      {!tablet && activePanelSection === 'workspaces' ? <SectionPanel /> : null}
 
       {/* Dock: workspace mark, nav, profile — a full top-to-bottom column of
           its own. Width matches the feature column by default and is resizable. */}
@@ -437,9 +443,9 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
             instead of each painting their own. */}
         <TopNav />
 
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
           {/* Feature column: Chat, Files, Events, ... */}
-          {activePanelSection === 'workspaces' ? null : <SectionPanel />}
+          {tablet || activePanelSection === 'workspaces' ? null : <SectionPanel />}
 
           {/* Main content + the AI chat pane, opening below TopNav instead of
               beside a per-page-scoped header. */}
@@ -453,9 +459,32 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
             </div>
           </main>
 
-          {/* Recent changes of the page or the workspace, beside the Abi pane. */}
-          {activityPanelOpen && <ActivityPane />}
-          {contextPanelOpen && <AIPane />}
+          {tablet ? (
+            // One drawer at a time (useShellPanes), over the content, which keeps its width.
+            <>
+              {column && (
+                <ShellDrawer side="left" label={SECTION_LABELS[column]} onClose={() => closeShellPane('column')}>
+                  <SectionPanel drawer />
+                </ShellDrawer>
+              )}
+              {activityPanelOpen && (
+                <ShellDrawer side="right" label="Activity" onClose={() => closeShellPane('activity')}>
+                  <ActivityPane />
+                </ShellDrawer>
+              )}
+              {contextPanelOpen && (
+                <ShellDrawer side="right" label="Abi" onClose={() => closeShellPane('ai')}>
+                  <AIPane drawer />
+                </ShellDrawer>
+              )}
+            </>
+          ) : (
+            <>
+              {/* Recent changes of the page or the workspace, beside the Abi pane. */}
+              {activityPanelOpen && <ActivityPane />}
+              {contextPanelOpen && <AIPane />}
+            </>
+          )}
         </div>
 
         {/* Footer: Repo / Branch / Code workspace. Same region as TopNav, pushed by the dock.

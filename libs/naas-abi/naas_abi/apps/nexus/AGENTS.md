@@ -278,6 +278,24 @@ Consequences:
 - The rule "never a shell without the client's colors" becomes "never a shell in colors that are not the client's": the platform's until the workspace's are known. On a first visit the rail lists no feature until the workspaces answer.
 - Tests: `app/workspace/[workspaceId]/feature-route-loading.test.ts`, `components/shell/sidebar/rail-links.test.ts`, `app/workspace/layout-shell-first.test.ts`, `components/shell/shell-brand.test.ts`.
 
+### Decision: the tablet shell, and the content keeps 480 px (#2101)
+
+Between 768 and 1023 px the desktop shell put the dock, the feature column, the Abi pane (440 px) and the Activity pane (320 px) side by side: at 768 px, with the column and the Abi pane open, the content had about 70 px.
+
+Decision:
+
+- **The tablet shell** is the desktop shell at 768-1023 px, but not a phone held sideways (that one has the mobile shell): `useIsTabletShell()` (`components/shell/shell-panes.ts`), from `useViewport()` and `useIsMobile()`; no new width threshold.
+- **The panes are drawers there.** The feature column (or the Workspaces list) opens from the left, Activity and the Abi pane from the right, over the content, which keeps its full width (`ShellDrawer`, `components/shell/shell-drawer.tsx`). They sit in the shell's row, below the top bar and right of the dock, so the dock and the bar's toggles stay in reach. One drawer at a time: the newest. A tap on the dimmed content closes it without acting on the page; Escape closes it (a dialog over it, or a field that used the key, keeps it).
+- **A navigation closes them.** The column's drawer closes on every navigation the dock did not start (its own items, a link, back): `Sidebar`'s route reconciler knows the dock's clicks. A dock click opens its feature with the drawer. The Abi and Activity drawers close on every navigation (`useShellPanes`), including a pane a page opens on arrival (Documents, Apps, Tasks): it would cover the page just opened. A first load opens no drawer.
+- **The dock is compact**: icons only, 56 px, no resize handle, and at most `TABLET_DOCK_ITEMS` (9) icons, the rest in its More (`layoutDockNav`'s `maxVisible`), still fitted to the height.
+- **From 1024 px**, the panes stay beside the content, with one rule added: the content keeps `CONTENT_MIN_WIDTH` (480 px, `lib/shell-columns.ts`). When a pane would leave it narrower, the panes opened before it close, newest kept (`panesToClose`); the Abi pane's width is capped to leave 480 px. At 1440 px nothing changes but three panes at once (the oldest closes). Closing for room never gives back the column the Abi pane closed.
+
+Consequences:
+
+- At 768×1024 and 1024×768 the content is at least 480 px whatever is open (712 px on a portrait tablet).
+- The column a tablet closes stays closed when the window grows to a desktop: the store keeps one column state.
+- Tests: `components/shell/shell-panes.test.ts`, `components/shell/shell-drawer.test.ts`, `lib/sidebar-nav.test.ts` (`layoutDockNav` with a cap).
+
 ## Web styling conventions
 
 This is the most opinionated area of the frontend. The choices below exist because NEXUS is a **tenant-branded product UI**, not a single-theme internal tool.

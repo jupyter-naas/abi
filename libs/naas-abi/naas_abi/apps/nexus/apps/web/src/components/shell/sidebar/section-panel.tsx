@@ -148,7 +148,10 @@ function SectionContent({ section }: { section: SidebarSection }) {
  * renders in TopNav (spanning the full app width) so it lines up with the
  * workspace mark instead of duplicating a header per column. See topnav.tsx.
  */
-export function SectionPanel() {
+export function SectionPanel({ drawer = false }: {
+  /** Inside a tablet drawer (#2101): its stored width, capped by the drawer, and no resize handle. */
+  drawer?: boolean;
+} = {}) {
   const storedPanelSection = useWorkspaceStore((s) => s.activePanelSection);
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const pathname = usePathname();
@@ -164,8 +167,10 @@ export function SectionPanel() {
       {isDragging && <div className="fixed inset-0 z-50 cursor-col-resize" />}
       <div
         className={cn(
-          'glass flex flex-col border-r border-border/50 overflow-hidden flex-shrink-0',
-          !isDragging && 'transition-[width] duration-300',
+          'flex flex-col border-r border-border/50 overflow-hidden flex-shrink-0',
+          // A drawer floats over the page: opaque, as wide as the drawer allows.
+          drawer ? 'max-w-full bg-background' : 'glass',
+          !isDragging && !drawer && 'transition-[width] duration-300',
           !isOpen && 'w-0 border-r-0'
         )}
         style={isOpen ? { width: sectionPanelWidth } : undefined}
@@ -183,7 +188,7 @@ export function SectionPanel() {
           </nav>
         )}
       </div>
-      {isOpen && (
+      {isOpen && !drawer && (
         <ColumnResizeHandle onMouseDown={handleDragStart} label="Drag to resize column" isActive={isDragging} />
       )}
     </>
