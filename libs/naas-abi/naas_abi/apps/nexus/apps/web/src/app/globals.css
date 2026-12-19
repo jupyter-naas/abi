@@ -304,6 +304,9 @@ textarea:focus,
  *   desktop  @media (min-width: 1024px)                         Tailwind lg:
  *   touch    @media (pointer: coarse)                           Tailwind coarse:
  *   no hover @media (hover: none)                               class hover-reveal
+ * Below the desktop (a phone or a tablet) is `@media (max-width: 1023px)`. A width that is the
+ * room a layout needs (a side panel beside a table, a KPI grid: 1100 and 1180 px; a container
+ * query) is a content width, not a breakpoint, and stays as it is.
  * ============================================ */
 
 /* On a touch screen, no field under 16px: iOS zooms the page on focus of one. The desktop keeps
@@ -766,7 +769,7 @@ aside.glass :focus-visible {
 }
 
 /* Phone widths: tighter cells; the table scrolls rather than squeezes. */
-@media (max-width: 640px) {
+@media (max-width: 767px) {
   .chat-message-body .chat-table-scroll th,
   .chat-message-body .chat-table-scroll td {
     @apply px-2.5 py-1.5;

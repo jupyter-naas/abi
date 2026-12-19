@@ -1620,7 +1620,7 @@
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1023px) {
   .data-search {
     width: 200px;
   }

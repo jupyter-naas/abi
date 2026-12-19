@@ -32,5 +32,5 @@
 .ontology-term-status button { color:var(--workspace-accent,var(--color-primary)); cursor:pointer; }
 .ontology-term-status button:hover { text-decoration:underline; }
 .ontology-term-network :is(button,input,select):focus-visible { outline:2px solid var(--workspace-accent,var(--color-primary)); outline-offset:2px; }
-@media(max-width:900px) { .ontology-term-body { flex-direction:column; } }
+@media(max-width: 1023px) { .ontology-term-body { flex-direction:column; } }
 @media(max-width:700px) { .ontology-term-toolbar { gap:6px 12px; } }

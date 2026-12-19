@@ -6,7 +6,7 @@
 .ontology-context-network-canvas { position:relative; display:flex; flex:1; min-width:0; min-height:0; background:var(--background-hex); }
 .ontology-context-network-canvas .ontology-file-flow { min-height:0; height:100%; }
 .ontology-context-network > .ontology-context-note { margin:10px 16px; }
-@media(max-width:900px) {
+@media(max-width: 1023px) {
   .ontology-context-network-stage { flex-direction:column; height:auto; }
   .ontology-context-network-canvas { height:320px; }
 }

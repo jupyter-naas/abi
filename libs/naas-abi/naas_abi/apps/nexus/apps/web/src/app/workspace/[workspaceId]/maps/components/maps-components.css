@@ -533,7 +533,7 @@
   color: hsl(var(--foreground));
 }
 
-@media (max-width: 480px) {
+@media (max-width: 767px) {
   .maps-basemap-popover--portal {
     max-width: min(calc(100vw - 3.5rem), 36rem);
   }

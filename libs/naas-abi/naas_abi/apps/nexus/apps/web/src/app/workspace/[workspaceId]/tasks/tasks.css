@@ -162,7 +162,7 @@
 }
 
 /* Narrow screens: the layout icon goes, the names and counts stay. */
-@media (max-width: 640px) {
+@media (max-width: 767px) {
   .tasks-tab > svg {
     display: none;
   }

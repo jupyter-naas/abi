@@ -115,7 +115,7 @@ button.ontology-open-view:hover { border-color:var(--workspace-accent, var(--col
 .ontology-bfo-bucket-detail-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; }
 .ontology-bfo-bucket-detail-sub { font-size:11px; line-height:1.35; color:var(--muted-foreground-hex); overflow-wrap:anywhere; }
 .ontology-bfo-bucket-bar-fill { height:100%; min-width:0; border-right:1px solid rgb(255 255 255 / 35%); transition:width 0.15s ease; }
-@media(max-width:900px) { .ontology-hierarchy-quality { grid-template-columns:1fr; } }
+@media(max-width: 1023px) { .ontology-hierarchy-quality { grid-template-columns:1fr; } }
 .ontology-page-database.is-network { display:flex; flex:1; flex-direction:column; min-height:0; }
 .ontology-page-body--detail:has(.ontology-page-database.is-network),
 .ontology-page-body--detail:has(.ontology-page-network) { display:flex; flex-direction:column; overflow:hidden; }
@@ -163,7 +163,7 @@ button.ontology-open-view:hover { border-color:var(--workspace-accent, var(--col
 .ontology-metadata-kind-pct { flex-shrink:0; font-variant-numeric:tabular-nums; }
 .ontology-metadata-bar { height:5px; overflow:hidden; background:color-mix(in srgb,var(--foreground-hex) 10%,transparent); }
 .ontology-metadata-bar-fill { height:100%; background:var(--workspace-accent,var(--color-primary)); transition:width .2s ease; }
-@media(max-width:720px) { .ontology-metadata-coverage { grid-template-columns:1fr; } }
+@media(max-width: 767px) { .ontology-metadata-coverage { grid-template-columns:1fr; } }
 .ontology-kind-kpi { position:relative; display:flex; width:100%; }
 .ontology-kind-kpi[aria-pressed="true"] .ontology-kind-kpi-body > div { border-color:var(--workspace-accent,var(--color-primary)); }
 .ontology-kind-kpi > .ontology-open-view { position:absolute; top:6px; right:6px; }
@@ -173,5 +173,5 @@ button.ontology-open-view:hover { border-color:var(--workspace-accent, var(--col
 .ontology-page-section-note { font-size:11px; color:var(--muted-foreground-hex); }
 .ontology-page-panel { display:flex; flex-direction:column; gap:12px; min-width:0; }
 .ontology-page-network { display:flex; flex:1; min-height:0; min-width:0; flex-direction:column; }
-@media(max-width:900px) { .ontology-page { flex-direction:column; } }
+@media(max-width: 1023px) { .ontology-page { flex-direction:column; } }
 @media(max-width:600px) { .ontology-page-body { padding:16px; } }
