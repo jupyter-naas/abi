@@ -22,7 +22,7 @@
 .ontology-term-toolbar .ontology-quick-filter[aria-pressed="true"]:hover { background-color:var(--workspace-accent,var(--color-primary)); color:#fff; }
 .ontology-term-toolbar .ontology-term-title { display:block; max-width:100%; padding:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--foreground-hex); font:inherit; text-align:left; }
 .ontology-term-toolbar .ontology-term-title:hover { background:transparent; color:var(--workspace-accent,var(--color-primary)); }
-.ontology-term-status-hint { margin-left:auto; font-size:11px; }
+.ontology-term-status-hint { margin-left:auto; font-size:var(--font-size-caption); }
 .ontology-term-body { display:flex; flex:1; min-width:0; min-height:0; }
 .ontology-term-canvas { position:relative; flex:1; min-width:0; min-height:0; background:var(--background-hex); }
 .ontology-term-viewport { position:absolute; inset:0; display:flex; min-width:0; min-height:0; }

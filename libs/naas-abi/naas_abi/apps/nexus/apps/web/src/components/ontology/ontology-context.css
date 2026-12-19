@@ -22,4 +22,4 @@
 .ontology-context-usage-group li { padding:6px 0; border-bottom:1px solid var(--border-hex); font-size:13px; }
 .ontology-context-usage-group button { font-size:13px; }
 .ontology-context-usage-group li > span:first-of-type { color:var(--muted-foreground-hex); }
-.ontology-context-usage-group small { display:block; color:var(--muted-foreground-hex); font-size:11px; }
+.ontology-context-usage-group small { display:block; color:var(--muted-foreground-hex); font-size:var(--font-size-caption); }

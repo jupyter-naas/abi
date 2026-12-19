@@ -127,7 +127,7 @@
 
 .files-browse-canvas-meta {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--muted-foreground-hex);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -633,7 +633,7 @@
   padding: 8px 12px;
   border-top: 1px solid var(--border-hex);
   background: var(--background-hex);
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--muted-foreground-hex);
 }
 
@@ -869,7 +869,7 @@
 .files-browse-table-head-row {
   border-bottom: 1px solid var(--border-hex);
   text-align: left;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   line-height: 16px;
   color: var(--muted-foreground-hex);
 }

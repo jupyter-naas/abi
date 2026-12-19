@@ -194,7 +194,7 @@
   padding: 0 4px;
   border-radius: 9999px;
   background-color: var(--muted-bg-hex);
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   font-weight: var(--font-weight-medium);
   line-height: 16px;
   text-align: center;
@@ -372,7 +372,7 @@
 .tasks-tag {
   display: inline-block;
   padding: 1px 6px;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   font-weight: var(--font-weight-medium);
   background-color: var(--muted-bg-hex);
   color: var(--muted-foreground-hex);
@@ -436,7 +436,7 @@
   border: 1px solid var(--card-hex);
   border-radius: 9999px;
   background-color: var(--tasks-accent-subtle);
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   font-weight: var(--font-weight-semibold);
   color: var(--tasks-accent);
 }
@@ -967,7 +967,7 @@
 .tasks-settings-badge {
   padding: 1px 6px;
   background-color: var(--muted-bg-hex);
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--muted-foreground-hex);
 }
 

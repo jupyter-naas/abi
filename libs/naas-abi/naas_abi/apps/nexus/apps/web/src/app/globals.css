@@ -39,6 +39,8 @@
     /* Design tokens (px/hex) for vanilla CSS pages */
 
     /* Typography */
+    --font-size-micro: 10px; /* Tailwind text-micro */
+    --font-size-caption: 11px; /* Tailwind text-caption */
     --font-size-xs: 12px;
     --font-size-sm: 14px;
     --font-size-md: 16px;
@@ -823,11 +825,11 @@ aside.glass :focus-visible {
 .shell-sidebar-home {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   width: calc(100% - 16px);
   min-height: 32px;
-  margin: 4px 8px 0;
-  padding: 4px 8px;
+  margin: var(--space-1) var(--space-2) 0;
+  padding: var(--space-1) var(--space-2);
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -861,12 +863,12 @@ aside.glass :focus-visible {
   outline-offset: -2px;
 }
 .shell-sidebar-home + .graph-explorer-sidebar {
-  padding-top: 4px;
+  padding-top: var(--space-1);
 }
 /* Search and Maps lists share the home row's side edges (8px margin + 8px padding). */
 .shell-sidebar-home-gutter {
-  margin-left: 8px;
-  margin-right: 8px;
+  margin-left: var(--space-2);
+  margin-right: var(--space-2);
 }
 
 .shell-sidebar-section-label {

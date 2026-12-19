@@ -86,7 +86,7 @@ button.jobs-strip-cell:hover {
   margin-left: 6px;
   padding: 0 5px;
   border-radius: 9999px;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   color: var(--muted-foreground-hex);
   background-color: var(--muted-bg-hex);
 }
@@ -268,7 +268,7 @@ button.jobs-strip-cell:hover {
   z-index: 1;
   height: 34px;
   border-bottom: 1px solid var(--border-hex);
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   font-weight: var(--font-weight-medium);
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -347,7 +347,7 @@ button.jobs-strip-cell:hover {
 
 .job-card-title {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   font-weight: var(--font-weight-semibold);
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -409,7 +409,7 @@ button.jobs-strip-cell:hover {
   flex: none;
   flex-direction: column;
   align-items: flex-end;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
 }
 
 .job-health {
@@ -438,7 +438,7 @@ button.jobs-strip-cell:hover {
 }
 
 .job-stats dt {
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted-foreground-hex);
@@ -1108,7 +1108,7 @@ button.jobs-strip-cell:hover {
 
 .orch-gantt-paused {
   padding: 0 4px;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   color: var(--muted-foreground-hex);
   border: 1px solid var(--border-hex);
 }
@@ -1125,7 +1125,7 @@ button.jobs-strip-cell:hover {
 .orch-gantt-mark {
   position: absolute;
   top: 4px;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   color: var(--muted-foreground-hex);
   white-space: nowrap;
   transform: translateX(-50%);
@@ -1299,7 +1299,7 @@ button.jobs-strip-cell:hover {
 .orch-gantt-col-title {
   align-self: start;
   padding-top: 4px;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   font-weight: var(--font-weight-semibold);
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1323,7 +1323,7 @@ button.jobs-strip-cell:hover {
   bottom: 0;
   overflow: hidden;
   padding: 4px 6px 0;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   font-weight: var(--font-weight-semibold);
   color: var(--foreground-hex, inherit);
   white-space: nowrap;
