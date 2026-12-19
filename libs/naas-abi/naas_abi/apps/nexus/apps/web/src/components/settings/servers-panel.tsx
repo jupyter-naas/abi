@@ -302,13 +302,29 @@ export function ServersPanel({
         title="Servers"
         badge={`${enabledCount} enabled`}
         description="The inference servers that run AI models"
+        secondary={[
+          ...(workspacePicker ? [{ id: 'workspace', node: workspacePicker }] : []),
+          {
+            id: 'check-all',
+            node: (
+              <Button variant="secondary" onClick={handleCheckAll} disabled={checkingAll || servers.length === 0}>
+                <RefreshCw size={16} className={cn(checkingAll && 'animate-spin')} />
+                Check All
+              </Button>
+            ),
+            menu: [
+              {
+                id: 'check-all',
+                label: 'Check all',
+                icon: <RefreshCw size={14} />,
+                disabled: checkingAll || servers.length === 0,
+                onSelect: () => void handleCheckAll(),
+              },
+            ],
+          },
+        ]}
         actions={
           <>
-            {workspacePicker}
-            <Button variant="secondary" onClick={handleCheckAll} disabled={checkingAll || servers.length === 0}>
-              <RefreshCw size={16} className={cn(checkingAll && 'animate-spin')} />
-              Check All
-            </Button>
             <Button onClick={() => setShowAddForm(true)}>
               <Plus size={16} />
               Add Server

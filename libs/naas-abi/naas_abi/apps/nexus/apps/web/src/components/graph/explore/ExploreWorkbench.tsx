@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { AlertCircle, Check, Code, Copy, Download, FilterX, Loader2, Pencil, Plus, RefreshCw, RotateCcw, Save, Table2, X } from 'lucide-react'
+import { ToolbarItems } from '@/components/ui/toolbar'
 import { cn } from '@/lib/utils'
 import {
   createView,
@@ -324,6 +325,31 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
     }
   }, [exporting, explore, activeViewName])
 
+  // Start over: no graph, columns or filters.
+  const onReset = () => {
+    dispatch({ type: 'reset' })
+    setActiveViewId(null)
+    setActiveViewDescription('')
+    setEditingDesc(false)
+    setSavedSignature(null)
+    setShowSparql(false)
+    // Drop ?view_id from the URL so the left menu deselects the view and only the
+    // Composer item stays highlighted. Reset the load guard so re-picking the same
+    // view in the menu reloads it.
+    loadedParamRef.current = null
+    if (viewIdToLoad) router.replace(`/workspace/${workspaceId}/graph/explore-next`)
+  }
+
+  const openSave = () => {
+    setSaveError(null)
+    setSaveOpen(true)
+  }
+
+  const setBypassCache = (on: boolean) => {
+    explore.setBypassCache(on)
+    if (on) explore.refresh()
+  }
+
   return (
     <div className="flex h-full min-h-0 w-full flex-col" data-testid="explore-workbench">
       <div className="border-b px-4 py-2">
@@ -368,123 +394,201 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1.5">
-            {hasFilters && (
-              <button
-                onClick={() => dispatch({ type: 'clearAllFilters' })}
-                className="flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted"
-                data-testid="explore-clear-filters"
-                title="Remove all column filters"
-              >
-                <FilterX size={12} /> Clear filters
-              </button>
-            )}
-            {(state.graphUris.length > 0 || activeViewId) && (
-              <button
-                onClick={() => {
-                  dispatch({ type: 'reset' })
-                  setActiveViewId(null)
-                  setActiveViewDescription('')
-                  setEditingDesc(false)
-                  setSavedSignature(null)
-                  setShowSparql(false)
-                  // Drop ?view_id from the URL so the left menu deselects the view and only the
-                  // Composer item stays highlighted. Reset the load guard so re-picking the same
-                  // view in the menu reloads it.
-                  loadedParamRef.current = null
-                  if (viewIdToLoad) router.replace(`/workspace/${workspaceId}/graph/explore-next`)
-                }}
-                className="flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted"
-                data-testid="explore-reset"
-                title="Start over (clear graph, columns and filters)"
-              >
-                <RotateCcw size={12} /> Reset
-              </button>
-            )}
-            <button
-              onClick={() => setShowSparql((p) => !p)}
-              disabled={!result?.resolved_sparql}
-              className={cn(
-                'flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50',
-                showSparql && 'bg-muted text-workspace-accent',
-              )}
-              data-testid="explore-sparql-toggle"
-              title="Show the SPARQL the backend executed"
-            >
-              <Code size={12} /> SPARQL
-            </button>
-            <button
-              onClick={onExportCsv}
-              disabled={!result || result.rows.length === 0 || running || exporting}
-              className="flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
-              data-testid="explore-export-csv"
-              title="Export the full result set (all rows) as a CSV file"
-            >
-              {exporting ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />} Export CSV
-            </button>
-            <button
-              onClick={explore.refresh}
-              disabled={!state.classUris.length || running || explore.discoveredLoading}
-              className="flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
-              data-testid="explore-refresh"
-            >
-              {running ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
-              Refresh
-            </button>
-            <label
-              className="flex select-none items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted"
-              title="Bypass the server result cache and always re-run the query (slower, always fresh). Results are otherwise cached for a few minutes."
-            >
-              <input
-                type="checkbox"
-                checked={explore.bypassCache}
-                onChange={(e) => {
-                  explore.setBypassCache(e.target.checked)
-                  if (e.target.checked) explore.refresh()
-                }}
-                className="h-3 w-3 cursor-pointer"
-                data-testid="explore-bypass-cache"
-              />
-              Always refresh
-            </label>
-            {activeViewId ? (
-              <>
-                <button
-                  onClick={onUpdate}
-                  disabled={!canSave || updating || !dirty}
-                  className="flex items-center gap-1 rounded bg-primary px-2 py-1 text-xs text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-                  data-testid="explore-update-view"
-                  title={dirty ? 'Save changes to this view' : 'No unsaved changes'}
-                >
-                  {updating ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />} Update view
-                </button>
-                <button
-                  onClick={() => {
-                    setSaveError(null)
-                    setSaveOpen(true)
-                  }}
-                  disabled={!canSave}
-                  className="flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
-                  data-testid="explore-save-as"
-                  title="Save as a new view"
-                >
-                  <Plus size={12} /> Save as
-                </button>
-              </>
-            ) : (
-              <button
-                onClick={() => {
-                  setSaveError(null)
-                  setSaveOpen(true)
-                }}
-                disabled={!canSave}
-                className="flex items-center gap-1 rounded bg-primary px-2 py-1 text-xs text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-                data-testid="explore-save"
-              >
-                <Save size={12} /> Save view
-              </button>
-            )}
-          </div>
+          <ToolbarItems
+            label="More composer actions"
+            className="flex-1 justify-end gap-1.5"
+            items={[
+              ...(hasFilters
+                ? [
+                    {
+                      id: 'clear-filters',
+                      node: (
+                        <button
+                          onClick={() => dispatch({ type: 'clearAllFilters' })}
+                          className="flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted"
+                          data-testid="explore-clear-filters"
+                          title="Remove all column filters"
+                        >
+                          <FilterX size={12} /> Clear filters
+                        </button>
+                      ),
+                      menu: [
+                        {
+                          id: 'clear-filters',
+                          label: 'Clear filters',
+                          icon: <FilterX size={12} />,
+                          onSelect: () => dispatch({ type: 'clearAllFilters' }),
+                        },
+                      ],
+                    },
+                  ]
+                : []),
+              ...(state.graphUris.length > 0 || activeViewId
+                ? [
+                    {
+                      id: 'reset',
+                      node: (
+                        <button
+                          onClick={onReset}
+                          className="flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted"
+                          data-testid="explore-reset"
+                          title="Start over (clear graph, columns and filters)"
+                        >
+                          <RotateCcw size={12} /> Reset
+                        </button>
+                      ),
+                      menu: [{ id: 'reset', label: 'Reset', icon: <RotateCcw size={12} />, onSelect: onReset }],
+                    },
+                  ]
+                : []),
+              {
+                id: 'sparql',
+                node: (
+                  <button
+                    onClick={() => setShowSparql((p) => !p)}
+                    disabled={!result?.resolved_sparql}
+                    className={cn(
+                      'flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50',
+                      showSparql && 'bg-muted text-workspace-accent',
+                    )}
+                    data-testid="explore-sparql-toggle"
+                    title="Show the SPARQL the backend executed"
+                  >
+                    <Code size={12} /> SPARQL
+                  </button>
+                ),
+                menu: [
+                  {
+                    id: 'sparql',
+                    label: 'SPARQL',
+                    icon: <Code size={12} />,
+                    checked: showSparql,
+                    disabled: !result?.resolved_sparql,
+                    onSelect: () => setShowSparql((p) => !p),
+                  },
+                ],
+              },
+              {
+                id: 'export-csv',
+                node: (
+                  <button
+                    onClick={onExportCsv}
+                    disabled={!result || result.rows.length === 0 || running || exporting}
+                    className="flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+                    data-testid="explore-export-csv"
+                    title="Export the full result set (all rows) as a CSV file"
+                  >
+                    {exporting ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />} Export CSV
+                  </button>
+                ),
+                menu: [
+                  {
+                    id: 'export-csv',
+                    label: 'Export CSV',
+                    icon: <Download size={12} />,
+                    disabled: !result || result.rows.length === 0 || running || exporting,
+                    onSelect: () => void onExportCsv(),
+                  },
+                ],
+              },
+              {
+                id: 'refresh',
+                node: (
+                  <button
+                    onClick={explore.refresh}
+                    disabled={!state.classUris.length || running || explore.discoveredLoading}
+                    className="flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+                    data-testid="explore-refresh"
+                  >
+                    {running ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+                    Refresh
+                  </button>
+                ),
+                menu: [
+                  {
+                    id: 'refresh',
+                    label: 'Refresh',
+                    icon: <RefreshCw size={12} />,
+                    disabled: !state.classUris.length || running || explore.discoveredLoading,
+                    onSelect: explore.refresh,
+                  },
+                ],
+              },
+              {
+                id: 'always-refresh',
+                node: (
+                  <label
+                    className="flex select-none items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted"
+                    title="Bypass the server result cache and always re-run the query (slower, always fresh). Results are otherwise cached for a few minutes."
+                  >
+                    <input
+                      type="checkbox"
+                      checked={explore.bypassCache}
+                      onChange={(e) => setBypassCache(e.target.checked)}
+                      className="h-3 w-3 cursor-pointer"
+                      data-testid="explore-bypass-cache"
+                    />
+                    Always refresh
+                  </label>
+                ),
+                menu: [
+                  {
+                    id: 'always-refresh',
+                    label: 'Always refresh',
+                    checked: explore.bypassCache,
+                    onSelect: () => setBypassCache(!explore.bypassCache),
+                  },
+                ],
+              },
+              ...(activeViewId
+                ? [
+                    {
+                      id: 'update-view',
+                      node: (
+                        <button
+                          onClick={onUpdate}
+                          disabled={!canSave || updating || !dirty}
+                          className="flex items-center gap-1 rounded bg-primary px-2 py-1 text-xs text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                          data-testid="explore-update-view"
+                          title={dirty ? 'Save changes to this view' : 'No unsaved changes'}
+                        >
+                          {updating ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />} Update view
+                        </button>
+                      ),
+                    },
+                    {
+                      id: 'save-as',
+                      node: (
+                        <button
+                          onClick={openSave}
+                          disabled={!canSave}
+                          className="flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+                          data-testid="explore-save-as"
+                          title="Save as a new view"
+                        >
+                          <Plus size={12} /> Save as
+                        </button>
+                      ),
+                      menu: [{ id: 'save-as', label: 'Save as', icon: <Plus size={12} />, disabled: !canSave, onSelect: openSave }],
+                    },
+                  ]
+                : [
+                    {
+                      id: 'save-view',
+                      node: (
+                        <button
+                          onClick={openSave}
+                          disabled={!canSave}
+                          className="flex items-center gap-1 rounded bg-primary px-2 py-1 text-xs text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                          data-testid="explore-save"
+                        >
+                          <Save size={12} /> Save view
+                        </button>
+                      ),
+                    },
+                  ]),
+            ]}
+          />
         </div>
 
         {activeViewId && (

@@ -71,8 +71,9 @@ export function KnowledgeGraphReadModel() {
   const busy = starting !== null || view?.status.rebuilding === true;
   return (
     <section className="kg-read-model mt-8 flex flex-col gap-3" aria-labelledby="kg-read-model-title">
-      <div className="flex items-center justify-between gap-3">
-        <div>
+      {/* As the kit's PageHeader: the actions wrap under the text rather than squeeze it. */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-[1_1_20rem]">
           <h3 id="kg-read-model-title" className="flex items-center gap-2 text-base font-semibold">
             <DatabaseZap size={16} aria-hidden="true" />
             Read model
