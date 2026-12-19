@@ -328,3 +328,78 @@ async def test_a_registry_a_module_writes_describes_what_the_workspace_sees_and_
         assert not any(d["namespace"] == "people_registry" for d in answer.json()["datasets"])
     finally:
         namespaces.configure_registry_reader(previous)
+
+
+def _create(http, namespace: str, name: str, workspace: str = "ws-1"):
+    return http.post(
+        f"/datasets/{namespace}/{name}",
+        params={"workspace_id": workspace},
+        content=b"who,note\nann,first\n",
+        headers={"content-type": "text/csv"},
+    )
+
+
+@pytest.mark.asyncio
+async def test_another_workspaces_namespace_is_never_used_even_given_or_shared(world, monkeypatch):
+    from naas_abi.apps.nexus.apps.api.app.core.config import settings
+
+    assert _create(_http(world, "wadmin"), "lab", "runs").status_code == 201
+    carol = _http(world, "carol")
+    # ws-2 is given it: still ws-1's.
+    _offer(world, "ws-2", datasets=["lab"])
+    assert "lab/runs" not in _listed(carol, "ws-2")
+    assert _query(carol, "lab", "SELECT * FROM runs", "ws-2").status_code == 403
+    # The deployment shares its name: still ws-1's.
+    monkeypatch.setattr(settings, "shared_dataset_namespaces", ["ref", "lab"])
+    with as_service_account("engine"):
+        world.iam.set_platform_grants(shared_repo_grants("abi/monorepo", ["ref", "lab"]))
+    assert "lab/runs" not in _listed(carol, "ws-2")
+    assert _query(carol, "lab", "SELECT * FROM runs", "ws-2").status_code == 403
+    # Its own people still use it.
+    assert _query(_http(world, "ann"), "lab", "SELECT * FROM runs").status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_create_never_takes_a_name_declared_anothers_or_shared(world, monkeypatch):
+    from naas_abi.apps.nexus.apps.api.app.core.config import Settings, settings
+    from naas_abi.apps.nexus.apps.api.app.services.datasets.owners import (
+        IamNamespaceOwners,
+        _Tokens,
+    )
+
+    class Owners(IamNamespaceOwners):
+        async def _known_tokens(self):
+            return _Tokens.of(["ws-1", "ws-2"], ["bob"], {})
+
+    monkeypatch.setattr(access, "_owners", Owners())
+    monkeypatch.setattr(
+        settings,
+        "dataset_namespaces",
+        Settings(dataset_namespaces=["people_{workspace}", "notes_{user}"]).dataset_namespaces,
+    )
+    monkeypatch.setattr(settings, "shared_dataset_namespaces", ["ref", "pub"])
+    wadmin = _http(world, "wadmin")
+    # ws-2's, a person's, or shared by the deployment: not created from ws-1.
+    for namespace in ("people_2", "People_2", "notes_bob", "pub", "PUB"):
+        refused = _create(wadmin, namespace, "x")
+        assert refused.status_code == 403, (namespace, refused.text)
+    placed = await access.owners().placements(["people_2", "notes_bob", "pub"])
+    assert set(placed.values()) == {None}
+    # Its own, declared by the template: created, and placed in ws-1.
+    assert _create(wadmin, "people_1", "x").status_code == 201
+    assert (await access.owners().placements(["people_1"]))["people_1"] == (
+        world.records["ws-1"].container
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_own_namespace_spelled_with_capitals_is_read(world):
+    assert _create(_http(world, "wadmin"), "Lab", "runs").status_code == 201
+    ann = _http(world, "ann")
+    params = {"workspace_id": "ws-1"}
+    assert "Lab/runs" in _listed(ann)
+    assert ann.get("/datasets/Lab/runs", params=params).status_code == 200
+    assert ann.get("/datasets/Lab/runs/preview", params=params).status_code == 200
+    assert _query(ann, "Lab", "SELECT * FROM runs").status_code == 200
+    # Never through another workspace.
+    assert _query(_http(world, "carol"), "Lab", "SELECT * FROM runs", "ws-2").status_code == 403

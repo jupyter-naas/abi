@@ -75,7 +75,8 @@ written as the caller, and IAM decides every call.
   `reason`, and each dataset the same way (`given_dataset_rows`). `set_datasets` (`PUT .../offer/datasets`,
   `{changes: {entry: offered}}`, an entry a namespace or `ns/name`) gives (IAM's held check: the platform admin) or
   reopens a shared one; takes a given one back (a workspace admin may), or closes a shared one or one dataset of a
-  namespace used whole. An own namespace is refused (422). On an organization's page or another policy of the
+  namespace used whole. An own namespace is refused (422), and so is giving another workspace's own or a
+  person's (`source` `workspace` or `person`: never used here, never `givable`; an older gift is still taken back). On an organization's page or another policy of the
   workspace, closing and reopening only (`dataset_rows`), as before: reopening lifts a Deny of the bound, the
   platform admin's (403); a namespace "<O> access" closes is refused on a workspace (422). Nexus applies the offer
   (`datasets/access.py`), since IAM decides datasets on their platform names. The owners and the shared namespaces

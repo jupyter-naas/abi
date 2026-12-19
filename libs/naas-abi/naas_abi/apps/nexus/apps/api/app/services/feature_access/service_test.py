@@ -824,6 +824,30 @@ def _dataset_rows(state: dict) -> dict[str, dict]:
 
 class TestDatasets:
     @pytest.mark.asyncio
+    async def test_another_workspaces_or_persons_namespace_is_never_used_nor_given(
+        self, nexus, acme, datasets
+    ):
+        from naas_abi.apps.nexus.apps.api.app.services.datasets.owners import Owner
+
+        others = {"beta_lab": Owner("workspace", "beta"), "notes_bob": Owner("user", "bob")}
+
+        async def catalog() -> list[tuple[str, str]]:
+            return [*DATASET_TABLES, ("beta_lab", "runs"), ("notes_bob", "todo")]
+
+        async def owners(namespaces: list[str]) -> dict[str, Owner | None]:
+            return {ns: others.get(ns) for ns in namespaces}
+
+        datasets._dataset_catalog = catalog
+        datasets._dataset_owners = owners
+        rows = _dataset_rows(await datasets.read_datasets("root", "alpha"))
+        for namespace, source in (("beta_lab", "workspace"), ("notes_bob", "person")):
+            row = rows[namespace]
+            assert (row["source"], row["offered"], row["givable"]) == (source, False, False)
+            assert not any(d["givable"] for d in row["datasets"])
+            with pytest.raises(ValueError, match="another"):
+                await datasets.set_datasets("root", "alpha", {namespace: True})
+
+    @pytest.mark.asyncio
     async def test_every_shared_namespace_is_offered_until_the_workspace_closes_it(
         self, nexus, acme, datasets, audit
     ):

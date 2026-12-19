@@ -162,12 +162,18 @@ class Scope:
         owner = self.owners.get(namespace)
         return owner is not None and owner.is_of(self.workspace_id, self.user_id)
 
+    def anothers(self, namespace: str) -> bool:
+        """Whether ``namespace`` (as spelled) is another workspace's own, or another
+        person's: never used here, whatever is shared or given."""
+        owner = self.owners.get(namespace)
+        return owner is not None and not owner.is_of(self.workspace_id, self.user_id)
+
     def uses(self, namespace: str, name: str | None = None) -> bool:
         """Whether the workspace uses ``namespace`` (some dataset of it, when ``name`` is
         None) or its dataset ``name``."""
         if self.own(namespace):
             return True
-        if self.closed.hides(namespace, name):
+        if self.anothers(namespace) or self.closed.hides(namespace, name):
             return False
         key = namespace.lower()
         if key in self.shared or key in self.given.namespaces:
@@ -211,6 +217,13 @@ async def require_datasets(
         )
     )
     scope = await scope_of(workspace_id, user, names)
+    # The kernel reads a namespace as spelled when it exists: the lower-case spelling of
+    # one the workspace owns (placed in it, or declared its) is not read, so not checked.
+    asked = {*namespaces, *(ns for ns, _ in datasets)}
+    owned = {ns.lower() for ns in asked if scope.own(ns)}
+    unread = {ns for ns in names if ns not in asked and ns.lower() in owned and not scope.own(ns)}
+    names = [ns for ns in names if ns not in unread]
+    spelled = [(ns, n) for ns, n in spelled if ns not in unread]
     if not all(scope.uses(ns) for ns in names) or not all(scope.uses(ns, n) for ns, n in spelled):
         raise AuthzDenied(403, detail=NOT_OFFERED)
     if any(scope.own(ns) for ns in names):
@@ -266,8 +279,15 @@ async def require_write(
     placed = (await owners().placements([namespace])).get(namespace)
     if action == "CreateDatasetTable" and placed is None:
         # A new namespace: the workspace's own once created, unless its offer (or its
-        # organization's) closes the name.
-        if (await closed_datasets(workspace_id)).hides(namespace):
+        # organization's) closes the name, or the deployment keeps it for another (a
+        # template naming another workspace or a person) or shares it: a placement wins
+        # over a template, so creating it here would take it from its owner.
+        declared = (await owners_of([namespace])).get(namespace)
+        if (
+            (declared is not None and not declared.is_of(workspace_id))
+            or namespace.lower() in shared_namespaces()
+            or (await closed_datasets(workspace_id)).hides(namespace)
+        ):
             raise AuthzDenied(403, detail=NOT_OFFERED)
     else:
         await require_datasets(

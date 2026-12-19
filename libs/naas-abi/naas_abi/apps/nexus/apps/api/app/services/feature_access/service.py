@@ -660,6 +660,9 @@ def dataset_rows(
     return rows
 
 
+ANOTHERS = "Another workspace's own, or a person's: never used here."
+
+
 def _source(owner: Any, key: str, workspace_id: str, shared: frozenset[str], given: bool) -> Any:
     """Why a workspace may use a namespace: ``own`` (placed in it or declared its),
     ``person`` (a person's own), ``workspace`` (another workspace's), ``shared``, ``given``;
@@ -718,13 +721,18 @@ def given_dataset_rows(
         some = whole or any(ns == key for ns, _n in given_ds)
         source = _source(owners.get(namespace), key, workspace_id, shared, some)
         own = source == "own"
+        # Another workspace's own, or a person's: never used here, never given (an older
+        # gift can still be taken back).
+        anothers = source in ("person", "workspace")
         is_above = key in ceiling
-        reaches = source in ("shared", "given") or (source in ("person", "workspace") and some)
+        reaches = source in ("shared", "given")
         offered = own or (reaches and not is_above and key not in here)
         row_editable = editable and not own and not is_above
         reason = None
         if own:
             reason = "The workspace's own: always used."
+        elif anothers:
+            reason = ANOTHERS
         elif is_above:
             reason = f"Not offered by {by.get(key, who_above)}: open it there first."
         elif not editable:
@@ -750,6 +758,7 @@ def given_dataset_rows(
                     "closed_above": is_above or one_above,
                     "editable": dataset_editable and not one_above,
                     "givable": dataset_editable
+                    and not anothers
                     and not whole
                     and not one_above
                     and givable(f"{namespace}/{name}"),
@@ -772,7 +781,7 @@ def given_dataset_rows(
                 "offered": offered,
                 "closed_above": is_above,
                 "editable": row_editable,
-                "givable": row_editable and not whole and givable(namespace),
+                "givable": row_editable and not anothers and not whole and givable(namespace),
                 "reason": reason,
             }
         )
@@ -2241,6 +2250,13 @@ class FeatureAccessService:
         )
         if own:
             raise ValueError(f"{', '.join(own)}: the workspace's own, always used.")
+        anothers = sorted(
+            entry
+            for entry, on in changes.items()
+            if on and owners.get(given_datasets.split_entry(entry)[0]) is not None
+        )
+        if anothers:
+            raise ValueError(f"{', '.join(anothers)}: another workspace's own, or a person's.")
 
         def lower(entries: Iterable[str]) -> set[str]:
             return {e.lower() for e in entries}
