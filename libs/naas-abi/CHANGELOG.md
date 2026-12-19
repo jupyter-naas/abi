@@ -121,6 +121,35 @@
 
 <!-- version list -->
 
+## v8.14.0 (2026-12-19)
+
+### Bug Fixes
+
+- **nexus**: A namespace stays its owner's, whatever is shared, given or created
+  ([#1945](https://github.com/jupyter-naas/abi/pull/1945),
+  [`5923c6d`](https://github.com/jupyter-naas/abi/commit/5923c6df015f10395fb263b7a9a1429610589d18))
+
+### Features
+
+- **nexus**: Dataset namespaces by workspace slug, described by a module's registry
+  ([#1945](https://github.com/jupyter-naas/abi/pull/1945),
+  [`5923c6d`](https://github.com/jupyter-naas/abi/commit/5923c6df015f10395fb263b7a9a1429610589d18))
+
+- **nexus**: Give datasets, vectors and maps to a workspace instead of opening them
+  ([#1945](https://github.com/jupyter-naas/abi/pull/1945),
+  [`5923c6d`](https://github.com/jupyter-naas/abi/commit/5923c6df015f10395fb263b7a9a1429610589d18))
+
+- **nexus**: Give datasets, vectors and maps to a workspace instead of opening them (#1935)
+  ([#1945](https://github.com/jupyter-naas/abi/pull/1945),
+  [`5923c6d`](https://github.com/jupyter-naas/abi/commit/5923c6df015f10395fb263b7a9a1429610589d18))
+
+### Refactoring
+
+- **nexus**: One helper each for statement parts and dataset entries
+  ([#1945](https://github.com/jupyter-naas/abi/pull/1945),
+  [`5923c6d`](https://github.com/jupyter-naas/abi/commit/5923c6df015f10395fb263b7a9a1429610589d18))
+
+
 ## v8.13.1 (2026-12-19)
 
 ### Bug Fixes
