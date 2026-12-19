@@ -156,7 +156,7 @@ def datasets_tools() -> list[BaseTool]:
             from naas_abi.apps.nexus.apps.api.app.services.datasets import access
 
             items = _service().list(namespace=(namespace or "").strip() or None)
-            items = run(access.visible(items, user=user_id))
+            items = run(access.visible(items, user=user_id, workspace_id=workspace_id))
             rows = [
                 {
                     "dataset": f"{i.namespace}/{i.name}",

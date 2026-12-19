@@ -737,16 +737,17 @@ def _install_agent_session_offer_check() -> None:
 async def _offer_moves() -> None:
     """What moves into each access policy, once each (``search_sources_offer``,
     ``ontologies_offer``, ``files_offer``, ``graphs_offer``, ``models_offer``,
-    ``maps_offer``), what each organization's people hold (``org_people_view``),
-    each organization's one access policy, its own (``organization_access``: a copy
-    of "<O> access", where IAM will not give it in place, carries what the moves above
-    wrote), and, last, what its organization's access denies taken out of each workspace's
-    offer (``organization_refusals``, issue #2052). Not while IAM's moves wait: the next start
-    does it."""
+    ``maps_offer``, ``given_data_offer``), what each organization's people hold
+    (``org_people_view``), each organization's one access policy, its own
+    (``organization_access``: a copy of "<O> access", where IAM will not give it in place,
+    carries what the moves above wrote), and, last, what its organization's access denies
+    taken out of each workspace's offer (``organization_refusals``, issue #2052). Not while
+    IAM's moves wait: the next start does it."""
     from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
     from naas_abi.apps.nexus.apps.api.app.services.iam import (
         authz,
         files_offer,
+        given_data_offer,
         graphs_offer,
         maps_offer,
         models_offer,
@@ -768,6 +769,7 @@ async def _offer_moves() -> None:
         org_people_view,
         models_offer,
         maps_offer,
+        given_data_offer,
         organization_access,
         organization_refusals,
     ):

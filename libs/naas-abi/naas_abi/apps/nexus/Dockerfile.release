@@ -32,11 +32,12 @@ ENV NEXT_PUBLIC_WS_PATH=$NEXT_PUBLIC_WS_PATH
 RUN pnpm install --frozen-lockfile
 RUN pnpm build
 RUN chmod +x /app/docker-entrypoint.sh
-# The server runs as `node`. It writes only the runtime config (the entrypoint)
-# and Next's cache; the rest of the image stays root's.
+# The server runs as `node`. It writes only the runtime config (the entrypoint),
+# Next's data cache and the pages it revalidates (ISR, `.next/server/route-cache`);
+# the rest of the image stays root's.
 RUN touch public/runtime-config.js \
-    && mkdir -p .next/cache \
-    && chown node:node public/runtime-config.js .next/cache
+    && mkdir -p .next/cache .next/server/route-cache \
+    && chown node:node public/runtime-config.js .next/cache .next/server/route-cache
 USER node
 
 ENV NODE_ENV=production

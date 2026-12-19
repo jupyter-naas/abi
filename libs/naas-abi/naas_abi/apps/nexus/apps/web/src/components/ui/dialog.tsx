@@ -10,8 +10,17 @@ const widths = {
   md: 'max-w-md',
   lg: 'max-w-2xl',
   xl: 'max-w-4xl',
-  full: 'max-w-[calc(100vw-4rem)] h-[calc(100vh-4rem)]',
+  full: 'max-w-[calc(100vw-4rem)] h-[calc(100dvh-4rem)]',
 } as const;
+
+/**
+ * Below 768 px (a phone) the dialog is a sheet: anchored at the bottom, full width, rounded
+ * top, above the home indicator; `full` takes the whole screen. Tablets and desktops keep
+ * the centered card. `dvh`, not `vh`: the visible height moves with the browser bars.
+ */
+const SHEET = 'max-md:max-w-none max-md:pb-[env(safe-area-inset-bottom)] max-md:animate-[kit-sheet-in_200ms_ease-out] motion-reduce:animate-none';
+const BOTTOM_SHEET = 'max-md:max-h-[90dvh] max-md:rounded-t-xl max-md:border-x-0 max-md:border-b-0';
+const FULL_SHEET = 'max-md:h-[100dvh] max-md:border-0 max-md:pt-[env(safe-area-inset-top)]';
 
 export type DialogSize = keyof typeof widths;
 
@@ -25,7 +34,7 @@ const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
- * The one dialog, in five widths. Focus moves in (to `[data-autofocus]`, else the first
+ * The one dialog, in five widths, and a bottom sheet on a phone (`full`: the whole screen). Focus moves in (to `[data-autofocus]`, else the first
  * field or button) and back out on close, Tab stays inside (and brings back focus that
  * something else took), Escape closes (unless a field inside already used it), ⌘/Ctrl+Enter
  * submits when `onSubmit` is given. With dialogs stacked (a confirm over a dialog), only the
@@ -128,7 +137,9 @@ export function Dialog({
     <div
       className={cn(
         'fixed inset-0 z-[9999] flex',
-        side === 'right' ? 'items-stretch justify-end' : 'items-center justify-center p-4'
+        side === 'right'
+          ? 'items-stretch justify-end'
+          : 'items-center justify-center p-4 max-md:items-end max-md:p-0'
       )}
     >
       <div
@@ -148,9 +159,16 @@ export function Dialog({
         className={cn(
           'relative z-10 flex max-h-full w-full flex-col border-border bg-background shadow-2xl outline-none',
           side === 'right'
-            ? 'h-full border-l pb-[env(safe-area-inset-bottom,0px)] pt-[env(safe-area-inset-top,0px)]'
-            : 'border animate-in zoom-in-95 fade-in duration-200',
-          side === 'right' && size === 'full' ? 'max-w-[calc(100vw-4rem)]' : widths[size],
+            ? cn(
+                'h-full border-l pb-[env(safe-area-inset-bottom,0px)] pt-[env(safe-area-inset-top,0px)]',
+                size === 'full' ? 'max-w-[calc(100vw-4rem)]' : widths[size]
+              )
+            : cn(
+                'border animate-in zoom-in-95 fade-in duration-200',
+                widths[size],
+                SHEET,
+                size === 'full' ? FULL_SHEET : BOTTOM_SHEET
+              ),
           className
         )}
       >
@@ -170,7 +188,7 @@ export function Dialog({
             data-action="close"
             disabled={!dismissible}
             onClick={onClose}
-            className="-mr-1 -mt-1 inline-flex h-8 w-8 shrink-0 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+            className="touch-target -mr-1 -mt-1 inline-flex h-8 w-8 shrink-0 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
           >
             <X size={16} />
           </button>
@@ -181,7 +199,7 @@ export function Dialog({
           </div>
         ) : null}
         {footer ? (
-          <footer className="flex items-center justify-end gap-2 border-t border-border px-5 py-3 [&>:first-child:not(button)]:mr-auto">
+          <footer className="flex items-center justify-end gap-2 border-t border-border px-5 py-3 max-md:flex-wrap [&>:first-child:not(button)]:mr-auto">
             {footer}
           </footer>
         ) : null}

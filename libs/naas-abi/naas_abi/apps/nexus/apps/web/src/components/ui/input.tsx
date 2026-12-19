@@ -4,11 +4,14 @@ import { cn } from '@/lib/utils';
 export const fieldClass =
   'w-full rounded-none border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60';
 
+/** One line field: 40 px tall on a touch screen. */
+const fieldHeight = 'h-9 coarse:h-10';
+
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
   { className, ...props },
   ref
 ) {
-  return <input ref={ref} className={cn(fieldClass, 'h-9', className)} {...props} />;
+  return <input ref={ref} className={cn(fieldClass, fieldHeight, className)} {...props} />;
 });
 
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(
@@ -21,5 +24,5 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
   { className, ...props },
   ref
 ) {
-  return <select ref={ref} className={cn(fieldClass, 'h-9', className)} {...props} />;
+  return <select ref={ref} className={cn(fieldClass, fieldHeight, className)} {...props} />;
 });

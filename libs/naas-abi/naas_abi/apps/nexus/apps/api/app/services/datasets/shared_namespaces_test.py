@@ -74,7 +74,10 @@ class _OldEvents:
 
 
 @pytest.fixture
-def world(tmp_path):
+def world(tmp_path, monkeypatch):
+    from naas_abi.apps.nexus.apps.api.app.core.config import settings
+
+    monkeypatch.setattr(settings, "shared_dataset_namespaces", [SHARED])
     nexus = NexusIam()
     with nexus.installed():
         ws_a = nexus.workspace("org-A", "ws-A")
@@ -131,7 +134,8 @@ def test_the_event_archive_stays_the_engines(world, user) -> None:
     names = {d["namespace"] for d in listed.json()["datasets"]}
     assert ARCHIVE not in names
     described = http.get(f"/datasets/{ARCHIVE}/{ARCHIVE_DATASET}", params={"workspace_id": "ws-A"})
-    assert described.status_code == 404
+    # Neither shared, nor the workspace's, nor given it: not offered there.
+    assert described.status_code == 403
     # What the agents' tools do: the kernel query, in the user's own call.
     with use_call_context(replace(NexusIam.context(user), container=world.workspace)):
         with pytest.raises(Exception) as refused:

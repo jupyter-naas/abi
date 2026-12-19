@@ -45,8 +45,12 @@ def test_nexus_release_image_keeps_its_server_off_root() -> None:
     # Set before the server's settings and command, after the build.
     assert text.index("USER node") > text.index("RUN pnpm build")
     assert text.index("USER node") < text.index("ENTRYPOINT")
-    # The entrypoint writes the runtime config: the one file `node` owns there.
-    assert "chown node:node public/runtime-config.js .next/cache" in text
+    # The entrypoint writes the runtime config; Next writes its data cache and the
+    # pages it revalidates (ISR): without route-cache, every revalidation logs EACCES.
+    chown = (
+        "chown node:node public/runtime-config.js .next/cache .next/server/route-cache"
+    )
+    assert chown in text
 
 
 def test_nexus_entrypoint_merges_runtime_config() -> None:

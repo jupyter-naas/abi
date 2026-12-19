@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { modelOptionHints, parseModelLabel } from './chat-agent-selector-utils';
+import { agentTriggerLabel, modelOptionHints, parseModelLabel } from './chat-agent-selector-utils';
 
 describe('parseModelLabel', () => {
   it('splits title and badges from model names', () => {
@@ -22,5 +22,24 @@ describe('modelOptionHints', () => {
     const hints = modelOptionHints('claude-opus-5-high', 'Opus 5 High');
     expect(hints.thinking).toBe(true);
     expect(hints.effort).toBe('High');
+  });
+});
+
+describe('agentTriggerLabel', () => {
+  const base = { isPane: false, autoMode: true, inConversation: false, agentName: 'Abi' };
+
+  it('reads "Auto" on a new chat only', () => {
+    expect(agentTriggerLabel(base)).toBe('Auto');
+    expect(agentTriggerLabel({ ...base, inConversation: true })).toBe('Abi');
+  });
+
+  it('names the picked agent, with its model when it has several', () => {
+    expect(agentTriggerLabel({ ...base, autoMode: false, modelLabel: 'GPT-4.1 Mini' })).toBe('Abi · GPT-4.1 Mini');
+    expect(agentTriggerLabel({ ...base, autoMode: false })).toBe('Abi');
+  });
+
+  it('always names the agent in the side pane', () => {
+    expect(agentTriggerLabel({ ...base, isPane: true, modelLabel: 'X' })).toBe('Abi');
+    expect(agentTriggerLabel({ ...base, isPane: true, agentName: undefined })).toBe('Agent');
   });
 });

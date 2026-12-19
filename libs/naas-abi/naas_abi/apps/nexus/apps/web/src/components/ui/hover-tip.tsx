@@ -11,6 +11,7 @@ import {
   type RefCallback,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { MEDIA } from '@/lib/breakpoints';
 
 /**
  * A hover tip with a title and a description, the dock's (`sidebar/index.tsx`): a square box
@@ -56,7 +57,7 @@ export function placeHoverTip(
 
 function hoverless(): boolean {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? window.matchMedia('(hover: none)').matches
+    ? window.matchMedia(MEDIA.hoverless).matches
     : false;
 }
 

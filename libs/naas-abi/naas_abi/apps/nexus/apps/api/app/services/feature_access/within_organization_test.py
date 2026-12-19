@@ -69,6 +69,8 @@ from naas_abi_core.engine.call_context import as_service_account, use_call_conte
 from naas_abi_core.services.iam.IAMPorts import GrantNotHeldError
 
 FEATURES = ["chat", "files", "marketplace", "documents"]
+# The namespaces the deployment shares: a workspace closes only what it uses (#1935).
+SHARED_DATASETS = frozenset({"people", "proposal_intelligence"})
 OLIVIA, ROOT = {"x-user": "olivia"}, {"x-user": "root"}
 SALES_AGENT = {"kind": "agents", "module": "acme.sales", "name": "SalesAgent", "offered": True}
 
@@ -143,6 +145,7 @@ def service(nexus_db, audit, known) -> FeatureAccessService:
         container_of=AUTHZ.container_of,
         defaults_of=CONTAINER_DEFAULTS.record_of,
         features=lambda: FEATURES,
+        shared_datasets=lambda: SHARED_DATASETS,
         known=deployment if known is not None else None,
     )
 
@@ -401,6 +404,7 @@ def _service(nexus_db, audit, known: Known | None, calls: list[str] | None = Non
         container_of=AUTHZ.container_of,
         defaults_of=CONTAINER_DEFAULTS.record_of,
         features=lambda: FEATURES,
+        shared_datasets=lambda: SHARED_DATASETS,
         known=deployment,
     )
 

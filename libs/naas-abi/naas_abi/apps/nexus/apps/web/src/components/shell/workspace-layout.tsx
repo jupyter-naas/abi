@@ -13,6 +13,7 @@ import { PlatformStatusFooter } from './platform-status-footer';
 import { MobileBottomNav } from './mobile/mobile-bottom-nav';
 import { MobileMoreSheet } from './mobile/mobile-more-sheet';
 import { MobileTopBar } from './mobile/mobile-top-bar';
+import { PHONE_BOTTOM_INSET, PHONE_SIDE_INSETS } from './mobile/safe-area';
 import { ChatExportButton } from '@/components/chat/chat-export-button';
 import {
   isMobileChatThreadOpen,
@@ -355,7 +356,8 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
     return (
       <div
         className="flex h-[calc(100dvh-var(--view-banner-height,0px))] w-screen flex-col overflow-hidden bg-background"
-        style={themeStyles}
+        // The bars clear the top and the home indicator; the sides, a landscape notch.
+        style={{ ...themeStyles, ...PHONE_SIDE_INSETS }}
         data-org-branded="true"
         data-mobile-shell="true"
       >
@@ -401,7 +403,11 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
                       : undefined
           }
         />
-        <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {/* A detail view has no bottom bar: the shell clears the home indicator for it. */}
+        <main
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+          style={showMobileDetail ? PHONE_BOTTOM_INSET : undefined}
+        >
           {currentWorkspaceId && <PresenceIndicator workspaceId={currentWorkspaceId} />}
           <ArchiveJobsWatcher />
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -442,7 +448,6 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
                 <OfficeCreateOverlay />
               </div>
             )}
-            <PlatformStatusFooter />
           </div>
         </main>
 
@@ -502,7 +507,8 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
           {contextPanelOpen && <AIPane />}
         </div>
 
-        {/* Footer: Repo / Branch / Code workspace. Same region as TopNav, pushed by the dock. */}
+        {/* Footer: Repo / Branch / Code workspace. Same region as TopNav, pushed by the dock.
+            Desktop only: a phone has none of it (#2094). */}
         <PlatformStatusFooter />
       </div>
     </div>

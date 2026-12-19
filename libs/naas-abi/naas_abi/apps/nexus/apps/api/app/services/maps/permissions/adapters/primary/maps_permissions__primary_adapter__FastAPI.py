@@ -11,10 +11,16 @@ across every workspace, and a change is written into the offer of each workspace
 changes, as the caller (IAM refuses what they do not hold: 403). A workspace whose access
 policy is no allow-list yet is read from ``maps_grants``; a change it would need is
 refused (409) until the access migration has converted it.
+
+``/mode`` (#1935): whether the workspace is given every deployment feed (or basemap), the
+ones added later too, or the ones it uses by name. Switching to by name is a narrowing (a
+workspace admin may: one added later is not given); back to every one is giving every
+item (the platform admin's).
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -22,6 +28,8 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import get_current_user
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
     is_platform_admin,
 )
+from naas_abi.apps.nexus.apps.api.app.services.iam import given_maps
+from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import guard
 from naas_abi.apps.nexus.apps.api.app.services.maps.basemaps.adapters.primary.maps_basemaps__primary_adapter__FastAPI import (  # noqa: E501
     get_maps_basemap_service,
@@ -256,3 +264,82 @@ async def update_permission(
     except Exception as exc:
         raise _http_error(exc) from exc
     return {**item, **_grant_out(grant)}
+
+
+# -- every deployment item, or those named ------------------------------------------------
+
+KINDS = (KIND_LAYOUT, KIND_BASEMAP)
+NOT_AN_OFFER = "This workspace's access policy is not an allow-list yet"
+
+
+class ModeIn(BaseModel):
+    kind: Literal["layout", "basemap"]
+    every: bool
+
+
+def _seeds(request: Request) -> dict[str, list[str]]:
+    """The deployment's items of each kind (the seeds), by id."""
+    registry = maps_seed_registry(request.app)
+    return {
+        KIND_LAYOUT: [seed.id for seed in registry.layouts.values()],
+        KIND_BASEMAP: [seed.basemap.id for seed in registry.basemaps.values()],
+    }
+
+
+async def _mode(request: Request, workspace_id: str) -> dict[str, Any]:
+    container = await AUTHZ.container_of(workspace_id)
+    offer = await AUTHZ.offer_of(container) if container else None
+    if offer is None:
+        raise HTTPException(status_code=409, detail=NOT_AN_OFFER)
+    seeds = _seeds(request)
+    return {
+        "workspace_id": workspace_id,
+        **{kind: given_maps.mode_of(offer, kind, seeds[kind]) for kind in KINDS},
+    }
+
+
+@router.get("/mode", dependencies=[guard("GetMapsAccess")])
+async def read_mode(
+    request: Request,
+    response: Response,
+    workspace_id: str = Query(..., min_length=1),
+) -> dict[str, Any]:
+    """For feeds (``layout``) and basemaps: ``every`` (every deployment item given, the
+    ones added later too), ``used`` (the deployment items the workspace uses), ``seeds``
+    (every deployment item)."""
+    response.headers["Cache-Control"] = "no-store"
+    return await _mode(request, workspace_id)
+
+
+@router.put("/mode", dependencies=[guard("UpdateMapsAccess")])
+async def update_mode(
+    body: ModeIn,
+    request: Request,
+    workspace_id: str = Query(..., min_length=1),
+    current_user=Depends(get_current_user_required),
+) -> dict[str, Any]:
+    """Give every deployment item of ``kind`` (``every``: the platform admin's), or name
+    the ones the workspace uses (a narrowing); what it uses now is unchanged. Answers as
+    ``GET /mode``."""
+    from naas_abi.apps.nexus.apps.api.app.services.feature_access.runtime import (
+        get_feature_access_service,
+    )
+
+    seeds = _seeds(request)[body.kind]
+
+    def apply(offer: Any) -> Any:
+        return replace(
+            offer, **given_maps.with_mode(offer, body.kind, every=body.every, seeds=seeds)
+        )
+
+    await _mode(request, workspace_id)  # 409 before any write
+    try:
+        await get_feature_access_service().set_maps(
+            current_user,
+            workspace_id,
+            apply,
+            detail=f"{body.kind}:{'every' if body.every else 'named'}",
+        )
+    except Exception as exc:
+        raise _http_error(exc) from exc
+    return await _mode(request, workspace_id)
