@@ -2320,3 +2320,432 @@ def test_a_schedule_that_is_not_paused_runs():
     _run(_host(docs), JobDescriptor("ingest"), handler, tick)
 
     assert ran == ["ingest:1"]
+
+
+# --- automatic pauses (JobAutoPause) ---------------------------------------------------------
+
+
+def _pauses():
+    from naas_abi_sdk.jobs import job_pauses_collection
+
+    return job_pauses_collection(PROJECT)
+
+
+def _tick(sequence, job="ingest", attempt=1):
+    msg = Msg(sequence=sequence, attempt=attempt, trigger="schedule")
+    msg.headers["Nats-Scheduler"] = job_subjects(PROJECT, MODULE, job).schedule(0)
+    return msg
+
+
+def _seed_run(docs, n, status, minutes_ago, *, kind="schedule", job="ingest"):
+    finished = datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)
+    run_id = f"{job}:{n}"
+    docs.data[(runs_collection(PROJECT), run_id)] = Document(
+        id=run_id,
+        data={
+            "job": job,
+            "run_id": run_id,
+            "status": status,
+            "trigger": {"kind": kind},
+            "started_at": (finished - timedelta(seconds=5)).isoformat(),
+            "finished_at": finished.isoformat(),
+        },
+        created_at=finished,
+        updated_at=finished,
+        version=1,
+    )
+
+
+def _seed_failures(docs, minutes_ago, *, kind="schedule", start=1):
+    for n, ago in enumerate(minutes_ago, start=start):
+        _seed_run(docs, n, "FAILED", ago, kind=kind)
+
+
+def _pause_doc(docs, job="ingest"):
+    found = docs.data.get((_pauses(), job))
+    return found.data if found else None
+
+
+def _set_pause(docs, *, by, hours_ago, job="ingest", **extra):
+    at = datetime.now(timezone.utc) - timedelta(hours=hours_ago)
+    asyncio.run(
+        docs.put(
+            _pauses(), job, {"paused": True, "by": by, "at": at.isoformat(), **extra}
+        )
+    )
+
+
+class _Told:
+    def __init__(self):
+        self.changes = []
+
+    async def __call__(self, change):
+        self.changes.append(change)
+
+
+async def _payment_required(ctx):
+    raise RuntimeError(
+        "402 Payment Required: credits exhausted (api_key=abcdefghijklmnopqrstu)"
+        "\nTraceback (most recent call last): ..."
+    )
+
+
+async def _noop(ctx):
+    return None
+
+
+def test_a_schedule_failing_for_an_hour_pauses_itself_and_tells_it_once():
+    from naas_abi_sdk.jobs import AUTO_PAUSED_BY, PAUSED_REASON
+
+    docs, told = QueryDocuments(), _Told()
+    _seed_failures(docs, [70, 50, 30, 10])
+    host = _host(docs, on_pause_change=told)
+
+    _run(host, JobDescriptor("ingest"), _payment_required, _tick(100))
+
+    pause = _pause_doc(docs)
+    assert pause["paused"] is True and pause["by"] == AUTO_PAUSED_BY
+    assert pause["failures"] == 5 and pause["run_id"] == "ingest:100"
+    assert pause["since"] == docs.run("ingest:1")["started_at"]
+    assert pause["reason"].startswith("RuntimeError: 402 Payment Required")
+    assert "abcdefghijklmnop" not in pause["reason"]
+    assert "Traceback" not in pause["reason"]
+    assert [(c.job, c.paused, c.failures) for c in told.changes] == [
+        ("ingest", True, 5)
+    ]
+    assert told.changes[0].module_id == MODULE
+    assert told.changes[0].link == "/settings/system/orchestrations"
+
+    # The next tick is skipped, and nothing is told again.
+    ran = []
+
+    async def handler(ctx):
+        ran.append(ctx.run_id)
+
+    _run(host, JobDescriptor("ingest"), handler, _tick(101))
+    assert ran == [] and docs.run("ingest:101")["skip_reason"] == PAUSED_REASON
+    assert len(told.changes) == 1
+
+
+def test_failures_within_less_than_the_span_do_not_pause():
+    docs, told = QueryDocuments(), _Told()
+    _seed_failures(docs, [4, 3, 2, 1])
+
+    _run(
+        _host(docs, on_pause_change=told),
+        JobDescriptor("ingest"),
+        _payment_required,
+        _tick(100),
+    )
+
+    assert _pause_doc(docs) is None and told.changes == []
+
+
+def test_fewer_failures_than_the_threshold_do_not_pause():
+    docs = QueryDocuments()
+    _seed_failures(docs, [300, 200, 100])
+
+    _run(_host(docs), JobDescriptor("ingest"), _payment_required, _tick(100))
+
+    assert _pause_doc(docs) is None
+
+
+def test_skipped_cancelled_manual_and_event_runs_neither_count_nor_end_the_streak():
+    docs = QueryDocuments()
+    _seed_run(docs, 1, "FAILED", 70)
+    _seed_run(docs, 2, "SKIPPED", 65)
+    _seed_run(docs, 3, "CANCELLED", 60)
+    _seed_run(docs, 4, "FAILED", 55, kind="manual")
+    _seed_run(docs, 5, "FAILED", 50, kind="event")
+    _seed_run(docs, 6, "TIMED_OUT", 40)
+    _seed_run(docs, 7, "FAILED", 20)
+
+    _run(_host(docs), JobDescriptor("ingest"), _payment_required, _tick(100))
+    assert _pause_doc(docs) is None  # 4 scheduled failures: one short
+
+    _run(_host(docs), JobDescriptor("ingest"), _payment_required, _tick(101))
+    assert _pause_doc(docs)["failures"] == 5
+
+
+def test_a_success_of_any_trigger_ends_the_streak():
+    docs = QueryDocuments()
+    _seed_failures(docs, [120, 100, 80])
+    _seed_run(docs, 4, "SUCCEEDED", 70, kind="manual")
+    _seed_failures(docs, [50, 30, 10], start=5)
+
+    _run(_host(docs), JobDescriptor("ingest"), _payment_required, _tick(100))
+
+    assert _pause_doc(docs) is None
+
+
+@pytest.mark.parametrize("kind", ["manual", "event"])
+def test_a_manual_or_event_run_that_fails_never_pauses(kind):
+    docs = QueryDocuments()
+    _seed_failures(docs, [120, 100, 80, 60, 40, 20])
+
+    _run(
+        _host(docs),
+        JobDescriptor("ingest"),
+        _payment_required,
+        Msg(sequence=100, trigger=kind),
+    )
+
+    assert _pause_doc(docs) is None
+
+
+def test_a_streak_filling_the_scan_pauses_whatever_its_span(monkeypatch):
+    from naas_abi_sdk import job_host
+
+    monkeypatch.setattr(job_host, "AUTO_PAUSE_SCAN", 6)
+    docs = QueryDocuments()
+    _seed_failures(docs, [0.5, 0.4, 0.3, 0.2, 0.1, 0.05])
+
+    _run(_host(docs), JobDescriptor("ingest"), _payment_required, _tick(100))
+
+    assert _pause_doc(docs)["failures"] == 6
+
+
+def test_the_streak_is_read_a_page_at_a_time_and_no_further_than_needed(monkeypatch):
+    from naas_abi_sdk import job_host
+
+    monkeypatch.setattr(job_host, "AUTO_PAUSE_PAGE", 2)
+    docs = QueryDocuments()
+    reads = []
+    find = docs.find
+
+    async def counted(*args, **kwargs):
+        page = await find(*args, **kwargs)
+        reads.append(len(page.items))
+        return page
+
+    docs.find = counted
+    # Older failures past what the pause needs are never read.
+    _seed_failures(docs, [70, 50, 30, 10, 600, 500, 400])
+
+    _run(_host(docs), JobDescriptor("ingest"), _payment_required, _tick(100))
+
+    assert _pause_doc(docs)["failures"] == 5
+    assert _pause_doc(docs)["since"] == docs.run("ingest:1")["started_at"]
+    assert reads == [2, 2, 2]
+
+
+@pytest.mark.parametrize("opt_out", ["descriptor", "host_none", "host_disabled"])
+def test_an_opted_out_job_or_host_keeps_ticking(opt_out):
+    from naas_abi_sdk.jobs import JobAutoPause
+
+    options = {
+        "descriptor": {},
+        "host_none": {"auto_pause": None},
+        "host_disabled": {"auto_pause": JobAutoPause(enabled=False)},
+    }[opt_out]
+    descriptor = JobDescriptor("ingest", auto_pause=opt_out != "descriptor")
+    docs = QueryDocuments()
+    _seed_failures(docs, [120, 100, 80, 60, 40, 20])
+
+    _run(_host(docs, **options), descriptor, _payment_required, _tick(100))
+
+    assert _pause_doc(docs) is None
+
+
+def test_a_person_who_paused_meanwhile_keeps_their_pause():
+    docs, told = QueryDocuments(), _Told()
+    _seed_failures(docs, [70, 50, 30, 10])
+
+    async def paused_by_a_person_then_fails(ctx):
+        await docs.put(_pauses(), "ingest", {"paused": True, "by": "u1", "at": "x"})
+        raise RuntimeError("boom")
+
+    _run(
+        _host(docs, on_pause_change=told),
+        JobDescriptor("ingest"),
+        paused_by_a_person_then_fails,
+        _tick(100),
+    )
+
+    assert _pause_doc(docs)["by"] == "u1" and told.changes == []
+
+
+def test_a_paused_job_is_probed_once_due_and_resumes_when_the_probe_succeeds():
+    docs, told = QueryDocuments(), _Told()
+    _set_pause(
+        docs, by="auto", hours_ago=7, failures=5, since="2026-12-11T00:00:00+00:00"
+    )
+    triggers = []
+
+    async def handler(ctx):
+        triggers.append(dict(ctx.trigger))
+
+    _run(
+        _host(docs, on_pause_change=told), JobDescriptor("ingest"), handler, _tick(100)
+    )
+
+    assert len(triggers) == 1 and triggers[0]["probe"] == "true"
+    assert triggers[0]["kind"] == "schedule"
+    assert docs.run("ingest:100")["trigger"]["probe"] == "true"
+    assert docs.run("ingest:100")["status"] == "SUCCEEDED"
+    assert _pause_doc(docs) is None
+    assert [(c.paused, c.run_id, c.failures) for c in told.changes] == [
+        (False, "ingest:100", 5)
+    ]
+
+
+@pytest.mark.parametrize("since", ["pause", "probe"])
+def test_a_probe_waits_for_probe_every(since):
+    from naas_abi_sdk.jobs import PAUSED_REASON
+
+    docs = QueryDocuments()
+    if since == "pause":
+        _set_pause(docs, by="auto", hours_ago=1)
+    else:
+        probed = datetime.now(timezone.utc) - timedelta(hours=2)
+        _set_pause(docs, by="auto", hours_ago=10, probe_at=probed.isoformat())
+    ran = []
+
+    async def handler(ctx):
+        ran.append(ctx.run_id)
+
+    _run(_host(docs), JobDescriptor("ingest"), handler, _tick(100))
+
+    assert ran == []
+    assert docs.run("ingest:100")["skip_reason"] == PAUSED_REASON
+    assert _pause_doc(docs)["paused"] is True
+
+
+def test_a_failed_probe_stays_paused_records_it_and_tells_nothing():
+    docs, told = QueryDocuments(), _Told()
+    _set_pause(docs, by="auto", hours_ago=7, failures=5, reason="old")
+
+    _run(
+        _host(docs, on_pause_change=told),
+        JobDescriptor("ingest"),
+        _payment_required,
+        _tick(100),
+    )
+
+    pause = _pause_doc(docs)
+    assert pause["paused"] is True and pause["by"] == "auto"
+    assert pause["probe_run"] == "ingest:100" and pause["failures"] == 6
+    assert pause["reason"].startswith("RuntimeError: 402")
+    probed = datetime.fromisoformat(pause["probe_at"])
+    assert datetime.now(timezone.utc) - probed < timedelta(minutes=1)
+    assert told.changes == []
+
+    # The next tick waits for the next probe.
+    ran = []
+
+    async def handler(ctx):
+        ran.append(ctx.run_id)
+
+    _run(_host(docs), JobDescriptor("ingest"), handler, _tick(101))
+    assert ran == []
+
+
+def test_a_retried_probe_runs_again_and_resumes_on_success():
+    docs, told = QueryDocuments(), _Told()
+    _set_pause(docs, by="auto", hours_ago=7, failures=5)
+    attempts = []
+
+    async def flaky(ctx):
+        attempts.append(ctx.attempt)
+        if ctx.attempt == 1:
+            raise RuntimeError("transient")
+
+    descriptor = JobDescriptor("ingest", max_attempts=2)
+    host = _host(docs, on_pause_change=told, backoff_base_seconds=0.01)
+    _run(host, descriptor, flaky, _tick(100))
+    assert docs.run("ingest:100")["status"] == "RETRYING"
+    _run(host, descriptor, flaky, _tick(100, attempt=2))
+
+    assert attempts == [1, 2]
+    assert _pause_doc(docs) is None
+    assert [c.paused for c in told.changes] == [False]
+
+
+def test_a_pause_a_person_set_is_never_probed():
+    from naas_abi_sdk.jobs import PAUSED_REASON
+
+    docs = QueryDocuments()
+    _set_pause(docs, by="u1", hours_ago=24 * 30)
+    ran = []
+
+    async def handler(ctx):
+        ran.append(ctx.run_id)
+
+    _run(_host(docs), JobDescriptor("ingest"), handler, _tick(100))
+
+    assert ran == [] and docs.run("ingest:100")["skip_reason"] == PAUSED_REASON
+    assert _pause_doc(docs)["by"] == "u1"
+
+
+def test_a_person_pausing_during_a_probe_keeps_their_pause():
+    docs, told = QueryDocuments(), _Told()
+    _set_pause(docs, by="auto", hours_ago=7)
+
+    async def handler(ctx):
+        await docs.put(_pauses(), "ingest", {"paused": True, "by": "u1", "at": "x"})
+
+    _run(
+        _host(docs, on_pause_change=told), JobDescriptor("ingest"), handler, _tick(100)
+    )
+
+    assert _pause_doc(docs)["by"] == "u1" and told.changes == []
+
+
+def test_a_manual_trigger_of_an_auto_paused_job_runs_and_resumes_nothing():
+    docs = QueryDocuments()
+    _set_pause(docs, by="auto", hours_ago=7)
+    ran = []
+
+    async def handler(ctx):
+        ran.append(ctx.run_id)
+
+    _run(_host(docs), JobDescriptor("ingest"), handler, Msg(sequence=100))
+
+    assert ran == ["ingest:100"] and _pause_doc(docs)["by"] == "auto"
+
+
+def test_a_failing_notifier_never_fails_the_run():
+    docs = QueryDocuments()
+    _seed_failures(docs, [70, 50, 30, 10])
+
+    async def broken(change):
+        raise RuntimeError("inbox down")
+
+    _run(
+        _host(docs, on_pause_change=broken),
+        JobDescriptor("ingest"),
+        _payment_required,
+        _tick(100),
+    )
+
+    assert docs.run("ingest:100")["status"] == "FAILED"
+    assert _pause_doc(docs)["by"] == "auto"
+
+
+def test_the_pause_reason_is_one_scrubbed_bounded_line():
+    from naas_abi_sdk.job_host import MAX_PAUSE_REASON, pause_reason
+
+    assert (
+        pause_reason("\n  Bearer abcdef.ghijkl failed\nmore")
+        == "Bearer [REDACTED] failed"
+    )
+    assert pause_reason("") == "Failed"
+    assert len(pause_reason("x" * 1000)) == MAX_PAUSE_REASON
+
+
+def test_auto_pause_reaches_the_descriptor_from_every_declaration():
+    from naas_abi_sdk.jobs import JobSettings, job
+    from naas_abi_sdk.workflows import workflow
+
+    @job(auto_pause=False)
+    async def backup(self, ctx):
+        return None
+
+    @workflow(auto_pause=False, input_schema={}, output_schema={})
+    async def sweep(self, ctx, inp: dict) -> dict:
+        return {}
+
+    assert JobDescriptor("x").auto_pause  # on by default
+    assert not backup.__abi_job__.auto_pause
+    assert not sweep.__abi_job__.auto_pause
+    assert not JobSettings(auto_pause=False).descriptor("x").auto_pause
