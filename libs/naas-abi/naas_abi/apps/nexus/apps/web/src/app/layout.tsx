@@ -11,7 +11,7 @@ import { WebSocketProvider } from '@/contexts/websocket-context';
 import { parseDevAppUrls } from '@/lib/app-html';
 import { VIEW_STORAGE_GUARD } from '@/lib/view-storage-guard';
 import { BRAND_COLOR_BOOT } from '@/lib/brand-color-cache';
-import { DARK_BACKGROUND, LIGHT_BACKGROUND } from '@/lib/web-app-manifest';
+import { appleTouchIcon, themeColorFor } from '@/lib/web-app-manifest';
 import './globals.css';
 
 const inter = localFont({
@@ -44,6 +44,7 @@ async function fetchTenantBranding(): Promise<{
   description: string | null;
   ogImageUrl: string | null;
   faviconUrl: string | null;
+  logoUrl: string | null;
   defaultTheme: string | null;
 }> {
   const apiBase =
@@ -59,7 +60,7 @@ async function fetchTenantBranding(): Promise<{
       signal: AbortSignal.timeout(TENANT_FETCH_TIMEOUT_MS),
     });
     if (!res.ok) {
-      return { title: DEFAULT_TITLE, description: null, ogImageUrl: null, faviconUrl: null, defaultTheme: null };
+      return { title: DEFAULT_TITLE, description: null, ogImageUrl: null, faviconUrl: null, logoUrl: null, defaultTheme: null };
     }
     const data = await res.json();
     return {
@@ -67,11 +68,12 @@ async function fetchTenantBranding(): Promise<{
       description: (data.og_description ?? null) as string | null,
       ogImageUrl: (data.og_image_url ?? null) as string | null,
       faviconUrl: (data.favicon_url ?? null) as string | null,
+      logoUrl: (data.logo_url ?? null) as string | null,
       // Platform Settings: the configuration's `tenant.default_theme`.
       defaultTheme: THEMES.has(data.default_theme) ? (data.default_theme as string) : null,
     };
   } catch {
-    return { title: DEFAULT_TITLE, description: null, ogImageUrl: null, faviconUrl: null, defaultTheme: null };
+    return { title: DEFAULT_TITLE, description: null, ogImageUrl: null, faviconUrl: null, logoUrl: null, defaultTheme: null };
   }
 }
 
@@ -80,7 +82,7 @@ export async function generateMetadata(): Promise<Metadata> {
     process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3042'
   );
 
-  const { title, description, ogImageUrl, faviconUrl } = await fetchTenantBranding();
+  const { title, description, ogImageUrl, faviconUrl, logoUrl } = await fetchTenantBranding();
   const resolvedDescription = description ?? DEFAULT_DESCRIPTION;
   const ogImage = ogImageUrl || DEFAULT_OG_IMAGE;
   const iconUrl = faviconUrl || '/favicon.ico';
@@ -103,8 +105,8 @@ export async function generateMetadata(): Promise<Metadata> {
     icons: {
       icon: iconUrl,
       shortcut: iconUrl,
-      // The home screen icon of an iPhone: the full-size logo, not the 35 px favicon.
-      apple: faviconUrl || DEFAULT_OG_IMAGE,
+      // The home screen icon of an iPhone: the tenant's logo, else ABI's at 180 px, never the favicon.
+      apple: appleTouchIcon({ logo_url: logoUrl }),
     },
     // Added to the home screen, it opens full screen (`app/manifest.ts`).
     appleWebApp: { capable: true, title },
@@ -113,18 +115,20 @@ export async function generateMetadata(): Promise<Metadata> {
 
 // `cover`: the page runs under the notch and the home indicator, so the safe-area insets
 // the phone shell pads with (`env(safe-area-inset-*)`) are no longer 0. The browser's bar
-// takes the page's background. `resizes-content`: Android's keyboard shrinks the page (by
-// default it only covers it), so a bottom sheet and its field stay above the keyboard.
-export const viewport: Viewport = {
-  width: 'device-width',
-  initialScale: 1,
-  viewportFit: 'cover',
-  interactiveWidget: 'resizes-content',
-  themeColor: [
-    { media: '(prefers-color-scheme: light)', color: LIGHT_BACKGROUND },
-    { media: '(prefers-color-scheme: dark)', color: DARK_BACKGROUND },
-  ],
-};
+// takes the page's background in the app's theme: the platform's default theme here, then
+// the theme the page shows (`ThemeColorSync`), not the phone's light or dark setting.
+// `resizes-content`: Android's keyboard shrinks the page (by default it only covers it), so
+// a bottom sheet and its field stay above the keyboard.
+export async function generateViewport(): Promise<Viewport> {
+  const { defaultTheme } = await fetchTenantBranding();
+  return {
+    width: 'device-width',
+    initialScale: 1,
+    viewportFit: 'cover',
+    interactiveWidget: 'resizes-content',
+    themeColor: themeColorFor(defaultTheme ?? DEFAULT_THEME),
+  };
+}
 
 function getServerRuntimeConfig() {
   return {
