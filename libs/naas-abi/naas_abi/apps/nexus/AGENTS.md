@@ -292,6 +292,13 @@ Every surface is built from the kit in `apps/web/src/components/ui`: buttons, ba
 - `toast()` from `ui/toast` (one `<Toaster />` in the root layout), `useConfirm` / `usePrompt` from `ui/dialogs` instead of `window.confirm` / `alert` / `prompt`.
 - Decision record: `docs/adr/20261125_nexus_design_kit.md`.
 
+### Responsive kit (#2097)
+
+- **One set of breakpoints**, in `lib/breakpoints.ts`: phone below 768 px, tablet 768 to 1023 px, desktop from 1024 px, and `coarse` (a touch screen, any width). Tailwind reads `md` and `lg` from there (`max-md:` phone, `md:max-lg:` tablet, `lg:` desktop) and adds the `coarse:` variant. CSS files write the same queries as they are (listed at the top of the responsive block of `app/globals.css`). In TS, `useViewport()` (`lib/use-viewport.ts`) returns `{ size, coarse, landscape }` from the same media queries; it renders the desktop on the server, as `useIsMobile()` does. Do not add a new width threshold; the older ones in feature CSS (480, 640, 720, 900, 1000, 1100, 1180 px) are to move onto these.
+- **Touch screens** (`@media (pointer: coarse)`, `app/globals.css`): every `input`, `textarea` and `select` is 16 px (iOS zooms the page on a smaller field; rich-text editors keep their sizes), kit fields are 40 px tall, and kit buttons, icon buttons, checkboxes, radios, tabs and menu triggers carry `touch-target`: a 40 px hit area around a control that keeps its look. Use `touch-target` on a small control of your own.
+- **No hover**: a control shown only on hover (`opacity-0 group-hover:opacity-100`) also takes `hover-reveal`, which shows it where there is no hover (`TreeRow` actions).
+- **`Dialog` is a bottom sheet on a phone** (full width, from the bottom, `dvh` heights, above the home indicator); `size="full"` takes the whole screen. Tablets and desktops keep the centered card. A new overlay uses `Dialog`, not its own `role="dialog"` shell.
+
 ### Decision: a list says loading, empty or failed, never one for another (#2064)
 
 A list rendered its empty state and its count badge from what it held, whatever its read was doing: "0 agents, No agents configured" while 41 agents were being read, counts that changed as the second half of a page's reads landed (Modules 25 → 35), "No orchestrations" after a failed read.
